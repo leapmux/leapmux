@@ -68,7 +68,7 @@ export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) =>
             </div>
             <Show when={props.startPoint.kind === 'repo' && props.startPoint} keyed>
               {repo => (
-                <div class={styles.repoCard}>
+                <div class={styles.repoSection}>
                   <div class={styles.repoPath}>
                     {repo.gitToplevel}
                     {' '}

@@ -1,6 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { ToolRowView } from './renderer'
 import { For } from 'solid-js'
+import { PathTail } from '~/components/common/PathTail'
 import { relativizePath } from '~/lib/paths'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { toolInputCode, toolInputPath, toolInputSummary, toolInputText } from '../../toolStyles.css'
@@ -24,7 +25,7 @@ export function renderReadTitle(path?: string, offset?: number, limit?: number, 
       : ''
   return (
     <>
-      <span class={toolInputPath}>{relativizePath(path, cwd, homeDir)}</span>
+      <PathTail path={relativizePath(path, cwd, homeDir)} class={toolInputPath} mutedPrefix tooltip={path} />
       <span class={toolInputText}>{rangeStr}</span>
     </>
   )
@@ -37,7 +38,12 @@ export function renderSearchTitle(pattern?: string, path?: string, cwd?: string,
     <>
       <span class={toolInputCode}>{`"${pattern}"`}</span>
       {path
-        ? <span class={toolInputText}>{` ${relativizePath(path, cwd, homeDir)}`}</span>
+        ? (
+            <>
+              {' '}
+              <PathTail path={relativizePath(path, cwd, homeDir)} class={toolInputPath} mutedPrefix tooltip={path} />
+            </>
+          )
         : null}
     </>
   )

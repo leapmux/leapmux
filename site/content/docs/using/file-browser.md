@@ -88,7 +88,7 @@ Opening a file from a git filter picks its initial viewer mode automatically:
 Select lines in any read-only file tab and click Quote to insert the exact snippet and line range into chat.
 {{< /tip-of-the-day >}}
 
-To retrieve files from a closed Scratch agent, select its Worker in **Agent**, open **Previous Scratch folders**, select the retained path and open the tab. Use **Files** to browse the folder or save files.
+To retrieve files from a closed Scratch agent, select its Worker in **Agent**, open the folder picker and choose **Previous Scratch folders**, select the retained path and open the tab. Use **Files** to browse the folder or save files.
 Use **Open as child…** in a file's context menu to choose its parent tab. Open the same file under a different parent or in a different diff mode when you want a separate tab.
 
 Clicking a file opens it as a tab in the focused tile (or activates the existing tab if already open on that Worker). File tab paths sync across your devices over the encrypted Worker channel; see [Workspaces](/docs/using/workspaces/#live-sync-across-devices).

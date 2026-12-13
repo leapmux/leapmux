@@ -65,6 +65,44 @@ export const chip = style([
   },
 ])
 
+export const chipJoinedStart = style({
+  borderStartEndRadius: 0,
+  borderEndEndRadius: 0,
+})
+
+export const chipIconAddon = style([
+  chipBase,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'justifyContent': 'center',
+    'width': '28px',
+    'height': '28px',
+    'padding': 0,
+    'marginInlineStart': '-1px',
+    'borderRadius': '0 var(--radius-medium) var(--radius-medium) 0',
+    'border': '1px solid var(--border)',
+    'backgroundColor': 'var(--card)',
+    'color': 'var(--muted-foreground)',
+    'flexShrink': 0,
+    'transition': 'border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast)',
+    ':hover': {
+      borderColor: 'var(--muted-foreground)',
+      color: 'var(--foreground)',
+      zIndex: 1,
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+      zIndex: 1,
+    },
+    ':disabled': {
+      opacity: 0.5,
+      cursor: 'default',
+    },
+  },
+])
+
 export const chipIcon = style({
   color: 'var(--muted-foreground)',
   flexShrink: 0,
@@ -149,48 +187,19 @@ export const secondaryRow = style({
   flexWrap: 'wrap',
   alignItems: 'center',
   gap: 'var(--space-1)',
+  marginTop: 'var(--space-2)',
   minWidth: 0,
 })
-
-export const subtleActionChip = style([
-  chipBase,
-  {
-    'display': 'inline-flex',
-    'alignItems': 'center',
-    'gap': 'var(--space-1)',
-    'minHeight': '24px',
-    'padding': '1px var(--space-2)',
-    'borderRadius': 'var(--radius-medium)',
-    'border': '1px solid transparent',
-    'backgroundColor': 'transparent',
-    'color': 'var(--muted-foreground)',
-    'fontSize': 'var(--text-8)',
-    'fontWeight': 'var(--font-medium)',
-    'cursor': 'pointer',
-    ':hover': {
-      color: 'var(--foreground)',
-      borderColor: 'var(--border)',
-      backgroundColor: 'var(--card)',
-    },
-    ':focus-visible': {
-      outline: '2px solid var(--ring)',
-      outlineOffset: '2px',
-    },
-    ':disabled': {
-      opacity: 0.5,
-      cursor: 'default',
-    },
-  },
-])
 
 export const dirPill = style({
   display: 'inline-flex',
   alignItems: 'center',
-  gap: 'var(--space-1)',
-  padding: '2px var(--space-2)',
+  gap: 'var(--space-2)',
+  minHeight: '28px',
+  padding: '2px var(--space-1) 2px var(--space-2)',
   borderRadius: 'var(--radius-medium)',
   border: '1px solid var(--border)',
-  backgroundColor: 'var(--secondary)',
+  backgroundColor: 'var(--card)',
   fontSize: 'var(--text-8)',
   color: 'var(--foreground)',
   maxWidth: '100%',
@@ -198,29 +207,56 @@ export const dirPill = style({
 })
 
 export const dirPillPath = style({
+  flex: '1 1 auto',
   fontFamily: 'var(--font-mono)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  minWidth: 0,
+  color: 'var(--foreground)',
 })
 
-export const dirPillAction = style({
-  'display': 'inline-flex',
-  'alignItems': 'center',
-  'justifyContent': 'center',
-  'padding': '0 4px',
-  'border': 'none',
-  'background': 'transparent',
-  'color': 'var(--muted-foreground)',
-  'fontSize': 'var(--text-8)',
-  'cursor': 'pointer',
-  'borderRadius': 'var(--radius-small)',
-  ':hover': {
-    color: 'var(--foreground)',
-    backgroundColor: 'var(--card)',
-  },
+export const dirPillActions = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
 })
+
+export const dirPillAction = style([
+  chipBase,
+  {
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'justifyContent': 'center',
+    'height': '22px',
+    'padding': '0 6px',
+    'border': '1px solid var(--border)',
+    'backgroundColor': 'var(--background)',
+    'color': 'var(--foreground)',
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 'var(--font-medium)',
+    'borderRadius': 'var(--radius-small)',
+    'transition': 'border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast)',
+    ':hover': {
+      borderColor: 'var(--muted-foreground)',
+      backgroundColor: 'var(--secondary)',
+      color: 'var(--foreground)',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '1px',
+    },
+  },
+])
+
+export const dirPillRemove = style([
+  dirPillAction,
+  {
+    'color': 'var(--danger-text)',
+    ':hover': {
+      borderColor: 'color-mix(in oklab, var(--danger) 45%, var(--border))',
+      backgroundColor: 'color-mix(in oklab, var(--danger) 10%, var(--card))',
+      color: 'var(--danger-text)',
+    },
+  },
+])
 
 export const attachedPanel = style({
   flex: '1 0 100%',
@@ -233,7 +269,7 @@ export const attachedPanel = style({
   backgroundColor: 'var(--card)',
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-large)',
-  marginTop: 'var(--space-1)',
+  marginTop: 'var(--space-2)',
   selectors: {
     '&[hidden]': {
       display: 'none',

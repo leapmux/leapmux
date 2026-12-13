@@ -7,7 +7,7 @@ import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { GitMode } from '~/hooks/useGitModeState'
 import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
-import { splitQuickFolderLabel } from '~/lib/paths'
+import { splitPathTail, splitQuickFolderLabel } from '~/lib/paths'
 import { isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred } from '~/test-support/async'
@@ -137,21 +137,24 @@ describe('LaunchDirectories', () => {
     expect(screen.getByRole('button', { name: 'Add folder' })).toBeDisabled()
     expect(screen.getByRole('alert')).toHaveTextContent('Change provider or use only the primary folder.')
     expect(screen.getByTestId('primary-directory')).toHaveAttribute('data-full-path', '/a')
-    expect(screen.getByText('/b')).toBeInTheDocument()
+    expect(screen.getByTestId('additional-directory')).toHaveTextContent('/b')
+    expect(screen.getByTestId('additional-directory')).toHaveAttribute('data-full-path', '/b')
 
-    fireEvent.click(screen.getByRole('button', { name: /^Scratch$/ }))
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel change' }))
     expect(launch.form).toMatchObject({
       scratch: false,
       workingDir: '/a',
       additionalDirs: ['/b'],
     })
-    expect(screen.getByText('/b')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^Scratch$/ }))
+    expect(screen.getByTestId('additional-directory')).toHaveTextContent('/b')
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
     expect(launch.form).toMatchObject({ scratch: true, workingDir: '', additionalDirs: [] })
     expect(screen.queryByTestId('primary-directory')).not.toBeInTheDocument()
-    expect(screen.queryByText('/b')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('additional-directory')).not.toBeInTheDocument()
   })
 
   it('splits POSIX and Windows folder paths into basename and parent labels', () => {
@@ -175,6 +178,48 @@ describe('LaunchDirectories', () => {
       name: 'C:\\',
       parent: '',
     })
+  })
+
+  it('splits POSIX and Windows paths into exact prefix, separator, and tail segments without dropping characters', () => {
+    const cases: [string, { prefix: string, sep: string, name: string }][] = [
+      [
+        '/Users/trustin/Workspaces/leapmux',
+        { prefix: '/Users/trustin/Workspaces', sep: '/', name: 'leapmux' },
+      ],
+      [
+        '/b',
+        { prefix: '', sep: '/', name: 'b' },
+      ],
+      [
+        '/',
+        { prefix: '', sep: '', name: '/' },
+      ],
+      [
+        '/foo/bar/',
+        { prefix: '/foo', sep: '/', name: 'bar/' },
+      ],
+      [
+        'C:\\src\\api',
+        { prefix: 'C:\\src', sep: '\\', name: 'api' },
+      ],
+      [
+        'C:\\',
+        { prefix: '', sep: '', name: 'C:\\' },
+      ],
+      [
+        'repo',
+        { prefix: '', sep: '', name: 'repo' },
+      ],
+      [
+        '',
+        { prefix: '', sep: '', name: '' },
+      ],
+    ]
+    for (const [input, expected] of cases) {
+      const result = splitPathTail(input)
+      expect(result).toEqual(expected)
+      expect(result.prefix + result.sep + result.name).toBe(input)
+    }
   })
 
   it('shows Pinned and Recent folders open by default, caps each column, and supports 1-click primary and additional selection', () => {
@@ -487,7 +532,8 @@ describe('LaunchDirectories', () => {
         additionalDirectoryCapability="supported"
       />
     ))
-    fireEvent.click(screen.getByRole('button', { name: /^Scratch$/ }))
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
     expect(pendingConfirm).toBeDefined()
     setEditing(false)
     pendingConfirm!()
@@ -496,7 +542,8 @@ describe('LaunchDirectories', () => {
 
     setEditing(true)
     pendingConfirm = undefined
-    fireEvent.click(screen.getByRole('button', { name: /^Scratch$/ }))
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
     expect(pendingConfirm).toBeDefined()
     view.unmount()
     pendingConfirm!()

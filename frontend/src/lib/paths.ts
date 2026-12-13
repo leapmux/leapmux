@@ -685,3 +685,31 @@ export function splitQuickFolderLabel(dir: string): { name: string, parent: stri
     return { name: dir, parent: '' }
   return { name, parent }
 }
+
+/**
+ * Split a path into a shrinkable parent prefix, its separating slash, and its
+ * final segment so `prefix + sep + name === dir` always holds. Keeping `sep`
+ * outside `prefix` preserves a visible `/` or `\` right before `name` even when
+ * `prefix` ellipsizes in narrow containers.
+ */
+export function splitPathTail(dir: string): { prefix: string, sep: string, name: string } {
+  if (!dir)
+    return { prefix: '', sep: '', name: '' }
+  const flavor = detectFlavor(dir)
+  let end = dir.length
+  while (end > 0 && (flavor === 'win32'
+    ? isSep(dir[end - 1])
+    : dir[end - 1] === '/')) {
+    end--
+  }
+  if (end === 0)
+    return { prefix: '', sep: '', name: dir }
+  const idx = lastSepIndex(dir.slice(0, end), flavor)
+  if (idx < 0)
+    return { prefix: '', sep: '', name: dir }
+  return {
+    prefix: dir.slice(0, idx),
+    sep: dir[idx]!,
+    name: dir.slice(idx + 1),
+  }
+}

@@ -7,15 +7,13 @@ export const bar = style({
   justifyContent: 'space-between',
   gap: 'var(--space-1)',
   width: '100%',
-  minHeight: '34px',
-  paddingTop: 'var(--space-1)',
-  borderTop: '1px solid var(--border)',
+  minHeight: '30px',
 })
 
 export const left = style({
   display: 'flex',
   alignItems: 'center',
-  gap: '2px',
+  gap: 'var(--space-1)',
   minWidth: 0,
   flex: '1 1 auto',
   overflow: 'hidden',

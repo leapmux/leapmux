@@ -52,7 +52,7 @@ The tab strip includes local drafts. Use the arrow keys, **Home** or **End** to 
 Lost a launch reply? Open Pending launches in the launcher and choose Retry same launch without repeating input.
 {{< /tip-of-the-day >}}
 
-Drafts belong to this browser profile and persist across reloads in browser storage. They keep your text and choices when you switch tabs, workspaces, or modes. Attached binary files stay in memory and are not persisted across reloads, so LeapMux warns before leaving the page while attachments are unsent. Closing a dirty draft discards it immediately and shows a 5-second **Undo** toast (`⌘Z` / `Ctrl+Z`). Opening a tab can discard edits in its other modes, so review the confirmation first.
+Drafts belong to this browser profile and persist across reloads in browser storage. They keep your text and choices when you switch tabs, workspaces, or modes. A draft tab displays a dynamic title (the first line of its prompt, its URL host, or its chosen folder) along with an edited indicator dot once modified. Attached binary files stay in memory and are not persisted across reloads, so LeapMux warns before leaving the page while attachments are unsent. Closing a dirty draft (with **×**, middle-click, or `⌘W` / `Ctrl+W`) discards it immediately and shows a 5-second **Undo** toast (`⌘Z` / `Ctrl+Z`). Opening a tab can discard edits in its other modes, so review the confirmation first.
 
 A split or grid keeps drafts with the original content. When closing a tile or floating window, move edited drafts to a surviving tile, discard them or cancel. If another device closes the tile, review the new destination before launching.
 
@@ -184,9 +184,9 @@ Press `⇧⌘O` / `Ctrl+Shift+O` or click the pop-out button to lift the active 
 Toggle left and right sidebars with [[cmd:app.toggleLeftSidebar]] and [[cmd:app.toggleRightSidebar]], or drag their borders.
 {{< /tip-of-the-day >}}
 
-A focused empty tile in a writable workspace shows the launcher. Editing adds a local draft to the tab strip or phone tab sheet. Use **Full view** for a narrow split and **Exit full view** to return to the tile. You can also drag a real tab into the tile.
+A focused empty tile in a writable workspace shows the launcher. Editing adds a local draft to the tab strip or phone tab sheet. In a multi-tile layout, cramped tiles show a compact launcher card and automatically expand into the center **Full view** overlay (`⇧⌘F` / `Ctrl+Shift+F`), which closes with **Exit full view**, `Esc`, or whenever you navigate away. You can also drag a real tab into an empty tile.
 
-When no workspace is open, the canvas shows **Create a new workspace...** (`⌥⌘N` / `Ctrl+Alt+N`).
+When no workspace is open, the canvas shows the **New tab** welcome launcher with quick links at the bottom (theme switcher, **Appearance**, **Dev tools**, **Homepage**, **GitHub**, and **About**). Launching a tab from the welcome screen creates a workspace automatically, or press `⌥⌘N` / `Ctrl+Alt+N` to create a named workspace first.
 
 On **desktop**, LeapMux renders three columns: the left Workspaces sidebar (`⇧⌘[` / `Ctrl+Shift+[`), the center tiling canvas, and the right Files sidebar (`⇧⌘]` / `Ctrl+Shift+]`). Drag either sidebar border to resize it. When you shrink the browser window, LeapMux auto-collapses open sidebars if they would occupy more than half the viewport and restores auto-collapsed sidebars when space returns.
 

@@ -11,9 +11,9 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { BlockedReasonNotice } from '~/components/shell/BlockedReasonNotice'
 import { isTerminalCreateDisabled } from '~/components/shell/dialogValidation'
 import { WorkerGitOptionsSection } from '~/components/shell/GitOptionsLoader'
-import * as footerCss from '~/components/shell/LauncherComposerFooter.css'
 import { LauncherContextBar } from '~/components/shell/LauncherContextBar'
 import { ShellSelector } from '~/components/shell/ShellSelector'
+import * as css from '~/components/shell/TabLauncher.css'
 import { TitleInput } from '~/components/shell/TitleInput'
 import { WorkerLaunchPanel } from '~/components/shell/WorkerLaunchPanel'
 import { WorkerSelector } from '~/components/shell/WorkerSelector'
@@ -258,7 +258,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
               <Tooltip text="Launch in background and keep this draft open">
                 <button
                   type="button"
-                  class={footerCss.createMoreBtn}
+                  class={`outline ${css.createMoreToggle}`}
                   data-testid="launcher-create-more"
                   aria-pressed={createMore()
                     ? 'true'

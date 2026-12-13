@@ -15,9 +15,9 @@ For tiling and tab management, see [Tabs & Layout](/docs/using/tabs-and-layout/)
 Type a port like `5173` in a browser tab’s address field and press `Enter` to open that Worker’s dev server.
 {{< /tip-of-the-day >}}
 
-Choose **Browser** in the focused empty tile or click **+** on the tab bar and choose **Browser**. To start from a specific checkout, use its sidebar menu.
+Choose **Browser** in the focused empty tile, click **+** on the tab bar and choose **Browser**, or press `⇧⌘B` / `Ctrl+Shift+B`. To start from a specific checkout, use its sidebar menu.
 
-{{< screenshot src="launcher-browser" alt="Browser launcher with Local selected for both Worker fields and a URL" caption="Local runs the browser and makes the network connections in this example. Localhost points to the network Worker." >}}
+{{< screenshot src="launcher-browser" alt="Browser launcher with a URL field above Local selected for both Worker fields" caption="Enter a URL, host, or port and press Enter or click Open. Localhost points to the network Worker." >}}
 
 Check these settings even if you have only one online Worker.
 

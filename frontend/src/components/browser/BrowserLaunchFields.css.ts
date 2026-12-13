@@ -1,13 +1,15 @@
 import { style } from '@vanilla-extract/css'
 import { narrowLauncher } from '~/components/shell/TabLauncher.css'
 
+const ultraNarrowUrlRow = '(width < 380px)'
+
 export const urlRow = style({
   'display': 'flex',
   'alignItems': 'flex-end',
   'gap': 'var(--space-2)',
   'minWidth': 0,
   '@container': {
-    [narrowLauncher]: {
+    [ultraNarrowUrlRow]: {
       flexDirection: 'column',
       alignItems: 'stretch',
     },
@@ -20,7 +22,12 @@ export const urlField = style({
 })
 
 export const openButton = style({
-  flexShrink: 0,
+  'flexShrink': 0,
+  '@container': {
+    [ultraNarrowUrlRow]: {
+      alignSelf: 'flex-end',
+    },
+  },
 })
 
 export const endpointRow = style({

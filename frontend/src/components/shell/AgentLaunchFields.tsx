@@ -466,6 +466,68 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   return (
     <>
       {props.forkHeader}
+      <WorkerLaunchPanel
+        title={props.forkHeader ? 'Fork agent' : 'New agent'}
+        worker={worker}
+        submitting={submitting.loading()}
+        error={error()}
+        onSubmit={handleSubmit}
+        setupNotice={<BlockedReasonNotice reason={blockedReason()} />}
+      >
+        <Show when={unavailableProvider()}>
+          {provider => <p class={css.alertBanner} role="alert">{`${agentProviderLabel(provider())} is unavailable on this Worker.`}</p>}
+        </Show>
+        <BlockedReasonNotice reason={blockedReason()} />
+        <LauncherContextBar>
+          <Show when={!props.fixedWorkerId?.()}>
+            <WorkerSelector
+              state={worker}
+              variant="chip"
+              {...(props.onPickerClose
+                ? { onClose: props.onPickerClose }
+                : {})}
+            />
+          </Show>
+          <LaunchDirectories
+            binding={props.launch}
+            location={worker}
+            tree={tree}
+            repoGitStore={props.repoGitStore}
+            agent
+            additionalDirectoryCapability={additionalDirectoryCapability()}
+            retryProviderDiscovery={picker.onRefresh}
+            {...(props.onPickerClose
+              ? { onClose: props.onPickerClose }
+              : {})}
+          />
+          <Show when={!form.scratch && form.directoryChoice !== 'retained' && worker.workingDir()}>
+            <WorkerGitOptionsSection
+              worker={worker}
+              pathInfo={pathInfo}
+              gitMode={gitMode}
+              tree={tree}
+              branchResetNonce={branchResetNonce}
+              {...(props.onPickerClose
+                ? { onClose: props.onPickerClose }
+                : {})}
+            />
+          </Show>
+          <LaunchOptionsDisclosure
+            open={form.optionsOpen}
+            onOpenChange={open => edit({ optionsOpen: open }, false)}
+            hasError={optionsHasError()}
+            overrides={optionsOverrides()}
+            defaultHint={optionsHint()}
+          >
+            <Show when={props.parentOptions}><TabParentPicker draft={parentDraft} disabled={submitting.loading()} /></Show>
+            <TitleInput state={title} />
+            <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={setStartupValue} disabled={submitting.loading()} />
+            <Show when={!props.forkHeader && !form.scratch}>
+              <ResumeSessionField state={sessionId} workerId={worker.workerId()} workingDir={worker.workingDir()} agentProvider={agentProvider()} />
+            </Show>
+          </LaunchOptionsDisclosure>
+        </LauncherContextBar>
+      </WorkerLaunchPanel>
       <div
         class={css.composerField}
         onCompositionStart={() => { composing = true }}
@@ -568,68 +630,6 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
           }}
         />
       </div>
-      <WorkerLaunchPanel
-        title={props.forkHeader ? 'Fork agent' : 'New agent'}
-        worker={worker}
-        submitting={submitting.loading()}
-        error={error()}
-        onSubmit={handleSubmit}
-        setupNotice={<BlockedReasonNotice reason={blockedReason()} />}
-      >
-        <Show when={unavailableProvider()}>
-          {provider => <p class={css.alertBanner} role="alert">{`${agentProviderLabel(provider())} is unavailable on this Worker.`}</p>}
-        </Show>
-        <BlockedReasonNotice reason={blockedReason()} />
-        <LauncherContextBar>
-          <Show when={!props.fixedWorkerId?.()}>
-            <WorkerSelector
-              state={worker}
-              variant="chip"
-              {...(props.onPickerClose
-                ? { onClose: props.onPickerClose }
-                : {})}
-            />
-          </Show>
-          <LaunchDirectories
-            binding={props.launch}
-            location={worker}
-            tree={tree}
-            repoGitStore={props.repoGitStore}
-            agent
-            additionalDirectoryCapability={additionalDirectoryCapability()}
-            retryProviderDiscovery={picker.onRefresh}
-            {...(props.onPickerClose
-              ? { onClose: props.onPickerClose }
-              : {})}
-          />
-          <Show when={!form.scratch && form.directoryChoice !== 'retained' && worker.workingDir()}>
-            <WorkerGitOptionsSection
-              worker={worker}
-              pathInfo={pathInfo}
-              gitMode={gitMode}
-              tree={tree}
-              branchResetNonce={branchResetNonce}
-              {...(props.onPickerClose
-                ? { onClose: props.onPickerClose }
-                : {})}
-            />
-          </Show>
-          <LaunchOptionsDisclosure
-            open={form.optionsOpen}
-            onOpenChange={open => edit({ optionsOpen: open }, false)}
-            hasError={optionsHasError()}
-            overrides={optionsOverrides()}
-            defaultHint={optionsHint()}
-          >
-            <Show when={props.parentOptions}><TabParentPicker draft={parentDraft} disabled={submitting.loading()} /></Show>
-            <TitleInput state={title} />
-            <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={setStartupValue} disabled={submitting.loading()} />
-            <Show when={!props.forkHeader && !form.scratch}>
-              <ResumeSessionField state={sessionId} workerId={worker.workerId()} workingDir={worker.workingDir()} agentProvider={agentProvider()} />
-            </Show>
-          </LaunchOptionsDisclosure>
-        </LauncherContextBar>
-      </WorkerLaunchPanel>
     </>
   )
 }

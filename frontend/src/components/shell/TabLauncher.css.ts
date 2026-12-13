@@ -339,9 +339,6 @@ export const suggestionPath = style({
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
   lineHeight: 1.3,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
 })
 
 export const suggestionIconSlot = style({
@@ -489,14 +486,24 @@ export const statusBanner = style({
 export const actions = style([
   line,
   {
-    'justifyContent': 'flex-end',
-    'paddingBlock': 'var(--space-1)',
-    'backgroundColor': 'var(--background)',
-    '@container': {
-      [narrowLauncher]: { flexDirection: 'column', alignItems: 'stretch' },
-    },
+    justifyContent: 'flex-end',
+    paddingBlock: 'var(--space-1)',
+    backgroundColor: 'var(--background)',
   },
 ])
+
+export const createMoreToggle = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  selectors: {
+    '&[aria-pressed="true"]': {
+      backgroundColor: 'var(--secondary)',
+      borderColor: 'var(--primary)',
+      color: 'var(--foreground)',
+    },
+  },
+})
 
 export const choices = style({
   'display': 'grid',

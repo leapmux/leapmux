@@ -21,7 +21,13 @@ describe('normalizeMediaTarget', () => {
 })
 
 describe('parseMediaSelection', () => {
-  it.each(['launcher-browser', 'checkout-pins', 'agent-directories'])('selects only the %s screenshot in the dialogs group', (name) => {
+  it.each([
+    'launcher-browser',
+    'launcher-model-picker',
+    'launcher-git-options',
+    'checkout-pins',
+    'agent-directories',
+  ])('selects only the %s screenshot in the dialogs group', (name) => {
     const plan = parseMediaSelection([name])
     expect(plan.mode).toBe('run')
     if (plan.mode !== 'run')

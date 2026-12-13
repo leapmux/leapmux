@@ -58,7 +58,7 @@ All branch actions run on the Worker hosting that repository and are disabled wh
 Create new worktree branches from committed state only (leaving uncommitted edits behind) in `<repo>-worktrees/<branch>`.
 {{< /tip-of-the-day >}}
 
-{{< screenshot src="new-agent-dialog" alt="Agent launcher with the selected primary repository" caption="Choose the primary repository before choosing a Git action." >}}
+{{< screenshot src="launcher-git-options" alt="Git mode dropdown open from the Agent launcher context bar showing Use current state, Switch to branch, Create new branch, Create new worktree, and Use existing worktree" caption="Open the Git chip in the launcher context bar to pick any of the five Git modes for the primary checkout." >}}
 
 The Agent and Terminal launchers offer five Git modes for the primary checkout. Additional folders keep their current branches. Each agent appears once under its primary location.
 

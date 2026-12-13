@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import FilePlus from 'lucide-solid/icons/file-plus'
+import { PathTail } from '~/components/common/PathTail'
 import { relativizePath } from '~/lib/paths'
 import { pluralize } from '~/lib/plural'
 import { toolInputPath, toolInputText } from '../../toolStyles.css'
@@ -18,7 +19,7 @@ export function renderWriteTitle(path: string | undefined, content: string | und
     : ''
   return (
     <>
-      <span class={toolInputPath}>{relativizePath(path, cwd, homeDir)}</span>
+      <PathTail path={relativizePath(path, cwd, homeDir)} class={toolInputPath} mutedPrefix tooltip={path} />
       <span class={toolInputText}>{lineStr}</span>
     </>
   )

@@ -1,49 +1,52 @@
 import { style } from '@vanilla-extract/css'
+import { chipBase } from '~/styles/shared.css'
 
-export const trigger = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: '3px',
-  maxWidth: '260px',
-  minWidth: '96px',
-  height: '28px',
-  padding: '0 4px',
-  borderRadius: 'var(--radius-medium)',
-  border: '1px solid transparent',
-  backgroundColor: 'transparent',
-  color: 'var(--foreground)',
-  fontFamily: 'var(--font-sans)',
-  fontSize: '12px',
-  fontWeight: 'var(--font-medium)',
-  cursor: 'pointer',
-  whiteSpace: 'nowrap',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  transition: 'background-color 120ms ease, border-color 120ms ease',
-  selectors: {
-    '&:hover:not(:disabled)': {
-      backgroundColor: 'var(--muted)',
-      borderColor: 'var(--border)',
-    },
-    '&:focus-visible': {
-      outline: '2px solid var(--ring)',
-      outlineOffset: '1px',
-    },
-    '&:disabled': {
-      opacity: 0.65,
-      cursor: 'default',
-    },
-    '&[data-compact="true"]': {
-      maxWidth: '150px',
-      padding: '0 var(--space-1)',
+export const trigger = style([
+  chipBase,
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 'var(--space-1)',
+    maxWidth: '260px',
+    minWidth: '96px',
+    height: '28px',
+    padding: '2px var(--space-1)',
+    borderRadius: 'var(--radius-medium)',
+    color: 'var(--foreground)',
+    fontFamily: 'var(--font-sans)',
+    fontSize: 'var(--text-8)',
+    fontWeight: 'var(--font-medium)',
+    lineHeight: 1,
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    userSelect: 'none',
+    transition: 'background-color 120ms ease, color 120ms ease',
+    selectors: {
+      '&:hover:not(:disabled)': {
+        backgroundColor: 'var(--muted)',
+        color: 'var(--foreground)',
+      },
+      '&:focus-visible': {
+        outline: '2px solid var(--ring)',
+        outlineOffset: '1px',
+      },
+      '&:disabled': {
+        opacity: 0.65,
+        cursor: 'default',
+      },
+      '&[data-compact="true"]': {
+        maxWidth: '150px',
+        padding: '2px var(--space-1)',
+      },
     },
   },
-})
+])
 
 export const triggerLabel = style({
   display: 'inline-flex',
   alignItems: 'center',
-  gap: '3px',
+  gap: 'var(--space-1)',
   minWidth: 0,
   overflow: 'hidden',
   textOverflow: 'ellipsis',
@@ -60,7 +63,8 @@ export const triggerSep = style({
 })
 
 export const triggerModel = style({
-  color: 'var(--muted-foreground)',
+  color: 'var(--foreground)',
+  fontWeight: 'var(--font-normal)',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',

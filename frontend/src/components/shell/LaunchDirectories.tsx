@@ -15,6 +15,7 @@ import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show
 import { workerPrivate } from '~/api/workerRpc'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
+import { PathTail } from '~/components/common/PathTail'
 import { Tooltip } from '~/components/common/Tooltip'
 import { GitMode } from '~/hooks/useGitModeState'
 import { storageAccountId } from '~/lib/browserStorage'
@@ -402,7 +403,7 @@ export const LaunchDirectories: Component<{
           {(item) => {
             const label = splitQuickFolderLabel(item.path)
             return (
-              <Tooltip text={item.path}>
+              <Tooltip text={item.path} showWhen="clipped">
                 <button
                   type="button"
                   class={`outline ${css.suggestionButton}`}
@@ -417,7 +418,7 @@ export const LaunchDirectories: Component<{
                   <span class={css.suggestionText}>
                     <span class={css.suggestionName}>{label.name}</span>
                     <Show when={label.parent}>
-                      <span class={css.suggestionPath}>{label.parent}</span>
+                      <PathTail path={label.parent} class={css.suggestionPath} />
                     </Show>
                   </span>
                 </button>
@@ -502,12 +503,27 @@ export const LaunchDirectories: Component<{
       return 'Choose folder'
     return splitQuickFolderLabel(dir).name || dir
   }
-  const hasSecondaryDirectoryRow = () =>
-    Boolean(
-      additionalDirs().length > 0
-      || showAddFolder()
-      || canShowScratchButton(),
-    )
+  const renderScratchTriggers = (closeFirst: boolean) => (
+    <Show when={props.agent}>
+      <div class={css.scratchInventoryTriggerRow}>
+        <Show when={canShowScratchButton()} fallback={<span />}>
+          <button type="button" class={css.subtleGhostAction} onClick={scratch}>
+            <Icon icon={Box} size="xs" />
+            Use Scratch folder
+          </button>
+        </Show>
+        <button
+          type="button"
+          class={css.subtleGhostAction}
+          disabled={busy()}
+          onClick={() => reloadScratchInventory(closeFirst)}
+        >
+          <Icon icon={Clock} size="xs" />
+          Previous Scratch folders
+        </button>
+      </div>
+    </Show>
+  )
 
   return (
     <div class={contextCss.chipSection}>
@@ -549,7 +565,9 @@ export const LaunchDirectories: Component<{
               >
                 <button
                   type="button"
-                  class={contextCss.chip}
+                  class={showAddFolder()
+                    ? `${contextCss.chip} ${contextCss.chipJoinedStart}`
+                    : contextCss.chip}
                   data-testid="choose-primary"
                   data-full-path={form().workingDir || undefined}
                   data-active={isScratch()
@@ -604,60 +622,46 @@ export const LaunchDirectories: Component<{
                 label: 'Cancel',
               })}
             </Show>
-            <Show when={props.agent}>
-              <div class={css.scratchInventoryTriggerRow}>
-                <Show when={canShowScratchButton()} fallback={<span />}>
-                  <button type="button" class={css.subtleGhostAction} onClick={scratch}>
-                    <Icon icon={Box} size="xs" />
-                    Use Scratch folder
-                  </button>
-                </Show>
-                <button
-                  type="button"
-                  class={css.subtleGhostAction}
-                  disabled={busy()}
-                  onClick={() => reloadScratchInventory(true)}
-                >
-                  <Icon icon={Clock} size="xs" />
-                  Previous Scratch folders
-                </button>
-              </div>
-            </Show>
+            {renderScratchTriggers(true)}
           </DropdownMenu>
+        </Show>
+        <Show when={showAddFolder()}>
+          <Tooltip text="Add folder">
+            <button
+              type="button"
+              class={contextCss.chipIconAddon}
+              aria-label="Add folder"
+              disabled={!canLaunchWithAdditionalDirs(props.additionalDirectoryCapability)}
+              onClick={() => pick('extra')}
+            >
+              <Icon icon={Plus} size="xs" />
+            </button>
+          </Tooltip>
         </Show>
       </div>
 
-      <Show when={hasSecondaryDirectoryRow()}>
+      <Show when={additionalDirs().length > 0}>
         <div class={contextCss.secondaryRow}>
           <For each={additionalDirs()}>
             {(dir, index) => (
               <span class={contextCss.dirPill}>
                 <Icon icon={Folder} size="xs" class={contextCss.chipIcon} />
-                <Tooltip text={dir}>
-                  <span class={contextCss.dirPillPath}>{dir}</span>
-                </Tooltip>
-                <button type="button" class={contextCss.dirPillAction} onClick={() => change('promote', index())}>Make primary</button>
-                <button type="button" class={contextCss.dirPillAction} aria-label={`Remove ${dir}`} onClick={() => change('remove', index())}>Remove</button>
+                <PathTail
+                  path={dir}
+                  class={contextCss.dirPillPath}
+                  mutedPrefix
+                  strongName
+                  tooltip
+                  data-testid="additional-directory"
+                  data-full-path={dir}
+                />
+                <span class={contextCss.dirPillActions}>
+                  <button type="button" class={contextCss.dirPillAction} onClick={() => change('promote', index())}>Make primary</button>
+                  <button type="button" class={contextCss.dirPillRemove} aria-label={`Remove ${dir}`} onClick={() => change('remove', index())}>Remove</button>
+                </span>
               </span>
             )}
           </For>
-          <Show when={showAddFolder()}>
-            <button
-              type="button"
-              class={contextCss.subtleActionChip}
-              disabled={!canLaunchWithAdditionalDirs(props.additionalDirectoryCapability)}
-              onClick={() => pick('extra')}
-            >
-              <Icon icon={Plus} size="xs" />
-              Add folder
-            </button>
-          </Show>
-          <Show when={canShowScratchButton()}>
-            <button type="button" class={contextCss.subtleActionChip} onClick={scratch}>
-              <Icon icon={Box} size="xs" />
-              Scratch
-            </button>
-          </Show>
         </div>
       </Show>
 
@@ -691,6 +695,9 @@ export const LaunchDirectories: Component<{
               label: 'Cancel selection',
               markInlineCancel: true,
             })}
+            <Show when={!form().workingDir && !isScratch()}>
+              {renderScratchTriggers(false)}
+            </Show>
           </Show>
 
           <Show when={props.agent && additionalDirs().length > 0}>

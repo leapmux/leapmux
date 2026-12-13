@@ -4,6 +4,7 @@ import type { DiffInput, StructuredPatchHunk } from '../diff/diffTypes'
 import type { FileEditDiff } from '../model/fileEditDiff'
 import type { DiffRenderActions, ToolResultRenderContext } from '../renderContext'
 import { createMemo, Show } from 'solid-js'
+import { PathTail } from '~/components/common/PathTail'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
 import { memoizeByObject } from '~/lib/memoizeByObject'
 import { relativizePath } from '~/lib/paths'
@@ -92,15 +93,11 @@ export function FileEditDiffTitle(props: { source: FileEditDiff, context?: ToolR
     <span class={fileEditTitle}>
       <Show when={props.source.previousPath && props.source.previousPath !== props.source.filePath}>
         <>
-          <span class={toolInputPath}>
-            {path(props.source.previousPath!)}
-            {' '}
-            →
-          </span>
-          {' '}
+          <PathTail path={path(props.source.previousPath!)} class={toolInputPath} mutedPrefix tooltip={props.source.previousPath!} />
+          <span class={toolInputText}>{' → '}</span>
         </>
       </Show>
-      <span class={toolInputPath}>{path(props.source.filePath)}</span>
+      <PathTail path={path(props.source.filePath)} class={toolInputPath} mutedPrefix tooltip={props.source.filePath} />
       <Show when={props.source.operation === 'delete'}>
         {' '}
         <span class={toolInputText}>(deleted)</span>

@@ -949,7 +949,7 @@ export async function captureRemoteWorkersClip(
       await recorder.wait(700)
 
       await recorder.clickLocator(launcher.getByRole('button', { name: 'Use folder', exact: true }), 300)
-      await recorder.clickLocator(launcher.locator('summary').filter({ hasText: 'Options' }), 280)
+      await recorder.clickLocator(launcher.getByTestId('launcher-options'), 280)
       await titleInput.fill('train-shell')
       await recorder.clickLocator(launcher.getByTestId('launch-terminal'), 320)
       await launcher.waitFor({ state: 'hidden', timeout: 15_000 })
@@ -1019,18 +1019,11 @@ export async function captureRemoteWorkersClip(
           await tabClose.evaluate((el: HTMLElement) => el.click())
           const confirmDialog = p.locator('dialog[open]').first()
           if (await confirmDialog.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) {
-            const busyBtn = confirmDialog.locator('[data-testid="busy-tab-close-confirm"]')
-            if (await busyBtn.isVisible().catch(() => false)) {
-              await busyBtn.click()
-            }
-            else {
-              // LastTabCloseDialog uses a two-step ConfirmButton: click once to arm, once to confirm.
-              const closeAnyway = confirmDialog.locator('button[data-variant="danger"]').last()
-              await closeAnyway.click()
-              await p.waitForTimeout(100)
-              if (await confirmDialog.isVisible().catch(() => false))
-                await closeAnyway.click()
-            }
+            const confirmBtn = confirmDialog.locator('[data-testid="busy-tab-close-confirm"], button:has-text("Close anyway"), button[data-variant="danger"]').last()
+            await confirmBtn.click()
+            await p.waitForTimeout(100)
+            if (await confirmDialog.isVisible().catch(() => false))
+              await confirmBtn.click()
           }
           await remoteTab.waitFor({ state: 'detached', timeout: 10_000 })
           await layoutSaved

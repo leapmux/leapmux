@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import FileSymlink from 'lucide-solid/icons/file-symlink'
+import { PathTail } from '~/components/common/PathTail'
 import { relativizePath } from '~/lib/paths'
 import { toolInputPath, toolInputText } from '../../toolStyles.css'
 import { fileChangeRenderer } from './fileChanges'
@@ -16,13 +17,15 @@ export function renderMoveTitle(source: string | undefined, destination: string 
   if (!source && !destination)
     return null
   const show = (path: string) => relativizePath(path, context?.workingDir, context?.homeDir)
-  if (!source || !destination)
-    return <span class={toolInputPath}>{show(source || destination!)}</span>
+  if (!source || !destination) {
+    const only = source || destination!
+    return <PathTail path={show(only)} class={toolInputPath} mutedPrefix tooltip={only} />
+  }
   return (
     <>
-      <span class={toolInputPath}>{show(source)}</span>
+      <PathTail path={show(source)} class={toolInputPath} mutedPrefix tooltip={source} />
       <span class={toolInputText}>{' → '}</span>
-      <span class={toolInputPath}>{show(destination)}</span>
+      <PathTail path={show(destination)} class={toolInputPath} mutedPrefix tooltip={destination} />
     </>
   )
 }

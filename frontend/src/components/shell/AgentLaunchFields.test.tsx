@@ -285,7 +285,7 @@ describe('AgentLaunchFields directory support', () => {
     await waitFor(() => expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('Muse'))
     expect(screen.getByRole('radio', { name: 'Use native trust' })).toHaveAttribute('aria-checked', 'true')
 
-    fireEvent.click(screen.getByRole('button', { name: /^Scratch$/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use Scratch folder' }))
     vi.mocked(workerAgent.openAgent).mockRejectedValueOnce(new Error('The provider refused workspace trust.'))
     fireEvent.click(await findCreateButton())
     expect(await screen.findByRole('alert')).toHaveTextContent('The provider refused workspace trust.')

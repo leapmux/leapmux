@@ -27,11 +27,11 @@ Keep private paths out of workspace titles — the Hub can read workspace titles
 
 {{< screenshot src="new-workspace-dialog" alt="New workspace with the title and destination section" caption="Create the workspace before choosing what to run." >}}
 
-Open the **New workspace** dialog in one of three ways:
+When no workspace is open, LeapMux shows the **New tab** launcher directly on the canvas — launching an agent, terminal, or browser tab automatically creates a new workspace with a generated three-word name. To create a named workspace up front, open the **New workspace** dialog in one of three ways:
 
 1. Open the **`⋯`** actions menu on any non-archived workspace section header (such as **In progress**) and choose **New workspace...**.
 2. Open that same **`⋯`** menu and pick a repository under **New workspace in** to pre-fill the Worker, path, and last-used git mode for a recent repository.
-3. Press `⌥⌘N` / `Ctrl+Alt+N` when no dialog is open (or click **Create a new workspace...** on the empty canvas).
+3. Press `⌥⌘N` / `Ctrl+Alt+N` when no dialog is open.
 
 Keep the suggested title or enter a nonblank title. Choose **Create** to add an empty workspace to the selected section. The title is visible to the Hub. Keep private paths and prompts out of it.
 
@@ -148,7 +148,7 @@ Deletion is permanent and cannot be undone. Use **Archive** when you want to sto
 Switch workspaces without losing typed composer or New Tab drafts — LeapMux restores your last active workspace on reload.
 {{< /tip-of-the-day >}}
 
-Select a workspace title to switch. A local draft keeps its text across switches. Archiving keeps pins and draft text but prevents launch. After deletion, copy any recovered text before reloading or discarding it.
+Select a workspace title to switch. A local draft keeps its text across switches and reloads. Archiving keeps pins and draft text but prevents launch. After deletion, recovered draft text stays available across reloads until you copy or discard it.
 
 Your browser remembers the last active workspace per account and restores it on reload. If that workspace was deleted from another device, LeapMux falls back to your first non-archived workspace.
 

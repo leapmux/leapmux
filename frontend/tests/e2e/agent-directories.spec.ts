@@ -19,9 +19,9 @@ test('keeps Scratch folders across process restart and reopens the exact saved d
   const openScratch = async () => {
     await waitForActiveTabContext(page)
     const form = await openAgentLauncher(page)
-    const scratchBtn = form.getByRole('button', { name: 'Scratch', exact: true })
+    const scratchBtn = form.getByRole('button', { name: 'Use Scratch folder', exact: true })
     if (!await scratchBtn.isVisible())
-      await form.getByTestId('primary-directory').click()
+      await form.getByTestId('choose-primary').click()
     await scratchBtn.click()
     const confirm = page.getByRole('dialog', { name: 'Confirm draft change' })
     if (await confirm.isVisible())

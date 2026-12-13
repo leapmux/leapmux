@@ -31,14 +31,12 @@ export const helperText = style({
   lineHeight: 1.4,
 })
 
-export const repoCard = style({
+export const repoSection = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-2)',
-  backgroundColor: 'var(--card)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  padding: 'var(--space-3)',
+  paddingTop: 'var(--space-3)',
+  borderTop: '1px solid var(--border)',
   minWidth: 0,
 })
 

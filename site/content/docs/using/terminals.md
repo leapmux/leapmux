@@ -35,7 +35,7 @@ Press [[cmd:app.newTerminal]] for an instant shell in the active directory, or [
 
 Press `⌘T` / `Ctrl+T` or click the terminal icon for a shell in the active tab's directory. You can pick a specific shell from the menu beside **+**. If the Worker or folder is unknown, LeapMux opens the launcher.
 
-Click **+** and choose **Terminal**, or press `⇧⌘T` / `Ctrl+Shift+T`. Choose a Worker, a shell and a working folder. Expand **Options** for the title and parent. Review any Git action, then click **Open terminal**. Changing directories inside the shell leaves its launch checkout unchanged.
+Click **+** and choose **Terminal**, or press `⇧⌘T` / `Ctrl+Shift+T`. Choose a Worker, a shell, and a working folder from the context chip bar. Expand **Options** to set a title, choose a parent tab, or specify a subdirectory under **Start shell in**. Review any Git action, then click **Open terminal** (or press `Enter` or `⌘Enter` / `Ctrl+Enter`). Toggle **Create more** (or press `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple terminals in the background while keeping the draft open. Changing directories inside the shell leaves its launch checkout unchanged.
 
 {{< screenshot src="new-terminal-dialog" alt="Terminal launcher with a Worker, shell and working folder" caption="Review the directory and shell before selecting Open terminal." >}}
 
@@ -43,9 +43,9 @@ Click **+** and choose **Terminal**, or press `⇧⌘T` / `Ctrl+Shift+T`. Choose
 | --- | --- |
 | **Worker** | Selects which online Worker hosts the shell. |
 | **Shell** | Picks any shell discovered on the Worker, with a refresh button to re-scan. |
-| **Working Directory** | Browses the Worker's filesystem or accepts a typed path, with **Go to home directory**, hidden-files toggle, and a Windows drive selector. |
-| **Title** | Tab title (pre-filled with a random `Terminal <Name>`). |
+| **Folder** | Picks a Pinned or Recent folder, browses the Worker's filesystem, or accepts a typed path with **Go to home directory**, hidden-files toggle, and a Windows drive selector. |
 | **Git options** | Appears inside git repositories to switch branches or launch in a new or existing linked worktree. |
+| **Options** | Holds parent placement, custom tab title (pre-filled with a random `Terminal <Name>`), and **Start shell in** subdirectory. |
 
 To open terminals from scripts or agents, use `leapmux terminal open` (including `--command` to run an initial command inside the interactive shell after startup files load). See [CLI Guide](/docs/using/cli-guide/) and [Control Command Reference — Terminals](/docs/reference/commands/terminals/).
 

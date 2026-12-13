@@ -738,10 +738,20 @@ async function captureDialogsAndMenus(
 
   // 9. One local draft exercises all modes without launching any processes.
   const launcher = visibleLauncher(page)
-  const viewport = { ...VIEWPORT, height: 1560 }
-  await page.setViewportSize(viewport)
+  const viewport = {
+    width: Math.max(VIEWPORT.width, 1560),
+    height: 1560,
+  }
   try {
     await tile0.locator('[data-testid="new-tab-button"]:visible').click()
+    const fullViewBtn = launcher.getByRole('button', { name: 'Full view' })
+    if (await fullViewBtn.isVisible().catch(() => false)) {
+      await fullViewBtn.click()
+      await page.locator('[data-testid="launcher-full-view"][data-launcher-overlay-open="true"]').waitFor({ state: 'visible', timeout: 5_000 })
+      await page.waitForTimeout(250)
+    }
+    await page.setViewportSize(viewport)
+    await page.waitForTimeout(150)
     const content = launcher.locator(':scope > div').first()
     const launcherClip = async () => {
       await launcher.evaluate(element => element.scrollTo(0, 0))
@@ -756,11 +766,37 @@ async function captureDialogsAndMenus(
         height: box.height + 24,
       }, viewport)
     }
-    await launcher.getByTestId('agent-provider-selector-trigger').click()
-    await page.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).filter({ visible: true }).click()
+    const launcherWithPopoverClip = async (popover: Locator, name: string) => {
+      await launcher.evaluate(element => element.scrollTo(0, 0))
+      await page.mouse.move(0, 0)
+      const base = await requireBox(content, 'launcher contents')
+      const menu = await requireBox(popover, name)
+      const combined = unionRects(base, menu)
+      return clampClip({
+        x: combined.x - 16,
+        y: combined.y - 12,
+        width: combined.width + 32,
+        height: combined.height + 24,
+      }, viewport)
+    }
+    await launcher.getByTestId('launcher-model-picker-trigger').click()
+    const modelMenu = page.getByTestId('launcher-model-picker-menu').filter({ visible: true }).first()
+    await modelMenu.waitFor({ state: 'visible', timeout: 10_000 })
+    await page.waitForTimeout(150)
+    await snap(page, 'launcher-model-picker', theme, () => launcherWithPopoverClip(modelMenu, 'model picker menu'), recorded)
+    await page.locator(`[data-testid="agent-provider-option-${AgentProvider.CLAUDE_CODE}"], [data-testid^="launcher-model-option-${AgentProvider.CLAUDE_CODE}-"]`).filter({ visible: true }).first().click()
+    await modelMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
     await launcher.locator('[data-testid="launcher-editor"] .ProseMirror').fill('Add a rate limit to the checkout endpoint and test the retry response.')
-    await launcher.getByRole('radio', { name: 'Use current state' }).click()
     await snap(page, 'new-agent-dialog', theme, launcherClip, recorded)
+    const gitTrigger = launcher.getByTestId('git-mode-trigger')
+    await gitTrigger.waitFor({ state: 'visible', timeout: 10_000 })
+    await gitTrigger.click()
+    const gitMenu = page.locator('[popover][aria-label="Git options"]:visible').first()
+    await gitMenu.waitFor({ state: 'visible', timeout: 10_000 })
+    await page.waitForTimeout(150)
+    await snap(page, 'launcher-git-options', theme, () => launcherWithPopoverClip(gitMenu, 'git mode menu'), recorded)
+    await page.keyboard.press('Escape')
+    await gitMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
     await launcher.getByRole('button', { name: 'Add folder' }).click()
     const path = launcher.getByPlaceholder('Enter path...')
     await path.fill(extraDirectory)
@@ -771,15 +807,19 @@ async function captureDialogsAndMenus(
 
     // 10. Terminal and Browser retain their own settings.
     await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
-    await launcher.locator('summary').filter({ hasText: 'Options' }).click()
+    await launcher.getByTestId('launcher-options').click()
     await fillSuggestedTitle(launcher, 'Terminal Tim')
     await launcher.getByTestId('launch-terminal').waitFor({ state: 'visible' })
     await snap(page, 'new-terminal-dialog', theme, launcherClip, recorded)
     await launcher.getByRole('radio', { name: 'Browser', exact: true }).click()
     await launcher.getByLabel('URL', { exact: true }).fill('http://localhost:5173/checkout')
     await snap(page, 'launcher-browser', theme, launcherClip, recorded)
-    await launcher.getByRole('button', { name: 'Close', exact: true }).click()
-    await page.getByRole('dialog', { name: 'Confirm draft change' }).getByRole('button', { name: 'Continue' }).click()
+    const exitFullViewBtn = page.getByRole('button', { name: 'Exit full view' })
+    if (await exitFullViewBtn.isVisible().catch(() => false)) {
+      await exitFullViewBtn.click()
+      await page.locator('[data-testid="launcher-full-view"]').waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+    }
+    await tile0.locator('[data-testid="draft-tab"][data-selected="true"] [data-testid="tab-close"]').click()
     await launcher.waitFor({ state: 'hidden' })
   }
   finally {

@@ -27,13 +27,15 @@ Every provider supports live chat and streamed tool calls. LeapMux disables buil
 Press [[cmd:app.newAgent]] to launch an agent in the active folder, or [[cmd:app.configureAgentTab]] to pick options first.
 {{< /tip-of-the-day >}}
 
-Click **+** and choose **Agent**, or press `⇧⌘N` / `Ctrl+Shift+N`. The focused tile of an empty workspace already shows the launcher. Choose an online Worker, an installed provider and a folder. Review the suggested path, especially after switching Workers.
+Click **+** and choose **Agent**, or press `⇧⌘N` / `Ctrl+Shift+N`. The focused tile of an empty workspace — and the welcome screen when no workspace exists — already shows the launcher. Type your opening prompt into the Markdown composer at the top, or attach images and files by clicking the attach button, pasting from the clipboard, or dropping files onto the editor.
 
-{{< screenshot src="new-agent-dialog" alt="Agent launcher with a prompt, provider and working folder" caption="Write a first message or open an agent with an empty prompt." >}}
+{{< screenshot src="new-agent-dialog" alt="Agent launcher with a prompt-first Markdown composer, provider/model and option chips, and Worker/folder context bar" caption="Write a first message, tune model and permission options before launch, or open an agent with an empty prompt." >}}
 
-**Send** starts the agent with the text you entered. The text is a message, even if it looks like a command or URL. Leave the prompt blank to choose **Open without sending**. For a quick launch in the active tab's directory, use a provider button or `⌘N` / `Ctrl+N`.
+Use the composer footer to pick a **provider and model** across installed providers, set **reasoning effort**, **mode**, and **permission presets** before launch, or toggle **Create more** (also triggered by `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple agents in the background while keeping the draft open. **Send** (or `⌘Enter` / `Ctrl+Enter`) starts the agent with your prompt and attachments; leave both empty to choose **Open without sending**. For a quick launch in the active tab's directory, use a provider button or `⌘N` / `Ctrl+N`.
 
-Expand **Options** to set a title, choose a parent or resume a session. Startup options depend on your provider. For example, Muse Code can ask about workspace trust. Check the provider's active settings in the composer after launch. Choose a branch or worktree under [Git options](/docs/using/worktrees-and-branches/).
+{{< screenshot src="launcher-model-picker" alt="Searchable cross-provider model picker popover open from the Agent launcher composer footer" caption="Switch providers and models before launch from one searchable picker in the composer footer." >}}
+
+Above the composer, use the context chip bar to pick an online **Worker**, a **folder** (from Pinned and Recent suggestions, the directory browser, **Use Scratch folder**, or **`+`** to add another folder), and [Git options](/docs/using/worktrees-and-branches/). Review the suggested path, especially after switching Workers. Expand **Options** to set a custom title, choose a parent tab, adjust provider startup options (such as workspace trust), or resume an existing session.
 
 ### Working folders
 
@@ -41,7 +43,7 @@ Expand **Options** to set a title, choose a parent or resume a session. Startup 
 Use Add folder in the agent launcher to add extra directories, and Make primary to swap the main working directory.
 {{< /tip-of-the-day >}}
 
-Choose **Add folder** to request access to another directory. One folder is always **Primary**. It determines the working directory, Git actions, session list and sidebar row. **Make primary** exchanges two roles. Make another folder primary before removing the current primary.
+Choose **`+`** (**Add folder**) next to the folder chip to request access to another directory. One folder is always **Primary**. It determines the working directory, Git actions, session list and sidebar row. **Make primary** exchanges two roles. Make another folder primary before removing the current primary.
 
 {{< screenshot src="agent-directories" alt="Primary and additional folders with Make primary and Remove controls" caption="Check the full path of every folder before giving it to an agent." >}}
 
@@ -53,7 +55,7 @@ Support can differ for a new session, a resumed session and a fork. Some provide
 Pick Scratch in the launcher for a new folder on a Worker, and reopen its files later via Previous Scratch folders.
 {{< /tip-of-the-day >}}
 
-Choose **Scratch** to start in a new folder on this Worker. Switching to Scratch clears the selected folders after confirmation. You cannot combine it with Git setup, resume or a history fork. Files stay on the Worker after you close the agent or delete its workspace. Use **View folders** in the close notice or **Previous Scratch folders** in the launcher to reopen a folder. Use **Files** to save a copy elsewhere.
+Open the folder picker and choose **Use Scratch folder** to start in a new folder on this Worker. Switching to Scratch clears the selected folders after confirmation. You cannot combine it with Git setup, resume or a history fork. Files stay on the Worker after you close the agent or delete its workspace. Use **View folders** in the close notice or **Previous Scratch folders** in the folder picker to reopen a folder. Use **Files** to save a copy elsewhere.
 
 ### Resuming sessions
 
