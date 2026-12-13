@@ -296,6 +296,7 @@ CREATE TABLE workspace_creation_requests (
     FOREIGN KEY (owner_user_id, request_id) REFERENCES workspace_creation_keys(owner_user_id, request_id) ON DELETE CASCADE,
     FOREIGN KEY (workspace_id, owner_user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
 );
+CREATE INDEX idx_workspace_creation_requests_workspace ON workspace_creation_requests(workspace_id, owner_user_id);
 
 CREATE TABLE checkout_pin_reservations (
     pin_id TEXT PRIMARY KEY,
@@ -305,6 +306,7 @@ CREATE TABLE checkout_pin_reservations (
     FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_pin_expiry ON checkout_pin_reservations(expires_ms);
+CREATE INDEX idx_checkout_pin_reservations_owner ON checkout_pin_reservations(owner_user_id);
 
 -- Workspace-to-section placements. Workspace access is owner-only, so a
 -- workspace has at most one placement, keyed by workspace_id. The two

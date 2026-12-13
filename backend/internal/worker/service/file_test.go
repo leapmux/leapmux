@@ -1840,3 +1840,55 @@ func TestReadFileAndStatFile_NotFound(t *testing.T) {
 	assert.Equal(t, codeNotFound, sw.errors[0].code)
 	assert.Equal(t, "file not found", sw.errors[0].message)
 }
+
+func TestWorkerFileService_LiteralPathSemantics(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows forbids trailing spaces in path components")
+	}
+	svc, d, _ := setupTestService(t)
+	root := pathutil.Canonicalize(svc.HomeDir)
+	spacedDir := filepath.Join(root, "extra one ")
+	require.NoError(t, os.MkdirAll(spacedDir, 0o755))
+	spacedFile := filepath.Join(spacedDir, "note.txt")
+	require.NoError(t, os.WriteFile(spacedFile, []byte("hello literal space\n"), 0o644))
+
+	// StatFile preserves trailing spaces without requiring a synthetic "/".
+	sw := &testResponseWriter{channelID: testChannelID}
+	dispatch(d, leapmuxv1connect.WorkerFileServiceStatFileProcedure, &leapmuxv1.StatFileRequest{Path: spacedDir}, sw)
+	require.Empty(t, sw.errors)
+	require.Len(t, sw.responses, 1)
+	var statResp leapmuxv1.StatFileResponse
+	require.NoError(t, proto.Unmarshal(sw.responses[0].GetPayload(), &statResp))
+	assert.True(t, statResp.GetInfo().GetIsDir())
+	assert.Equal(t, spacedDir, statResp.GetCanonicalPath())
+
+	// ListDirectory, ReadFile, SearchFiles, and GlobFiles accept trailing-space directories literally.
+	lw := &testResponseWriter{channelID: testChannelID}
+	dispatch(d, leapmuxv1connect.WorkerFileServiceListDirectoryProcedure, &leapmuxv1.ListDirectoryRequest{Path: spacedDir}, lw)
+	require.Empty(t, lw.errors)
+	require.Len(t, lw.responses, 1)
+
+	rw := &testResponseWriter{channelID: testChannelID}
+	dispatch(d, leapmuxv1connect.WorkerFileServiceReadFileProcedure, &leapmuxv1.ReadFileRequest{Path: spacedFile}, rw)
+	require.Empty(t, rw.errors)
+	require.Len(t, rw.responses, 1)
+
+	fw := &testResponseWriter{channelID: testChannelID}
+	dispatch(d, leapmuxv1connect.WorkerFileServiceSearchFilesProcedure, &leapmuxv1.SearchFilesRequest{Path: spacedDir, Pattern: "literal space"}, fw)
+	require.Empty(t, fw.errors)
+	require.Len(t, fw.responses, 1)
+
+	gw := &testResponseWriter{channelID: testChannelID}
+	dispatch(d, leapmuxv1connect.WorkerFileServiceGlobFilesProcedure, &leapmuxv1.GlobFilesRequest{Path: spacedDir, Pattern: "*.txt"}, gw)
+	require.Empty(t, gw.errors)
+	require.Len(t, gw.responses, 1)
+
+	// Leading whitespace and control characters are rejected with PermissionDenied instead of silently stripped.
+	for _, bad := range []string{" " + spacedDir, spacedDir + "\x00"} {
+		bw := &testResponseWriter{channelID: testChannelID}
+		dispatch(d, leapmuxv1connect.WorkerFileServiceStatFileProcedure, &leapmuxv1.StatFileRequest{Path: bad}, bw)
+		require.Len(t, bw.errors, 1)
+		assert.Equal(t, codePermissionDenied, bw.errors[0].code)
+	}
+}

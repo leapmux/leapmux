@@ -15,7 +15,7 @@ import { GitMode } from '~/hooks/useGitModeState'
 import * as browserStorage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
-import { createDraftTabStore } from '~/stores/draftTabs.store'
+import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
@@ -341,7 +341,8 @@ describe('launch eligibility', () => {
   it.each(['worker', 'account', 'deletion'])('discards stale directory and selection results on %s change', change => withLauncher(async ({ a, b, launcher, drafts }) => {
     const read = deferred<string>()
     vi.spyOn(browserStorage, 'localStorageLoad').mockReturnValueOnce(read.promise)
-    const old = launcher.bind(a, 'browser')
+    drafts.update(a.id, { mode: 'agent' })
+    const old = launcher.bind(a, 'agent')
     const lookup = loadLaunchDirectory(old, 'host')
     const origin = drafts.originFor(b)
     const send = vi.fn()
@@ -535,7 +536,7 @@ describe('launch eligibility', () => {
       const stickyDraft = launcher.open('agent', { stickyKey }, a.tileId)!
       expect(stickyDraft.forms.agent.git?.mode).toBe(GitMode.CreateWorktree)
       expect(stickyDraft.forms.agent.initialGitMode).toBe(GitMode.CreateWorktree)
-      expect(stickyDraft.dirty).toBe(false)
+      expect(isDraftDirty(stickyDraft)).toBe(false)
     }
     finally {
       vi.useRealTimers()
@@ -545,18 +546,18 @@ describe('launch eligibility', () => {
     }
   }))
 
-  it('clears dirty when setParent reverts back to the origin parentTabId', () => withLauncher(async ({ first, drafts, launcher }) => {
+  it('clears dirty when setSharedParent reverts back to the origin parentTabId', () => withLauncher(async ({ first, drafts, launcher }) => {
     const d = drafts.openDraft({
       workspaceId: first,
       tileId: 'tile-parent',
       mode: 'agent',
       parentTabId: 'parent-1',
     })
-    expect(d.dirty).toBe(false)
-    launcher.setParent(d, null)
-    expect(d.dirty).toBe(true)
-    launcher.setParent(d, 'parent-1')
-    expect(d.dirty).toBe(false)
+    expect(isDraftDirty(d)).toBe(false)
+    launcher.setSharedParent(d, { placement: 'top-level', lastParentTabId: 'parent-1' })
+    expect(isDraftDirty(d)).toBe(true)
+    launcher.setSharedParent(d, { placement: 'child', status: 'selected', tabId: 'parent-1' })
+    expect(isDraftDirty(d)).toBe(false)
   }))
 
   it('captures and restores binary attachment cache before restoreDraft on Undo', () => withLauncher(async ({ first, drafts, launcher }) => {
@@ -779,5 +780,42 @@ describe('launch eligibility', () => {
     termOrigin!.onError(new ChannelError('rpc', 'Shell missing', { code: Code.InvalidArgument }))
     expect(drafts.get(detachedTermId)).toBeUndefined()
     expect(warnToast).toHaveBeenCalledTimes(2)
+  }))
+
+  it('persists sticky git mode for a non-origin repository when stickyGitKey is supplied', () => withLauncher(async ({ launcher, drafts, first, publisher }) => {
+    vi.spyOn(workerAgent, 'openAgent').mockImplementation(async (workerId, request) => {
+      const id = request.creation!.tabId!
+      return create(OpenAgentResponseSchema, {
+        agent: {
+          workerId,
+          id,
+          workingDir: '/other-repo',
+          scratchId: '',
+        },
+        publication: publisher.publish(TabType.AGENT, id, { workerId }),
+      })
+    })
+    const draft = launcher.open('agent', {
+      workspaceId: first,
+      workerId: 'host',
+      workingDir: '/origin-repo',
+      stickyKey: 'host:/origin-repo',
+    })!
+    drafts.edit(draft.id, {
+      workingDir: '/other-repo',
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'wt-other',
+        worktreeBranchError: null,
+        worktreeBaseBranch: 'refs/heads/main',
+      },
+    })
+    const stickySet = vi.spyOn(browserStorage, 'localStorageSet')
+    expect(await launcher.submit(draft, {
+      workerId: 'host',
+      request: { workingDir: '/other-repo' },
+      onError: vi.fn(),
+    }, undefined, { stickyGitKey: 'host:/other-repo' })).toBe(true)
+    expect(stickySet).toHaveBeenCalledWith('workspace-git-mode:host:/other-repo', 'create-worktree')
   }))
 })

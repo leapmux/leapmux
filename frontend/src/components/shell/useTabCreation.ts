@@ -201,19 +201,31 @@ function hashBytesFnv1aPair(data: Uint8Array): string {
 export function agentRequestKey(request: OpenAgentRequest): string {
   if (request.initialAttachments.length === 0)
     return toJsonString(OpenAgentRequestSchema, request)
-  const stripped = clone(OpenAgentRequestSchema, request)
-  stripped.initialAttachments = []
-  const attachmentDigest = request.initialAttachments.map(att => ({
+  const attachments = request.initialAttachments
+  const attachmentDigest = attachments.map(att => ({
     filename: att.filename,
     mimeType: att.mimeType,
     size: att.data.byteLength,
     hash: hashBytesFnv1aPair(att.data),
   }))
-  return `${toJsonString(OpenAgentRequestSchema, stripped)}|att:${JSON.stringify(attachmentDigest)}`
+  request.initialAttachments = []
+  let base: string
+  try {
+    base = toJsonString(OpenAgentRequestSchema, request)
+  }
+  finally {
+    request.initialAttachments = attachments
+  }
+  return `${base}|att:${JSON.stringify(attachmentDigest)}`
 }
 
 function captureAgentRequest(input: AgentTabCreation['request']): OpenAgentRequest {
-  const request = clone(OpenAgentRequestSchema, create(OpenAgentRequestSchema, input))
+  const { initialAttachments, ...rest } = input
+  const request = clone(OpenAgentRequestSchema, create(OpenAgentRequestSchema, rest))
+  if (initialAttachments?.length) {
+    // Copy attachment metadata without duplicating up to 10 MiB Uint8Array buffers.
+    request.initialAttachments = create(OpenAgentRequestSchema, { initialAttachments }).initialAttachments
+  }
   request.creation = undefined
   request.options = Object.fromEntries(Object.entries(request.options).sort(([left], [right]) => cmpStr(left, right)))
   return request
@@ -1059,12 +1071,38 @@ export function useTabCreation(options: UseTabCreationOptions) {
     return false
   }
 
+  function retireDraft(draftId: string): void {
+    for (const operation of [
+      ...operations.values(),
+    ]) {
+      if (operation.stage.kind !== 'tab_pending')
+        continue
+      const prepared = operation.stage.prepared
+      if (!prepared.sending && prepared.draftOrigin?.id === draftId)
+        retireOperation(operation)
+    }
+  }
+
+  function retireWorkspace(workspaceId: string): void {
+    for (const operation of [
+      ...operations.values(),
+    ]) {
+      if (operation.stage.kind !== 'tab_pending')
+        continue
+      const prepared = operation.stage.prepared
+      if (!prepared.sending && prepared.creation.placement.workspaceId === workspaceId)
+        retireOperation(operation)
+    }
+  }
+
   return {
     acceptsEarlyMetadata,
     capturePayloadOpenOrigin,
     openAgent,
     openTerminal,
     registerPayload,
+    retireDraft,
+    retireWorkspace,
     retryFileOpen,
     hasUnresolvedFileOpen: (identity: unknown) => Boolean(unresolvedViewAttempt(TabType.FILE, 'payload-open', identity)),
     retryArtifactOpen,

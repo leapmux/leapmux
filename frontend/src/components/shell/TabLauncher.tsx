@@ -1,16 +1,11 @@
 import type { Component } from 'solid-js'
 import type { Launcher } from './useLauncher'
 import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { Platform } from '~/lib/shortcuts/types'
 import type { DraftTab, LaunchMode } from '~/stores/draftTabs.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
 import ArrowUpRight from 'lucide-solid/icons/arrow-up-right'
-import FileText from 'lucide-solid/icons/file-text'
-import Globe from 'lucide-solid/icons/globe'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
-import Sparkles from 'lucide-solid/icons/sparkles'
-import Terminal from 'lucide-solid/icons/terminal'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
 import { browserEndpointIssue, BrowserLaunchFields } from '~/components/browser/BrowserLaunchFields'
@@ -23,12 +18,12 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { useThemeChooser } from '~/components/common/useThemeChooser'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
-import { formatShortcut } from '~/lib/shortcuts/display'
 import { themeStore } from '~/lib/themeStore'
-import { draftTabLabel } from '~/stores/draftTabs.store'
+import { draftFormError, draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { srOnly } from '~/styles/shared.css'
 import { AgentLaunchFields } from './AgentLaunchFields'
 import { ForkLaunchFields } from './ForkLaunchFields'
+import { findFolderCancelButton, hasOpenNonTooltipPopover, LAUNCH_MODE_ICONS, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX } from './launcherHelpers'
 import { PendingLaunches } from './PendingLaunches'
 import * as css from './TabLauncher.css'
 import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
@@ -37,32 +32,11 @@ import { TipOfTheDay } from './TipOfTheDay'
 import { launcherModes } from './useLauncher'
 import { openPreferences, setShowAboutDialog } from './UserMenuState'
 
-/** Format the Agent prompt shortcut hint for the active platform and Enter-key preference. */
-export function formatLauncherSendHint(enterSends: boolean, platform?: Platform): string {
-  const enter = formatShortcut('Enter', platform)
-  return enterSends
-    ? `${enter} to send · ${formatShortcut('Shift+Enter', platform)} for a new line`
-    : `${formatShortcut('$mod+Enter', platform)} to send · ${enter} for a new line`
-}
-
-/**
- * The prompt editor opens at 104px and grows to 320px before scrolling,
- * matching SetGoalDialog's ceiling while keeping the inline launcher compact.
- */
-export const PROMPT_MIN_HEIGHT_PX = 104
-export const PROMPT_MAX_HEIGHT_PX = 320
 const CRAMPED_MIN_WIDTH_PX = 440
 const CRAMPED_MIN_HEIGHT_PX = 420
 const FULL_VIEW_MIN_VIEWPORT_WIDTH_PX = 640
 const FULL_VIEW_MIN_VIEWPORT_HEIGHT_PX = 480
 const FULL_VIEW_MIN_GAIN_PX = 120
-
-const MODE_ICONS = {
-  agent: Sparkles,
-  terminal: Terminal,
-  browser: Globe,
-  file: FileText,
-} as const
 
 /**
  * True when a tile is too small to show the inline launcher comfortably AND
@@ -100,7 +74,9 @@ export const TabLauncher: Component<{
   const expandedInOverlay = () => !isOverlay() && launcher.isExpanded(draft.id)
   const openFullView = () => launcher.expand(draft.id)
   const closeFullView = () => launcher.collapse(draft.id)
-  const [tileSize, setTileSize] = createSignal({ width: 0, height: 0 })
+  const sameSize = (a: { width: number, height: number }, b: { width: number, height: number }) =>
+    a.width === b.width && a.height === b.height
+  const [tileSize, setTileSize] = createSignal({ width: 0, height: 0 }, { equals: sameSize })
   const [viewportSize, setViewportSize] = createSignal({
     width: typeof window === 'undefined'
       ? 0
@@ -108,7 +84,7 @@ export const TabLauncher: Component<{
     height: typeof window === 'undefined'
       ? 0
       : window.innerHeight,
-  })
+  }, { equals: sameSize })
   const cramped = createMemo(() =>
     !isOverlay()
     && launcher.canExpand(draft)
@@ -117,20 +93,19 @@ export const TabLauncher: Component<{
   const compactView = createMemo(() => cramped() && !expandedInOverlay())
   const showFullViewAction = createMemo(() => !isOverlay() && launcher.canExpand(draft) && viewportSize().width >= FULL_VIEW_MIN_VIEWPORT_WIDTH_PX)
   const showCompactQuickModes = createMemo(() =>
-    tileSize().width >= 230 && tileSize().height >= 120 && modes.length > 1 && !draft.dirty && draft.phase === 'editing')
+    tileSize().width >= 230 && tileSize().height >= 120 && modes.length > 1 && !isDraftDirty(draft) && draft.phase === 'editing')
   const showCompactHeader = createMemo(() => tileSize().width >= 180 && tileSize().height >= 110)
+  const compactModePills = createMemo(() => tileSize().width > 0 && tileSize().width <= 460)
   const modePillOptions = createMemo(() => {
-    const compact = tileSize().width > 0 && tileSize().width <= 460
-    if (!compact)
+    if (!compactModePills())
       return modes
-    const mapped = modes.map(choice => ({ ...choice, icon: MODE_ICONS[choice.key] }))
+    const mapped = modes.map(choice => ({ ...choice, icon: LAUNCH_MODE_ICONS[choice.key] }))
     return isPillOptions(mapped)
       ? mapped
       : modes
   })
   const readOnlineWorkers = () => registry?.workers().filter(w => w.online) ?? []
   const online = createMemo(readOnlineWorkers)
-  const form = () => draft.forms[draft.mode]
   const tabs = () => (draft.workspaceId
     ? props.view.forWorkspace(draft.workspaceId)
     : [])
@@ -147,28 +122,33 @@ export const TabLauncher: Component<{
   const showTipOfTheDay = createMemo(() => isWelcomeScreen() || !(tileSize().height > 0 && tileSize().height < 520))
   const close = () => launcher.close(draft)
   const blocked = () => launcher.blocked(draft)
-  const sharedParent = !!draft.origin.parentTabId && !draft.origin.forkId
+  const sharedParent = Boolean(draft.sharedParent)
   const sharedParentDraft = sharedParent
     ? createTabParentDraft(() => ({
         tabs: () => tabs().filter(tab => !!tab.workerId),
-        defaultParentId: draft.parentTabId ?? undefined,
+        initialChoice: untrack(() => draft.sharedParent),
         reportMissingParent: true,
-        initialPlacement: draft.parentTabId === null
-          ? 'top-level'
-          : 'child',
-        onSelection: id => launcher.setParent(draft, id),
+        onChoiceChange: (choice, user) => launcher.setSharedParent(draft, choice, user),
       }))
     : undefined
   if (sharedParentDraft) {
-    createEffect(on(() => draft.parentTabId, (id, previous) => {
-      if (id === undefined && previous)
-        sharedParentDraft.invalidate(previous)
+    if (draft.sharedParent?.placement === 'child' && draft.sharedParent.status === 'selected' && sharedParentDraft.unavailable())
+      launcher.setSharedParent(draft, { placement: 'child', status: 'unavailable' }, false)
+    createEffect(on(() => draft.sharedParent, (choice) => {
+      if (choice?.placement === 'child' && choice.status === 'unavailable' && !sharedParentDraft.unavailable())
+        sharedParentDraft.markUnavailable()
     }, { defer: true }))
   }
-  const parentOptions = { tabs }
+  const parentOptions = {
+    tabs,
+    ...(draft.origin.focusedTabId
+      ? { defaultParentId: draft.origin.focusedTabId }
+      : {}),
+  }
   let container: HTMLDivElement | undefined
   let checkedInitialAutoFull = false
   let focusPrompt: (() => void) | undefined
+  let submitForeground: (() => void) | undefined
   let submitBackground: (() => void) | undefined
   onMount(() => {
     if (isOverlay())
@@ -221,7 +201,7 @@ export const TabLauncher: Component<{
       onCleanup(() => window.removeEventListener('resize', syncViewport))
     }
   })
-  const openPicker = () => container?.querySelector<HTMLButtonElement>('[data-cancel-folder-selection]')
+  const openPicker = () => findFolderCancelButton(container)
   const statusText = () => {
     if (draft.phase === 'published')
       return 'Waiting for the workspace to show the new tab.'
@@ -274,12 +254,24 @@ export const TabLauncher: Component<{
     const workersLoaded = registry?.loaded()
     if ((mode === 'terminal' || mode === 'browser') && workersLoaded === false)
       return
-    queueMicrotask(() => {
-      if (!container?.isConnected || (!isOverlay() && drafts.selected(draft.tileId) !== draft) || draft.mode !== mode || container.contains(document.activeElement))
+    queueMicrotask(() => untrack(() => {
+      if (!container?.isConnected || draft.phase !== 'editing' || compactView() || expandedInOverlay() || props.closing
+        || (!isOverlay() && drafts.selected(draft.tileId) !== draft) || draft.mode !== mode || container.contains(document.activeElement)) {
         return
+      }
       focusPrimaryControl()
-    })
+    }))
   })
+  const renderCompactCloseButton = () => (
+    <Show when={isTileDraft()}>
+      <Tooltip text="Close" ariaLabel>
+        <button type="button" class={css.headerIconAction} onClick={close}>
+          <Icon icon={X} size="sm" />
+        </button>
+      </Tooltip>
+    </Show>
+  )
+  const panelLabelId = `launcher-label-${draft.id}`
   return (
     <div
       class={css.panel}
@@ -298,14 +290,13 @@ export const TabLauncher: Component<{
       id={expandedInOverlay()
         ? undefined
         : `launcher-${draft.id}`}
-      aria-label={expandedInOverlay()
+      aria-labelledby={expandedInOverlay()
         ? undefined
-        : draftTabLabel(draft)}
+        : panelLabelId}
       aria-hidden={expandedInOverlay()
         ? 'true'
         : undefined}
       onKeyDown={(e) => {
-        const hasOpenNonTooltipPopover = () => Boolean(document.querySelector('[popover]:popover-open:not([role="tooltip"])'))
         if (
           e.key === 'Enter'
           && (e.metaKey || e.ctrlKey)
@@ -322,15 +313,12 @@ export const TabLauncher: Component<{
             submitBackground()
             return
           }
-          const submitButton = draft.mode === 'agent'
-            ? container?.querySelector<HTMLButtonElement>('[data-testid="launch-agent"]')
-            : draft.mode === 'terminal'
-              ? container?.querySelector<HTMLButtonElement>('[data-testid="launch-terminal"]')
-              : draft.mode === 'browser'
-                ? container?.querySelector<HTMLButtonElement>('button[type="submit"]')
-                : container?.querySelector<HTMLButtonElement>('[data-testid="file-launch-action"]')
-          if (submitButton && !submitButton.disabled)
-            submitButton.click()
+          if (submitForeground) {
+            submitForeground()
+            return
+          }
+          if (draft.mode === 'file' && !blocked())
+            launcher.openFile(draft)
           return
         }
         // ProseMirror's captureKeyDown unconditionally calls preventDefault() on
@@ -358,6 +346,7 @@ export const TabLauncher: Component<{
       }}
     >
       <Show when={!expandedInOverlay()}>
+        <span id={panelLabelId} class={srOnly}>{draftTabLabel(draft)}</span>
         <Show
           when={!compactView()}
           fallback={(
@@ -365,7 +354,7 @@ export const TabLauncher: Component<{
               <Show when={showCompactHeader()}>
                 <div class={css.compactTileHeader}>
                   <h1 class={css.compactTileTitle}>
-                    {draft.dirty
+                    {isDraftDirty(draft)
                       ? 'Local draft'
                       : 'New tab'}
                   </h1>
@@ -386,18 +375,12 @@ export const TabLauncher: Component<{
                     >
                       <Icon icon={Maximize2} size="xs" />
                       <span>
-                        {draft.dirty
+                        {isDraftDirty(draft)
                           ? 'Resume draft'
                           : 'New tab'}
                       </span>
                     </button>
-                    <Show when={isTileDraft()}>
-                      <Tooltip text="Close" ariaLabel>
-                        <button type="button" class={css.headerIconAction} onClick={close}>
-                          <Icon icon={X} size="sm" />
-                        </button>
-                      </Tooltip>
-                    </Show>
+                    {renderCompactCloseButton()}
                   </div>
                 )}
               >
@@ -409,22 +392,16 @@ export const TabLauncher: Component<{
                         class={`outline ${css.compactTileButton}`}
                         data-testid={`launcher-quick-${choice.key}`}
                         onClick={() => {
-                          launcher.changeMode(draft, choice.key)
-                          openFullView()
+                          if (launcher.changeMode(draft, choice.key))
+                            openFullView()
                         }}
                       >
-                        <Icon icon={MODE_ICONS[choice.key]} size="xs" />
+                        <Icon icon={LAUNCH_MODE_ICONS[choice.key]} size="xs" />
                         <span>{choice.label}</span>
                       </button>
                     )}
                   </For>
-                  <Show when={isTileDraft()}>
-                    <Tooltip text="Close" ariaLabel>
-                      <button type="button" class={css.headerIconAction} onClick={close}>
-                        <Icon icon={X} size="sm" />
-                      </button>
-                    </Tooltip>
-                  </Show>
+                  {renderCompactCloseButton()}
                 </div>
                 <Show when={tileSize().height >= 160}>
                   <button
@@ -472,7 +449,7 @@ export const TabLauncher: Component<{
               <Show when={draft.phase !== 'editing'}>
                 <p class={css.statusBanner} role="status">{statusText()}</p>
               </Show>
-              <Show when={form().error}><p class={css.alertBanner} role="alert">{form().error}</p></Show>
+              <Show when={draftFormError(draft)}>{message => <p class={css.alertBanner} role="alert">{message()}</p>}</Show>
               <Show when={launcher.workspaceBlock(draft) && draft.phase === 'editing'}>
                 <div>
                   <button type="button" class="outline" onClick={launcher.retry}>Refresh workspace</button>
@@ -493,6 +470,7 @@ export const TabLauncher: Component<{
                           editorDisabledPlaceholder={statusText()}
                           suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
                           focusPromptRef={(fn) => { focusPrompt = fn }}
+                          submitRef={(fn) => { submitForeground = fn }}
                           submitBackgroundRef={(fn) => { submitBackground = fn }}
                           onPickerClose={restoreFocus}
                           parentOptions={sharedParent
@@ -534,13 +512,14 @@ export const TabLauncher: Component<{
                             editorDisabledPlaceholder={statusText()}
                             suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
                             focusPromptRef={(fn) => { focusPrompt = fn }}
+                            submitRef={(fn) => { submitForeground = fn }}
                             onPickerClose={restoreFocus}
                             source={agent()}
                             sourceActivity={props.activity(agent().id)}
                             tabs={tabs}
                             blockedReason={blocked}
                             repoGitStore={props.repoGitStore}
-                            onCreate={(input, validate) => launcher.submit(draft, input, validate)}
+                            onCreate={(input, validate, opts) => launcher.submit(draft, input, validate, opts)}
                           />
                         )}
                       </Show>
@@ -550,6 +529,7 @@ export const TabLauncher: Component<{
                     <TerminalLaunchFields
                       launch={launcher.bind(draft, 'terminal')}
                       suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
+                      submitRef={(fn) => { submitForeground = fn }}
                       submitBackgroundRef={(fn) => { submitBackground = fn }}
                       onPickerClose={restoreFocus}
                       parentOptions={sharedParent
@@ -581,6 +561,7 @@ export const TabLauncher: Component<{
                       launch={launcher.bind(draft, 'browser')}
                       workers={online}
                       blocked={!!blocked()}
+                      submitRef={(fn) => { submitForeground = fn }}
                       onPickerClose={restoreFocus}
                       onOpen={(choice) => {
                         const { workerId, networkWorkerId, url, workingDir, checkoutPinId } = draft.forms.browser

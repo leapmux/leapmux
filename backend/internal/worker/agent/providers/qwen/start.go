@@ -3,7 +3,6 @@ package qwen
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 
 	"github.com/coder/quartz"
@@ -56,12 +55,11 @@ const qwenSkipUpdateCheckEnv = "QWEN_CODE_SKIP_UPDATE_CHECK_ONCE=true"
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
 	args := append([]string{"--acp", "--approval-mode", launchApprovalMode(opts.PermissionMode())}, qwenOutputStyleArgs(opts.Get(OptionOutputStyle))...)
 	// Qwen rejects tools.executionSandbox with ACP itself. Keep that failure visible.
-	for _, dir := range opts.AdditionalDirs {
-		if strings.Contains(dir, ",") || strings.TrimSpace(dir) != dir {
-			return nil, errors.New("qwen cannot preserve an additional directory with commas or surrounding whitespace")
-		}
-		args = append(args, "--include-directories", dir)
+	dirArgs, err := agent.IncludeDirectoryArgs("qwen", opts.AdditionalDirs)
+	if err != nil {
+		return nil, err
 	}
+	args = append(args, dirArgs...)
 	return acp.Start(ctx, opts, sink, acp.StartSpec[Agent]{
 		AdditionalDirsInArgs: true,
 		Registration:         Registration(),

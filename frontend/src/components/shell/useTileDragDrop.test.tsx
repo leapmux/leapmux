@@ -118,6 +118,41 @@ describe('useTileDragDrop.handleCrossTileMove focus follows active tab', () => {
       dispose()
     })
   })
+
+  it('does not steal focus from a draft tab covering the dragged real tab on the source tile', async () => {
+    const { createDraftTabStore } = await import('~/stores/draftTabs.store')
+    createRoot((dispose) => {
+      installTestBridge({ rootTileId: 'root-leaf' })
+      const { view, selection, layoutStore } = createTestTabStores('ws-test')
+      const drafts = createDraftTabStore()
+      const floatingWindowStore = createTestFloatingWindowStore()
+      const { fromTile, toTile } = twoTiles(layoutStore)
+
+      emitAddTab({
+        type: TabType.AGENT,
+        id: 'covered-tab',
+        tileId: fromTile,
+        position: 'a',
+        workerId: 'w-1',
+      })
+      selection.setActiveById(TabType.AGENT, 'covered-tab')
+      const draft = drafts.openDraft({ workspaceId: 'ws-test', tileId: fromTile }, view.forTile(fromTile))
+      drafts.selectDraft(draft.id)
+      layoutStore.setFocusedTile(fromTile)
+
+      const ops = useTileDragDrop({
+        view,
+        selection,
+        layoutStore,
+        floatingWindowStore,
+        drafts,
+      })
+      ops.handleCrossTileMove(fromTile, toTile, tabKey({ type: TabType.AGENT, id: 'covered-tab' }), null)
+
+      expect(layoutStore.focusedTileId()).toBe(fromTile)
+      dispose()
+    })
+  })
 })
 
 // Regression: `moveTabToTile` applies its op to `speculativeState`

@@ -111,7 +111,8 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
       : {}),
     // The `recent` sort ranks a workspace by its most recently activated tab.
     getTabsForWorkspace: (wsId: string) => props.view?.forWorkspace(wsId) ?? [],
-    onPostArchiveWorkspace: () => {
+    onPostArchiveWorkspace: (workspaceId) => {
+      props.onPostArchiveWorkspace?.(workspaceId)
       const archivedSection = store.getArchivedSection()
       if (archivedSection && expandSection)
         expandSection(archivedSection.id)

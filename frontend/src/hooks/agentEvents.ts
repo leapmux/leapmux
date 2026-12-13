@@ -256,6 +256,7 @@ export interface AgentMessageStores {
   metadata: TabMetadataStore
   selection: TabSelectionStore
   getActiveWorkspaceId: () => string | null
+  isTileCoveredByDraft?: (tileId: string) => boolean
 }
 
 function isSafeRetryInteger(value: unknown, minimum: number, maximum = Number.MAX_SAFE_INTEGER): value is number {
@@ -910,16 +911,23 @@ export function isAgentTabOnScreen(
   view: Pick<TabView, 'getAgentTab'>,
   selection: TabSelectionStore,
   getActiveWorkspaceId: () => string | null,
+  isTileCoveredByDraft?: (tileId: string) => boolean,
 ): boolean {
-  return isTabOnScreen(view.getAgentTab(agentId), getActiveWorkspaceId(), tileId => selection.activeKeyForTile(tileId))
+  return isTabOnScreen(
+    view.getAgentTab(agentId),
+    getActiveWorkspaceId(),
+    tileId => (isTileCoveredByDraft?.(tileId)
+      ? null
+      : selection.activeKeyForTile(tileId)),
+  )
 }
 
 function badgeOffScreenAgentTab(
   agentId: string,
-  stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view'>,
+  stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view' | 'isTileCoveredByDraft'>,
   attentionKind: TabAttentionKind,
 ): void {
-  if (!isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId)) {
+  if (!isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId, stores.isTileCoveredByDraft)) {
     recordTabAttentionEvent(stores.metadata, agentId, {
       kind: attentionKind,
       at: Date.now(),
@@ -974,7 +982,7 @@ export function handleActivityChanged(
 export function handleAgentSettled(
   agentId: string,
   numToolUses: number | undefined,
-  stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view'> & {
+  stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view' | 'isTileCoveredByDraft'> & {
     onAgentSettled?: (agentId: string, numToolUses?: number) => void
     canNotifyOnCompletion?: ((agentId: string) => boolean) | undefined
   },
@@ -996,7 +1004,7 @@ export function handleAgentSettled(
   const canNotify = stores.canNotifyOnCompletion?.(agentId) ?? (tab.parentTabId === '')
   if (!canNotify)
     return
-  if (!attention && !isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId)) {
+  if (!attention && !isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId, stores.isTileCoveredByDraft)) {
     recordTabAttentionEvent(stores.metadata, agentId, {
       kind: 'completed',
       at: Date.now(),

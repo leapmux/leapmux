@@ -2,7 +2,7 @@ import type { NewTabTarget } from './AppShellDialogs'
 import type { AgentCreationSubmission, TabCreationCoordinator, TabCreationOrigin, TerminalCreationSubmission } from './useTabCreation'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
-import type { DraftForm, DraftSeed, DraftTab, DraftTabStore, LaunchMode } from '~/stores/draftTabs.store'
+import type { DraftForms, DraftSeed, DraftTab, DraftTabStore, FormLaunchMode, LaunchMode, ParentChoice } from '~/stores/draftTabs.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { FileTab, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
@@ -18,23 +18,34 @@ import { initialIntentForMode } from '~/hooks/useGitModeState'
 import { localStorageLoad, localStorageStore, PREFIX_LAUNCH_DIRECTORY, storageAccountId } from '~/lib/browserStorage'
 import { formatErrorMessage } from '~/lib/errors'
 import { parentDirectory } from '~/lib/paths'
-import { NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
+import {
+  draftCheckoutPinId,
+  FORM_LAUNCH_MODES,
+  hasMeaningfulFormContent,
+  isDraftDirty,
+  NO_WORKSPACE_TILE_ID,
+  parentChoiceTabId,
+} from '~/stores/draftTabs.store'
 import { canParentTab } from '~/stores/tab.types'
 import { focusTabBarAfterClose } from './tileLifecycle'
 import { isDefinitiveTabCreationError } from './useTabCreation'
 
 export type LaunchEligibilityCheck = () => string | undefined
 
-export interface LaunchBinding {
+export interface LaunchBinding<M extends FormLaunchMode = FormLaunchMode> {
+  mode: M
   draft: DraftTab
-  form: DraftForm
+  form: DraftForms[M]
   isEditing: () => boolean
   shortcutsActive: () => boolean
-  edit: (patch: Partial<DraftForm>, user?: boolean) => void
+  edit: (patch: Partial<DraftForms[M]>, user?: boolean) => void
   pins: readonly import('~/stores/checkoutPins.store').ResolvedPin[]
   recent: string[]
   confirm: (message: string, action: () => void) => void
+  isPinReady?: (pinId: string) => boolean
 }
+
+export type CheckoutLaunchBinding = LaunchBinding<'agent'> | LaunchBinding<'terminal'>
 
 export function newTabBlockedReason(id: string, writable: boolean, projected: (id: string) => boolean) {
   if (!id)
@@ -88,6 +99,7 @@ interface LauncherOptions {
   metadata: Pick<TabMetadataStore, 'get'>
   selection: TabSelectionStore
   layout: ReturnType<typeof createLayoutStore>
+  focusTile?: (tileId: string, workspaceId?: string) => void
   activeWorkspace: () => string | null | undefined
   workspaceLabel?: (id: string) => string | undefined
   writable: (workspace: string) => boolean
@@ -108,6 +120,12 @@ interface LauncherOptions {
 
 export function useLauncher(opts: LauncherOptions) {
   const { drafts, view, selection, layout } = opts
+  const focusLauncherTile = (tileId: string, workspaceId?: string) => {
+    if (opts.focusTile)
+      opts.focusTile(tileId, workspaceId)
+    else
+      layout.setFocusedTile(tileId, workspaceId)
+  }
   const [pendingDirectories, setPendingDirectories] = createSignal<{
     workerId: string
     terminalId: string
@@ -218,20 +236,24 @@ export function useLauncher(opts: LauncherOptions) {
       request.action()
   }
   function selectedParent(draft: DraftTab) {
+    const id = parentChoiceTabId(draft.sharedParent)
+    if (!id)
+      return undefined
     return view.forWorkspace(draft.workspaceId).find(tab =>
-      tab.id === draft.parentTabId && canParentTab(tab) && !!tab.workerId)
+      tab.id === id && canParentTab(tab) && !!tab.workerId)
   }
-  function setParent(draft: DraftTab, parentTabId: string | null | undefined) {
-    if (draft.phase !== 'editing' || draft.parentTabId === parentTabId)
+  function setSharedParent(draft: DraftTab, choice: ParentChoice, user = true) {
+    if (draft.phase !== 'editing')
       return
-    drafts.promote(draft.id)
-    drafts.update(draft.id, { parentTabId })
+    if (user)
+      drafts.promote(draft.id)
+    drafts.update(draft.id, { sharedParent: choice })
   }
   function openFile(draft: DraftTab) {
-    if (workspaceBlock(draft) || draft.review || draft.phase !== 'editing' || !draft.origin.parentTabId || draft.origin.forkId)
+    if (workspaceBlock(draft) || draft.review || draft.phase !== 'editing' || !draft.sharedParent)
       return false
     const parent = selectedParent(draft)
-    if (draft.parentTabId !== null && !parent?.workerId)
+    if (draft.sharedParent.placement === 'child' && !parent?.workerId)
       return false
     opts.openChildFile({
       workspaceId: draft.workspaceId,
@@ -243,14 +265,16 @@ export function useLauncher(opts: LauncherOptions) {
     })
     return true
   }
-  function changeMode(draft: DraftTab, mode: LaunchMode) {
+  function changeMode(draft: DraftTab, mode: LaunchMode): boolean {
     if (draft.phase !== 'editing' || draft.mode === mode || !launcherModes(draft.origin).some(choice => choice.key === mode))
-      return
+      return false
     drafts.promote(draft.id)
-    if (mode !== 'file' || !openFile(draft))
-      drafts.update(draft.id, { mode })
+    if (mode === 'file' && openFile(draft))
+      return false
+    drafts.update(draft.id, { mode })
+    return true
   }
-  function open(mode: LaunchMode = 'agent', target: NewTabTarget & Pick<DraftSeed, 'forkId' | 'stickyKey' | 'showInventory'> = {}, tile?: string) {
+  function open(mode: LaunchMode = 'agent', target: NewTabTarget & Pick<DraftSeed, 'forkId' | 'stickyKey' | 'pathInfoSeed' | 'showInventory'> = {}, tile?: string) {
     if (!launcherModes(target).some(choice => choice.key === mode))
       return
     const workspaceId = target.workspaceId ?? opts.activeWorkspace()
@@ -267,7 +291,7 @@ export function useLauncher(opts: LauncherOptions) {
       showWarnToast('The workspace view is not ready yet. Try again in a moment.')
       return
     }
-    layout.setFocusedTile(tileId, workspaceId)
+    focusLauncherTile(tileId, workspaceId)
     const tabs = view.forTile(tileId)
     const active = selection.activeTabForTile(tileId)
     const displayed = drafts.displayedItem(tileId, active, tabs)
@@ -277,14 +301,17 @@ export function useLauncher(opts: LauncherOptions) {
     const seed = {
       ...target,
       ...resolveLaunchSeed(target, tab),
+      ...(tab?.id && !target.parentTabId
+        ? { focusedTabId: tab.id }
+        : {}),
       workspaceId,
       tileId,
       mode,
     }
     const d = drafts.openDraft(seed, tabs, active?.id)
     const sticky = readStickyGitMode(target.stickyKey)
-    if (sticky !== undefined) {
-      drafts.edit(d.id, {
+    if (sticky !== undefined && (d.mode === 'agent' || d.mode === 'terminal')) {
+      drafts.editForm(d.id, d.mode, {
         git: initialIntentForMode(sticky),
         initialGitMode: sticky,
       }, false)
@@ -303,7 +330,7 @@ export function useLauncher(opts: LauncherOptions) {
             focusTabBarAfterClose(d.tileId)
         }
       : undefined)
-    const shouldOfferUndo = d.phase === 'editing' && d.dirty
+    const shouldOfferUndo = d.phase === 'editing' && isDraftDirty(d)
     const snapshot = shouldOfferUndo
       ? structuredClone(unwrap(d))
       : undefined
@@ -316,6 +343,8 @@ export function useLauncher(opts: LauncherOptions) {
       ? drafts.selected(d.tileId)?.id === d.id
       : false
     drafts.closeDraft(d.id, view.forTile(d.tileId), opts.selectTab)
+    if (d.phase !== 'editing')
+      opts.creation.retireDraft?.(d.id)
     if (restore)
       queueMicrotask(restore)
     if (snapshot) {
@@ -362,19 +391,20 @@ export function useLauncher(opts: LauncherOptions) {
     const reason = workspaceBlock(d)
     if (reason || d.review)
       return reason || d.review
-    const id = d.forms[d.mode].checkoutPinId
+    const id = draftCheckoutPinId(d)
     if (id && !opts.pins.ready(id))
       return 'This pinned location is unavailable. Choose a folder again.'
-    if (d.origin.parentTabId && !d.origin.forkId && d.parentTabId !== null && !selectedParent(d))
+    if (d.sharedParent?.placement === 'child' && !selectedParent(d))
       return 'The selected parent is unavailable. Choose another tab or use a top-level tab.'
     if (d.phase !== 'editing')
       return 'Waiting for confirmation of this launch.'
     return undefined
   }
-  function bind(d: DraftTab, mode: LaunchMode): LaunchBinding {
+  function bind<M extends FormLaunchMode>(d: DraftTab, mode: M): LaunchBinding<M> {
     const form = d.forms[mode]
     const isEditing = () => d.mode === mode && d.phase === 'editing' && drafts.get(d.id) === d
     return {
+      mode,
       draft: d,
       form,
       isEditing,
@@ -382,9 +412,10 @@ export function useLauncher(opts: LauncherOptions) {
         ? opts.activeWorkspace() === d.workspaceId && layout.focusedTileId() === d.tileId
         : !opts.activeWorkspace()),
       confirm,
+      isPinReady: (id: string) => opts.pins.ready(id),
       edit: (patch, user) => {
-        if (d.mode === mode)
-          drafts.edit(d.id, patch, user)
+        if (drafts.get(d.id) === d)
+          drafts.editForm(d.id, mode, patch, user)
       },
       get pins() {
         return d.workspaceId
@@ -428,24 +459,18 @@ export function useLauncher(opts: LauncherOptions) {
     d: DraftTab,
     input?: AgentCreationSubmission | TerminalCreationSubmission,
     validate?: LaunchEligibilityCheck,
-    submitOpts?: { background?: boolean },
+    submitOpts?: { background?: boolean, stickyGitKey?: string },
   ): Promise<boolean> {
     if (blocked(d) || drafts.get(d.id) !== d)
       return Promise.resolve(false)
     const mode = d.mode
+    if (mode === 'file')
+      return Promise.resolve(false)
     const form = d.forms[mode]
-    const sharedParent = !!d.origin.parentTabId && !d.origin.forkId
+    const sharedParent = Boolean(d.sharedParent)
     const workerId = input?.workerId ?? form.workerId
     const generation = d.generation
     const background = Boolean(submitOpts?.background && d.workspaceId && !d.origin.forkId && (mode === 'agent' || mode === 'terminal'))
-
-    interface BackgroundSyncState {
-      prepared: boolean
-      syncError: unknown
-      hasSyncError: boolean
-      syncParentInvalidId: string | undefined
-      parentInvalidated: boolean
-    }
 
     const notifyDetachedFailure = (targetDraft: DraftTab, message: string, error?: unknown) => {
       if (drafts.get(targetDraft.id) && !targetDraft.hidden) {
@@ -457,7 +482,7 @@ export function useLauncher(opts: LauncherOptions) {
             label: 'Open draft',
             run: () => {
               opts.selectWorkspace(targetDraft.workspaceId)
-              layout.setFocusedTile(targetDraft.tileId, targetDraft.workspaceId)
+              focusLauncherTile(targetDraft.tileId, targetDraft.workspaceId)
               drafts.selectDraft(targetDraft.id)
             },
           },
@@ -468,78 +493,36 @@ export function useLauncher(opts: LauncherOptions) {
       }
     }
 
-    const buildOrigin = (targetDraft: DraftTab, isBackground: boolean, syncState?: BackgroundSyncState): TabCreationOrigin => {
-      const baseOrigin = drafts.originFor(targetDraft)
-      const draftOrigin = isBackground && syncState
-        ? {
-            ...baseOrigin,
-            onPrepared: (preparedTabId: string, preparedType: import('~/generated/proto/leapmux/v1/common_pb').TabType, preparedWorker: string, retry: () => Promise<boolean>) => {
-              syncState.prepared = true
-              baseOrigin.onPrepared(preparedTabId, preparedType, preparedWorker, retry)
-            },
-          }
-        : baseOrigin
-      const targetForm = targetDraft.forms[mode]
+    const invalidateParentOnDraft = (targetDraft: DraftTab, invalidId: string) => {
+      if (sharedParent) {
+        drafts.update(targetDraft.id, {
+          sharedParent: { placement: 'child', status: 'unavailable' },
+        })
+        return
+      }
+      if (mode !== 'agent' && mode !== 'terminal')
+        return
+      const targetParent = targetDraft.forms[mode].parent
+      if (targetParent.placement === 'child'
+        && (targetParent.status === 'unset' || (targetParent.status === 'selected' && targetParent.tabId === invalidId))) {
+        drafts.editForm(targetDraft.id, mode, {
+          parent: { placement: 'child', status: 'unavailable' },
+        }, false)
+      }
+    }
+
+    const buildOrigin = (
+      targetDraft: DraftTab,
+      overrides: Pick<TabCreationOrigin, 'retryKey' | 'select' | 'onParentInvalid' | 'onError'>,
+    ): TabCreationOrigin => {
       return {
         workspaceId: targetDraft.workspaceId,
         workerId,
-        retryKey: isBackground
-          ? `launcher-bg:${targetDraft.id}`
-          : 'launcher',
-        ...(isBackground
-          ? { select: false }
-          : {}),
-        draftOrigin,
+        draftOrigin: drafts.originFor(targetDraft),
         parentTabId: sharedParent
-          ? targetDraft.parentTabId ?? undefined
+          ? parentChoiceTabId(targetDraft.sharedParent)
           : input?.parentTabId,
-        onParentInvalid: (id) => {
-          const message = 'The selected parent is unavailable. Choose another tab.'
-          if (isBackground && syncState) {
-            if (!syncState.prepared) {
-              syncState.syncParentInvalidId = id
-              syncState.hasSyncError = true
-              syncState.syncError = new Error(message)
-              return
-            }
-            syncState.parentInvalidated = true
-            drafts.fail(targetDraft.id, message, true)
-            if (drafts.get(targetDraft.id)) {
-              if (sharedParent)
-                drafts.update(targetDraft.id, { parentTabId: undefined })
-              else if (targetForm.parentPlacement === 'child' && (targetForm.parentTabId === id || targetForm.parentTabId === ''))
-                drafts.edit(targetDraft.id, { parentTabId: null }, false)
-            }
-            notifyDetachedFailure(targetDraft, message)
-            return
-          }
-          input?.onParentInvalid?.(id)
-          drafts.fail(targetDraft.id, message, true)
-          if (sharedParent)
-            drafts.update(targetDraft.id, { parentTabId: undefined })
-          else if (targetForm.parentPlacement === 'child' && (targetForm.parentTabId === id || targetForm.parentTabId === ''))
-            drafts.edit(targetDraft.id, { parentTabId: null }, false)
-        },
-        onError: (error) => {
-          if (drafts.generation() !== generation)
-            return
-          if (isBackground && syncState) {
-            if (!syncState.prepared) {
-              syncState.hasSyncError = true
-              syncState.syncError = error
-              return
-            }
-            if (syncState.parentInvalidated)
-              return
-            const message = formatErrorMessage(error, 'The Worker could not confirm the launch.')
-            const definitive = !targetDraft.preparedTabId || isDefinitiveTabCreationError(error)
-            drafts.fail(targetDraft.id, message, definitive)
-            notifyDetachedFailure(targetDraft, message, error)
-            return
-          }
-          input?.onError?.(error)
-          drafts.fail(targetDraft.id, formatErrorMessage(error, 'The Worker could not confirm the launch.'), !targetDraft.preparedTabId || isDefinitiveTabCreationError(error))
-        },
+        ...overrides,
         onCommitted: (receipt, current, primaryDirectory) => {
           if (generation !== drafts.generation() || !current() || !drafts.get(targetDraft.id))
             return
@@ -561,8 +544,16 @@ export function useLauncher(opts: LauncherOptions) {
               },
             ])
           }
-          if (targetForm.git && targetForm.workingDir === targetDraft.origin.workingDir && targetForm.workerId === targetDraft.origin.workerId)
-            rememberStickyGitMode(targetDraft.origin.stickyKey, targetForm.git.mode)
+          if (mode === 'agent' || mode === 'terminal') {
+            const targetForm = targetDraft.forms[mode]
+            if (targetForm.git) {
+              const stickyKey = submitOpts?.stickyGitKey
+                ?? (targetForm.workingDir === targetDraft.origin.workingDir && targetForm.workerId === targetDraft.origin.workerId
+                  ? targetDraft.origin.stickyKey
+                  : undefined)
+              rememberStickyGitMode(stickyKey, targetForm.git.mode)
+            }
+          }
         },
         onObserved: () => drafts.remove(targetDraft.id),
       }
@@ -585,14 +576,34 @@ export function useLauncher(opts: LauncherOptions) {
         const sourceAttachments = getAttachments(draftAttachmentKey(d.id))
         if (sourceAttachments.length > 0)
           setAttachments(draftAttachmentKey(detached.id), [...sourceAttachments])
-        const syncState: BackgroundSyncState = {
-          prepared: false,
-          syncError: undefined,
-          hasSyncError: false,
-          syncParentInvalidId: undefined,
-          parentInvalidated: false,
-        }
-        const origin = buildOrigin(detached, true, syncState)
+        let syncFailure: { error: unknown } | undefined
+        let parentInvalidated = false
+        const origin = buildOrigin(detached, {
+          retryKey: `launcher-bg:${detached.id}`,
+          select: false,
+          onParentInvalid: (id) => {
+            const message = 'The selected parent is unavailable. Choose another tab.'
+            parentInvalidated = true
+            drafts.fail(detached.id, message, true)
+            if (drafts.get(detached.id))
+              invalidateParentOnDraft(detached, id)
+            notifyDetachedFailure(detached, message)
+          },
+          onError: (error) => {
+            if (drafts.generation() !== generation)
+              return
+            if (!detached.preparedTabId) {
+              syncFailure = { error }
+              return
+            }
+            if (parentInvalidated)
+              return
+            const message = formatErrorMessage(error, 'The Worker could not confirm the launch.')
+            const definitive = !detached.preparedTabId || isDefinitiveTabCreationError(error)
+            drafts.fail(detached.id, message, definitive)
+            notifyDetachedFailure(detached, message, error)
+          },
+        })
         const launchPromise = mode === 'terminal'
           ? opts.creation.openTerminal({
               ...input as TerminalCreationSubmission,
@@ -603,19 +614,12 @@ export function useLauncher(opts: LauncherOptions) {
               ...origin,
             })
         void launchPromise.catch(() => {})
-        if (!syncState.prepared) {
+        if (!detached.preparedTabId) {
           drafts.remove(detached.id)
-          if (syncState.syncParentInvalidId !== undefined) {
-            input?.onParentInvalid?.(syncState.syncParentInvalidId)
-            if (sharedParent)
-              drafts.update(d.id, { parentTabId: undefined })
-            else if (form.parentPlacement === 'child' && (form.parentTabId === syncState.syncParentInvalidId || form.parentTabId === ''))
-              drafts.edit(d.id, { parentTabId: null }, false)
-          }
-          if (syncState.hasSyncError) {
-            input?.onError?.(syncState.syncError)
+          if (syncFailure) {
+            input?.onError?.(syncFailure.error)
             drafts.edit(d.id, {
-              error: formatErrorMessage(syncState.syncError, 'The Worker could not confirm the launch.'),
+              error: formatErrorMessage(syncFailure.error, 'The Worker could not confirm the launch.'),
             }, false)
           }
           return false
@@ -647,7 +651,21 @@ export function useLauncher(opts: LauncherOptions) {
         }
         drafts.adoptWorkspace(d.id, target.workspaceId, target.tileId)
       }
-      const origin = buildOrigin(d, false)
+      const origin = buildOrigin(d, {
+        retryKey: 'launcher',
+        onParentInvalid: (id) => {
+          const message = 'The selected parent is unavailable. Choose another tab.'
+          input?.onParentInvalid?.(id)
+          drafts.fail(d.id, message, true)
+          invalidateParentOnDraft(d, id)
+        },
+        onError: (error) => {
+          if (drafts.generation() !== generation)
+            return
+          input?.onError?.(error)
+          drafts.fail(d.id, formatErrorMessage(error, 'The Worker could not confirm the launch.'), !d.preparedTabId || isDefinitiveTabCreationError(error))
+        },
+      })
       if (mode === 'browser')
         return opts.browser(d, origin)
       return mode === 'terminal'
@@ -660,7 +678,7 @@ export function useLauncher(opts: LauncherOptions) {
             ...origin,
           })
     }
-    if (!background && Object.values(d.forms).some(f => f !== form && f.edited)) {
+    if (!background && FORM_LAUNCH_MODES.some(m => m !== mode && hasMeaningfulFormContent(d.forms, d.origin, m))) {
       confirm('Opening this tab discards the edits in the other modes. Continue?', () => {
         void run()
       })
@@ -683,7 +701,7 @@ export function useLauncher(opts: LauncherOptions) {
     collapse,
     bind,
     changeMode,
-    setParent,
+    setSharedParent,
     openFile,
     close,
     undoLastDiscard,
@@ -700,9 +718,11 @@ export function useLauncher(opts: LauncherOptions) {
 
 export type Launcher = ReturnType<typeof useLauncher>
 
-export async function loadLaunchDirectory(binding: LaunchBinding, workerId: string, signal?: AbortSignal) {
-  const { form } = binding
-  const canSuggest = () => form.workerId === workerId && form.directoryChoice === 'suggested' && !form.workingDir && !form.scratch
+export async function loadLaunchDirectory(binding: CheckoutLaunchBinding, workerId: string, signal?: AbortSignal) {
+  const canSuggest = () => binding.form.workerId === workerId
+    && binding.form.directoryChoice === 'suggested'
+    && !binding.form.workingDir
+    && !(binding.mode === 'agent' && binding.form.scratch)
   if (!workerId || !canSuggest())
     return
   const account = storageAccountId()

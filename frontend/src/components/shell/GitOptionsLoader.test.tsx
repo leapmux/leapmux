@@ -129,30 +129,31 @@ describe('GitOptionsLoader', () => {
     expect(screen.getByTestId('body')).toBeInTheDocument()
   })
 
-  it('uses framed card styling for loading and error states when framed is set', () => {
+  it('uses compact chip styling for loading and error states when chip is set', () => {
     const loadingInfo = stubGitInfo({
       loading: () => true,
       showGitOptions: () => false,
     })
-    const { container: framedLoading } = render(() => (
-      <GitOptionsLoader gitInfo={loadingInfo} framed>{() => <div />}</GitOptionsLoader>
+    const { container: chipLoading } = render(() => (
+      <GitOptionsLoader gitInfo={loadingInfo} chip>{() => <div />}</GitOptionsLoader>
     ))
     const { container: inlineLoading } = render(() => (
       <GitOptionsLoader gitInfo={loadingInfo}>{() => <div />}</GitOptionsLoader>
     ))
-    expect(framedLoading.firstElementChild?.className).not.toBe(inlineLoading.firstElementChild?.className)
+    expect(chipLoading.firstElementChild?.className).not.toBe(inlineLoading.firstElementChild?.className)
+    expect(chipLoading.textContent).toContain('Git…')
 
     const errorInfo = stubGitInfo({
       loading: () => false,
       showGitOptions: () => false,
       info: () => ({ ...EMPTY_INFO, errorHint: 'permission denied' }),
     })
-    const { container: framedError } = render(() => (
-      <GitOptionsLoader gitInfo={errorInfo} framed>{() => <div />}</GitOptionsLoader>
+    const { container: chipError } = render(() => (
+      <GitOptionsLoader gitInfo={errorInfo} chip>{() => <div />}</GitOptionsLoader>
     ))
     const { container: inlineError } = render(() => (
       <GitOptionsLoader gitInfo={errorInfo}>{() => <div />}</GitOptionsLoader>
     ))
-    expect(framedError.firstElementChild?.className).not.toBe(inlineError.firstElementChild?.className)
+    expect(chipError.firstElementChild?.className).not.toBe(inlineError.firstElementChild?.className)
   })
 })

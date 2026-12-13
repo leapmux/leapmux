@@ -103,7 +103,7 @@ func TestPinReservation(t *testing.T) {
 	clock := testutil.NewQuartzMock(t)
 	now := func() time.Time { return clock.Now() }
 	registry := crdt.NewRegistry(func(ctx context.Context, u userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(u, &crdtJournal{store: st, now: now}, NewCRDTAuthChecker(st), nil, now)
+		mgr := crdt.NewManager(u, NewCRDTJournalWithClock(st, clock), NewCRDTAuthChecker(st), nil, now)
 		return mgr, mgr.Bootstrap(ctx)
 	}, nil)
 	t.Cleanup(func() { registry.Shutdown(time.Second) })

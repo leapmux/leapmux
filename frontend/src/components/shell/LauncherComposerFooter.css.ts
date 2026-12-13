@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { overlineProperties } from '~/styles/shared.css'
 
 export const bar = style({
   display: 'flex',
@@ -132,11 +133,7 @@ export const moreSection = style({
 })
 
 export const moreSectionTitle = style({
-  fontSize: '11px',
-  fontWeight: 'var(--font-semibold)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.06em',
-  color: 'var(--muted-foreground)',
+  ...overlineProperties,
   padding: '0 var(--space-1)',
 })
 

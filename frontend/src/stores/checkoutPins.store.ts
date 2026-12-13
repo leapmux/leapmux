@@ -67,14 +67,30 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     }
     return result
   })
+  const byWorkspace = createMemo(() => {
+    const grouped = new Map<string, { pinId: string, workerId: string }[]>()
+    for (const [pinId, member] of membership()) {
+      const list = grouped.get(member.workspaceId)
+      if (list) {
+        list.push({ pinId, workerId: member.workerId })
+      }
+      else {
+        grouped.set(member.workspaceId, [
+          { pinId, workerId: member.workerId },
+        ])
+      }
+    }
+    return grouped
+  })
   const canResolvePins = (workerId: string) => opts.online(workerId) && !disconnectedWorkers().has(workerId)
   const forWorkspace = (workspaceId: string) => {
+    const members = byWorkspace().get(workspaceId)
+    if (!members)
+      return []
+    const currentCache = cache()
     const result: ResolvedPin[] = []
-    for (const [pinId, member] of membership()) {
-      if (workspaceId !== member.workspaceId)
-        continue
-      const { workerId } = member
-      const pin = cache().get(pinId)
+    for (const { pinId, workerId } of members) {
+      const pin = currentCache.get(pinId)
       const known = pin?.workerId === workerId
         ? pin
         : {
@@ -111,10 +127,11 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     for (const id of ids)
       tokens.delete(id)
     setCache((old) => {
-      const next = new Map(old)
+      let next: Map<string, ResolvedPin> | undefined
       for (const pinId of ids) {
         const known = old.get(pinId)
         if (known && known.state !== 'loading') {
+          next ??= new Map(old)
           next.set(pinId, {
             pinId,
             workerId: known.workerId,
@@ -123,7 +140,7 @@ export function createCheckoutPinsStore(opts: PinOptions) {
           })
         }
       }
-      return next
+      return next ?? old
     })
   }
 
@@ -190,23 +207,36 @@ export function createCheckoutPinsStore(opts: PinOptions) {
 
   createEffect(() => {
     const live = membership()
+    const isForeground = foreground()
     const visible = new Set<string>()
     const offline: string[] = []
     for (const [id, member] of live) {
       const online = opts.online(member.workerId)
       if (!online)
         offline.push(id)
-      if (online && foreground() && opts.visible(member.workspaceId))
+      if (online && opts.visible(member.workspaceId))
         visible.add(id)
       else
         tokens.delete(id)
     }
-    const added = [...visible].filter(id => !previous.has(id))
-    for (const id of previous) {
-      if (!visible.has(id))
-        tokens.delete(id)
+    const added = isForeground
+      ? [...visible].filter(id => !previous.has(id))
+      : []
+    if (isForeground) {
+      for (const id of previous) {
+        if (!visible.has(id))
+          tokens.delete(id)
+      }
+      previous = visible
     }
-    previous = visible
+    else {
+      for (const id of previous) {
+        if (!visible.has(id)) {
+          previous.delete(id)
+          tokens.delete(id)
+        }
+      }
+    }
     untrack(() => {
       if (offline.length)
         invalidatePins(offline)
@@ -351,7 +381,7 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     }
     if (!foreground())
       return
-    void refreshInspection()
+    untrack(() => void refreshInspection())
     const timer = setInterval(() => void refreshInspection(), 5000)
     onCleanup(() => clearInterval(timer))
   })

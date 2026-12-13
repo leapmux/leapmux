@@ -84,7 +84,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 	})
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerFileServiceListDirectoryProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListDirectoryRequest, sender channel.ResponseWriter) {
-		dirPath, err := validate.SanitizePath(r.GetPath(), svc.HomeDir)
+		dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 		if err != nil {
 			sendPermissionDenied(sender, "access denied")
 			return
@@ -93,14 +93,14 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// Resolve symlinks so paths are consistent (e.g. /var → /private/var on macOS).
 		dirPath = pathutil.Canonicalize(dirPath)
 
-		// from_root is sanitized HERE, not inside chainDirs, so one rejection
+		// from_root is validated HERE, not inside chainDirs, so one rejection
 		// class carries one status code: a path this worker refuses to accept
 		// is PermissionDenied whichever field carried it. What chainDirs
 		// reports is the relationship between the two paths, and that is a
 		// genuine InvalidArgument -- the caller can fix it.
 		fromRoot := r.GetFromRoot()
 		if fromRoot != "" {
-			fromRoot, err = validate.SanitizePath(fromRoot, svc.HomeDir)
+			fromRoot, err = validate.ResolveLiteralPath(fromRoot, svc.HomeDir)
 			if err != nil {
 				sendPermissionDenied(sender, "access denied")
 				return
@@ -135,7 +135,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 	})
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerFileServiceReadFileProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ReadFileRequest, sender channel.ResponseWriter) {
-		filePath, err := validate.SanitizePath(r.GetPath(), svc.HomeDir)
+		filePath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 		if err != nil {
 			sendPermissionDenied(sender, "access denied")
 			return
@@ -206,7 +206,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 	})
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerFileServiceStatFileProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.StatFileRequest, sender channel.ResponseWriter) {
-		filePath, err := validate.SanitizePath(r.GetPath(), svc.HomeDir)
+		filePath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 		if err != nil {
 			sendPermissionDenied(sender, "access denied")
 			return

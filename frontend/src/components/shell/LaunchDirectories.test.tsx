@@ -7,10 +7,12 @@ import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { GitMode } from '~/hooks/useGitModeState'
 import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { splitQuickFolderLabel } from '~/lib/paths'
+import { isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred } from '~/test-support/async'
 import { testLaunch } from '~/test-support/launch'
-import { changeDirectories, LaunchDirectories, QUICK_FOLDER_PREVIEW_LIMIT, splitQuickFolderLabel, useLaunchLocation } from './LaunchDirectories'
+import { changeDirectories, LaunchDirectories, QUICK_FOLDER_PREVIEW_LIMIT, useLaunchLocation } from './LaunchDirectories'
 
 vi.mock('./DirectorySelector', () => ({
   DirectorySelector: (props: { state: { workingDir: () => string, setWorkingDir: (dir: string) => void } }) => (
@@ -122,35 +124,34 @@ describe('LaunchDirectories', () => {
         <button type="button" onClick={() => confirmation()?.()} disabled={!confirmation()}>Confirm change</button>
       </>
     ))
-    const roots = within(screen.getByRole('region', { name: 'Working folders' }))
     const useFolder = (path: string) => {
-      fireEvent.input(roots.getByLabelText('Folder path'), {
+      fireEvent.input(screen.getByLabelText('Folder path'), {
         target: { value: path },
       })
-      fireEvent.click(roots.getByRole('button', { name: 'Use folder' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Use folder' }))
     }
     useFolder('/a')
-    fireEvent.click(roots.getByRole('button', { name: 'Add folder' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add folder' }))
     useFolder('/b')
     setCapability('unsupported')
-    expect(roots.getByRole('button', { name: 'Add folder' })).toBeDisabled()
-    expect(roots.getByRole('alert')).toHaveTextContent('Change provider or use only the primary folder.')
-    expect(roots.getByTestId('primary-directory')).toHaveTextContent('/a')
-    expect(roots.getByText('/b')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add folder' })).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Change provider or use only the primary folder.')
+    expect(screen.getByTestId('primary-directory')).toHaveAttribute('data-full-path', '/a')
+    expect(screen.getByText('/b')).toBeInTheDocument()
 
-    fireEvent.click(roots.getByRole('button', { name: /^Scratch$/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Scratch$/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel change' }))
     expect(launch.form).toMatchObject({
       scratch: false,
       workingDir: '/a',
       additionalDirs: ['/b'],
     })
-    expect(roots.getByText('/b')).toBeInTheDocument()
-    fireEvent.click(roots.getByRole('button', { name: /^Scratch$/ }))
+    expect(screen.getByText('/b')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Scratch$/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
     expect(launch.form).toMatchObject({ scratch: true, workingDir: '', additionalDirs: [] })
-    expect(roots.queryByTestId('primary-directory')).not.toBeInTheDocument()
-    expect(roots.queryByText('/b')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('primary-directory')).not.toBeInTheDocument()
+    expect(screen.queryByText('/b')).not.toBeInTheDocument()
   })
 
   it('splits POSIX and Windows folder paths into basename and parent labels', () => {
@@ -227,17 +228,18 @@ describe('LaunchDirectories', () => {
     fireEvent.click(pinnedCol.getByRole('button', { name: 'Show fewer' }))
     expect(pinnedCol.getAllByRole('button', { name: /pinned-/ })).toHaveLength(QUICK_FOLDER_PREVIEW_LIMIT)
 
-    // 1-click selects a pinned folder as primary, moves the quick-pick grid below the card, and highlights it active.
+    // 1-click selects a pinned folder as primary, moves quick folders into the folder popover, and highlights it active.
     fireEvent.click(pinnedCol.getByRole('button', { name: /pinned-1/ }))
     expect(launch.form.workingDir).toBe('/src/pinned-1')
     expect(launch.form.checkoutPinId).toBe('pin-1')
-    const pinnedColAfter = within(screen.getByTestId('launcher-pinned-folders'))
-    expect(pinnedColAfter.getByRole('button', { name: /pinned-1/ })).toHaveAttribute('data-active', 'true')
+    const popoverPinnedCol = within(screen.getByTestId('launcher-folder-popover'))
+    expect(popoverPinnedCol.getByRole('button', { name: /pinned-1/, hidden: true })).toHaveAttribute('data-active', 'true')
 
-    // Opening Add folder keeps Pinned and Recent accessible so 1-click adds an extra directory.
+    // Opening Add folder keeps Pinned and Recent accessible inline so 1-click adds an extra directory.
     fireEvent.click(screen.getByRole('button', { name: 'Add folder' }))
-    const recentCol = within(screen.getByTestId('launcher-recent-folders'))
-    fireEvent.click(recentCol.getByRole('button', { name: /recent-2/ }))
+    const recentCols = screen.getAllByTestId('launcher-recent-folders')
+    const inlineRecentCol = within(recentCols[recentCols.length - 1]!)
+    fireEvent.click(inlineRecentCol.getByRole('button', { name: /recent-2/ }))
     expect(launch.form.additionalDirs).toEqual(['/src/recent-2'])
   })
 
@@ -326,7 +328,6 @@ describe('LaunchDirectories', () => {
     }
     render(() => (
       <LaunchDirectories
-        layout="chip"
         binding={launch}
         location={{
           workerId: () => 'host',
@@ -377,7 +378,7 @@ describe('LaunchDirectories', () => {
       },
       initialGitMode: GitMode.CreateWorktree,
     }, false)
-    expect(agentBinding.draft.dirty).toBe(false)
+    expect(isDraftDirty(agentBinding.draft)).toBe(false)
 
     let switchAgentWorker!: (id: string) => void
     function AgentHarness() {
@@ -401,7 +402,7 @@ describe('LaunchDirectories', () => {
     switchAgentWorker('other')
     expect(confirm).not.toHaveBeenCalled()
     expect(agentBinding.form.initialGitMode).toBe(GitMode.Current)
-    expect(agentBinding.draft.dirty).toBe(false)
+    expect(isDraftDirty(agentBinding.draft)).toBe(false)
     // A second Worker switch must NOT ask for confirmation either.
     switchAgentWorker('third')
     expect(confirm).not.toHaveBeenCalled()
@@ -416,7 +417,7 @@ describe('LaunchDirectories', () => {
     termBinding.edit({ directoryChoice: 'suggested' }, false)
     termBinding.edit({ shell: '/bin/zsh' }, false)
     expect(termBinding.form.initialShell).toBe('/bin/zsh')
-    expect(termBinding.draft.dirty).toBe(false)
+    expect(isDraftDirty(termBinding.draft)).toBe(false)
 
     let switchTermWorker!: (id: string) => void
     function TermHarness() {
@@ -437,6 +438,119 @@ describe('LaunchDirectories', () => {
     // Worker B's auto-loaded default shell arrives and must keep the untouched draft clean.
     termBinding.edit({ shell: '/bin/bash' }, false)
     expect(termBinding.form.initialShell).toBe('/bin/bash')
-    expect(termBinding.draft.dirty).toBe(false)
+    expect(isDraftDirty(termBinding.draft)).toBe(false)
+  })
+
+  it('clears an unavailable checkoutPinId when the user re-selects the same folder without a pin', () => {
+    const launch = {
+      ...testLaunch('agent', 'host', '/work/repo'),
+      isPinReady: () => false,
+    }
+    launch.edit({ checkoutPinId: 'stale-pin' }, false)
+    render(() => (
+      <LaunchDirectories
+        binding={launch}
+        location={{
+          workerId: () => 'host',
+          setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent
+        additionalDirectoryCapability="supported"
+      />
+    ))
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    fireEvent.click(screen.getByRole('button', { name: 'Use folder' }))
+    expect(launch.form.workingDir).toBe('/work/repo')
+    expect(launch.form.checkoutPinId).toBe('')
+  })
+
+  it('ignores a deferred Scratch confirmation after the launcher unmounts or leaves editing', () => {
+    const [editing, setEditing] = createSignal(true)
+    let pendingConfirm: (() => void) | undefined
+    const launch = {
+      ...testLaunch('agent', 'host', '/work/repo'),
+      isEditing: editing,
+      confirm: (_msg: string, accept: () => void) => { pendingConfirm = accept },
+    }
+    const view = render(() => (
+      <LaunchDirectories
+        binding={launch}
+        location={{
+          workerId: () => 'host',
+          setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent
+        additionalDirectoryCapability="supported"
+      />
+    ))
+    fireEvent.click(screen.getByRole('button', { name: /^Scratch$/ }))
+    expect(pendingConfirm).toBeDefined()
+    setEditing(false)
+    pendingConfirm!()
+    expect(launch.form.scratch).toBe(false)
+    expect(launch.form.workingDir).toBe('/work/repo')
+
+    setEditing(true)
+    pendingConfirm = undefined
+    fireEvent.click(screen.getByRole('button', { name: /^Scratch$/ }))
+    expect(pendingConfirm).toBeDefined()
+    view.unmount()
+    pendingConfirm!()
+    expect(launch.form.scratch).toBe(false)
+    expect(launch.form.workingDir).toBe('/work/repo')
+  })
+
+  it('resets cross-Worker checkoutPinId and git state when fixedWorkerId changes externally', () => {
+    const binding = testLaunch('agent', 'w-source', '/source-repo')
+    const [fixedWorker, setFixedWorker] = createSignal<string | undefined>(undefined)
+    const registry = {
+      workers: () => [],
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn(),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+    let location!: ReturnType<typeof useLaunchLocation>
+    function Harness() {
+      const dialog = useWorkerDialog({
+        worker: {
+          exact: true,
+          fixedWorkerId: fixedWorker,
+          preselectedWorkerId: 'w-source',
+          defaultWorkingDir: '/source-repo',
+        },
+      })
+      location = useLaunchLocation(binding, dialog)
+      return null
+    }
+    render(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <Harness />
+      </WorkerRegistryProvider>
+    ))
+    location.setWorkerId('w-other', () => true)
+    location.setLocation('/other-repo', { checkoutPinId: 'pin-other' })
+    binding.edit({
+      git: {
+        mode: GitMode.CreateBranch,
+        createBranch: 'feat-other',
+        createBranchError: null,
+        createBranchBase: 'refs/heads/main',
+      },
+    })
+    expect(binding.form.workerId).toBe('w-other')
+    expect(binding.form.checkoutPinId).toBe('pin-other')
+
+    setFixedWorker('w-source')
+    expect(binding.form.workerId).toBe('w-source')
+    expect(binding.form.workingDir).toBe('/source-repo')
+    expect(binding.form.checkoutPinId).toBe('')
+    expect(binding.form.git?.mode ?? GitMode.Current).toBe(GitMode.Current)
   })
 })

@@ -2219,4 +2219,24 @@ describe('PendingOpsManager createWorkspace', () => {
     expect(mgr.state.pendingBatches).toHaveLength(0)
     expect(mgr.state.speculativeState.workspaces.w1?.rootNodeId).toBe('')
   })
+
+  it('prunes tombstoned checkout pins at or below the floor in pruneTombstonesAtOrBelow', async () => {
+    const { CheckoutPinSchema } = await import('~/generated/proto/leapmux/v1/user_crdt_pb')
+    const mgr = makeMgr()
+    bootstrapRootlessWorkspace(mgr)
+    mgr.state.confirmedState.workspaces.w1!.pins['pin-old'] = create(CheckoutPinSchema, {
+      workerId: 'w1',
+      removedAt: create(HLCSchema, { physical: 100n, logical: 0n, clientId: 'hub' }),
+    })
+    mgr.state.confirmedState.workspaces.w1!.pins['pin-live'] = create(CheckoutPinSchema, {
+      workerId: 'w1',
+    })
+    const pruned = pruneTombstonesAtOrBelow(
+      mgr.state.confirmedState,
+      create(HLCSchema, { physical: 200n, logical: 0n, clientId: 'hub' }),
+    )
+    expect(pruned).toBe(1)
+    expect(mgr.state.confirmedState.workspaces.w1!.pins['pin-old']).toBeUndefined()
+    expect(mgr.state.confirmedState.workspaces.w1!.pins['pin-live']).toBeDefined()
+  })
 })

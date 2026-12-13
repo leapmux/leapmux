@@ -398,4 +398,20 @@ describe('useWorkspaceCreation', () => {
     expect(h.select).not.toHaveBeenCalled()
     h.dispose()
   })
+
+  it('aborts an in-flight layoutRetry request on reset', async () => {
+    const h = mount()
+    expect(await h.creation.createWorkspace(input())).toBe(true)
+    const retry = h.creation.seed()!.layoutRetry!
+    const heldRetry = deferred<typeof success>()
+    createRequest.mockReturnValueOnce(heldRetry.promise)
+    const running = retry.run()
+    const retrySignal = createRequest.mock.calls[1]![1]!.signal!
+    expect(retrySignal.aborted).toBe(false)
+    h.creation.reset()
+    expect(retrySignal.aborted).toBe(true)
+    heldRetry.reject(new Error('aborted'))
+    await running
+    h.dispose()
+  })
 })

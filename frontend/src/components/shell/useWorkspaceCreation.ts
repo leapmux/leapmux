@@ -87,6 +87,7 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
   }
 
   let autoControllers = new Set<AbortController>()
+  let retryControllers = new Set<AbortController>()
 
   function cancel() {
     attempt?.controller.abort()
@@ -102,6 +103,9 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
     for (const controller of autoControllers)
       controller.abort()
     autoControllers = new Set()
+    for (const controller of retryControllers)
+      controller.abort()
+    retryControllers = new Set()
     setSeed(undefined)
     setPendingPins(new Map())
     setWorkspaceToReveal(undefined)
@@ -113,10 +117,15 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
     void opts.loadSections()
   }
 
+  interface LayoutRetryTarget {
+    request: { title: string, sectionId: string, requestId: string }
+    current: () => boolean
+  }
+
   // A successful creation can precede delivery of its first leaf. Replay
   // only that receipt to ask the Hub to drain its outbox, without repeating
   // selection, pin attachment or any other local creation effects.
-  function layoutRetry(active: ReturnType<typeof capture>, workspaceId: string): LayoutRetry {
+  function layoutRetry(active: LayoutRetryTarget, workspaceId: string): LayoutRetry {
     const [busy, setBusy] = createSignal(false)
     const [failure, setFailure] = createSignal<string>()
     const retry: LayoutRetry = {
@@ -126,10 +135,12 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
         const current = () => active.current() && seed()?.layoutRetry === retry
         if (busy() || !current())
           return
+        const retryController = new AbortController()
+        retryControllers.add(retryController)
         setBusy(true)
         setFailure(undefined)
         try {
-          const reply = await workspaceClient.createWorkspace(active.request, { signal: active.controller.signal })
+          const reply = await workspaceClient.createWorkspace(active.request, { signal: retryController.signal })
           if (!current())
             return
           if (reply.workspaceId !== workspaceId)
@@ -141,11 +152,31 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
             setFailure(formatErrorMessage(err, 'Could not load this workspace.'))
         }
         finally {
+          retryControllers.delete(retryController)
           setBusy(false)
         }
       },
     }
     return retry
+  }
+
+  function revealCreatedWorkspace(
+    workspaceId: string,
+    target: LayoutRetryTarget,
+    startPoint: WorkspaceStartPoint,
+    mode: WorkspaceCreationInput['mode'],
+    intent: number,
+  ) {
+    if (target.current() && intent === opts.selectionIntent()) {
+      setSeed({
+        startPoint,
+        mode,
+        workspaceId,
+        layoutRetry: layoutRetry(target, workspaceId),
+      })
+      setWorkspaceToReveal(workspaceId)
+      opts.select(workspaceId)
+    }
   }
 
   async function submit(active: ReturnType<typeof capture>) {
@@ -183,16 +214,8 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
           mode,
         }))
       }
-      if (current() && active.intent === opts.selectionIntent()) {
-        setSeed({
-          startPoint,
-          mode,
-          workspaceId,
-          layoutRetry: layoutRetry(active, workspaceId),
-        })
-        setWorkspaceToReveal(workspaceId)
-        opts.select(workspaceId)
-      }
+      if (current())
+        revealCreatedWorkspace(workspaceId, active, startPoint, mode, active.intent)
       attempt = undefined
       setUncertain(false)
     })
@@ -245,46 +268,30 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
    * opening a second seeded draft.
    */
   async function createWorkspaceForLaunch(request: AutoWorkspaceCreationRequest): Promise<string | undefined> {
-    const active = {
-      input: {
-        title: request.title,
-        targetSectionId: request.sectionId || null,
-        startPoint: { kind: 'directory' } as WorkspaceStartPoint,
-        mode: 'agent' as const,
-        pin: false,
-      },
+    const target: LayoutRetryTarget = {
       request,
-      intent: opts.selectionIntent(),
       current: opts.sectionStore.captureSectionAccount(),
-      controller: new AbortController(),
     }
-    if (!active.current())
+    const intent = opts.selectionIntent()
+    const controller = new AbortController()
+    if (!target.current())
       return undefined
-    autoControllers.add(active.controller)
+    autoControllers.add(controller)
     try {
-      const reply = await workspaceClient.createWorkspace(active.request, { signal: active.controller.signal })
+      const reply = await workspaceClient.createWorkspace(request, { signal: controller.signal })
       if (!reply.workspaceId)
         throw new Error('The Hub returned no workspace ID.')
-      if (!active.current())
+      if (!target.current())
         return undefined
       const workspaceId = reply.workspaceId
       batch(() => {
         refresh()
-        if (active.current() && active.intent === opts.selectionIntent()) {
-          setSeed({
-            startPoint: active.input.startPoint,
-            mode: active.input.mode,
-            workspaceId,
-            layoutRetry: layoutRetry(active, workspaceId),
-          })
-          setWorkspaceToReveal(workspaceId)
-          opts.select(workspaceId)
-        }
+        revealCreatedWorkspace(workspaceId, target, { kind: 'directory' }, 'agent', intent)
       })
       return workspaceId
     }
     finally {
-      autoControllers.delete(active.controller)
+      autoControllers.delete(controller)
     }
   }
 

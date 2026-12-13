@@ -1,3 +1,4 @@
+import type { DraftTabStore } from '~/stores/draftTabs.store'
 import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { Tab } from '~/stores/tab.types'
@@ -26,10 +27,11 @@ interface UseTileDragDropOpts {
   selection: TabSelectionStore
   layoutStore: ReturnType<typeof createLayoutStore>
   floatingWindowStore: FloatingWindowStoreType
+  drafts?: DraftTabStore
 }
 
 export function useTileDragDrop(opts: UseTileDragDropOpts) {
-  const { view, selection, layoutStore, floatingWindowStore } = opts
+  const { view, selection, layoutStore, floatingWindowStore, drafts } = opts
   const tileMove = useTileMove({
     view,
     selection,
@@ -52,7 +54,11 @@ export function useTileDragDrop(opts: UseTileDragDropOpts) {
     // their tab no longer is. If the dragged tab was inactive in its
     // source tile bar (user dragging tab Y while reading tab X), the
     // user's attention is still on X — leave focus alone.
-    const wasActiveOnSource = selection.activeKeyForTile(fromTileId) === draggedTabKey
+    const activeOnSource = selection.activeKeyForTile(fromTileId) === draggedTabKey
+    const coveredByDraft = drafts
+      ? drafts.displayedItem(fromTileId, selection.activeTabForTile(fromTileId), view.forTile(fromTileId))?.kind === 'draft'
+      : false
+    const wasActiveOnSource = activeOnSource && !coveredByDraft
 
     // Capture the destination's occupants BEFORE the move. `moveTabToTile`
     // applies its op to `speculativeState` synchronously, so reading afterwards

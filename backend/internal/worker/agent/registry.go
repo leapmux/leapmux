@@ -21,8 +21,10 @@ type StartFunc func(ctx context.Context, opts Options, sink ProviderServices) (A
 
 // DirectorySupport reports the operations that can carry additional roots.
 // CheckAtStart requires verification by the running provider.
+// NoCommaOrOuterSpace rejects paths containing commas or surrounding whitespace
+// for providers whose CLI flag splits comma-separated lists.
 type DirectorySupport struct {
-	Fresh, Resume, Fork, CheckAtStart bool
+	Fresh, Resume, Fork, CheckAtStart, NoCommaOrOuterSpace bool
 }
 
 // Validate rejects unsupported grants before publication and again on process restart.
@@ -30,10 +32,36 @@ func (s DirectorySupport) Validate(kind SessionInitKind, dirs []string) error {
 	if len(dirs) == 0 {
 		return nil
 	}
-	if (kind == SessionInitFresh && s.Fresh) || (kind == SessionInitResume && s.Resume) || (kind == SessionInitFork && s.Fork) {
-		return nil
+	supported := (kind == SessionInitFresh && s.Fresh) ||
+		(kind == SessionInitResume && s.Resume) ||
+		(kind == SessionInitFork && s.Fork)
+	if !supported {
+		return errors.New("the selected provider does not support additional directories for this launch")
 	}
-	return errors.New("the selected provider does not support additional directories for this launch")
+	if s.NoCommaOrOuterSpace {
+		for _, dir := range dirs {
+			if strings.Contains(dir, ",") || strings.TrimSpace(dir) != dir {
+				return errors.New("this provider cannot preserve an additional directory with commas or surrounding whitespace")
+			}
+		}
+	}
+	return nil
+}
+
+// IncludeDirectoryArgs validates comma/outer-whitespace constraints and appends
+// repeated `--include-directories` flag pairs for providers that split comma lists.
+func IncludeDirectoryArgs(provider string, dirs []string) ([]string, error) {
+	if len(dirs) == 0 {
+		return nil, nil
+	}
+	args := make([]string, 0, len(dirs)*2)
+	for _, dir := range dirs {
+		if strings.Contains(dir, ",") || strings.TrimSpace(dir) != dir {
+			return nil, fmt.Errorf("%s cannot preserve an additional directory with commas or surrounding whitespace", provider)
+		}
+		args = append(args, "--include-directories", dir)
+	}
+	return args, nil
 }
 
 // Registration is everything the worker knows about one provider before any of

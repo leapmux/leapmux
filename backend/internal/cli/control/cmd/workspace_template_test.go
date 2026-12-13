@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
@@ -525,7 +524,7 @@ func TestWorkspaceApplyRejectsDirectoryAliasesOnWorkerOverride(t *testing.T) {
 			failure := out.requireFailure(t, cli.CodeUsage)
 			assert.Contains(t, failure.Message, "tabs[1]")
 			assert.Contains(t, failure.Message, "choose each directory only once")
-			assert.Equal(t, []string{"/src/web/", alias + "/"}, stats)
+			assert.Equal(t, []string{"/src/web", alias}, stats)
 		})
 	}
 }
@@ -547,7 +546,7 @@ func TestWorkspaceApplyUsesTheOverrideWorkersDirectoryCatalog(t *testing.T) {
 				return nil, err
 			}
 			return &leapmuxv1.StatFileResponse{
-				Info: &leapmuxv1.FileInfo{IsDir: true}, CanonicalPath: strings.TrimSuffix(request.GetPath(), "/"),
+				Info: &leapmuxv1.FileInfo{IsDir: true}, CanonicalPath: request.GetPath(),
 			}, nil
 		case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
 			request := &leapmuxv1.OpenAgentRequest{}
@@ -649,7 +648,7 @@ func TestWorkspaceApplyReportsDirectoryStartupRefusalAfterPublication(t *testing
 				return nil, err
 			}
 			return &leapmuxv1.StatFileResponse{
-				Info: &leapmuxv1.FileInfo{IsDir: true}, CanonicalPath: strings.TrimSuffix(request.GetPath(), "/"),
+				Info: &leapmuxv1.FileInfo{IsDir: true}, CanonicalPath: request.GetPath(),
 			}, nil
 		case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
 			request := &leapmuxv1.OpenAgentRequest{}

@@ -494,7 +494,7 @@ test('discards a dirty draft immediately with dynamic TabBar label, dirty dot, m
   await expect(page.getByTestId('draft-tab')).toHaveCount(0)
   const undoToastAction = page.locator('output:not([data-exiting]) [data-toast-action]').filter({ hasText: 'Undo' })
   await expect(undoToastAction).toBeVisible()
-  await expect(undoToastAction).toHaveCount(0, { timeout: 8_000 })
+  await expect(undoToastAction).toHaveCount(0)
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.keyboard.press(`${PLATFORM_MOD}+z`)
   await expect(page.getByTestId('draft-tab')).toHaveCount(0)

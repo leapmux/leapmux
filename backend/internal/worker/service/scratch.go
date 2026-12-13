@@ -37,7 +37,7 @@ type scratchIdentity struct {
 // a committed identity even an empty child cannot be proved safe to remove.
 func (svc *Service) inspectScratchInventory(ctx context.Context) {
 	user, ok := userid.OwnerFilter(svc.RegisteredBy())
-	if !ok || svc.DataDir == "" {
+	if !ok || svc.DataDir == "" || svc.Queries == nil {
 		return
 	}
 	base, err := svc.scratchBase()
@@ -45,6 +45,7 @@ func (svc *Service) inspectScratchInventory(ctx context.Context) {
 		return
 	}
 	registered := make(map[string]bool)
+	var loadedBaseID worktreeDirectoryID
 	var after string
 	for {
 		rows, err := svc.Queries.ListScratchFolders(ctx, db.ListScratchFoldersParams{OwnerUserID: user, AfterID: after, PageSize: scratchPageSize})
@@ -55,7 +56,7 @@ func (svc *Service) inspectScratchInventory(ctx context.Context) {
 		for _, row := range rows {
 			var loc scratchIdentity
 			if json.Unmarshal([]byte(row.IdentityJson), &loc) == nil && loc.Base.known() {
-				svc.scratchBaseID = loc.Base
+				loadedBaseID = loc.Base
 			}
 			registered[row.ScratchID] = true
 			after = row.ScratchID
@@ -64,11 +65,17 @@ func (svc *Service) inspectScratchInventory(ctx context.Context) {
 			break
 		}
 	}
+	svc.scratchMu.Lock()
+	if loadedBaseID.known() {
+		svc.scratchBaseID = loadedBaseID
+	}
+	recordedBaseID := svc.scratchBaseID
+	svc.scratchMu.Unlock()
 	expected, err := knownDirectory(base)
 	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
-	if err != nil || !svc.scratchBaseID.matches(expected) {
+	if err != nil || !recordedBaseID.matches(expected) {
 		slog.Warn("Keeping an unverified Scratch directory", "path", base)
 		return
 	}

@@ -71,18 +71,22 @@ describe('LaunchOptionsDisclosure', () => {
       </LaunchOptionsDisclosure>
     ))
 
-    const details = screen.getByTestId('launcher-options') as HTMLDetailsElement
-    expect(details.open).toBe(false)
+    const trigger = screen.getByTestId('launcher-options')
+    const panel = screen.getByTestId('launcher-options-panel')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(panel).toHaveAttribute('hidden')
 
     setHasError(true)
     expect(latestOpen).toBe(true)
-    expect(details.open).toBe(true)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(panel).not.toHaveAttribute('hidden')
 
     // Manually collapsing while the error remains does not fight the user
-    // and surfaces an error badge on the collapsed bar.
-    details.open = false
-    fireEvent(details, new Event('toggle'))
+    // and surfaces an error badge on the collapsed chip.
+    fireEvent.click(trigger)
     expect(latestOpen).toBe(false)
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveAttribute('data-error', 'true')
     expect(screen.getByTestId('launcher-options-summary')).toHaveTextContent('Needs attention')
   })
 
@@ -106,6 +110,7 @@ describe('LaunchOptionsDisclosure', () => {
     ))
 
     expect(latestOpen).toBe(true)
-    expect((screen.getByTestId('launcher-options') as HTMLDetailsElement).open).toBe(true)
+    expect(screen.getByTestId('launcher-options')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('launcher-options-panel')).not.toHaveAttribute('hidden')
   })
 })

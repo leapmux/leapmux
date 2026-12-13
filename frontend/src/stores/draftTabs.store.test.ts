@@ -2,7 +2,7 @@ import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
-import { createDraftTabStore, draftTabLabel, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
+import { createDraftTabStore, draftTabLabel, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
 
 describe('draftTabs', () => {
   it('resumes remote relocation after the last local close releases the same draft', () => {
@@ -182,12 +182,12 @@ describe('draftTabs', () => {
     const drafts = createDraftTabStore()
     const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1' })
     drafts.edit(d.id, { prompt: 'hi' })
-    expect(d.dirty).toBe(true)
-    expect(d.forms.agent.edited).toBe(true)
+    expect(isDraftDirty(d)).toBe(true)
+    expect(hasMeaningfulFormContent(d.forms, d.origin, 'agent')).toBe(true)
 
     drafts.edit(d.id, { prompt: '' })
-    expect(d.dirty).toBe(false)
-    expect(d.forms.agent.edited).toBe(false)
+    expect(isDraftDirty(d)).toBe(false)
+    expect(hasMeaningfulFormContent(d.forms, d.origin, 'agent')).toBe(false)
   })
 
   it('anchors openDraft after the last real tab when displayedTabId is undefined', () => {
@@ -236,17 +236,17 @@ describe('draftTabs', () => {
       git: initialIntentForMode(GitMode.CreateWorktree),
       initialGitMode: GitMode.CreateWorktree,
     }, false)
-    expect(d.dirty).toBe(false)
+    expect(isDraftDirty(d)).toBe(false)
 
     drafts.edit(d.id, {
       git: initialIntentForMode(GitMode.CreateBranch),
     })
-    expect(d.dirty).toBe(true)
+    expect(isDraftDirty(d)).toBe(true)
 
     drafts.edit(d.id, {
       git: initialIntentForMode(GitMode.CreateWorktree),
     })
-    expect(d.dirty).toBe(false)
+    expect(isDraftDirty(d)).toBe(false)
   })
 
   it('derives dynamic draftTabLabel from prompt, browser URL, explicit folder, and pending phase', () => {
@@ -300,7 +300,7 @@ describe('draftTabs', () => {
     expect(restored).toBeDefined()
     expect(restored?.leftId).toBe('t1')
     expect(restored?.rightId).toBe('t2')
-    expect(restored?.dirty).toBe(true)
+    expect(restored && isDraftDirty(restored)).toBe(true)
     expect(drafts.selected('tile-1')?.id).toBe(d.id)
     expect(drafts.hasUnsavedAttachments()).toBe(true)
   })
@@ -343,7 +343,7 @@ describe('draftTabs', () => {
     expect(d.forms.agent.attachments).toEqual([])
     expect(d.forms.agent.resume).toBe('')
     expect(d.forms.agent.error).toBe('')
-    expect(d.dirty).toBe(false)
+    expect(isDraftDirty(d)).toBe(false)
 
     // Transient failure keeps detached hidden in pending().
     drafts.fail(detached!.id, 'Temporary disconnect', false)
@@ -376,5 +376,60 @@ describe('draftTabs', () => {
     const detachedTerm = drafts.spawnDetachedAttempt(termDraft.id)!
     drafts.fail(detachedTerm.id, 'Shell not found', true)
     expect(drafts.get(detachedTerm.id)).toBeUndefined()
+  })
+
+  it('treats retained Scratch selection as meaningful for label and dirty state', () => {
+    const drafts = createDraftTabStore()
+    const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
+    drafts.edit(d.id, { workingDir: '/data/scratch/prev-run', directoryChoice: 'retained', scratch: false })
+    expect(draftTabLabel(drafts.get(d.id)!)).toBe('prev-run')
+    expect(isDraftDirty(drafts.get(d.id)!)).toBe(true)
+  })
+
+  it('defaults fork seeds with parentTabId to top-level placement with Options collapsed', () => {
+    const drafts = createDraftTabStore()
+    const d = drafts.openDraft({
+      workspaceId: 'ws',
+      tileId: 'tile-1',
+      mode: 'agent',
+      forkId: 'agent-1',
+      parentTabId: 'agent-1',
+    })
+    expect(d.sharedParent).toBeUndefined()
+    expect(d.forms.agent.parent).toEqual({ placement: 'top-level' })
+    expect(d.forms.agent.optionsOpen).toBe(false)
+  })
+
+  it('clears dirty when switching from Child tab back to Top-level while keeping lastParentTabId', () => {
+    const drafts = createDraftTabStore()
+    const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
+    expect(isDraftDirty(d)).toBe(false)
+
+    drafts.editForm(d.id, 'agent', {
+      parent: { placement: 'child', status: 'selected', tabId: 'tab-a' },
+    })
+    expect(isDraftDirty(d)).toBe(true)
+
+    drafts.editForm(d.id, 'agent', {
+      parent: { placement: 'top-level', lastParentTabId: 'tab-a' },
+    })
+    expect(isDraftDirty(d)).toBe(false)
+    expect(d.forms.agent.parent).toEqual({ placement: 'top-level', lastParentTabId: 'tab-a' })
+  })
+
+  it('clears cached attachment bytes on resetAfterBackgroundLaunch', async () => {
+    const { draftAttachmentKey, getAttachments, setAttachments } = await import('~/components/chat/attachments')
+    const drafts = createDraftTabStore()
+    const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
+    setAttachments(draftAttachmentKey(d.id), [
+      {
+        id: 'a1',
+        filename: 'img.png',
+        mimeType: 'image/png',
+        data: new Uint8Array([1, 2]),
+      } as never,
+    ])
+    drafts.resetAfterBackgroundLaunch(d.id)
+    expect(getAttachments(draftAttachmentKey(d.id))).toEqual([])
   })
 })

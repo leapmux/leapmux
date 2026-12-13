@@ -233,11 +233,22 @@ func optionGroupsEqual(a, b []*leapmuxv1.AvailableOptionGroup) bool {
 	return agent.OptionGroupSetEqualExact(a, b)
 }
 
-// recordProviderOptionCatalog saves the latest live option-group catalog for
-// provider on a best-effort basis so ListAvailableProviders can serve learned
-// models and option axes before an agent starts.
-func recordProviderOptionCatalog(ctx context.Context, queries *db.Queries, provider leapmuxv1.AgentProvider, catalog string) {
-	if queries == nil || provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || catalog == "" || catalog == "[]" {
+// recordProviderOptionCatalog sanitizes and saves the latest live option-group
+// catalog for provider on a best-effort basis so ListAvailableProviders can
+// serve learned models and option axes before an agent starts.
+func recordProviderOptionCatalog(ctx context.Context, queries *db.Queries, registry *agent.Registry, provider leapmuxv1.AgentProvider, groups []*leapmuxv1.AvailableOptionGroup) {
+	if queries == nil || registry == nil || provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || len(groups) == 0 {
+		return
+	}
+	sanitized := registry.SanitizeProviderOptionCatalog(provider, groups)
+	if len(sanitized) == 0 {
+		return
+	}
+	catalog, err := marshalOptionGroups(sanitized)
+	if err != nil || catalog == "" || catalog == "[]" {
+		if err != nil {
+			slog.Warn("failed to marshal provider option-group catalog", "provider", provider, "error", err)
+		}
 		return
 	}
 	if err := queries.UpsertProviderOptionCatalog(ctx, db.UpsertProviderOptionCatalogParams{

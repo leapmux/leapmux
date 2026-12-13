@@ -28,7 +28,7 @@ import {
 
 import { HLCClock } from '~/lib/crdt/hlc'
 import { addCheckoutPin, generateId, newBatch } from '~/lib/crdt/ops'
-import { readCheckoutPinBatches, stageCheckoutPinBatch } from '~/lib/crdt/outbox'
+import { readOutboxBatches, stageOutboxBatch } from '~/lib/crdt/outbox'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { deferred } from '~/test-support/async'
 import { createOpLogAppender } from '~/test-support/opLog'
@@ -342,7 +342,7 @@ describe('useCrdtRuntime hydration gate', () => {
       }, workspaceId, generateId(), generateId()),
     ])
     batch.epoch = 1n
-    expect(await stageCheckoutPinBatch(batch).durable).toBe(true)
+    expect(await stageOutboxBatch(batch).durable).toBe(true)
     const submit = vi.spyOn(userCRDTClient, 'submitOps').mockRejectedValue(new Error('offline'))
     const h = mountRuntime(() => account)
     try {
@@ -401,7 +401,7 @@ describe('useCrdtRuntime hydration gate', () => {
       }, workspaceId, generateId(), pinId),
     ])
     batch.epoch = 1n
-    expect(await stageCheckoutPinBatch(batch).durable).toBe(true)
+    expect(await stageOutboxBatch(batch).durable).toBe(true)
     const submit = vi.spyOn(userCRDTClient, 'submitOps').mockResolvedValue(create(SubmitOpsResponseSchema, {
       results: [
         {
@@ -434,8 +434,8 @@ describe('useCrdtRuntime hydration gate', () => {
       const pending = userEventsSpy.pending!()!
       pending.bootstrap({ ...snapshot, maxHlc: WM })
       userEventsSpy.setBootstrapped!(true)
-      await settleUntilAsync(async () => (await readCheckoutPinBatches()).length === 0)
-      expect(await readCheckoutPinBatches()).toEqual([])
+      await settleUntilAsync(async () => (await readOutboxBatches('pin')).length === 0)
+      expect(await readOutboxBatches('pin')).toEqual([])
       expect(submit).toHaveBeenCalledExactlyOnceWith({
         batches: [batch],
       })
@@ -477,7 +477,7 @@ describe('useCrdtRuntime hydration gate', () => {
       }, workspaceId, generateId(), generateId()),
     ])
     batch.epoch = 1n
-    expect(await stageCheckoutPinBatch(batch).durable).toBe(true)
+    expect(await stageOutboxBatch(batch).durable).toBe(true)
     await seedCheckpoint('user-b')
     const receipt = deferred<SubmitOpsResponse>()
     const submit = vi.spyOn(userCRDTClient, 'submitOps').mockReturnValue(receipt.promise)
@@ -527,7 +527,7 @@ describe('useCrdtRuntime hydration gate', () => {
       expect(h.runtime.crdtState()?.workspaces['ws-1']?.pins).toEqual({})
       expect(h.runtime.retryablePinEdits()).toEqual([])
       expect(await opLogFrameCount('user-b')).toBe(0)
-      expect(await readCheckoutPinBatches()).toEqual([])
+      expect(await readOutboxBatches('pin')).toEqual([])
     }
     finally {
       h.dispose()

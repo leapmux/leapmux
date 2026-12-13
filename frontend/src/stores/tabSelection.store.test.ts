@@ -625,4 +625,14 @@ describe('claimTileIfUnclaimed', () => {
       expect(selection.activeKeyForTile(heir)).toBeNull()
     })
   })
+
+  it('notifies onSelect when setActiveInTile activates a real tab on a tile', () => {
+    const onSelect = vi.fn()
+    withStores(({ view, metadata, rootTileId }) => {
+      const selection = createTabSelectionStore(view, metadata, onSelect)
+      add('a', rootTileId)
+      selection.setActiveInTile(view.getById(TabType.AGENT, 'a')!, rootTileId)
+      expect(onSelect).toHaveBeenCalledWith(rootTileId)
+    })
+  })
 })

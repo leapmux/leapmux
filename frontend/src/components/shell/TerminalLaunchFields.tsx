@@ -4,7 +4,7 @@ import type { LaunchBinding, LaunchEligibilityCheck } from './useLauncher'
 import type { TerminalCreationSubmission } from './useTabCreation'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import Layers from 'lucide-solid/icons/layers'
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, on, Show, untrack } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { LabeledField } from '~/components/common/LabeledField'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -17,23 +17,22 @@ import { ShellSelector } from '~/components/shell/ShellSelector'
 import { TitleInput } from '~/components/shell/TitleInput'
 import { WorkerLaunchPanel } from '~/components/shell/WorkerLaunchPanel'
 import { WorkerSelector } from '~/components/shell/WorkerSelector'
-import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
-import { createTitleState } from '~/hooks/createTitleState'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { GitMode } from '~/hooks/useGitModeState'
-import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { formatErrorMessage } from '~/lib/errors'
 import { randomTerminalTitle } from '~/lib/tabTitles'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
-import { tabDisplayLabel } from '~/stores/tab.helpers'
-import { LaunchDirectories, useLaunchLocation } from './LaunchDirectories'
+import { LaunchDirectories } from './LaunchDirectories'
+import { findFolderCancelButton, hasOpenNonTooltipPopover } from './launcherHelpers'
 import { formatOptionsHint, LaunchOptionsDisclosure } from './LaunchOptionsDisclosure'
-import { TabParentPicker, useLaunchParentDraft } from './TabParentPicker'
+import { TabParentPicker } from './TabParentPicker'
+import { useWorkerLaunchFieldState } from './useWorkerLaunchFieldState'
 
 export interface TerminalLaunchFieldsProps {
-  launch: LaunchBinding
+  launch: LaunchBinding<'terminal'>
   parentOptions?: TabParentOptions | undefined
   suppressAutoFocus?: (() => boolean) | undefined
+  submitRef?: ((submit: (() => void) | undefined) => void) | undefined
   submitBackgroundRef?: ((submit: (() => void) | undefined) => void) | undefined
   onPickerClose?: (() => void) | undefined
   /**
@@ -50,34 +49,41 @@ export interface TerminalLaunchFieldsProps {
    * the terminal into a worktree or onto another branch, where the active tab's
    * branch is the wrong answer for the directory it lands in.
    */
-  onCreate: (input: TerminalCreationSubmission, validate: LaunchEligibilityCheck, options?: { background?: boolean }) => Promise<boolean>
+  onCreate: (input: TerminalCreationSubmission, validate: LaunchEligibilityCheck, options?: { background?: boolean, stickyGitKey?: string }) => Promise<boolean>
   repoGitStore: ReturnType<typeof createRepoGitStore>
 }
 
 export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props) => {
   const launch = untrack(() => props.launch)
   const { form, edit } = launch
-  const parentDraft = useLaunchParentDraft(launch, () => props.parentOptions)
-  const dialog = useWorkerDialog({
-    submit: { fallback: 'Failed to create terminal' },
-    worker: {
-      get exact() { return form.directoryChoice !== 'suggested' || !!launch.draft.origin.exact || form.edited },
-      preselectedWorkerId: form.workerId,
-      defaultWorkingDir: form.workingDir,
-    },
-    ...(form.git
-      ? {
-          gitMode: { initialIntent: form.git },
-        }
-      : {}),
-    pathInfo: {
-      remapWorktreeRoot: true,
-      canRemapWorktreeRoot: () => form.directoryChoice === 'suggested',
-    },
+  const fieldState = useWorkerLaunchFieldState({
+    launch: () => props.launch,
+    parentOptions: () => props.parentOptions,
+    blockedReason: () => props.blockedReason,
+    submitFallback: 'Failed to create terminal',
+    randomTitle: randomTerminalTitle,
+    submitRef: () => props.submitRef,
+    submitBackgroundRef: () => props.submitBackgroundRef,
   })
-  const { submit: { submitting, pending, error, setError, run, formHandler }, gitMode, pathInfo } = dialog
-  const worker = useLaunchLocation(launch, dialog)
-  const tree = createDirectoryTreeState()
+  const {
+    parentDraft,
+    submitting,
+    pending,
+    error,
+    setError,
+    gitMode,
+    pathInfo,
+    worker,
+    tree,
+    title,
+    canBackgroundLaunch,
+    createMore,
+    setCreateMore,
+    branchResetNonce,
+    blockedReason,
+    baseOptionsOverrides,
+    bindSubmit,
+  } = fieldState
   const shellState = useAvailableShells(
     () => worker.workerId(),
     () => true,
@@ -108,27 +114,11 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
         shellState.setShell(form.shell)
       return
     }
+    shellState.setShell(null)
     const fallback = defaultShell || shells[0] || ''
     if (fallback && form.shell !== fallback)
       edit({ shell: fallback }, false)
   }))
-  const title = createTitleState(randomTerminalTitle, form.generatedTitle !== undefined
-    ? { value: form.title, generated: form.generatedTitle }
-    : undefined)
-  createEffect(on(title.value, (value, before) => edit({
-    title: value,
-    generatedTitle: title.isPristine(),
-  }, before !== undefined && !title.isPristine())))
-
-  const canBackgroundLaunch = () => Boolean(launch.draft.workspaceId && !launch.draft.origin.forkId)
-  const [createMore, setCreateMore] = createSignal(false)
-  const [branchResetNonce, setBranchResetNonce] = createSignal(0)
-
-  // One memo, two readers (submit gate + notice): `blockedReason` walks
-  // the layout tree, and the submit computation re-runs on every field
-  // keystroke — the memo keeps those walks to one per actual change.
-  const blockedReason = createMemo(() => props.blockedReason?.())
-
   const formInvalid = () => {
     if (parentDraft.issue())
       return true
@@ -187,89 +177,45 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
     'start dir',
   ]))
   const optionsOverrides = createMemo(() => {
-    const items: string[] = []
-    if (props.parentOptions && parentDraft.placement() === 'child') {
-      const parent = parentDraft.parent()
-      items.push(parent
-        ? `Child of ${tabDisplayLabel(parent)}`
-        : 'Child tab')
-    }
-    if (!title.isPristine() && title.cleaned())
-      items.push(`Title: ${title.cleaned()}`)
+    const items = baseOptionsOverrides()
     const startDir = form.shellStartDir.trim()
     if (startDir)
       items.push(`Start in: ${startDir}`)
     return items
   })
 
-  const submitTerminal = async (backgroundOverride?: boolean) => {
-    const requestedShell = shell()
-    const validateLocation = worker.captureValidation()
-    const background = Boolean((backgroundOverride ?? createMore()) && canBackgroundLaunch())
-    const started = await props.onCreate({
-      parentTabId: parentDraft.parentTabId(),
-      onParentInvalid: parentDraft.invalidate,
-      workerId: worker.workerId(),
-      seedGitFromActiveTab: gitMode.gitMode() === GitMode.Current,
-      request: {
-        cols: DEFAULT_TERMINAL_COLS,
-        rows: DEFAULT_TERMINAL_ROWS,
-        workingDir: worker.workingDir(),
-        ...(form.checkoutPinId
-          ? { checkoutPinId: form.checkoutPinId }
-          : {}),
-        shell: requestedShell,
-        shellStartDir: form.shellStartDir,
-        title: title.cleaned(),
-        gitSetup: gitMode.toGitSetup(),
-      },
-      onError: error => setError(formatErrorMessage(error, 'Failed to create terminal')),
-    }, () => untrack(() => validateLocation() ?? parentDraft.issue() ?? blockedReason() ?? (
-      formInvalid() || requestedShell !== shell()
-        ? 'Review the Terminal options before opening the tab.'
-        : undefined
-    )), background
-      ? { background: true }
-      : undefined)
-    if (background && started) {
-      title.regenerate()
-      setBranchResetNonce(n => n + 1)
+  const { handleSubmit } = bindSubmit({
+    submitDisabled,
+    submit: async (_background, createOpts) => {
+      const requestedShell = shell()
+      const validateLocation = worker.captureValidation()
+      return props.onCreate({
+        parentTabId: parentDraft.parentTabId(),
+        onParentInvalid: parentDraft.invalidate,
+        workerId: worker.workerId(),
+        seedGitFromActiveTab: gitMode.gitMode() === GitMode.Current,
+        request: {
+          cols: DEFAULT_TERMINAL_COLS,
+          rows: DEFAULT_TERMINAL_ROWS,
+          workingDir: worker.workingDir(),
+          ...(form.checkoutPinId
+            ? { checkoutPinId: form.checkoutPinId }
+            : {}),
+          shell: requestedShell,
+          shellStartDir: form.shellStartDir,
+          title: title.cleaned(),
+          gitSetup: gitMode.toGitSetup(),
+        },
+        onError: error => setError(formatErrorMessage(error, 'Failed to create terminal')),
+      }, () => untrack(() => validateLocation() ?? parentDraft.issue() ?? blockedReason() ?? (
+        formInvalid() || requestedShell !== shell()
+          ? 'Review the Terminal options before opening the tab.'
+          : undefined
+      )), createOpts)
+    },
+    onBackgroundStarted: () => {
       queueMicrotask(() => launchBtnRef?.focus())
-    }
-  }
-
-  const handleSubmit = async (e: Event) => {
-    e.preventDefault()
-    if (submitDisabled())
-      return
-    if (createMore() && canBackgroundLaunch()) {
-      setError(null)
-      try {
-        await submitTerminal(true)
-      }
-      catch (err) {
-        setError(formatErrorMessage(err, 'Failed to create terminal'))
-      }
-      return
-    }
-    await formHandler(submitDisabled, () => submitTerminal(false))(e)
-  }
-
-  createEffect(() => {
-    const register = props.submitBackgroundRef
-    if (!register)
-      return
-    register(() => {
-      if (submitDisabled())
-        return
-      if (canBackgroundLaunch()) {
-        setError(null)
-        void submitTerminal(true).catch(err => setError(formatErrorMessage(err, 'Failed to create terminal')))
-        return
-      }
-      void run(() => submitTerminal(false))
-    })
-    onCleanup(() => register(undefined))
+    },
   })
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -284,7 +230,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
     ) {
       return
     }
-    if (document.querySelector('[popover]:popover-open:not([role="tooltip"])') || document.querySelector('[data-cancel-folder-selection]'))
+    if (hasOpenNonTooltipPopover() || findFolderCancelButton(document.body))
       return
     const target = e.target
     if (target instanceof HTMLElement) {
@@ -357,7 +303,6 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
             location={worker}
             tree={tree}
             repoGitStore={props.repoGitStore}
-            layout="chip"
             {...(props.onPickerClose
               ? { onClose: props.onPickerClose }
               : {})}
@@ -368,7 +313,6 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
               pathInfo={pathInfo}
               gitMode={gitMode}
               tree={tree}
-              variant="chip"
               branchResetNonce={branchResetNonce}
               {...(props.onPickerClose
                 ? { onClose: props.onPickerClose }
@@ -376,7 +320,6 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
             />
           </Show>
           <LaunchOptionsDisclosure
-            variant="chip"
             open={form.optionsOpen}
             onOpenChange={open => edit({ optionsOpen: open }, false)}
             hasError={optionsHasError()}

@@ -19,7 +19,7 @@ import {
   tombstoneFloatingWindow,
   withBridgeAndState,
 } from '~/lib/crdt'
-import { emitCloseTile, emitReplaceGridWithLeaf, remapRemovedLeaves, submitLayout } from './layoutOps'
+import { emitReplaceGridWithLeaf, remapRemovedLeaves, submitLayout } from './layoutOps'
 import { buildCloseSubtreeOps } from './tileOps'
 
 /**
@@ -137,15 +137,6 @@ export function emitUpdateOpacity(bridge: CRDTBridge, windowId: string, opacity:
     setFloatingOpacity(ctx, windowId, opacity),
   ]))
 }
-
-/**
- * Inner-tree close-tile. Shares `buildCloseTileOps` with the main
- * tree's `emitCloseTile` so both get the same undo-split rewiring —
- * see `tileOps.ts` for the rationale. If the tile is the window's
- * root, the caller must use `emitRemoveFloatingWindow` instead — the
- * validator rejects `root_node_protected` for direct root tombstones.
- */
-export const emitFwCloseTile = emitCloseTile
 
 export function emitFwReplaceGridWithLeaf(bridge: CRDTBridge, gridId: string, drafts?: DraftTabStore): string | null {
   return withBridgeAndState(bridge, (_, state) => parentOf(state, gridId) === ''

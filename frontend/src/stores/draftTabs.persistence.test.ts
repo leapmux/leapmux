@@ -9,7 +9,7 @@ import {
   serializeDraftTabs,
   useDraftBeforeUnloadGuard,
 } from './draftTabs.persistence'
-import { createDraftTabStore } from './draftTabs.store'
+import { createDraftTabStore, hasMeaningfulFormContent, isDraftDirty } from './draftTabs.store'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -308,21 +308,21 @@ describe('draftTabs.persistence', () => {
     const clean = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'terminal' })
     // Simulate Worker default shell arrival (`markDirty = false`), which sets shell + initialShell.
     store.edit(clean.id, { shell: '/bin/zsh' }, false)
-    expect(store.get(clean.id)?.dirty).toBe(false)
-    expect(store.get(clean.id)?.forms.terminal.edited).toBe(false)
+    expect(isDraftDirty(store.get(clean.id)!)).toBe(false)
+    expect(hasMeaningfulFormContent(store.get(clean.id)!.forms, store.get(clean.id)!.origin, 'terminal')).toBe(false)
 
     const overridden = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-2', mode: 'terminal' })
     store.edit(overridden.id, { shell: '/bin/zsh' }, false)
     store.edit(overridden.id, { shell: '/opt/homebrew/bin/fish' })
-    expect(store.get(overridden.id)?.dirty).toBe(true)
+    expect(isDraftDirty(store.get(overridden.id)!)).toBe(true)
 
     const snapshot = serializeDraftTabs(store)
     const restored = deserializeDraftTabs(snapshot)
     const restoredClean = restored.items.find(d => d.id === clean.id)!
     const restoredOverridden = restored.items.find(d => d.id === overridden.id)!
-    expect(restoredClean.dirty).toBe(false)
-    expect(restoredClean.forms.terminal.edited).toBe(false)
-    expect(restoredOverridden.dirty).toBe(true)
+    expect(isDraftDirty(restoredClean)).toBe(false)
+    expect(hasMeaningfulFormContent(restoredClean.forms, restoredClean.origin, 'terminal')).toBe(false)
+    expect(isDraftDirty(restoredOverridden)).toBe(true)
     expect(restoredOverridden.forms.terminal.shell).toBe('/opt/homebrew/bin/fish')
   })
 
@@ -363,5 +363,69 @@ describe('draftTabs.persistence', () => {
     expect(fireBeforeUnload()).toBe(true)
 
     dispose()
+  })
+
+  it('cancels a pending debounce when a draft returns to empty before the timer fires', async () => {
+    vi.useFakeTimers()
+    try {
+      const storageMod = await import('~/lib/browserStorage')
+      const dropSpy = vi.spyOn(storageMod, 'localStorageDrop')
+      const drafts = createDraftTabStore()
+      let dispose!: () => void
+      createRoot((d) => {
+        dispose = d
+        createDraftTabsPersistence(drafts, {
+          debounceMs: 250,
+          onAccountEnd: () => () => {},
+        })
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      dropSpy.mockClear()
+
+      const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' })
+      drafts.edit(draft.id, { prompt: 'temporary' })
+      drafts.edit(draft.id, { prompt: '' })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(dropSpy).not.toHaveBeenCalled()
+      dispose()
+      dropSpy.mockRestore()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves unavailable parent status on both sharedParent and form.parent across reload', () => {
+    const store = createDraftTabStore()
+    const shared = store.openDraft({
+      workspaceId: 'ws-1',
+      tileId: 'tile-1',
+      mode: 'agent',
+      parentTabId: 'parent-gone',
+    })
+    store.update(shared.id, {
+      sharedParent: { placement: 'child', status: 'unavailable' },
+    })
+
+    const ordinary = store.openDraft({
+      workspaceId: 'ws-1',
+      tileId: 'tile-2',
+      mode: 'terminal',
+    })
+    store.editForm(ordinary.id, 'terminal', {
+      parent: { placement: 'child', status: 'unavailable' },
+    })
+
+    const snapshot = serializeDraftTabs(store)
+    expect('file' in snapshot.items[0]!.forms).toBe(false)
+    const restored = deserializeDraftTabs(snapshot)
+    const restoredShared = restored.items.find(d => d.id === shared.id)!
+    const restoredOrdinary = restored.items.find(d => d.id === ordinary.id)!
+    expect(restoredShared.sharedParent).toEqual({ placement: 'child', status: 'unavailable' })
+    expect(isDraftDirty(restoredShared)).toBe(true)
+    expect(restoredOrdinary.forms.terminal.parent).toEqual({ placement: 'child', status: 'unavailable' })
+    expect(restoredOrdinary.forms.terminal.optionsOpen).toBe(true)
+    expect(isDraftDirty(restoredOrdinary)).toBe(true)
   })
 })

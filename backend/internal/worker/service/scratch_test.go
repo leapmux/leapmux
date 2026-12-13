@@ -176,6 +176,33 @@ func TestScratchReplacedBaseAcrossRestart(t *testing.T) {
 	require.DirExists(t, orphan)
 }
 
+func TestScratchReplacedBaseAcrossRestartWithDeliveredIdentity(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	defer drainAllInFlight(svc)
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		return nil, errors.New("no process in this test")
+	}
+	w := newTestWriter()
+	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent("delivered-owner"), Scratch: true}, w)
+	requireNoRejection(t, w)
+	drainAllInFlight(svc)
+	var reply pb.OpenAgentResponse
+	require.NoError(t, proto.Unmarshal(w.responsesSnapshot()[0].GetPayload(), &reply))
+	folder := reply.Agent.GetWorkingDir()
+	base := filepath.Dir(folder)
+	require.NoError(t, os.Rename(base, base+"-old"))
+	require.NoError(t, os.Mkdir(base, 0o700))
+	require.NoError(t, os.Rename(filepath.Join(base+"-old", filepath.Base(folder)), folder))
+
+	cfg := svc.Config
+	cfg.SeedRegisteredBy = ""
+	restarted := &Service{Config: cfg, Queries: svc.Queries}
+	restarted.ApplyWorkerIdentity(&pb.WorkerIdentity{RegisteredBy: svc.RegisteredBy().String(), RegisteredByUsername: "owner"})
+	_, err := restarted.createScratchFolder(t.Context(), svc.RegisteredBy())
+	require.ErrorContains(t, err, "Scratch directory changed")
+}
+
 type scratchCreationWaiter struct {
 	context.Context
 	waiting func()

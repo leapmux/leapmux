@@ -3,7 +3,7 @@ import { chipBase } from '~/styles/shared.css'
 import { motion } from '~/styles/tokens'
 
 /**
- * Same shadow reach derivation as `QuakeTerminalPanel.css.ts` so the closed
+ * Same shadow reach derivation as `QuakeTerminalPanel` styles so the closed
  * panel clears the center clip completely with no residual shade.
  */
 const SHADOW_OFFSET_PX = 2

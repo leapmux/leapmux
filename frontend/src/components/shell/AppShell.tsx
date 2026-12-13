@@ -385,7 +385,6 @@ export const AppShell: Component = () => {
   })
   useFocusInvariant({ layoutStore, floatingWindowStore })
   const repoGitStore = createRepoGitStore()
-  const recoverBranchDeletion = createBranchDeletionRecovery(workerOnline.isOnline, (workerId, path) => repoGitStore.refresh(workerId, path))
   onCleanup(auth.onAccountEnd(repoGitStore.clearAll))
   onCleanup(onStorageAccountChange(repoGitStore.clearAll))
   const pins = createCheckoutPinsStore({
@@ -399,6 +398,10 @@ export const AppShell: Component = () => {
       if (workspace.activeWorkspaceId() !== id && isWorkspaceMutatableById(id))
         handleSelectWorkspace(id)
     },
+  })
+  const recoverBranchDeletion = createBranchDeletionRecovery(workerOnline.isOnline, async (workerId, path) => {
+    await repoGitStore.refresh(workerId, path)
+    pins.refreshWorker(workerId)
   })
   onCleanup(auth.onAccountEnd(pins.clearAccount))
   onCleanup(onStorageAccountChange(pins.clearAccount))
@@ -653,6 +656,7 @@ export const AppShell: Component = () => {
     workerOnline,
     getActiveQuakeKeyId: () => activeQuakeKeyIdRef?.() ?? null,
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
+    isTileCoveredByDraft: tileId => drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft',
     onAgentSettled: handleAgentSettled,
     canNotifyOnCompletion,
     // Per TURN, not per settle: the working tree changed even when a subagent
@@ -1015,10 +1019,12 @@ export const AppShell: Component = () => {
 
   const draftInspectionTarget = createMemo(() => {
     const draft = inspectionDraft()
-    if (draft?.phase !== 'editing' || draft.review)
+    if (draft?.phase !== 'editing' || draft.review || (draft.mode !== 'agent' && draft.mode !== 'terminal'))
+      return undefined
+    if (draft.mode === 'agent' && draft.forms.agent.scratch)
       return undefined
     const form = draft.forms[draft.mode]
-    if (!form.workerId || !form.workingDir || form.scratch || form.directoryChoice === 'suggested')
+    if (!form.workerId || !form.workingDir || form.directoryChoice === 'suggested')
       return undefined
     if (form.checkoutPinId) {
       if (!pins.ready(form.checkoutPinId))
@@ -1451,6 +1457,7 @@ export const AppShell: Component = () => {
     view: tabView,
     selection,
     layout: layoutStore,
+    focusTile: (tileId, workspaceId) => focusTileShared(layoutStore, floatingWindowStore, tileId, workspaceId),
     creation,
     activeWorkspace: workspace.activeWorkspaceId,
     workspaceLabel: id => workspaceStore.state.workspaces.find(row => row.id === id)?.title,
@@ -1536,9 +1543,11 @@ export const AppShell: Component = () => {
         }
         else {
           const draft = drafts.get(draftId)
-          const form = draft?.forms[mode]
-          if (draft?.mode === mode && form?.workingDir === checkout && form.workerId === workerId && !form.checkoutPinId)
-            drafts.edit(draft.id, { checkoutPinId: result.pinId }, false)
+          if (draft && draft.mode === mode) {
+            const form = draft.forms[mode]
+            if (form.workingDir === checkout && form.workerId === workerId && !form.checkoutPinId)
+              drafts.editForm(draft.id, mode, { checkoutPinId: result.pinId }, false)
+          }
         }
       }
       catch (error) {
@@ -1576,12 +1585,13 @@ export const AppShell: Component = () => {
         workspaceCreation.clearSeed()
         const point = seed.startPoint
         if (point.kind === 'repo' || point.workerId || seed.mode === 'terminal') {
-          const { workingDir, stickyKey } = startPointDialogSetup(point)
+          const { workingDir, stickyKey, pathInfoSeed } = startPointDialogSetup(point)
           const draft = launcher.open(seed.mode, {
             workspaceId: seed.workspaceId,
             workerId: point.workerId ?? '',
             workingDir: workingDir ?? '',
             stickyKey,
+            pathInfoSeed,
           })
           if (draft)
             workspaceCreation.attachPinDraft(seed.workspaceId, draft.id)
@@ -1841,6 +1851,7 @@ export const AppShell: Component = () => {
     selection,
     layoutStore,
     floatingWindowStore,
+    drafts,
   })
 
   const focusTile = (tileId: string, workspaceId?: string) =>
@@ -1853,6 +1864,7 @@ export const AppShell: Component = () => {
       floatingWindowStore,
       view: tabView,
       selection,
+      drafts,
     })
 
   const [tabLocationStatus, setTabLocationStatus] = createSignal('')
@@ -1978,8 +1990,13 @@ export const AppShell: Component = () => {
     const activeWsId = workspace.activeWorkspaceId()
     if (!activeWsId || tab.workspaceId !== activeWsId)
       return false
-    if (tab.tileId)
-      return isTabOnScreen(tab, activeWsId, tileId => selection.activeKeyForTile(tileId))
+    if (tab.tileId) {
+      return isTabOnScreen(tab, activeWsId, tileId => (
+        drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft'
+          ? null
+          : selection.activeKeyForTile(tileId)
+      ))
+    }
     return selection.activeKeyForWorkspace(activeWsId) === tabKey(tab)
   }
 
@@ -2256,6 +2273,7 @@ export const AppShell: Component = () => {
   // same archive-aware MRU fallback policy.
   const handleDeleteWorkspace = (deletedId: string) => {
     drafts.deleteWorkspace(deletedId)
+    creation.retireWorkspace(deletedId)
     evictWorkspaceTreeCollapse(deletedId)
   }
 
@@ -2783,6 +2801,12 @@ export const AppShell: Component = () => {
     },
     onRefreshWorkspaces: () => loadWorkspaces(),
     onDeleteWorkspace: handleDeleteWorkspace,
+    onPostArchiveWorkspace: (workspaceId) => {
+      for (const tab of tabView.forWorkspace(workspaceId)) {
+        if (tab.type === TabType.AGENT)
+          controlStore.clearAgent(tab.id)
+      }
+    },
     onConfirmDelete: handleConfirmDeleteWorkspace,
     onConfirmArchive: handleConfirmArchiveWorkspace,
     onConfirmEmptyArchive: handleConfirmEmptyArchive,
@@ -3029,6 +3053,7 @@ export const AppShell: Component = () => {
               floatingWindowStore={floatingWindowStore}
               view={tabView}
               selection={selection}
+              drafts={drafts}
               renderTile={tileRenderer.renderTile}
               onRatioChange={(windowId, splitId, ratios) => floatingWindowStore.updateRatios(windowId, splitId, ratios)}
               onGridRatiosChange={(windowId, gridId, axis, ratios) => floatingWindowStore.updateGridRatios(windowId, gridId, axis, ratios)}

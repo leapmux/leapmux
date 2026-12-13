@@ -232,4 +232,63 @@ describe('LauncherComposerFooter', () => {
     expect(screen.queryByTestId('launcher-more-options-menu')).toBeNull()
     expect(screen.getByTestId('launcher-mode-trigger')).toBeInTheDocument()
   })
+
+  it('marks only the highest-precedence active permission preset when two presets span separate axes', async () => {
+    const groups = [
+      create(AvailableOptionGroupSchema, {
+        id: 'copilot_assisted_approval',
+        label: 'Assisted Approval',
+        mutable: true,
+        currentValue: 'on',
+        defaultValue: 'off',
+        order: 1,
+        options: [
+          create(AvailableOptionSchema, { id: 'off', name: 'Off' }),
+          create(AvailableOptionSchema, { id: 'on', name: 'On' }),
+        ],
+      }),
+      create(AvailableOptionGroupSchema, {
+        id: 'allow_all',
+        label: 'Allow All',
+        mutable: true,
+        currentValue: 'on',
+        defaultValue: 'off',
+        order: 2,
+        options: [
+          create(AvailableOptionSchema, { id: 'off', name: 'Off' }),
+          create(AvailableOptionSchema, { id: 'on', name: 'On' }),
+        ],
+      }),
+    ]
+    const presets = [
+      create(PermissionPresetSchema, {
+        kind: PermissionPresetKind.SMART,
+        options: { copilot_assisted_approval: 'on' },
+      }),
+      create(PermissionPresetSchema, {
+        kind: PermissionPresetKind.BYPASS,
+        options: { allow_all: 'on' },
+      }),
+    ]
+    render(() => (
+      <LauncherComposerFooter
+        provider={() => AgentProvider.GITHUB_COPILOT}
+        catalogs={() => []}
+        availableProviders={() => [AgentProvider.GITHUB_COPILOT]}
+        optionGroups={() => groups}
+        optionValues={() => ({ copilot_assisted_approval: 'on', allow_all: 'on' })}
+        permissionPresets={() => presets}
+        onSelectProviderModel={vi.fn()}
+        onOptionChange={vi.fn()}
+        onApplyPermissionPreset={vi.fn()}
+        hasContent={false}
+        submitDisabled={false}
+        submitting={false}
+        onSubmit={vi.fn()}
+      />
+    ))
+
+    expect(screen.getByTestId(`launcher-preset-${PermissionPresetKind.BYPASS}`)).toHaveAttribute('data-active', 'true')
+    expect(screen.getByTestId(`launcher-preset-${PermissionPresetKind.SMART}`)).not.toHaveAttribute('data-active')
+  })
 })

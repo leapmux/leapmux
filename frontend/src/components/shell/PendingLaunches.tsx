@@ -14,8 +14,16 @@ export function PendingLaunches(props: { launcher: Launcher }) {
         <For each={pending()}>
           {(draft) => {
             const targetId = createUniqueId()
-            const form = () => draft.forms[draft.mode]
             const blocked = () => props.launcher.workspaceBlock(draft)
+            const location = () => {
+              if (draft.mode === 'agent')
+                return draft.forms.agent.scratch ? 'Scratch' : draft.forms.agent.workingDir
+              if (draft.mode === 'terminal')
+                return draft.forms.terminal.workingDir
+              if (draft.mode === 'browser')
+                return draft.forms.browser.workingDir
+              return ''
+            }
             return (
               <div class={styles.pendingRow}>
                 <div class={styles.pendingDetails} id={targetId}>
@@ -31,22 +39,19 @@ export function PendingLaunches(props: { launcher: Launcher }) {
                     )}
                   </Show>
                   <Show when={draft.mode === 'browser'}>
-                    <div>{form().url || 'about:blank'}</div>
-                    <Show when={form().networkWorkerId && form().networkWorkerId !== draft.preparedWorker && form().networkWorkerId}>
+                    <div>{draft.forms.browser.url || 'about:blank'}</div>
+                    <Show when={draft.forms.browser.networkWorkerId && draft.forms.browser.networkWorkerId !== draft.preparedWorker && draft.forms.browser.networkWorkerId}>
                       {network => <div>{`Network Worker: ${workerLabel(network())}`}</div>}
                     </Show>
                   </Show>
-                  <Show when={form().scratch
-                    ? 'Scratch'
-                    : form().workingDir}
-                  >
-                    {location => <div class={styles.path}>{location()}</div>}
+                  <Show when={location()}>
+                    {value => <div class={styles.path}>{value()}</div>}
                   </Show>
                   <Show when={draft.mode === 'terminal'}>
-                    <Show when={form().shell}>
+                    <Show when={draft.forms.terminal.shell}>
                       {shell => <div>{`Shell: ${shell()}`}</div>}
                     </Show>
-                    <Show when={form().shellStartDir}>
+                    <Show when={draft.forms.terminal.shellStartDir}>
                       {path => <div>{`Shell starts in: ${path()}`}</div>}
                     </Show>
                   </Show>

@@ -230,7 +230,7 @@ interface MarkdownEditorProps {
    * Unlike `onMarkdownChange`, this does not wait for Milkdown's 200ms listener
    * debounce, so a host can read the live document immediately when needed.
    */
-  onDocChange?: () => void
+  onDocChange?: (hasText: boolean) => void
   banner?: JSX.Element
   /**
    * The action row for the box, and the layout it needs.
@@ -738,7 +738,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       onDocument: emitDocument,
       onDocTransaction: (stats) => {
         layout.setDocStats(stats)
-        onDocChangeRef?.()
+        onDocChangeRef?.(stats.multiLine || stats.text.trim().length > 0)
       },
       // The key of the document on screen, which `prevDraftKey` states and the
       // key props do not: see `EditorSetupOptions.getDocumentDraftKey`.
@@ -1003,6 +1003,17 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     if (editorInstance && prevDraftKey) {
       try {
         saveDraftFromEditor(editorInstance, prevDraftKey, metadataRecords(prevDraftKey))
+      }
+      catch { /* editor may not be ready */ }
+    }
+    else if (editorInstance && onMarkdownChangeRef && !untrack(draftLoading)) {
+      // Flush Milkdown's debounced markdown listener before destroying the editor
+      // so hosts without IndexedDB draft persistence (such as the launcher) do
+      // not lose edits typed right before an unmount or mode switch.
+      try {
+        editorInstance.action((ctx: Ctx) => {
+          onMarkdownChangeRef?.(serializeEditorDocument(ctx.get(editorViewCtx).state.doc, ctx.get(serializerCtx)))
+        })
       }
       catch { /* editor may not be ready */ }
     }

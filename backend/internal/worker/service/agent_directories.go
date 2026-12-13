@@ -10,14 +10,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
-	"google.golang.org/protobuf/proto"
 )
 
 const maxAdditionalDirs = 32
@@ -158,9 +156,6 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 	if req.Scratch {
 		return agentDirectories{AdditionalDirs: []string{}}, nil
 	}
-	if proto.Size(req) > channelwire.ResolveMaxMessageSize(svc.MaxMessageSize) {
-		return roots, errors.New("the launch request exceeds the Worker message size limit")
-	}
 	var err error
 	if pin != nil && req.GetGitSetup().GetUseWorktree() == nil {
 		roots.WorkingDir = pin.Path
@@ -240,7 +235,7 @@ func (svc *Service) verifyAgentDirectories(ctx context.Context, roots agentDirec
 		return err
 	}
 	for i, dir := range selected {
-		if dir.Path != roots.AdditionalDirs[i] {
+		if !pathutil.SamePath(dir.Path, roots.AdditionalDirs[i]) {
 			return errors.New("an additional agent directory changed")
 		}
 	}

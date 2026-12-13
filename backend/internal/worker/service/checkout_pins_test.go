@@ -349,8 +349,7 @@ func TestPinnedMutationsReverifyIdentityAfterIndexLock(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("mutation did not return")
 			}
-			require.Len(t, writer.rejections(), 1)
-			require.Contains(t, writer.rejections()[0].message, "pinned location")
+			require.Contains(t, requireRejection(t, writer, codes.FailedPrecondition).message, "pinned location")
 			require.Equal(t, head, run(t, repo, "git", "rev-parse", "HEAD"))
 			require.Equal(t, main, currentBranchName(t, repo))
 			require.Equal(t, refs, run(t, repo, "git", "show-ref"))

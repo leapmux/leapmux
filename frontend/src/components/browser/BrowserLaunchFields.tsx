@@ -3,16 +3,12 @@ import type { LoadingMenuOption } from '~/components/common/LoadingMenu'
 import type { LaunchBinding } from '~/components/shell/useLauncher'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
-import Settings from 'lucide-solid/icons/settings'
-import { createEffect, createMemo, createSignal, createUniqueId, onMount, Show, untrack } from 'solid-js'
-import { getCapabilities } from '~/api/platformBridge'
-import { Icon } from '~/components/common/Icon'
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { LabeledField } from '~/components/common/LabeledField'
 import { LoadingMenu } from '~/components/common/LoadingMenu'
 import * as launcherStyles from '~/components/shell/TabLauncher.css'
-import { openPreferences } from '~/components/shell/UserMenuState'
+import { WorkerSetupFallback } from '~/components/shell/WorkerLaunchPanel'
 import * as setupStyles from '~/components/shell/WorkerLaunchPanel.css'
-import { WorkerSetupPanel } from '~/components/workers/WorkerSetupPanel'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { shouldPrefetchOnline, workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './BrowserLaunchFields.css'
@@ -41,7 +37,7 @@ export function browserEndpointIssue(workers: readonly Worker[], hostId: string,
 
 export interface BrowserLaunchFieldsProps {
   /** The Worker that the Browser item targeted: the first host and network. */
-  launch: LaunchBinding
+  launch: LaunchBinding<'browser'>
   blocked?: boolean | undefined
   /** The online Workers of the account, which the two menus offer. */
   workers: Accessor<readonly Worker[]>
@@ -50,6 +46,7 @@ export interface BrowserLaunchFieldsProps {
   allWorkers?: Accessor<readonly Worker[]> | undefined
   sshGatewayWorkers?: Accessor<readonly SshGatewayWorker[]> | undefined
   onRefreshWorkers?: (() => Promise<void> | void) | undefined
+  submitRef?: ((submit: (() => void) | undefined) => void) | undefined
   onPickerClose?: (() => void) | undefined
   /** Open the tab. The dialog closes after it returns. */
   onOpen: (choice: NewBrowserTabChoice) => void
@@ -95,7 +92,6 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
     ...(props.sshGatewayWorkers?.() ?? registry?.sshGatewayWorkers() ?? []),
   ]
   const refreshWorkers = () => props.onRefreshWorkers?.() ?? registry?.refetch()
-  const openDesktopSettings = () => openPreferences('desktop')
 
   const workerName = (id: string) => workerInfoStore.getName(id) || id
 
@@ -128,8 +124,7 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
   const known = (id: string) => props.workers().some(w => w.id === id)
   const submitDisabled = () => props.blocked || !!browserEndpointIssue(props.workers(), hostWorkerId(), networkWorkerId()) || url() === null
 
-  const handleSubmit = (e: Event) => {
-    e.preventDefault()
+  const triggerSubmit = () => {
     const target = url()
     if (submitDisabled() || target === null)
       return
@@ -144,36 +139,30 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
     })
   }
 
+  const handleSubmit = (e: Event) => {
+    e.preventDefault()
+    triggerSubmit()
+  }
+
+  createEffect(() => {
+    const register = props.submitRef
+    if (!register)
+      return
+    register(triggerSubmit)
+    onCleanup(() => register(undefined))
+  })
+
   return (
     <Show
       when={!showSetup()}
       fallback={(
         <section data-testid="worker-launch-panel" class={setupStyles.setupPanel}>
-          <WorkerSetupPanel
-            purpose="workspace"
+          <WorkerSetupFallback
             workers={allWorkers()}
             workersLoaded={workersLoaded()}
             gatewayWorkers={gatewayWorkers()}
             onRefreshWorkers={refreshWorkers}
-            {...(registry
-              ? {
-                  onRegisterWorker: () => registry.openRegisterWorker(),
-                }
-              : {})}
-            onOpenDesktopSettings={openDesktopSettings}
           />
-          <Show when={getCapabilities().localWorker}>
-            <button
-              type="button"
-              class={`outline ${setupStyles.setupSettingsButton}`}
-              data-testid="worker-setup-desktop-settings"
-              onClick={openDesktopSettings}
-            >
-              <Icon icon={Settings} size="xs" />
-              {' '}
-              Desktop settings
-            </button>
-          </Show>
         </section>
       )}
     >

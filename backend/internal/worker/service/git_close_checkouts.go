@@ -324,9 +324,10 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 	}
 	if info.IsWorktree {
 		other, stopping := false, false
-		for _, entries := range [][]liveWorktreeTab{inspection.live, inspection.retiring} {
+		for i, entries := range [][]liveWorktreeTab{inspection.live, inspection.retiring} {
+			isLive := i == 0
 			for _, tab := range entries {
-				if tab.secondaryOnly(containment.matched) {
+				if isLive && tab.secondaryOnly(containment.matched) {
 					block(errors.New(secondaryCheckoutBlock))
 					return
 				}

@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal } from 'solid-js'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useMruProviders } from '~/hooks/useMruProviders'
 
-export interface ProviderPreLaunchCatalog {
+interface ProviderPreLaunchCatalog {
   optionGroups: AvailableOptionGroup[]
   permissionPresets: PermissionPreset[]
 }
@@ -44,13 +44,14 @@ export function useAgentProviderSelection(
 export function useWorkerAgentProviderSelection(workerId: Accessor<string>, enabled?: Accessor<boolean>) {
   const availability = useAvailableProviders(workerId, enabled)
   const selection = useAgentProviderSelection(availability.providers)
+  const findRecord = (provider: AgentProvider | undefined) => provider === undefined
+    ? undefined
+    : availability.records()?.find(r => r.provider === provider)
   return {
     ...selection,
-    directorySupport: (provider: AgentProvider | undefined) => availability.records()?.find(r => r.provider === provider),
+    directorySupport: findRecord,
     providerCatalog: (provider: AgentProvider | undefined): ProviderPreLaunchCatalog | undefined => {
-      if (provider === undefined)
-        return undefined
-      const record = availability.records()?.find(r => r.provider === provider)
+      const record = findRecord(provider)
       if (!record)
         return undefined
       return {

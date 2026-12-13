@@ -1967,6 +1967,12 @@ func (svc *Service) ApplyWorkerIdentity(identity *leapmuxv1.WorkerIdentity) Iden
 	}
 	svc.owner.Store(next)
 	svc.ownerChangeMu.Unlock()
+	if outcome == IdentityNewOwner {
+		svc.scratchMu.Lock()
+		svc.scratchBaseID = worktreeDirectoryID{}
+		svc.scratchMu.Unlock()
+		svc.inspectScratchInventory(bgCtx())
+	}
 	svc.bindSemanticEvents()
 	svc.startSshAutoConnect(uid)
 	return outcome

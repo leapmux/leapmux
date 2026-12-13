@@ -325,6 +325,9 @@ func (a *Agent) sendThreadRequest(
 	}
 	roots := append([]string{cwd}, a.additionalDirs...)
 	params = maps.Clone(params)
+	if params == nil {
+		params = make(map[string]interface{})
+	}
 	params["cwd"] = cwd
 	params["runtimeWorkspaceRoots"] = roots
 	paramsJSON, err := json.Marshal(params)

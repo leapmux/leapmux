@@ -55,7 +55,7 @@ var qwenLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentP
 // of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Directories: agent.DirectorySupport{Fresh: true, Resume: true},
+		Directories: agent.DirectorySupport{Fresh: true, Resume: true, NoCommaOrOuterSpace: true},
 		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_QWEN_CODE,
 		Plugin:      qwenProvider{},
 		Start:       Start,

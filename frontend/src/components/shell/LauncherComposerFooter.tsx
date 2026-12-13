@@ -9,6 +9,7 @@ import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-j
 import { OptionAxisChip } from '~/components/chat/composer/OptionAxisChip'
 import { pluginFor } from '~/components/chat/providers/registry'
 import {
+  activePermissionPreset,
   PERMISSION_PRESET_SPECS,
   permissionPresetAvailable,
   permissionPresetsFromProto,
@@ -29,49 +30,21 @@ import { LauncherModelPicker } from './LauncherModelPicker'
 
 export type FooterOverflowTier = 0 | 1 | 2 | 3
 
-const TIER1_MAX = 520
-const TIER2_MAX = 420
-const TIER3_MAX = 350
+const TIER_CUTOFFS = [520, 420, 350] as const
 const HYSTERESIS_PX = 4
 
 export function resolveFooterOverflowTier(width: number, prev: FooterOverflowTier): FooterOverflowTier {
   if (width <= 0)
     return 0
-  if (prev === 0) {
-    if (width < TIER3_MAX)
-      return 3
-    if (width < TIER2_MAX)
-      return 2
-    if (width < TIER1_MAX)
-      return 1
-    return 0
+  let tier: FooterOverflowTier = 0
+  for (let i = 0; i < TIER_CUTOFFS.length; i++) {
+    const cutoff = TIER_CUTOFFS[i]! + (prev > i
+      ? HYSTERESIS_PX
+      : 0)
+    if (width < cutoff)
+      tier = (i + 1) as FooterOverflowTier
   }
-  if (prev === 1) {
-    if (width < TIER3_MAX)
-      return 3
-    if (width < TIER2_MAX)
-      return 2
-    if (width >= TIER1_MAX + HYSTERESIS_PX)
-      return 0
-    return 1
-  }
-  if (prev === 2) {
-    if (width < TIER3_MAX)
-      return 3
-    if (width >= TIER1_MAX + HYSTERESIS_PX)
-      return 0
-    if (width >= TIER2_MAX + HYSTERESIS_PX)
-      return 1
-    return 2
-  }
-  // prev === 3
-  if (width >= TIER1_MAX + HYSTERESIS_PX)
-    return 0
-  if (width >= TIER2_MAX + HYSTERESIS_PX)
-    return 1
-  if (width >= TIER3_MAX + HYSTERESIS_PX)
-    return 2
-  return 3
+  return tier
 }
 
 export interface LauncherComposerFooterProps {
@@ -158,28 +131,29 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
 
   const showEffortChipInline = createMemo(() => hasEffort() && tier() < 2)
 
+  const presetMap = createMemo(() => permissionPresetsFromProto(props.permissionPresets()))
+
   const usablePresets = createMemo(() => {
-    const map = permissionPresetsFromProto(props.permissionPresets())
-    const list: { kind: PermissionPresetKind, label: string, proto: PermissionPreset }[] = []
+    const map = presetMap()
+    const list: { kind: PermissionPresetKind, specKind: (typeof PERMISSION_PRESET_SPECS)[number]['kind'], label: string, proto: PermissionPreset }[] = []
     for (const spec of PERMISSION_PRESET_SPECS) {
       const preset = map[spec.kind]
       const proto = props.permissionPresets().find(p => p.kind === spec.protoKind)
       if (!preset || !proto || !permissionPresetAvailable(preset, props.optionGroups()))
         continue
-      list.push({ kind: spec.protoKind, label: spec.fullLabel, proto })
+      list.push({
+        kind: spec.protoKind,
+        specKind: spec.kind,
+        label: spec.fullLabel,
+        proto,
+      })
     }
     return list
   })
 
-  const presetMatches = (preset: PermissionPreset): boolean => {
-    const entries = Object.entries(preset.options)
-    if (entries.length === 0)
-      return false
-    return entries.every(([id, val]) => {
-      const g = optionGroup(props.optionGroups(), id)
-      return effectiveCurrent(props.optionValues(), g) === val
-    })
-  }
+  const currentActivePreset = createMemo(() =>
+    activePermissionPreset(presetMap(), props.optionGroups(), props.optionValues()),
+  )
 
   const collapsedAndExtraGroups = createMemo(() => {
     const visibleInline = new Set<string>([OPTION_ID_MODEL])
@@ -205,6 +179,42 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
       ? 'Open'
       : 'Open without sending'
   }
+
+  const handleOptionChipChange = (change: { sets: Record<string, string> }) => {
+    for (const [id, value] of Object.entries(change.sets))
+      props.onOptionChange(id, value)
+  }
+
+  const renderOptionChip = (groupId: string, testIdPrefix: string) => (
+    <OptionAxisChip
+      groupId={groupId}
+      optionGroups={props.optionGroups()}
+      optionValues={props.optionValues()}
+      onChange={handleOptionChipChange}
+      {...(props.onPickerClose === undefined
+        ? {}
+        : { onClose: props.onPickerClose })}
+      testIdPrefix={testIdPrefix}
+    />
+  )
+
+  const renderLaunchButton = () => (
+    <button
+      type="button"
+      class={styles.primaryBtn}
+      data-testid="launch-agent"
+      disabled={props.submitDisabled}
+      onClick={() => props.onSubmit()}
+    >
+      <Show when={props.hasContent && !props.submitting}>
+        <Icon icon={SendHorizontal} size="xs" />
+      </Show>
+      <span>{primaryLabel()}</span>
+      <Show when={props.sendHint && tier() === 0 && !props.submitting}>
+        <span class={styles.shortcutHint} data-testid="launcher-send-hint">{props.sendHint}</span>
+      </Show>
+    </button>
+  )
 
   return (
     <div
@@ -256,35 +266,11 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
         />
 
         <Show when={showEffortChipInline()}>
-          <OptionAxisChip
-            groupId={effortGroupKey()}
-            optionGroups={props.optionGroups()}
-            optionValues={props.optionValues()}
-            onChange={(change) => {
-              for (const [id, value] of Object.entries(change.sets))
-                props.onOptionChange(id, value)
-            }}
-            {...(props.onPickerClose === undefined
-              ? {}
-              : { onClose: props.onPickerClose })}
-            testIdPrefix="launcher-effort"
-          />
+          {renderOptionChip(effortGroupKey(), 'launcher-effort')}
         </Show>
 
         <Show when={showModeChipInline() && modeGroupKey()}>
-          <OptionAxisChip
-            groupId={modeGroupKey()!}
-            optionGroups={props.optionGroups()}
-            optionValues={props.optionValues()}
-            onChange={(change) => {
-              for (const [id, value] of Object.entries(change.sets))
-                props.onOptionChange(id, value)
-            }}
-            {...(props.onPickerClose === undefined
-              ? {}
-              : { onClose: props.onPickerClose })}
-            testIdPrefix="launcher-mode"
-          />
+          {renderOptionChip(modeGroupKey()!, 'launcher-mode')}
         </Show>
 
         <Show when={hasMoreMenu()}>
@@ -317,7 +303,7 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
                 <div class={styles.moreSectionTitle}>Permissions</div>
                 <For each={usablePresets()}>
                   {(item) => {
-                    const active = () => presetMatches(item.proto)
+                    const active = () => currentActivePreset() === item.specKind
                     return (
                       <button
                         type="button"
@@ -345,25 +331,14 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
                   {group => (
                     <div class={styles.moreOptionRow}>
                       <span>{group.label || group.id}</span>
-                      <OptionAxisChip
-                        groupId={group.id}
-                        optionGroups={props.optionGroups()}
-                        optionValues={props.optionValues()}
-                        onChange={(change) => {
-                          for (const [id, value] of Object.entries(change.sets))
-                            props.onOptionChange(id, value)
-                        }}
-                        {...(props.onPickerClose === undefined
-                          ? {}
-                          : { onClose: props.onPickerClose })}
-                        testIdPrefix={
-                          group.id === effortGroupKey()
-                            ? 'launcher-effort'
-                            : group.id === modeGroupKey()
-                              ? 'launcher-mode'
-                              : `launcher-opt-${group.id}`
-                        }
-                      />
+                      {renderOptionChip(
+                        group.id,
+                        group.id === effortGroupKey()
+                          ? 'launcher-effort'
+                          : group.id === modeGroupKey()
+                            ? 'launcher-mode'
+                            : `launcher-opt-${group.id}`,
+                      )}
                     </div>
                   )}
                 </For>
@@ -394,41 +369,11 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
 
         <Show
           when={props.sendHintTooltip}
-          fallback={(
-            <button
-              type="button"
-              class={styles.primaryBtn}
-              data-testid="launch-agent"
-              disabled={props.submitDisabled}
-              onClick={() => props.onSubmit()}
-            >
-              <Show when={props.hasContent && !props.submitting}>
-                <Icon icon={SendHorizontal} size="xs" />
-              </Show>
-              <span>{primaryLabel()}</span>
-              <Show when={props.sendHint && tier() === 0 && !props.submitting}>
-                <span class={styles.shortcutHint} data-testid="launcher-send-hint">{props.sendHint}</span>
-              </Show>
-            </button>
-          )}
+          fallback={renderLaunchButton()}
         >
           {tooltip => (
             <Tooltip text={tooltip()}>
-              <button
-                type="button"
-                class={styles.primaryBtn}
-                data-testid="launch-agent"
-                disabled={props.submitDisabled}
-                onClick={() => props.onSubmit()}
-              >
-                <Show when={props.hasContent && !props.submitting}>
-                  <Icon icon={SendHorizontal} size="xs" />
-                </Show>
-                <span>{primaryLabel()}</span>
-                <Show when={props.sendHint && tier() === 0 && !props.submitting}>
-                  <span class={styles.shortcutHint} data-testid="launcher-send-hint">{props.sendHint}</span>
-                </Show>
-              </button>
+              {renderLaunchButton()}
             </Tooltip>
           )}
         </Show>

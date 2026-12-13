@@ -19,19 +19,20 @@ import { AgentLaunchFields } from './AgentLaunchFields'
 import * as css from './TabLauncher.css'
 
 export interface ForkLaunchFieldsProps {
-  launch: LaunchBinding
+  launch: LaunchBinding<'agent'>
   blockedReason?: () => string | undefined
   editorDisabled?: boolean | undefined
   editorDisabledPlaceholder?: string | undefined
   suppressAutoFocus?: (() => boolean) | undefined
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
+  submitRef?: ((submit: (() => void) | undefined) => void) | undefined
   onPickerClose?: (() => void) | undefined
   source: AgentTab
   sourceActivity: AgentActivityState | undefined
   tabs: () => readonly Tab[]
   focusedTabId?: string | undefined
   repoGitStore: ReturnType<typeof createRepoGitStore>
-  onCreate: (input: AgentCreationSubmission, validate: LaunchEligibilityCheck) => Promise<boolean>
+  onCreate: (input: AgentCreationSubmission, validate: LaunchEligibilityCheck, options?: { stickyGitKey?: string }) => Promise<boolean>
 }
 
 export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
@@ -113,8 +114,9 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
       editorDisabledPlaceholder={props.editorDisabledPlaceholder}
       suppressAutoFocus={props.suppressAutoFocus}
       focusPromptRef={props.focusPromptRef}
+      submitRef={props.submitRef}
       onPickerClose={props.onPickerClose}
-      defaultAgentProvider={props.source.agentProvider}
+      defaultAgentProvider={info()?.agentProvider ?? props.source.agentProvider}
       initialOptions={initialOptions()}
       repoGitStore={props.repoGitStore}
       blockedReason={blockedReason}
@@ -158,11 +160,11 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
           />
         </section>
       )}
-      onCreate={(input, validate) => {
+      onCreate={(input, validate, opts) => {
         const source = info()
         if (blockedReason())
           return Promise.resolve(false)
-        return props.onCreate({
+        const payload = {
           ...input,
           request: {
             ...input.request,
@@ -171,12 +173,15 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
               : {}),
             sessionSource: copy() === 'history'
               ? {
-                  case: 'forkSource',
+                  case: 'forkSource' as const,
                   value: { sourceAgentId: props.source.id },
                 }
               : { case: undefined },
           },
-        }, validate)
+        }
+        return opts?.stickyGitKey
+          ? props.onCreate(payload, validate, { stickyGitKey: opts.stickyGitKey })
+          : props.onCreate(payload, validate)
       }}
     />
   )

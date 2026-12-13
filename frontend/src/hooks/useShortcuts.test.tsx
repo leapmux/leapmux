@@ -648,7 +648,10 @@ describe('useShortcuts', () => {
           : null
       }
       const close = vi.fn(() => drafts.closeDraft(draft.id, tabs))
-      const changeMode: Launcher['changeMode'] = (selected, mode) => drafts.update(selected.id, { mode })
+      const changeMode: Launcher['changeMode'] = (selected, mode) => {
+        drafts.update(selected.id, { mode })
+        return true
+      }
       renderShortcuts({
         ...props,
         launcher: { drafts, close, changeMode } as unknown as Launcher,

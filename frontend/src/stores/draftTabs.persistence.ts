@@ -1,4 +1,15 @@
-import type { DraftForm, DraftSeed, DraftTab, DraftTabStore, LaunchMode, TabPlacement } from './draftTabs.store'
+import type {
+  AgentDraftForm,
+  BrowserDraftForm,
+  CheckoutDraftBase,
+  DirectoryMemory,
+  DraftSeed,
+  DraftTab,
+  DraftTabStore,
+  LaunchMode,
+  ParentChoice,
+  TerminalDraftForm,
+} from './draftTabs.store'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { GitModeIntent, GitModeToken } from '~/hooks/useGitModeState'
 import type { StorageAccount } from '~/lib/browserStorage'
@@ -13,7 +24,7 @@ import {
   onStorageAccountChange,
   storageAccountId,
 } from '~/lib/browserStorage'
-import { hasMeaningfulFormContent, isDraftDirty } from './draftTabs.store'
+import { parentChoiceFromSeed } from './draftTabs.store'
 
 export type PersistedGitModeIntent
   = | { mode: 'current' }
@@ -23,35 +34,52 @@ export type PersistedGitModeIntent
     | { mode: 'use-worktree', useWorktreePath: string }
 
 /**
- * Exact persisted fields of DraftForm.
- * Deliberately omits transient UI fields (`error`, `optionsOpen`, `edited`, `initialShell`)
+ * Exact persisted fields shared by checkout-targeted draft forms (`agent` and `terminal`).
+ * Deliberately omits transient UI fields (`error`, `optionsOpen`, `initialShell`)
  * and binary attachment payloads (`attachments` resets to `[]` on reload).
  */
-export interface PersistedDraftForm {
+export interface PersistedCheckoutDraftBase {
   workerId: string
   workingDir: string
   checkoutPinId: string
-  parentPlacement: TabPlacement
-  parentTabId: string | null
-  scratch: boolean
-  additionalDirs: string[]
-  prompt: string
+  parent: ParentChoice
   title: string
   generatedTitle?: boolean | undefined
   directoryChoice: 'suggested' | 'selected' | 'retained'
-  directoriesByWorker: Record<string, Pick<DraftForm, 'workingDir' | 'directoryChoice'> | undefined>
-  url: string
-  networkWorkerId: string
-  shell: string
-  shellStartDir: string
+  directoriesByWorker: Record<string, DirectoryMemory | undefined>
+  git?: PersistedGitModeIntent | undefined
+  initialGitMode: GitModeToken
+}
+
+export interface PersistedAgentForm extends PersistedCheckoutDraftBase {
+  scratch: boolean
+  additionalDirs: string[]
+  prompt: string
   provider?: AgentProvider | undefined
   lastProvider?: AgentProvider | undefined
   options: Record<string, string>
   startupOptions: Record<string, string>
-  git?: PersistedGitModeIntent | undefined
-  initialGitMode: GitModeToken
   resume: string
   history: boolean
+}
+
+export interface PersistedTerminalForm extends PersistedCheckoutDraftBase {
+  shell: string
+  shellStartDir: string
+}
+
+export interface PersistedBrowserForm {
+  workerId: string
+  workingDir: string
+  checkoutPinId: string
+  url: string
+  networkWorkerId: string
+}
+
+export interface PersistedDraftForms {
+  agent: PersistedAgentForm
+  terminal: PersistedTerminalForm
+  browser: PersistedBrowserForm
 }
 
 export interface PersistedDraftRecord {
@@ -62,8 +90,8 @@ export interface PersistedDraftRecord {
   rightId?: string | undefined
   origin: DraftSeed
   mode: LaunchMode
-  parentTabId?: string | null | undefined
-  forms: Record<LaunchMode, PersistedDraftForm>
+  sharedParent?: ParentChoice | undefined
+  forms: PersistedDraftForms
   implicit: boolean
   review: string
   updatedAt: number
@@ -78,7 +106,6 @@ export interface PersistedDraftTabsSnapshot {
   recovered: { id: string, text: string }[]
 }
 
-const LAUNCH_MODES: readonly LaunchMode[] = ['agent', 'terminal', 'browser', 'file']
 const PERSIST_DEBOUNCE_MS = 300
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -178,8 +205,38 @@ function deserializeGitIntent(raw: unknown): GitModeIntent | undefined {
   }
 }
 
-function serializeForm(form: DraftForm, origin: DraftSeed): PersistedDraftForm {
-  const directoriesByWorker: PersistedDraftForm['directoriesByWorker'] = {}
+function serializeParentChoice(choice: ParentChoice): ParentChoice {
+  if (choice.placement === 'top-level') {
+    return choice.lastParentTabId
+      ? { placement: 'top-level', lastParentTabId: choice.lastParentTabId }
+      : { placement: 'top-level' }
+  }
+  if (choice.status === 'selected')
+    return { placement: 'child', status: 'selected', tabId: choice.tabId }
+  return { placement: 'child', status: choice.status }
+}
+
+function deserializeParentChoice(raw: unknown, fallback: ParentChoice): ParentChoice {
+  if (!isRecord(raw))
+    return fallback
+  if (raw.placement === 'top-level') {
+    return typeof raw.lastParentTabId === 'string' && raw.lastParentTabId
+      ? { placement: 'top-level', lastParentTabId: raw.lastParentTabId }
+      : { placement: 'top-level' }
+  }
+  if (raw.placement === 'child') {
+    if (raw.status === 'unavailable')
+      return { placement: 'child', status: 'unavailable' }
+    if (raw.status === 'selected' && typeof raw.tabId === 'string' && raw.tabId)
+      return { placement: 'child', status: 'selected', tabId: raw.tabId }
+    if (raw.status === 'unset')
+      return { placement: 'child', status: 'unset' }
+  }
+  return fallback
+}
+
+function serializeCheckoutBase(form: CheckoutDraftBase): PersistedCheckoutDraftBase {
+  const directoriesByWorker: Record<string, DirectoryMemory | undefined> = {}
   for (const [workerId, entry] of Object.entries(form.directoriesByWorker)) {
     if (entry) {
       directoriesByWorker[workerId] = {
@@ -188,48 +245,68 @@ function serializeForm(form: DraftForm, origin: DraftSeed): PersistedDraftForm {
       }
     }
   }
+  const persisted: PersistedCheckoutDraftBase = {
+    workerId: form.workerId,
+    workingDir: form.workingDir,
+    checkoutPinId: form.checkoutPinId,
+    parent: serializeParentChoice(form.parent),
+    title: form.title,
+    directoryChoice: form.directoryChoice,
+    directoriesByWorker,
+    initialGitMode: gitModeToken(form.initialGitMode),
+  }
+  if (form.generatedTitle !== undefined)
+    persisted.generatedTitle = form.generatedTitle
+  const git = serializeGitIntent(form.git)
+  if (git !== undefined)
+    persisted.git = git
+  return persisted
+}
+
+function serializeAgentForm(form: AgentDraftForm): PersistedAgentForm {
   const options: Record<string, string> = {}
   for (const [key, value] of Object.entries(form.options))
     options[key] = value
   const startupOptions: Record<string, string> = {}
   for (const [key, value] of Object.entries(form.startupOptions))
     startupOptions[key] = value
-
-  const persisted: PersistedDraftForm = {
-    workerId: form.workerId,
-    workingDir: form.workingDir,
-    checkoutPinId: form.checkoutPinId,
-    parentPlacement: form.parentPlacement,
-    parentTabId: form.parentTabId,
+  return {
+    ...serializeCheckoutBase(form),
     scratch: form.scratch,
     additionalDirs: [...form.additionalDirs],
     prompt: form.prompt,
-    title: form.title,
-    directoryChoice: form.directoryChoice,
-    directoriesByWorker,
-    url: form.url,
-    networkWorkerId: form.networkWorkerId,
+    ...(form.provider !== undefined
+      ? { provider: form.provider }
+      : {}),
+    ...(form.lastProvider !== undefined
+      ? { lastProvider: form.lastProvider }
+      : {}),
+    options,
+    startupOptions,
+    resume: form.resume,
+    history: form.history,
+  }
+}
+
+function serializeTerminalForm(form: TerminalDraftForm, origin: DraftSeed): PersistedTerminalForm {
+  return {
+    ...serializeCheckoutBase(form),
     // Omit an untouched auto-loaded default shell so reload does not treat it as an explicit edit.
     shell: form.initialShell !== undefined && form.shell === form.initialShell && form.shell !== (origin.shell ?? '')
       ? ''
       : form.shell,
     shellStartDir: form.shellStartDir,
-    options,
-    startupOptions,
-    initialGitMode: gitModeToken(form.initialGitMode),
-    resume: form.resume,
-    history: form.history,
   }
-  if (form.generatedTitle !== undefined)
-    persisted.generatedTitle = form.generatedTitle
-  if (form.provider !== undefined)
-    persisted.provider = form.provider
-  if (form.lastProvider !== undefined)
-    persisted.lastProvider = form.lastProvider
-  const git = serializeGitIntent(form.git)
-  if (git !== undefined)
-    persisted.git = git
-  return persisted
+}
+
+function serializeBrowserForm(form: BrowserDraftForm): PersistedBrowserForm {
+  return {
+    workerId: form.workerId,
+    workingDir: form.workingDir,
+    checkoutPinId: form.checkoutPinId,
+    url: form.url,
+    networkWorkerId: form.networkWorkerId,
+  }
 }
 
 function stringMap(raw: unknown): Record<string, string> {
@@ -243,14 +320,14 @@ function stringMap(raw: unknown): Record<string, string> {
   return out
 }
 
-function deserializeForm(raw: unknown, origin: DraftSeed, mode: LaunchMode): DraftForm {
+function deserializeCheckoutBase(raw: unknown, origin: DraftSeed): CheckoutDraftBase {
   const rec = isRecord(raw)
     ? raw
     : {}
   const directoryChoice = rec.directoryChoice === 'selected' || rec.directoryChoice === 'retained'
     ? rec.directoryChoice
     : 'suggested'
-  const directoriesByWorker: DraftForm['directoriesByWorker'] = {}
+  const directoriesByWorker: Record<string, DirectoryMemory | undefined> = {}
   if (isRecord(rec.directoriesByWorker)) {
     for (const [workerId, entry] of Object.entries(rec.directoriesByWorker)) {
       if (isRecord(entry) && typeof entry.workingDir === 'string') {
@@ -264,7 +341,8 @@ function deserializeForm(raw: unknown, origin: DraftSeed, mode: LaunchMode): Dra
     }
   }
   const initialGitMode = gitModeFromToken(rec.initialGitMode) ?? GitMode.Current
-  const form: DraftForm = {
+  const parent = deserializeParentChoice(rec.parent, { placement: 'top-level' })
+  return {
     workerId: typeof rec.workerId === 'string'
       ? rec.workerId
       : (origin.workerId ?? ''),
@@ -274,23 +352,7 @@ function deserializeForm(raw: unknown, origin: DraftSeed, mode: LaunchMode): Dra
     checkoutPinId: typeof rec.checkoutPinId === 'string'
       ? rec.checkoutPinId
       : (origin.checkoutPinId ?? ''),
-    parentPlacement: rec.parentPlacement === 'child'
-      ? 'child'
-      : 'top-level',
-    parentTabId: rec.parentTabId === null
-      ? null
-      : typeof rec.parentTabId === 'string'
-        ? rec.parentTabId
-        : (origin.forkId
-            ? ''
-            : origin.parentTabId ?? ''),
-    scratch: rec.scratch === true,
-    additionalDirs: Array.isArray(rec.additionalDirs)
-      ? rec.additionalDirs.filter((d): d is string => typeof d === 'string')
-      : [],
-    prompt: typeof rec.prompt === 'string'
-      ? rec.prompt
-      : '',
+    parent,
     title: typeof rec.title === 'string'
       ? rec.title
       : '',
@@ -299,21 +361,26 @@ function deserializeForm(raw: unknown, origin: DraftSeed, mode: LaunchMode): Dra
       : {}),
     directoryChoice,
     directoriesByWorker,
-    url: typeof rec.url === 'string'
-      ? rec.url
+    optionsOpen: parent.placement === 'child',
+    git: deserializeGitIntent(rec.git),
+    initialGitMode,
+    error: '',
+  }
+}
+
+function deserializeAgentForm(raw: unknown, origin: DraftSeed): AgentDraftForm {
+  const rec = isRecord(raw)
+    ? raw
+    : {}
+  return {
+    ...deserializeCheckoutBase(rec, origin),
+    scratch: rec.scratch === true,
+    additionalDirs: Array.isArray(rec.additionalDirs)
+      ? rec.additionalDirs.filter((d): d is string => typeof d === 'string')
+      : [],
+    prompt: typeof rec.prompt === 'string'
+      ? rec.prompt
       : '',
-    networkWorkerId: typeof rec.networkWorkerId === 'string'
-      ? rec.networkWorkerId
-      : '',
-    shell: typeof rec.shell === 'string'
-      ? rec.shell
-      : (origin.shell ?? ''),
-    initialShell: origin.shell,
-    shellStartDir: typeof rec.shellStartDir === 'string'
-      ? rec.shellStartDir
-      : (mode === 'terminal'
-          ? (origin.shellStartDir ?? '')
-          : ''),
     ...(typeof rec.provider === 'number'
       ? { provider: rec.provider as AgentProvider }
       : {}),
@@ -323,18 +390,51 @@ function deserializeForm(raw: unknown, origin: DraftSeed, mode: LaunchMode): Dra
     options: stringMap(rec.options),
     startupOptions: stringMap(rec.startupOptions),
     attachments: [],
-    optionsOpen: !!origin.parentTabId,
-    git: deserializeGitIntent(rec.git),
-    initialGitMode,
     resume: typeof rec.resume === 'string'
       ? rec.resume
       : '',
     history: rec.history === true,
-    edited: false,
+  }
+}
+
+function deserializeTerminalForm(raw: unknown, origin: DraftSeed): TerminalDraftForm {
+  const rec = isRecord(raw)
+    ? raw
+    : {}
+  return {
+    ...deserializeCheckoutBase(rec, origin),
+    shell: typeof rec.shell === 'string'
+      ? rec.shell
+      : (origin.shell ?? ''),
+    initialShell: origin.shell,
+    shellStartDir: typeof rec.shellStartDir === 'string'
+      ? rec.shellStartDir
+      : (origin.shellStartDir ?? ''),
+  }
+}
+
+function deserializeBrowserForm(raw: unknown, origin: DraftSeed): BrowserDraftForm {
+  const rec = isRecord(raw)
+    ? raw
+    : {}
+  return {
+    workerId: typeof rec.workerId === 'string'
+      ? rec.workerId
+      : (origin.workerId ?? ''),
+    workingDir: typeof rec.workingDir === 'string'
+      ? rec.workingDir
+      : (origin.workingDir ?? ''),
+    checkoutPinId: typeof rec.checkoutPinId === 'string'
+      ? rec.checkoutPinId
+      : (origin.checkoutPinId ?? ''),
+    url: typeof rec.url === 'string'
+      ? rec.url
+      : '',
+    networkWorkerId: typeof rec.networkWorkerId === 'string'
+      ? rec.networkWorkerId
+      : '',
     error: '',
   }
-  form.edited = hasMeaningfulFormContent(form, origin, mode)
-  return form
 }
 
 function serializeSeed(origin: DraftSeed): DraftSeed {
@@ -444,14 +544,15 @@ export function serializeDraftTabs(drafts: DraftTabStore, now = Date.now()): Per
       : {}),
     origin: serializeSeed(d.origin),
     mode: d.mode,
-    ...(d.parentTabId !== undefined
-      ? { parentTabId: d.parentTabId }
+    ...(d.sharedParent !== undefined
+      ? {
+          sharedParent: serializeParentChoice(d.sharedParent),
+        }
       : {}),
     forms: {
-      agent: serializeForm(d.forms.agent, d.origin),
-      terminal: serializeForm(d.forms.terminal, d.origin),
-      browser: serializeForm(d.forms.browser, d.origin),
-      file: serializeForm(d.forms.file, d.origin),
+      agent: serializeAgentForm(d.forms.agent),
+      terminal: serializeTerminalForm(d.forms.terminal, d.origin),
+      browser: serializeBrowserForm(d.forms.browser),
     },
     implicit: d.implicit,
     review: d.review,
@@ -484,9 +585,15 @@ export function deserializeDraftTabs(raw: unknown): {
       const rawForms = isRecord(entry.forms)
         ? entry.forms
         : {}
-      const forms = {} as Record<LaunchMode, DraftForm>
-      for (const mode of LAUNCH_MODES)
-        forms[mode] = deserializeForm(rawForms[mode], origin, mode)
+      const forms = {
+        agent: deserializeAgentForm(rawForms.agent, origin),
+        terminal: deserializeTerminalForm(rawForms.terminal, origin),
+        browser: deserializeBrowserForm(rawForms.browser, origin),
+      }
+      const hasSharedParent = Boolean(origin.parentTabId && !origin.forkId)
+      const sharedParent = hasSharedParent
+        ? deserializeParentChoice(entry.sharedParent, parentChoiceFromSeed(origin.parentTabId))
+        : undefined
       const draft: DraftTab = {
         id: entry.id,
         generation: 0,
@@ -502,11 +609,10 @@ export function deserializeDraftTabs(raw: unknown): {
         mode: isLaunchMode(entry.mode)
           ? entry.mode
           : 'agent',
-        ...(entry.parentTabId === null || typeof entry.parentTabId === 'string'
-          ? { parentTabId: entry.parentTabId }
+        ...(sharedParent !== undefined
+          ? { sharedParent }
           : {}),
         forms,
-        dirty: false,
         phase: 'editing',
         hidden: false,
         implicit: entry.implicit === true,
@@ -514,7 +620,6 @@ export function deserializeDraftTabs(raw: unknown): {
           ? entry.review
           : '',
       }
-      draft.dirty = isDraftDirty(draft)
       items.push(draft)
     }
   }
@@ -613,21 +718,21 @@ export function createDraftTabsPersistence(drafts: DraftTabStore, opts: DraftTab
   }
 
   // Reactive persistence effect: tracks hydrated() as well as all persistable draft
-  // fields so edits made while localStorageLoad was in flight schedule immediately
-  // once hydration completes (even if localStorageLoad returned undefined).
+  // fields once hydrated so edits made while localStorageLoad was in flight schedule
+  // immediately when hydration completes (hydrated() flips from null to ready).
   createEffect(() => {
     const h = hydrated()
-    const snapshot = serializeDraftTabs(drafts)
     if (h === null || storageAccountId() !== h.account || drafts.generation() !== h.generation)
       return
+    const snapshot = serializeDraftTabs(drafts)
+    cancelDebounce()
     if (isEmptySnapshot(snapshot) && lastPersistedEmpty)
       return
-    cancelDebounce()
     timer = setTimeout(() => {
       timer = undefined
       if (!canWrite())
         return
-      writeOrDrop(untrack(() => serializeDraftTabs(drafts)))
+      writeOrDrop(snapshot)
     }, debounceMs)
   })
 

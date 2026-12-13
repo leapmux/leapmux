@@ -357,8 +357,8 @@ func (sink *agentOutputSink) runCatalogOperation(operation *catalogOperation, re
 			continue
 		}
 		if result == catalogAdmitted {
-			if prepared.write && prepared.live && !prepared.row.ParentAgentID.Valid {
-				recordProviderOptionCatalog(bgCtx(), sink.h.queries, prepared.row.AgentProvider, prepared.marshaled)
+			if prepared.write && prepared.live && !prepared.row.ParentAgentID.Valid && sink.h.agents != nil {
+				recordProviderOptionCatalog(bgCtx(), sink.h.queries, sink.h.agents.Registry(), prepared.row.AgentProvider, prepared.groups)
 			}
 			return prepared.status
 		}

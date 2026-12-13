@@ -2502,12 +2502,50 @@ func TestListAvailableProvidersServesPersistedCatalogAndPresets(t *testing.T) {
 	assert.Empty(t, effort.GetCurrentValue(), "unset effort must remain empty pre-launch")
 	assert.Empty(t, effort.GetObservedValue(), "observed effort must be cleared pre-launch")
 
-	// Drop the table to inject DB read/write errors and confirm graceful fallback.
-	marshaledRoot, err := marshalOptionGroups(rootCatalog)
+	modelGroup := optionids.GroupByID(got.GetOptionGroups(), agent.OptionIDModel)
+	require.NotNil(t, modelGroup)
+	require.NotEmpty(t, modelGroup.GetOptions())
+	require.NotEmpty(t, modelGroup.GetOptions()[0].GetSubGroups())
+	assert.Empty(t, modelGroup.GetOptions()[0].GetSubGroups()[0].GetCurrentValue(), "nested sub-group CurrentValue must be cleared pre-launch")
+	assert.Empty(t, modelGroup.GetOptions()[0].GetSubGroups()[0].GetObservedValue(), "nested sub-group ObservedValue must be cleared pre-launch")
+
+	// The persisted provider_option_catalogs row itself must not store session values.
+	rows, err := svc.Queries.ListProviderOptionCatalogs(t.Context())
 	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	persistedGroups := parseOptionGroups(rows[0].OptionGroups)
+	persistedExtra := optionids.GroupByID(persistedGroups, "live_extra")
+	require.NotNil(t, persistedExtra)
+	assert.Empty(t, persistedExtra.GetCurrentValue(), "persisted row must not retain session CurrentValue")
+	persistedModel := optionids.GroupByID(persistedGroups, agent.OptionIDModel)
+	require.NotNil(t, persistedModel)
+	assert.Empty(t, persistedModel.GetCurrentValue())
+	require.NotEmpty(t, persistedModel.GetOptions()[0].GetSubGroups())
+	assert.Empty(t, persistedModel.GetOptions()[0].GetSubGroups()[0].GetCurrentValue())
+	assert.Empty(t, persistedModel.GetOptions()[0].GetSubGroups()[0].GetObservedValue())
+
+	// A read-only model stub must never overwrite a previously learned provider catalog.
+	stubCatalog := []*leapmuxv1.AvailableOptionGroup{
+		{
+			Id:             agent.OptionIDModel,
+			Label:          "Model",
+			CurrentValue:   "stub-only",
+			Mutable:        false,
+			ReadOnlyReason: "waiting for session catalog",
+			Options:        []*leapmuxv1.AvailableOption{{Id: "stub-only", Name: "Stub Only"}},
+		},
+	}
+	rootSink.persistLiveCatalog(stubCatalog)
+	rowsAfterStub, err := svc.Queries.ListProviderOptionCatalogs(t.Context())
+	require.NoError(t, err)
+	require.Len(t, rowsAfterStub, 1)
+	groupsAfterStub := parseOptionGroups(rowsAfterStub[0].OptionGroups)
+	assert.NotNil(t, optionids.GroupByID(groupsAfterStub, "live_extra"), "read-only stub must not overwrite learned catalog")
+
+	// Drop the table to inject DB read/write errors and confirm graceful fallback.
 	_, err = svc.DB.ExecContext(t.Context(), "DROP TABLE provider_option_catalogs")
 	require.NoError(t, err)
-	recordProviderOptionCatalog(t.Context(), svc.Queries, provider, marshaledRoot)
+	recordProviderOptionCatalog(t.Context(), svc.Queries, svc.Agents.Registry(), provider, rootCatalog)
 
 	wFallback := newTestWriter()
 	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{

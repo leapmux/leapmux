@@ -65,7 +65,7 @@ test.describe('creation dialog on a phone', () => {
     await expect(launcher.getByTestId('tree-root-node')).toBeVisible()
     const size = await launcher.evaluate((panel) => {
       const tree = panel.querySelector('[data-testid="tree-root-node"]')
-      const options = panel.querySelector('details')
+      const options = panel.querySelector('[data-testid="launcher-options"]')
       if (!tree || !options)
         throw new Error('The picker and options must be present.')
       return {
@@ -81,12 +81,82 @@ test.describe('creation dialog on a phone', () => {
     expect(size.overflowY).toBe('auto')
     expect(size.scrollHeight).toBeGreaterThan(size.height)
     expect(size.scrollWidth).toBeLessThanOrEqual(size.width)
-    expect(size.treeBottom).toBeLessThanOrEqual(size.optionsTop)
+    // Chip layout places Options in the context bar above the inline directory picker.
+    expect(size.optionsTop).toBeLessThanOrEqual(size.treeBottom)
     const action = launcher.getByTestId('launch-agent')
     await action.scrollIntoViewIfNeeded()
     await expect(action).toBeInViewport()
     const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
     await prompt.scrollIntoViewIfNeeded()
     await expect(prompt).toBeInViewport()
+  })
+
+  test('overflowing dialog scrolls as one container with pinned footer, stacked columns, and edge-aligned scrollbar', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    await page.getByRole('button', { name: 'Toggle workspaces' }).click()
+    await page.locator('[data-testid="sidebar-connect-ssh"]:visible').click()
+    const dialog = page.getByTestId('ssh-host-dialog')
+    await expect(dialog).toBeVisible()
+    await dialog.getByTestId('ssh-host-advanced-toggle').click()
+    await expect(dialog.getByTestId('ssh-host-advanced-panel')).toBeVisible()
+
+    const geometry = await page.evaluate(() => {
+      const dlg = document.querySelector<HTMLDialogElement>('dialog[open][data-testid="ssh-host-dialog"]')
+      const body = dlg?.querySelector<HTMLElement>(':scope > div')
+      const form = body?.querySelector<HTMLElement>(':scope > form')
+      const section = form?.querySelector<HTMLElement>(':scope > section')
+      const footer = form?.querySelector<HTMLElement>(':scope > footer')
+      const content = section?.firstElementChild as HTMLElement | null
+      const userField = dlg?.querySelector<HTMLElement>('[data-testid="ssh-host-user-input"]')?.closest('label, div')
+      const portField = dlg?.querySelector<HTMLElement>('[data-testid="ssh-host-port-input"]')?.closest('label, div')
+      if (!(dlg && body && form && section && footer && content && userField && portField))
+        return null
+      const rect = (el: Element) => {
+        const r = el.getBoundingClientRect()
+        return {
+          top: r.top,
+          bottom: r.bottom,
+          left: r.left,
+          right: r.right,
+          height: r.height,
+        }
+      }
+      return {
+        viewportH: window.innerHeight,
+        dialog: rect(dlg),
+        bodyPaddingLeft: Number.parseFloat(getComputedStyle(body).paddingLeft),
+        section: {
+          ...rect(section),
+          overflowY: getComputedStyle(section).overflowY,
+          scrollH: section.scrollHeight,
+          clientH: section.clientHeight,
+        },
+        contentLeft: rect(content).left,
+        footer: rect(footer),
+        userBottom: rect(userField).bottom,
+        portTop: rect(portField).top,
+      }
+    })
+    expect(geometry, 'the overflowing dialog form/section/footer structure').not.toBeNull()
+    const g = geometry!
+
+    // Full-viewport cap raised past Oat's 85vh ceiling on phone.
+    expect(g.dialog.top).toBeGreaterThanOrEqual(-1)
+    expect(g.dialog.height).toBeGreaterThanOrEqual(g.viewportH * 0.95)
+
+    // Single scroll container with real overflow.
+    expect(g.section.overflowY).toBe('auto')
+    expect(g.section.scrollH).toBeGreaterThan(g.section.clientH)
+
+    // Pinned footer never overlaps or gets pushed outside the dialog.
+    expect(g.section.bottom).toBeLessThanOrEqual(g.footer.top + 1)
+    expect(g.footer.bottom).toBeLessThanOrEqual(g.dialog.bottom + 1)
+
+    // Two-column fields stack cleanly without overlap.
+    expect(g.userBottom).toBeLessThanOrEqual(g.portTop + 1)
+
+    // Scrollbar sits at the dialog edge while inner content keeps the body padding inset.
+    expect(Math.abs(g.section.right - g.dialog.right)).toBeLessThanOrEqual(1)
+    expect(Math.abs((g.contentLeft - g.dialog.left) - g.bodyPaddingLeft)).toBeLessThanOrEqual(1)
   })
 })

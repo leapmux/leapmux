@@ -92,17 +92,6 @@ func queueAttachments(attachments []*leapmuxv1.Attachment) []inputqueue.Attachme
 	return result
 }
 
-// prepareQueuedAttachments applies the attachment policy of the agent's
-// provider and returns the classified attachments in the queue's form in a
-// single classification pass. A file that the provider cannot read fails the
-// request that sent it, and the refusal states the file. The dispatch applies
-// the same policy, through the same NormalizeAttachments, but a refusal there
-// fails the input in the queue, and a failed first input holds every input
-// behind it. The browser checks the provider's capabilities before it sends,
-// and the CLI cannot, because it holds no provider code.
-//
-// A missing agent passes, because the queue refuses the request for it with
-// its own error.
 // normalizeAttachmentsForProvider applies provider's attachment policy and
 // converts the normalized proto attachments into inputqueue.Attachment values.
 func (svc *Service) normalizeAttachmentsForProvider(provider leapmuxv1.AgentProvider, attachments []*leapmuxv1.Attachment) ([]inputqueue.Attachment, error) {
@@ -124,6 +113,17 @@ func (svc *Service) normalizeAttachmentsForProvider(provider leapmuxv1.AgentProv
 	return result, nil
 }
 
+// prepareQueuedAttachments applies the attachment policy of the agent's
+// provider and returns the classified attachments in the queue's form in a
+// single classification pass. A file that the provider cannot read fails the
+// request that sent it, and the refusal states the file. The dispatch applies
+// the same policy, through the same NormalizeAttachments, but a refusal there
+// fails the input in the queue, and a failed first input holds every input
+// behind it. The browser checks the provider's capabilities before it sends,
+// and the CLI cannot, because it holds no provider code.
+//
+// A missing agent passes, because the queue refuses the request for it with
+// its own error.
 func (svc *Service) prepareQueuedAttachments(agentID string, attachments []*leapmuxv1.Attachment) ([]inputqueue.Attachment, error) {
 	if len(attachments) == 0 {
 		return nil, nil

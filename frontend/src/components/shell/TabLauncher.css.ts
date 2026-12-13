@@ -2,8 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { chipBase, overlineProperties } from '~/styles/shared.css'
 
 export const narrowLauncher = '(width < 560px)'
-export const compactLauncher = '(width <= 540px)'
-export const iconOnlyLauncher = '(width <= 460px)'
+const compactLauncher = '(width <= 540px)'
 const safeAreaBottom = 'env(safe-area-inset-bottom, 0px)'
 
 export const panel = style({
@@ -20,7 +19,7 @@ export const panel = style({
   background: 'var(--background)',
   overflowWrap: 'anywhere',
   // Beat Oat's `@layer components` `[role="tabpanel"]` padding and `fade-in-up`
-  // fill-mode transform (same reason as SettingsPanel.css.ts): top padding
+  // fill-mode transform (same reason as SettingsPanel styles): top padding
   // otherwise pushes centered compact-tile launchers below vertical center, and
   // the retained transform breaks `position: fixed` popovers on close.
   paddingTop: 0,
@@ -71,35 +70,6 @@ export const header = style({
   gap: 'var(--space-2)',
   flexWrap: 'wrap',
   minWidth: 0,
-})
-
-export const headerTitleGroup = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
-export const heading = style({
-  margin: 0,
-  fontSize: 'var(--text-4)',
-  fontWeight: 'var(--font-semibold)',
-  letterSpacing: '-0.02em',
-  lineHeight: 1.25,
-  color: 'var(--foreground)',
-})
-
-export const draftBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-medium)',
-  color: 'var(--muted-foreground)',
-  backgroundColor: 'var(--secondary)',
-  borderRadius: 'var(--radius-small)',
-  padding: '2px var(--space-2)',
-  lineHeight: 1.3,
-  whiteSpace: 'nowrap',
 })
 
 export const headerActions = style({
@@ -172,19 +142,6 @@ export const composerField = style({
   minWidth: 0,
 })
 
-export const composerHint = style({
-  'display': 'flex',
-  'alignItems': 'center',
-  'justifyContent': 'flex-end',
-  'paddingInline': 'var(--space-1)',
-  '@container': {
-    [narrowLauncher]: { display: 'none' },
-  },
-  '@media': {
-    '(pointer: coarse)': { display: 'none' },
-  },
-})
-
 export const hint = style({
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-8)',
@@ -208,15 +165,6 @@ export const section = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
-export const sectionHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  flexWrap: 'wrap',
   minWidth: 0,
 })
 
@@ -252,14 +200,6 @@ export const folderRow = style({
   },
 })
 
-export const folderRowDivided = style([
-  folderRow,
-  {
-    paddingTop: 'var(--space-2)',
-    borderTop: '1px solid var(--border)',
-  },
-])
-
 export const folderIdentity = style({
   display: 'flex',
   alignItems: 'center',
@@ -281,20 +221,6 @@ export const path = style({
   fontSize: 'var(--text-7)',
   lineHeight: 1.4,
   color: 'var(--foreground)',
-})
-
-export const roleBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-medium)',
-  color: 'var(--muted-foreground)',
-  backgroundColor: 'var(--secondary)',
-  borderRadius: 'var(--radius-small)',
-  padding: '1px var(--space-2)',
-  lineHeight: 1.4,
-  whiteSpace: 'nowrap',
-  flexShrink: 0,
 })
 
 export const folderActions = style({
@@ -348,118 +274,19 @@ export const pickerFooter = style({
   flexWrap: 'wrap',
 })
 
-/** Warm Precision collapsible card (`<details>`). */
-export const disclosure = style({
-  backgroundColor: 'var(--card)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-large)',
-  margin: 0,
-  padding: 0,
-  minWidth: 0,
-  overflow: 'hidden',
-})
-
-globalStyle(`${disclosure} > summary`, {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  padding: 'var(--space-2) var(--space-3)',
-  fontSize: 'var(--text-7)',
-  fontWeight: 'var(--font-medium)',
-  color: 'var(--foreground)',
-  cursor: 'pointer',
-  margin: 0,
-  backgroundColor: 'transparent',
-  borderRadius: 0,
-})
-
-globalStyle(`${disclosure}[open] > summary`, {
-  borderBottom: '1px solid var(--border)',
-})
-
-export const disclosureHeading = style({
-  ...overlineProperties,
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  flexShrink: 0,
-})
-
-export const disclosureTitle = style({
-  flexShrink: 0,
-})
-
-const disclosureSummaryBase = style({
-  marginLeft: 'auto',
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  fontSize: 'var(--text-8)',
-  lineHeight: 1.4,
-})
-
-export const disclosureSummaryHint = style([
-  disclosureSummaryBase,
-  {
-    fontWeight: 'var(--font-normal)',
-    color: 'var(--muted-foreground)',
-  },
-])
-
-export const disclosureSummaryActive = style([
-  disclosureSummaryBase,
-  {
-    fontWeight: 'var(--font-medium)',
-    color: 'var(--primary)',
-    backgroundColor: 'color-mix(in oklab, var(--primary) 10%, var(--background))',
-    border: '1px solid color-mix(in oklab, var(--primary) 24%, var(--border))',
-    borderRadius: 'var(--radius-small)',
-    padding: '1px var(--space-2)',
-  },
-])
-
-export const disclosureSummaryError = style([
-  disclosureSummaryBase,
-  {
-    fontWeight: 'var(--font-medium)',
-    color: 'var(--danger)',
-    backgroundColor: 'color-mix(in oklab, var(--danger) 10%, var(--background))',
-    border: '1px solid color-mix(in oklab, var(--danger) 30%, var(--border))',
-    borderRadius: 'var(--radius-small)',
-    padding: '1px var(--space-2)',
-  },
-])
-
-export const disclosureBody = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-3)',
-  margin: 0,
-  padding: 'var(--space-3)',
-  minWidth: 0,
-})
-
-export const suggestionGrid = style({
+export const suggestionGridInPicker = style({
   'display': 'grid',
   'gridTemplateColumns': 'repeat(auto-fit, minmax(220px, 1fr))',
   'gap': 'var(--space-3)',
   'minWidth': 0,
+  'paddingBottom': 'var(--space-3)',
+  'borderBottom': '1px solid var(--border)',
   '@container': {
     [narrowLauncher]: {
       gridTemplateColumns: 'minmax(0, 1fr)',
     },
   },
 })
-
-export const suggestionGridInPicker = style([
-  suggestionGrid,
-  {
-    paddingBottom: 'var(--space-3)',
-    borderBottom: '1px solid var(--border)',
-  },
-])
 
 export const suggestionColumn = style({
   display: 'flex',

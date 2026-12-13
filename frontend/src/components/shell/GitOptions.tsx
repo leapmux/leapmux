@@ -23,7 +23,7 @@ import { createLogger } from '~/lib/logger'
 import { detectFlavor, join, parentDirectory, tildify } from '~/lib/paths'
 import { validateBranchName } from '~/lib/validate'
 import { generateSlug } from '~/lib/wordSlugs'
-import { fieldTriggerChevron, srOnly, warningText } from '~/styles/shared.css'
+import { warningText } from '~/styles/shared.css'
 import * as styles from './GitOptions.css'
 import * as contextCss from './LauncherContextBar.css'
 
@@ -90,11 +90,10 @@ interface GitOptionsProps {
   onRefreshBranches?: () => void
   /**
    * Visual container style:
-   * - `'card'` (default): compact Warm Precision card with a `<DropdownMenu>` mode selector.
+   * - `'chip'` (default): compact chip inside `LauncherContextBar` with an attached sub-row when a non-Current mode is active.
    * - `'inline'`: borderless dialog section using `<PillGroup small>` when up to 4 modes are shown (`ChangeBranchDialog`).
-   * - `'chip'`: compact chip inside `LauncherContextBar` with an attached sub-row when a non-Current mode is active.
    */
-  variant?: 'card' | 'inline' | 'chip'
+  variant?: 'inline' | 'chip'
   onClose?: () => void
   /** Incrementing this nonce re-rolls the generated branch name during CreateBranch/CreateWorktree. */
   branchResetNonce?: Accessor<number>
@@ -502,6 +501,9 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       {...(selectProps.showCurrent !== undefined
         ? { showCurrent: selectProps.showCurrent }
         : {})}
+      {...(props.onClose
+        ? { onClose: props.onClose }
+        : {})}
     />
   )
 
@@ -544,7 +546,14 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
 
   let modeMenuPanel: HTMLElement | undefined
   const isInline = () => props.variant === 'inline'
-  const isChip = () => props.variant === 'chip'
+  const branchDisplay = () => {
+    const info = props.gitInfo.info()
+    if (!info.currentBranch)
+      return ''
+    return info.attachedBranch
+      ? info.currentBranch
+      : `Detached HEAD: ${info.currentBranch}`
+  }
   const validPillOptions = createMemo(() => {
     const options: readonly PillOptionSpec<GitMode>[] = enabledModeList().map(mode => ({
       key: mode,
@@ -565,52 +574,40 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
           props.onClose?.()
       }}
       trigger={trigger => (
-        <Show
-          when={isChip()}
-          fallback={(
-            <button
-              type="button"
-              aria-label="Git mode"
-              data-testid="git-mode-trigger"
-              data-customized={activeMode() !== GitMode.Current
-                ? 'true'
-                : 'false'}
-              {...trigger}
-              class={styles.modeTrigger}
-            >
-              <span class={styles.modeTriggerLabel}>{GIT_MODE_LABELS[activeMode()]}</span>
-              <Icon icon={ChevronDown} size="xs" class={fieldTriggerChevron} />
-            </button>
-          )}
+        <Tooltip text={branchDisplay()
+          ? `${branchDisplay()} · ${GIT_MODE_LABELS[activeMode()]}`
+          : GIT_MODE_LABELS[activeMode()]}
         >
-          <Tooltip text={props.gitInfo.info().currentBranch
-            ? `${props.gitInfo.info().currentBranch} · ${GIT_MODE_LABELS[activeMode()]}`
-            : GIT_MODE_LABELS[activeMode()]}
+          <button
+            type="button"
+            aria-label="Git mode"
+            data-testid="git-mode-trigger"
+            data-customized={activeMode() !== GitMode.Current
+              ? 'true'
+              : 'false'}
+            {...trigger}
+            class={contextCss.chip}
           >
-            <button
-              type="button"
-              aria-label="Git mode"
-              data-testid="git-mode-trigger"
-              data-customized={activeMode() !== GitMode.Current
-                ? 'true'
-                : 'false'}
-              {...trigger}
-              class={contextCss.chip}
-            >
-              <Icon icon={GitBranch} size="xs" class={contextCss.chipIcon} />
-              <Show when={props.gitInfo.info().currentBranch}>
-                {branch => (
-                  <>
-                    <span class={contextCss.chipLabel}>{branch()}</span>
-                    <span aria-hidden="true">·</span>
-                  </>
-                )}
-              </Show>
-              <span class={styles.modeTriggerLabel}>{GIT_MODE_LABELS[activeMode()]}</span>
-              <Icon icon={ChevronDown} size="xs" class={contextCss.chipChevron} />
-            </button>
-          </Tooltip>
-        </Show>
+            <Icon icon={GitBranch} size="xs" class={contextCss.chipIcon} />
+            <Show when={branchDisplay()}>
+              {branch => (
+                <>
+                  <span
+                    class={`${contextCss.chipLabel} ${styles.chipBranch}`}
+                    data-detached={props.gitInfo.info().attachedBranch
+                      ? 'false'
+                      : 'true'}
+                  >
+                    {branch()}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
+            </Show>
+            <span class={styles.modeTriggerLabel}>{GIT_MODE_LABELS[activeMode()]}</span>
+            <Icon icon={ChevronDown} size="xs" class={contextCss.chipChevron} />
+          </button>
+        </Tooltip>
       )}
     >
       <div role="menu" aria-label="Git options">
@@ -630,14 +627,11 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       </div>
     </DropdownMenu>
   )
-  const subContentClass = () => (isInline() || isChip()
-    ? styles.subContentInline
-    : styles.subContent)
 
   const renderActiveSubContent = () => (
     <Switch>
       <Match when={activeMode() === GitMode.SwitchBranch}>
-        <div class={subContentClass()}>
+        <div class={styles.subContentInline}>
           {renderDirtyWarning(GitMode.SwitchBranch)}
           {renderBranchSelect({
             value: checkoutSelection.value(),
@@ -653,13 +647,13 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
         </div>
       </Match>
       <Match when={activeMode() === GitMode.CreateBranch}>
-        <div class={subContentClass()}>
+        <div class={styles.subContentInline}>
           {renderDirtyWarning(GitMode.CreateBranch)}
           {renderBranchNameAndBase()}
         </div>
       </Match>
       <Match when={activeMode() === GitMode.CreateWorktree}>
-        <div class={subContentClass()}>
+        <div class={styles.subContentInline}>
           {renderDirtyWarning(GitMode.CreateWorktree)}
           {renderBranchNameAndBase()}
           <Show when={worktreePath()}>
@@ -672,7 +666,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
         </div>
       </Match>
       <Match when={activeMode() === GitMode.UseWorktree}>
-        <div class={subContentClass()}>
+        <div class={styles.subContentInline}>
           <WorktreeSelect
             value={selectedWorktreePath()}
             onChange={setSelectedWorktreePath}
@@ -680,6 +674,9 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
             loading={worktreesLoading()}
             {...(props.homeDir !== undefined
               ? { homeDir: props.homeDir }
+              : {})}
+            {...(props.onClose
+              ? { onClose: props.onClose }
               : {})}
           />
         </div>
@@ -689,7 +686,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
 
   return (
     <Show
-      when={!isChip()}
+      when={isInline()}
       fallback={(
         <div class={contextCss.chipSection}>
           <section class={contextCss.chipItem} aria-label="Git options">
@@ -703,58 +700,19 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
         </div>
       )}
     >
-      <section
-        class={isInline()
-          ? styles.inline
-          : styles.card}
-        aria-label="Git options"
-      >
-        <Show
-          when={!isInline()}
-          fallback={(
-            <>
-              <div class={labelRow}>Git options</div>
-              <Show when={validPillOptions()} fallback={renderModeMenu()}>
-                {options => (
-                  <PillGroup
-                    label="Git options"
-                    small
-                    options={options()}
-                    selectedKey={activeMode()}
-                    onSelect={mode => setRawMode(mode)}
-                  />
-                )}
-              </Show>
-            </>
+      <section class={styles.inline} aria-label="Git options">
+        <div class={labelRow}>Git options</div>
+        <Show when={validPillOptions()} fallback={renderModeMenu()}>
+          {options => (
+            <PillGroup
+              label="Git options"
+              small
+              options={options()}
+              selectedKey={activeMode()}
+              onSelect={mode => setRawMode(mode)}
+            />
           )}
-        >
-          <div class={styles.header}>
-            <div class={styles.headerIdentity}>
-              <span class={styles.title}>
-                <Icon icon={GitBranch} size="xs" />
-                Git options
-              </span>
-              <Show when={props.gitInfo.info().currentBranch}>
-                <span
-                  class={styles.branchBadge}
-                  data-detached={props.gitInfo.info().attachedBranch
-                    ? 'false'
-                    : 'true'}
-                >
-                  <Show
-                    when={props.gitInfo.info().attachedBranch}
-                    fallback={`Detached HEAD: ${props.gitInfo.info().currentBranch}`}
-                  >
-                    <span class={srOnly}>Currently on branch: </span>
-                    {props.gitInfo.info().currentBranch}
-                  </Show>
-                </span>
-              </Show>
-            </div>
-            {renderModeMenu()}
-          </div>
         </Show>
-
         {renderActiveSubContent()}
       </section>
     </Show>

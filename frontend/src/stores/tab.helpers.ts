@@ -417,7 +417,7 @@ export function agentTabSupportsInterrupt(tab: (NativeTabIdentity & { acceptsInt
  * new array sorted by display order; the sub_group objects themselves are stable
  * references from the catalog, so `<For>` reconciliation doesn't churn the DOM.
  */
-export function withSelectedModelSubGroups(groups: AvailableOptionGroup[], selectedModelId: string): AvailableOptionGroup[] {
+function withSelectedModelSubGroups(groups: AvailableOptionGroup[], selectedModelId: string): AvailableOptionGroup[] {
   const modelOptions = optionGroup(groups, OPTION_ID_MODEL)?.options ?? []
   const dependentIds = new Set(modelOptions.flatMap(o => o.subGroups.map(g => g.id)))
   if (dependentIds.size === 0)
@@ -676,40 +676,6 @@ export function planOptimisticRepoGit(
           : {}),
       })
     },
-  }
-}
-
-/**
- * Tab fields for an agent this client just opened, from the `AgentInfo` that
- * the OpenAgent response carried. The sibling of {@link openedTerminalMetadata}.
- *
- * `hydrated: true` belongs to the helper, not to the call site. The OpenAgent
- * response IS the worker's answer for this tab, so `useTabHydrators` must not
- * re-ask. Its reply arrives without the pending-axis suppression that the live
- * settings path applies, and it overwrites an optimistic settings edit made
- * during the round trip. Every local-open path needs the flag, so a fourth one
- * cannot ship without it.
- *
- * This helper writes NO repo-keyed git entry, and it needs none. The response
- * carries no git status: the worker computes the status in startup phase 1 and
- * sends it on the STARTING broadcast, because the `git status` shell-out would
- * otherwise block the RPC. `TestOpenAgent_ResponseHasNilGitStatus` holds the
- * worker to that. `protoToAgentTabFields` therefore writes no `gitToplevel`
- * either, so the row and the store stay consistent -- both empty -- until
- * `applyAgentStatusTabUpdate` writes the pair from the broadcast.
- */
-export function openedAgentTabFields(
-  store: Pick<RepoGitStore, 'get' | 'upsert' | 'clear'>,
-  agent: AgentInfo,
-) {
-  // No orphan-migration tip: a local open has no live tab to compute one from.
-  //
-  // The return type is inferred, like `openedTerminalMetadata`'s: `hydrated`
-  // lives on `TabMetadata`, not on `AgentTab`, so `Partial<AgentTab>` would
-  // drop it.
-  return {
-    ...protoToAgentTabFields(store, agent.workerId, agent),
-    hydrated: true,
   }
 }
 

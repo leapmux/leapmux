@@ -13,14 +13,11 @@ import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
 import Bot from 'lucide-solid/icons/bot'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
-import FileText from 'lucide-solid/icons/file-text'
 import GitFork from 'lucide-solid/icons/git-fork'
-import Globe from 'lucide-solid/icons/globe'
 import Menu from 'lucide-solid/icons/menu'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import PanelRight from 'lucide-solid/icons/panel-right'
 import Plus from 'lucide-solid/icons/plus'
-import Sparkles from 'lucide-solid/icons/sparkles'
 import Terminal from 'lucide-solid/icons/terminal'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, onCleanup, onMount, Show, untrack } from 'solid-js'
@@ -44,10 +41,11 @@ import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { shortcutHint } from '~/lib/shortcuts/display'
-import { draftTabLabel } from '~/stores/draftTabs.store'
+import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { canCloseTab, canRenameTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
 import { canParentTab, isAgentTab } from '~/stores/tab.types'
 import { menuSectionHeader } from '~/styles/shared.css'
+import { LAUNCH_MODE_ICONS } from './launcherHelpers'
 import { PendingLaunches } from './PendingLaunches'
 import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 import { PanelLeftFilled, PanelRightFilled } from './SidebarIcons'
@@ -748,17 +746,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
       const restore = restoreFocusAfterClose(trigger)
       props.launcher?.close(d, () => restore(true))
     }
-    const draftIcon = () => {
-      if (d.origin.forkId)
-        return GitFork
-      if (d.mode === 'terminal')
-        return Terminal
-      if (d.mode === 'browser')
-        return Globe
-      if (d.mode === 'file')
-        return FileText
-      return Sparkles
-    }
+    const draftIcon = () => (d.origin.forkId
+      ? GitFork
+      : LAUNCH_MODE_ICONS[d.mode])
     return (
       <div
         class={axis === 'x'
@@ -794,7 +784,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           }}
         >
           <span class={styles.draftTabIcon}><Icon icon={draftIcon()} size="xs" /></span>
-          <Show when={d.dirty && d.phase === 'editing'}>
+          <Show when={isDraftDirty(d) && d.phase === 'editing'}>
             <span class={styles.draftDirtyDot} data-testid="draft-dirty-dot" aria-hidden="true" />
           </Show>
           <span class={axis === 'x'

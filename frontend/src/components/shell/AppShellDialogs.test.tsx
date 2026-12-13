@@ -156,6 +156,8 @@ function renderDialogs(
     retryArtifactOpen: vi.fn(async () => true),
     hasUnresolvedArtifactOpen: () => false,
     registerPayload: vi.fn(async () => true),
+    retireDraft: vi.fn(),
+    retireWorkspace: vi.fn(),
   }
   const closeReviewedWorktree = vi.fn().mockResolvedValue(true)
   const closeWorktreeTabsKeeping = vi.fn().mockResolvedValue(true)
@@ -638,9 +640,8 @@ describe('launcher publication', () => {
     })
   }
 
-  // Both facts belong to `openedAgentTabFields`, whose doc comment states why:
-  // it carries `hydrated: true`, and it writes no repo entry because the
-  // OpenAgent response carries no git status.
+  // Local opens mark the placed tab hydrated directly and write no repo entry
+  // because the OpenAgent response carries no git status.
   it('marks the placed agent hydrated and writes no repo entry', async () => {
     const { launch, repoGitStore, view, metadata } = renderForCreate()
     await launch()

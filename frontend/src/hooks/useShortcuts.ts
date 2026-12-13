@@ -351,7 +351,12 @@ export function useShortcuts(props: UseShortcutsProps): void {
     const idx = tabs.findIndex(t => t.kind === 'draft'
       ? displayed?.kind === 'draft' && t.draft.id === displayed.draft.id
       : tabKey(t.tab) === active)
-    selectItem(tabs[(idx + direction + tabs.length) % tabs.length])
+    const nextIdx = idx === -1
+      ? (direction === 1
+          ? 0
+          : tabs.length - 1)
+      : (idx + direction + tabs.length) % tabs.length
+    selectItem(tabs[nextIdx])
   }
 
   cmd('app.previousTab', 'Previous Tab', () => navigateTab(-1), 'Tab')

@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/coder/quartz"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/store"
@@ -39,9 +40,18 @@ type crdtJournal struct {
 	store store.Store
 }
 
-// NewCRDTJournal returns a Journal backed by the supplied store.
+// NewCRDTJournal returns a Journal backed by the supplied store using the real clock.
 func NewCRDTJournal(st store.Store) crdt.Journal {
-	return &crdtJournal{store: st, now: time.Now}
+	return NewCRDTJournalWithClock(st, quartz.NewReal())
+}
+
+// NewCRDTJournalWithClock returns a Journal backed by the supplied store and clock.
+func NewCRDTJournalWithClock(st store.Store, clock quartz.Clock) crdt.Journal {
+	now := time.Now
+	if clock != nil {
+		now = func() time.Time { return clock.Now() }
+	}
+	return &crdtJournal{store: st, now: now}
 }
 
 // mintTenant binds a journal method's untyped tenancy key into the owner every

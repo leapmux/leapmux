@@ -24,7 +24,7 @@ export interface LauncherFullViewOverlayProps {
  * inside `DesktopLayout`'s center column and `MobileLayout`'s content band.
  *
  * Uses the same slide animation, first-slide arming, `inert` handling, and
- * top-right `X` close control as `QuakeTerminalPanel` while keeping the
+ * top-right Exit full view control as `QuakeTerminalPanel` while keeping the
  * titlebar, sidebars, and mobile top tab bar visible and interactive.
  */
 export const LauncherFullViewOverlay: Component<LauncherFullViewOverlayProps> = (props) => {

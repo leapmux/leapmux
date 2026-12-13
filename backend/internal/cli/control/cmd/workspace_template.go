@@ -678,19 +678,33 @@ func workspaceApplyPartialError(wsID string, openedCount, totalTabs, tabIdx int,
 	return out.WithHint(`inspect workspace with "leapmux tab list --workspace %s"`, wsID)
 }
 
+// canonicalPathDedupKey folds case for Windows paths (drive-letter or UNC)
+// so case-only duplicates are caught without collapsing distinct POSIX paths.
+func canonicalPathDedupKey(path string) string {
+	isWinDrive := len(path) >= 3 &&
+		((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) &&
+		path[1] == ':' && (path[2] == '\\' || path[2] == '/')
+	if isWinDrive || strings.HasPrefix(path, `\\`) {
+		return strings.ToLower(path)
+	}
+	return path
+}
+
 // preflightWorkspaceTemplateDirectories checks each extra-root grant on the
 // Worker that will receive it, before workspace apply changes the layout.
-func preflightWorkspaceTemplateDirectories(s *session, tabs templateTabs, workerIDs []string) error {
+// It returns the open per-worker channels so runWorkspaceApply can reuse them.
+func preflightWorkspaceTemplateDirectories(s *session, tabs templateTabs, workerIDs []string) (map[string]*persistentWorkerChannel, error) {
 	type workerDirectories struct {
 		channel   *persistentWorkerChannel
 		providers []*leapmuxv1.AvailableAgentProvider
+		stated    map[string]string
 	}
-	workers := map[string]workerDirectories{}
-	defer func() {
+	workers := map[string]*workerDirectories{}
+	closeAll := func() {
 		for _, worker := range workers {
 			worker.channel.Close()
 		}
-	}()
+	}
 	for i := range tabs {
 		tab := &tabs[i]
 		if len(tab.AdditionalDirs) == 0 {
@@ -699,53 +713,73 @@ func preflightWorkspaceTemplateDirectories(s *session, tabs templateTabs, worker
 		workerID := workerIDs[i]
 		worker, ok := workers[workerID]
 		if !ok {
-			worker.channel = newPersistentWorkerChannel(s.c, workerID)
+			ch := newPersistentWorkerChannel(s.c, workerID)
 			var resp leapmuxv1.ListAvailableProvidersResponse
-			if err := worker.channel.Call(s.ctx, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure,
+			if err := ch.Call(s.ctx, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure,
 				&leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
-				worker.channel.Close()
-				return err
+				ch.Close()
+				closeAll()
+				return nil, err
 			}
-			worker.providers = resp.GetProviders()
+			worker = &workerDirectories{
+				channel:   ch,
+				providers: resp.GetProviders(),
+				stated:    map[string]string{},
+			}
 			workers[workerID] = worker
 		}
 		provider, err := parseProviderFlag(tab.Provider)
 		if err != nil {
-			return err
+			closeAll()
+			return nil, err
 		}
 		tab.resolvedProvider, err = directoryProvider(worker.providers, provider, false, false)
 		if err != nil {
-			return cli.Usagef("tabs[%d]: %s", i, cli.FromError(err).Message)
+			closeAll()
+			return nil, cli.Usagef("tabs[%d]: %s", i, cli.FromError(err).Message)
 		}
 		seen := make(map[string]bool, 1+len(tab.AdditionalDirs))
 		for directoryIndex, path := range slices.Concat([]string{tab.WorkingDir}, tab.AdditionalDirs) {
 			if path != strings.TrimLeftFunc(path, unicode.IsSpace) || !utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
-				return cli.Usagef("tabs[%d]: directory %q contains an invalid character", i, path)
+				closeAll()
+				return nil, cli.Usagef("tabs[%d]: directory %q contains an invalid character", i, path)
 			}
 			if directoryIndex != 0 && (path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`)) {
-				return cli.Usagef("tabs[%d]: additional directory %q requires an absolute path", i, path)
+				closeAll()
+				return nil, cli.Usagef("tabs[%d]: additional directory %q requires an absolute path", i, path)
 			}
-			var stat leapmuxv1.StatFileResponse
-			// StatFile trims outer whitespace before it cleans the path. The
-			// trailing separator preserves directory names ending in spaces.
-			if err := worker.channel.Call(s.ctx, leapmuxv1connect.WorkerFileServiceStatFileProcedure,
-				&leapmuxv1.StatFileRequest{Path: path + "/"}, &stat); err != nil {
-				return cli.Wrap(cli.FromError(err).Code, err, fmt.Sprintf("tabs[%d]: verify directory %q on Worker %s", i, path, workerID))
+			canonical, cached := worker.stated[path]
+			if !cached {
+				var stat leapmuxv1.StatFileResponse
+				if err := worker.channel.Call(s.ctx, leapmuxv1connect.WorkerFileServiceStatFileProcedure,
+					&leapmuxv1.StatFileRequest{Path: path}, &stat); err != nil {
+					closeAll()
+					return nil, cli.Wrap(cli.FromError(err).Code, err, fmt.Sprintf("tabs[%d]: verify directory %q on Worker %s", i, path, workerID))
+				}
+				if !stat.GetInfo().GetIsDir() {
+					closeAll()
+					return nil, cli.Usagef("tabs[%d]: %q is not a directory", i, path)
+				}
+				canonical = stat.GetCanonicalPath()
+				if canonical == "" {
+					closeAll()
+					return nil, cli.Newf(cli.CodeInternal, "Worker %s did not return a canonical path for %q", workerID, path)
+				}
+				worker.stated[path] = canonical
 			}
-			if !stat.GetInfo().GetIsDir() {
-				return cli.Usagef("tabs[%d]: %q is not a directory", i, path)
+			dedupKey := canonicalPathDedupKey(canonical)
+			if seen[dedupKey] {
+				closeAll()
+				return nil, cli.Usagef("tabs[%d]: choose each directory only once (%q)", i, path)
 			}
-			canonical := stat.GetCanonicalPath()
-			if canonical == "" {
-				return cli.Newf(cli.CodeInternal, "Worker %s did not return a canonical path for %q", workerID, path)
-			}
-			if seen[canonical] {
-				return cli.Usagef("tabs[%d]: choose each directory only once (%q)", i, path)
-			}
-			seen[canonical] = true
+			seen[dedupKey] = true
 		}
 	}
-	return nil
+	channels := make(map[string]*persistentWorkerChannel, len(workers))
+	for workerID, worker := range workers {
+		channels[workerID] = worker.channel
+	}
+	return channels, nil
 }
 
 func runWorkspaceApply(inv *cli.Invocation) (any, error) {
@@ -824,9 +858,15 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 		}
 	}
 
-	if err := preflightWorkspaceTemplateDirectories(s, tmpl.Tabs, resolvedTabWorkers); err != nil {
+	preflightChannels, err := preflightWorkspaceTemplateDirectories(s, tmpl.Tabs, resolvedTabWorkers)
+	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		for _, ch := range preflightChannels {
+			ch.Close()
+		}
+	}()
 	var wsID string
 	created := false
 	if inv.Changed("workspace") {
@@ -965,7 +1005,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 				defaultProviderLoaded bool
 				defaultProvider       leapmuxv1.AgentProvider
 			)
-			err := withWorkerChannel(gctx, s.c, workerID, func(w workerCall) error {
+			runOnChannel := func(w workerCall) error {
 				for _, item := range items {
 					tab := item.tab
 					tileID := firstLeaf
@@ -1102,7 +1142,17 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 					}
 				}
 				return nil
-			})
+			}
+			var err error
+			if ch := preflightChannels[workerID]; ch != nil {
+				var w workerCall
+				w, err = ch.open(gctx)
+				if err == nil {
+					err = runOnChannel(w)
+				}
+			} else {
+				err = withWorkerChannel(gctx, s.c, workerID, runOnChannel)
+			}
 			if err != nil {
 				failures[wi] = workerFailure{tabIdx: failedIdx, err: err}
 				return err

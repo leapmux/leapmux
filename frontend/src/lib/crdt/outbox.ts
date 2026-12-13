@@ -3,82 +3,95 @@ import type { CrdtOp, OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { StorageWrite } from '~/lib/browserStorage'
 import { fromBinary, toBinary } from '@bufbuild/protobuf'
 import { OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { KEY_CRDT_OUTBOX, loadCheckoutPinBatches, localStorageDrop, localStorageLoad, localStorageStore, PREFIX_CHECKOUT_PIN_BATCH } from '~/lib/browserStorage'
+import { loadCrdtOutboxBatches, localStorageDrop, localStorageStore, PREFIX_CRDT_OUTBOX_BATCH } from '~/lib/browserStorage'
 import { hlcCmp, hlcIsZero } from './hlc'
 import { isPinBatch, opHasIdentity, pinWorkspaceId, validPinId } from './ops'
 
-export function stageCheckoutPinBatch(batch: OpBatch): StorageWrite {
-  return localStorageStore(`${PREFIX_CHECKOUT_PIN_BATCH}${batch.batchId}`, toBinary(OpBatchSchema, batch))
+export type OutboxBatchKind = 'pin' | 'ordinary'
+
+export function stageOutboxBatch(batch: OpBatch): StorageWrite {
+  return localStorageStore(`${PREFIX_CRDT_OUTBOX_BATCH}${batch.batchId}`, toBinary(OpBatchSchema, batch))
 }
 
-export function finishCheckoutPinBatch(batchId: string): StorageWrite {
-  return localStorageDrop(`${PREFIX_CHECKOUT_PIN_BATCH}${batchId}`)
+export function dropOutboxBatch(batchId: string): StorageWrite {
+  return localStorageDrop(`${PREFIX_CRDT_OUTBOX_BATCH}${batchId}`)
 }
 
-export async function readCheckoutPinBatches(): Promise<OpBatch[]> {
+function isValidStoredPinBatch(id: string, batch: OpBatch): boolean {
+  const workspaceId = pinWorkspaceId(batch)
+  if (!workspaceId || !validPinId(id) || batch.batchId !== id || batch.epoch <= 0n
+    || batch.structuralTabClosePlans.length || batch.tabClosePlans.length) {
+    return false
+  }
+  const seen = new Set<string>()
+  const valid = batch.ops.every((op) => {
+    const body = op.body
+    if (!opHasIdentity(op) || !validPinId(op.opId) || !op.clientHlc || op.canonicalHlc)
+      return false
+    if (body.case === 'addCheckoutPin')
+      return batch.ops.length === 1
+    if (body.case !== 'removeCheckoutPin' || body.value.workspaceId !== workspaceId || seen.has(body.value.pinId))
+      return false
+    seen.add(body.value.pinId)
+    return true
+  })
+  return valid && new Set(batch.ops.map(op => op.opId)).size === batch.ops.length
+}
+
+function minBatchClientHlc(batch: OpBatch): HLC | undefined {
+  let min: HLC | undefined
+  for (const op of batch.ops) {
+    if (!op.clientHlc)
+      continue
+    if (!min || hlcCmp(op.clientHlc, min) < 0)
+      min = op.clientHlc
+  }
+  return min
+}
+
+function compareStoredBatches(a: OpBatch, b: OpBatch): number {
+  const hlcA = minBatchClientHlc(a)
+  const hlcB = minBatchClientHlc(b)
+  if (hlcA && hlcB) {
+    const diff = hlcCmp(hlcA, hlcB)
+    if (diff !== 0)
+      return diff
+  }
+  else if (hlcA) {
+    return -1
+  }
+  else if (hlcB) {
+    return 1
+  }
+  return a.batchId < b.batchId
+    ? -1
+    : a.batchId > b.batchId
+      ? 1
+      : 0
+}
+
+export async function readOutboxBatches(kind?: OutboxBatchKind): Promise<OpBatch[]> {
   const batches: OpBatch[] = []
-  for (const [id, bytes] of await loadCheckoutPinBatches()) {
+  for (const [id, bytes] of await loadCrdtOutboxBatches()) {
     try {
       const batch = fromBinary(OpBatchSchema, bytes)
-      const workspaceId = pinWorkspaceId(batch)
-      if (!workspaceId || !validPinId(id) || batch.batchId !== id || batch.epoch <= 0n
-        || batch.structuralTabClosePlans.length || batch.tabClosePlans.length) {
+      if (batch.batchId === '' || batch.batchId !== id || batch.ops.length === 0)
         continue
-      }
-      const seen = new Set<string>()
-      const valid = batch.ops.every((op) => {
-        const body = op.body
-        if (!opHasIdentity(op) || !validPinId(op.opId) || !op.clientHlc || op.canonicalHlc)
-          return false
-        if (body.case === 'addCheckoutPin')
-          return batch.ops.length === 1
-        if (body.case !== 'removeCheckoutPin' || body.value.workspaceId !== workspaceId || seen.has(body.value.pinId))
-          return false
-        seen.add(body.value.pinId)
-        return true
-      })
-      if (valid && new Set(batch.ops.map(op => op.opId)).size === batch.ops.length)
-        batches.push(batch)
+      const pin = isPinBatch(batch)
+      if (kind === 'pin' && !pin)
+        continue
+      if (kind === 'ordinary' && pin)
+        continue
+      if (pin && !isValidStoredPinBatch(id, batch))
+        continue
+      batches.push(batch)
     }
     catch {
       // Skip only the unreadable entry. Other windows own independent edits.
     }
   }
+  batches.sort(compareStoredBatches)
   return batches
-}
-
-interface StoredCrdtOutbox {
-  version: 1
-  batches: Uint8Array[]
-}
-
-export async function loadCrdtOutbox(): Promise<OpBatch[]> {
-  const stored = await localStorageLoad<StoredCrdtOutbox>(KEY_CRDT_OUTBOX)
-  if (stored?.version !== 1 || !Array.isArray(stored.batches))
-    return []
-  const batches: OpBatch[] = []
-  for (const bytes of stored.batches) {
-    try {
-      const batch = fromBinary(OpBatchSchema, bytes)
-      if (!isPinBatch(batch) && batch.batchId !== '' && batch.ops.length > 0)
-        batches.push(batch)
-    }
-    catch {
-      // A corrupt entry cannot be submitted safely. The next store rewrites
-      // the outbox without it.
-    }
-  }
-  return batches
-}
-
-export function storeCrdtOutbox(batches: Iterable<OpBatch>): StorageWrite {
-  const encoded = [...batches].filter(batch => !isPinBatch(batch)).map(batch => toBinary(OpBatchSchema, batch))
-  if (encoded.length === 0)
-    return localStorageDrop(KEY_CRDT_OUTBOX)
-  return localStorageStore(KEY_CRDT_OUTBOX, {
-    version: 1,
-    batches: encoded,
-  } satisfies StoredCrdtOutbox)
 }
 
 /**

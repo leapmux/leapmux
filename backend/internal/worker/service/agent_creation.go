@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -97,6 +98,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	}
 	if op.record != nil {
 		svc.restoreAgentCreation(op, sender)
+		return
+	}
+	if proto.Size(r) > channelwire.ResolveMaxMessageSize(svc.MaxMessageSize) {
+		sendInvalidArgument(sender, "the launch request exceeds the Worker message size limit")
 		return
 	}
 	hasInitialInput := r.InitialMessage != nil || len(r.GetInitialAttachments()) > 0

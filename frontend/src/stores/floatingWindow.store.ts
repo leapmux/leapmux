@@ -8,7 +8,6 @@ import { renderTreeToLocal, withBridge } from '~/lib/crdt'
 import { sameKeys } from '~/lib/sameKeys'
 import {
   emitAddFloatingWindow,
-  emitFwCloseTile,
   emitFwReplaceGridWithLeaf,
   emitRemoveFloatingWindow,
   emitUpdateGeometry,
@@ -24,6 +23,7 @@ import {
   hasMultipleLeaves,
 } from './layout.store'
 import {
+  emitCloseTile,
   emitMakeGrid,
   emitSplitTile,
   emitUpdateGridRatios,
@@ -1061,7 +1061,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
           disposeWindowLocally(bridge, windowId)
           return { kind: 'disposed', tileIds } as CloseTileResult
         }
-        emitFwCloseTile(bridge, tileId, opts.drafts)
+        emitCloseTile(bridge, tileId, opts.drafts)
         return { kind: 'changed' } as CloseTileResult
       }, { kind: 'noop' } as CloseTileResult)
     },
@@ -1165,7 +1165,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
         const removedTileId = firstLeafId(root)
         if (!removedTileId)
           return false
-        if (getTabsForTile(removedTileId).length !== 0)
+        if (getTabsForTile(removedTileId).length !== 0 || opts.drafts?.hasLiveDraftsOnTile(removedTileId))
           return false
         disposeWindowLocally(bridge, windowId)
         onRemoved?.(removedTileId)

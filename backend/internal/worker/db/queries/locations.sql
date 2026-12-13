@@ -14,6 +14,10 @@ ORDER BY pin_id LIMIT sqlc.arg(page_size);
 -- name: DeleteCheckoutPin :exec
 DELETE FROM checkout_pin_payloads WHERE owner_user_id = ? AND pin_id = ?;
 
+-- name: DeleteCheckoutPins :exec
+DELETE FROM checkout_pin_payloads
+WHERE owner_user_id = ? AND pin_id IN (sqlc.slice('pin_ids'));
+
 -- name: InsertScratchFolder :exec
 INSERT INTO scratch_folders (owner_user_id, scratch_id, identity_json) VALUES (?, ?, ?);
 

@@ -292,3 +292,16 @@ func TestAgentAdditionalDirectoriesAcrossLaunchLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenAgentScratchEnforcesMaxMessageSize(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, writer := setupTestService(t)
+	svc.MaxMessageSize = 64
+	dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
+		Creation: creationIntent("oversized-scratch"),
+		Scratch:  true,
+		Title:    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}, writer)
+	requireRejection(t, writer, codes.InvalidArgument)
+	require.Zero(t, countAgentRows(t, svc))
+}

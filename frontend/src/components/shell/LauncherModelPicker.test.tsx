@@ -140,4 +140,25 @@ describe('LauncherModelPicker', () => {
     fireEvent.click(screen.getByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-haiku`))
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(AgentProvider.CLAUDE_CODE, 'haiku')
   })
+
+  it('keeps the trigger openable so Refresh available providers stays reachable when zero providers are available', () => {
+    const onRefresh = vi.fn()
+
+    render(() => (
+      <LauncherModelPicker
+        provider={() => undefined}
+        modelId={() => ''}
+        catalogs={() => []}
+        availableProviders={() => []}
+        onRefresh={onRefresh}
+        onSelect={vi.fn()}
+      />
+    ))
+
+    const trigger = screen.getByTestId('launcher-model-picker-trigger')
+    expect(trigger).not.toBeDisabled()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh available providers' }))
+    expect(onRefresh).toHaveBeenCalledOnce()
+  })
 })

@@ -71,7 +71,7 @@ describe('TipOfTheDay', () => {
     ])
   })
 
-  it('returns undefined when any referenced command has no assigned keybinding', () => {
+  it('returns undefined when any listed command has no assigned keybinding', () => {
     expect(resolveTipSegments('Toggle Quake with [[cmd:terminal.toggleQuake]].', {
       platform: 'mac',
       isDesktop: true,

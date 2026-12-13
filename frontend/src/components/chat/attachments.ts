@@ -15,6 +15,7 @@ export interface FileAttachment {
   file: File
   filename: string
   mimeType: string
+  kind?: AttachmentKind
   data: Uint8Array
   size: number
 }
@@ -470,15 +471,8 @@ export function clearAttachmentsWithPrefix(prefix: string): void {
 }
 
 export function forgetAgentAttachments(agentId: string): void {
-  const queuePrefix = queueEditDraftKeyPrefix(agentId)
-  for (const key of attachmentCache.keys()) {
-    if (key === agentId || key.startsWith(queuePrefix))
-      attachmentCache.delete(key)
-  }
-  for (const key of pastedImageCounters.keys()) {
-    if (key === agentId || key.startsWith(queuePrefix))
-      pastedImageCounters.delete(key)
-  }
+  clearAttachments(agentId)
+  clearAttachmentsWithPrefix(queueEditDraftKeyPrefix(agentId))
 }
 
 // ---------------------------------------------------------------------------
@@ -507,6 +501,7 @@ export function readFileAsAttachment(file: File, filename?: string): Promise<Fil
         file,
         filename: resolvedFilename,
         mimeType: details.mimeType,
+        kind: details.kind,
         data,
         size: file.size,
       })

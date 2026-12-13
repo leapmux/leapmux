@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { chipBase } from '~/styles/shared.css'
+import { chipBase, overlineProperties } from '~/styles/shared.css'
 
 export const bar = style({
   display: 'flex',
@@ -59,7 +59,7 @@ export const chip = style([
       '&[data-error="true"]': {
         borderColor: 'color-mix(in oklab, var(--danger) 55%, var(--border))',
         backgroundColor: 'color-mix(in oklab, var(--danger) 10%, var(--card))',
-        color: 'var(--danger)',
+        color: 'var(--danger-text)',
       },
     },
   },
@@ -126,12 +126,8 @@ export const chipMenuEmpty = style({
 })
 
 export const chipMenuGroup = style({
+  ...overlineProperties,
   padding: 'var(--space-1) var(--space-2) 2px',
-  fontSize: '10px',
-  fontWeight: 'var(--font-semibold)',
-  letterSpacing: '0.05em',
-  textTransform: 'uppercase',
-  color: 'var(--muted-foreground)',
 })
 
 // Never set bare `display: flex` on a `[popover]` panel: it beats the UA

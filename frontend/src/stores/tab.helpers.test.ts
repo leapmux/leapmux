@@ -16,7 +16,7 @@ import { repoKey } from './repoGit'
 // failed a 5s test on a cold Vite cache. `./tab.helpers` already pulls
 // `./repoGit` into the static graph, so nothing here forces the dynamic form.
 import { createRepoGitStore } from './repoGit.store'
-import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedAgentTabFields, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDisplayLabel, tabTooltipShowWhen, tabTooltipText, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, terminalProgressView, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
+import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDisplayLabel, tabTooltipShowWhen, tabTooltipText, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, terminalProgressView, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
 import { TERMINAL_DISCONNECTED } from './tab.types'
 import { createTabMetadataStore } from './tabMetadata.store'
 
@@ -986,68 +986,6 @@ describe('planOptimisticRepoGit', () => {
     planOptimisticRepoGit(store, activeOn('w1'), { workerId: 'w2', workingDir: '/r' }).commit()
 
     expect(store.get(repoKey('w2', '/r'))?.branch).toBe('main')
-  })
-})
-
-/**
- * The tab fields for an agent this client just opened.
- *
- * The helper exists to carry `hydrated: true`, which every local-open path
- * needs and each one used to write by hand. Without it `useTabHydrators` re-asks
- * for an agent this client just created, and that reply lands without the
- * pending-axis suppression, so it overwrites an in-flight settings edit.
- */
-describe('openedAgentTabFields', () => {
-  const openedAgent = (gs: GitRepoStatus | undefined) => create(AgentInfoSchema, {
-    id: 'a1',
-    workerId: 'wkr-1',
-    workingDir: '/repo',
-    agentProvider: AgentProvider.CLAUDE_CODE,
-    gitStatus: gs,
-  })
-  const status = () => create(GitRepoStatusSchema, {
-    branch: 'main',
-    toplevel: '/repo',
-    originUrl: 'git@example.com:o/r.git',
-  })
-
-  // The flag is the reason the helper exists, so it is the one field the pure
-  // mapper must not supply and this helper must.
-  it('marks the tab hydrated, which the pure mapper does not', () => {
-    const agentInfo = openedAgent(undefined)
-
-    expect(openedAgentTabFields(createRepoGitStore(), agentInfo).hydrated).toBe(true)
-    expect(
-      protoToAgentTabFields(createRepoGitStore(), 'wkr-1', agentInfo),
-      'the mapper stays neutral: the hydrators set the flag centrally',
-    ).not.toHaveProperty('hydrated')
-  })
-
-  it('changes nothing else the pure mapper puts on the row', () => {
-    const agentInfo = openedAgent(status())
-
-    const { hydrated, ...rest } = openedAgentTabFields(createRepoGitStore(), agentInfo)
-
-    expect(hydrated).toBe(true)
-    expect(rest).toEqual(protoToAgentTabFields(createRepoGitStore(), 'wkr-1', agentInfo))
-  })
-
-  /**
-   * The OpenAgent response carries no git status. The worker computes it in
-   * startup phase 1 and sends it on the STARTING broadcast, so the `git status`
-   * shell-out does not block the RPC; `TestOpenAgent_ResponseHasNilGitStatus`
-   * holds it to that.
-   *
-   * So this is the shape every caller really passes, and the row must carry no
-   * repo identity. A `gitToplevel` with no matching store entry is what files a
-   * tab under a repo with no branch name.
-   */
-  it('puts no repo identity on the row for the status the response really carries', () => {
-    expect(openedAgentTabFields(createRepoGitStore(), openedAgent(undefined)).gitToplevel).toBeUndefined()
-  })
-
-  it('copies the toplevel onto the row when a status does resolve one', () => {
-    expect(openedAgentTabFields(createRepoGitStore(), openedAgent(status())).gitToplevel).toBe('/repo')
   })
 })
 

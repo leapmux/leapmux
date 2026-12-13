@@ -6,7 +6,7 @@ import type { AgentCreationSubmission } from './useTabCreation'
 import type { AgentProvider, AvailableOptionGroup, PermissionPreset } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, on, onCleanup, Show, untrack } from 'solid-js'
 import { AttachmentStrip } from '~/components/chat/AttachmentStrip'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { openAgentRequestOptions, providerFor } from '~/components/chat/providers/registry'
@@ -24,22 +24,34 @@ import { TitleInput } from '~/components/shell/TitleInput'
 import { WorkerLaunchPanel } from '~/components/shell/WorkerLaunchPanel'
 import { WorkerSelector } from '~/components/shell/WorkerSelector'
 import { usePreferences } from '~/context/PreferencesContext'
-import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { createSessionIdState } from '~/hooks/createSessionIdState'
-import { createTitleState } from '~/hooks/createTitleState'
 import { useWorkerAgentProviderSelection } from '~/hooks/useAgentProviderSelection'
 import { GitMode } from '~/hooks/useGitModeState'
-import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { formatErrorMessage } from '~/lib/errors'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { randomAgentTitle } from '~/lib/tabTitles'
-import { projectOptionGroups, tabDisplayLabel } from '~/stores/tab.helpers'
-import { canLaunchWithAdditionalDirs, LaunchDirectories, useLaunchLocation } from './LaunchDirectories'
+import { projectOptionGroups } from '~/stores/tab.helpers'
+import { canLaunchWithAdditionalDirs, LaunchDirectories } from './LaunchDirectories'
+import { findFolderCancelButton, formatLauncherSendHint, hasOpenNonTooltipPopover, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX } from './launcherHelpers'
 import { formatOptionsHint, LaunchOptionsDisclosure } from './LaunchOptionsDisclosure'
-import { formatLauncherSendHint, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX } from './TabLauncher'
 import * as css from './TabLauncher.css'
-import { TabParentPicker, useLaunchParentDraft } from './TabParentPicker'
+import { TabParentPicker } from './TabParentPicker'
 import { useDraftAttachments } from './useDraftAttachments'
+import { useWorkerLaunchFieldState } from './useWorkerLaunchFieldState'
+
+function mergeOptionValues(
+  initial: Readonly<Record<string, string>> | undefined,
+  overrides: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const merged: Record<string, string> = { ...initial }
+  for (const [id, val] of Object.entries(overrides)) {
+    if (val === '')
+      delete merged[id]
+    else
+      merged[id] = val
+  }
+  return merged
+}
 
 function applyOptionOverride(
   baseGroups: AvailableOptionGroup[],
@@ -66,16 +78,20 @@ function applyOptionOverride(
   }
   const writeGroup = (id: string, val: string) => {
     const baseline = baselineFor(id)
-    if (!val || (baseline !== undefined && val === baseline))
+    if (!val) {
+      if (baselineInitial?.[id])
+        next[id] = ''
+      else
+        delete next[id]
+      return
+    }
+    if (baseline !== undefined && val === baseline)
       delete next[id]
     else
       next[id] = val
   }
 
-  const beforeGroups = projectOptionGroups(baseGroups, {
-    ...baselineInitial,
-    ...next,
-  })
+  const beforeGroups = projectOptionGroups(baseGroups, mergeOptionValues(baselineInitial, next))
   writeGroup(groupId, value)
 
   const chosenGroup = optionGroup(beforeGroups, groupId)
@@ -84,30 +100,33 @@ function applyOptionOverride(
     writeGroup(effect.groupId, effect.value)
 
   if (groupId === OPTION_ID_MODEL) {
-    const afterGroups = projectOptionGroups(baseGroups, {
-      ...baselineInitial,
-      ...next,
-    })
+    const mergedAfter = mergeOptionValues(baselineInitial, next)
+    const afterGroups = projectOptionGroups(baseGroups, mergedAfter)
     const byId = new Map(afterGroups.map(g => [g.id, g]))
-    for (const [id, val] of Object.entries(next)) {
+    for (const [id, val] of Object.entries(mergedAfter)) {
       if (id === OPTION_ID_MODEL)
         continue
       const group = byId.get(id)
-      if (!group || !group.options.some(o => o.id === val))
-        delete next[id]
+      if (!group || !group.options.some(o => o.id === val)) {
+        if (baselineInitial?.[id])
+          next[id] = ''
+        else
+          delete next[id]
+      }
     }
   }
   return next
 }
 
 export interface AgentLaunchFieldsProps {
-  launch: LaunchBinding
+  launch: LaunchBinding<'agent'>
   parentOptions?: TabParentOptions | undefined
   forkHeader?: JSX.Element
   editorDisabled?: boolean | undefined
   editorDisabledPlaceholder?: string | undefined
   suppressAutoFocus?: (() => boolean) | undefined
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
+  submitRef?: ((submit: (() => void) | undefined) => void) | undefined
   submitBackgroundRef?: ((submit: (() => void) | undefined) => void) | undefined
   onPickerClose?: (() => void) | undefined
   fixedWorkerId?: Accessor<string | undefined>
@@ -128,7 +147,7 @@ export interface AgentLaunchFieldsProps {
    * active tab's branch would be the wrong answer for the directory the agent
    * actually lands in. The launch form supplies the selected mode.
    */
-  onCreate: (input: AgentCreationSubmission, validate: LaunchEligibilityCheck, options?: { background?: boolean }) => Promise<boolean>
+  onCreate: (input: AgentCreationSubmission, validate: LaunchEligibilityCheck, options?: { background?: boolean, stickyGitKey?: string }) => Promise<boolean>
   repoGitStore: ReturnType<typeof createRepoGitStore>
 }
 
@@ -137,28 +156,35 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   const enterSends = () => prefs.enterKeyMode() === 'enter-sends'
   const launch = untrack(() => props.launch)
   const { form, edit } = launch
-  const parentDraft = useLaunchParentDraft(launch, () => props.parentOptions)
-  const dialog = useWorkerDialog({
-    submit: { fallback: 'Failed to create agent' },
-    worker: {
-      get exact() { return form.directoryChoice !== 'suggested' || !!launch.draft.origin.exact || form.edited },
-      fixedWorkerId: () => props.fixedWorkerId?.(),
-      preselectedWorkerId: form.workerId,
-      defaultWorkingDir: form.workingDir,
-    },
-    ...(form.git
-      ? {
-          gitMode: { initialIntent: form.git },
-        }
-      : {}),
-    pathInfo: {
-      remapWorktreeRoot: true,
-      canRemapWorktreeRoot: () => form.directoryChoice === 'suggested',
-    },
+  const fieldState = useWorkerLaunchFieldState({
+    launch: () => props.launch,
+    parentOptions: () => props.parentOptions,
+    blockedReason: () => props.blockedReason,
+    fixedWorkerId: () => props.fixedWorkerId?.(),
+    submitFallback: 'Failed to create agent',
+    randomTitle: randomAgentTitle,
+    submitRef: () => props.submitRef,
+    submitBackgroundRef: () => props.submitBackgroundRef,
   })
-  const { submit: { submitting, pending, error, setError, run, formHandler }, gitMode, pathInfo } = dialog
-  const worker = useLaunchLocation(launch, dialog)
-  const tree = createDirectoryTreeState()
+  const {
+    parentDraft,
+    submitting,
+    pending,
+    error,
+    setError,
+    gitMode,
+    pathInfo,
+    worker,
+    tree,
+    title,
+    canBackgroundLaunch,
+    createMore,
+    setCreateMore,
+    branchResetNonce,
+    blockedReason,
+    baseOptionsOverrides,
+    bindSubmit,
+  } = fieldState
 
   const providerSelection = useWorkerAgentProviderSelection(worker.workerId)
   const { recordProviderUse, picker } = providerSelection
@@ -217,10 +243,9 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   const catalog = createMemo(() => providerSelection.providerCatalog(agentProvider()))
   const rawOptionGroups = createMemo(() => catalog()?.optionGroups ?? [])
   const permissionPresets = createMemo(() => catalog()?.permissionPresets ?? [])
-  const effectiveOptionValues = createMemo<Record<string, string>>(() => ({
-    ...props.initialOptions,
-    ...form.options,
-  }))
+  const effectiveOptionValues = createMemo<Record<string, string>>(() =>
+    mergeOptionValues(props.initialOptions, form.options),
+  )
   const projectedOptionGroups = createMemo(() =>
     projectOptionGroups(rawOptionGroups(), effectiveOptionValues()),
   )
@@ -273,23 +298,6 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         : {}),
     }, false)
   }))
-  const title = createTitleState(randomAgentTitle, form.generatedTitle !== undefined
-    ? { value: form.title, generated: form.generatedTitle }
-    : undefined)
-  createEffect(on(title.value, (value, before) => edit({
-    title: value,
-    generatedTitle: title.isPristine(),
-  }, before !== undefined && !title.isPristine())))
-
-  const canBackgroundLaunch = () => Boolean(launch.draft.workspaceId && !launch.draft.origin.forkId)
-  const [createMore, setCreateMore] = createSignal(false)
-  const [branchResetNonce, setBranchResetNonce] = createSignal(0)
-
-  // One memo, two readers (submit gate + notice): `blockedReason` walks
-  // the layout tree, and the submit computation re-runs on every field
-  // keystroke — the memo keeps those walks to one per actual change.
-  const blockedReason = createMemo(() => props.blockedReason?.())
-
   const draftAttachments = useDraftAttachments({
     draftId: () => launch.draft.id,
     provider: agentProvider,
@@ -330,15 +338,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     !props.forkHeader && !form.scratch && 'resume',
   ]))
   const optionsOverrides = createMemo(() => {
-    const items: string[] = []
-    if (props.parentOptions && parentDraft.placement() === 'child') {
-      const parent = parentDraft.parent()
-      items.push(parent
-        ? `Child of ${tabDisplayLabel(parent)}`
-        : 'Child tab')
-    }
-    if (!title.isPristine() && title.cleaned())
-      items.push(`Title: ${title.cleaned()}`)
+    const items = baseOptionsOverrides()
     const selected = startupValues()
     for (const group of startupGroups()) {
       const value = selected[group.id]
@@ -365,100 +365,76 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
       edit({ prompt: text })
   }
 
-  const submitAgent = async (backgroundOverride?: boolean) => {
-    syncPrompt()
-    const provider = agentProvider()
-    // submitDisabled already guards on noProviders(), so reaching here
-    // with provider===undefined would be a UI bug; throw explicitly so
-    // an undefined value never silently rides the wire as proto enum 0.
-    if (provider === undefined)
-      throw new Error('No agent provider available')
-    const protoAttachments = draftAttachments.toProtoAttachments()
-    const validateLocation = worker.captureValidation()
-    const background = Boolean((backgroundOverride ?? createMore()) && canBackgroundLaunch())
-    const started = await props.onCreate({
-      parentTabId: parentDraft.parentTabId(),
-      onParentInvalid: parentDraft.invalidate,
-      workerId: worker.workerId(),
-      seedGitFromActiveTab: gitMode.gitMode() === GitMode.Current,
-      request: {
-        agentProvider: provider,
-        scratch: form.scratch,
-        additionalDirs: [...form.additionalDirs],
-        ...(form.prompt.trim()
-          ? { initialMessage: form.prompt }
-          : {}),
-        ...(protoAttachments.length > 0
-          ? { initialAttachments: protoAttachments }
-          : {}),
-        // The CLEANED title: the worker applies the same rule to whatever
-        // arrives, so sending the raw text would show one title here and store
-        // another until the next refresh replaced it. The default came from the
-        // same pool the worker would have drawn from.
-        title: title.cleaned(),
-        // Whether the user kept that default. Only this side can answer it --
-        // the pre-filled `Agent <Name>` is indistinguishable from a typed one on
-        // the wire -- and the worker records it so plan-mode auto-rename
-        // overwrites a suggestion and never a title somebody chose.
-        titleAutoGenerated: title.isPristine(),
-        workingDir: worker.workingDir(),
-        ...(form.checkoutPinId
-          ? { checkoutPinId: form.checkoutPinId }
-          : {}),
-        options: {
-          ...openAgentRequestOptions(provider).options,
-          ...props.initialOptions,
-          ...form.options,
-          ...resolveStartupOptionValues(startupGroups(), startupValues()),
+  const { triggerSubmit, handleSubmit } = bindSubmit({
+    submitDisabled,
+    canStickGitMode: () => !form.scratch && form.directoryChoice !== 'retained',
+    submit: async (_background, createOpts) => {
+      syncPrompt()
+      const provider = agentProvider()
+      // submitDisabled already guards on noProviders(), so reaching here
+      // with provider===undefined would be a UI bug; throw explicitly so
+      // an undefined value never silently rides the wire as proto enum 0.
+      if (provider === undefined)
+        throw new Error('No agent provider available')
+      const protoAttachments = draftAttachments.toProtoAttachments()
+      const validateLocation = worker.captureValidation()
+      return props.onCreate({
+        parentTabId: parentDraft.parentTabId(),
+        onParentInvalid: parentDraft.invalidate,
+        workerId: worker.workerId(),
+        seedGitFromActiveTab: gitMode.gitMode() === GitMode.Current,
+        request: {
+          agentProvider: provider,
+          scratch: form.scratch,
+          additionalDirs: [...form.additionalDirs],
+          ...(form.prompt.trim()
+            ? { initialMessage: form.prompt }
+            : {}),
+          ...(protoAttachments.length > 0
+            ? { initialAttachments: protoAttachments }
+            : {}),
+          // The CLEANED title: the worker applies the same rule to whatever
+          // arrives, so sending the raw text would show one title here and store
+          // another until the next refresh replaced it. The default came from the
+          // same pool the worker would have drawn from.
+          title: title.cleaned(),
+          // Whether the user kept that default. Only this side can answer it --
+          // the pre-filled `Agent <Name>` is indistinguishable from a typed one on
+          // the wire -- and the worker records it so plan-mode auto-rename
+          // overwrites a suggestion and never a title somebody chose.
+          titleAutoGenerated: title.isPristine(),
+          workingDir: worker.workingDir(),
+          ...(form.checkoutPinId
+            ? { checkoutPinId: form.checkoutPinId }
+            : {}),
+          options: {
+            ...openAgentRequestOptions(provider).options,
+            ...mergeOptionValues(props.initialOptions, form.options),
+            ...resolveStartupOptionValues(startupGroups(), startupValues()),
+          },
+          gitSetup: gitMode.toGitSetup(),
+          ...(sessionId.trimmed()
+            ? {
+                sessionSource: {
+                  case: 'resumeSessionId' as const,
+                  value: sessionId.trimmed(),
+                },
+              }
+            : {}),
         },
-        gitSetup: gitMode.toGitSetup(),
-        ...(sessionId.trimmed()
-          ? {
-              sessionSource: {
-                case: 'resumeSessionId' as const,
-                value: sessionId.trimmed(),
-              },
-            }
-          : {}),
-      },
-      onCommitted: () => recordProviderUse(provider),
-      onError: error => setError(formatErrorMessage(error, 'Failed to create agent')),
-    }, () => untrack(() => validateLocation() ?? parentDraft.issue() ?? blockedReason() ?? (
-      formInvalid() || agentProvider() !== provider
-        ? 'Review the Agent options before opening the tab.'
-        : undefined
-    )), background
-      ? { background: true }
-      : undefined)
-    if (background && started) {
+        onCommitted: () => recordProviderUse(provider),
+        onError: error => setError(formatErrorMessage(error, 'Failed to create agent')),
+      }, () => untrack(() => validateLocation() ?? parentDraft.issue() ?? blockedReason() ?? (
+        formInvalid() || agentProvider() !== provider
+          ? 'Review the Agent options before opening the tab.'
+          : undefined
+      )), createOpts)
+    },
+    onBackgroundStarted: () => {
       writePrompt?.('')
       draftAttachments.clear()
-      title.regenerate()
-      setBranchResetNonce(n => n + 1)
       queueMicrotask(() => focusPrompt?.())
-    }
-  }
-
-  const handleSubmit = formHandler(submitDisabled, () => submitAgent())
-
-  const triggerSubmit = (backgroundOverride?: boolean) => {
-    if (submitDisabled())
-      return
-    const isBackground = Boolean((backgroundOverride ?? createMore()) && canBackgroundLaunch())
-    if (isBackground) {
-      setError(null)
-      void submitAgent(true).catch(err => setError(formatErrorMessage(err, 'Failed to create agent')))
-      return
-    }
-    void run(() => submitAgent(false))
-  }
-
-  createEffect(() => {
-    const register = props.submitBackgroundRef
-    if (!register)
-      return
-    register(() => triggerSubmit(true))
-    onCleanup(() => register(undefined))
+    },
   })
 
   onCleanup(() => {
@@ -471,7 +447,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   })
 
   const handleEditorSend = (markdown: string, chord: SendChord) => {
-    if (composing || document.querySelector('[data-cancel-folder-selection]') || document.querySelector('[popover]:popover-open:not([role="tooltip"])'))
+    if (composing || findFolderCancelButton(document.body) || hasOpenNonTooltipPopover())
       return false
     if (markdown !== form.prompt)
       edit({ prompt: markdown })
@@ -539,7 +515,10 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             onPaste: files => void draftAttachments.addFiles(files, true),
             onDrop: dt => void draftAttachments.addDroppedDataTransfer(dt),
           }}
-          onDocChange={syncPrompt}
+          onDocChange={(hasText) => {
+            if (hasText !== (form.prompt.trim().length > 0))
+              syncPrompt()
+          }}
           onMarkdownChange={(markdown) => {
             if (!props.editorDisabled && markdown !== form.prompt)
               edit({ prompt: markdown })
@@ -617,7 +596,6 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             tree={tree}
             repoGitStore={props.repoGitStore}
             agent
-            layout="chip"
             additionalDirectoryCapability={additionalDirectoryCapability()}
             retryProviderDiscovery={picker.onRefresh}
             {...(props.onPickerClose
@@ -630,7 +608,6 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
               pathInfo={pathInfo}
               gitMode={gitMode}
               tree={tree}
-              variant="chip"
               branchResetNonce={branchResetNonce}
               {...(props.onPickerClose
                 ? { onClose: props.onPickerClose }
@@ -638,7 +615,6 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             />
           </Show>
           <LaunchOptionsDisclosure
-            variant="chip"
             open={form.optionsOpen}
             onOpenChange={open => edit({ optionsOpen: open }, false)}
             hasError={optionsHasError()}

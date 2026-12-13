@@ -1447,8 +1447,8 @@ describe('GitOptions automatic base selection', () => {
     await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({ createBranchBase: '' })))
   })
 
-  it('renders a DropdownMenu trigger in card variant and a PillGroup in inline variant', () => {
-    const onCardChange = vi.fn()
+  it('renders a DropdownMenu trigger in chip variant and a PillGroup in inline variant', () => {
+    const onChipChange = vi.fn()
     const onInlineChange = vi.fn()
     render(() => (
       <>
@@ -1457,7 +1457,7 @@ describe('GitOptions automatic base selection', () => {
           selectedPath="/repo-a"
           gitInfo={makeGitInfo({ currentBranch: 'main', attachedBranch: 'main' })}
           gitMode={() => GitMode.Current}
-          onGitModeChange={onCardChange}
+          onGitModeChange={onChipChange}
         />
         <GitOptions
           variant="inline"
@@ -1471,17 +1471,17 @@ describe('GitOptions automatic base selection', () => {
       </>
     ))
 
-    // Card variant renders a compact DropdownMenu trigger with accessible branch badge.
+    // Default chip variant renders a compact DropdownMenu trigger with branch and mode labels.
     const trigger = screen.getByTestId('git-mode-trigger')
+    expect(trigger).toHaveTextContent('main')
     expect(trigger).toHaveTextContent('Use current state')
     expect(trigger).toHaveAttribute('data-customized', 'false')
-    expect(screen.getByText(/Currently on branch:/)).toBeInTheDocument()
 
     selectMode('Create new branch')
     expect(trigger).toHaveTextContent('Create new branch')
     expect(trigger).toHaveAttribute('data-customized', 'true')
 
-    // Inline variant renders PillGroup radios and omits the repeated card branch header.
+    // Inline variant renders PillGroup radios and omits the repeated chip branch label.
     expect(screen.getByRole('radiogroup', { name: 'Git options' })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'Switch to branch' })).toBeChecked()
     fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
@@ -1581,5 +1581,66 @@ describe('GitOptions automatic base selection', () => {
     menu!.showPopover()
     menu!.hidePopover()
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('shows Detached HEAD with data-detached="true" in chip variant when HEAD is detached', () => {
+    prepareGitMocks()
+    render(() => (
+      <GitOptions
+        variant="chip"
+        workerId="w1"
+        selectedPath="/repo"
+        gitInfo={makeGitInfo({ currentBranch: 'a1b2c3d', attachedBranch: '' })}
+        gitMode={() => GitMode.Current}
+        onGitModeChange={vi.fn()}
+      />
+    ))
+    const trigger = screen.getByTestId('git-mode-trigger')
+    expect(trigger).toHaveTextContent('Detached HEAD: a1b2c3d')
+    expect(trigger.querySelector('[data-detached="true"]')).not.toBeNull()
+  })
+
+  it('forwards onClose from nested BranchSelect and WorktreeSelect popovers', async () => {
+    prepareGitMocks()
+    vi.mocked(workerGit.listGitWorktrees).mockResolvedValue({
+      $typeName: 'leapmux.v1.ListGitWorktreesResponse',
+      worktrees: [
+        {
+          $typeName: 'leapmux.v1.GitWorktreeEntry',
+          path: '/repo-wt',
+          branch: 'feat',
+          isMain: false,
+          locked: false,
+          lockReason: '',
+        },
+      ],
+    })
+    const onClose = vi.fn()
+    render(() => (
+      <GitOptions
+        variant="chip"
+        workerId="w1"
+        selectedPath="/repo"
+        gitInfo={makeGitInfo()}
+        gitMode={() => GitMode.SwitchBranch}
+        preloadedBranches={() => [
+          entry('main'),
+        ]}
+        onGitModeChange={vi.fn()}
+        onClose={onClose}
+      />
+    ))
+    const branchPanel = document.querySelector<HTMLElement>('[data-testid="branch-select-menu"]')
+    expect(branchPanel).not.toBeNull()
+    branchPanel!.showPopover()
+    branchPanel!.hidePopover()
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use existing worktree', hidden: true }))
+    await waitFor(() => expect(document.querySelector('[data-testid="worktree-select-menu"]')).not.toBeNull())
+    const wtPanel = document.querySelector<HTMLElement>('[data-testid="worktree-select-menu"]')
+    wtPanel!.showPopover()
+    wtPanel!.hidePopover()
+    expect(onClose).toHaveBeenCalledTimes(2)
   })
 })

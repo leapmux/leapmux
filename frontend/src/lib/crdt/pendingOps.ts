@@ -27,7 +27,7 @@ import { BatchRejectionReason, WatchUserEventSchema } from '~/generated/proto/le
 import { applyOp, newState } from './apply'
 import { entityKey, entityMapFor, TOMBSTONED_CHUNK_KINDS } from './checkpointChunks'
 import { hlcClone, hlcCmp, hlcIsZero, hlcMax } from './hlc'
-import { guardedClose, isPinBatch, opTarget, opTargetKey, writesTabParent } from './ops'
+import { guardedClose, opTarget, opTargetKey, writesTabParent } from './ops'
 
 /**
  * PendingOpsState captures the local layered view: confirmed (from
@@ -242,6 +242,18 @@ export function pruneTombstonesAtOrBelow(
         continue
       if (hlcCmp(ts, floor) <= 0) {
         delete map[id]
+        pruned++
+      }
+    }
+  }
+  for (const [wsId, ws] of Object.entries(state.workspaces)) {
+    if (pinned?.has(entityKey('ws', wsId)))
+      continue
+    for (const [pinId, pin] of Object.entries(ws.pins)) {
+      if (!pin.removedAt || hlcIsZero(pin.removedAt))
+        continue
+      if (hlcCmp(pin.removedAt, floor) <= 0) {
+        delete ws.pins[pinId]
         pruned++
       }
     }
@@ -780,9 +792,9 @@ export class PendingOpsManager {
       this.notify?.()
       return
     }
-    // A newer live-only snapshot can omit a pin that was both added and
-    // removed before the snapshot. Replaying its receipt would restore it.
-    if (isPinBatch(batch) && committed.committed.length === batch.ops.length
+    // A newer live-only snapshot can omit an entity or pin that was both added
+    // and removed before the snapshot. Replaying its receipt would restore it.
+    if (batch.ops.length > 0 && committed.committed.length === batch.ops.length
       && committed.committed.every(op => op.canonicalHlc && hlcCmp(op.canonicalHlc, this.state.resumeWatermark) <= 0)) {
       this.awaitingConfirmation.delete(batchId)
       this.revertPendingBatch(batchId)

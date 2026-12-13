@@ -3646,12 +3646,18 @@ func (svc *Service) persistConfirmedAgentSettings(agentID string, provider leapm
 	// PersistSettingsRefresh can't land between two separate writes and strand the row with this
 	// handoff's options beside a foreign catalog (the two move together-or-neither). The catalog is
 	// CAS-guarded against prior.OptionGroups -- the snapshot on the row when this handoff read it.
-	expectedCatalog, catalog, live := svc.confirmedCatalogOrSkip(agentID, provider, final, prior.OptionGroups, "confirmed-settings")
+	expectedCatalog, catalog, groups, live := svc.confirmedCatalogOrSkip(agentID, provider, final, prior.OptionGroups, "confirmed-settings")
 	updated, err := casPersistConfirmedSettings(bgCtx(), svc.Queries, agentID, marshalOptions(base), optionsChangeDelta(base, final), expectedCatalog, catalog)
-	if err == nil && !updated.ParentAgentID.Valid && live && catalog != "" && catalog != "[]" && updated.OptionGroups == catalog {
-		recordProviderOptionCatalog(bgCtx(), svc.Queries, provider, catalog)
+	if err == nil {
+		svc.recordConfirmedProviderCatalog(updated, provider, catalog, groups, live)
 	}
 	return updated, err
+}
+
+func (svc *Service) recordConfirmedProviderCatalog(updated db.Agent, provider leapmuxv1.AgentProvider, catalog string, groups []*leapmuxv1.AvailableOptionGroup, live bool) {
+	if !updated.ParentAgentID.Valid && live && updated.OptionGroups == catalog && svc.Agents != nil {
+		recordProviderOptionCatalog(bgCtx(), svc.Queries, svc.Agents.Registry(), provider, groups)
+	}
 }
 
 // persistConfirmedStartupSettings is the startup-path spelling of persistConfirmedAgentSettings:
@@ -3670,29 +3676,29 @@ func (svc *Service) persistConfirmedStartupSettings(agentID string, provider lea
 // model's. Shared by both confirmed-settings persist paths so the model-resolution rule lives
 // in one place. Returns the marshal error rather than a truncated catalog (see marshalOptionGroups);
 // callers skip the catalog write on error and keep the prior catalog.
-func (svc *Service) confirmedCatalogFor(agentID string, provider leapmuxv1.AgentProvider, final OptionMap) (string, bool, error) {
+func (svc *Service) confirmedCatalogFor(agentID string, provider leapmuxv1.AgentProvider, final OptionMap) ([]*leapmuxv1.AvailableOptionGroup, string, bool, error) {
 	groups, live := svc.Agents.OptionGroupsWithLive(agentID, provider, final[agent.OptionIDModel])
 	catalog, err := marshalOptionGroups(groups)
-	return catalog, live, err
+	return groups, catalog, live, err
 }
 
 // confirmedCatalogOrSkip marshals the provider-reported catalog for the confirmed model (via
-// confirmedCatalogFor) and returns the (expectedCatalog, catalog, live) tuple for a
-// confirmed-settings write. On a marshal failure it logs with logCtx and returns ("", "", false)
+// confirmedCatalogFor) and returns the (expectedCatalog, catalog, groups, live) tuple for a
+// confirmed-settings write. On a marshal failure it logs with logCtx and returns ("", "", nil, false)
 // so the catalog CAS is a no-op -- the options still persist while the stored catalog is left
 // intact rather than overwritten with a truncated one (the next live push re-persists a full
 // catalog). Shared by the synchronous (persistConfirmedAgentSettings) and async
 // (persistConfirmedAgentSettingsPreservingStartedSettings) confirmed-settings paths so the
 // marshal-fail-skip rule lives in one place. `expected` is the catalog the caller read on the
 // row -- returned as the CAS expectation when the marshal succeeds.
-func (svc *Service) confirmedCatalogOrSkip(agentID string, provider leapmuxv1.AgentProvider, final OptionMap, expected, logCtx string) (expectedCatalog, catalog string, live bool) {
-	catalog, live, err := svc.confirmedCatalogFor(agentID, provider, final)
+func (svc *Service) confirmedCatalogOrSkip(agentID string, provider leapmuxv1.AgentProvider, final OptionMap, expected, logCtx string) (expectedCatalog, catalog string, groups []*leapmuxv1.AvailableOptionGroup, live bool) {
+	groups, catalog, live, err := svc.confirmedCatalogFor(agentID, provider, final)
 	if err != nil {
 		slog.Warn("skipping "+logCtx+" catalog write; catalog marshal failed",
 			"agent_id", agentID, "error", err)
-		return "", "", false
+		return "", "", nil, false
 	}
-	return expected, catalog, live
+	return expected, catalog, groups, live
 }
 
 // persistConfirmedAgentSettingsPreservingStartedSettings is the async startup variant. It
@@ -3718,7 +3724,7 @@ func (svc *Service) persistConfirmedAgentSettingsPreservingStartedSettings(agent
 	// instead would discard the confirmed blob whenever the user changed any axis mid-startup.)
 	expected := marshalOptions(parseOptions(expectedOptions))
 
-	expectedOptionGroups, catalog, live := svc.confirmedCatalogOrSkip(agentID, provider, final, expectedOptionGroups, "startup-confirmed")
+	expectedOptionGroups, catalog, groups, live := svc.confirmedCatalogOrSkip(agentID, provider, final, expectedOptionGroups, "startup-confirmed")
 	updated, err := svc.Queries.UpdateAgentConfirmedSettingsPreservingStartedSettings(bgCtx(), db.UpdateAgentConfirmedSettingsPreservingStartedSettingsParams{
 		ExpectedOptions:  expected,
 		ConfirmedOptions: marshalOptions(final),
@@ -3730,8 +3736,8 @@ func (svc *Service) persistConfirmedAgentSettingsPreservingStartedSettings(agent
 		OptionGroups:         catalog,
 		ID:                   agentID,
 	})
-	if err == nil && !updated.ParentAgentID.Valid && live && catalog != "" && catalog != "[]" && updated.OptionGroups == catalog {
-		recordProviderOptionCatalog(bgCtx(), svc.Queries, provider, catalog)
+	if err == nil {
+		svc.recordConfirmedProviderCatalog(updated, provider, catalog, groups, live)
 	}
 	return updated, err
 }

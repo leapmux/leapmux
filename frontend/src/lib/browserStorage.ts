@@ -137,9 +137,8 @@ export const KEY_WORKSPACE_MRU = 'workspace-mru'
 export const KEY_WORKSPACE_SORT = 'workspace-sort'
 export const KEY_USER_EVENTS_RELAY_SEQ = 'user-events-relay-seq'
 export const KEY_CHANNEL_RELAY_SEQ = 'channel-relay-seq'
-export const KEY_CRDT_OUTBOX = 'crdt-outbox'
+export const PREFIX_CRDT_OUTBOX_BATCH = 'crdt-outbox-batch:'
 export const PREFIX_LAUNCH_DIRECTORY = 'launch-directory:'
-export const PREFIX_CHECKOUT_PIN_BATCH = 'checkout-pin-batch:'
 /** Per-tab MRU stamp map (`Record<tabId, number>`), single blob. See tabMetadata.store. */
 export const KEY_TAB_MRU = 'tab-mru'
 /** Persisted local draft tabs snapshot per account. See draftTabs.persistence. */
@@ -367,18 +366,13 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: 30 * DAY_MS,
     access: 'async',
   },
-  // Unacknowledged CRDT batches staged before unload. The exact account
-  // namespace prevents a Hub or user switch from replaying another identity's
-  // edits. Seven days caps abandoned batches without expiring an ordinary
-  // offline weekend.
-  [PREFIX_CHECKOUT_PIN_BATCH]: {
+  // Unacknowledged CRDT batches staged before unload, stored one row per
+  // batchId so concurrent windows never clobber each other's in-flight edits.
+  // The exact account namespace prevents a Hub or user switch from replaying
+  // another identity's edits. Seven days caps abandoned batches without
+  // expiring an ordinary offline weekend.
+  [PREFIX_CRDT_OUTBOX_BATCH]: {
     match: 'prefix',
-    scope: 'account',
-    ttlMs: 7 * DAY_MS,
-    access: 'async',
-  },
-  [KEY_CRDT_OUTBOX]: {
-    match: 'exact',
     scope: 'account',
     ttlMs: 7 * DAY_MS,
     access: 'async',
@@ -2014,8 +2008,8 @@ export function localStorageDrop(name: AsyncLocalKey): StorageWrite {
   return enqueueKvDelete(key, { publish: false })
 }
 
-export async function loadCheckoutPinBatches(): Promise<[string, Uint8Array][]> {
-  const { key } = resolveLocalKey(PREFIX_CHECKOUT_PIN_BATCH, 'async')
+export async function loadCrdtOutboxBatches(): Promise<[string, Uint8Array][]> {
+  const { key } = resolveLocalKey(PREFIX_CRDT_OUTBOX_BATCH, 'async')
   await flushKvWrites()
   const rows = await readKvPrefix(key)
   const now = Date.now()

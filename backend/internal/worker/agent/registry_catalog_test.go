@@ -156,6 +156,11 @@ func TestPreLaunchOptionGroups(t *testing.T) {
 		require.NotNil(t, modelGroup)
 		assert.Empty(t, modelGroup.GetCurrentValue())
 		assert.Empty(t, modelGroup.GetObservedValue())
+		require.NotEmpty(t, modelGroup.GetOptions())
+		nestedEffort := optionids.GroupByID(modelGroup.GetOptions()[0].GetSubGroups(), OptionIDEffort)
+		require.NotNil(t, nestedEffort)
+		assert.Empty(t, nestedEffort.GetCurrentValue(), "nested sub-group CurrentValue must be cleared")
+		assert.Empty(t, nestedEffort.GetObservedValue(), "nested sub-group ObservedValue must be cleared")
 
 		effortGroup := optionids.GroupByID(groups, OptionIDEffort)
 		require.NotNil(t, effortGroup, "effort sub-group must be rebuilt for opus")
@@ -278,5 +283,131 @@ func TestPreLaunchOptionGroups(t *testing.T) {
 	t.Run("returns nil for unknown provider", func(t *testing.T) {
 		t.Parallel()
 		assert.Nil(t, reg.PreLaunchOptionGroups(leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED, nil, ""))
+	})
+}
+
+func TestSanitizeProviderOptionCatalog(t *testing.T) {
+	t.Parallel()
+
+	noopStart := func(context.Context, Options, ProviderServices) (Agent, error) { return nil, nil }
+	reg, err := NewRegistry(Registration{
+		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Plugin:   ProviderDefaults{},
+		Start:    noopStart,
+		Locator:  launch.Binaries("claude"),
+		OptionGroups: []*leapmuxv1.AvailableOptionGroup{
+			{
+				Id:           OptionIDPermissionMode,
+				Label:        "Permission Mode",
+				DefaultValue: "default",
+				Mutable:      true,
+				Options: []*leapmuxv1.AvailableOption{
+					{Id: "default", Name: "Default"},
+					{Id: "plan", Name: "Plan"},
+				},
+			},
+			{
+				Id:             "startup_mirror",
+				Label:          "Startup Mirror",
+				Mutable:        false,
+				ReadOnlyReason: "fixed at startup",
+				Options:        []*leapmuxv1.AvailableOption{{Id: "on", Name: "On"}},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	t.Run("clears nested session values, restores locked static groups, and drops read-only dynamic effort", func(t *testing.T) {
+		t.Parallel()
+		input := []*leapmuxv1.AvailableOptionGroup{
+			{
+				Id:            OptionIDModel,
+				Label:         "Model",
+				CurrentValue:  "opus",
+				ObservedValue: "opus",
+				Mutable:       true,
+				Options: []*leapmuxv1.AvailableOption{
+					{
+						Id:   "opus",
+						Name: "Opus",
+						SubGroups: []*leapmuxv1.AvailableOptionGroup{
+							{
+								Id:            OptionIDEffort,
+								Label:         "Effort",
+								CurrentValue:  "high",
+								ObservedValue: "medium",
+								Mutable:       true,
+								Options:       []*leapmuxv1.AvailableOption{{Id: "high", Name: "High"}},
+							},
+						},
+					},
+				},
+			},
+			{
+				Id:             OptionIDPermissionMode,
+				Label:          "Permission Mode",
+				CurrentValue:   "plan",
+				Mutable:        false,
+				ReadOnlyReason: "locked mid-session",
+				Options:        []*leapmuxv1.AvailableOption{{Id: "plan", Name: "Plan"}},
+			},
+			{
+				Id:             OptionIDEffort,
+				Label:          "Effort",
+				CurrentValue:   "high",
+				Mutable:        false,
+				ReadOnlyReason: "unlisted model",
+				Options:        []*leapmuxv1.AvailableOption{{Id: "high", Name: "High"}},
+			},
+			{
+				Id:             "startup_mirror",
+				Label:          "Startup Mirror",
+				CurrentValue:   "on",
+				Mutable:        false,
+				ReadOnlyReason: "fixed at startup",
+				Options:        []*leapmuxv1.AvailableOption{{Id: "on", Name: "On"}},
+			},
+		}
+		snapshot := proto.Clone(input[0]).(*leapmuxv1.AvailableOptionGroup)
+
+		got := reg.SanitizeProviderOptionCatalog(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, input)
+		require.NotEmpty(t, got)
+		model := optionids.GroupByID(got, OptionIDModel)
+		require.NotNil(t, model)
+		assert.Empty(t, model.GetCurrentValue())
+		assert.Empty(t, model.GetObservedValue())
+		nestedEffort := optionids.GroupByID(model.GetOptions()[0].GetSubGroups(), OptionIDEffort)
+		require.NotNil(t, nestedEffort)
+		assert.Empty(t, nestedEffort.GetCurrentValue())
+		assert.Empty(t, nestedEffort.GetObservedValue())
+
+		perm := optionids.GroupByID(got, OptionIDPermissionMode)
+		require.NotNil(t, perm)
+		assert.True(t, perm.GetMutable())
+		assert.Empty(t, perm.GetReadOnlyReason())
+		assert.Len(t, perm.GetOptions(), 2)
+		assert.Empty(t, perm.GetCurrentValue())
+
+		assert.Nil(t, optionids.GroupByID(got, OptionIDEffort), "non-static read-only effort fallback must be dropped")
+		mirror := optionids.GroupByID(got, "startup_mirror")
+		require.NotNil(t, mirror, "static read-only group must be kept")
+		assert.False(t, mirror.GetMutable())
+		assert.Empty(t, mirror.GetCurrentValue())
+		assert.True(t, proto.Equal(snapshot, input[0]), "input groups must not be mutated")
+	})
+
+	t.Run("rejects read-only model stub catalogs", func(t *testing.T) {
+		t.Parallel()
+		stub := []*leapmuxv1.AvailableOptionGroup{
+			{
+				Id:             OptionIDModel,
+				Label:          "Model",
+				CurrentValue:   "stub",
+				Mutable:        false,
+				ReadOnlyReason: "waiting for catalog",
+				Options:        []*leapmuxv1.AvailableOption{{Id: "stub", Name: "Stub"}},
+			},
+		}
+		assert.Nil(t, reg.SanitizeProviderOptionCatalog(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, stub))
 	})
 }

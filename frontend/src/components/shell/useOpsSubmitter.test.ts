@@ -14,7 +14,7 @@ import { flushStorageWrites, resetBrowserStorageForTests, setStorageAccountForTe
 import { HLCClock } from '~/lib/crdt/hlc'
 import { addCheckoutPin, generateId, newBatch, removeCheckoutPin, setFloatingX, setTabParent, setTabTileId, tombstoneTab } from '~/lib/crdt/ops'
 import * as outbox from '~/lib/crdt/outbox'
-import { loadCrdtOutbox, readCheckoutPinBatches, stageCheckoutPinBatch, storeCrdtOutbox } from '~/lib/crdt/outbox'
+import { readOutboxBatches, stageOutboxBatch } from '~/lib/crdt/outbox'
 import { PendingOpsManager } from '~/lib/crdt/pendingOps'
 import { deferred } from '~/test-support/async'
 import { createOpsSubmitter } from './useOpsSubmitter'
@@ -947,7 +947,7 @@ describe('createOpsSubmitter durable outbox', () => {
     submitter.enqueue(candidate)
     await flushStorageWrites()
 
-    expect(await loadCrdtOutbox()).toEqual([
+    expect(await readOutboxBatches('ordinary')).toEqual([
       { ...candidate, epoch: 7n },
     ])
   })
@@ -964,7 +964,7 @@ describe('createOpsSubmitter durable outbox', () => {
     const candidate = durableBatch(beforeReload)
     firstSubmitter.enqueue(candidate)
     await flushStorageWrites()
-    expect(await loadCrdtOutbox()).toEqual([candidate])
+    expect(await readOutboxBatches('ordinary')).toEqual([candidate])
 
     const afterReload = pendingAtEpoch(7n)
     const submitOps = vi.fn().mockResolvedValue(committedResponse(candidate.batchId))
@@ -986,7 +986,7 @@ describe('createOpsSubmitter durable outbox', () => {
       { ...candidate, epoch: 7n },
     ])
     expect(afterReload.state.pendingBatches).toEqual([])
-    expect(await loadCrdtOutbox()).toEqual([])
+    expect(await readOutboxBatches('ordinary')).toEqual([])
   })
 
   it('does not restore another account\'s batches', async () => {
@@ -1073,7 +1073,7 @@ describe('createOpsSubmitter durable outbox', () => {
     const started = deferred<void>()
     let stored: OpBatch[] = []
     submitOps.mockImplementationOnce(async () => {
-      stored = await readCheckoutPinBatches()
+      stored = await readOutboxBatches('pin')
       started.resolve()
       return held.promise
     }).mockImplementation(({ batches }: { batches: OpBatch[] }) => guardedCommit(batches[0]!))
@@ -1088,8 +1088,8 @@ describe('createOpsSubmitter durable outbox', () => {
     expect(await second).toEqual({ kind: 'committed' })
     b.enqueue(durableBatch(pending))
     await b.flush()
-    expect(await readCheckoutPinBatches()).toEqual(stored)
-    expect(await loadCrdtOutbox()).toEqual([])
+    expect(await readOutboxBatches('pin')).toEqual(stored)
+    expect(await readOutboxBatches('ordinary')).toEqual([])
     const reloaded = open(pendingAtEpoch(7n, pending.state.confirmedState))
     const previous = submitOps.mock.calls.length
     await reloaded.restoreOutbox()
@@ -1099,11 +1099,11 @@ describe('createOpsSubmitter durable outbox', () => {
     await reloaded.flush()
     expect(submitOps).toHaveBeenCalledTimes(previous + 1)
     expect(submitOps.mock.calls[previous]![0].batches).toEqual(stored)
-    expect(await readCheckoutPinBatches()).toEqual([])
+    expect(await readOutboxBatches('pin')).toEqual([])
     held.resolve(guardedCommit(add))
     await sending
     expect(await first).toEqual({ kind: 'committed' })
-    expect(await readCheckoutPinBatches()).toEqual([])
+    expect(await readOutboxBatches('pin')).toEqual([])
   })
 
   it.each(['add', 'remove'] as const)('restores an exhausted %s once and joins manual retries', async (kind) => {
@@ -1111,7 +1111,7 @@ describe('createOpsSubmitter durable outbox', () => {
     const candidate = fixture[kind]
     candidate.epoch = 7n
     const bytes = toBinary(OpBatchSchema, candidate)
-    await stageCheckoutPinBatch(candidate).durable
+    await stageOutboxBatch(candidate).durable
     const submitter = fixture.open()
     fixture.submitOps.mockRejectedValue(new Error('offline'))
     await submitter.restoreOutbox()
@@ -1127,7 +1127,7 @@ describe('createOpsSubmitter durable outbox', () => {
     expect(submitter.retryablePinEdits()).toEqual([
       { batchId: candidate.batchId, workspaceId: fixture.workspaceId },
     ])
-    expect(await readCheckoutPinBatches()).toEqual([candidate])
+    expect(await readOutboxBatches('pin')).toEqual([candidate])
     fixture.submitOps.mockResolvedValue(guardedCommit(candidate))
     const first = submitter.retryPinEdit(candidate.batchId)
     const second = submitter.retryPinEdit(candidate.batchId)
@@ -1138,14 +1138,14 @@ describe('createOpsSubmitter durable outbox', () => {
     for (const [request] of fixture.submitOps.mock.calls)
       expect(toBinary(OpBatchSchema, request.batches[0])).toEqual(bytes)
     expect(submitter.retryablePinEdits()).toEqual([])
-    expect(await readCheckoutPinBatches()).toEqual([])
+    expect(await readOutboxBatches('pin')).toEqual([])
   })
 
   it('keeps a pin on a local processing failure and ignores an overlapping restore', async () => {
     const { open, pending, submitOps, add, workspaceId } = pinFixture()
     const submitter = open()
     const delayed = deferred<OpBatch[]>()
-    const read = vi.spyOn(outbox, 'readCheckoutPinBatches').mockReturnValueOnce(delayed.promise)
+    const read = vi.spyOn(outbox, 'readOutboxBatches').mockReturnValueOnce(delayed.promise)
     const restoring = submitter.restoreCheckoutPinBatches()
     submitOps.mockImplementation(({ batches }: { batches: OpBatch[] }) => guardedCommit(batches[0]!))
     const consume = vi.spyOn(pending, 'consumeBatchCommitted').mockImplementationOnce(() => {
@@ -1157,7 +1157,7 @@ describe('createOpsSubmitter durable outbox', () => {
     expect(submitter.retryablePinEdits()).toEqual([
       { batchId: add.batchId, workspaceId },
     ])
-    const saved = await readCheckoutPinBatches()
+    const saved = await readOutboxBatches('pin')
     expect(saved).toHaveLength(1)
     consume.mockRestore()
     const retry = submitter.retryPinEdit(add.batchId)
@@ -1167,7 +1167,7 @@ describe('createOpsSubmitter durable outbox', () => {
     await restoring
     await submitter.flush()
     expect(submitOps).toHaveBeenCalledTimes(2)
-    expect(await readCheckoutPinBatches()).toEqual([])
+    expect(await readOutboxBatches('pin')).toEqual([])
     read.mockRestore()
   })
 
@@ -1185,7 +1185,7 @@ describe('createOpsSubmitter durable outbox', () => {
     await vi.runAllTimersAsync()
     expect(await first).toEqual({ kind: 'unknown' })
     expect(Object.keys(pending.state.confirmedState.workspaces[workspaceId]!.pins)).toHaveLength(1)
-    expect(await readCheckoutPinBatches()).toHaveLength(1)
+    expect(await readOutboxBatches('pin')).toHaveLength(1)
     submitter.endAccount()
     expect(submitter.retryablePinEdits()).toEqual([])
     expect(await submitter.retryPinEdit(add.batchId)).toEqual({ kind: 'unknown' })
@@ -1202,7 +1202,7 @@ describe('createOpsSubmitter durable outbox', () => {
     await vi.runAllTimersAsync()
     expect(await attempt).toEqual({ kind: 'unknown' })
     expect(submitOps).toHaveBeenCalledTimes(6)
-    const stored = await readCheckoutPinBatches()
+    const stored = await readOutboxBatches('pin')
     expect(stored).toHaveLength(1)
 
     submitOps.mockResolvedValue(guardedCommit(add))
@@ -1211,7 +1211,7 @@ describe('createOpsSubmitter durable outbox', () => {
     await submitter.flush()
     expect(submitOps).toHaveBeenCalledTimes(6)
     expect(await refused).toEqual({ kind: 'unknown' })
-    expect(await readCheckoutPinBatches()).toEqual(stored)
+    expect(await readOutboxBatches('pin')).toEqual(stored)
 
     archived = false
     const retried = submitter.retryPinEdit(add.batchId)
@@ -1225,7 +1225,7 @@ describe('createOpsSubmitter durable outbox', () => {
     const submitter = open()
     await submitter.restoreOutbox()
     const pinWrite = deferred<boolean>()
-    const storage = vi.spyOn(outbox, 'stageCheckoutPinBatch').mockReturnValueOnce({ durable: pinWrite.promise })
+    const storage = vi.spyOn(outbox, 'stageOutboxBatch').mockReturnValueOnce({ durable: pinWrite.promise })
     const ordinary = durableBatch(pending)
     submitOps.mockImplementation(({ batches }: { batches: OpBatch[] }) => guardedCommit(batches[0]!))
     const pin = submitter.enqueueAndWait(add)
@@ -1253,7 +1253,7 @@ describe('createOpsSubmitter durable outbox', () => {
 
   it('holds an unstored pin until an explicit retry can save the same batch', async () => {
     const { open, submitOps, add } = pinFixture()
-    const write = vi.spyOn(outbox, 'stageCheckoutPinBatch').mockReturnValueOnce({
+    const write = vi.spyOn(outbox, 'stageOutboxBatch').mockReturnValueOnce({
       durable: Promise.resolve(false),
     })
     const submitter = open()
@@ -1274,13 +1274,13 @@ describe('createOpsSubmitter durable outbox', () => {
     const pending = pendingAtEpoch(7n)
     const restored = durableBatch(pending, 'restored-batch', 'window-1')
     restored.epoch = 7n
-    expect(await storeCrdtOutbox([restored]).durable).toBe(true)
+    expect(await stageOutboxBatch(restored).durable).toBe(true)
 
     let durableIdsAtSubmit: string[] = []
     let submittedIds: string[] = []
     const submitOps = vi.fn(async (request: { batches: OpBatch[] }) => {
       submittedIds = request.batches.map(batch => batch.batchId)
-      durableIdsAtSubmit = (await loadCrdtOutbox()).map(batch => batch.batchId)
+      durableIdsAtSubmit = (await readOutboxBatches('ordinary')).map(batch => batch.batchId)
       return { results: [] }
     })
     const submitter = createOpsSubmitter({
@@ -1335,7 +1335,7 @@ describe('createOpsSubmitter durable outbox', () => {
     expect(submitOps).toHaveBeenCalledTimes(2)
     expect(outcome).toHaveBeenCalledExactlyOnceWith({ kind: 'committed' })
     expect(pending.state.speculativeState.tabs.root?.tombstoneAt).toBeDefined()
-    expect(await loadCrdtOutbox()).toEqual([])
+    expect(await readOutboxBatches('ordinary')).toEqual([])
   })
 
   it.each([
@@ -1393,7 +1393,7 @@ describe('createOpsSubmitter durable outbox', () => {
 
     expect(settled).not.toHaveBeenCalled()
     expect(overlay(pending)).toBe(overlayAfterEnqueue)
-    expect(await loadCrdtOutbox()).toEqual([
+    expect(await readOutboxBatches('ordinary')).toEqual([
       expect.objectContaining({ batchId: candidate.batchId, epoch: 7n }),
     ])
 
@@ -1407,7 +1407,7 @@ describe('createOpsSubmitter durable outbox', () => {
     expect(bodies).toHaveLength(2)
     expect(bodies[1]).toEqual(bodies[0])
     expect(settled).toHaveBeenCalledExactlyOnceWith({ kind: 'committed' })
-    expect(await loadCrdtOutbox()).toEqual([])
+    expect(await readOutboxBatches('ordinary')).toEqual([])
   })
 
   it.each([
@@ -1438,14 +1438,14 @@ describe('createOpsSubmitter durable outbox', () => {
 
     if (unresolved) {
       await expect(outcome).resolves.toEqual({ kind: 'unknown' })
-      expect(await loadCrdtOutbox()).toEqual([sent])
+      expect(await readOutboxBatches('ordinary')).toEqual([sent])
     }
     else {
       await expect(outcome).resolves.toMatchObject({
         kind: 'rejected',
         rejection: { reason },
       })
-      expect(await loadCrdtOutbox()).toEqual([])
+      expect(await readOutboxBatches('ordinary')).toEqual([])
     }
     expect(pending.state.pendingBatches).toEqual([])
     expect(pending.state.speculativeState.tabs.root?.tombstoneAt).toBeUndefined()
@@ -1472,7 +1472,7 @@ describe('createOpsSubmitter durable outbox', () => {
       rejection: expect.objectContaining({ reason }),
     })
     expect(pending.state.pendingBatches).toEqual([])
-    expect(await loadCrdtOutbox()).toEqual([])
+    expect(await readOutboxBatches('ordinary')).toEqual([])
   })
 
   it('settles the outgoing waiter before a late commit crosses accounts', async () => {
@@ -1515,10 +1515,10 @@ describe('createOpsSubmitter durable outbox', () => {
       ])
       expect(outcome).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown' })
       expect(pending.state.confirmedState.tabs.root?.tombstoneAt).toBeUndefined()
-      expect(await loadCrdtOutbox()).toEqual([])
+      expect(await readOutboxBatches('ordinary')).toEqual([])
 
       setStorageAccountForTests('outbox-user')
-      expect(await loadCrdtOutbox()).toEqual([sentBatch])
+      expect(await readOutboxBatches('ordinary')).toEqual([sentBatch])
     }
     finally {
       dispose()
@@ -1619,7 +1619,7 @@ describe('createOpsSubmitter durable outbox', () => {
       await flushStorageWrites()
       expect(canonicalCommit).toHaveBeenCalledTimes(1)
       expect(retry).toHaveBeenCalledTimes(1)
-      expect(await loadCrdtOutbox()).toEqual([])
+      expect(await readOutboxBatches('ordinary')).toEqual([])
     }
     finally {
       dispose()
@@ -1693,14 +1693,14 @@ describe('createOpsSubmitter durable outbox', () => {
     await resubmitter.flush()
     await flushStorageWrites()
     expect(retry).toHaveBeenCalledTimes(1)
-    expect(await loadCrdtOutbox()).toEqual([])
+    expect(await readOutboxBatches('ordinary')).toEqual([])
   })
 
   it('keeps a guarded close unresolved when its dedup epoch has expired', async () => {
     const pending = pendingAtEpoch(7n)
     const candidate = prepareGuardedClose(pending)
     candidate.epoch = 7n
-    expect(await storeCrdtOutbox([candidate]).durable).toBe(true)
+    expect(await stageOutboxBatch(candidate).durable).toBe(true)
 
     const reloaded = pendingAtEpoch(9n)
     const submitOps = vi.fn()
@@ -1715,7 +1715,7 @@ describe('createOpsSubmitter durable outbox', () => {
 
     expect(submitOps).not.toHaveBeenCalled()
     expect(reloaded.state.pendingBatches).toEqual([])
-    expect(await loadCrdtOutbox()).toEqual([candidate])
+    expect(await readOutboxBatches('ordinary')).toEqual([candidate])
     expect(showWarnToast).toHaveBeenCalledWith('Some tab close results could not be confirmed. Review the current workspace tabs.')
   })
 
@@ -1751,7 +1751,7 @@ describe('createOpsSubmitter durable outbox', () => {
 
     expect(submitOps).not.toHaveBeenCalled()
     expect(afterReload.state.pendingBatches).toEqual([])
-    expect(await loadCrdtOutbox()).toEqual([])
+    expect(await readOutboxBatches('ordinary')).toEqual([])
   })
 
   it('settles a waiter when epoch-required rejection fails reconnect', async () => {
@@ -1809,5 +1809,31 @@ describe('createOpsSubmitter durable outbox', () => {
 
     expect(settledSecond).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown' })
     expect(pending.state.pendingBatches).toEqual([])
+  })
+
+  it('keeps another window’s staged ordinary batch durable when this window finishes its own batch', async () => {
+    const pending = pendingAtEpoch(7n)
+    const windowABatch = durableBatch(pending, 'win-a-batch', 'window-a')
+    windowABatch.epoch = 7n
+    const windowBBatch = durableBatch(pending, 'win-b-batch', 'window-b')
+    const submitOps = vi.fn(async ({ batches }: { batches: OpBatch[] }) => ({
+      results: batches.flatMap(b => guardedCommit(b).results),
+    }))
+    const submitterB = createOpsSubmitter({
+      pending: () => pending,
+      storageAccount: () => account,
+      client: { submitOps } as never,
+    })
+    await submitterB.restoreOutbox()
+
+    // Window A stages its batch in IndexedDB while Window B is already running.
+    expect(await stageOutboxBatch(windowABatch).durable).toBe(true)
+
+    // Window B enqueues and commits its own batch; dropping win-b-batch must not clobber win-a-batch.
+    submitterB.enqueue(windowBBatch)
+    await submitterB.flush()
+    await flushStorageWrites()
+
+    expect(await readOutboxBatches('ordinary')).toEqual([windowABatch])
   })
 })

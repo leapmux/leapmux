@@ -85,7 +85,7 @@ import { optionalProp } from '~/lib/optionalProp'
 import { detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
 import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { hasGoalSurface } from '~/stores/chatGoal'
-import { draftTabLabel } from '~/stores/draftTabs.store'
+import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitReassignTabsToTile } from '~/stores/tabOps'
@@ -705,7 +705,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       ? descendantsLeavesFirst(state, initialRoot)
       : [])
     const local = drafts?.all().filter(d => affected.has(d.tileId)) ?? []
-    const edited = local.filter(d => d.dirty && d.phase === 'editing')
+    const edited = local.filter(d => isDraftDirty(d) && d.phase === 'editing')
     const generation = drafts?.generation()
     const proceed = (discard: boolean) => {
       setDraftClose(undefined)
@@ -727,7 +727,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             drafts.remap(sourceTileId, survivingTileId)
         }
       }
-      const release = local.length && (kind === 'window' || (kind === 'grid' && getWindowIdForTile(id)))
+      const release = local.length
         ? drafts?.deferRelocation(local)
         : undefined
       void opts.tab.closeTabTree(tabs, {
@@ -773,7 +773,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             target: { case: 'nodeId', value: root },
             ops,
             onCommitted: () => {
-              settleDrafts(promoted)
+              settleDrafts(promoted, keepMainRoot ? root : undefined)
               if (ownerWindowId && closedTileIds?.has(layoutStore.focusedTileId())) {
                 const replacementTileId = floatingWindowStore?.getWindow(ownerWindowId)?.focusedTileId
                   ?? layoutStore.owner().firstLeafId()
@@ -788,7 +788,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
               onMove: () => {
                 const survivingTileId = kind === 'window'
                   ? layoutStore.firstLeafIdFor(workspaceId) ?? undefined
-                  : undefined
+                  : kind === 'tile'
+                    ? findHeirForTile(id) ?? undefined
+                    : undefined
                 settleDrafts(undefined, survivingTileId)
                 onMove()
               },
@@ -1254,7 +1256,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           ? item.draft
           : undefined
       }
-      if (isActiveWorkspaceArchived() || layoutStore.focusedTileId() !== tileId || view.forTile(tileId).length || !layoutStore.hasProjectedTreeFor(workspaceId))
+      const isSoleMainTile = !floatingWindowStore?.getWindowForTile(tileId) && !layoutStore.hasMultipleTiles()
+      if (isActiveWorkspaceArchived() || (!isSoleMainTile && layoutStore.focusedTileId() !== tileId) || view.forTile(tileId).length || !layoutStore.hasProjectedTreeFor(workspaceId))
         return undefined
       return untrack(() => drafts.empty({ workspaceId, tileId }))
     })
@@ -2135,7 +2138,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           {item => <div role="tabpanel" id={`launcher-${item.id}`} aria-label={draftTabLabel(item)} hidden />}
         </For>
         <Show when={!tab() && activeWorkspace()}>
-          <EmptyTilePlaceholder archived={isActiveWorkspaceArchived() && displayed()?.kind !== 'draft'} showActions={!!draft() || layoutStore.focusedTileId() === tileId}>
+          <EmptyTilePlaceholder archived={isActiveWorkspaceArchived() && displayed()?.kind !== 'draft'} showActions={!!draft() || (!floatingWindowStore?.getWindowForTile(tileId) && !layoutStore.hasMultipleTiles()) || layoutStore.focusedTileId() === tileId}>
             <Show when={draft()} keyed>
               {item => <TabLauncher draft={item} launcher={launcher!} repoGitStore={repoGitStore} view={view} activity={id => agentActivityStore.publishedStateIfKnown(id)} />}
             </Show>
@@ -2519,8 +2522,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 edited drafts will lose their tile. Pending launches stay available for recovery.
               </p>
               <div class={actionsFooter}>
-                <button type="button" onClick={() => setDraftClose(undefined)}>Cancel</button>
-                <button type="button" onClick={() => review.choose(true)}>Discard edited drafts</button>
+                <button type="button" class="outline" onClick={() => setDraftClose(undefined)}>Cancel</button>
+                <button type="button" class="outline" data-variant="danger" onClick={() => review.choose(true)}>Discard edited drafts</button>
                 <button type="button" onClick={() => review.choose(false)}>Move drafts to surviving tile</button>
               </div>
             </Dialog>

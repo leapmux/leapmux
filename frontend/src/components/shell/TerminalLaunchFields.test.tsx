@@ -1,4 +1,5 @@
 import type { TerminalCreationSubmission } from './useTabCreation'
+import type { TerminalLaunchFieldsProps } from '~/components/shell/TerminalLaunchFields'
 import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
@@ -10,6 +11,7 @@ import { TerminalLaunchFields } from '~/components/shell/TerminalLaunchFields'
 import { setupPanel } from '~/components/shell/WorkerLaunchPanel.css'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { testLaunch } from '~/test-support/launch'
 import { pickMenuValue } from '~/test-support/menu'
@@ -394,7 +396,7 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
     fireEvent.click(createButton)
     await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
     expect(onCreate.mock.calls[0]?.[2]).toEqual({ background: true })
-    expect(launch.draft.dirty).toBe(false)
+    expect(isDraftDirty(launch.draft)).toBe(false)
   })
 
   it('syncs initialShell from the Worker defaultShell after reloading an overridden shell so reverting clears dirty', async () => {
@@ -402,7 +404,7 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
     // Simulate a hydrated draft reloaded with an overridden shell ('zsh') and no persisted initialShell.
     launch.edit({ shell: 'zsh' }, true)
     expect(launch.form.initialShell).toBeUndefined()
-    expect(launch.draft.dirty).toBe(true)
+    expect(isDraftDirty(launch.draft)).toBe(true)
 
     render(withPreferences(() => (
       <TerminalLaunchFields
@@ -415,10 +417,38 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
     // Worker's defaultShell ('bash') arrives; shell stays 'zsh' (dirty), and reverting back to 'bash' clears dirty.
     await waitFor(() => expect(launch.form.initialShell).toBe('bash'))
     expect(launch.form.shell).toBe('zsh')
-    expect(launch.draft.dirty).toBe(true)
+    expect(isDraftDirty(launch.draft)).toBe(true)
 
     pickMenuValue('shell-select-menu', 'bash')
     await waitFor(() => expect(launch.form.shell).toBe('bash'))
-    expect(launch.draft.dirty).toBe(false)
+    expect(isDraftDirty(launch.draft)).toBe(false)
+  })
+
+  it('clears stale shellState user selection when refreshed shells drop the chosen shell', async () => {
+    const launch = testLaunch('terminal', 'w-1', '/tmp')
+    const onCreate = vi.fn<TerminalLaunchFieldsProps['onCreate']>(async () => true)
+    render(withPreferences(() => (
+      <TerminalLaunchFields
+        launch={launch}
+        onCreate={onCreate}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+
+    await waitFor(() => expect(launch.form.shell).toBe('bash'))
+    pickMenuValue('shell-select-menu', 'zsh')
+    await waitFor(() => expect(launch.form.shell).toBe('zsh'))
+
+    // Worker refresh removes 'zsh' from available shells.
+    vi.mocked(workerTerminal.listAvailableShells).mockResolvedValueOnce({
+      shells: ['bash'],
+      defaultShell: 'bash',
+    } as never)
+    fireEvent.click(screen.getByTestId('shell-selector-refresh'))
+    await waitFor(() => expect(launch.form.shell).toBe('bash'))
+
+    fireEvent.click(screen.getByTestId('launch-terminal'))
+    await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
+    expect(onCreate.mock.calls[0]![0].request.shell).toBe('bash')
   })
 })

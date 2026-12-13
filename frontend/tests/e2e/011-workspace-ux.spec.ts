@@ -130,7 +130,7 @@ test.describe('workspace navigation', () => {
       await expect(launcher.getByTestId('launch-terminal')).toBeEnabled()
       await launcher.getByTestId('launch-terminal').click()
 
-      await expect(page.getByTestId('tab')).toHaveCount(1, { timeout: 20_000 })
+      await expect(page.getByTestId('tab')).toHaveCount(1)
       createdWorkspaceId = await activeWorkspaceId(page)
       expect(before.has(createdWorkspaceId)).toBe(false)
       const rows = await listWorkspacesViaAPI(hubUrl, adminToken)

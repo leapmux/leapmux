@@ -36,6 +36,7 @@ interface ProviderSection {
 
 export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) => {
   const [query, setQuery] = createSignal('')
+  const [menuOpen, setMenuOpen] = createSignal(false)
   let menuRef: HTMLElement | undefined
   let searchInputRef: HTMLInputElement | undefined
 
@@ -60,10 +61,12 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
     return sortAgentProvidersByName(fromCatalogs)
   })
 
-  const sections = createMemo<ProviderSection[]>(() => {
-    const q = query().trim().toLowerCase()
+  const normalizedQuery = createMemo(() => query().trim().toLowerCase())
+
+  const matchedModelsByProvider = createMemo(() => {
+    const q = normalizedQuery()
     const map = catalogByProvider()
-    const out: ProviderSection[] = []
+    const result = new Map<AgentProvider, ProviderSection>()
     for (const provider of visibleProviders()) {
       const label = agentProviderLabel(provider)
       const record = map.get(provider)
@@ -71,7 +74,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
       const allModels = modelGroup?.options ?? []
       const defaultModelId = modelGroup?.defaultValue ?? ''
       if (!q || label.toLowerCase().includes(q)) {
-        out.push({
+        result.set(provider, {
           provider,
           label,
           defaultModelId,
@@ -83,7 +86,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
           m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q),
         )
         if (matched.length > 0) {
-          out.push({
+          result.set(provider, {
             provider,
             label,
             defaultModelId,
@@ -92,7 +95,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
         }
       }
     }
-    return out
+    return result
   })
 
   const activeProvider = () => props.provider()
@@ -113,7 +116,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
 
   const isReadOnlyChip = createMemo(() => {
     if (visibleProviders().length === 0)
-      return true
+      return Boolean(props.disabled) || !props.onRefresh
     if (!props.disabled)
       return false
     const p = activeProvider()
@@ -156,6 +159,27 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
       : agentProviderLabel(p)
   }
 
+  const renderTriggerLabel = (fallbackText: () => string) => (
+    <span class={styles.triggerLabel}>
+      <Show
+        when={activeProvider() !== undefined}
+        fallback={(
+          <>
+            <Icon icon={Bot} size="xs" />
+            <span class={styles.triggerProvider}>{fallbackText()}</span>
+          </>
+        )}
+      >
+        <AgentProviderIcon provider={activeProvider()!} size={14} />
+        <span class={styles.triggerProvider}>{agentProviderLabel(activeProvider()!)}</span>
+        <Show when={activeModelLabel() && !props.compact}>
+          <span class={styles.triggerSep}>·</span>
+          <span class={styles.triggerModel}>{activeModelLabel()}</span>
+        </Show>
+      </Show>
+    </span>
+  )
+
   return (
     <Show
       when={!isReadOnlyChip()}
@@ -168,24 +192,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
             data-compact={props.compact ? 'true' : undefined}
             disabled
           >
-            <span class={styles.triggerLabel}>
-              <Show
-                when={activeProvider() !== undefined}
-                fallback={(
-                  <>
-                    <Icon icon={Bot} size="xs" />
-                    <span class={styles.triggerProvider}>{emptyTriggerLabel()}</span>
-                  </>
-                )}
-              >
-                <AgentProviderIcon provider={activeProvider()!} size={14} />
-                <span class={styles.triggerProvider}>{agentProviderLabel(activeProvider()!)}</span>
-                <Show when={activeModelLabel() && !props.compact}>
-                  <span class={styles.triggerSep}>·</span>
-                  <span class={styles.triggerModel}>{activeModelLabel()}</span>
-                </Show>
-              </Show>
-            </span>
+            {renderTriggerLabel(emptyTriggerLabel)}
           </button>
         </Tooltip>
       )}
@@ -196,6 +203,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
         data-testid="launcher-model-picker-menu"
         popoverRef={(el) => { menuRef = el }}
         onToggle={(open) => {
+          setMenuOpen(open)
           if (open) {
             setQuery('')
             queueMicrotask(() => searchInputRef?.focus())
@@ -218,24 +226,9 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
               onPointerDown={triggerProps.onPointerDown}
               onClick={triggerProps.onClick}
             >
-              <span class={styles.triggerLabel}>
-                <Show
-                  when={activeProvider() !== undefined}
-                  fallback={(
-                    <>
-                      <Icon icon={Bot} size="xs" />
-                      <span class={styles.triggerProvider}>Select agent</span>
-                    </>
-                  )}
-                >
-                  <AgentProviderIcon provider={activeProvider()!} size={14} />
-                  <span class={styles.triggerProvider}>{agentProviderLabel(activeProvider()!)}</span>
-                  <Show when={activeModelLabel() && !props.compact}>
-                    <span class={styles.triggerSep}>·</span>
-                    <span class={styles.triggerModel}>{activeModelLabel()}</span>
-                  </Show>
-                </Show>
-              </span>
+              {renderTriggerLabel(() => (visibleProviders().length === 0
+                ? emptyTriggerLabel()
+                : 'Select agent'))}
               <Icon icon={ChevronDown} size="xs" class={styles.triggerChevron} />
             </button>
           </Tooltip>
@@ -267,65 +260,80 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
           </Show>
         </div>
         <div class={styles.list} role="menu" aria-label="Agent and model">
-          <Show
-            when={sections().length > 0}
-            fallback={<div class={styles.empty}>No matching agents or models</div>}
-          >
-            <For each={sections()}>
-              {section => (
-                <div class={styles.providerGroup}>
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={activeProvider() === section.provider && section.models.length === 0}
-                    class={styles.providerHeader}
-                    data-testid={`agent-provider-option-${section.provider}`}
-                    data-selected={activeProvider() === section.provider && section.models.length === 0
-                      ? 'true'
-                      : undefined}
-                    onClick={() => choose(section.provider, undefined)}
-                  >
-                    <span class={styles.providerHeaderLeft}>
-                      <AgentProviderIcon provider={section.provider} size={15} />
-                      <span>{section.label}</span>
-                    </span>
-                    <Show when={activeProvider() === section.provider && section.models.length === 0}>
-                      <Icon icon={Check} size="xs" class={styles.checkIcon} />
-                    </Show>
-                  </button>
-                  <For each={section.models}>
-                    {(opt) => {
-                      const isSelected = () =>
-                        activeProvider() === section.provider
-                        && (props.modelId() || section.defaultModelId) === opt.id
-                      return (
-                        <button
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isSelected()}
-                          class={styles.modelItem}
-                          data-testid={`launcher-model-option-${section.provider}-${opt.id}`}
-                          data-selected={isSelected()
-                            ? 'true'
-                            : undefined}
-                          onClick={() => choose(section.provider, opt.id)}
-                        >
-                          <span class={styles.modelItemName}>
-                            {opt.name || opt.id}
-                            <Show when={opt.id === section.defaultModelId}>
-                              <span class={styles.modelDefaultTag}>default</span>
-                            </Show>
-                          </span>
-                          <Show when={isSelected()}>
-                            <Icon icon={Check} size="xs" class={styles.checkIcon} />
-                          </Show>
-                        </button>
-                      )
-                    }}
-                  </For>
+          <Show when={menuOpen()}>
+            <Show
+              when={matchedModelsByProvider().size > 0}
+              fallback={(
+                <div class={styles.empty}>
+                  {visibleProviders().length === 0
+                    ? emptyTriggerLabel()
+                    : 'No matching agents or models'}
                 </div>
               )}
-            </For>
+            >
+              <For each={visibleProviders()}>
+                {(provider) => {
+                  const section = () => matchedModelsByProvider().get(provider)
+                  return (
+                    <Show when={section()}>
+                      {sec => (
+                        <div class={styles.providerGroup}>
+                          <button
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={activeProvider() === provider && sec().models.length === 0}
+                            class={styles.providerHeader}
+                            data-testid={`agent-provider-option-${provider}`}
+                            data-selected={activeProvider() === provider && sec().models.length === 0
+                              ? 'true'
+                              : undefined}
+                            onClick={() => choose(provider, undefined)}
+                          >
+                            <span class={styles.providerHeaderLeft}>
+                              <AgentProviderIcon provider={provider} size={15} />
+                              <span>{sec().label}</span>
+                            </span>
+                            <Show when={activeProvider() === provider && sec().models.length === 0}>
+                              <Icon icon={Check} size="xs" class={styles.checkIcon} />
+                            </Show>
+                          </button>
+                          <For each={sec().models}>
+                            {(opt) => {
+                              const isSelected = () =>
+                                activeProvider() === provider
+                                && (props.modelId() || sec().defaultModelId) === opt.id
+                              return (
+                                <button
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={isSelected()}
+                                  class={styles.modelItem}
+                                  data-testid={`launcher-model-option-${provider}-${opt.id}`}
+                                  data-selected={isSelected()
+                                    ? 'true'
+                                    : undefined}
+                                  onClick={() => choose(provider, opt.id)}
+                                >
+                                  <span class={styles.modelItemName}>
+                                    {opt.name || opt.id}
+                                    <Show when={opt.id === sec().defaultModelId}>
+                                      <span class={styles.modelDefaultTag}>default</span>
+                                    </Show>
+                                  </span>
+                                  <Show when={isSelected()}>
+                                    <Icon icon={Check} size="xs" class={styles.checkIcon} />
+                                  </Show>
+                                </button>
+                              )
+                            }}
+                          </For>
+                        </div>
+                      )}
+                    </Show>
+                  )
+                }}
+              </For>
+            </Show>
           </Show>
         </div>
       </DropdownMenu>

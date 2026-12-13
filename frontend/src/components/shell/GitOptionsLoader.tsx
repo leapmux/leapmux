@@ -11,8 +11,6 @@ import * as contextCss from './LauncherContextBar.css'
 
 interface GitOptionsLoaderProps {
   gitInfo: GitPathInfo
-  /** Render the loading and error states inside a framed card matching `<GitOptions variant="card">`. */
-  framed?: boolean
   /** Render compact inline chip loading/error states matching `<GitOptions variant="chip">`. */
   chip?: boolean
   /** Rendered while the initial probe is in flight. */
@@ -32,9 +30,7 @@ export function GitOptionsLoader(props: GitOptionsLoaderProps): JSX.Element {
         <div
           class={props.chip
             ? contextCss.inlineStatusChip
-            : props.framed
-              ? styles.loaderCard
-              : styles.loaderInline}
+            : styles.loaderInline}
         >
           <Spinner {...(props.chip
             ? { size: 'xs' as const }
@@ -48,9 +44,7 @@ export function GitOptionsLoader(props: GitOptionsLoaderProps): JSX.Element {
           role="alert"
           class={props.chip
             ? `${styles.errorCard} ${contextCss.attachedBanner} ${contextCss.attachedGit}`
-            : props.framed
-              ? styles.errorCard
-              : styles.errorInline}
+            : styles.errorInline}
         >
           Git probe failed:
           {' '}
@@ -69,7 +63,6 @@ interface WorkerGitOptionsSectionProps {
   pathInfo: GitPathInfo
   gitMode: GitModeState
   tree: DirectoryTreeState
-  variant?: 'card' | 'chip'
   onClose?: () => void
   branchResetNonce?: Accessor<number>
 }
@@ -79,10 +72,9 @@ interface WorkerGitOptionsSectionProps {
  * block shared by the Agent and Terminal launch fields.
  */
 export function WorkerGitOptionsSection(props: WorkerGitOptionsSectionProps): JSX.Element {
-  const isChip = () => props.variant === 'chip'
   return (
     <Show when={props.worker.workerId()}>
-      <GitOptionsLoader gitInfo={props.pathInfo} framed={!isChip()} chip={isChip()}>
+      <GitOptionsLoader gitInfo={props.pathInfo} chip>
         {() => (
           <GitOptions
             workerId={props.worker.workerId()}
@@ -92,7 +84,7 @@ export function WorkerGitOptionsSection(props: WorkerGitOptionsSectionProps): JS
             gitMode={props.gitMode.gitMode}
             refreshKey={props.tree.treeKey()}
             onGitModeChange={props.gitMode.handleGitModeChange}
-            variant={props.variant ?? 'card'}
+            variant="chip"
             {...(props.onClose
               ? { onClose: props.onClose }
               : {})}

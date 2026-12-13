@@ -90,6 +90,7 @@ interface BranchSelectProps {
   currentBranch?: string
   showCurrent?: boolean
   disabled?: boolean
+  onClose?: () => void
 }
 
 export const BranchSelect: Component<BranchSelectProps> = (props) => {
@@ -142,6 +143,9 @@ export const BranchSelect: Component<BranchSelectProps> = (props) => {
       placeholder="Select a branch..."
       {...(props.disabled !== undefined
         ? { disabled: props.disabled }
+        : {})}
+      {...(props.onClose
+        ? { onClose: props.onClose }
         : {})}
       options={options()}
       // A repository's branch list is unbounded, and a native select gave

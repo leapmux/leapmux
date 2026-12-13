@@ -337,3 +337,27 @@ func TestArchivedAdditionalRootBlocksRemoval(t *testing.T) {
 	require.NotEqual(t, pb.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, outcome.GetWorktreeRemoval())
 	require.DirExists(t, fx.wtDir)
 }
+
+func TestRetiringAdditionalRootReportsStillStopping(t *testing.T) {
+	t.Parallel()
+	fx := setupCloseTabFixture(t, pb.TabType_TAB_TYPE_AGENT, "retiring-extra-primary")
+	ctx := t.Context()
+	svc := fx.svc
+	createAgentForPath(t, svc, "retiring-secondary", t.TempDir())
+	data, err := json.Marshal([]string{pathutil.Canonicalize(fx.wtDir)})
+	require.NoError(t, err)
+	_, err = svc.Queries.SetAgentDirectories(ctx, db.SetAgentDirectoriesParams{ID: "retiring-secondary", AdditionalDirs: string(data)})
+	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(ctx,
+		`INSERT INTO tab_creations (user_id, worker_id, tab_id, tab_type, request_hash, request_payload, publication_payload, runtime_payload, state, teardown_pending)
+		 VALUES (?, ?, ?, ?, zeroblob(32), X'', X'', X'', ?, 1)`,
+		"user-1", svc.WorkerID, "retiring-secondary", int64(pb.TabType_TAB_TYPE_AGENT), int64(pb.TabCreationState_TAB_CREATION_STATE_COMMITTED),
+	)
+	require.NoError(t, err)
+	_, err = svc.Queries.CloseAgent(ctx, "retiring-secondary")
+	require.NoError(t, err)
+	resp, err := svc.inspectCloseCheckouts(ctx, []*pb.TabIdent{agentTabIdent(fx.tabID)}, svc.RegisteredBy(), false)
+	require.NoError(t, err)
+	require.Len(t, resp.GetCheckouts(), 1)
+	require.Contains(t, resp.GetCheckouts()[0].GetWorktreeRemovalVerdict().GetBlockedReason(), "still stopping")
+}

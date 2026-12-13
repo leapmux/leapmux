@@ -3,17 +3,13 @@ import type { ManagedSshHost } from '~/api/sshHosts'
 import type { LoadingMenuOption } from '~/components/common/LoadingMenu'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
-import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Monitor from 'lucide-solid/icons/monitor'
-import { createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
-import { Icon } from '~/components/common/Icon'
 import { LabeledField } from '~/components/common/LabeledField'
 import { LoadingMenu } from '~/components/common/LoadingMenu'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Spinner } from '~/components/common/Spinner'
-import { Tooltip } from '~/components/common/Tooltip'
 import { createSshConnectController } from '~/components/workers/createSshConnectController'
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
 import {
@@ -34,6 +30,7 @@ import {
 } from '~/lib/sshGateways'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { ContextChipMenu } from './ContextChipMenu'
 import * as contextCss from './LauncherContextBar.css'
 
 const SSH_CONNECT_NEW = '__ssh_connect_new__'
@@ -309,8 +306,6 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     props.state.setWorkerId(value)
   }
 
-  let chipMenuEl: HTMLElement | undefined
-
   const chipLabel = createMemo(() => {
     if (!workersLoaded())
       return 'Loading workers…'
@@ -323,23 +318,6 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     const info = workerInfoStore.workerInfo(id)
     const sshHost = sshHostByWorkerId().get(id)?.host
     return sshHost?.config?.displayName || info?.name || sshHost?.config?.target || id
-  })
-
-  const groupedChipOptions = createMemo(() => {
-    const groups: { name: string | undefined, items: LoadingMenuOption[] }[] = []
-    for (const opt of options()) {
-      const last = groups[groups.length - 1]
-      if (last && last.name === opt.group) {
-        last.items.push(opt)
-      }
-      else {
-        groups.push({
-          name: opt.group,
-          items: [opt],
-        })
-      }
-    }
-    return groups
   })
 
   return (
@@ -381,100 +359,27 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
         )}
       >
         <div class={contextCss.chipSection}>
-          <div class={contextCss.chipItem}>
-            <DropdownMenu
-              as="div"
-              class={contextCss.chipMenu}
-              data-testid="worker-select-menu"
-              popoverRef={(el) => { chipMenuEl = el }}
-              onToggle={(open) => {
-                if (open)
-                  props.state.prefetchOnlineWorkerInfos()
-                else
-                  props.onClose?.()
-              }}
-              trigger={triggerProps => (
-                <Tooltip text={`Worker: ${chipLabel()}`}>
-                  <button
-                    type="button"
-                    class={contextCss.chip}
-                    aria-label="Worker"
-                    aria-expanded={triggerProps['aria-expanded']}
-                    aria-invalid={sshError()
-                      ? 'true'
-                      : undefined}
-                    aria-describedby={sshError()
-                      ? sshErrorId
-                      : undefined}
-                    data-testid="worker-select-menu-trigger"
-                    data-value={props.state.workerId()}
-                    data-error={sshError()
-                      ? 'true'
-                      : undefined}
-                    ref={triggerProps.ref}
-                    onPointerDown={triggerProps.onPointerDown}
-                    onClick={triggerProps.onClick}
-                  >
-                    <Icon icon={Monitor} size="xs" class={contextCss.chipIcon} />
-                    <span class={contextCss.chipLabel}>{chipLabel()}</span>
-                    <Icon icon={ChevronDown} size="xs" class={contextCss.chipChevron} />
-                  </button>
-                </Tooltip>
-              )}
-            >
-              <div class={contextCss.chipMenuHeader}>
-                <span>Worker</span>
-                <RefreshButton
-                  onClick={props.state.refreshWorkers}
-                  disabled={props.state.workersRefreshing()}
-                  title="Refresh workers"
-                />
-              </div>
-              <div role="menu" aria-label="Worker" class={contextCss.chipMenuList}>
-                <Show
-                  when={options().length > 0}
-                  fallback={(
-                    <div class={contextCss.chipMenuEmpty}>
-                      {workersLoaded()
-                        ? 'No workers online'
-                        : 'Loading workers…'}
-                    </div>
-                  )}
-                >
-                  <For each={groupedChipOptions()}>
-                    {group => (
-                      <>
-                        <Show when={group.name}>
-                          {name => <div class={contextCss.chipMenuGroup}>{name()}</div>}
-                        </Show>
-                        <For each={group.items}>
-                          {opt => (
-                            <DropdownMenuCheckableItem
-                              kind="radio"
-                              label={opt.label}
-                              checked={opt.value === props.state.workerId()}
-                              data-testid={`loading-menu-option-${opt.value}`}
-                              {...(opt.detail
-                                ? {
-                                    detail: () => opt.detail!.render
-                                      ? opt.detail!.render()
-                                      : opt.detail!.text(),
-                                  }
-                                : {})}
-                              onSelect={() => {
-                                handleChange(opt.value)
-                                chipMenuEl?.hidePopover()
-                              }}
-                            />
-                          )}
-                        </For>
-                      </>
-                    )}
-                  </For>
-                </Show>
-              </div>
-            </DropdownMenu>
-          </div>
+          <ContextChipMenu
+            label="Worker"
+            icon={Monitor}
+            chipLabel={chipLabel()}
+            value={props.state.workerId()}
+            options={options()}
+            emptyLabel={workersLoaded()
+              ? 'No workers online'
+              : 'Loading workers…'}
+            onChange={handleChange}
+            onRefresh={props.state.refreshWorkers}
+            refreshing={props.state.workersRefreshing()}
+            refreshTitle="Refresh workers"
+            testId="worker-select-menu"
+            onOpen={() => props.state.prefetchOnlineWorkerInfos()}
+            invalid={Boolean(sshError())}
+            describedBy={sshErrorId}
+            {...(props.onClose
+              ? { onClose: props.onClose }
+              : {})}
+          />
           <Show when={connectingEntry()}>
             {entry => (
               <div class={contextCss.inlineStatusChip} data-testid="worker-selector-ssh-connecting">

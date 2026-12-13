@@ -37,6 +37,16 @@ func TestReadTabWorktreeSelectionRefusesAZeroOwner(t *testing.T) {
 	assert.Nil(t, selection)
 }
 
+func TestOpenGitWorkingDirWhitespaceAndErrorField(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	resolved, err := svc.openGitWorkingDir("   ", nil, channel.Caller{})
+	require.NoError(t, err)
+	assert.Equal(t, svc.HomeDir, resolved)
+	_, err = svc.openGitWorkingDir("relative/path", nil, channel.Caller{})
+	require.ErrorContains(t, err, "working_dir")
+}
+
 func TestResolveGitWorktreeMatchesAnExactAttachedBranchInOneRepo(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -221,11 +222,28 @@ func (svc *Service) resolveCheckoutPins(ctx context.Context, caller channel.Call
 			sendInternalError(sender, err.Error())
 			return
 		}
-		for _, row := range rows {
-			loc, state := readPin(ctx, row)
-			locations[row.PinID].State = state
-			if loc != nil {
-				locations[row.PinID].Path = loc.Path
+		type resolvedPin struct {
+			loc   *pinnedLocation
+			state leapmuxv1.CheckoutPinState
+		}
+		resolved := make([]resolvedPin, len(rows))
+		sem := make(chan struct{}, 8)
+		var wg sync.WaitGroup
+		for i, row := range rows {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(idx int, r db.CheckoutPinPayload) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				loc, state := readPin(ctx, r)
+				resolved[idx] = resolvedPin{loc: loc, state: state}
+			}(i, row)
+		}
+		wg.Wait()
+		for i, row := range rows {
+			locations[row.PinID].State = resolved[i].state
+			if resolved[i].loc != nil {
+				locations[row.PinID].Path = resolved[i].loc.Path
 			}
 		}
 	}
@@ -303,7 +321,9 @@ func (svc *Service) ReconcileCheckoutPins(ctx context.Context) error {
 			if !requested[pin] {
 				return errors.New("unexpected pin retirement proof")
 			}
-			if err := svc.Queries.DeleteCheckoutPin(ctx, db.DeleteCheckoutPinParams{OwnerUserID: owner, PinID: pin}); err != nil {
+		}
+		if len(resp.RetiredPinIds) > 0 {
+			if err := svc.Queries.DeleteCheckoutPins(ctx, db.DeleteCheckoutPinsParams{OwnerUserID: owner, PinIds: resp.RetiredPinIds}); err != nil {
 				return err
 			}
 		}

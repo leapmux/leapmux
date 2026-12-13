@@ -14,6 +14,7 @@ interface WorktreeSelectProps {
   loading: boolean
   /** Home directory used to abbreviate the worktree path with `~/`. */
   homeDir?: string
+  onClose?: () => void
 }
 
 export const WorktreeSelect: Component<WorktreeSelectProps> = props => (
@@ -23,6 +24,9 @@ export const WorktreeSelect: Component<WorktreeSelectProps> = props => (
     onChange={props.onChange}
     {...(props.loading
       ? { loadingLabel: 'Loading worktrees...' }
+      : {})}
+    {...(props.onClose
+      ? { onClose: props.onClose }
       : {})}
     emptyLabel="No worktrees found"
     placeholder="Select a worktree..."

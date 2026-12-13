@@ -16,7 +16,7 @@ import type {
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
-import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
+import type { CheckoutPinsStore, ResolvedPin } from '~/stores/checkoutPins.store'
 import type { DiffStats } from '~/stores/repoGit'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
@@ -1141,9 +1141,28 @@ export interface WorkspaceTabTreeProps {
   repoGitStore: ReturnType<typeof createRepoGitStore>
 }
 
+function resolvedPinsEqual(a: readonly ResolvedPin[], b: readonly ResolvedPin[]): boolean {
+  if (a.length !== b.length)
+    return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!
+    const y = b[i]!
+    if (x.pinId !== y.pinId || x.workerId !== y.workerId || x.path !== y.path || x.state !== y.state
+      || x.gitToplevel !== y.gitToplevel || x.repoRoot !== y.repoRoot || x.originUrl !== y.originUrl
+      || x.branchName !== y.branchName || x.isWorktree !== y.isWorktree || x.repoLabel !== y.repoLabel) {
+      return false
+    }
+  }
+  return true
+}
+
 export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   const pins = useContext(CheckoutPinsContext)
-  const places = createMemo(() => pins?.forWorkspace(props.workspaceId) ?? [])
+  const places = createMemo<readonly ResolvedPin[]>(
+    () => pins?.forWorkspace(props.workspaceId) ?? [],
+    [],
+    { equals: resolvedPinsEqual },
+  )
 
   const tabsProjection = createMemo<readonly string[]>(
     () => props.tabs.map(t => tabBuildKey(t, props.repoGitStore)),

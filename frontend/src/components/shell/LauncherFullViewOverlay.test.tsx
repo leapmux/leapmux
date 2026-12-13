@@ -82,7 +82,7 @@ function setupOverlay() {
 }
 
 describe('LauncherFullViewOverlay', () => {
-  it('stays unmounted until expanded, opens without inert, and closes via the X button on transform transitionend', () => {
+  it('stays unmounted until expanded, opens without inert, and closes via the Exit full view button on transform transitionend', () => {
     const { launcher, draft } = setupOverlay()
 
     expect(screen.queryByTestId('launcher-full-view')).toBeNull()

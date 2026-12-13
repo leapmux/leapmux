@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { HLCSchema, UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { CrdtOpSchema, OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { flushStorageWrites, localStorageStore, PREFIX_CHECKOUT_PIN_BATCH, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { flushStorageWrites, localStorageStore, PREFIX_CRDT_OUTBOX_BATCH, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { HLCClock } from './hlc'
 import { addCheckoutPin, generateId, newBatch, removeCheckoutPin } from './ops'
-import { finishCheckoutPinBatch, loadCrdtOutbox, outboxBatchIsStale, readCheckoutPinBatches, stageCheckoutPinBatch, storeCrdtOutbox } from './outbox'
+import { dropOutboxBatch, outboxBatchIsStale, readOutboxBatches, stageOutboxBatch } from './outbox'
 
 function hlc(physical: bigint) {
   return { physical, logical: 0n, clientId: 'client' }
@@ -57,12 +57,12 @@ describe('CRDT outbox', () => {
       removeCheckoutPin(ctx, ws, b),
     ])
     add.epoch = remove.epoch = 7n
-    expect(await stageCheckoutPinBatch(add).durable).toBe(true)
-    expect(await stageCheckoutPinBatch(remove).durable).toBe(true)
-    localStorageStore(`${PREFIX_CHECKOUT_PIN_BATCH}${generateId()}`, toBinary(OpBatchSchema, add))
-    expect(await readCheckoutPinBatches()).toHaveLength(2)
-    await finishCheckoutPinBatch(add.batchId).durable
-    expect(await readCheckoutPinBatches()).toEqual([remove])
+    expect(await stageOutboxBatch(add).durable).toBe(true)
+    expect(await stageOutboxBatch(remove).durable).toBe(true)
+    localStorageStore(`${PREFIX_CRDT_OUTBOX_BATCH}${generateId()}`, toBinary(OpBatchSchema, add))
+    expect(await readOutboxBatches('pin')).toHaveLength(2)
+    await dropOutboxBatch(add.batchId).durable
+    expect(await readOutboxBatches('pin')).toEqual([remove])
     const state = create(UserCrdtStateSchema, {
       workspaces: {
         [ws]: {
@@ -80,14 +80,24 @@ describe('CRDT outbox', () => {
     expect(outboxBatchIsStale(add, state, 7n)).toBe(true)
   })
 
-  it('round-trips the original batch id, epoch, HLC and operations', async () => {
-    const batch = xBatch()
-    expect(await storeCrdtOutbox([batch]).durable).toBe(true)
+  it('round-trips the original batch id, epoch, HLC and operations in deterministic HLC order', async () => {
+    const later = create(OpBatchSchema, {
+      ...xBatch(20n),
+      batchId: 'a-later-id',
+    })
+    const earlier = create(OpBatchSchema, {
+      ...xBatch(10n),
+      batchId: 'z-earlier-id',
+    })
+    expect(await stageOutboxBatch(later).durable).toBe(true)
+    expect(await stageOutboxBatch(earlier).durable).toBe(true)
     await flushStorageWrites()
 
-    const restored = await loadCrdtOutbox()
-
-    expect(restored).toEqual([batch])
+    // Despite lexicographically smaller batchId on `later`, HLC ordering puts `earlier` first.
+    expect(await readOutboxBatches('ordinary')).toEqual([earlier, later])
+    // Dropping one batch leaves the neighboring window's batch intact.
+    await dropOutboxBatch(earlier.batchId).durable
+    expect(await readOutboxBatches('ordinary')).toEqual([later])
   })
 
   it('drops a batch when a matching canonical register is newer', () => {
@@ -161,8 +171,8 @@ describe('CRDT outbox', () => {
           },
         },
       })
-      expect(await storeCrdtOutbox([batch]).durable).toBe(true)
-      const retained = await loadCrdtOutbox()
+      expect(await stageOutboxBatch(batch).durable).toBe(true)
+      const retained = await readOutboxBatches('ordinary')
       expect(retained.filter(candidate => !outboxBatchIsStale(candidate, state, 8n))).toEqual([batch])
 
       const child = state.tabs.child!
@@ -171,7 +181,7 @@ describe('CRDT outbox', () => {
         value: 'newer-parent',
         hlc: create(HLCSchema, hlc(11n)),
       }
-      const superseded = await loadCrdtOutbox()
+      const superseded = await readOutboxBatches('ordinary')
       expect(superseded.filter(candidate => !outboxBatchIsStale(candidate, state, 8n))).toEqual([])
       expect(superseded).toEqual([batch])
     },

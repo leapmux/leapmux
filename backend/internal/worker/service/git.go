@@ -97,7 +97,7 @@ func runBranchMutation(parent context.Context, sender channel.ResponseWriter, su
 
 func sendBranchMutationResult(sender channel.ResponseWriter, success proto.Message, err error) {
 	if err != nil {
-		if errors.Is(err, errBranchReviewChanged) || errors.Is(err, errCheckoutChanged) {
+		if errors.Is(err, errBranchReviewChanged) || errors.Is(err, errCheckoutChanged) || errors.Is(err, errPinChanged) {
 			sendFailedPrecondition(sender, err.Error())
 		} else if errors.Is(err, gitutil.ErrInvalidArgument) {
 			sendInvalidArgument(sender, err.Error())
@@ -722,6 +722,10 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendFailedPrecondition(sender, "HEAD is detached. Check out a branch before deleting it.")
 			return
 		}
+		if errors.Is(err, errPinChanged) {
+			sendFailedPrecondition(sender, err.Error())
+			return
+		}
 		if err != nil {
 			slog.Error("inspect branch deletion failed", "path", dirPath, "error", err)
 			sendInternalError(sender, err.Error())
@@ -817,6 +821,10 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		resp, err := svc.inspectBranchChange(ctx, dirPath)
 		if err == nil {
 			err = pin.verify(ctx)
+		}
+		if errors.Is(err, errPinChanged) {
+			sendFailedPrecondition(sender, err.Error())
+			return
 		}
 		if err != nil {
 			slog.Error("inspect branch change failed", "path", dirPath, "error", err)

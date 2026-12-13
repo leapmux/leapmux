@@ -193,6 +193,7 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
         s.activeByTile[tileId] = tabKey(tab)
       }))
       markTouched(tab)
+      onSelect?.(tileId)
     },
 
     /**

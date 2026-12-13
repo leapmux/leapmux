@@ -394,14 +394,100 @@ func (r *Registry) withModelGroupDefaultMarked(groups []*leapmuxv1.AvailableOpti
 	return out
 }
 
+func clearSessionValues(g *leapmuxv1.AvailableOptionGroup) {
+	if g == nil {
+		return
+	}
+	g.CurrentValue = ""
+	g.ObservedValue = ""
+	for _, opt := range g.GetOptions() {
+		if opt == nil {
+			continue
+		}
+		for _, sub := range opt.GetSubGroups() {
+			clearSessionValues(sub)
+		}
+	}
+}
+
+func staticGroupsByID(reg Registration) map[string]*leapmuxv1.AvailableOptionGroup {
+	staticByID := make(map[string]*leapmuxv1.AvailableOptionGroup, len(reg.OptionGroups))
+	for _, sg := range reg.OptionGroups {
+		if sg != nil {
+			staticByID[sg.GetId()] = sg
+		}
+	}
+	return staticByID
+}
+
+func sanitizePreLaunchGroup(g *leapmuxv1.AvailableOptionGroup, staticByID map[string]*leapmuxv1.AvailableOptionGroup) *leapmuxv1.AvailableOptionGroup {
+	c := proto.Clone(g).(*leapmuxv1.AvailableOptionGroup)
+	clearSessionValues(c)
+	if static, ok := staticByID[c.GetId()]; ok {
+		if static.GetMutable() && !c.GetMutable() {
+			clonedOpts := make([]*leapmuxv1.AvailableOption, 0, len(static.GetOptions()))
+			for _, opt := range static.GetOptions() {
+				if opt != nil {
+					clonedOpts = append(clonedOpts, proto.Clone(opt).(*leapmuxv1.AvailableOption))
+				}
+			}
+			c.Options = clonedOpts
+			c.DefaultValue = static.GetDefaultValue()
+		}
+		c.Mutable = static.GetMutable()
+		c.ReadOnlyReason = static.GetReadOnlyReason()
+	}
+	return c
+}
+
+// SanitizeProviderOptionCatalog prepares a live agent's option-group catalog
+// for persistence in provider_option_catalogs. It returns nil when the model
+// group is non-mutable (session-only read-only stubs must not overwrite a
+// learned provider catalog), drops session-only read-only effort fallbacks,
+// clears CurrentValue and ObservedValue recursively across groups and nested
+// sub-groups, and restores static mutability and options when a mutable static
+// group was locked mid-session. Never mutates groups.
+func (r *Registry) SanitizeProviderOptionCatalog(
+	provider leapmuxv1.AgentProvider,
+	groups []*leapmuxv1.AvailableOptionGroup,
+) []*leapmuxv1.AvailableOptionGroup {
+	if r == nil || len(groups) == 0 {
+		return nil
+	}
+	reg, ok := r.byProvider[provider]
+	if !ok {
+		return nil
+	}
+	if mg := optionids.GroupByID(groups, OptionIDModel); mg != nil && !mg.GetMutable() {
+		return nil
+	}
+	staticByID := staticGroupsByID(reg)
+	out := make([]*leapmuxv1.AvailableOptionGroup, 0, len(groups))
+	for _, g := range groups {
+		if g == nil {
+			continue
+		}
+		if g.GetId() == OptionIDEffort && !g.GetMutable() {
+			if _, isStatic := staticByID[g.GetId()]; !isStatic {
+				continue
+			}
+		}
+		out = append(out, sanitizePreLaunchGroup(g, staticByID))
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // PreLaunchOptionGroups builds the sanitized pre-launch option-group catalog for
 // ListAvailableProviders, preferring a previously persisted live catalog and
 // falling back to static registry defaults. It rebuilds model-dependent
 // sub-groups for defaultModel (or the marked cached default model when
-// defaultModel is empty), clears per-session CurrentValue and ObservedValue,
-// and restores static mutability and options when a mutable static group was
-// persisted in a mid-session locked state. Never mutates cached or registry
-// templates.
+// defaultModel is empty), clears per-session CurrentValue and ObservedValue
+// recursively, ignores read-only model stubs, and restores static mutability
+// and options when a mutable static group was persisted in a mid-session locked
+// state. Never mutates cached or registry templates.
 func (r *Registry) PreLaunchOptionGroups(
 	provider leapmuxv1.AgentProvider,
 	cached []*leapmuxv1.AvailableOptionGroup,
@@ -410,6 +496,9 @@ func (r *Registry) PreLaunchOptionGroups(
 	reg, ok := r.byProvider[provider]
 	if !ok {
 		return nil
+	}
+	if mg := optionids.GroupByID(cached, OptionIDModel); mg != nil && !mg.GetMutable() {
+		cached = nil
 	}
 	effectiveDefaultModel := defaultModel
 	if effectiveDefaultModel == "" && len(cached) > 0 {
@@ -423,35 +512,18 @@ func (r *Registry) PreLaunchOptionGroups(
 	if len(groups) == 0 {
 		return nil
 	}
-	staticByID := make(map[string]*leapmuxv1.AvailableOptionGroup, len(reg.OptionGroups))
-	for _, sg := range reg.OptionGroups {
-		if sg != nil {
-			staticByID[sg.GetId()] = sg
-		}
-	}
+	staticByID := staticGroupsByID(reg)
 	out := make([]*leapmuxv1.AvailableOptionGroup, 0, len(groups))
 	for _, g := range groups {
 		if g == nil {
 			continue
 		}
-		c := proto.Clone(g).(*leapmuxv1.AvailableOptionGroup)
-		c.CurrentValue = ""
-		c.ObservedValue = ""
-		if static, ok := staticByID[c.GetId()]; ok {
-			if static.GetMutable() && !c.GetMutable() {
-				clonedOpts := make([]*leapmuxv1.AvailableOption, 0, len(static.GetOptions()))
-				for _, opt := range static.GetOptions() {
-					if opt != nil {
-						clonedOpts = append(clonedOpts, proto.Clone(opt).(*leapmuxv1.AvailableOption))
-					}
-				}
-				c.Options = clonedOpts
-				c.DefaultValue = static.GetDefaultValue()
+		if g.GetId() == OptionIDEffort && !g.GetMutable() {
+			if _, isStatic := staticByID[g.GetId()]; !isStatic {
+				continue
 			}
-			c.Mutable = static.GetMutable()
-			c.ReadOnlyReason = static.GetReadOnlyReason()
 		}
-		out = append(out, c)
+		out = append(out, sanitizePreLaunchGroup(g, staticByID))
 	}
 	return out
 }

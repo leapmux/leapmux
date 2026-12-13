@@ -1,8 +1,8 @@
 import type { LaunchBinding } from '~/components/shell/useLauncher'
-import type { LaunchMode } from '~/stores/draftTabs.store'
+import type { FormLaunchMode } from '~/stores/draftTabs.store'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 
-export function testLaunch(mode: LaunchMode, workerId = '', workingDir = '', forkId?: string): LaunchBinding {
+export function testLaunch<M extends FormLaunchMode>(mode: M, workerId = '', workingDir = '', forkId?: string): LaunchBinding<M> {
   const store = createDraftTabStore()
   const draft = store.openDraft({
     workspaceId: 'workspace',
@@ -13,11 +13,12 @@ export function testLaunch(mode: LaunchMode, workerId = '', workingDir = '', for
     forkId,
   })
   return {
+    mode,
     draft,
     form: draft.forms[mode],
     isEditing: () => draft.mode === mode && draft.phase === 'editing',
     shortcutsActive: () => true,
-    edit: (patch, user) => store.edit(draft.id, patch, user),
+    edit: (patch, user) => store.editForm(draft.id, mode, patch, user),
     pins: [],
     recent: [],
     confirm: (_, accept) => accept(),

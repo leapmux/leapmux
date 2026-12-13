@@ -19,7 +19,8 @@ import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { ChannelError } from '~/lib/channelError'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
-import { createDraftTabStore } from '~/stores/draftTabs.store'
+import { deserializeDraftTabs, serializeDraftTabs } from '~/stores/draftTabs.persistence'
+import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { settle } from '~/test-support/async'
 import { withTestBridge } from '~/test-support/crdtBridge'
@@ -30,7 +31,8 @@ import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-suppo
 import { createTestTabStores } from '~/test-support/tabStores'
 import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import { LauncherFullViewOverlay } from './LauncherFullViewOverlay'
-import { formatLauncherSendHint, isCrampedTile, TabLauncher } from './TabLauncher'
+import { formatLauncherSendHint } from './launcherHelpers'
+import { isCrampedTile, TabLauncher } from './TabLauncher'
 import { useLauncher } from './useLauncher'
 import * as UserMenuState from './UserMenuState'
 
@@ -824,7 +826,7 @@ describe('launcher lifetime', () => {
       target: { value: 'hos' },
     })
     expect(draft.implicit).toBe(true)
-    expect(draft.dirty).toBe(false)
+    expect(isDraftDirty(draft)).toBe(false)
   }))
 
   it('allows Escape and $mod+Enter while a hover tooltip popover is open, but blocks both when a menu popover is open', () => withTestBridge(async () => {
@@ -1181,5 +1183,113 @@ describe('launcher lifetime', () => {
     ;(document.activeElement as HTMLElement | null)?.blur()
     workerMenu.hidePopover()
     await waitFor(() => expect(editor.contains(document.activeElement) || document.activeElement === editor).toBe(true))
+  }))
+
+  it('clears dirty when switching Child tab back to Top-level while remembering the picked parent', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    const parentTab: Tab = {
+      type: TabType.AGENT,
+      id: 'parent-a',
+      title: 'Parent Alpha',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    }
+    const { draft, drafts } = setup('agent', true, [parentTab])
+    drafts.edit(draft.id, { optionsOpen: true }, false)
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Child tab' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose parent tab' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Parent Alpha/ }))
+    expect(isDraftDirty(draft)).toBe(true)
+    expect(draft.forms.agent.parent).toEqual({ placement: 'child', status: 'selected', tabId: 'parent-a' })
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Top-level' }))
+    expect(isDraftDirty(draft)).toBe(false)
+    expect(draft.forms.agent.parent).toEqual({ placement: 'top-level', lastParentTabId: 'parent-a' })
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Child tab' }))
+    expect(isDraftDirty(draft)).toBe(true)
+    expect(draft.forms.agent.parent).toEqual({ placement: 'child', status: 'selected', tabId: 'parent-a' })
+  }))
+
+  it('shows unavailable parent warning after reload when sharedParent was invalidated before persistence', () => withTestBridge(async () => {
+    const original: Tab = {
+      type: TabType.AGENT,
+      id: 'parent-orig',
+      title: 'Original parent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    }
+    const other: Tab = {
+      type: TabType.AGENT,
+      id: 'parent-other',
+      title: 'Other parent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    }
+    const { draft, drafts, setTabs } = setup('file', true, [original, other], original.id)
+    setTabs([other])
+    await waitFor(() => expect(draft.sharedParent).toEqual({ placement: 'child', status: 'unavailable' }))
+
+    const snapshot = serializeDraftTabs(drafts)
+    const restored = deserializeDraftTabs(snapshot)
+    cleanup()
+
+    const reloadedDrafts = createDraftTabStore()
+    reloadedDrafts.hydratePersisted(restored)
+    const reloaded = reloadedDrafts.get(draft.id)!
+    const stores = createTestTabStores('ws-test')
+    const reloadedView = {
+      ...stores.view,
+      forWorkspace: () => [other],
+    }
+    const launcher = useLauncher({
+      metadata: stores.metadata,
+      drafts: reloadedDrafts,
+      view: reloadedView,
+      selection: stores.selection,
+      layout: stores.layoutStore,
+      creation: createTestTabCreation(stores),
+      activeWorkspace: () => 'ws-test',
+      writable: () => true,
+      ready: () => true,
+      retry: vi.fn(),
+      pins: createCheckoutPinsStore({
+        online: () => true,
+        visible: () => true,
+        repoGit: createRepoGitStore(),
+        retryablePinEdits: () => [],
+        retryPinEdit: vi.fn(),
+      }),
+      selectWorkspace: vi.fn(),
+      selectTab: vi.fn(),
+      openChildFile: vi.fn(),
+      browser: vi.fn(async () => true),
+    })
+    render(withPreferences(() => (
+      <TabLauncher
+        launcher={launcher}
+        draft={reloaded}
+        view={reloadedView}
+        repoGitStore={createRepoGitStore()}
+        activity={() => undefined}
+      />
+    )))
+    expect(screen.getByRole('status')).toHaveTextContent('The selected parent is unavailable. Choose another tab.')
+    expect(launcher.blocked(reloaded)).toContain('The selected parent is unavailable.')
   }))
 })

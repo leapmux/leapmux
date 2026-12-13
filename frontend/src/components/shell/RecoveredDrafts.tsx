@@ -8,7 +8,7 @@ export function RecoveredDrafts(props: { drafts: DraftTabStore }) {
   return (
     <Show when={props.drafts.recoveredText().length}>
       <section aria-label="Recovered drafts" class={styles.recoveredDrafts}>
-        <p role="status">The workspace was deleted. This text remains in this window until you reload.</p>
+        <p role="status">The workspace was deleted. Copy or discard this recovered text when you no longer need it.</p>
         <For each={props.drafts.recoveredText()}>
           {row => (
             <div class={styles.recoveredDraftRow}>
