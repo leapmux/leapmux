@@ -276,13 +276,13 @@ func TestProfileEdit_PreservesMixedLineEndings(t *testing.T) {
 	line := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, "/home/dev", "/tmp/init.zsh")
 	mixed := []byte("export A=1\nexport B=2\r\nexport C=3\n")
 
-	updated, changed, err := syncProfileInclude(mixed, pb.SetupShell_SETUP_SHELL_ZSH, line, `/tmp/init.zsh`)
+	updated, changed, err := syncProfileInclude(mixed, pb.SetupShell_SETUP_SHELL_ZSH, line, "/home/dev", `/tmp/init.zsh`)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.True(t, strings.HasPrefix(string(updated), "export A=1\nexport B=2\r\nexport C=3\n"),
 		"existing mixed LF/CRLF lines must stay byte-identical")
 
-	removed, changed, err := removeProfileInclude(updated, pb.SetupShell_SETUP_SHELL_ZSH, line, `/tmp/init.zsh`, false)
+	removed, changed, err := removeProfileInclude(updated, pb.SetupShell_SETUP_SHELL_ZSH, line, "/home/dev", `/tmp/init.zsh`, false)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, string(mixed), string(removed))

@@ -17,11 +17,11 @@ import {
   SETTING_KEY_QUAKE_SIZE_PERCENT,
   SETTING_KEY_TERMINAL_FONT_SIZE,
 } from '~/generated/contracts/user-settings'
+import { DEVTOOLS_HELP } from '~/lib/devtoolsRepair'
 import { createLogger } from '~/lib/logger'
 import { isMac } from '~/lib/shortcuts/platform'
 import { isDesktopApp, isSoloMode } from '~/lib/systemInfo'
 import { themeLabel, THEMES } from '~/styles/themes'
-import { DEVTOOLS_HELP } from '../devtools/repair'
 import { browserToggle, CUSTOM_EDITOR_OWNS_ITS_VALUE, dualFontHalf, dualScalar } from './bindings'
 import { requestDesktopNotifications } from './desktopNotifications'
 

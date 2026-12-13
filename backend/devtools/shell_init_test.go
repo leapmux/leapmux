@@ -1,6 +1,7 @@
 package devtools
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -365,7 +366,7 @@ func TestShellInit_SymlinkRefusalAndOptOut(t *testing.T) {
 
 		resp, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on, Force: true})
 		require.NoError(t, err)
-		assert.NotEmpty(t, resp.ApplyError)
+		assert.Empty(t, resp.ApplyError)
 		assert.Len(t, resp.Warnings, 2)
 
 		gotReal, err := os.ReadFile(realZsh)
@@ -1675,7 +1676,7 @@ func TestTerminalEnableReportsBlockedProfileAndContinues(t *testing.T) {
 	on := true
 	enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
-	assert.NotEmpty(t, enabled.ApplyError)
+	assert.Empty(t, enabled.ApplyError)
 	assert.False(t, enabled.TerminalConfigured)
 	if assert.Len(t, enabled.Warnings, 1) {
 		assert.Contains(t, enabled.Warnings[0], profile)
@@ -1686,11 +1687,19 @@ func TestTerminalEnableReportsBlockedProfileAndContinues(t *testing.T) {
 	assert.Equal(t, original, after)
 	state, err := readAccountState(a)
 	require.NoError(t, err)
-	assert.False(t, state.TerminalEnabled)
-	assert.False(t, state.SuggestionClaimed)
+	assert.True(t, state.TerminalEnabled)
+	assert.True(t, state.SuggestionClaimed)
 	assert.Empty(t, state.LastVersion)
 	assert.NotContains(t, state.Shells, canonicalProfileKey(profile))
 	assert.True(t, state.Shells[canonicalProfileKey(filepath.Join(a.Home, ".bashrc"))].LineAdded)
+	var manualFound bool
+	for _, note := range enabled.GetStatus().GetTerminal().GetNotes() {
+		if note.GetKind() == pb.SetupNoteKind_SETUP_NOTE_KIND_PROFILE_MANUAL && note.GetPath() == profile {
+			manualFound = true
+			assert.NotEmpty(t, note.GetManualLine())
+		}
+	}
+	assert.True(t, manualFound, "expected PROFILE_MANUAL note for read-only profile")
 }
 
 func TestStartupIgnoresForeignLoaderForNeverConfiguredFish(t *testing.T) {
@@ -1817,4 +1826,234 @@ func TestNuOffDistinguishesOtherInstallations(t *testing.T) {
 	const unknown = `source "dir/\u{69}nit.nu"`
 	assert.True(t, nushellSourcesCurrentInit(unknown, profile, init, home, true))
 	assert.False(t, nushellSourcesCurrentInit(unknown, profile, init, home, false))
+}
+
+func TestShellDeepReviewRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("SCAN-1 turn off cleans previously recorded profile after XDG_CONFIG_HOME changes", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix XDG_CONFIG_HOME fixture")
+		}
+		h, a := setupShellTestHost(t, []string{"nu"})
+		cfg1 := filepath.Join(a.Home, "cfg1")
+		cfg2 := filepath.Join(a.Home, "cfg2")
+		currentCfg := cfg1
+		h.cfg.Getenv = func(key string) string {
+			if key == "XDG_CONFIG_HOME" {
+				return currentCfg
+			}
+			return ""
+		}
+		on, off := true, false
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		oldProfile := filepath.Join(cfg1, "nushell", "config.nu")
+		require.FileExists(t, oldProfile)
+
+		// Change XDG_CONFIG_HOME before turning Terminal off.
+		currentCfg = cfg2
+		res, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		raw, err := os.ReadFile(oldProfile)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "init.nu")
+	})
+
+	t.Run("SCAN-6 Elvish loader conflict clears ManualLine", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix Elvish fixture")
+		}
+		h, a := setupShellTestHost(t, []string{"elvish"})
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		loader := filepath.Join(a.Home, ".config", "elvish", "lib", "leapmux.elv")
+		require.NoError(t, os.WriteFile(loader, []byte("custom loader\n"), 0o600))
+
+		get, err := h.Get(t.Context(), nil)
+		require.NoError(t, err)
+		var found *pb.SetupNote
+		for _, n := range get.Status.Terminal.Notes {
+			if n.Path == loader {
+				found = n
+			}
+		}
+		require.NotNil(t, found)
+		assert.Empty(t, found.ManualLine)
+	})
+
+	t.Run("REMOVALS-3 pre-existing managed line is recorded so later removal is opt-out", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix zsh fixture")
+		}
+		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+		zshrc := filepath.Join(a.Home, ".zshrc")
+		init := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH)
+		line := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, a.Home, init)
+		require.NoError(t, os.WriteFile(zshrc, []byte(line+"\n"), 0o600))
+
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+
+		// User removes the line after Terminal was enabled.
+		require.NoError(t, os.WriteFile(zshrc, []byte("# opted out\n"), 0o600))
+		get, err := h.Get(t.Context(), nil)
+		require.NoError(t, err)
+		require.Len(t, get.Status.Terminal.Notes, 1)
+		assert.Equal(t, pb.SetupNoteKind_SETUP_NOTE_KIND_LINE_REMOVED, get.Status.Terminal.Notes[0].Kind)
+	})
+
+	t.Run("REMOVALS-9 Fish removes redundant conf.d loader when binDir enters PATH", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix Fish fixture")
+		}
+		h, a := setupShellTestHost(t, []string{"fish"})
+		pathEnv := ""
+		h.cfg.Getenv = func(key string) string {
+			if key == "PATH" {
+				return pathEnv
+			}
+			return ""
+		}
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		confD := filepath.Join(a.Home, ".config", "fish", "conf.d", "leapmux.fish")
+		initFish := initScriptPath(a, pb.SetupShell_SETUP_SHELL_FISH)
+		require.FileExists(t, confD)
+		require.FileExists(t, initFish)
+
+		// User adds binDir to PATH and re-runs setup.
+		pathEnv = userCommandDir(a)
+		res, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		assert.NoFileExists(t, confD)
+		assert.NoFileExists(t, initFish)
+	})
+
+	t.Run("TRAPS-1 Nushell dynamic source expressions keep init stub", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		profile := filepath.Join(home, ".config", "nushell", "config.nu")
+		init := filepath.Join(home, ".local", "share", "leapmux", "shell", "init.nu")
+		for _, line := range []string{
+			`source ($env.HOME | path join ".local/share/leapmux/shell/init.nu")`,
+			`source $leapmux_init`,
+		} {
+			assert.True(t, nushellSourcesCurrentInit(line, profile, init, home, true), line)
+			assert.False(t, nushellSourcesCurrentInit(line, profile, init, home, false), line)
+		}
+	})
+
+	t.Run("TRAPS-2 Elvish compound quoted paths and escapes keep loader", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		profile := filepath.Join(home, ".config", "elvish", "rc.elv")
+		loader := filepath.Join(home, ".config", "elvish", "lib", "leapmux.elv")
+		for _, line := range []string{
+			`use ./lib/'leapmux'`,
+			`use "leap\x{6d}ux"`,
+		} {
+			assert.True(t, elvishUsesCurrentLoader(line, profile, loader), line)
+		}
+	})
+
+	t.Run("REMOVALS-1 non-UTF-8 profile enables Terminal with PROFILE_MANUAL warning", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix profile fixture")
+		}
+		h, a := setupShellTestHost(t, []string{"zsh", "bash"})
+		profile := filepath.Join(a.Home, ".zshrc")
+		invalidUTF8 := []byte{0x80, 0xfe, 0xff, '\n'}
+		require.NoError(t, os.WriteFile(profile, invalidUTF8, 0o600))
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.Empty(t, res.ApplyError)
+		require.Len(t, res.Warnings, 1)
+		assert.Contains(t, res.Warnings[0], profile)
+		after, err := os.ReadFile(profile)
+		require.NoError(t, err)
+		assert.Equal(t, invalidUTF8, after)
+		state, err := readAccountState(a)
+		require.NoError(t, err)
+		assert.True(t, state.TerminalEnabled)
+		var manualFound bool
+		for _, note := range res.GetStatus().GetTerminal().GetNotes() {
+			if note.GetKind() == pb.SetupNoteKind_SETUP_NOTE_KIND_PROFILE_MANUAL && note.GetPath() == profile {
+				manualFound = true
+				assert.NotEmpty(t, note.GetManualLine())
+			}
+		}
+		assert.True(t, manualFound, "expected PROFILE_MANUAL note for non-UTF-8 profile")
+	})
+
+	t.Run("REMOVALS-1 unexpected profile read error still returns ApplyError", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix oversized/unreadable profile test")
+		}
+		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+		profile := filepath.Join(a.Home, ".zshrc")
+		// Exceed maxProfileBytes so readProfileNoFollow returns a real read error regardless of UID.
+		require.NoError(t, os.WriteFile(profile, bytes.Repeat([]byte("a"), maxProfileBytes+1), 0o644))
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.NotEmpty(t, res.ApplyError)
+		state, err := readAccountState(a)
+		require.NoError(t, err)
+		assert.False(t, state.TerminalEnabled)
+	})
+
+	t.Run("ALTITUDE-8 os.Root allows symlinked DataRoot, rejects symlinked shell dir, and keeps Get read-only", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix symlink test")
+		}
+		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+		// Read-only Get must not create a missing DataRoot.
+		require.NoDirExists(t, a.DataRoot)
+		_, err := h.Get(t.Context(), nil)
+		require.NoError(t, err)
+		assert.NoDirExists(t, a.DataRoot)
+
+		// Symlinked DataRoot is allowed.
+		realData := filepath.Join(a.Home, "real-data")
+		require.NoError(t, os.MkdirAll(realData, 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Dir(a.DataRoot), 0o755))
+		require.NoError(t, os.Symlink(realData, a.DataRoot))
+		on, off := true, false
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.Empty(t, res.ApplyError)
+		assert.FileExists(t, filepath.Join(realData, "shell", "init.zsh"))
+
+		res, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+		require.NoError(t, err)
+		assert.Empty(t, res.ApplyError)
+		assert.NoFileExists(t, filepath.Join(realData, "shell", "init.zsh"))
+
+		// Symlinked shell dir inside DataRoot is rejected.
+		outside := filepath.Join(a.Home, "outside-shell")
+		require.NoError(t, os.MkdirAll(outside, 0o755))
+		require.NoError(t, os.Symlink(outside, filepath.Join(realData, "shell")))
+		res, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.NotEmpty(t, res.ApplyError)
+		assert.NoFileExists(t, filepath.Join(outside, "init.zsh"))
+	})
 }

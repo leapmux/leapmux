@@ -42,7 +42,7 @@ import type { WorkerKeyBundle } from './workerKeyBundle'
 import type { FatalCloseInfo } from './wsCloseCodes'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
-import { create, fromBinary, toBinary, toJsonString } from '@bufbuild/protobuf'
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { storageAccountId } from './browserStorage'
 import { abortError, ChannelError, channelNotOpenError } from './channelError'
@@ -75,11 +75,6 @@ function sameWorkerTrustScope(first: WorkerTrustScope | undefined, second: Worke
 }
 
 const log = createLogger('channel')
-const privateProcedures = new Set([
-  procedureOf(WorkerSystemService.method.getDevtools),
-  procedureOf(WorkerSystemService.method.setDevtools),
-  procedureOf(WorkerSystemService.method.diffWorkerSkills),
-])
 
 // safeCall invokes a user-supplied listener callback and swallows any throw so
 // one throwing listener cannot break the iteration that notifies the rest. The
@@ -693,7 +688,7 @@ export class ChannelManager {
       if (log.isDebug()) {
         log.debug('stream message', {
           method: procedure,
-          message: toJsonString(method.output, msg),
+          bytes: payload.byteLength,
         })
       }
       deliver(msg)
@@ -716,12 +711,13 @@ export class ChannelManager {
   async getOrOpenChannel(workerId: string, scope = this.captureOpenScope(), existingOnly = false): Promise<string> {
     for (;;) {
       try {
-        const channelId = await this.pool.getOrOpenChannel(workerId, scope, {
-          existingOnly,
-          openChannel: id => this.openChannelUncached(id, scope, 'ordinary'),
-          closeChannel: id => this.closeChannel(id),
-          ensureReady: ch => this.sessionClient.ensureReady(ch.channelId),
-        })
+        const channelId = existingOnly
+          ? await this.pool.getExistingChannel(workerId, scope, ch => this.sessionClient.ensureReady(ch.channelId))
+          : await this.pool.getOrOpenChannel(workerId, scope, {
+              openChannel: id => this.openChannelUncached(id, scope, 'ordinary'),
+              closeChannel: id => this.closeChannel(id),
+              ensureReady: ch => this.sessionClient.ensureReady(ch.channelId),
+            })
         return this.verifiedChannel(channelId, scope).channelId
       }
       catch (err) {
@@ -820,15 +816,14 @@ export class ChannelManager {
     if (opts?.signal?.aborted) {
       throw abortError(opts.signal, procedure)
     }
-    const privateCall = privateProcedures.has(procedure)
     const msg = create(reqSchema, req)
-    if (!privateCall && log.isDebug()) {
+    const payload = toBinary(reqSchema, msg)
+    if (log.isDebug()) {
       log.debug('callWorker request', {
         method: procedure,
-        request: toJsonString(reqSchema, msg),
+        bytes: payload.byteLength,
       })
     }
-    const payload = toBinary(reqSchema, msg)
     let responsePayload
     try {
       const replyWait = opts?.waitWhileConnected ? 'while-connected' : opts?.timeoutMs
@@ -836,20 +831,22 @@ export class ChannelManager {
       responsePayload = await this.call(channelId, procedure, payload, replyWait, signal)
     }
     catch (err) {
-      log.debug('callWorker error', {
-        method: procedure,
-        ...(!privateCall && {
-          error: formatErrorMessage(err),
-        }),
-      })
+      if (log.isDebug()) {
+        log.debug('callWorker error', {
+          method: procedure,
+          ...(err instanceof ChannelError
+            ? { source: err.source, code: err.code }
+            : {}),
+        })
+      }
       throw err
     }
     scope.assertCurrent()
     const result = fromBinary(respSchema, responsePayload)
-    if (!privateCall && log.isDebug()) {
+    if (log.isDebug()) {
       log.debug('callWorker response', {
         method: procedure,
-        response: toJsonString(respSchema, result),
+        bytes: responsePayload.byteLength,
       })
     }
     return result

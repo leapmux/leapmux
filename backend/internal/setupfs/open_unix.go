@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"golang.org/x/sys/unix"
 )
@@ -14,7 +15,9 @@ func OpenEntry(parent *os.File, name string, directory bool) (*os.File, error) {
 	if !validName(name) {
 		return nil, errors.New("invalid file name below the reviewed directory")
 	}
-	return openAt(int(parent.Fd()), name, filepath.Join(parent.Name(), name), directory)
+	file, err := openAt(int(parent.Fd()), name, filepath.Join(parent.Name(), name), directory)
+	runtime.KeepAlive(parent)
+	return file, err
 }
 
 func openFileNoFollow(path string) (*os.File, error) {

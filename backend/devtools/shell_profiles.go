@@ -1,9 +1,11 @@
 package devtools
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -202,19 +204,44 @@ func resolveDetectedShellTargets(account Account, getenv func(string) string, in
 	return resolveDetectedShellTargetsForOS(account, getenv, inv, runtime.GOOS)
 }
 
-func resolveShellCleanupTargets(account Account, getenv func(string) string, inv shelldiscovery.Inventory) []shellTarget {
-	targets := resolveDetectedShellTargets(account, getenv, inv)
-	if runtime.GOOS == "windows" {
-		return targets
-	}
-	// The active login profile may have started sourcing .bashrc since setup.
-	login := bashLoginTarget(account.Home)
+var allStaticShellEditions = []string{"bash", "zsh", "nu", "elvish", "pwsh", "powershell"}
+
+func resolveShellCleanupTargets(account Account, getenv func(string) string, inv shelldiscovery.Inventory, state AccountState) []shellTarget {
+	editions := append(slices.Clone(inv.Paths), allStaticShellEditions...)
+	targets := resolveDetectedShellTargetsForOS(account, getenv, shelldiscovery.Inventory{Paths: editions}, runtime.GOOS)
+	seen := make(map[string]bool, len(targets))
 	for _, target := range targets {
-		if target.shell == login.shell && samePath(target.profilePath, login.profilePath) {
-			return targets
-		}
+		seen[target.shell.String()+"|"+canonicalProfileKey(target.profilePath)] = true
 	}
-	return append(targets, login)
+	appendUnique := func(target shellTarget) {
+		if target.profilePath == "" || target.shell == pb.SetupShell_SETUP_SHELL_UNSPECIFIED {
+			return
+		}
+		key := target.shell.String() + "|" + canonicalProfileKey(target.profilePath)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		targets = append(targets, target)
+	}
+	if runtime.GOOS != "windows" {
+		// The active login profile may have started sourcing .bashrc since setup.
+		appendUnique(bashLoginTarget(account.Home))
+	}
+	// Visit previously recorded profiles even if ZDOTDIR, XDG_CONFIG_HOME, or
+	// bash login-file precedence changed since setup.
+	for _, key := range slices.Sorted(maps.Keys(state.Shells)) {
+		rec := state.Shells[key]
+		if !rec.LineAdded || rec.ProfilePath == "" || !filepath.IsAbs(rec.ProfilePath) {
+			continue
+		}
+		shell := shellFamily(rec.Shell)
+		if shell == pb.SetupShell_SETUP_SHELL_UNSPECIFIED || shell == pb.SetupShell_SETUP_SHELL_FISH {
+			continue
+		}
+		appendUnique(shellTarget{shell: shell, label: rec.Shell, profilePath: rec.ProfilePath})
+	}
+	return targets
 }
 
 func resolveDetectedShellTargetsForOS(account Account, getenv func(string) string, inv shelldiscovery.Inventory, goos string) []shellTarget {

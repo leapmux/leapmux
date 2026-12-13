@@ -16,6 +16,7 @@ import (
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/setupfs"
+	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -244,9 +245,9 @@ func TestCLIWindowsPublicationWithoutSupportedIdentity(t *testing.T) {
 			SHA256:   "old-digest",
 		}
 		require.NoError(t, saveAccountState(a, AccountState{ManagedCLIPaths: []ManagedCLIEntry{stale}}))
-		h.writeCLI = func(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (ManagedCLIEntry, *ManagedCLIEntry, error) {
+		h.writeCLI = func(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (cliWriteResult, error) {
 			assert.True(t, requireVacant)
-			return installCLIBinaryWithVerifier(bin, name, source, old, requireVacant, func(string) (ManagedCLIEntry, error) {
+			return installCLIBinaryWithVerifier(bin, name, source, old, requireVacant, func(string, string) (ManagedCLIEntry, error) {
 				return ManagedCLIEntry{}, setupfs.ErrWindowsIdentityUnsupported
 			})
 		}
@@ -294,7 +295,7 @@ func TestCLIWindowsPublicationWithoutSupportedIdentity(t *testing.T) {
 			bin := userCommandDir(a)
 			dest := filepath.Join(bin, "lmx.exe")
 			var tmp string
-			entry, retired, err := installCLIBinaryWithVerifier(bin, "lmx", source, ManagedCLIEntry{}, true, func(path string) (ManagedCLIEntry, error) {
+			written, err := installCLIBinaryWithVerifier(bin, "lmx", source, ManagedCLIEntry{}, true, func(path, digest string) (ManagedCLIEntry, error) {
 				tmp = path
 				assert.FileExists(t, path)
 				if tc.occupied {
@@ -303,11 +304,12 @@ func TestCLIWindowsPublicationWithoutSupportedIdentity(t *testing.T) {
 				if tc.verificationError != nil {
 					return ManagedCLIEntry{}, tc.verificationError
 				}
-				return verifiedImage(path)
+				return verifiedImageWithDigest(path, digest)
 			})
 			require.ErrorIs(t, err, tc.installError)
-			assert.Empty(t, entry)
-			assert.Nil(t, retired)
+			assert.False(t, written.owned)
+			assert.Empty(t, written.entry)
+			assert.Nil(t, written.retired)
 			require.NotEmpty(t, tmp)
 			assert.NoFileExists(t, tmp)
 			if tc.occupied {
@@ -489,7 +491,7 @@ func TestCLIWindowsRestore(t *testing.T) {
 func TestAgentsWindowsRestoreDanglingDirectoryLink(t *testing.T) {
 	t.Parallel()
 	h, a := newTestHost(t)
-	target, leaf := filepath.Join(a.Home, "gone"), filepath.Join(a.Home, "link")
+	target, leaf := filepath.Join(a.Home, "gone"), filepath.Join(a.Home, "leapmux")
 	require.NoError(t, os.Mkdir(target, 0o700))
 	if err := os.Symlink(target, leaf); err != nil {
 		t.Skipf("symlink privilege unavailable: %v", err)
@@ -497,15 +499,23 @@ func TestAgentsWindowsRestoreDanglingDirectoryLink(t *testing.T) {
 	require.NoError(t, os.Remove(target))
 	info, err := os.Lstat(leaf)
 	require.NoError(t, err)
-	require.True(t, supportedSkillLink(leaf, info))
+	require.True(t, setupfs.SupportedSymlink(leaf, info))
 	backup, err := requiredBackup(a, h.cfg.Now(), leaf)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(leaf))
-	require.NoError(t, restoreLeaf(backup, leaf, info))
+	require.NoError(t, skills.RestoreObstruction(a.Home, "leapmux", backup, info, nil))
 	restored, err := os.Lstat(leaf)
 	require.NoError(t, err)
 	assert.NotZero(t, restored.Sys().(*syscall.Win32FileAttributeData).FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY)
 	got, err := os.Readlink(leaf)
 	require.NoError(t, err)
 	assert.Equal(t, target, got)
+}
+
+func testRetiredCLIEntry(t *testing.T, path string) ManagedCLIEntry {
+	t.Helper()
+	image, err := verifiedImage(path)
+	require.NoError(t, err)
+	image.Retired = true
+	return image
 }

@@ -31,12 +31,25 @@ export function fixturePath(path: string): string {
 // must not inherit those commands as external entries on its own PATH.
 function separateAccountEnv(base: Record<string, string>) {
   const home = suiteDevtoolsHome()
-  const suiteBin = process.platform === 'win32'
+  const windows = process.platform === 'win32'
+  const suiteBin = windows
     ? join(home, 'localdata', 'LeapMux', 'bin')
     : join(home, '.local', 'bin')
+  const normalizedSuiteBin = windows
+    ? suiteBin.toLowerCase()
+    : suiteBin
+  const pathKey = windows
+    ? (Object.keys(base).find(key => key.toLowerCase() === 'path') ?? 'PATH')
+    : 'PATH'
+  const filtered = (base[pathKey] ?? '')
+    .split(delimiter)
+    .filter(dir => (windows
+      ? dir.toLowerCase()
+      : dir) !== normalizedSuiteBin)
+    .join(delimiter)
   return {
     ...base,
-    PATH: (base.PATH ?? '').split(delimiter).filter(dir => dir !== suiteBin).join(delimiter),
+    [pathKey]: filtered,
   }
 }
 

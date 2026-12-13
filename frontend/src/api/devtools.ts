@@ -9,33 +9,17 @@ import type {
   SetDevtoolsResponse,
 } from '~/generated/proto/leapmux/v1/setup_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
-import { assembleMachines, VERIFY_MACHINE } from '~/components/settings/devtools/repair'
+import type { SetupMachine } from '~/lib/devtoolsRepair'
+import { VERIFY_MACHINE } from '~/lib/devtoolsRepair'
 import { formatErrorMessage } from '~/lib/errors'
 import { listAllWorkers } from '~/lib/listAllWorkers'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { isCurrentLocalWorker } from '~/lib/sshGateways'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { desktopSetup, isTauriApp } from './platformBridge'
+import { desktopSetup, getCapabilities, isTauriApp, localWorkerId } from './platformBridge'
 import { workerSystem } from './workerRpc'
 
-export type { DevtoolsStatus }
-
-export interface SetupMachine {
-  route: string
-  workerId?: string | undefined
-  /** Worker routes represented by this Desktop row after deduplication. */
-  aliasWorkerIds?: string[] | undefined
-  /** Worker IDs excluded before inspection by the current Desktop locality check. */
-  localWorkerAliasIds?: string[] | undefined
-  /** Label shown when the Worker and its installation have no display name. */
-  label: string
-  workerName?: string | undefined
-  os: string
-  online: boolean
-  status?: DevtoolsStatus | undefined
-  loading: boolean
-  error?: string | undefined
-}
+export type { DevtoolsStatus, SetupMachine }
 
 export interface SetupDiscovery {
   machines: SetupMachine[]
@@ -58,7 +42,9 @@ export interface DevtoolsClient {
 }
 
 export function devtoolsClient(workerId?: string): DevtoolsClient {
-  if (!workerId) {
+  if (workerId === '')
+    throw new Error(VERIFY_MACHINE)
+  if (workerId === undefined) {
     if (!isTauriApp())
       throw new Error('Open LeapMux Desktop to reach this computer.')
     return {
@@ -146,11 +132,8 @@ export async function inspectMachines(
           ...remoteMachines,
         ]
       : [...remoteMachines]
-    // The panel checks each route's freshness before assembling Desktop aliases.
     return {
-      machines: passive
-        ? assembleMachines(machines)
-        : machines,
+      machines,
       listingError,
     }
   }
@@ -166,10 +149,20 @@ export async function inspectMachines(
   const workerJob = (async () => {
     try {
       const workers = await listAllWorkers(signal)
+      const caps = desktop
+        ? getCapabilities()
+        : undefined
+      const currentLocalId = caps
+        ? localWorkerId(caps)
+        : ''
       const nextRemote: SetupMachine[] = []
       const nextExcluded: string[] = []
       for (const w of workers) {
-        if (desktop && isCurrentLocalWorker(workers, w.id)) {
+        const isLocal = desktop && Boolean(w.id) && (
+          (currentLocalId !== '' && w.id === currentLocalId)
+          || (Boolean(caps?.localSolo) && w.autoRegistered)
+        )
+        if (isLocal) {
           nextExcluded.push(w.id)
           continue
         }

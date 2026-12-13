@@ -132,7 +132,7 @@ type Config struct {
 
 // Host manages Developer Tools and Worker Agent Skills state for one OS account.
 type Host struct {
-	writeCLI          func(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (ManagedCLIEntry, *ManagedCLIEntry, error)
+	writeCLI          func(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (cliWriteResult, error)
 	saveState         func(Account, AccountState) error
 	cfg               Config
 	nativeEnvironment bool

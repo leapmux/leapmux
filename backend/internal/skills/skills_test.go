@@ -370,16 +370,11 @@ func TestInstallStatusDriftAndUninstall(t *testing.T) {
 	_, err = Install(dir, []string{"  "}, Options{})
 	require.Error(t, err)
 
-	// SyncEnabled skips modified skills without clobbering user edits.
-	syncOut, err := SyncEnabled(dir, []string{"leapmux"}, false)
+	// SkipProtected skips modified skills without clobbering user edits.
+	syncOut, err := Install(dir, []string{"leapmux"}, Options{SkipProtected: true})
 	require.NoError(t, err)
 	require.Len(t, syncOut, 1)
 	assert.Equal(t, ActionSkippedModified, syncOut[0].Action)
-
-	// Empty SyncEnabled returns nil, nil.
-	emptyOut, err := SyncEnabled(dir, nil, false)
-	require.NoError(t, err)
-	assert.Nil(t, emptyOut)
 
 	// Force overwrites and restores up_to_date.
 	outcomes, err = Install(dir, []string{"leapmux"}, Options{Force: true})
@@ -964,7 +959,7 @@ func TestWriteSkillFiles_NonCanonicalKeyAndSkipsUnchangedFiles(t *testing.T) {
 	oldTime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 	require.NoError(t, os.Chtimes(openAIPath, oldTime, oldTime))
 
-	require.NoError(t, writeSkillFiles(dir, review, nil))
+	require.NoError(t, writeSkillFiles(dir, review, false, nil))
 	assert.FileExists(t, filepath.Join(skillDir, "SKILL.md"))
 	fi, err := os.Stat(openAIPath)
 	require.NoError(t, err)
@@ -1638,7 +1633,7 @@ func TestWriteSkillFilesRetirement(t *testing.T) {
 	require.NoError(t, os.Chmod(parent, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
 	var changed []ChangedFile
-	err = writeSkillFiles(dir, s, &changed)
+	err = writeSkillFiles(dir, s, true, &changed)
 	require.Error(t, err)
 }
 
@@ -1685,7 +1680,7 @@ func TestRestoreBackup(t *testing.T) {
 				require.NoError(t, os.CopyFS(backup, os.DirFS(leaf)))
 			}
 			var changes []ChangedFile
-			err := writeSkillFilesWith(dir, skill, &changes, func(root *os.Root, rel string, raw []byte, mode os.FileMode) error {
+			err := writeSkillFilesWith(dir, skill, true, &changes, func(root *os.Root, rel string, raw []byte, mode os.FileMode) error {
 				if rel == MarkerFileName || scenario == "first file" || (scenario == "new parent" || scenario == "existing parent") && filepath.Dir(rel) == "agents" {
 					return os.ErrPermission
 				}
@@ -1799,7 +1794,7 @@ func TestRestoreBackup(t *testing.T) {
 			if off {
 				apply = Uninstall
 			}
-			_, err = apply(dir, []string{skill.Name}, Options{ChangedFiles: &files})
+			_, err = apply(dir, []string{skill.Name}, Options{Strict: true, ChangedFiles: &files})
 			require.ErrorIs(t, err, os.ErrPermission)
 			require.NotEmpty(t, files)
 			assert.NoFileExists(t, filepath.Join(leaf, "a", "old"))
@@ -1817,7 +1812,7 @@ func TestRestoreBackup(t *testing.T) {
 				}
 			}
 			require.NoError(t, os.Chmod(blocked, 0o700))
-			_, err = apply(dir, []string{skill.Name}, Options{ChangedFiles: &files})
+			_, err = apply(dir, []string{skill.Name}, Options{Strict: true, ChangedFiles: &files})
 			require.NoError(t, err)
 		})
 	}
@@ -1883,4 +1878,138 @@ func TestUninstallModifiedTracked(t *testing.T) {
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(leaf, MarkerFileName))
 	assert.FileExists(t, filepath.Join(leaf, "extra"))
+}
+
+func TestInspectMarkerFilesDeterministic(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	skill, ok := Lookup("leapmux")
+	require.True(t, ok)
+	_, err := Install(dir, []string{skill.Name}, Options{})
+	require.NoError(t, err)
+
+	leaf := filepath.Join(dir, skill.Name)
+	// Two extra tracked files failing with different errors (size limit vs unreadable/missing path).
+	// Oversize files trigger ErrManagedFileTooLarge deterministically across OSes.
+	oversize := make([]byte, maxManagedFileBytes+1)
+	for _, name := range []string{"a_extra.txt", "b_extra.txt", "c_extra.txt", "z_extra.txt"} {
+		require.NoError(t, os.WriteFile(filepath.Join(leaf, name), oversize, 0o600))
+	}
+	manifest := map[string]string{}
+	for _, f := range skill.Files {
+		manifest[f.RelPath] = f.ContentHash
+	}
+	for _, name := range []string{"a_extra.txt", "b_extra.txt", "c_extra.txt", "z_extra.txt"} {
+		manifest[name] = sha256Hex([]byte(name))
+	}
+	marker, err := RecordBytes(NewMarker(skill, manifest))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(leaf, MarkerFileName), marker, 0o600))
+
+	first := InspectOne(dir, skill)
+	require.Error(t, first.InspectErr)
+	for range 40 {
+		got := InspectOne(dir, skill)
+		require.Error(t, got.InspectErr)
+		assert.Equal(t, first.State, got.State)
+		assert.Equal(t, first.InspectErr.Error(), got.InspectErr.Error())
+	}
+}
+
+func TestProbeUserTargetDir(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+
+	agentsDir, err := UserTargetDir(home, TargetAgents, os.Getenv)
+	require.NoError(t, err)
+	present, err := ProbeUserTargetDir(TargetAgents, agentsDir)
+	require.NoError(t, err)
+	assert.True(t, present, "TargetAgents is always detected even when absent")
+
+	claudeDir, err := UserTargetDir(home, TargetClaude, os.Getenv)
+	require.NoError(t, err)
+	present, err = ProbeUserTargetDir(TargetClaude, claudeDir)
+	require.NoError(t, err)
+	assert.False(t, present)
+	// Ordinary regular file at ~/.claude is ignored as a non-target.
+	require.NoError(t, os.WriteFile(filepath.Dir(claudeDir), []byte("not a dir"), 0o600))
+	present, err = ProbeUserTargetDir(TargetClaude, claudeDir)
+	require.NoError(t, err)
+	assert.False(t, present, "regular file at ~/.claude must not be discovered as a skill target")
+	require.NoError(t, os.Remove(filepath.Dir(claudeDir)))
+	require.NoError(t, os.MkdirAll(filepath.Dir(claudeDir), 0o755))
+	present, err = ProbeUserTargetDir(TargetClaude, claudeDir)
+	require.NoError(t, err)
+	assert.True(t, present, "TargetClaude probes parent ~/.claude directory")
+
+	cursorDir, err := UserTargetDir(home, TargetCursor, os.Getenv)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cursorDir), 0o755))
+	present, err = ProbeUserTargetDir(TargetCursor, cursorDir)
+	require.NoError(t, err)
+	assert.False(t, present, "TargetCursor probes ~/.cursor/skills, not ~/.cursor")
+	require.NoError(t, os.WriteFile(cursorDir, []byte("not a dir"), 0o600))
+	present, err = ProbeUserTargetDir(TargetCursor, cursorDir)
+	require.NoError(t, err)
+	assert.False(t, present, "regular file at ~/.cursor/skills must not be discovered as a skill target")
+	require.NoError(t, os.Remove(cursorDir))
+	require.NoError(t, os.MkdirAll(cursorDir, 0o755))
+	present, err = ProbeUserTargetDir(TargetCursor, cursorDir)
+	require.NoError(t, err)
+	assert.True(t, present)
+
+	present, err = ProbeUserTargetDir(Target("unknown"), cursorDir)
+	require.NoError(t, err)
+	assert.False(t, present)
+}
+
+func TestStrictOptionDecoupledFromChangedFiles(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("Unix directory permissions")
+	}
+	skill, ok := Lookup("leapmux")
+	require.True(t, ok)
+
+	setupRetired := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		leaf := filepath.Join(dir, skill.Name)
+		_, err := Install(dir, []string{skill.Name}, Options{})
+		require.NoError(t, err)
+		manifest := map[string]string{}
+		for _, f := range skill.Files {
+			manifest[f.RelPath] = f.ContentHash
+		}
+		retiredDir := filepath.Join(leaf, "oldsub")
+		require.NoError(t, os.MkdirAll(retiredDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(retiredDir, "old.txt"), []byte("old"), 0o600))
+		manifest["oldsub/old.txt"] = sha256Hex([]byte("old"))
+		// Make skill outdated by changing one bundled file hash mismatch in marker?
+		// Actually, make SKILL.md match old marker hash different from current bundle so Install runs.
+		require.NoError(t, os.WriteFile(filepath.Join(leaf, "SKILL.md"), []byte("old skill"), 0o600))
+		manifest["SKILL.md"] = sha256Hex([]byte("old skill"))
+		marker, err := RecordBytes(NewMarker(skill, manifest))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(leaf, MarkerFileName), marker, 0o600))
+		require.NoError(t, os.Chmod(retiredDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(retiredDir, 0o700) })
+		return dir, retiredDir
+	}
+
+	t.Run("ChangedFiles without Strict records changes without failing on retired file removal", func(t *testing.T) {
+		t.Parallel()
+		dir, _ := setupRetired(t)
+		var files []ChangedFile
+		_, err := Install(dir, []string{skill.Name}, Options{ChangedFiles: &files})
+		require.NoError(t, err)
+		assert.NotEmpty(t, files)
+	})
+
+	t.Run("Strict without ChangedFiles fails on retired file removal", func(t *testing.T) {
+		t.Parallel()
+		dir, _ := setupRetired(t)
+		_, err := Install(dir, []string{skill.Name}, Options{Strict: true})
+		require.ErrorIs(t, err, os.ErrPermission)
+	})
 }

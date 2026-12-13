@@ -1,122 +1,192 @@
-import type { SetupMachine } from '~/api/devtools'
-import type { CapabilityKey } from '~/components/settings/devtools/repair'
+import type { CapabilityKey, SetupMachine } from '~/lib/devtoolsRepair'
 import type { WorkerTrustScope } from '~/lib/workerTrustScope'
-import { batch, createSignal } from 'solid-js'
-import { issueCount, verifiedMachine } from '~/components/settings/devtools/repair'
+import { createSignal } from 'solid-js'
 import { SetupCapabilityState } from '~/generated/proto/leapmux/v1/setup_pb'
+import { assembleMachines, issueCount, verifiedMachine } from '~/lib/devtoolsRepair'
+import { getOrCreate } from '~/lib/getOrCreate'
 
-interface MachineIssues {
-  destinationId: string
+interface DestinationAttention {
+  primaryRoute: string
+  routes: ReadonlySet<string>
   affectedCapabilities: ReadonlySet<CapabilityKey>
 }
 
 const capabilityKeys = ['terminal', 'agents'] as const
 
 function createAttention(signal: AbortSignal) {
-  const [issuesByRoute, setIssuesByRoute] = createSignal<ReadonlyMap<string, MachineIssues>>(new Map())
-  const foregroundDestinations = new Map<string, string>()
+  const [byDestination, setByDestination] = createSignal<ReadonlyMap<string, DestinationAttention>>(new Map())
+  const foregroundRoutes = new Set<string>()
+  const foregroundDestinations = new Set<string>()
   let listed = false
   let passive: Promise<void> | undefined
   signal.addEventListener('abort', () => {
+    foregroundRoutes.clear()
     foregroundDestinations.clear()
-    setIssuesByRoute(new Map())
+    setByDestination(new Map())
   }, { once: true })
 
-  function record(machine: SetupMachine, background = false) {
+  function applyMachine(next: Map<string, DestinationAttention>, machine: SetupMachine, background: boolean): boolean {
     const { status, route, aliasWorkerIds = [] } = machine
     if (signal.aborted || !status || !verifiedMachine(machine))
-      return
+      return false
     const { destinationId } = status
-    // Desktop can establish the destination match before discovery publishes its Worker aliases.
-    if (background && (foregroundDestinations.has(route)
-      || foregroundDestinations.get('desktop') === destinationId
-      || (route === 'desktop' && Array.from(foregroundDestinations.values()).includes(destinationId)))) {
-      return
-    }
+    if (background && (foregroundRoutes.has(route) || foregroundDestinations.has(destinationId)))
+      return false
     if (!background) {
-      foregroundDestinations.set(route, destinationId)
+      foregroundRoutes.add(route)
+      foregroundDestinations.add(destinationId)
       for (const alias of aliasWorkerIds)
-        foregroundDestinations.set(alias, destinationId)
+        foregroundRoutes.add(alias)
     }
 
-    setIssuesByRoute((current) => {
-      const replacedRoutes = new Set([
-        route,
-        ...aliasWorkerIds.filter(alias => !background || !foregroundDestinations.has(alias)),
-      ])
-      if (route === 'desktop') {
-        for (const [previousRoute, previousIssues] of current) {
-          if (previousIssues.destinationId === destinationId)
-            replacedRoutes.add(previousRoute)
-        }
-      }
-      else if (current.get('desktop')?.destinationId === destinationId) {
-        replacedRoutes.add('desktop')
-      }
-      const affectedCapabilities = new Set<CapabilityKey>()
-      for (const cap of capabilityKeys) {
-        const update = status[cap]
-        if (update?.state === SetupCapabilityState.ON) {
-          if (issueCount(update) > 0)
-            affectedCapabilities.add(cap)
-        }
-        else if (update?.state !== SetupCapabilityState.OFF) {
-          for (const previousRoute of replacedRoutes) {
-            const previous = current.get(previousRoute)
-            if (previous?.destinationId === destinationId && previous.affectedCapabilities.has(cap))
-              affectedCapabilities.add(cap)
-          }
-        }
-      }
+    const claimedRoutes = [
+      route,
+      ...aliasWorkerIds.filter(alias => !background || !foregroundRoutes.has(alias)),
+    ]
 
+    // Detach claimed routes from any other destination they previously identified.
+    for (const [otherId, entry] of next) {
+      if (otherId === destinationId)
+        continue
+      let moved = false
+      for (const claimed of claimedRoutes) {
+        if (entry.routes.has(claimed)) {
+          moved = true
+          break
+        }
+      }
+      if (!moved)
+        continue
+      const remaining = new Set(entry.routes)
+      for (const claimed of claimedRoutes)
+        remaining.delete(claimed)
+      if (remaining.size === 0) {
+        next.delete(otherId)
+      }
+      else {
+        const primaryRoute = remaining.has(entry.primaryRoute)
+          ? entry.primaryRoute
+          : remaining.values().next().value!
+        next.set(otherId, { ...entry, primaryRoute, routes: remaining })
+      }
+    }
+
+    const previous = next.get(destinationId)
+    const affectedCapabilities = new Set<CapabilityKey>()
+    for (const cap of capabilityKeys) {
+      const update = status[cap]
+      if (update?.state === SetupCapabilityState.ON) {
+        if (issueCount(update) > 0)
+          affectedCapabilities.add(cap)
+      }
+      else if (update?.state !== SetupCapabilityState.OFF) {
+        if (previous?.affectedCapabilities.has(cap))
+          affectedCapabilities.add(cap)
+      }
+    }
+
+    if (affectedCapabilities.size) {
+      const routes = new Set(previous?.routes)
+      for (const claimed of claimedRoutes)
+        routes.add(claimed)
+      next.set(destinationId, { primaryRoute: route, routes, affectedCapabilities })
+    }
+    else {
+      next.delete(destinationId)
+    }
+    return true
+  }
+
+  function record(machine: SetupMachine, background = false) {
+    if (signal.aborted || !machine.status || !verifiedMachine(machine))
+      return
+    setByDestination((current) => {
       const next = new Map(current)
-      for (const previousRoute of replacedRoutes)
-        next.delete(previousRoute)
-      if (affectedCapabilities.size)
-        next.set(route, { destinationId, affectedCapabilities })
-      return next
+      return applyMachine(next, machine, background)
+        ? next
+        : current
     })
   }
 
   function replace(machines: SetupMachine[], complete: boolean) {
-    batch(() => {
+    if (signal.aborted)
+      return
+    setByDestination((current) => {
+      const next = new Map(current)
+      let changed = false
       for (const row of machines)
-        record(row)
+        changed = applyMachine(next, row, false) || changed
       if (complete) {
         const present = new Set(machines.map(m => m.route))
-        setIssuesByRoute(current => new Map([...current].filter(([route]) => present.has(route))))
+        for (const [destId, entry] of next) {
+          const remaining = new Set<string>()
+          for (const r of entry.routes) {
+            if (present.has(r))
+              remaining.add(r)
+          }
+          if (remaining.size === 0) {
+            next.delete(destId)
+            changed = true
+          }
+          else if (remaining.size !== entry.routes.size || !remaining.has(entry.primaryRoute)) {
+            const primaryRoute = remaining.has(entry.primaryRoute)
+              ? entry.primaryRoute
+              : remaining.values().next().value!
+            next.set(destId, { ...entry, primaryRoute, routes: remaining })
+            changed = true
+          }
+        }
         // A completed panel listing supersedes the passive listing, even for removed rows.
         listed = true
       }
+      return changed
+        ? next
+        : current
     })
   }
 
   function check(read: () => Promise<SetupMachine[]>) {
-    if (!signal.aborted && !listed) {
-      passive ??= read().then((machines) => {
-        if (!listed) {
-          for (const row of machines)
-            record(row, true)
+    if (!signal.aborted && !listed && !passive) {
+      const flight = read().then((machines) => {
+        if (!listed && !signal.aborted) {
+          setByDestination((current) => {
+            const next = new Map(current)
+            let changed = false
+            for (const row of machines)
+              changed = applyMachine(next, row, true) || changed
+            return changed
+              ? next
+              : current
+          })
         }
       }).catch(() => {
+        // Allow a later open to retry after a transient failure.
+        if (passive === flight)
+          passive = undefined
         // The panel offers Retry. Opening an unrelated menu stays silent.
       })
+      passive = flight
     }
     return passive
   }
-  const routes = () => new Set(issuesByRoute().keys())
+
+  let cachedMap: ReadonlyMap<string, DestinationAttention> | undefined
+  let cachedRoutes: ReadonlySet<string> = new Set()
+  const routes = (): ReadonlySet<string> => {
+    const current = byDestination()
+    if (current !== cachedMap) {
+      cachedMap = current
+      cachedRoutes = new Set(Array.from(current.values(), entry => entry.primaryRoute))
+    }
+    return cachedRoutes
+  }
   return { routes, record, replace, check }
 }
 
 const sessions = new WeakMap<AbortSignal, ReturnType<typeof createAttention>>()
 
 export function devtoolsAttention(signal: AbortSignal) {
-  let state = sessions.get(signal)
-  if (!state) {
-    state = createAttention(signal)
-    sessions.set(signal, state)
-  }
-  return state
+  return getOrCreate(sessions, signal, () => createAttention(signal))
 }
 
 export function checkDevtoolsAttention(scope: WorkerTrustScope) {
@@ -125,6 +195,6 @@ export function checkDevtoolsAttention(scope: WorkerTrustScope) {
   void devtoolsAttention(scope.signal).check(async () => {
     const { inspectMachines } = await import('~/api/devtools')
     scope.signal.throwIfAborted()
-    return (await inspectMachines(scope.signal, undefined, true)).machines
+    return assembleMachines((await inspectMachines(scope.signal, undefined, true)).machines)
   })
 }

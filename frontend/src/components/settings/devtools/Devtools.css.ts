@@ -384,7 +384,6 @@ globalStyle(`${footerRow} td:empty`, {
   },
 })
 
-globalStyle(`${fleetTable} button > span > span[aria-hidden="true"]`, { display: 'none' })
 globalStyle(`${switchCell} button.outline`, {
   padding: 'var(--space-1) var(--space-2)',
   fontSize: 'var(--text-8)',

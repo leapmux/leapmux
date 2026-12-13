@@ -323,7 +323,7 @@ func (a *App) claimSetupSuggestion(ctx context.Context, binding, requestID strin
 		return nil, errors.New("request id is invalid")
 	}
 	return runDesktopSetup(ctx, a, binding, func(ctx context.Context, host *devtools.Host, _ string) (*desktoppb.ClaimSetupSuggestionResponse, error) {
-		claimed, err := a.setupClaims.claim(ctx, setupClaimKey{binding, requestID}, host.ClaimSuggestion)
+		claimed, err := a.setupClaims.claim(ctx, setupClaimKey{binding, requestID}, host.ClaimDesktopSuggestion)
 		return &desktoppb.ClaimSetupSuggestionResponse{Claimed: claimed}, err
 	})
 }

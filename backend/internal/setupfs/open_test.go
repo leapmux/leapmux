@@ -25,6 +25,13 @@ func TestOpenRegularFile(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, file)
 
+	sub := filepath.Join(dir, "sub")
+	require.NoError(t, os.MkdirAll(sub, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "sub"), []byte("nested"), 0o600))
+	file, err = OpenRegularFile(sub + string(os.PathSeparator))
+	require.Error(t, err)
+	assert.Nil(t, file)
+
 	require.NoError(t, os.WriteFile(path, []byte("profile contents"), 0o600))
 	file, err = OpenRegularFile(path)
 	require.NoError(t, err)

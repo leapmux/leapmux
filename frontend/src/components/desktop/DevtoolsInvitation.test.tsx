@@ -284,4 +284,27 @@ describe('DevtoolsInvitation', () => {
       }),
     )
   })
+
+  it('accepts a desktop reply whose local workerId appeared during setup', async () => {
+    mocks.getDevtools.mockResolvedValueOnce({
+      status: setupHost('local', {
+        workerId: '',
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    mocks.setDevtools.mockResolvedValueOnce(create(SetDevtoolsResponseSchema, {
+      status: setupHost('local', {
+        workerId: 'w-local',
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+        agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.ON, notes: [] },
+      }),
+      warnings: ['Check Fish configuration'],
+    }))
+
+    render(() => <DevtoolsInvitation ready={true} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    await screen.findByText('Developer tools set up.')
+    expect(screen.getByText('Check Fish configuration')).toBeInTheDocument()
+  })
 })

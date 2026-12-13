@@ -128,8 +128,8 @@ func TestInstallCLI_ForeignConflictAndResolve(t *testing.T) {
 	assert.Equal(t, "foreign regular tool", string(gotRegular))
 
 	if runtime.GOOS != "windows" {
-		h.writeCLI = func(string, string, string, ManagedCLIEntry, bool) (ManagedCLIEntry, *ManagedCLIEntry, error) {
-			return ManagedCLIEntry{}, nil, os.ErrPermission
+		h.writeCLI = func(string, string, string, ManagedCLIEntry, bool) (cliWriteResult, error) {
+			return cliWriteResult{}, os.ErrPermission
 		}
 		failed, writeErr := h.Set(t.Context(), &pb.SetDevtoolsRequest{ResolveNoteIds: conflictIDs[:1]})
 		assert.True(t, writeErr != nil || failed.GetApplyError() != "")
@@ -262,7 +262,7 @@ func TestCLIStatusAndRepairWithLaterForeignWinner(t *testing.T) {
 	terminal := get.Status.Terminal
 	require.Len(t, terminal.CliCommands, 2)
 	assert.Equal(t, cliMissing, terminal.CliCommands[1].State)
-	assert.Equal(t, foreign, terminal.CliCommands[1].Path)
+	assert.Equal(t, dest, terminal.CliCommands[1].Path)
 	var note *pb.SetupNote
 	for _, candidate := range terminal.Notes {
 		if candidate.Path == dest {
@@ -502,7 +502,7 @@ func TestCLIProfileRepairWithForeignWinnerAndUsableManagedCommand(t *testing.T) 
 	require.NoError(t, err)
 	require.Empty(t, initial.ApplyError)
 	assert.Equal(t, cliCurrent, initial.Status.Terminal.CliCommands[1].State)
-	assert.Equal(t, winner, initial.Status.Terminal.CliCommands[1].Path)
+	assert.Equal(t, filepath.Join(userCommandDir(a), "lmx"), initial.Status.Terminal.CliCommands[1].Path)
 	assert.False(t, initial.TerminalConfigured)
 
 	h.cfg.Shells = func() shelldiscovery.Inventory {
@@ -520,4 +520,43 @@ func TestCLIProfileRepairWithForeignWinnerAndUsableManagedCommand(t *testing.T) 
 	require.Len(t, repaired.Status.Terminal.Shells, 1)
 	assert.True(t, repaired.Status.Terminal.Shells[0].Configured)
 	assert.True(t, repaired.TerminalConfigured)
+}
+
+func TestInstallCLIBinary_RequireVacantUnix(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix symlink vacancy check")
+	}
+	_, a := newTestHost(t)
+	source := filepath.Join(a.Home, "source")
+	testutil.WriteExecutable(t, source, "bundled")
+	binDir := userCommandDir(a)
+	require.NoError(t, os.MkdirAll(binDir, 0o700))
+	dest := filepath.Join(binDir, commandFilename("lmx"))
+	testutil.WriteExecutable(t, dest, "concurrent foreign binary")
+
+	_, err := installCLIBinary(binDir, "lmx", source, ManagedCLIEntry{}, true)
+	require.ErrorIs(t, err, os.ErrExist)
+	raw, readErr := os.ReadFile(dest)
+	require.NoError(t, readErr)
+	assert.Equal(t, "concurrent foreign binary", string(raw))
+}
+
+func TestInstallCLI_ForceDoesNotSilentlySkipBlockedConflict(t *testing.T) {
+	t.Parallel()
+	h, a := newTestHost(t)
+	source := filepath.Join(a.Home, "source")
+	testutil.WriteExecutable(t, source, "bundled")
+	h.cfg.CommandSource = source
+	binDir := userCommandDir(a)
+	// A directory occupying the destination produces an errorNote cliConflict.
+	require.NoError(t, os.MkdirAll(filepath.Join(binDir, commandFilename("lmx")), 0o700))
+
+	on := true
+	res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on, Force: true})
+	require.NoError(t, err)
+	assert.NotEmpty(t, res.ApplyError)
+	state, err := readAccountState(a)
+	require.NoError(t, err)
+	assert.False(t, state.TerminalEnabled)
 }

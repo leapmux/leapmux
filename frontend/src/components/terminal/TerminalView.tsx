@@ -636,7 +636,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   // this container and mounts another for the same id, and the pool's
   // coalesced reconcile already keeps that transient safe — unmount-driven
   // release is owned solely by disposeTerminalInstance (guarded by the
-  // element-`isConnected` check below), so a move never releases.
+  // element-`isConnected` check above), so a move never releases.
   //
   // `instances.get` is read non-reactively: the entry is created by `onMount`
   // above, which — being registered before this effect — always runs first, so

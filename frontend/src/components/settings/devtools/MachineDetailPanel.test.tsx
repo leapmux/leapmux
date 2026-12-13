@@ -93,7 +93,6 @@ describe('MachineDetailPanel', () => {
         agents: {
           capability: SetupCapability.AGENTS,
           state: SetupCapabilityState.ON,
-          installedSkills: 6,
           totalSkills: 7,
           skillTargets: ['agents'],
           notes: [
@@ -178,7 +177,6 @@ describe('MachineDetailPanel', () => {
         agents: {
           capability: SetupCapability.AGENTS,
           state: SetupCapabilityState.OFF,
-          installedSkills: 0,
           totalSkills: 7,
           skillTargets: ['agents'],
           notes: [
@@ -545,5 +543,78 @@ describe('MachineDetailPanel', () => {
     expect(resolve).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: /Confirm fix/ }))
     expect(resolve).toHaveBeenCalledOnce()
+  })
+
+  it('explains an empty modified skill diff instead of reporting that the copy changed', async () => {
+    const path = '/home/dev/.agents/skills/leapmux/SKILL.md'
+    const machine: SetupMachine = {
+      route: 'desktop',
+      label: 'Studio',
+      loading: false,
+      online: true,
+      os: 'linux',
+      status: setupHost('here', {
+        agents: {
+          state: SetupCapabilityState.ON,
+          notes: [
+            {
+              id: 'skill:agents:leapmux',
+              path,
+              skillTarget: 'agents',
+              skillName: 'leapmux',
+              severity: SetupNoteSeverity.WARNING,
+              kind: SetupNoteKind.SKILL_EDITED,
+              canResolve: true,
+              canDiff: true,
+            },
+          ],
+        },
+      }),
+    }
+    const onLoadDiff = vi.fn().mockResolvedValueOnce([
+      create(SetupSkillDiffSchema, {
+        name: 'leapmux',
+        target: 'agents',
+        state: 'modified',
+        path,
+        files: [],
+      }),
+    ])
+    render(() => <MachineDetailPanel machine={machine} isNoteResolving={() => false} onRefresh={vi.fn()} onResolveNotes={vi.fn()} onLoadDiff={onLoadDiff} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    await screen.findByText(/File contents match the bundled skill/)
+    expect(screen.queryByText(/Refresh to check again/)).not.toBeInTheDocument()
+  })
+
+  it('uses a whitespace-free id and aria-controls when shell profilePath contains spaces', () => {
+    const machine: SetupMachine = {
+      route: 'desktop',
+      label: 'Studio',
+      loading: false,
+      online: true,
+      os: 'windows',
+      status: setupHost('here', {
+        terminal: {
+          state: SetupCapabilityState.ON,
+          shells: [
+            {
+              shell: SetupShell.POWERSHELL,
+              label: 'PowerShell',
+              profilePath: 'C:\\Users\\Jane Doe\\Documents\\PowerShell\\profile.ps1',
+              includeLine: '. "C:\\Users\\Jane Doe\\AppData\\Local\\LeapMux\\shell\\init.ps1"',
+              configured: true,
+              lineManaged: true,
+            },
+          ],
+        },
+      }),
+    }
+    render(() => <MachineDetailPanel machine={machine} isNoteResolving={() => false} onRefresh={vi.fn()} onResolveNotes={vi.fn()} onLoadDiff={vi.fn()} onClose={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'Show startup line' })
+    const controlsId = button.getAttribute('aria-controls')
+    expect(controlsId).toBeTruthy()
+    expect(controlsId).not.toMatch(/\s/)
+    fireEvent.click(button)
+    expect(document.getElementById(controlsId!)).toBeInTheDocument()
   })
 })

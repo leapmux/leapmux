@@ -119,7 +119,6 @@ describe('DevtoolsControl', () => {
         agents: {
           capability: SetupCapability.AGENTS,
           state: SetupCapabilityState.ON,
-          installedSkills: 7,
           totalSkills: 7,
           skillTargets: ['agents'],
           notes: [],
@@ -136,7 +135,6 @@ describe('DevtoolsControl', () => {
         agents: {
           capability: SetupCapability.AGENTS,
           state: SetupCapabilityState.OFF,
-          installedSkills: 0,
           totalSkills: 7,
           skillTargets: ['agents'],
           notes: [],
@@ -193,7 +191,6 @@ describe('DevtoolsControl', () => {
             state: req.agents === true
               ? SetupCapabilityState.ON
               : base.agents?.state ?? SetupCapabilityState.OFF,
-            installedSkills: req.agents ? 7 : 0,
             totalSkills: 7,
             skillTargets: ['agents'],
             notes: [],
@@ -297,7 +294,6 @@ describe('DevtoolsControl', () => {
         agents: {
           capability: SetupCapability.AGENTS,
           state: SetupCapabilityState.ON,
-          installedSkills: 6,
           totalSkills: 7,
           skillTargets: ['agents'],
           notes: [
@@ -1025,6 +1021,7 @@ describe('DevtoolsControl', () => {
     expect(mocks.setCall).toHaveBeenCalledOnce()
     expect(mocks.setCall.mock.calls[0]?.[1]).toEqual({
       resolveNoteIds: notes.map(n => n.id),
+      expectedDestinationId: 'desktop',
     })
     expect(screen.queryByText('/backup')).toBeNull()
     fireEvent.click(changes)
@@ -1075,6 +1072,7 @@ describe('DevtoolsControl', () => {
     fireEvent.click(fix)
     await waitFor(() => expect(mocks.setCall).toHaveBeenCalledWith(undefined, {
       resolveNoteIds: ['safe'],
+      expectedDestinationId: 'here',
     }, expect.anything()))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Fix' })).toBeNull())
     expect(screen.getByRole('button', { name: 'Studio' })).toHaveFocus()
@@ -1733,5 +1731,122 @@ describe('DevtoolsControl', () => {
     controller.abort()
     expect(screen.queryByText('/private/backup')).toBeNull()
     expect(screen.queryByRole('switch')).toBeNull()
+  })
+
+  it('accepts a desktop SetDevtools reply when the local workerId appears mid-flight', async () => {
+    const initial = makeMachine({
+      route: 'desktop',
+      label: 'This computer',
+      status: setupHost('dest-local', {
+        workerId: '',
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [initial],
+    })
+    mocks.setCall.mockResolvedValueOnce(create(SetDevtoolsResponseSchema, {
+      status: setupHost('dest-local', {
+        workerId: 'w-local',
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+      }),
+      warnings: ['Local Worker started'],
+    }))
+
+    render(() => <DevtoolsControl />)
+    fireEvent.click(await screen.findByRole('switch', { name: 'This computer Terminal' }))
+    await screen.findByText('Local Worker started')
+    expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toBeChecked()
+    expect(screen.queryByText(/verify this machine/i)).not.toBeInTheDocument()
+  })
+
+  it('preserves explicit ARIA table roles on loading, offline, error, detail, result, and footer rows', async () => {
+    const online = makeMachine({
+      route: 'desktop',
+      label: 'Studio',
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    const offline = makeMachine({
+      route: 'w-off',
+      workerId: 'w-off',
+      label: 'Offline box',
+      online: false,
+      status: undefined,
+    })
+    const failed = makeMachine({
+      route: 'w-err',
+      workerId: 'w-err',
+      label: 'Failed box',
+      status: undefined,
+      error: 'unreachable',
+    })
+    const secondOnline = makeMachine({
+      route: 'w-two',
+      workerId: 'w-two',
+      label: 'Build box',
+      status: setupHost('dest-two', {
+        workerId: 'w-two',
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
+      }),
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [online, secondOnline, offline, failed],
+    })
+    mocks.setCall.mockResolvedValueOnce(create(SetDevtoolsResponseSchema, {
+      status: setupHost('dest-local', {
+        terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+      }),
+      changes: [
+        {
+          summary: 'Installed CLI',
+          paths: ['/bin/lmx'],
+        },
+      ],
+    }))
+
+    render(() => <DevtoolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Studio' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Studio Terminal' }))
+    await screen.findByRole('button', { name: 'Changes (1)' })
+
+    const table = screen.getByRole('table')
+    for (const group of Array.from(table.querySelectorAll('thead, tbody, tfoot')))
+      expect(group).toHaveAttribute('role', 'rowgroup')
+    for (const row of Array.from(table.querySelectorAll('tr')))
+      expect(row).toHaveAttribute('role', 'row')
+    for (const cell of Array.from(table.querySelectorAll('td')))
+      expect(cell).toHaveAttribute('role', 'cell')
+  })
+
+  it('recovers focus to the machine button when clicking Retry disconnects the Retry button', async () => {
+    const failed = makeMachine({
+      route: 'w-err',
+      workerId: 'w-err',
+      label: 'Failed box',
+      status: undefined,
+      error: 'unreachable',
+    })
+    const retryCheck = deferred<SetupMachine>()
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [failed],
+    })
+    mocks.inspectMachine.mockReturnValueOnce(retryCheck.promise)
+
+    render(() => <DevtoolsControl />)
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    retry.focus()
+    expect(retry).toHaveFocus()
+    fireEvent.click(retry)
+    expect(retry).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Failed box' })).toHaveFocus()
+    retryCheck.resolve({
+      ...failed,
+      loading: false,
+      error: undefined,
+      status: setupHost('w-err'),
+    })
+    await settle()
   })
 })

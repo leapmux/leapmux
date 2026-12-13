@@ -1,14 +1,12 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { CapabilityKey, DestinationIdentity } from './repair'
-import type { SetupMachine } from '~/api/devtools'
 import type {
   DevtoolsStatus,
   SetDevtoolsRequestSchema,
   SetDevtoolsResponse,
-  SetupCapabilityStatus,
   SetupNote,
   SetupSkillDiff,
 } from '~/generated/proto/leapmux/v1/setup_pb'
+import type { CapabilityKey, DestinationIdentity, SetupMachine } from '~/lib/devtoolsRepair'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -19,30 +17,27 @@ import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-po
 import { batch, createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
 import { devtoolsClient, inspectMachine, inspectMachines } from '~/api/devtools'
 import { Alert } from '~/components/common/Alert'
-import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
 import { clearDevtoolsTarget, devtoolsTarget } from '~/components/shell/UserMenuState'
-import { statusConnected, statusDisconnected } from '~/components/workers/workerSection.css'
 import { useAuth } from '~/context/AuthContext'
 import { SetupCapabilityState } from '~/generated/proto/leapmux/v1/setup_pb'
+import { assembleMachines, capabilityLabels, formatMachineOS, issueCount, repairPlan, sameRouteDestination, selectionKey, verifiedMachine, VERIFY_MACHINE } from '~/lib/devtoolsRepair'
 import { formatErrorMessage, isAbortError } from '~/lib/errors'
+import { createKeyedElementRefs } from '~/lib/keyedElementRefs'
+import { createKeyedQueue } from '~/lib/keyedQueue'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { pluralize } from '~/lib/plural'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { statusDotDanger, statusDotSuccess } from '~/styles/statusDot.css'
 import { CommandSnippet } from './CommandSnippet'
 import * as styles from './Devtools.css'
-import { MachineDetailPanel, RepairButton } from './MachineDetailPanel'
-import { assembleMachines, capabilityLabels, formatMachineOS, issueCount, repairPlan, sameDestination, selectionKey, verifiedMachine, VERIFY_MACHINE } from './repair'
+import { MachineDetailPanel } from './MachineDetailPanel'
+import { RepairButton, RepairTrigger } from './RepairButton'
 
 type VerifiedResult = SetDevtoolsResponse & { status: DevtoolsStatus }
-
-interface RepairInitiator {
-  button: HTMLButtonElement
-  routes: string[]
-}
 
 interface RouteLifetime {
   workerId: string | undefined
@@ -112,19 +107,13 @@ function scopedKey(route: string, suffix: string): string {
   return `${route}:${suffix}`
 }
 
-function capabilityStatusOf(machine: SetupMachine, cap: CapabilityKey): SetupCapabilityStatus | undefined {
-  return cap === 'terminal'
-    ? machine.status?.terminal
-    : machine.status?.agents
-}
-
 function isToggleable(machine: SetupMachine, cap: CapabilityKey): boolean {
   const state = machine.status?.[cap]?.state
   return verifiedMachine(machine) && (state === SetupCapabilityState.ON || state === SetupCapabilityState.OFF)
 }
 
 function isCapabilityOn(machine: SetupMachine, cap: CapabilityKey): boolean {
-  return capabilityStatusOf(machine, cap)?.state === SetupCapabilityState.ON
+  return machine.status?.[cap]?.state === SetupCapabilityState.ON
 }
 
 function findMachineByRouteOrAlias(list: readonly SetupMachine[], route: string): SetupMachine | undefined {
@@ -132,64 +121,34 @@ function findMachineByRouteOrAlias(list: readonly SetupMachine[], route: string)
     ?? list.find(m => m.status?.workerId === route || m.aliasWorkerIds?.includes(route))
 }
 
-function createLinkedController(parentSignals: readonly (AbortSignal | undefined)[]): {
-  controller: AbortController
-  cleanup: () => void
-} {
-  const controller = new AbortController()
-  const cleanups: (() => void)[] = []
-  for (const sig of parentSignals) {
-    if (!sig)
-      continue
-    if (sig.aborted) {
-      controller.abort()
-      break
-    }
-    const onAbort = () => controller.abort()
-    sig.addEventListener('abort', onAbort, { once: true })
-    cleanups.push(() => sig.removeEventListener('abort', onAbort))
-  }
-  return {
-    controller,
-    cleanup: () => {
-      for (const fn of cleanups)
-        fn()
-    },
-  }
-}
-
 function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
   const [machines, setMachines] = createSignal<SetupMachine[]>([])
+  const machinesByRoute = createMemo(() => new Map(machines().map(m => [m.route, m])))
   const [loading, setLoading] = createSignal(true)
   const [listingError, setListingError] = createSignal<string | undefined>(undefined)
   const [selectedRoute, setSelectedRoute] = createSignal<string | null>(null)
   const [savingCells, setSavingCells] = createSignal<Record<string, boolean>>({})
   const [resolvingNotes, setResolvingNotes] = createSignal<Record<string, boolean>>({})
   const [outcomes, setOutcomes] = createSignal<Record<string, VerifiedResult>>({})
-  const buttons = new Map<string, HTMLButtonElement>()
+  const buttons = createKeyedElementRefs<string, HTMLButtonElement>()
+  let panelEl: HTMLDivElement | undefined
   let refreshButton: HTMLButtonElement | undefined
   const lifetimes = new Map<string, RouteLifetime>()
 
   let mounted = true
+  const unmountController = new AbortController()
   let refreshController: AbortController | null = null
-  const activeControllers = new Set<AbortController>()
   // Fleet and row checks share a sequence. A Set advances its route's version when it settles.
   let observationVersion = 0
   const routeVersions = new Map<string, number>()
-  const routeQueues = new Map<string, Promise<void>>()
+  const routeQueues = createKeyedQueue()
 
   const scopeSignal = untrack(() => props.scopeSignal)
-
-  function abortAllInFlight() {
-    refreshController?.abort()
-    refreshController = null
-    for (const c of activeControllers)
-      c.abort()
-    activeControllers.clear()
-  }
+  const sessionSignal = AbortSignal.any([scopeSignal, unmountController.signal])
 
   const onScopeAbort = () => {
-    abortAllInFlight()
+    refreshController?.abort()
+    refreshController = null
     setOutcomes({})
     setListingError(undefined)
     setMachines([])
@@ -199,10 +158,42 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
   onCleanup(() => {
     mounted = false
     scopeSignal.removeEventListener('abort', onScopeAbort)
-    abortAllInFlight()
+    refreshController?.abort()
+    refreshController = null
+    unmountController.abort()
   })
 
-  function replaceMachineRows(candidates: SetupMachine[], initiator?: RepairInitiator) {
+  function preservePanelFocus(
+    update: () => void,
+    preferredRoutes?: readonly string[],
+    nextMachines?: () => readonly SetupMachine[],
+  ) {
+    const active = document.activeElement instanceof HTMLElement && panelEl?.contains(document.activeElement)
+      ? document.activeElement
+      : null
+    const activeRoute = active?.closest<HTMLElement>('[data-route]')?.dataset.route
+    update()
+    if (!active || active.isConnected)
+      return
+    const current = nextMachines
+      ? nextMachines()
+      : untrack(machines)
+    const candidateRoutes = [
+      ...(activeRoute
+        ? [activeRoute]
+        : []),
+      ...(preferredRoutes ?? []),
+    ]
+    const target = candidateRoutes
+      .map(route => findMachineByRouteOrAlias(current, route))
+      .find(row => row !== undefined)
+    const fallback = target
+      ? buttons.get(target.route)
+      : refreshButton
+    fallback?.focus()
+  }
+
+  function replaceMachineRows(candidates: SetupMachine[], preferredRoutes?: readonly string[]) {
     const previousRows = new Map(machines().map(row => [row.route, row]))
     const next = assembleMachines(candidates, previousRows.get('desktop'))
     const clearResults: string[] = []
@@ -213,7 +204,7 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
       previousRows.delete(route)
       const lifetime = lifetimes.get(route)
       const destination = status && { destinationId: status.destinationId, workerId: status.workerId }
-      const changedDestination = destination && lifetime?.destination && !sameDestination(destination, lifetime.destination)
+      const changedDestination = destination && lifetime?.destination && !sameRouteDestination(route, destination, lifetime.destination)
       if (!lifetime || lifetime.workerId !== workerId || changedDestination) {
         lifetimes.set(route, { workerId, destination, writeVersion: 0 })
         if (results[route])
@@ -231,37 +222,29 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
       if (results[route])
         clearResults.push(route)
     }
-    const focused = initiator && document.activeElement === initiator.button
-    batch(() => {
-      if (clearResults.length) {
-        setOutcomes((previous) => {
-          const results = { ...previous }
-          for (const route of clearResults)
-            delete results[route]
-          return results
-        })
-      }
-      setMachines(next)
-      const selected = selectedRoute()
-      if (selected)
-        setSelectedRoute(findMachineByRouteOrAlias(next, selected)?.route ?? null)
-    })
-    if (focused && !initiator.button.isConnected) {
-      const target = initiator.routes
-        .map(route => findMachineByRouteOrAlias(next, route))
-        .find(row => row !== undefined)
-      const fallback = target
-        ? buttons.get(target.route)
-        : refreshButton
-      fallback?.focus()
-    }
+    preservePanelFocus(() => {
+      batch(() => {
+        if (clearResults.length) {
+          setOutcomes((previous) => {
+            const nextResults = { ...previous }
+            for (const route of clearResults)
+              delete nextResults[route]
+            return nextResults
+          })
+        }
+        setMachines(next)
+        const selected = untrack(selectedRoute)
+        if (selected)
+          setSelectedRoute(findMachineByRouteOrAlias(next, selected)?.route ?? null)
+      })
+    }, preferredRoutes, () => next)
     return next
   }
 
-  function replaceMachineRow(row: SetupMachine, initiator?: RepairInitiator) {
+  function replaceMachineRow(row: SetupMachine, preferredRoutes?: readonly string[]) {
     return replaceMachineRows(untrack(() => machines().map(m => m.route === row.route
       ? { ...row, localWorkerAliasIds: m.localWorkerAliasIds }
-      : m)), initiator)
+      : m)), preferredRoutes)
   }
 
   function mergeDiscoveredMachines(incoming: SetupMachine[], version: number, complete = false) {
@@ -274,7 +257,7 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
       if (stale && !existing)
         continue
       if (existing && (stale || (row.loading && existing.status)
-        || (routeQueues.has(row.route) && row.online && row.status && existing.status && sameDestination(existing.status, row.status)))) {
+        || (routeQueues.has(row.route) && row.online && row.status && existing.status && sameRouteDestination(row.route, existing.status, row.status)))) {
         next.push(row.localWorkerAliasIds
           ? { ...existing, localWorkerAliasIds: row.localWorkerAliasIds }
           : existing)
@@ -291,24 +274,24 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
   }
 
   async function refreshMachine(row: SetupMachine) {
-    if (scopeSignal.aborted || row.loading || (row.status && routeQueues.has(row.route)))
+    if (sessionSignal.aborted || row.loading || (row.status && routeQueues.has(row.route)))
       return
-    const { controller, cleanup } = createLinkedController([scopeSignal])
-    activeControllers.add(controller)
     const version = ++observationVersion
     routeVersions.set(row.route, version)
     const lifetime = lifetimes.get(row.route)
-    setMachines(prev => prev.map(m => m.route === row.route
-      ? { ...m, loading: true }
-      : m))
+    preservePanelFocus(() => {
+      setMachines(prev => prev.map(m => m.route === row.route
+        ? { ...m, loading: true }
+        : m))
+    })
     try {
-      const next = await inspectMachine(row, controller.signal)
-      if (controller.signal.aborted || lifetime !== lifetimes.get(row.route) || routeVersions.get(row.route) !== version)
+      const next = await inspectMachine(row, sessionSignal)
+      if (sessionSignal.aborted || lifetime !== lifetimes.get(row.route) || routeVersions.get(row.route) !== version)
         return
       devtoolsAttention(scopeSignal).replace(replaceMachineRow(next), false)
     }
     catch (err) {
-      if (!controller.signal.aborted && lifetime === lifetimes.get(row.route) && routeVersions.get(row.route) === version) {
+      if (!sessionSignal.aborted && lifetime === lifetimes.get(row.route) && routeVersions.get(row.route) === version) {
         replaceMachineRow({
           ...row,
           loading: false,
@@ -317,40 +300,36 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
         })
       }
     }
-    finally {
-      activeControllers.delete(controller)
-      cleanup()
-    }
   }
 
   async function refresh() {
-    if (scopeSignal.aborted)
+    if (sessionSignal.aborted)
       return
     refreshController?.abort()
-    const { controller, cleanup } = createLinkedController([scopeSignal])
+    const controller = new AbortController()
     refreshController = controller
+    const signal = AbortSignal.any([sessionSignal, controller.signal])
     setLoading(true)
     setListingError(undefined)
     const version = ++observationVersion
 
     try {
-      const result = await inspectMachines(controller.signal, (partial) => {
-        if (controller.signal.aborted)
+      const result = await inspectMachines(signal, (partial) => {
+        if (signal.aborted)
           return
         untrack(() => mergeDiscoveredMachines(partial.machines, version))
         setListingError(partial.listingError)
       })
-      if (controller.signal.aborted)
+      if (signal.aborted)
         return
       mergeDiscoveredMachines(result.machines, version, !result.listingError)
       setListingError(result.listingError)
     }
     catch (err) {
-      if (!controller.signal.aborted && !isAbortError(err))
+      if (!signal.aborted && !isAbortError(err))
         setListingError(formatErrorMessage(err))
     }
     finally {
-      cleanup()
       if (refreshController === controller) {
         refreshController = null
         setLoading(false)
@@ -383,19 +362,11 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
   }
 
   function enqueueRouteMutation(route: string, task: () => Promise<void>): Promise<void> {
-    const previous = routeQueues.get(route) ?? Promise.resolve()
-    const run = previous.then(async () => {
+    return routeQueues.run(route, async () => {
       if (!mounted || scopeSignal.aborted)
         return
       await task()
     })
-    const settled = run.then(() => undefined, () => undefined)
-    routeQueues.set(route, settled)
-    void settled.then(() => {
-      if (routeQueues.get(route) === settled)
-        routeQueues.delete(route)
-    })
-    return run
   }
 
   async function runMachineMutation(
@@ -403,51 +374,56 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
     caps: CapabilityKey[],
     ids: string[],
     buildRequest: (current: SetupMachine) => MessageInitShape<typeof SetDevtoolsRequestSchema> | null,
-    initiator?: RepairInitiator,
+    preferredRoutes?: readonly string[],
   ) {
     const { route, workerId } = machine
     const inspected = machine.status
     const lifetime = lifetimes.get(route)
-    if (!lifetime || !inspected?.destinationId || scopeSignal.aborted || caps.some(cap => isCellSaving(route, cap)) || ids.some(id => resolvingNotes()[scopedKey(route, id)]))
+    if (!lifetime || !inspected?.destinationId || sessionSignal.aborted || caps.some(cap => isCellSaving(route, cap)) || ids.some(id => resolvingNotes()[scopedKey(route, id)]))
       return
     const mark = (busy: boolean) => {
-      setSavingCells(prev => ({
-        ...prev,
-        ...Object.fromEntries(caps.map(cap => [
-          scopedKey(route, cap),
-          busy,
-        ])),
-      }))
-      setResolvingNotes(prev => ({
-        ...prev,
-        ...Object.fromEntries(ids.map(id => [
-          scopedKey(route, id),
-          busy,
-        ])),
-      }))
+      if (caps.length) {
+        setSavingCells(prev => ({
+          ...prev,
+          ...Object.fromEntries(caps.map(cap => [
+            scopedKey(route, cap),
+            busy,
+          ])),
+        }))
+      }
+      if (ids.length) {
+        setResolvingNotes(prev => ({
+          ...prev,
+          ...Object.fromEntries(ids.map(id => [
+            scopedKey(route, id),
+            busy,
+          ])),
+        }))
+      }
     }
     const writeVersion = lifetime.writeVersion
     const currentRow = () => lifetime === lifetimes.get(route)
-      ? untrack(() => machines().find(m => m.route === route))
+      ? untrack(() => machinesByRoute().get(route))
       : undefined
     mark(true)
     try {
       await enqueueRouteMutation(route, () => untrack(async () => {
         const current = currentRow()
-        if (!current?.status || !verifiedMachine(current) || !sameDestination(current.status, inspected) || writeVersion !== lifetime.writeVersion)
+        if (!current?.status || !verifiedMachine(current) || !sameRouteDestination(route, current.status, inspected) || writeVersion !== lifetime.writeVersion)
           return
         const req = buildRequest(current)
         if (!req)
           return
-        const { controller, cleanup } = createLinkedController([scopeSignal])
-        activeControllers.add(controller)
         try {
-          const result = await devtoolsClient(workerId).set(req, { signal: controller.signal })
+          const result = await devtoolsClient(workerId).set(
+            { ...req, expectedDestinationId: inspected.destinationId },
+            { signal: sessionSignal },
+          )
           const latest = currentRow()
-          if (controller.signal.aborted || !latest)
+          if (sessionSignal.aborted || !latest)
             return
           const status = result.status
-          if (!status || !sameDestination(status, inspected))
+          if (!status || !sameRouteDestination(route, status, inspected))
             throw new Error(VERIFY_MACHINE)
           routeVersions.set(route, ++observationVersion)
           const next = replaceMachineRow({
@@ -455,7 +431,7 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
             status,
             loading: false,
             error: undefined,
-          }, initiator)
+          }, preferredRoutes)
           devtoolsAttention(scopeSignal).replace(next, false)
           setOutcomes(prev => ({
             ...prev,
@@ -464,7 +440,7 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
         }
         catch (err) {
           const latest = currentRow()
-          if (!controller.signal.aborted && latest) {
+          if (!sessionSignal.aborted && latest) {
             routeVersions.set(route, ++observationVersion)
             const error = formatErrorMessage(err)
             replaceMachineRow({
@@ -474,12 +450,8 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
               error: error === VERIFY_MACHINE
                 ? error
                 : `${machinePresentation(latest).label}: ${error}. Refresh to check again.`,
-            }, initiator)
+            }, preferredRoutes)
           }
-        }
-        finally {
-          cleanup()
-          activeControllers.delete(controller)
         }
       }))
     }
@@ -489,9 +461,8 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
   }
 
   function toggleCapability(machine: SetupMachine, cap: CapabilityKey, desired: boolean) {
-    const expectedDestinationId = machine.status!.destinationId
     return runMachineMutation(machine, [cap], [], current => isToggleable(current, cap) && isCapabilityOn(current, cap) !== desired
-      ? { [cap]: desired, expectedDestinationId }
+      ? { [cap]: desired }
       : null)
   }
 
@@ -500,36 +471,30 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
     return mapWithConcurrency(targets, 4, m => untrack(() => toggleCapability(m, cap, true)))
   }
 
-  function resolveNotes(machine: SetupMachine, notes: SetupNote[], initiator: RepairInitiator) {
+  function resolveNotes(machine: SetupMachine, notes: SetupNote[], preferredRoutes?: readonly string[]) {
     const ids = notes.map(n => n.id)
     return runMachineMutation(machine, [], ids, (current) => {
       const eligible = new Set(repairPlan(current).notes.map(n => n.id))
       return ids.every(id => eligible.has(id))
         ? { resolveNoteIds: ids }
         : null
-    }, initiator)
+    }, preferredRoutes)
   }
 
   async function loadDiff(machine: SetupMachine, note: SetupNote, signal: AbortSignal): Promise<SetupSkillDiff[]> {
     if (!note.canDiff || !note.skillName || !note.skillTarget)
       throw new Error('Refresh to check again.')
-    const { controller, cleanup } = createLinkedController([scopeSignal, signal])
-    activeControllers.add(controller)
-    try {
-      const resp = await devtoolsClient(machine.workerId).diffSkills(
-        {
-          skillNames: [note.skillName],
-          targets: [note.skillTarget],
-          includeMissing: false,
-        },
-        { signal: controller.signal },
-      )
-      return resp.results
-    }
-    finally {
-      cleanup()
-      activeControllers.delete(controller)
-    }
+    const resp = await devtoolsClient(machine.workerId).diffSkills(
+      {
+        skillNames: [note.skillName],
+        targets: [note.skillTarget],
+        includeMissing: false,
+      },
+      {
+        signal: AbortSignal.any([sessionSignal, signal]),
+      },
+    )
+    return resp.results
   }
 
   function canTurnOnAll(cap: CapabilityKey): boolean {
@@ -550,16 +515,18 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
 
   function renderCapabilityCell(getMachine: () => SetupMachine, cap: CapabilityKey) {
     const capLabel = capabilityLabels[cap]
-    const status = () => capabilityStatusOf(getMachine(), cap)
+    const status = () => getMachine().status?.[cap]
     const on = () => status()?.state === SetupCapabilityState.ON
-    const plan = () => repairPlan(getMachine(), cap)
+    const plan = createMemo(() => repairPlan(getMachine(), cap))
     const saving = () => isCellSaving(getMachine().route, cap) || plan().notes.some(n => resolvingNotes()[scopedKey(getMachine().route, n.id)])
     const count = () => issueCount(status())
     const section = () => `setup-${getMachine().route}-${cap}`
     function reveal() {
-      setSelectedRoute(getMachine().route)
+      const route = getMachine().route
+      const headingId = section()
+      setSelectedRoute(route)
       queueMicrotask(() => {
-        const heading = document.getElementById(section())
+        const heading = document.getElementById(headingId)
         heading?.focus()
         heading?.scrollIntoView?.({ block: 'nearest' })
       })
@@ -601,10 +568,7 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
             notes={plan().notes}
             machine={getMachine()}
             disabled={saving()}
-            onResolve={(notes, button) => void resolveNotes(getMachine(), notes, {
-              button,
-              routes: [getMachine().route],
-            })}
+            onResolve={notes => void resolveNotes(getMachine(), notes)}
           />
         </Show>
       </div>
@@ -617,19 +581,16 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
   })).filter(item => item.notes.length))
   const fleetBusy = () => fleet().some(({ machine, notes }) => notes.some(n => resolvingNotes()[scopedKey(machine.route, n.id)])
     || isCellSaving(machine.route, 'terminal') || isCellSaving(machine.route, 'agents'))
-  function fixAll(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+  function fixAll() {
     if (fleetBusy())
       return
     const selection = fleet()
-    const initiator = {
-      button: event.currentTarget,
-      routes: selection.map(({ machine }) => machine.route),
-    }
-    void mapWithConcurrency(selection, 4, ({ machine, notes }) => untrack(() => resolveNotes(machine, notes, initiator)))
+    const preferredRoutes = selection.map(({ machine }) => machine.route)
+    void mapWithConcurrency(selection, 4, ({ machine, notes }) => untrack(() => resolveNotes(machine, notes, preferredRoutes)))
   }
 
   return (
-    <div class={styles.panel} data-testid="devtools">
+    <div ref={panelEl} class={styles.panel} data-testid="devtools">
       <div class={styles.header}>
         <button ref={refreshButton} type="button" class="outline" disabled={loading()} aria-busy={loading()} onClick={() => void refresh()}>
           <Show when={loading()} fallback={<Icon icon={RefreshCw} size="xs" aria-hidden="true" />}><Spinner size="xs" /></Show>
@@ -662,10 +623,10 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
               </tr>
             </thead>
             <tbody role="rowgroup">
-              <Show when={loading() && !machines().length}><tr><td class={styles.tableCell} colSpan={3}>Checking machines…</td></tr></Show>
+              <Show when={loading() && !machines().length}><tr role="row"><td role="cell" class={styles.tableCell} colSpan={3}>Checking machines…</td></tr></Show>
               <For each={machineRoutes()}>
                 {(route) => {
-                  const machine = createMemo(() => machines().find(m => m.route === route))
+                  const machine = createMemo(() => machinesByRoute().get(route))
                   const presentation = createMemo(() => {
                     const row = machine()
                     return row && machinePresentation(row)
@@ -681,13 +642,13 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
                     setSelectedRoute(null)
                     buttons.get(route)?.focus()
                   }
-                  onCleanup(() => buttons.delete(route))
                   return (
                     <Show when={presentation()}>
                       {m => (
                         <>
                           <tr
                             role="row"
+                            data-route={route}
                             class={styles.tableRow}
                             classList={{
                               [styles.tableRowSelected]: selected(),
@@ -696,7 +657,7 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
                           >
                             <td role="cell" class={styles.tableCell}>
                               <button
-                                ref={el => buttons.set(route, el)}
+                                ref={el => buttons.register(route, el)}
                                 type="button"
                                 class={styles.machineButton}
                                 aria-expanded={selected()}
@@ -732,8 +693,8 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
                                     ? 'Online'
                                     : 'Offline'}
                                   class={m().online
-                                    ? statusConnected
-                                    : statusDisconnected}
+                                    ? statusDotSuccess
+                                    : statusDotDanger}
                                 />
                                 <Show when={!m().online}><span aria-hidden="true">Offline</span></Show>
                                 {formatMachineOS(m().os)}
@@ -755,16 +716,16 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
                               </>
                             )}
                             >
-                              <Match when={!m().online}><td colSpan={2} /></Match>
+                              <Match when={!m().online}><td role="cell" colSpan={2} /></Match>
                               <Match when={m().loading}>
-                                <td colSpan={2} class={styles.tableCell}>
+                                <td role="cell" colSpan={2} class={styles.tableCell}>
                                   <Spinner size="xs" />
                                   {' '}
                                   Checking…
                                 </td>
                               </Match>
                               <Match when={m().error}>
-                                <td colSpan={2} class={styles.tableCell}>
+                                <td role="cell" colSpan={2} class={styles.tableCell}>
                                   Check failed
                                   {' '}
                                   <button type="button" class="outline" onClick={retry}>Retry</button>
@@ -775,21 +736,18 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
                           <Show when={outcome()?.restoreFailures.length || outcome()?.changes.length}>
                             <Show when={outcome()} keyed>
                               {value => (
-                                <tr><td class={styles.tableCell} colSpan={3}><ResultView result={value} /></td></tr>
+                                <tr role="row" data-route={route}><td role="cell" class={styles.tableCell} colSpan={3}><ResultView result={value} /></td></tr>
                               )}
                             </Show>
                           </Show>
                           <Show when={selected()}>
-                            <tr>
-                              <td class={styles.tableCell} colSpan={3}>
+                            <tr role="row" data-route={route}>
+                              <td role="cell" class={styles.tableCell} colSpan={3}>
                                 <MachineDetailPanel
                                   machine={m()}
                                   onRefresh={retry}
                                   isNoteResolving={id => Boolean(resolvingNotes()[scopedKey(route, id)])}
-                                  onResolveNotes={(notes, button) => void resolveNotes(m(), notes, {
-                                    button,
-                                    routes: [route],
-                                  })}
+                                  onResolveNotes={notes => void resolveNotes(m(), notes)}
                                   onLoadDiff={(note, signal) => loadDiff(m(), note, signal)}
                                   onClose={close}
                                 />
@@ -804,23 +762,24 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
               </For>
             </tbody>
             <Show when={fleet().length || showTurnOnAllTerminal() || showTurnOnAllAgents()}>
-              <tfoot>
-                <tr class={styles.footerRow}>
-                  <td class={styles.tableCell}>
-                    <Show keyed when={fleet().length && JSON.stringify(fleet().map(item => selectionKey(item.machine, item.notes)))}>
-                      {_key => (
-                        <Show when={fleet().some(item => item.replacements.length)} fallback={<button type="button" aria-disabled={fleetBusy()} onClick={fixAll}>Fix all</button>}>
-                          <ConfirmButton confirmLabel="Confirm fix (saves backups)" aria-disabled={fleetBusy()} onClick={fixAll}>Fix all</ConfirmButton>
-                        </Show>
-                      )}
-                    </Show>
+              <tfoot role="rowgroup">
+                <tr role="row" class={styles.footerRow}>
+                  <td role="cell" class={styles.tableCell}>
+                    <RepairTrigger
+                      resetKey={fleet().length && JSON.stringify(fleet().map(item => selectionKey(item.machine, item.notes)))}
+                      confirm={fleet().some(item => item.replacements.length)}
+                      disabled={fleetBusy()}
+                      label="Fix all"
+                      confirmLabel="Confirm fix (saves backups)"
+                      onTrigger={fixAll}
+                    />
                   </td>
-                  <td class={styles.tableCell}>
+                  <td role="cell" class={styles.tableCell}>
                     <Show when={showTurnOnAllTerminal()}>
                       <button type="button" class="outline" onClick={() => void turnOnForAll('terminal')}>Turn on Terminal for all</button>
                     </Show>
                   </td>
-                  <td class={styles.tableCell}>
+                  <td role="cell" class={styles.tableCell}>
                     <Show when={showTurnOnAllAgents()}>
                       <button type="button" class="outline" onClick={() => void turnOnForAll('agents')}>Turn on Coding agents for all</button>
                     </Show>

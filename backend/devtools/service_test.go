@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -481,9 +480,9 @@ func TestSet_TerminalResultWithManualUninstallGuidance(t *testing.T) {
 		return ""
 	}
 	writer := h.writeCLI
-	h.writeCLI = func(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (ManagedCLIEntry, *ManagedCLIEntry, error) {
-		_, retired, err := writer(bin, name, source, old, requireVacant)
-		return ManagedCLIEntry{}, retired, err
+	h.writeCLI = func(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (cliWriteResult, error) {
+		written, err := writer(bin, name, source, old, requireVacant)
+		return cliWriteResult{retired: written.retired}, err
 	}
 
 	on := true
@@ -512,13 +511,7 @@ func TestRefreshOnStartup_PreservesRetiredCommandWithoutSource(t *testing.T) {
 	path := filepath.Join(userCommandDir(a), ".lmx-old-123.exe")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	testutil.WriteExecutable(t, path, "previous command")
-	retired := ManagedCLIEntry{Path: path, Retired: true}
-	if runtime.GOOS == "windows" {
-		image, err := verifiedImage(path)
-		require.NoError(t, err)
-		retired = image
-		retired.Retired = true
-	}
+	retired := testRetiredCLIEntry(t, path)
 	state := AccountState{TerminalEnabled: true, LastVersion: "older", ManagedCLIPaths: []ManagedCLIEntry{retired}}
 	require.NoError(t, saveAccountState(a, state))
 
@@ -528,4 +521,51 @@ func TestRefreshOnStartup_PreservesRetiredCommandWithoutSource(t *testing.T) {
 	assert.Equal(t, state.LastVersion, stored.LastVersion)
 	assert.Equal(t, state.ManagedCLIPaths, stored.ManagedCLIPaths)
 	assert.FileExists(t, path)
+}
+
+func TestServiceDeepReviewRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("REMOVALS-11 resolveNotes trims whitespace around note IDs", func(t *testing.T) {
+		t.Parallel()
+		h, a := newTestHost(t)
+		on := true
+		_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &on})
+		require.NoError(t, err)
+		require.NoError(t, os.RemoveAll(filepath.Join(a.Home, ".agents", "skills", "leapmux")))
+
+		get, err := h.Get(t.Context(), nil)
+		require.NoError(t, err)
+		require.Len(t, get.Status.Agents.Notes, 1)
+		noteID := get.Status.Agents.Notes[0].Id
+
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{ResolveNoteIds: []string{"  " + noteID + "  "}})
+		require.NoError(t, err)
+		assert.Empty(t, res.ApplyError)
+		assert.Empty(t, res.Status.Agents.Notes)
+	})
+
+	t.Run("WRAPPERS-4 UpdateWorkerSkills and ClaimDesktopSuggestion use Host.saveState", func(t *testing.T) {
+		t.Parallel()
+		h, _ := newTestHost(t)
+		calls := 0
+		orig := h.saveState
+		h.saveState = func(a Account, st AccountState) error {
+			calls++
+			return orig(a, st)
+		}
+		claimed, err := h.ClaimDesktopSuggestion(t.Context())
+		require.NoError(t, err)
+		assert.True(t, claimed)
+		assert.Equal(t, 1, calls)
+
+		on := true
+		_, err = h.UpdateWorkerSkills(t.Context(), skills.WorkerStateUpdate{
+			AutoSync:  &on,
+			AddSkills: []string{"leapmux"},
+			SyncNow:   true,
+		}, false)
+		require.NoError(t, err)
+		assert.Equal(t, 2, calls)
+	})
 }

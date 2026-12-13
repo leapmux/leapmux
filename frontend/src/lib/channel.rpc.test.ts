@@ -302,23 +302,36 @@ describe('ChannelManager callWorker', () => {
   beforeEach(() => h.setup())
   afterEach(() => h.teardown())
 
-  it('keeps developer tools requests, replies and failures private', async () => {
+  it('keeps encrypted RPC requests, replies, and failures private in debug logs', async () => {
     await h.openTestChannel('w1')
     const capture = captureLoggerOutput()
     const debug = vi.spyOn(console, 'debug')
     try {
       const open = vi.spyOn(h.mgr, 'getOrOpenChannel')
-      const method = WorkerSystemService.method.setDevtools
-      const response = create(method.output, {
+      const devtoolsMethod = WorkerSystemService.method.setDevtools
+      const devtoolsResponse = create(devtoolsMethod.output, {
         status: { backupDirectory: '/secret-backup' },
       })
-      vi.spyOn(h.mgr, 'call').mockResolvedValueOnce(toBinary(method.output, response)).mockRejectedValueOnce(new Error('secret-error'))
+      const statMethod = WorkerFileService.method.statFile
+      const statResponse = create(statMethod.output, {
+        info: { name: 'secret-file', path: '/secret-stat-reply' },
+      })
+      vi.spyOn(h.mgr, 'call')
+        .mockResolvedValueOnce(toBinary(devtoolsMethod.output, devtoolsResponse))
+        .mockRejectedValueOnce(new Error('secret-devtools-error'))
+        .mockResolvedValueOnce(toBinary(statMethod.output, statResponse))
+        .mockRejectedValueOnce(new Error('secret-file-error'))
       const options = { existingOnly: true, waitWhileConnected: true }
-      const result = await h.mgr.callWorker('w1', method, {
+      const result = await h.mgr.callWorker('w1', devtoolsMethod, {
         resolveNoteIds: ['secret-id'],
       }, options)
       expect(result.status?.backupDirectory).toBe('/secret-backup')
-      await expect(h.mgr.callWorker('w1', method, {})).rejects.toThrow('secret-error')
+      await expect(h.mgr.callWorker('w1', devtoolsMethod, {})).rejects.toThrow('secret-devtools-error')
+
+      const statResult = await h.mgr.callWorker('w1', statMethod, { path: '/secret-stat-req' })
+      expect(statResult.info?.path).toBe('/secret-stat-reply')
+      await expect(h.mgr.callWorker('w1', statMethod, { path: '/secret-fail' })).rejects.toThrow('secret-file-error')
+
       expect(JSON.stringify(debug.mock.calls)).not.toContain('secret-')
       expect(open.mock.calls[0]).toContain(true)
     }

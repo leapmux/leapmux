@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -24,10 +25,12 @@ func InspectIdentity(f *os.File) (Identity, error) {
 func fileSystemInfo(f *os.File) (windows.ByHandleFileInformation, string, error) {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err != nil {
+		runtime.KeepAlive(f)
 		return info, "", err
 	}
 	var filesystem [32]uint16
 	err := windows.GetVolumeInformationByHandle(windows.Handle(f.Fd()), nil, 0, nil, nil, nil, &filesystem[0], uint32(len(filesystem)))
+	runtime.KeepAlive(f)
 	if err != nil {
 		return info, "", err
 	}
@@ -67,7 +70,9 @@ func VerifiedWindowsIdentity(f *os.File) (Identity, error) {
 			Volume uint64
 			File   [16]byte
 		}
-		if err := windows.GetFileInformationByHandleEx(windows.Handle(f.Fd()), windows.FileIdInfo, (*byte)(unsafe.Pointer(&id)), uint32(unsafe.Sizeof(id))); err != nil {
+		err := windows.GetFileInformationByHandleEx(windows.Handle(f.Fd()), windows.FileIdInfo, (*byte)(unsafe.Pointer(&id)), uint32(unsafe.Sizeof(id)))
+		runtime.KeepAlive(f)
+		if err != nil {
 			return Identity{}, err
 		}
 		return refsIdentity(id.Volume, id.File)

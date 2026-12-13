@@ -156,23 +156,11 @@ func backupRelPath(home, path string) string {
 }
 
 func readRegularNoFollow(path string) ([]byte, error) {
-	parent, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = parent.Close() }()
-	f, err := setupfs.OpenEntry(parent, filepath.Base(path), false)
+	f, err := setupfs.OpenRegularFile(path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
-	}
 	return io.ReadAll(f)
 }
 
@@ -230,20 +218,4 @@ func requiredBackup(a Account, now time.Time, path string) (string, error) {
 		return "", fmt.Errorf("back up %s: %w", path, err)
 	}
 	return backup, nil
-}
-
-func restoreLeaf(backup, path string, info os.FileInfo) error {
-	raw, err := readRegularNoFollow(backup)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return restoreSkillLink(strings.TrimSuffix(string(raw), "\n"), path, info)
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(raw)
-	return errors.Join(err, file.Chmod(info.Mode().Perm()), file.Close())
 }

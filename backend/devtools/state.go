@@ -182,10 +182,7 @@ func (st *AccountState) applyWorkerState(ws skills.WorkerState, upd skills.Worke
 		st.EnabledSkills = slices.Clone(ws.Enabled)
 	}
 	if ws.Targets != nil {
-		targets := make([]string, len(ws.Targets))
-		for i, t := range ws.Targets {
-			targets[i] = string(t)
-		}
+		targets := skillTargetStrings(ws.Targets)
 		st.SkillTargets = &targets
 	}
 }

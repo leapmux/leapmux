@@ -3,10 +3,10 @@ import type { NavGroup } from './navGroups'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { createMemo, For, Show } from 'solid-js'
 import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
-import { statusWarning } from '~/components/workers/workerSection.css'
 import { createKeyedElementRefs } from '~/lib/keyedElementRefs'
 import { nextRovingValue } from '~/lib/rovingFocus'
-import { fieldTriggerChevron, menuSectionHeader, statusDot } from '~/styles/shared.css'
+import { fieldTriggerChevron, menuSectionHeader } from '~/styles/shared.css'
+import { DEVTOOLS_ATTENTION_DESCRIPTION, DevtoolsAttentionDot } from './devtools/DevtoolsAttentionDot'
 import * as styles from './PreferencesDialog.css'
 
 export interface PreferencesNavProps {
@@ -56,8 +56,6 @@ function optionLabel(group: NavGroup, restart: boolean): string {
  */
 export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
   const attention = (group: NavGroup) => group.id === 'devtools' && props.devtoolsAttention
-  const description = 'Developer tools need attention'
-  const dot = () => <span class={`${statusDot} ${statusWarning}`} data-testid="devtools-attention" aria-hidden="true" />
   const ids = () => props.groups.map(g => g.id)
   const userGroups = createMemo(() => props.groups.filter(g => !g.admin))
   const adminGroups = createMemo(() => props.groups.filter(g => g.admin))
@@ -67,9 +65,9 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
       {group => (
         <DropdownMenuCheckableItem
           kind="radio"
-          detail={() => <Show when={attention(group)}>{dot()}</Show>}
+          detail={() => <Show when={attention(group)}><DevtoolsAttentionDot /></Show>}
           aria-description={attention(group)
-            ? description
+            ? DEVTOOLS_ATTENTION_DESCRIPTION
             : undefined}
           label={optionLabel(group, props.restartGroups().has(group.id))}
           checked={props.active.id === group.id}
@@ -91,7 +89,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
           class={styles.navSelect}
           aria-label="Preferences sections"
           aria-description={attention(props.active)
-            ? description
+            ? DEVTOOLS_ATTENTION_DESCRIPTION
             : undefined}
           aria-expanded={triggerProps['aria-expanded']}
           data-testid="preferences-nav"
@@ -102,7 +100,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
           <span class={styles.navSelectValue}>
             {optionLabel(props.active, props.restartGroups().has(props.active.id))}
           </span>
-          <Show when={attention(props.active)}>{dot()}</Show>
+          <Show when={attention(props.active)}><DevtoolsAttentionDot /></Show>
           <ChevronDown size={16} class={fieldTriggerChevron} aria-hidden="true" />
         </button>
       )}
@@ -169,7 +167,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
                   class={styles.navButton}
                   classList={{ [styles.navButtonActive]: props.active.id === group.id }}
                   aria-description={attention(group)
-                    ? description
+                    ? DEVTOOLS_ATTENTION_DESCRIPTION
                     : undefined}
                   aria-selected={props.active.id === group.id}
                   aria-controls="preferences-panel"
@@ -181,7 +179,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
                   onClick={() => select(group.id)}
                 >
                   {group.title}
-                  <Show when={attention(group)}>{dot()}</Show>
+                  <Show when={attention(group)}><DevtoolsAttentionDot /></Show>
                   <Show when={props.restartGroups().has(group.id)}>
                     {/* Decorative marker; each row's Requires Restart badge carries the
                     accessible statement. */}

@@ -112,7 +112,7 @@ func TestSetupProceduresRequireTheOwnerAndExplicitPermission(t *testing.T) {
 	var result pb.SetDevtoolsResponse
 	require.NoError(t, proto.Unmarshal(applied.responses[0].GetPayload(), &result))
 	assert.Len(t, result.Changes, 2)
-	block := filepath.Join(svc.HomeDir, ".cursor", "skills")
+	block := filepath.Join(svc.HomeDir, ".claude", "skills")
 	require.NoError(t, os.MkdirAll(filepath.Dir(block), 0o700))
 	require.NoError(t, os.WriteFile(block, nil, 0o600))
 	partial := set(full, &pb.SetDevtoolsRequest{Agents: &enabled})

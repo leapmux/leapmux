@@ -2,6 +2,7 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { assembleMachines } from '~/lib/devtoolsRepair'
 import { setupHost } from '~/test-support/devtools'
 
 const mocks = vi.hoisted(() => ({
@@ -66,6 +67,7 @@ describe('devtools API', () => {
     expect(() => devtoolsClient()).toThrow(/LeapMux Desktop/)
 
     mocks.isTauri = true
+    expect(() => devtoolsClient('')).toThrow(/verify this machine/i)
     mocks.desktopGet.mockResolvedValue({
       status: setupHost('local'),
     })
@@ -152,8 +154,15 @@ describe('devtools API', () => {
     expect(result.machines[3]?.loading).toBe(false)
 
     const passive = await inspectMachines(new AbortController().signal, undefined, true)
-    expect(passive.machines.map(m => m.route)).toEqual(['desktop', 'w-remote', 'w-offline'])
-    expect(passive.machines[0]?.aliasWorkerIds).toEqual(expect.arrayContaining(['w-solo', 'w-daemon']))
+    expect(passive.machines.map(m => m.route)).toEqual([
+      'desktop',
+      'w-daemon',
+      'w-remote',
+      'w-offline',
+    ])
+    const assembledPassive = assembleMachines(passive.machines)
+    expect(assembledPassive.map(m => m.route)).toEqual(['desktop', 'w-remote', 'w-offline'])
+    expect(assembledPassive[0]?.aliasWorkerIds).toEqual(expect.arrayContaining(['w-solo', 'w-daemon']))
 
     // Distributed mode excludes localWorkerId pre-RPC as well.
     mocks.workerGet.mockClear()

@@ -1,6 +1,7 @@
 package devtools
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/setupfs"
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -419,7 +421,6 @@ func TestAgentsObstructions(t *testing.T) {
 				assert.Equal(t, errorNote, note.Severity)
 				assert.False(t, note.CanResolve)
 				assert.Contains(t, note.Message, "permissions")
-				assert.Equal(t, int32(len(skills.Names())), get.Status.Agents.InstalledSkills)
 				health := get.Status.Agents.SkillHealth
 				require.NotNil(t, health)
 				assert.Equal(t, uint32(len(skills.Names())), health.Current)
@@ -624,7 +625,6 @@ func TestAgentsConfiguredCopiesOnly(t *testing.T) {
 		require.NoError(t, err)
 		get, err := h.Get(t.Context(), nil)
 		require.NoError(t, err)
-		assert.Equal(t, int32(2), get.Status.Agents.InstalledSkills)
 		require.NotNil(t, get.Status.Agents.SkillHealth)
 		assert.Equal(t, uint32(1), get.Status.Agents.SkillHealth.Current)
 
@@ -638,7 +638,7 @@ func TestAgentsConfiguredCopiesOnly(t *testing.T) {
 
 func TestAgentsRestoreObstruction(t *testing.T) {
 	t.Parallel()
-	for _, phase := range []string{"backup", "mkdir", "collision", "open", "write", "link"} {
+	for _, phase := range []string{"backup", "removeFail", "collision", "write", "link"} {
 		t.Run(phase, func(t *testing.T) {
 			t.Parallel()
 			h, a := newTestHost(t)
@@ -662,24 +662,25 @@ func TestAgentsRestoreObstruction(t *testing.T) {
 				require.NoError(t, os.WriteFile(backupDirectory(a), nil, 0o600))
 			}
 			ref := skillTargetRef{target: skills.TargetAgents, targetDir: dir, skillName: "leapmux"}
-			mkdir := func(path string, mode os.FileMode) error {
-				if phase == "mkdir" {
-					return os.ErrPermission
-				}
-				if phase == "collision" {
-					require.NoError(t, os.Mkdir(path, mode))
-				}
-				return os.Mkdir(path, mode)
-			}
-			_, err := ref.apply(a, false, true, false, h.cfg.Now(), func(dir string, names []string, opts skills.Options) ([]skills.InstallOutcome, error) {
-				if phase == "write" || phase == "link" {
-					_, err := skills.Install(dir, names, opts)
+			replace := func(targetDir, name string, opts skills.Options) (bool, error) {
+				switch phase {
+				case "removeFail":
+					return false, os.ErrPermission
+				case "collision":
+					require.NoError(t, os.Remove(filepath.Join(targetDir, name)))
+					require.NoError(t, os.Mkdir(filepath.Join(targetDir, name), 0o755))
+					return true, os.ErrExist
+				case "write", "link":
+					removed, err := skills.ReplaceObstruction(targetDir, name, opts)
 					require.NoError(t, err)
-				} else if phase != "open" {
-					t.Fatalf("unexpected writer in %s", phase)
+					require.True(t, removed)
+					return true, os.ErrPermission
+				default:
+					require.Failf(t, "unexpected replace", "unexpected replace in %s", phase)
+					return false, nil
 				}
-				return nil, os.ErrPermission
-			}, mkdir)
+			}
+			_, err := ref.apply(a, false, true, false, h.cfg.Now(), skills.Install, replace)
 			require.Error(t, err)
 			var failure *restoreError
 			if phase == "collision" {
@@ -698,7 +699,7 @@ func TestAgentsRestoreObstruction(t *testing.T) {
 				assert.Equal(t, target, actual)
 				info, err := os.Lstat(leaf)
 				require.NoError(t, err)
-				assert.True(t, supportedSkillLink(leaf, info))
+				assert.True(t, setupfs.SupportedSymlink(leaf, info))
 				return
 			}
 			raw, err := os.ReadFile(leaf)
@@ -740,7 +741,6 @@ func TestAgentsPhysicalCopies(t *testing.T) {
 	assert.Equal(t, uint32(2*len(skills.Names())-2), status.SkillHealth.Current)
 	assert.Equal(t, uint32(1), status.SkillHealth.Missing)
 	assert.Equal(t, uint32(1), status.SkillHealth.Outdated)
-	assert.Equal(t, []string{cursor}, status.SkillHealth.UnconfiguredTargets)
 	require.Len(t, status.Notes, 3)
 	notes := make(map[pb.SetupNoteKind]*pb.SetupNote)
 	for _, note := range status.Notes {
@@ -752,7 +752,6 @@ func TestAgentsPhysicalCopies(t *testing.T) {
 	require.NotNil(t, outdated)
 	assert.Equal(t, warningNote, outdated.Severity)
 	assert.Equal(t, filepath.Join(olderLeaf, "SKILL.md"), outdated.Path)
-	assert.Equal(t, int32(len(skills.Names())), status.InstalledSkills)
 
 	updated, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{ResolveNoteIds: []string{outdated.Id}})
 	require.NoError(t, err)
@@ -767,7 +766,6 @@ func TestAgentsPhysicalCopies(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, bundled.Content(), string(actual))
 	assert.Zero(t, updated.Status.Agents.SkillHealth.Outdated)
-	assert.Equal(t, []string{cursor}, updated.Status.Agents.SkillHealth.UnconfiguredTargets)
 	assert.NoDirExists(t, filepath.Join(cursor, "leapmux"))
 
 	enroll := notes[pb.SetupNoteKind_SETUP_NOTE_KIND_SKILL_TARGET_UNCONFIGURED]
@@ -775,7 +773,6 @@ func TestAgentsPhysicalCopies(t *testing.T) {
 	res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{ResolveNoteIds: []string{enroll.Id}})
 	require.NoError(t, err)
 	assert.Empty(t, res.ApplyError)
-	assert.Empty(t, res.Status.Agents.SkillHealth.UnconfiguredTargets)
 	assert.Equal(t, uint32(1), res.Status.Agents.SkillHealth.Missing)
 	assert.FileExists(t, filepath.Join(cursor, "leapmux", "SKILL.md"))
 }
@@ -1072,4 +1069,107 @@ func TestAgentsStaleObstructionPathRejectsReplacement(t *testing.T) {
 	actual, err := os.ReadFile(member)
 	require.NoError(t, err)
 	assert.Equal(t, userContent, actual)
+}
+
+func TestAgentsDeepReviewRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("SCAN-5 partial sync tracks written targets so turn-off cleans them up", func(t *testing.T) {
+		t.Parallel()
+		h, a := newTestHost(t)
+		// Block ~/.claude/skills with a regular file so ~/.agents/skills writes succeed
+		// while ~/.claude/skills fails.
+		require.NoError(t, os.MkdirAll(filepath.Join(a.Home, ".claude"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(a.Home, ".claude", "skills"), []byte("blocker"), 0o600))
+
+		on, off := true, false
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &on})
+		require.NoError(t, err)
+		require.NotEmpty(t, res.ApplyError)
+		agentsSkill := filepath.Join(a.Home, ".agents", "skills", "leapmux", "SKILL.md")
+		require.FileExists(t, agentsSkill)
+
+		// Turning Agents off must clean up the skills that were already written.
+		offRes, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &off})
+		require.NoError(t, err)
+		require.Empty(t, offRes.ApplyError)
+		assert.NoFileExists(t, agentsSkill)
+	})
+
+	t.Run("REMOVALS-6 canceled context does not emit false SKILL_INSPECT_ERROR", func(t *testing.T) {
+		t.Parallel()
+		h, a := newTestHost(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		insp := h.inspectAgents(ctx, a, AccountState{AgentsEnabled: true})
+		assert.Empty(t, insp.status.Notes)
+	})
+
+	t.Run("REMOVALS-10 regular file at ~/.claude is ignored as a non-target", func(t *testing.T) {
+		t.Parallel()
+		h, a := newTestHost(t)
+		require.NoError(t, os.WriteFile(filepath.Join(a.Home, ".claude"), []byte("user note"), 0o600))
+
+		get, err := h.Get(t.Context(), nil)
+		require.NoError(t, err)
+		assert.Empty(t, get.Status.Agents.Notes)
+
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &on})
+		require.NoError(t, err)
+		assert.Empty(t, res.ApplyError)
+		assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, res.Status.Agents.State)
+		assert.Empty(t, res.Status.Agents.Notes)
+	})
+
+	t.Run("REMOVALS-4 follow-up forced off cleans locally edited skills left by non-forced off", func(t *testing.T) {
+		t.Parallel()
+		h, a := newTestHost(t)
+		require.NoError(t, os.MkdirAll(filepath.Join(a.Home, ".claude"), 0o755))
+
+		on, off := true, false
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+
+		// Edit leapmux in both .agents and .claude, add a user-only file, and create an unmanaged skill.
+		agentsLeaf := filepath.Join(a.Home, ".agents", "skills", "leapmux")
+		claudeLeaf := filepath.Join(a.Home, ".claude", "skills", "leapmux")
+		unmanagedDir := filepath.Join(a.Home, ".agents", "skills", "leapmux-review")
+		require.NoError(t, os.WriteFile(filepath.Join(agentsLeaf, "SKILL.md"), []byte("edited agents"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(agentsLeaf, "notes.txt"), []byte("keep me"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(claudeLeaf, "SKILL.md"), []byte("edited claude"), 0o600))
+		require.NoError(t, os.Remove(filepath.Join(unmanagedDir, skills.MarkerFileName)))
+
+		// Non-forced off clears state and leaves modified and unmanaged copies intact.
+		res, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &off})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		assert.FileExists(t, filepath.Join(agentsLeaf, "SKILL.md"))
+		assert.FileExists(t, filepath.Join(claudeLeaf, "SKILL.md"))
+		assert.FileExists(t, filepath.Join(unmanagedDir, "SKILL.md"))
+
+		// Follow-up forced off dry-run previews the modified removals without mutating disk.
+		dry, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &off, Force: true, DryRun: true})
+		require.NoError(t, err)
+		require.Empty(t, dry.ApplyError)
+		assert.Len(t, dry.Changes, 2)
+		assert.FileExists(t, filepath.Join(agentsLeaf, "SKILL.md"))
+		assert.FileExists(t, filepath.Join(claudeLeaf, "SKILL.md"))
+
+		// Follow-up forced off backs up and removes tracked files of modified copies,
+		// preserves user-added files, and leaves unmanaged directories untouched.
+		forced, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &off, Force: true})
+		require.NoError(t, err)
+		require.Empty(t, forced.ApplyError)
+		assert.Len(t, forced.Changes, 2)
+		for _, ch := range forced.Changes {
+			assert.NotEmpty(t, ch.BackupPath)
+		}
+		assert.NoFileExists(t, filepath.Join(agentsLeaf, "SKILL.md"))
+		assert.NoFileExists(t, filepath.Join(agentsLeaf, skills.MarkerFileName))
+		assert.FileExists(t, filepath.Join(agentsLeaf, "notes.txt"))
+		assert.NoDirExists(t, claudeLeaf)
+		assert.FileExists(t, filepath.Join(unmanagedDir, "SKILL.md"))
+	})
 }

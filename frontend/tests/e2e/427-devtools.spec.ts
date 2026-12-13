@@ -26,6 +26,7 @@ import { finishCleanup } from './helpers/cleanup'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { fixturePath, startDevtoolsWorker } from './helpers/devtools'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
+import { retryUntilPass } from './helpers/retryUntilPass'
 import { isInsideDirectory } from './helpers/runRoot'
 import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import { appMenuTrigger, expandSidebarSection, loginViaToken, openNewTerminalDialog, openWorkspace, pickMenuOption, setWorkingDir, sidebarSectionHeader, tabById, terminalTabs } from './helpers/ui'
@@ -56,7 +57,9 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     const terminal = tabById(page, terminalId)
     const readWorkerTerminal = async () => (await listTerminalsViaAPI(hubUrl, adminToken, worker.workerId, authenticatedWorkspace.workspaceId))
       .find(entry => entry.id === terminalId)
-    await expect.poll(readWorkerTerminal).toMatchObject({ id: terminalId, status: TerminalStatus.READY })
+    await retryUntilPass(async () => {
+      expect(await readWorkerTerminal()).toMatchObject({ id: terminalId, status: TerminalStatus.READY })
+    })
     await waitForTerminalReady(page)
     await typeInTerminal(page, windows
       ? '$repairMarker = "PRESERVED"; echo "BEFORE_$repairMarker"'
@@ -79,7 +82,7 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
       : join(worker.home, '.local', 'bin')
     const command = fixturePath(join(bin, windows ? 'leapmux.exe' : 'leapmux'))
     const sibling = fixturePath(join(bin, windows ? 'lmx.exe' : 'lmx'))
-    const original = await lstat(sibling)
+    const original = await lstat(sibling, { bigint: true })
     const profile = fixturePath(windows
       ? join(worker.home, 'Documents', 'PowerShell', 'profile.ps1')
       : join(worker.home, '.zshrc'))
@@ -90,14 +93,16 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     await expect(row.getByRole('button', { name: 'Fix', exact: true })).toBeVisible()
     await panel.getByRole('button', { name: 'Fix all' }).click()
     await expect.poll(() => existsSync(command)).toBe(true)
-    expect((await lstat(sibling)).ino).toBe(original.ino)
+    expect((await lstat(sibling, { bigint: true })).ino).toBe(original.ino)
     expect(await readFile(profile, 'utf8')).toBe(startup)
     await expect(row.getByRole('button', { name: 'Fix', exact: true })).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeHidden()
     await expect(terminal).toHaveAttribute('aria-selected', 'true')
     await expect(terminalXterm(page, terminalId)).toBeVisible()
-    await expect.poll(readWorkerTerminal).toMatchObject({ id: terminalId, status: TerminalStatus.READY })
+    await retryUntilPass(async () => {
+      expect(await readWorkerTerminal()).toMatchObject({ id: terminalId, status: TerminalStatus.READY })
+    })
     await typeInTerminal(page, windows
       ? 'echo "AFTER_$repairMarker"'
       : 'echo "AFTER_$REPAIR_MARKER"')
@@ -346,7 +351,9 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       expect(await readFile(fixturePath(join(buildBackupPath!, 'SKILL.md')), 'utf8')).toBe(pendingEdits[2])
       expect(await deepPanel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       await second.stop()
-      await expect.poll(async () => (await listWorkersViaAPI(hubUrl, adminToken)).find(w => w.id === second.workerId)?.online).toBe(false)
+      await retryUntilPass(async () => {
+        expect((await listWorkersViaAPI(hubUrl, adminToken)).find(w => w.id === second.workerId)?.online).toBe(false)
+      })
       await refresh.click()
       await expect(secondRow.getByRole('img', { name: 'Offline' })).toHaveCount(1)
       await expect(secondRow.getByRole('switch')).toHaveCount(0)
@@ -404,7 +411,6 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
     agents: create(SetupCapabilityStatusSchema, {
       capability: SetupCapability.AGENTS,
       state: agentsOn ? SetupCapabilityState.ON : SetupCapabilityState.OFF,
-      installedSkills: agentsOn ? 7 : 0,
       totalSkills: 7,
       skillTargets: ['agents'],
       notes: [],

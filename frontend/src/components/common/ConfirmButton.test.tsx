@@ -335,4 +335,26 @@ describe('ConfirmButton', () => {
     // NODE to survive, which this asserts.
     expect(screen.getByTestId('armed-label').tagName).toBe('SPAN')
   })
+
+  it('mounts only the active label when fitActiveLabel is enabled', () => {
+    const onClick = vi.fn()
+    render(() => (
+      <ConfirmButton
+        fitActiveLabel
+        confirmLabel="Confirm fix (saves backups)"
+        onClick={onClick}
+      >
+        Fix all
+      </ConfirmButton>
+    ))
+    const button = screen.getByRole('button')
+    expect(button.textContent).toBe('Fix all')
+
+    fireEvent.click(button)
+    expect(button.textContent).toBe('Confirm fix (saves backups)')
+    expect(onClick).not.toHaveBeenCalled()
+
+    fireEvent.click(button)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
 })

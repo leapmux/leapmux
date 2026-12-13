@@ -40,7 +40,6 @@ const linux = create(DevtoolsStatusSchema, {
   agents: create(SetupCapabilityStatusSchema, {
     capability: SetupCapability.AGENTS,
     state: SetupCapabilityState.ON,
-    installedSkills: 7,
     totalSkills: 7,
     skillTargets: ['/home/builder/.agents/skills'],
     skillHealth: { current: 7 },
@@ -75,7 +74,6 @@ const windows = create(DevtoolsStatusSchema, {
   agents: create(SetupCapabilityStatusSchema, {
     capability: SetupCapability.AGENTS,
     state: SetupCapabilityState.ON,
-    installedSkills: 7,
     totalSkills: 7,
     skillTargets: ['C:\\Users\\dev\\.agents\\skills'],
     skillHealth: { current: 6, modified: 1 },

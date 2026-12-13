@@ -72,7 +72,6 @@ message SetupSkillHealth {
   uint32 modified = 4;
   uint32 unmanaged = 5;
   uint32 needs_review = 6;
-  repeated string unconfigured_targets = 7;
 }
 
 message SetupNote {
@@ -107,11 +106,10 @@ message SetupCapabilityStatus {
   string cli_bin_dir = 4;
   repeated SetupShellStatus shells = 5;
   repeated string skill_targets = 6;
-  int32 installed_skills = 7;
-  int32 total_skills = 8;
-  repeated SetupNote notes = 9;
-  repeated SetupCliCommandStatus cli_commands = 10;
-  SetupSkillHealth skill_health = 11;
+  int32 total_skills = 7;
+  repeated SetupNote notes = 8;
+  repeated SetupCliCommandStatus cli_commands = 9;
+  SetupSkillHealth skill_health = 10;
 }
 
 message DevtoolsStatus {

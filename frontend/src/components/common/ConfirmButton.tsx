@@ -1,15 +1,15 @@
 import type { Component, JSX } from 'solid-js'
-import { createEffect, createSignal, onCleanup, splitProps } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show, splitProps } from 'solid-js'
 import * as styles from './ConfirmButton.css'
 import { Tooltip } from './Tooltip'
 
 const RESET_TIMEOUT_MS = 10_000
 
 /**
- * This interface omits four attributes, and each omission is the enforcement.
+ * This interface omits five attributes, and each omission is the enforcement.
  *
  * Every prop here spreads onto a real `<button>`, and the JSX below then sets
- * these four itself. Solid's `mergeProps` gives the later source priority, so a
+ * these five itself. Solid's `mergeProps` gives the later source priority, so a
  * caller's value goes missing in silence.
  *
  * `title`: a title long enough to state a reason BECOMES the button's
@@ -25,10 +25,13 @@ const RESET_TIMEOUT_MS = 10_000
  * `onBlur`: this component owns the blur that disarms it. A caller that must
  * observe blur as well belongs INSIDE the handler below, not layered over it.
  *
+ * `on:keydown`: this component suppresses repeated Enter presses so holding
+ * Enter cannot arm and confirm in one key hold.
+ *
  * `type`: always `"button"`, so Enter inside a form cannot submit past the
  * confirmation.
  */
-interface ConfirmButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'onBlur' | 'title' | 'type'> {
+interface ConfirmButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'onBlur' | 'on:keydown' | 'title' | 'type'> {
   /**
    * Content shown after the first click (armed state). Defaults to "Confirm?".
    *
@@ -52,6 +55,8 @@ interface ConfirmButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonEle
    * name as its name.
    */
   blocked?: { reason: string, reasonId: string }
+  /** Size the button to the active label instead of reserving space for both labels. */
+  fitActiveLabel?: boolean
   /** Called only on the second (confirming) click. */
   onClick: JSX.EventHandler<HTMLButtonElement, MouseEvent>
 }
@@ -92,6 +97,7 @@ export const ConfirmButton: Component<ConfirmButtonProps & ConfirmButtonTooltips
     'tooltip',
     'confirmTooltip',
     'blocked',
+    'fitActiveLabel',
     'onClick',
     'children',
   ])
@@ -166,8 +172,12 @@ export const ConfirmButton: Component<ConfirmButtonProps & ConfirmButtonTooltips
       onBlur={reset}
     >
       <span class={styles.labels}>
-        <span class={styles.label} aria-hidden={armed()}>{local.children}</span>
-        <span class={styles.label} aria-hidden={!armed()}>{local.confirmLabel ?? 'Confirm?'}</span>
+        <Show when={!local.fitActiveLabel || !armed()}>
+          <span class={styles.label} aria-hidden={armed()}>{local.children}</span>
+        </Show>
+        <Show when={!local.fitActiveLabel || armed()}>
+          <span class={styles.label} aria-hidden={!armed()}>{local.confirmLabel ?? 'Confirm?'}</span>
+        </Show>
       </span>
     </button>
   )

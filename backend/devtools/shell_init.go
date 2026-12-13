@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -26,6 +29,10 @@ const managedInitHeader = "# Managed by LeapMux. Do not edit; updated automatica
 // data root of the account.
 func managedShellDir(a Account) string {
 	return joinUnder(a.DataRoot, "shell")
+}
+
+func managedCompletionsDir(a Account) string {
+	return filepath.Join(managedShellDir(a), "completions")
 }
 
 func shellNoteID(a Account, kind pb.SetupNoteKind, shell pb.SetupShell, path string) string {
@@ -191,16 +198,115 @@ func renderFishConfD(binDir string) []byte {
 	return []byte(managedInitHeader + "fish_add_path --path --prepend " + shellquote.Fish.Quote(binDir) + "\n")
 }
 
-func nonEmptyRegularFile(path string) bool {
-	if path == "" {
+func openDataRoot(a Account, create bool) (*os.Root, error) {
+	if create {
+		if err := validateDestinationPath(a, a.DataRoot); err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(a.DataRoot, 0o755); err != nil {
+			return nil, err
+		}
+	}
+	root, err := os.OpenRoot(a.DataRoot)
+	if !create && errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return root, err
+}
+
+func shellDataRelPath(a Account, path string) (string, error) {
+	rel, err := filepath.Rel(a.DataRoot, path)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return "", errors.New("shell file path is outside the account data root")
+	}
+	return rel, nil
+}
+
+func checkShellDirInRoot(dataRoot *os.Root, relDir string) error {
+	if dataRoot == nil {
+		return nil
+	}
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(relDir)), "/")
+	var cur string
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := dataRoot.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return errors.New("the shell directory is a link or a file")
+		}
+	}
+	return nil
+}
+
+func ensureShellDirInRoot(dataRoot *os.Root, relDir string) error {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(relDir)), "/")
+	var cur string
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := dataRoot.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			if mkErr := dataRoot.Mkdir(cur, 0o755); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
+				return mkErr
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return errors.New("the shell directory is a link or a file")
+		}
+	}
+	return nil
+}
+
+func readRegularInRoot(root *os.Root, rel string) (raw []byte, exists bool, err error) {
+	if root == nil {
+		return nil, false, nil
+	}
+	f, err := setupfs.OpenRegular(root, rel)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, true, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxProfileBytes+1))
+	if err != nil {
+		return nil, true, err
+	}
+	if len(data) > maxProfileBytes {
+		return nil, true, fmt.Errorf("%s exceeds %d bytes", rel, maxProfileBytes)
+	}
+	return data, true, nil
+}
+
+func nonEmptyRegularInRoot(root *os.Root, rel string) bool {
+	if root == nil || rel == "" {
 		return false
 	}
-	info, err := os.Lstat(path)
+	info, err := root.Lstat(rel)
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
-func readableShellPayload(path string) bool {
-	file, err := setupfs.OpenRegularFile(path)
+func readableShellPayloadInRoot(root *os.Root, rel string) bool {
+	if root == nil || rel == "" {
+		return false
+	}
+	file, err := setupfs.OpenRegular(root, rel)
 	if err != nil {
 		return false
 	}
@@ -210,9 +316,23 @@ func readableShellPayload(path string) bool {
 	return err == nil && n > 0
 }
 
-func managedFileNeedsWrite(path string, want []byte) bool {
-	existing, exists, err := readProfileNoFollow(path)
+func managedFileNeedsWriteInRoot(root *os.Root, rel string, want []byte) bool {
+	existing, exists, err := readRegularInRoot(root, rel)
 	return err != nil || !exists || !bytes.Equal(existing, want)
+}
+
+func openLoaderRoot(loaderPath string, create bool) (*os.Root, string, error) {
+	dir, base := filepath.Dir(loaderPath), filepath.Base(loaderPath)
+	if create {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, "", err
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if !create && errors.Is(err, os.ErrNotExist) {
+		return nil, base, nil
+	}
+	return root, base, err
 }
 
 func manualProfileNote(a Account, target shellTarget, title, message, includeLine string) *pb.SetupNote {
@@ -235,30 +355,41 @@ type shellInspection struct {
 	resolvableNotes map[string]shellTarget
 }
 
-func (h *Host) cachedCompletionScript(a Account, shell pb.SetupShell, binDir, completionsDir string) ([]byte, bool) {
+type completionCacheResult struct {
+	hit              bool
+	skipPayloadWrite bool
+	script           []byte
+}
+
+func (h *Host) cachedCompletionScript(dataRoot *os.Root, a Account, shell pb.SetupShell, binDir string) completionCacheResult {
+	if dataRoot == nil {
+		return completionCacheResult{}
+	}
 	switch shell {
 	case pb.SetupShell_SETUP_SHELL_BASH, pb.SetupShell_SETUP_SHELL_ZSH:
 		names := completionFileNames(shell)
 		if len(names) == 0 {
-			return nil, false
+			return completionCacheResult{}
 		}
-		raw, exists, err := readProfileNoFollow(filepath.Join(completionsDir, names[0]))
+		raw, exists, err := readRegularInRoot(dataRoot, filepath.Join("shell", "completions", names[0]))
 		if err == nil && exists && len(bytes.TrimSpace(raw)) > 0 {
-			return raw, true
+			return completionCacheResult{hit: true, script: raw}
 		}
-		return nil, false
+		return completionCacheResult{}
 	case pb.SetupShell_SETUP_SHELL_FISH:
-		compDir := completionsDir
-		raw, exists, err := readProfileNoFollow(filepath.Join(compDir, "leapmux.fish"))
-		if err == nil && exists && len(bytes.TrimSpace(raw)) > 0 && nonEmptyRegularFile(filepath.Join(compDir, "lmx.fish")) {
-			return raw, true
+		raw, exists, err := readRegularInRoot(dataRoot, filepath.Join("shell", "completions", "leapmux.fish"))
+		if err == nil && exists && len(bytes.TrimSpace(raw)) > 0 && nonEmptyRegularInRoot(dataRoot, filepath.Join("shell", "completions", "lmx.fish")) {
+			return completionCacheResult{hit: true, script: raw}
 		}
-		return nil, false
+		return completionCacheResult{}
 	case pb.SetupShell_SETUP_SHELL_NUSHELL, pb.SetupShell_SETUP_SHELL_ELVISH, pb.SetupShell_SETUP_SHELL_POWERSHELL:
-		initPath := initScriptPath(a, shell)
-		raw, exists, err := readProfileNoFollow(initPath)
+		rel, err := shellDataRelPath(a, initScriptPath(a, shell))
+		if err != nil {
+			return completionCacheResult{}
+		}
+		raw, exists, err := readRegularInRoot(dataRoot, rel)
 		if err != nil || !exists || !bytes.HasPrefix(raw, []byte(managedInitHeader)) {
-			return nil, false
+			return completionCacheResult{}
 		}
 		var expectedBin string
 		switch shell {
@@ -269,36 +400,15 @@ func (h *Host) cachedCompletionScript(a Account, shell pb.SetupShell, binDir, co
 		case pb.SetupShell_SETUP_SHELL_POWERSHELL:
 			expectedBin = shellquote.PowerShell.Quote(binDir)
 		default:
-			return nil, false
+			return completionCacheResult{}
 		}
 		if expectedBin != "" && bytes.Contains(raw, []byte(expectedBin)) {
-			return nil, true
+			return completionCacheResult{hit: true, skipPayloadWrite: true}
 		}
-		return nil, false
+		return completionCacheResult{}
 	default:
-		return nil, false
+		return completionCacheResult{}
 	}
-}
-
-// A redirected private directory would let a generated filename select
-// an unrelated file for replacement or removal.
-func checkShellDirectory(a Account, dir string) error {
-	if dir != managedShellDir(a) {
-		if err := checkShellDirectory(a, managedShellDir(a)); err != nil {
-			return err
-		}
-	}
-	info, err := os.Lstat(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return errors.New("the shell directory is a link or a file")
-	}
-	return nil
 }
 
 func shellDirectoryWarning(dir string) string {
@@ -324,7 +434,7 @@ func shellLoader(shell pb.SetupShell, path string) []byte {
 // Inspection and installation use the same set of private files and public loaders.
 func (h *Host) shellFiles(a Account, shell pb.SetupShell, completions, binOnPath bool, script []byte) []shellFile {
 	config, _ := configDirectories(a, h.cfg.Getenv)
-	dir := filepath.Join(managedShellDir(a), "completions")
+	dir := managedCompletionsDir(a)
 	var files []shellFile
 	if completions {
 		for _, name := range completionFileNames(shell) {
@@ -357,7 +467,20 @@ func (f shellFile) readLoader(shell pb.SetupShell) (bool, error) {
 	if f.loader == "" {
 		return true, nil
 	}
-	raw, exists, err := readProfileNoFollow(f.loader)
+	var raw []byte
+	var exists bool
+	loaderRoot, base, err := openLoaderRoot(f.loader, false)
+	if errors.Is(err, os.ErrPermission) {
+		// os.OpenRoot fails with EACCES on 0300 (write+search-only) directories
+		// because Go opens the root fd read-only; Fish completion directories
+		// require only lookup/write access, so fall back to no-follow leaf I/O.
+		raw, exists, err = readProfileNoFollow(f.loader)
+	} else if err != nil {
+		return false, err
+	} else if loaderRoot != nil {
+		defer func() { _ = loaderRoot.Close() }()
+		raw, exists, err = readRegularInRoot(loaderRoot, base)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -408,10 +531,35 @@ func recordedLine(state AccountState, t shellTarget) bool {
 	return rec.LineAdded && rec.Shell == shellNames[t.shell] && samePath(rec.ProfilePath, t.profilePath)
 }
 
+type profileInspectFailure int
+
+const (
+	profileInspectOK profileInspectFailure = iota
+	profileInspectSymlink
+	profileInspectReadError
+	profileInspectEncodingError
+)
+
+func readAndInspectProfile(path string, shell pb.SetupShell, line, home, init string) (raw []byte, exists bool, inc profileIncludeState, failure profileInspectFailure, err error) {
+	raw, exists, err = readProfileNoFollow(path)
+	if err != nil {
+		if errors.Is(err, errProfileSymlink) {
+			return nil, exists, profileIncludeState{}, profileInspectSymlink, err
+		}
+		return nil, exists, profileIncludeState{}, profileInspectReadError, err
+	}
+	inc, err = inspectProfileInclude(raw, shell, line, home, init)
+	if err != nil {
+		return raw, exists, profileIncludeState{}, profileInspectEncodingError, err
+	}
+	return raw, exists, inc, profileInspectOK, nil
+}
+
 func (h *Host) inspectShells(a Account, state AccountState, sp accountSearchPath, inv shelldiscovery.Inventory) shellInspection {
 	out := shellInspection{resolvableNotes: make(map[string]shellTarget)}
+	binOnPath := sp.containsDir(userCommandDir(a))
 	for _, target := range resolveDetectedShellTargets(a, h.cfg.Getenv, inv) {
-		status, note := h.inspectShell(a, state, target, sp.containsDir(userCommandDir(a)))
+		status, note := h.inspectShell(a, state, target, binOnPath)
 		out.shells = append(out.shells, status)
 		if state.TerminalEnabled && note != nil {
 			out.notes = append(out.notes, note)
@@ -435,16 +583,15 @@ func (h *Host) inspectShell(a Account, state AccountState, target shellTarget, b
 	title, message := target.label+" setup is incomplete", "Restore the missing files or update the startup line."
 	complete := true
 	if shell != pb.SetupShell_SETUP_SHELL_FISH {
-		raw, _, err := readProfileNoFollow(path)
-		if err != nil {
-			if info, _ := os.Lstat(path); info != nil && info.Mode()&os.ModeSymlink != 0 {
-				return status, manual("The startup file is a symbolic link. Add the line to its target yourself.")
-			}
+		_, _, inc, failure, _ := readAndInspectProfile(path, shell, line, a.Home, init)
+		switch failure {
+		case profileInspectSymlink:
+			return status, manual("The startup file is a symbolic link. Add the line to its target yourself.")
+		case profileInspectReadError:
 			return status, manual("Check the startup file permissions and size. Add the line yourself if needed.")
-		}
-		inc, err := inspectProfileInclude(raw, shell, line, init)
-		if err != nil {
+		case profileInspectEncodingError:
 			return status, manual("Save the startup file as UTF-8 or add the line yourself.")
+		case profileInspectOK:
 		}
 		status.LineManaged = inc.hasManaged
 		if inc.needsSync {
@@ -464,25 +611,31 @@ func (h *Host) inspectShell(a Account, state AccountState, target shellTarget, b
 			}
 		}
 	}
+	dataRoot, dataErr := openDataRoot(a, false)
+	if dataRoot != nil {
+		defer func() { _ = dataRoot.Close() }()
+	}
 	for _, file := range h.shellFiles(a, shell, h.cfg.Generator != "", binOnPath, nil) {
-		if dir := filepath.Dir(file.path); checkShellDirectory(a, dir) != nil {
+		dir := filepath.Dir(file.path)
+		rel, relErr := shellDataRelPath(a, file.path)
+		if dataErr != nil || relErr != nil || checkShellDirInRoot(dataRoot, filepath.Dir(rel)) != nil {
 			n := manual(shellDirectoryWarning(dir))
 			n.Path, n.ManualLine = dir, ""
 			return status, n
 		}
 		if err := file.checkLoaderDirectory(); err != nil {
-			dir := filepath.Dir(file.loader)
-			n := manual(fishLoaderDirectoryWarning(dir))
-			n.Path, n.ManualLine = dir, ""
+			loaderDir := filepath.Dir(file.loader)
+			n := manual(fishLoaderDirectoryWarning(loaderDir))
+			n.Path, n.ManualLine = loaderDir, ""
 			return status, n
 		}
 		ok, err := file.checkLoader(shell)
 		if err != nil {
 			n := manual("To configure " + target.label + ", " + err.Error() + ".")
-			n.Path = file.loader
+			n.Path, n.ManualLine = file.loader, ""
 			return status, n
 		}
-		if !ok || !readableShellPayload(file.path) {
+		if !ok || !readableShellPayloadInRoot(dataRoot, rel) {
 			complete = false
 		}
 	}
@@ -531,26 +684,41 @@ func (h *Host) syncShellProfile(a Account, state *AccountState, target shellTarg
 	path := target.profilePath
 	init := initScriptPath(a, target.shell)
 	line := includeLineFor(target.shell, a.Home, init)
-	raw, exists, err := readProfileNoFollow(path)
-	if err != nil {
-		if info, _ := os.Lstat(path); info != nil && info.Mode()&os.ModeSymlink != 0 {
-			return nil, "The startup file at " + path + " is a symbolic link. Add the LeapMux line to its target.", err
-		}
+	raw, exists, inc, failure, err := readAndInspectProfile(path, target.shell, line, a.Home, init)
+	switch failure {
+	case profileInspectSymlink:
+		return nil, "The startup file at " + path + " is a symbolic link. Add the LeapMux line to its target.", nil
+	case profileInspectReadError:
 		return nil, "Check read access and file size for " + path + " or add the LeapMux line manually.", err
+	case profileInspectEncodingError:
+		return nil, "Save " + path + " as UTF-8 or add the LeapMux line manually.", nil
+	case profileInspectOK:
 	}
-	inc, err := inspectProfileInclude(raw, target.shell, line, init)
-	if err != nil {
-		return nil, "Save " + path + " as UTF-8 or add the LeapMux line manually.", err
-	}
-	if !inc.needsSync || !inc.hasManaged && recordedLine(*state, target) && !force {
+	if !inc.needsSync {
+		if !dryRun && target.shell != pb.SetupShell_SETUP_SHELL_ELVISH {
+			if state.Shells == nil {
+				state.Shells = make(map[string]ShellRecord)
+			}
+			state.Shells[canonicalProfileKey(path)] = ShellRecord{Shell: shellNames[target.shell], ProfilePath: path, LineAdded: true}
+		}
 		return nil, "", nil
 	}
-	updated, changed, err := syncProfileInclude(raw, target.shell, line, init)
+	if !inc.hasManaged && recordedLine(*state, target) && !force {
+		return nil, "", nil
+	}
+	updated, changed, err := syncProfileInclude(raw, target.shell, line, a.Home, init)
 	if err != nil {
 		return nil, "Add the LeapMux line to " + path + " manually.", err
 	}
 	if !changed {
 		return nil, "", nil
+	}
+	_, writable, wErr := checkProfileWritable(path)
+	if wErr != nil {
+		return nil, "Check write access to " + path + " or add the LeapMux line manually.", wErr
+	}
+	if !writable {
+		return nil, "Check write access to " + path + " or add the LeapMux line manually.", nil
 	}
 	change, err := applyProfileEdit(a, path, raw, updated, exists, dryRun, now, writeProfileSafe)
 	if err != nil {
@@ -572,12 +740,52 @@ func (h *Host) syncShellProfile(a Account, state *AccountState, target shellTarg
 	return change, "", nil
 }
 
-func createShellLoader(path string, content []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+func createShellLoaderInRoot(a Account, path string, content []byte) error {
+	if err := validateDestinationPath(a, path); err != nil {
+		return err
+	}
+	loaderRoot, base, err := openLoaderRoot(path, true)
+	if errors.Is(err, os.ErrPermission) {
+		// os.OpenRoot cannot open 0300 write+search-only loader directories;
+		// O_CREATE|O_EXCL still refuses symlinks at the leaf path.
+		return createShellLoaderDirect(path, content)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = loaderRoot.Close() }()
+	f, err := loaderRoot.OpenFile(base, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
 	// Keep the opened file's identity for cleanup if its write or close fails.
+	created, statErr := f.Stat()
+	_, writeErr := f.Write(content)
+	err = errors.Join(writeErr, f.Close())
+	if err == nil {
+		return nil
+	}
+	if statErr != nil {
+		return errors.Join(err, statErr)
+	}
+	current, statErr := loaderRoot.Lstat(base)
+	if os.IsNotExist(statErr) {
+		return err
+	}
+	if statErr != nil {
+		return errors.Join(err, statErr)
+	}
+	if os.SameFile(created, current) {
+		return errors.Join(err, loaderRoot.Remove(base))
+	}
+	return err
+}
+
+func createShellLoaderDirect(path string, content []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
 	created, statErr := f.Stat()
 	_, writeErr := f.Write(content)
 	err = errors.Join(writeErr, f.Close())
@@ -600,18 +808,63 @@ func createShellLoader(path string, content []byte) error {
 	return err
 }
 
-func writeShellFile(a Account, path string, content []byte, write func(string, []byte) error) error {
+func writeShellPayloadInRoot(a Account, path string, content []byte) error {
 	if err := validateDestinationPath(a, path); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	rel, err := shellDataRelPath(a, path)
+	if err != nil {
 		return err
 	}
-	return write(path, content)
+	dataRoot, err := openDataRoot(a, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dataRoot.Close() }()
+	if err := ensureShellDirInRoot(dataRoot, filepath.Dir(rel)); err != nil {
+		return err
+	}
+	return atomicfile.WriteFileInRoot(dataRoot, rel, content, 0o644)
 }
 
-func writeShellPayload(path string, content []byte) error {
-	return atomicfile.WriteFile(path, content, 0o644)
+func removeShellPayloadInRoot(a Account, path string) error {
+	if err := validateDestinationPath(a, path); err != nil {
+		return err
+	}
+	rel, err := shellDataRelPath(a, path)
+	if err != nil {
+		return err
+	}
+	dataRoot, err := openDataRoot(a, false)
+	if err != nil || dataRoot == nil {
+		return err
+	}
+	defer func() { _ = dataRoot.Close() }()
+	if err := dataRoot.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func removeLoaderInRoot(a Account, path string) error {
+	if err := validateDestinationPath(a, path); err != nil {
+		return err
+	}
+	loaderRoot, base, err := openLoaderRoot(path, false)
+	if errors.Is(err, os.ErrPermission) {
+		if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return rmErr
+		}
+		return nil
+	}
+	if err != nil || loaderRoot == nil {
+		return err
+	}
+	defer func() { _ = loaderRoot.Close() }()
+	if err := loaderRoot.Remove(base); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (f shellFile) sync(a Account, shell pb.SetupShell, recorded, explicit, dryRun bool) ([]string, string, error) {
@@ -620,7 +873,12 @@ func (f shellFile) sync(a Account, shell pb.SetupShell, recorded, explicit, dryR
 		readLoader = f.checkLoader
 	}
 	loaded, err := readLoader(shell)
-	if !explicit && !loaded && !recorded && !nonEmptyRegularFile(f.path) {
+	dataRoot, dataErr := openDataRoot(a, false)
+	if dataRoot != nil {
+		defer func() { _ = dataRoot.Close() }()
+	}
+	rel, relErr := shellDataRelPath(a, f.path)
+	if !explicit && !loaded && !recorded && (dataErr != nil || relErr != nil || !nonEmptyRegularInRoot(dataRoot, rel)) {
 		// Startup has no evidence that this integration uses the loader.
 		return nil, "", nil
 	}
@@ -634,13 +892,19 @@ func (f shellFile) sync(a Account, shell pb.SetupShell, recorded, explicit, dryR
 		return nil, "", errors.New("a loader must be repaired before its shell files can be refreshed")
 	}
 	dir := filepath.Dir(f.path)
-	if err := checkShellDirectory(a, dir); err != nil {
+	if dataErr != nil {
+		return nil, shellDirectoryWarning(dir), dataErr
+	}
+	if relErr != nil {
+		return nil, shellDirectoryWarning(dir), relErr
+	}
+	if err := checkShellDirInRoot(dataRoot, filepath.Dir(rel)); err != nil {
 		return nil, shellDirectoryWarning(dir), err
 	}
 	var paths []string
-	if f.content != nil && managedFileNeedsWrite(f.path, f.content) {
+	if f.content != nil && managedFileNeedsWriteInRoot(dataRoot, rel, f.content) {
 		if !dryRun {
-			if err := writeShellFile(a, f.path, f.content, writeShellPayload); err != nil {
+			if err := writeShellPayloadInRoot(a, f.path, f.content); err != nil {
 				return nil, "Check that " + f.path + " can be written as a regular file and try again.", err
 			}
 		}
@@ -648,7 +912,7 @@ func (f shellFile) sync(a Account, shell pb.SetupShell, recorded, explicit, dryR
 	}
 	if !loaded {
 		if !dryRun {
-			if err := writeShellFile(a, f.loader, shellLoader(shell, f.path), createShellLoader); err != nil {
+			if err := createShellLoaderInRoot(a, f.loader, shellLoader(shell, f.path)); err != nil {
 				return paths, "Check access to " + f.loader + " and move any incomplete or custom shell file at that path aside before retrying.", err
 			}
 		}
@@ -657,23 +921,126 @@ func (f shellFile) sync(a Account, shell pb.SetupShell, recorded, explicit, dryR
 	return paths, "", nil
 }
 
-func (h *Host) syncShellCompletions(ctx context.Context, a Account, state *AccountState, sp accountSearchPath, inv shelldiscovery.Inventory, resolveIDs map[string]bool, force, dryRun, explicit, skipGeneratorIfCurrent bool, now time.Time) ([]*pb.SetupPlannedChange, []string, error) {
+type shellSyncOptions struct {
+	resolveIDs             map[string]bool
+	force                  bool
+	dryRun                 bool
+	explicit               bool
+	skipGeneratorIfCurrent bool
+	now                    time.Time
+}
+
+func (h *Host) cleanupRedundantFishInit(a Account, dryRun bool) ([]string, error) {
+	config, _ := configDirectories(a, h.cfg.Getenv)
+	initPath := initScriptPath(a, pb.SetupShell_SETUP_SHELL_FISH)
+	confD := shellFile{path: initPath, loader: joinUnder(config, "fish", "conf.d", "leapmux.fish")}
+	var removed []string
+	var failures []error
+	if exact, err := confD.readLoader(pb.SetupShell_SETUP_SHELL_FISH); err == nil && exact {
+		if !dryRun {
+			if err := removeLoaderInRoot(a, confD.loader); err != nil {
+				failures = append(failures, err)
+			} else {
+				removed = append(removed, confD.loader)
+			}
+		} else {
+			removed = append(removed, confD.loader)
+		}
+	}
+	dataRoot, err := openDataRoot(a, false)
+	if err == nil && dataRoot != nil {
+		defer func() { _ = dataRoot.Close() }()
+		if rel, relErr := shellDataRelPath(a, initPath); relErr == nil && checkShellDirInRoot(dataRoot, filepath.Dir(rel)) == nil {
+			if info, statErr := dataRoot.Lstat(rel); statErr == nil && info.Mode().IsRegular() {
+				if !dryRun {
+					if err := validateDestinationPath(a, initPath); err != nil {
+						failures = append(failures, err)
+					} else if err := dataRoot.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+						failures = append(failures, err)
+					} else {
+						removed = append(removed, initPath)
+					}
+				} else {
+					removed = append(removed, initPath)
+				}
+			}
+		}
+	}
+	return removed, errors.Join(failures...)
+}
+
+func (h *Host) syncShellCompletions(ctx context.Context, a Account, state *AccountState, sp accountSearchPath, inv shelldiscovery.Inventory, opts shellSyncOptions) ([]*pb.SetupPlannedChange, []string, error) {
 	var changes []*pb.SetupPlannedChange
 	var warnings []string
 	var failures []error
 	profileReady := make(map[pb.SetupShell]bool)
 	bin := userCommandDir(a)
 	binOnPath := sp.containsDir(bin)
-	completionsDir := filepath.Join(managedShellDir(a), "completions")
-	for _, target := range resolveDetectedShellTargets(a, h.cfg.Getenv, inv) {
+	dataRoot, dataErr := openDataRoot(a, false)
+	if dataRoot != nil {
+		defer func() { _ = dataRoot.Close() }()
+	}
+
+	targets := resolveDetectedShellTargets(a, h.cfg.Getenv, inv)
+	type shellPrep struct {
+		shell pb.SetupShell
+		cache completionCacheResult
+		err   error
+	}
+	prepByShell := make(map[pb.SetupShell]*shellPrep)
+	var toGenerate []*shellPrep
+	if h.cfg.Generator != "" {
+		for _, target := range targets {
+			shell := target.shell
+			selected := opts.resolveIDs[canonicalProfileKey(target.profilePath)]
+			if len(opts.resolveIDs) > 0 && !selected {
+				continue
+			}
+			initPath := initScriptPath(a, shell)
+			initRel, initRelErr := shellDataRelPath(a, initPath)
+			recorded := recordedLine(*state, target)
+			if !opts.explicit && !recorded && (dataErr != nil || initRelErr != nil || !nonEmptyRegularInRoot(dataRoot, initRel)) && shell != pb.SetupShell_SETUP_SHELL_FISH {
+				continue
+			}
+			if _, ok := prepByShell[shell]; ok {
+				continue
+			}
+			prep := &shellPrep{shell: shell}
+			prepByShell[shell] = prep
+			cacheRelDir := "shell"
+			if len(completionFileNames(shell)) > 0 {
+				cacheRelDir = filepath.Join("shell", "completions")
+			}
+			if opts.skipGeneratorIfCurrent && dataErr == nil && checkShellDirInRoot(dataRoot, cacheRelDir) == nil {
+				prep.cache = h.cachedCompletionScript(dataRoot, a, shell, bin)
+			}
+			if !prep.cache.hit {
+				toGenerate = append(toGenerate, prep)
+			}
+		}
+		if len(toGenerate) == 1 {
+			toGenerate[0].cache.script, toGenerate[0].err = completionScript(ctx, h.cfg.Generator, toGenerate[0].shell)
+		} else if len(toGenerate) > 1 {
+			var wg sync.WaitGroup
+			for _, prep := range toGenerate {
+				wg.Go(func() {
+					prep.cache.script, prep.err = completionScript(ctx, h.cfg.Generator, prep.shell)
+				})
+			}
+			wg.Wait()
+		}
+	}
+
+	for _, target := range targets {
 		shell := target.shell
-		selected := resolveIDs[canonicalProfileKey(target.profilePath)]
-		if len(resolveIDs) > 0 && !selected {
+		selected := opts.resolveIDs[canonicalProfileKey(target.profilePath)]
+		if len(opts.resolveIDs) > 0 && !selected {
 			continue
 		}
 		initPath := initScriptPath(a, shell)
+		initRel, initRelErr := shellDataRelPath(a, initPath)
 		recorded := recordedLine(*state, target)
-		if !explicit && !recorded && !nonEmptyRegularFile(initPath) && shell != pb.SetupShell_SETUP_SHELL_FISH {
+		if !opts.explicit && !recorded && (dataErr != nil || initRelErr != nil || !nonEmptyRegularInRoot(dataRoot, initRel)) && shell != pb.SetupShell_SETUP_SHELL_FISH {
 			continue
 		}
 		if ready, synced := profileReady[shell]; synced {
@@ -682,37 +1049,26 @@ func (h *Host) syncShellCompletions(ctx context.Context, a Account, state *Accou
 			}
 		} else {
 			profileReady[shell] = false
-			var script []byte
-			var cached bool
-			if h.cfg.Generator != "" {
-				cacheDir := managedShellDir(a)
-				if len(completionFileNames(shell)) > 0 {
-					cacheDir = completionsDir
-				}
-				if skipGeneratorIfCurrent && checkShellDirectory(a, cacheDir) == nil {
-					script, cached = h.cachedCompletionScript(a, shell, bin, completionsDir)
-				}
-				if !cached {
-					var err error
-					script, err = completionScript(ctx, h.cfg.Generator, shell)
-					if err != nil {
-						message := "Couldn’t generate " + target.label + " completions. Check the LeapMux installation and try again."
-						if errors.Is(err, errGeneratorVersion) {
-							message = "The CLI version differs from LeapMux. Install the matching version and try again."
-						}
-						warnings = append(warnings, message)
-						failures = append(failures, err)
-						continue
+			var cache completionCacheResult
+			if prep := prepByShell[shell]; prep != nil {
+				if prep.err != nil {
+					message := "Couldn’t generate " + target.label + " completions. Check the LeapMux installation and try again."
+					if errors.Is(prep.err, errGeneratorVersion) {
+						message = "The CLI version differs from LeapMux. Install the matching version and try again."
 					}
+					warnings = append(warnings, message)
+					failures = append(failures, prep.err)
+					continue
 				}
+				cache = prep.cache
 			}
 			profileReady[shell] = true
 			change := &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Summary: "Configure " + shellNames[shell]}
-			for _, file := range h.shellFiles(a, shell, len(script) > 0, binOnPath, script) {
-				if cached && script == nil {
+			for _, file := range h.shellFiles(a, shell, len(cache.script) > 0, binOnPath, cache.script) {
+				if cache.skipPayloadWrite {
 					file.content = nil
 				}
-				paths, warning, err := file.sync(a, shell, recorded, explicit, dryRun)
+				paths, warning, err := file.sync(a, shell, recorded, opts.explicit, opts.dryRun)
 				change.Paths = append(change.Paths, paths...)
 				if warning != "" && !slices.Contains(warnings, warning) {
 					warnings = append(warnings, warning)
@@ -724,16 +1080,25 @@ func (h *Host) syncShellCompletions(ctx context.Context, a Account, state *Accou
 					}
 				}
 			}
+			if shell == pb.SetupShell_SETUP_SHELL_FISH && binOnPath {
+				removed, err := h.cleanupRedundantFishInit(a, opts.dryRun)
+				change.Paths = append(change.Paths, removed...)
+				if err != nil {
+					failures = append(failures, err)
+				}
+			}
 			if len(change.Paths) > 0 {
 				changes = append(changes, change)
 			}
 		}
-		if shell == pb.SetupShell_SETUP_SHELL_FISH || !explicit || !profileReady[shell] {
+		if shell == pb.SetupShell_SETUP_SHELL_FISH || !opts.explicit || !profileReady[shell] {
 			continue
 		}
-		change, warning, err := h.syncShellProfile(a, state, target, force || selected, dryRun, now)
-		if err != nil {
+		change, warning, err := h.syncShellProfile(a, state, target, opts.force || selected, opts.dryRun, opts.now)
+		if warning != "" {
 			warnings = append(warnings, warning)
+		}
+		if err != nil {
 			failures = append(failures, err)
 		}
 		if change != nil {
@@ -753,6 +1118,8 @@ func nushellSourceLiteral(expr string) (string, bool) {
 		return unquoteNuManagedPath(expr)
 	case '\'', '\x60':
 		return expr[1 : len(expr)-1], true
+	case '(', '$':
+		return "", false
 	}
 	if strings.HasPrefix(expr, "r#") {
 		if prefix, literal, ok := strings.Cut(expr, "'"); ok {
@@ -794,14 +1161,16 @@ func elvishUsesCurrentLoader(text, profilePath, loader string) bool {
 	for _, match := range elvishUse.FindAllStringSubmatchIndex(text, -1) {
 		end := match[3]
 		if end < len(text) && !strings.ContainsRune(" \t\r\n;|}", rune(text[end])) {
-			continue
+			// Compound quoted or concatenated module specifiers cannot be resolved statically.
+			return true
 		}
 		spec := text[match[2]:end]
 		switch spec[0] {
 		case '"':
 			value, err := strconv.Unquote(spec)
 			if err != nil {
-				continue
+				// Elvish double-quote escapes outside Go syntax cannot prove the loader is unused.
+				return true
 			}
 			spec = value
 		case '\'':
@@ -847,7 +1216,7 @@ func (h *Host) removeShellProfile(a Account, target shellTarget, recorded, dryRu
 		return nil, false, nil
 	}
 	line := includeLineFor(shell, a.Home, init)
-	updated, changed, err := removeProfileInclude(raw, shell, line, init, recorded)
+	updated, changed, err := removeProfileInclude(raw, shell, line, a.Home, init, recorded)
 	if err != nil {
 		return nil, relevant, relevantProfileError(err, relevant)
 	}
@@ -881,13 +1250,11 @@ func relevantProfileError(err error, relevant bool) error {
 
 func (h *Host) removeShellCompletions(a Account, state *AccountState, inv shelldiscovery.Inventory, dryRun bool, now time.Time) ([]*pb.SetupPlannedChange, []string, error) {
 	var warnings []string
-	// Check current static paths even when the shell is no longer installed.
-	inv.Paths = append(slices.Clone(inv.Paths), "bash", "zsh", "nu", "elvish", "pwsh", "powershell")
 	var changes []*pb.SetupPlannedChange
 	var failures []error
 	keepDependency := make(map[pb.SetupShell]bool)
 	var pendingProfiles map[string]ShellRecord
-	for _, target := range resolveShellCleanupTargets(a, h.cfg.Getenv, inv) {
+	for _, target := range resolveShellCleanupTargets(a, h.cfg.Getenv, inv, *state) {
 		if target.shell == pb.SetupShell_SETUP_SHELL_FISH {
 			continue
 		}
@@ -911,7 +1278,11 @@ func (h *Host) removeShellCompletions(a Account, state *AccountState, inv shelld
 			changes = append(changes, change)
 		}
 	}
-	clean := func(path string, stub bool) {
+	dataRoot, dataErr := openDataRoot(a, false)
+	if dataRoot != nil {
+		defer func() { _ = dataRoot.Close() }()
+	}
+	cleanPayload := func(path string, stub bool) {
 		if path == "" {
 			return
 		}
@@ -923,21 +1294,32 @@ func (h *Host) removeShellCompletions(a Account, state *AccountState, inv shelld
 				warnings = append(warnings, "Remove the LeapMux shell file at "+path+" manually.")
 			}
 		}
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
+		rel, err := shellDataRelPath(a, path)
+		if err != nil {
+			reportFailure(err)
+			return
+		}
+		if dataRoot == nil {
 			if !stub {
 				return
 			}
-		} else if err != nil {
-			reportFailure(err)
-			return
 		} else {
-			if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
-				reportFailure(errors.New("the shell file path is occupied by a non-regular file"))
+			info, statErr := dataRoot.Lstat(rel)
+			if errors.Is(statErr, os.ErrNotExist) {
+				if !stub {
+					return
+				}
+			} else if statErr != nil {
+				reportFailure(statErr)
 				return
-			}
-			if stub && info.Mode().IsRegular() && info.Size() == 0 {
-				return
+			} else {
+				if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+					reportFailure(errors.New("the shell file path is occupied by a non-regular file"))
+					return
+				}
+				if stub && info.Mode().IsRegular() && info.Size() == 0 {
+					return
+				}
 			}
 		}
 		summary := "Remove shell file"
@@ -946,9 +1328,9 @@ func (h *Host) removeShellCompletions(a Account, state *AccountState, inv shelld
 		}
 		if !dryRun {
 			if stub {
-				err = writeShellFile(a, path, nil, writeShellPayload)
-			} else if err = validateDestinationPath(a, path); err == nil {
-				err = os.Remove(path)
+				err = writeShellPayloadInRoot(a, path, nil)
+			} else {
+				err = removeShellPayloadInRoot(a, path)
 			}
 			if err != nil {
 				reportFailure(err)
@@ -957,36 +1339,99 @@ func (h *Host) removeShellCompletions(a Account, state *AccountState, inv shelld
 		}
 		changes = append(changes, &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Summary: summary, Paths: []string{path}})
 	}
+	cleanLoader := func(path string) {
+		if path == "" {
+			return
+		}
+		reportFailure := func(err error) {
+			failures = append(failures, err)
+			warnings = append(warnings, "Remove the LeapMux shell file at "+path+" manually.")
+		}
+		var info os.FileInfo
+		var removeFn func() error
+		loaderRoot, base, err := openLoaderRoot(path, false)
+		if errors.Is(err, os.ErrPermission) {
+			info, err = os.Lstat(path)
+			removeFn = func() error { return os.Remove(path) }
+		} else if err != nil {
+			reportFailure(err)
+			return
+		} else if loaderRoot == nil {
+			return
+		} else {
+			defer func() { _ = loaderRoot.Close() }()
+			info, err = loaderRoot.Lstat(base)
+			removeFn = func() error { return loaderRoot.Remove(base) }
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if err != nil {
+			reportFailure(err)
+			return
+		}
+		if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+			reportFailure(errors.New("the shell file path is occupied by a non-regular file"))
+			return
+		}
+		if !dryRun {
+			if err := validateDestinationPath(a, path); err != nil {
+				reportFailure(err)
+				return
+			}
+			if err := removeFn(); err != nil && !errors.Is(err, os.ErrNotExist) {
+				reportFailure(err)
+				return
+			}
+		}
+		changes = append(changes, &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Summary: "Remove shell file", Paths: []string{path}})
+	}
 	for _, shell := range []pb.SetupShell{pb.SetupShell_SETUP_SHELL_BASH, pb.SetupShell_SETUP_SHELL_ZSH, pb.SetupShell_SETUP_SHELL_FISH, pb.SetupShell_SETUP_SHELL_NUSHELL, pb.SetupShell_SETUP_SHELL_ELVISH, pb.SetupShell_SETUP_SHELL_POWERSHELL} {
 		for _, file := range h.shellFiles(a, shell, true, false, nil) {
 			dir := filepath.Dir(file.path)
 			stub := shell == pb.SetupShell_SETUP_SHELL_NUSHELL && keepDependency[shell]
-			if err := checkShellDirectory(a, dir); err != nil {
+			rel, relErr := shellDataRelPath(a, file.path)
+			dirErr := dataErr
+			if dirErr == nil {
+				dirErr = relErr
+			}
+			if dirErr == nil {
+				dirErr = checkShellDirInRoot(dataRoot, filepath.Dir(rel))
+			}
+			if dirErr != nil {
 				if stub {
-					failures = append(failures, err)
+					failures = append(failures, dirErr)
 					warnings = append(warnings, "Leave an empty file at "+file.path+" so Nushell can start.")
 				}
 				if !slices.Contains(warnings, shellDirectoryWarning(dir)) {
 					warnings = append(warnings, shellDirectoryWarning(dir))
 				}
 			} else {
-				clean(file.path, stub)
+				cleanPayload(file.path, stub)
 			}
 			if file.loader != "" && (shell != pb.SetupShell_SETUP_SHELL_ELVISH || !keepDependency[shell]) {
 				if exact, err := file.readLoader(shell); err == nil && exact {
-					clean(file.loader, false)
+					cleanLoader(file.loader)
 				}
 			}
 		}
 	}
 	if !dryRun {
-		for _, dir := range []string{filepath.Join(managedShellDir(a), "completions"), managedShellDir(a)} {
-			if checkShellDirectory(a, dir) != nil {
-				continue
-			}
-			if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {
-				if err := os.Remove(dir); err != nil {
-					failures = append(failures, err)
+		if dataRoot != nil {
+			for _, relDir := range []string{filepath.Join("shell", "completions"), "shell"} {
+				if checkShellDirInRoot(dataRoot, relDir) != nil {
+					continue
+				}
+				d, err := dataRoot.Open(relDir)
+				if err != nil {
+					continue
+				}
+				entries, readErr := d.ReadDir(1)
+				_ = d.Close()
+				if (readErr == nil || errors.Is(readErr, io.EOF)) && len(entries) == 0 {
+					if err := dataRoot.Remove(relDir); err != nil {
+						failures = append(failures, err)
+					}
 				}
 			}
 		}

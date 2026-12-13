@@ -441,7 +441,7 @@ func TestWorkerSkillsAndDevtoolsShareStateJSON(t *testing.T) {
 	var devToolsResp leapmuxv1.GetDevtoolsResponse
 	require.NoError(t, proto.Unmarshal(getW.responses[0].GetPayload(), &devToolsResp))
 	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, devToolsResp.GetStatus().GetAgents().GetState())
-	assert.Equal(t, int32(2), devToolsResp.GetStatus().GetAgents().GetInstalledSkills())
+	assert.Equal(t, uint32(2), devToolsResp.GetStatus().GetAgents().GetSkillHealth().GetCurrent())
 
 	// 2. A failed UpdateWorkerSkills blocked by a non-directory file returns an error and leaves state.json untouched.
 	blocker := filepath.Join(svc.HomeDir, ".claude", "skills")
@@ -484,7 +484,7 @@ func TestWorkerSkillsAndDevtoolsShareStateJSON(t *testing.T) {
 	var setOnResp leapmuxv1.SetDevtoolsResponse
 	require.NoError(t, proto.Unmarshal(setOnW.responses[0].GetPayload(), &setOnResp))
 	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, setOnResp.GetStatus().GetAgents().GetState())
-	assert.Equal(t, int32(len(skills.Catalog())), setOnResp.GetStatus().GetAgents().GetInstalledSkills())
+	assert.Equal(t, uint32(2*len(skills.Catalog())), setOnResp.GetStatus().GetAgents().GetSkillHealth().GetCurrent())
 
 	wsAfterOn := getWorkerSkills(t, d)
 	assert.True(t, wsAfterOn.GetAutoSync())
@@ -502,7 +502,7 @@ func TestWorkerSkillsAndDevtoolsShareStateJSON(t *testing.T) {
 	subset := dispatchSetup(leapmuxv1connect.WorkerSystemServiceGetDevtoolsProcedure, &leapmuxv1.GetDevtoolsRequest{})
 	require.Len(t, subset.responses, 1)
 	require.NoError(t, proto.Unmarshal(subset.responses[0].GetPayload(), &devToolsResp))
-	assert.Equal(t, int32(1), devToolsResp.GetStatus().GetAgents().GetInstalledSkills())
+	assert.Equal(t, uint32(2), devToolsResp.GetStatus().GetAgents().GetSkillHealth().GetCurrent())
 	disabled := dispatchSetup(leapmuxv1connect.WorkerSystemServiceSetDevtoolsProcedure, &leapmuxv1.SetDevtoolsRequest{Agents: &off})
 	require.Empty(t, disabled.errors)
 	assert.False(t, getWorkerSkills(t, d).GetAutoSync())

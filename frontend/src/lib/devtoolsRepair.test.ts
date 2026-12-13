@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { SetupCapabilityState, SetupNoteKind, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { setupHost } from '~/test-support/devtools'
-import { issueCount, repairPlan } from './repair'
+import { assembleMachines, issueCount, repairPlan, sameRouteDestination } from './devtoolsRepair'
 
-describe('repairPlan', () => {
+describe('devtoolsRepair', () => {
   it('counts only issues and selects each enabled repair once', () => {
     const safe = {
       id: 'safe',
@@ -82,5 +82,45 @@ describe('repairPlan', () => {
         ...change,
       }).notes).toHaveLength(0)
     }
+  })
+
+  it('ignores workerId changes on the desktop route while requiring matching workerId on worker routes', () => {
+    const withoutWorker = { destinationId: 'local-dest', workerId: '' }
+    const withWorker = { destinationId: 'local-dest', workerId: 'w-local' }
+    const otherDest = { destinationId: 'other-dest', workerId: 'w-local' }
+
+    expect(sameRouteDestination('desktop', withoutWorker, withWorker)).toBe(true)
+    expect(sameRouteDestination('desktop', withWorker, otherDest)).toBe(false)
+    expect(sameRouteDestination('w-local', withoutWorker, withWorker)).toBe(false)
+    expect(sameRouteDestination('w-local', withWorker, { destinationId: 'local-dest', workerId: 'w-local' })).toBe(true)
+
+    const previousDesktop = {
+      route: 'desktop',
+      label: 'This computer',
+      os: 'darwin',
+      online: true,
+      loading: false,
+      status: setupHost('local-dest', { workerId: '' }),
+      aliasWorkerIds: ['w-daemon'],
+    }
+    const nextDesktop = {
+      route: 'desktop',
+      label: 'This computer',
+      os: 'darwin',
+      online: true,
+      loading: false,
+      status: setupHost('local-dest', { workerId: 'w-local' }),
+    }
+    const pendingDaemon = {
+      route: 'w-daemon',
+      workerId: 'w-daemon',
+      label: 'Daemon',
+      os: 'darwin',
+      online: true,
+      loading: true,
+    }
+    const assembled = assembleMachines([nextDesktop, pendingDaemon], previousDesktop)
+    expect(assembled.map(m => m.route)).toEqual(['desktop'])
+    expect(assembled[0]?.aliasWorkerIds).toEqual(expect.arrayContaining(['w-local', 'w-daemon']))
   })
 })

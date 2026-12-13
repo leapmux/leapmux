@@ -7,9 +7,9 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
 import { CommandSnippet } from '~/components/settings/devtools/CommandSnippet'
-import { issueCount, VERIFY_MACHINE } from '~/components/settings/devtools/repair'
 import { openDevtools } from '~/components/shell/UserMenuState'
 import { SetupCapabilityState } from '~/generated/proto/leapmux/v1/setup_pb'
+import { issueCount, VERIFY_MACHINE } from '~/lib/devtoolsRepair'
 import { formatErrorMessage, isAbortError } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { pluralize } from '~/lib/plural'
@@ -141,7 +141,7 @@ export function DevtoolsInvitation(props: { ready: boolean }) {
       if (disposed || signal.aborted)
         return
       const after = response.status
-      if (!after || after.destinationId !== destination || after.workerId !== status.workerId)
+      if (!after || after.destinationId !== destination)
         throw new Error(VERIFY_MACHINE)
       record(after)
       const count = issueCount(after.terminal) + issueCount(after.agents)

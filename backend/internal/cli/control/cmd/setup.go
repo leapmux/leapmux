@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/util/termsanitize"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"google.golang.org/protobuf/proto"
 )
 
 const maxSetupFanOut = 8
@@ -250,11 +251,10 @@ func applySetupPreview(d setupDestination, row *setupDestinationResult, execute 
 
 	// A skipped preview has no completed changes.
 	reportRow := *row
-	reportRow.Result = &pb.SetDevtoolsResponse{
-		Status:     row.Result.GetStatus(),
-		Warnings:   row.Result.GetWarnings(),
-		ApplyError: row.Result.GetApplyError(),
-	}
+	cloned := proto.CloneOf(row.Result)
+	cloned.Changes = nil
+	cloned.TerminalConfigured = false
+	reportRow.Result = cloned
 	return &reportRow
 }
 

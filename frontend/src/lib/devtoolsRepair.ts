@@ -1,6 +1,22 @@
-import type { SetupMachine } from '~/api/devtools'
 import type { DevtoolsStatus, SetupCapabilityStatus, SetupNote, SetupSkillHealth } from '~/generated/proto/leapmux/v1/setup_pb'
 import { SetupCapabilityState, SetupNoteKind, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
+
+export interface SetupMachine {
+  route: string
+  workerId?: string | undefined
+  /** Worker routes represented by this Desktop row after deduplication. */
+  aliasWorkerIds?: string[] | undefined
+  /** Worker IDs excluded before inspection by the current Desktop locality check. */
+  localWorkerAliasIds?: string[] | undefined
+  /** Label shown when the Worker and its installation have no display name. */
+  label: string
+  workerName?: string | undefined
+  os: string
+  online: boolean
+  status?: DevtoolsStatus | undefined
+  loading: boolean
+  error?: string | undefined
+}
 
 export const DEVTOOLS_HELP = 'The leapmux CLI and bundled skills already work inside LeapMux tabs. Turn them on per machine to use them in your own terminals and external coding agents.'
 export const VERIFY_MACHINE = 'Couldn’t verify this machine. Refresh to check again.'
@@ -47,8 +63,26 @@ export function verifiedMachine(machine: SetupMachine) {
 
 export type DestinationIdentity = Pick<DevtoolsStatus, 'destinationId' | 'workerId'>
 
-export function sameDestination(left: DestinationIdentity, right: DestinationIdentity): boolean {
-  return left.destinationId === right.destinationId && left.workerId === right.workerId
+export function sameDestination(
+  left: DestinationIdentity,
+  right: DestinationIdentity,
+  requireWorkerId = true,
+): boolean {
+  return left.destinationId === right.destinationId
+    && (!requireWorkerId || left.workerId === right.workerId)
+}
+
+/**
+ * Compare two destinations for a specific route. Desktop's `workerId` can
+ * appear or disappear when the local Worker starts or stops, so Desktop routes
+ * match by `destinationId` alone while Worker routes also verify `workerId`.
+ */
+export function sameRouteDestination(
+  route: string,
+  left: DestinationIdentity,
+  right: DestinationIdentity,
+): boolean {
+  return sameDestination(left, right, route !== 'desktop')
 }
 
 export function assembleMachines(machines: SetupMachine[], previousDesktop?: SetupMachine): SetupMachine[] {
@@ -63,7 +97,7 @@ export function assembleMachines(machines: SetupMachine[], previousDesktop?: Set
   if (desktop.status?.workerId)
     aliases.add(desktop.status.workerId)
 
-  if (previousDesktop?.status && desktop.status && sameDestination(previousDesktop.status, desktop.status)) {
+  if (previousDesktop?.status && desktop.status && sameRouteDestination('desktop', previousDesktop.status, desktop.status)) {
     // Keep aliases during partial discovery until a check verifies a separate destination.
     const previousLocalAliases = new Set(previousDesktop.localWorkerAliasIds)
     for (const id of previousDesktop.aliasWorkerIds ?? []) {

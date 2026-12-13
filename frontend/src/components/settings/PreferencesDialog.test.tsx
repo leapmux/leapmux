@@ -1634,4 +1634,13 @@ describe('PreferencesDialog developer tools navigation', () => {
       expect(select).toHaveBeenLastCalledWith('devtools')
     }
   })
+
+  it('skips passive attention check when opened directly on developer tools', async () => {
+    const controller = new AbortController()
+    dialogScope = { ...dialogScope, userId: 'owner', signal: controller.signal }
+    inspectMachines.mockResolvedValue({ machines: [] })
+    renderDialog('devtools')
+    await settle()
+    expect(inspectMachines).not.toHaveBeenCalledWith(controller.signal, undefined, true)
+  })
 })

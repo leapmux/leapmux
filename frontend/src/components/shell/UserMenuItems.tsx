@@ -2,13 +2,13 @@ import type { Component } from 'solid-js'
 import { useNavigate } from '@solidjs/router'
 import { createEffect, Show, useContext } from 'solid-js'
 import { DropdownMenuItemContent, DropdownMenuOpen } from '~/components/common/DropdownMenu'
-import { statusWarning } from '~/components/workers/workerSection.css'
+import { DEVTOOLS_ATTENTION_DESCRIPTION, DevtoolsAttentionDot } from '~/components/settings/devtools/DevtoolsAttentionDot'
 import { useAuth } from '~/context/AuthContext'
 import { requestDesktopSwitchMode, requestLogoutConfirm } from '~/lib/localStopConfirm'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import { isAutoAuthenticated, isDesktopApp } from '~/lib/systemInfo'
 import { checkDevtoolsAttention, devtoolsAttention } from '~/stores/devtoolsAttention'
-import { dangerMenuItem, statusDot } from '~/styles/shared.css'
+import { dangerMenuItem } from '~/styles/shared.css'
 import { openPreferences, setShowAboutDialog } from './UserMenuState'
 
 let logoutInFlight: Promise<void> | null = null
@@ -60,12 +60,12 @@ export const UserMenuItems: Component = () => {
       <button
         role="menuitem"
         aria-description={attention()
-          ? 'Developer tools need attention'
+          ? DEVTOOLS_ATTENTION_DESCRIPTION
           : undefined}
         onClick={() => openPreferences('devtools')}
       >
         Developer tools...
-        <Show when={attention()}><span aria-hidden="true" class={`${statusDot} ${statusWarning}`} data-testid="devtools-attention" /></Show>
+        <Show when={attention()}><DevtoolsAttentionDot /></Show>
       </button>
       <button role="menuitem" onClick={() => openPreferences()}>
         <DropdownMenuItemContent

@@ -81,7 +81,6 @@ export interface PooledChannel {
 }
 
 export interface ChannelPoolGetOrOpenDeps<T extends PooledChannel> {
-  existingOnly?: boolean
   openChannel: (workerId: string) => Promise<string>
   closeChannel: (channelId: string) => Promise<void>
   /**
@@ -250,6 +249,48 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
     return false
   }
 
+  /** Return an already-verified, ready channel for `workerId` without opening or closing any channel. */
+  async getExistingChannel(
+    workerId: string,
+    scope: ChannelOpenScope,
+    ensureReady: (ch: T) => Promise<void>,
+  ): Promise<string> {
+    scope.assertCurrent()
+    let lastError: unknown
+    const tried = new Set<T>()
+    for (;;) {
+      let nextCandidate: [string, T] | undefined
+      for (const entry of this.channels) {
+        const [, ch] = entry
+        if (tried.has(ch))
+          continue
+        if (ch.workerId === workerId && ch.state === 'verified' && this.canReuse(ch, scope)) {
+          nextCandidate = entry
+          break
+        }
+      }
+      if (!nextCandidate) {
+        if (lastError !== undefined)
+          throw lastError
+        throw new ChannelError('client', 'No verified Worker connection is available.')
+      }
+      const [channelId, ch] = nextCandidate
+      tried.add(ch)
+      try {
+        await ensureReady(ch)
+      }
+      catch (err) {
+        scope.assertCurrent()
+        lastError = err
+        continue
+      }
+      scope.assertCurrent()
+      if (this.channels.get(channelId) !== ch || ch.state !== 'verified')
+        continue
+      return channelId
+    }
+  }
+
   /** Get an open channel for a worker, or open a new one via deps.openChannel. */
   async getOrOpenChannel(workerId: string, scope: ChannelOpenScope, deps: ChannelPoolGetOrOpenDeps<T>): Promise<string> {
     // After any await (close / ensureReady), re-scan: a concurrent open may have
@@ -257,7 +298,7 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
     for (;;) {
       scope.assertCurrent()
       const pending = this.openingChannels.get(scope)?.ordinary.get(workerId)
-      if (pending !== undefined && !deps.existingOnly) {
+      if (pending !== undefined) {
         const channelId = await pending.promise
         scope.assertCurrent()
         return channelId
@@ -272,8 +313,6 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
         // yet reject.
         if (ch.workerId === workerId && ch.state === 'verified') {
           if (!this.canReuse(ch, scope)) {
-            if (deps.existingOnly)
-              continue
             log.debug('reopening pooled channel after identity drift', { channel_id: channelId, worker_id: workerId })
             await deps.closeChannel(channelId)
             rescan = true
@@ -284,8 +323,6 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
           }
           catch (err) {
             scope.assertCurrent()
-            if (deps.existingOnly)
-              throw err
             // The session ended (the hard ceiling, an Ack timeout, a dead session
             // worker), which closes the channel; fall through to reopen rather
             // than surfacing a rotation error to the caller. Close a channel that
@@ -298,7 +335,7 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
             break
           }
           scope.assertCurrent()
-          if (this.channels.get(channelId) !== ch || ch.state !== 'verified' || (!deps.existingOnly && this.openingChannels.get(scope)?.ordinary.has(workerId))) {
+          if (this.channels.get(channelId) !== ch || ch.state !== 'verified' || this.openingChannels.get(scope)?.ordinary.has(workerId)) {
             rescan = true
             break
           }
@@ -307,8 +344,6 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
       }
       if (rescan)
         continue
-      if (deps.existingOnly)
-        throw new ChannelError('client', 'No verified Worker connection is available.')
       const channelId = await this.dedupeOpen(workerId, scope, () => deps.openChannel(workerId))
       scope.assertCurrent()
       return channelId

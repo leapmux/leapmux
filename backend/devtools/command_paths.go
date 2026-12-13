@@ -8,17 +8,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 func samePath(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	a, b = filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
+	return a != "" && b != "" && pathutil.SamePath(a, b)
 }
 
 func sameDirectory(a, b string) bool {
@@ -164,16 +159,10 @@ func StableWorkerCLI(program, dataDir string) string {
 	if source == "" || dataDir == "" {
 		return source
 	}
-	cleanData := filepath.Clean(dataDir)
-	if resolvedData, err := filepath.EvalSymlinks(cleanData); err == nil {
-		cleanData = resolvedData
-	}
+	cleanData := pathutil.Canonicalize(dataDir)
 	parent := filepath.Dir(cleanData)
 	if filepath.Base(parent) == "hubs" || filepath.Base(parent) == "ephemeral" {
-		cache := filepath.Join(filepath.Dir(parent), "bin")
-		if resolvedCache, err := filepath.EvalSymlinks(cache); err == nil {
-			cache = resolvedCache
-		}
+		cache := pathutil.Canonicalize(filepath.Join(filepath.Dir(parent), "bin"))
 		if rel, err := filepath.Rel(cache, source); err == nil && filepath.IsLocal(rel) {
 			return ""
 		}

@@ -136,11 +136,16 @@ func TestSetupReport_BlockedPreviewJSON(t *testing.T) {
 			Changes:    []*pb.SetupPlannedChange{{Summary: "Install lmx"}},
 			Warnings:   []string{previewWarning},
 			ApplyError: previewFailure,
+			RestoreFailures: []*pb.SetupRestoreFailure{{
+				SourcePath:      "/backup/lmx",
+				DestinationPath: "/bin/lmx",
+				Instruction:     "Restore backup.",
+			}},
 		},
 	}
 
 	row := applySetupPreview(setupDestination{workerID: workerID}, preview, func(setupDestination, bool, string) *setupDestinationResult {
-		t.Fatal("The CLI must skip a blocked preview.")
+		require.Fail(t, "The CLI must skip a blocked preview.")
 		return nil
 	})
 	out := new(bytes.Buffer)
@@ -153,6 +158,8 @@ func TestSetupReport_BlockedPreviewJSON(t *testing.T) {
 	assert.Equal(t, "destination", result.GetStatus().GetDestinationId())
 	assert.Equal(t, []string{previewWarning}, result.GetWarnings())
 	assert.Equal(t, previewFailure, result.GetApplyError())
+	require.Len(t, result.GetRestoreFailures(), 1)
+	assert.Equal(t, "/backup/lmx", result.GetRestoreFailures()[0].GetSourcePath())
 	assert.Empty(t, result.GetChanges())
 	assert.Len(t, preview.Result.GetChanges(), 1)
 }

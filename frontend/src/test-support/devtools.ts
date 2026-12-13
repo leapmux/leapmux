@@ -49,7 +49,6 @@ export function setupHost(
     agents: create(SetupCapabilityStatusSchema, overrides?.agents ?? {
       capability: SetupCapability.AGENTS,
       state: SetupCapabilityState.OFF,
-      installedSkills: 0,
       totalSkills: 7,
       skillTargets: ['agents'],
       notes: [],

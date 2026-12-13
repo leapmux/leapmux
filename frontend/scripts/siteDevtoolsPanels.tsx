@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web'
 import * as styles from '../src/components/settings/devtools/Devtools.css'
 import { DevtoolsControl } from '../src/components/settings/devtools/DevtoolsControl'
-import { DEVTOOLS_HELP } from '../src/components/settings/devtools/repair'
+import { DEVTOOLS_HELP } from '../src/lib/devtoolsRepair'
 import { defaultTheme } from '../src/styles/themes/default'
 import '@knadh/oat/oat.min.css'
 import '../src/styles/global.css'

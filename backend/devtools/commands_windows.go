@@ -1,6 +1,8 @@
 package devtools
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -18,12 +20,81 @@ import (
 
 func hasCommandExecuteAccess(string) bool { return true }
 
+func fileSHA256(path string) (string, error) {
+	f, err := setupfs.OpenRegularFile(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	return imageDigest(f)
+}
+
+func sameManagedCLIEntry(a, b ManagedCLIEntry) bool {
+	return samePath(a.Path, b.Path) &&
+		a.LinkTarget == b.LinkTarget &&
+		a.ObjectID == b.ObjectID &&
+		a.SHA256 == b.SHA256 &&
+		a.Retired == b.Retired
+}
+
+func imageDigest(f *os.File) (string, error) {
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func inspectCLISource(source string) (token string, available bool, unavailableReason string) {
+	if regularCommand(source) {
+		if hash, _ := fileSHA256(source); hash != "" {
+			return hash, true, ""
+		}
+	}
+	return "", false, temporaryCLILocationReason
+}
+
+func isUnexecutableManagedConflict(string, string, bool) bool { return false }
+
+func inspectManagedDestination(st *cliSpellingStatus, info os.FileInfo, entry ManagedCLIEntry, recorded bool, _, sourceHash string) (handled bool, problem string) {
+	if info.Mode()&os.ModeSymlink != 0 {
+		if _, err := os.Readlink(st.dest); err != nil {
+			return true, cliUnreadableProblem
+		}
+		return false, ""
+	}
+	image, err := verifiedImage(st.dest)
+	if err != nil {
+		if externalLeapMux(st.dest) {
+			st.command.State = cliExternal
+			if errors.Is(err, setupfs.ErrWindowsIdentityUnsupported) {
+				return true, manualCLIUninstall(st.dest)
+			}
+			return true, ""
+		}
+		return true, "LeapMux couldn’t verify this file. Check its permissions or move it aside."
+	}
+	if recorded && sameManagedCLIEntry(image, entry) {
+		st.owned = entry
+		st.command.State = cliCurrent
+		if sourceHash != "" && image.SHA256 != sourceHash {
+			st.command.State = cliOutdated
+		}
+		return true, ""
+	}
+	if sourceHash != "" && image.SHA256 == sourceHash {
+		st.command.State = cliExternal
+		return true, ""
+	}
+	return false, ""
+}
+
 func isWindowsLockedError(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }
 
 func verifiedImage(path string) (ManagedCLIEntry, error) {
-	f, err := openImage(path)
+	f, err := setupfs.OpenRegularFile(path)
 	if err != nil {
 		return ManagedCLIEntry{}, err
 	}
@@ -33,6 +104,19 @@ func verifiedImage(path string) (ManagedCLIEntry, error) {
 		return ManagedCLIEntry{}, err
 	}
 	digest, err := imageDigest(f)
+	if err != nil {
+		return ManagedCLIEntry{}, err
+	}
+	return ManagedCLIEntry{Path: path, ObjectID: id.Object, SHA256: digest}, nil
+}
+
+func verifiedImageWithDigest(path, digest string) (ManagedCLIEntry, error) {
+	f, err := setupfs.OpenRegularFile(path)
+	if err != nil {
+		return ManagedCLIEntry{}, err
+	}
+	defer func() { _ = f.Close() }()
+	id, err := setupfs.VerifiedWindowsIdentity(f)
 	if err != nil {
 		return ManagedCLIEntry{}, err
 	}
@@ -90,56 +174,65 @@ func replaceWindowsLockedBinary(old ManagedCLIEntry, staged string) (*ManagedCLI
 	return aside, nil
 }
 
-func stageCLIBinaryCopy(source, tmp string) error {
-	src, err := openImage(source)
+func stageCLIBinaryCopy(source, tmp string) (string, error) {
+	src, err := setupfs.OpenRegularFile(source)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = src.Close() }()
-	return execfile.CreateExclusive(tmp, 0o755, func(w io.Writer) error {
-		_, err := io.Copy(w, src)
+	h := sha256.New()
+	err = execfile.CreateExclusive(tmp, 0o755, func(w io.Writer) error {
+		_, err := io.Copy(io.MultiWriter(w, h), src)
 		return err
 	})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func installCLIBinary(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (ManagedCLIEntry, *ManagedCLIEntry, error) {
-	return installCLIBinaryWithVerifier(bin, name, source, old, requireVacant, verifiedImage)
+func installCLIBinary(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (cliWriteResult, error) {
+	return installCLIBinaryWithVerifier(bin, name, source, old, requireVacant, verifiedImageWithDigest)
 }
 
-func installCLIBinaryWithVerifier(bin, name, source string, old ManagedCLIEntry, requireVacant bool, verifyImage func(string) (ManagedCLIEntry, error)) (ManagedCLIEntry, *ManagedCLIEntry, error) {
+func installCLIBinaryWithVerifier(bin, name, source string, old ManagedCLIEntry, requireVacant bool, verifyImage func(path, digest string) (ManagedCLIEntry, error)) (cliWriteResult, error) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
-		return ManagedCLIEntry{}, nil, err
+		return cliWriteResult{}, err
 	}
 	dest := filepath.Join(bin, commandFilename(name))
 	tmp := filepath.Join(bin, ".leapmux-bin-"+uuid.NewString()+".tmp")
-	if err := stageCLIBinaryCopy(source, tmp); err != nil {
-		return ManagedCLIEntry{}, nil, err
+	digest, err := stageCLIBinaryCopy(source, tmp)
+	if err != nil {
+		return cliWriteResult{}, err
 	}
 	defer func() { _ = os.Remove(tmp) }()
-	entry, err := verifyImage(tmp)
+	entry, err := verifyImage(tmp, digest)
 	if errors.Is(err, setupfs.ErrWindowsIdentityUnsupported) {
-		// Publish into a free slot without claiming ownership.
-		return ManagedCLIEntry{}, nil, atomicfile.RenameNoReplace(tmp, dest)
+		// Publish without claiming ownership on drives that lack durable file IDs.
+		if requireVacant {
+			return cliWriteResult{}, atomicfile.RenameNoReplace(tmp, dest)
+		}
+		return cliWriteResult{}, os.Rename(tmp, dest)
 	}
 	if err != nil {
-		return ManagedCLIEntry{}, nil, err
+		return cliWriteResult{}, err
 	}
 	entry.Path = dest
 	if requireVacant {
 		if err := atomicfile.RenameNoReplace(tmp, dest); err != nil {
-			return ManagedCLIEntry{}, nil, err
+			return cliWriteResult{}, err
 		}
-		return entry, nil, nil
+		return cliWriteResult{entry: entry, owned: true}, nil
 	}
 	err = os.Rename(tmp, dest)
 	if err == nil {
-		return entry, nil, nil
+		return cliWriteResult{entry: entry, owned: true}, nil
 	}
-	if isWindowsLockedError(err) && old.Path == dest {
+	if isWindowsLockedError(err) && samePath(old.Path, dest) {
 		retired, err := replaceWindowsLockedBinary(old, tmp)
-		return entry, retired, err
+		return cliWriteResult{entry: entry, owned: true, retired: retired}, err
 	}
-	return ManagedCLIEntry{}, nil, err
+	return cliWriteResult{}, err
 }
 
 func removeCLIBinary(old ManagedCLIEntry) (*ManagedCLIEntry, error) {
@@ -153,7 +246,7 @@ func removeCLIBinary(old ManagedCLIEntry) (*ManagedCLIEntry, error) {
 	return nil, err
 }
 
-var retiredName = regexp.MustCompile(`^\.(leapmux|lmx)-old-[0-9]+(-[0-9]+)?\.exe$`)
+var retiredName = regexp.MustCompile(`(?i)^\.(leapmux|lmx)-old-[0-9]+(-[0-9]+)?\.exe$`)
 
 func cleanupRetiredCLI(bin string, before []ManagedCLIEntry, state *AccountState) bool {
 	count := len(state.ManagedCLIPaths)
@@ -161,7 +254,7 @@ func cleanupRetiredCLI(bin string, before []ManagedCLIEntry, state *AccountState
 		if !entry.Retired || !slices.Contains(before, entry) {
 			return false
 		}
-		if entry.Path != filepath.Join(bin, filepath.Base(entry.Path)) || !retiredName.MatchString(filepath.Base(entry.Path)) {
+		if !samePath(entry.Path, filepath.Join(bin, filepath.Base(entry.Path))) || !retiredName.MatchString(filepath.Base(entry.Path)) {
 			return true
 		}
 		owned, err := ownsCommand(entry)
@@ -181,7 +274,7 @@ func restoreImage(aside ManagedCLIEntry, dest string, replacement ManagedCLIEntr
 		if err := atomicfile.RenameNoReplace(aside.Path, dest); err == nil {
 			return nil
 		}
-		if replacement.Path == dest {
+		if samePath(replacement.Path, dest) {
 			if ours, err := ownsCommand(replacement); err == nil && ours && os.Rename(aside.Path, dest) == nil {
 				return nil
 			}

@@ -168,4 +168,59 @@ describe('devtoolsAttention', () => {
       ...store.routes(),
     ]).toEqual(['desktop'])
   })
+
+  it('retries passive check after a transient read rejection', async () => {
+    const store = devtoolsAttention(new AbortController().signal)
+    const read = vi.fn<() => Promise<ReturnType<typeof row>[]>>()
+      .mockRejectedValueOnce(new Error('temporary hub failure'))
+      .mockResolvedValueOnce([
+        row('recovered'),
+      ])
+
+    await store.check(read)
+    expect(store.routes().size).toBe(0)
+
+    await store.check(read)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect([
+      ...store.routes(),
+    ]).toEqual(['recovered'])
+  })
+
+  it('retains destination attention while any Worker route for that destination remains present', () => {
+    const store = devtoolsAttention(new AbortController().signal)
+    const issueTerminal = {
+      state: SetupCapabilityState.ON,
+      notes: [
+        { severity: SetupNoteSeverity.WARNING },
+      ],
+    }
+    const w1 = {
+      ...row('w1'),
+      workerId: 'w1',
+      status: setupHost('shared-dest', { workerId: 'w1', terminal: issueTerminal }),
+    }
+    const w2 = {
+      ...row('w2'),
+      workerId: 'w2',
+      status: setupHost('shared-dest', { workerId: 'w2', terminal: issueTerminal }),
+    }
+
+    store.replace([w1, w2], true)
+    expect([
+      ...store.routes(),
+    ]).toEqual(['w2'])
+
+    // w2 leaves the listing while w1 is still present (e.g. mid-refresh without status yet).
+    store.replace([
+      { ...w1, status: undefined, loading: true },
+    ], true)
+    expect([
+      ...store.routes(),
+    ]).toEqual(['w1'])
+
+    // Once all routes for shared-dest are gone, attention clears.
+    store.replace([], true)
+    expect(store.routes().size).toBe(0)
+  })
 })

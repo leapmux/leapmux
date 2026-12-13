@@ -62,19 +62,26 @@ describe('channelPool', () => {
 
   it('uses only ready verified channels for passive checks', async () => {
     const pool = new ChannelPool()
-    const deps = {
-      existingOnly: true,
-      openChannel: vi.fn(async () => 'unexpected'),
-      closeChannel: async () => { pool.delete('c1') },
-      ensureReady: vi.fn(async () => {}),
-    }
-    const check = () => pool.getOrOpenChannel('w1', defaultScope, deps)
-    await expect(check()).rejects.toThrow()
+    const ensureReady = vi.fn(async () => {})
+    const check = () => pool.getExistingChannel('w1', defaultScope, ensureReady)
+    await expect(check()).rejects.toThrow('No verified Worker connection is available.')
     pool.set('c1', ch({ channelId: 'c1', workerId: 'w1' }))
     await expect(check()).resolves.toBe('c1')
-    deps.ensureReady.mockRejectedValueOnce(new Error('expired'))
-    await expect(check()).rejects.toThrow()
-    expect(deps.openChannel).not.toHaveBeenCalled()
+    ensureReady.mockRejectedValueOnce(new Error('expired'))
+    await expect(check()).rejects.toThrow('expired')
+  })
+
+  it('tries remaining verified channels for a passive check when an earlier one fails readiness', async () => {
+    const pool = new ChannelPool()
+    pool.set('c1', ch({ channelId: 'c1', workerId: 'w1' }))
+    pool.set('c2', ch({ channelId: 'c2', workerId: 'w1' }))
+    const ensureReady = vi.fn(async (channel: PooledChannel) => {
+      if (channel.channelId === 'c1')
+        throw new Error('expired')
+    })
+    const id = await pool.getExistingChannel('w1', defaultScope, ensureReady)
+    expect(id).toBe('c2')
+    expect(ensureReady).toHaveBeenCalledTimes(2)
   })
 
   it('reuses a verified channel in getOrOpenChannel', async () => {
@@ -100,7 +107,7 @@ describe('channelPool', () => {
     }
     const ordinary = pool.getOrOpenChannel('w1', defaultScope, deps)
     expect(deps.openChannel).toHaveBeenCalledOnce()
-    const passive = pool.getOrOpenChannel('w1', defaultScope, { ...deps, existingOnly: true })
+    const passive = pool.getExistingChannel('w1', defaultScope, deps.ensureReady)
     opening.resolve('ready')
     await expect(passive).rejects.toMatchObject({ source: 'client' })
     await expect(ordinary).resolves.toBe('ready')

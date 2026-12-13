@@ -26,7 +26,6 @@ interface DevtoolsStatusJSON {
     state?: string
     skill_targets?: string[]
     skill_health?: { current?: number }
-    installed_skills?: number
     total_skills?: number
     notes?: Array<{ id: string, kind: string }>
   }

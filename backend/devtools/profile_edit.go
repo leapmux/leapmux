@@ -23,6 +23,8 @@ const (
 	maxProfileBytes    = 4 << 20
 )
 
+var errProfileSymlink = errors.New("is a symbolic link")
+
 type profileEncoding struct {
 	bom   []byte
 	order binary.ByteOrder
@@ -110,7 +112,7 @@ func splitIdenticalPair(s, prefix, sep, suffix string) (string, bool) {
 	return left, true
 }
 
-func unquotePOSIXManagedPath(expr string) (string, bool) {
+func unquotePOSIXManagedPath(expr string) (string, bool, bool) {
 	if len(expr) >= 2 && expr[0] == '\'' && expr[len(expr)-1] == '\'' {
 		inner := expr[1 : len(expr)-1]
 		var b strings.Builder
@@ -118,7 +120,7 @@ func unquotePOSIXManagedPath(expr string) (string, bool) {
 		for i := 0; i < len(inner); {
 			if inner[i] == '\'' {
 				if !strings.HasPrefix(inner[i:], `'\''`) {
-					return "", false
+					return "", false, false
 				}
 				b.WriteByte('\'')
 				i += 4
@@ -127,36 +129,35 @@ func unquotePOSIXManagedPath(expr string) (string, bool) {
 			b.WriteByte(inner[i])
 			i++
 		}
-		return b.String(), true
+		return b.String(), false, true
 	}
 	if inner, ok := strings.CutPrefix(expr, `"$HOME/`); ok && strings.HasSuffix(inner, `"`) {
 		inner = inner[:len(inner)-1]
 		var b strings.Builder
-		b.Grow(len(inner) + 1)
-		b.WriteByte('/')
+		b.Grow(len(inner))
 		for i := 0; i < len(inner); {
 			switch inner[i] {
 			case '\\':
 				if i+1 >= len(inner) {
-					return "", false
+					return "", false, false
 				}
 				switch inner[i+1] {
 				case '\\', '"', '$', '`':
 					b.WriteByte(inner[i+1])
 					i += 2
 				default:
-					return "", false
+					return "", false, false
 				}
 			case '"', '$', '`':
-				return "", false
+				return "", false, false
 			default:
 				b.WriteByte(inner[i])
 				i++
 			}
 		}
-		return b.String(), true
+		return b.String(), true, true
 	}
-	return "", false
+	return "", false, false
 }
 
 func unquotePowerShellSingleQuoted(expr string) (string, bool) {
@@ -183,15 +184,16 @@ func unquotePowerShellSingleQuoted(expr string) (string, bool) {
 	return b.String(), true
 }
 
-func unquotePowerShellManagedPath(expr string) (string, bool) {
+func unquotePowerShellManagedPath(expr string) (string, bool, bool) {
 	if inner, ok := strings.CutPrefix(expr, "(Join-Path $HOME "); ok && strings.HasSuffix(inner, ")") {
 		decoded, ok := unquotePowerShellSingleQuoted(inner[:len(inner)-1])
 		if !ok {
-			return "", false
+			return "", false, false
 		}
-		return "/" + decoded, true
+		return decoded, true, true
 	}
-	return unquotePowerShellSingleQuoted(expr)
+	decoded, ok := unquotePowerShellSingleQuoted(expr)
+	return decoded, false, ok
 }
 
 func unquoteNuManagedPath(expr string) (string, bool) {
@@ -237,6 +239,55 @@ func isLeapMuxInitPath(rawPath, initFileName string, normalizeBackslashes, caseI
 		strings.HasSuffix(p, "/leapmux/data/shell/"+initFileName)
 }
 
+func parseManagedIncludeLine(shell pb.SetupShell, trimmed string) (path string, homeRel bool, ok bool) {
+	switch shell {
+	case pb.SetupShell_SETUP_SHELL_BASH, pb.SetupShell_SETUP_SHELL_ZSH:
+		expr, ok := splitIdenticalPair(trimmed, "if [ -f ", " ]; then . ", "; fi")
+		if !ok {
+			return "", false, false
+		}
+		initFile := "init.bash"
+		if shell == pb.SetupShell_SETUP_SHELL_ZSH {
+			initFile = "init.zsh"
+		}
+		p, rel, ok := unquotePOSIXManagedPath(expr)
+		check := p
+		if rel {
+			check = "/" + p
+		}
+		if !ok || !isLeapMuxInitPath(check, initFile, false, false) {
+			return "", false, false
+		}
+		return p, rel, true
+	case pb.SetupShell_SETUP_SHELL_POWERSHELL:
+		expr, ok := splitIdenticalPair(trimmed, "if (Test-Path -LiteralPath ", ") { . ", " }")
+		if !ok {
+			return "", false, false
+		}
+		p, rel, ok := unquotePowerShellManagedPath(expr)
+		check := p
+		if rel {
+			check = "/" + p
+		}
+		if !ok || !isLeapMuxInitPath(check, "init.ps1", true, true) {
+			return "", false, false
+		}
+		return p, rel, true
+	case pb.SetupShell_SETUP_SHELL_NUSHELL:
+		expr, ok := strings.CutPrefix(trimmed, "source ")
+		if !ok {
+			return "", false, false
+		}
+		p, ok := unquoteNuManagedPath(expr)
+		if !ok || !isLeapMuxInitPath(p, "init.nu", true, false) {
+			return "", false, false
+		}
+		return p, false, true
+	default:
+		return "", false, false
+	}
+}
+
 // matchesManagedIncludeLine reports whether line is an unmodified LeapMux
 // include line for shell — either matching currentIncludeLine verbatim or
 // using another LeapMux-generated spelling (such as a literal home path or a
@@ -251,49 +302,35 @@ func matchesManagedIncludeLine(shell pb.SetupShell, line, currentIncludeLine str
 	if want != "" && trimmed == want {
 		return true
 	}
-	switch shell {
-	case pb.SetupShell_SETUP_SHELL_BASH:
-		expr, ok := splitIdenticalPair(trimmed, "if [ -f ", " ]; then . ", "; fi")
-		if !ok {
-			return false
-		}
-		path, ok := unquotePOSIXManagedPath(expr)
-		return ok && isLeapMuxInitPath(path, "init.bash", false, false)
-	case pb.SetupShell_SETUP_SHELL_ZSH:
-		expr, ok := splitIdenticalPair(trimmed, "if [ -f ", " ]; then . ", "; fi")
-		if !ok {
-			return false
-		}
-		path, ok := unquotePOSIXManagedPath(expr)
-		return ok && isLeapMuxInitPath(path, "init.zsh", false, false)
-	case pb.SetupShell_SETUP_SHELL_POWERSHELL:
-		expr, ok := splitIdenticalPair(trimmed, "if (Test-Path -LiteralPath ", ") { . ", " }")
-		if !ok {
-			return false
-		}
-		path, ok := unquotePowerShellManagedPath(expr)
-		return ok && isLeapMuxInitPath(path, "init.ps1", true, true)
-	case pb.SetupShell_SETUP_SHELL_NUSHELL:
-		expr, ok := strings.CutPrefix(trimmed, "source ")
-		if !ok {
-			return false
-		}
-		path, ok := unquoteNuManagedPath(expr)
-		return ok && isLeapMuxInitPath(path, "init.nu", true, false)
-	default:
-		return false
-	}
+	_, _, ok := parseManagedIncludeLine(shell, trimmed)
+	return ok
 }
 
-func currentProfileLine(shell pb.SetupShell, line, want, initPath string) bool {
-	if !matchesManagedIncludeLine(shell, line, want) {
-		return false
-	}
+func currentProfileLine(shell pb.SetupShell, line, want, home, initPath string) bool {
 	trimmed := strings.TrimSpace(line)
-	return trimmed == want || trimmed == includeLineFor(shell, "", initPath)
+	if trimmed == "" {
+		return false
+	}
+	if want != "" && trimmed == want {
+		return true
+	}
+	if shell == pb.SetupShell_SETUP_SHELL_ELVISH {
+		return false
+	}
+	parsed, homeRel, ok := parseManagedIncludeLine(shell, trimmed)
+	if !ok {
+		return false
+	}
+	if homeRel {
+		if home == "" {
+			return false
+		}
+		parsed = filepath.Join(home, parsed)
+	}
+	return samePath(parsed, initPath)
 }
 
-func inspectProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath string) (profileIncludeState, error) {
+func inspectProfileInclude(raw []byte, shell pb.SetupShell, includeLine, home, initPath string) (profileIncludeState, error) {
 	if len(raw) == 0 {
 		return profileIncludeState{needsSync: true}, nil
 	}
@@ -302,17 +339,17 @@ func inspectProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPat
 		return profileIncludeState{}, err
 	}
 	want := strings.TrimSpace(includeLine)
-	return inspectProfileLines(splitProfileLines(text), shell, want, initPath), nil
+	return inspectProfileLines(splitProfileLines(text), shell, want, home, initPath), nil
 }
 
 // Elvish imports do not contain a path. Only paired imports can be
 // deduplicated. An existing user import already loads the module.
-func inspectProfileLines(lines []profileLine, shell pb.SetupShell, want, initPath string) profileIncludeState {
+func inspectProfileLines(lines []profileLine, shell pb.SetupShell, want, home, initPath string) profileIncludeState {
 	matches := 0
 	exact := true
 	userImport := false
 	for i, line := range lines {
-		if !currentProfileLine(shell, line.body, want, initPath) {
+		if !currentProfileLine(shell, line.body, want, home, initPath) {
 			continue
 		}
 		if shell == pb.SetupShell_SETUP_SHELL_ELVISH && !pairedImport(lines, i) {
@@ -358,13 +395,23 @@ func splitProfileLines(text string) []profileLine {
 	return lines
 }
 
+func encodeProfileLines(enc profileEncoding, lines []profileLine) []byte {
+	var b strings.Builder
+	for _, line := range lines {
+		b.WriteString(line.body)
+		b.WriteString(line.eol)
+	}
+	return enc.encode(b.String())
+}
+
 // syncProfileInclude ensures the profile contains one canonical LeapMux include
-// line for shell. If none exist, it appends the opt-out comment and include
-// line at EOF. If an unmodified LeapMux include line already exists with a
-// different spelling (or duplicates exist), it updates the first match in place
-// and removes the extra managed lines (and their preceding opt-out comments),
-// preserving BOM and existing line endings.
-func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath string) ([]byte, bool, error) {
+// line for this installation's initPath. If none exist, it appends the opt-out
+// comment and include line at EOF. If an unmodified line for the current
+// initPath already exists with an alternate spelling (or duplicates exist), it
+// updates the first match in place and removes the extra matches (and their
+// preceding opt-out comments), preserving BOM and existing line endings. For
+// Elvish, unpaired user imports are left untouched and satisfy the include.
+func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine, home, initPath string) ([]byte, bool, error) {
 	text, enc, err := decodeProfile(raw)
 	if err != nil {
 		return nil, false, err
@@ -373,7 +420,7 @@ func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath s
 	want := strings.TrimSpace(includeLine)
 	lines := splitProfileLines(text)
 
-	inspection := inspectProfileLines(lines, shell, want, initPath)
+	inspection := inspectProfileLines(lines, shell, want, home, initPath)
 	if !inspection.needsSync {
 		return slices.Clone(raw), false, nil
 	}
@@ -393,7 +440,7 @@ func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath s
 	out := make([]profileLine, 0, len(lines))
 	kept := false
 	for i, line := range lines {
-		if currentProfileLine(shell, line.body, want, initPath) && (shell != pb.SetupShell_SETUP_SHELL_ELVISH || pairedImport(lines, i)) {
+		if currentProfileLine(shell, line.body, want, home, initPath) && (shell != pb.SetupShell_SETUP_SHELL_ELVISH || pairedImport(lines, i)) {
 			if !kept {
 				out = append(out, profileLine{body: want, eol: line.eol})
 				kept = true
@@ -406,18 +453,16 @@ func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath s
 		}
 		out = append(out, line)
 	}
-	var b strings.Builder
-	for _, line := range out {
-		b.WriteString(line.body)
-		b.WriteString(line.eol)
-	}
-	return enc.encode(b.String()), true, nil
+	return encodeProfileLines(enc, out), true, nil
 }
 
-// removeProfileInclude removes every unmodified LeapMux include line for shell
-// (and each line's immediately preceding LeapMux opt-out comment, if present),
-// leaving any user-edited lines and existing line endings untouched.
-func removeProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath string, recorded bool) ([]byte, bool, error) {
+// removeProfileInclude removes every unmodified LeapMux include line matching
+// this installation's initPath (and each line's immediately preceding LeapMux
+// opt-out comment, if present), leaving lines for other installations,
+// user-edited lines, and existing line endings untouched. For Elvish, paired
+// imports are always removed; an unpaired bare import is removed at most once
+// when recorded is true and no paired import exists.
+func removeProfileInclude(raw []byte, shell pb.SetupShell, includeLine, home, initPath string, recorded bool) ([]byte, bool, error) {
 	if len(raw) == 0 {
 		return nil, false, nil
 	}
@@ -431,7 +476,7 @@ func removeProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath
 	changed := false
 	if shell == pb.SetupShell_SETUP_SHELL_ELVISH && recorded {
 		for i, line := range lines {
-			if pairedImport(lines, i) && currentProfileLine(shell, line.body, want, initPath) {
+			if pairedImport(lines, i) && currentProfileLine(shell, line.body, want, home, initPath) {
 				recorded = false
 				break
 			}
@@ -439,7 +484,7 @@ func removeProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath
 	}
 	for i, line := range lines {
 		paired := pairedImport(lines, i)
-		if currentProfileLine(shell, line.body, want, initPath) && (shell != pb.SetupShell_SETUP_SHELL_ELVISH || paired || recorded) {
+		if currentProfileLine(shell, line.body, want, home, initPath) && (shell != pb.SetupShell_SETUP_SHELL_ELVISH || paired || recorded) {
 			recorded = false
 			changed = true
 			if paired {
@@ -452,12 +497,7 @@ func removeProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath
 	if !changed {
 		return slices.Clone(raw), false, nil
 	}
-	var b strings.Builder
-	for _, line := range out {
-		b.WriteString(line.body)
-		b.WriteString(line.eol)
-	}
-	return enc.encode(b.String()), true, nil
+	return encodeProfileLines(enc, out), true, nil
 }
 
 // readProfileNoFollow reads an existing regular profile file without following
@@ -472,7 +512,7 @@ func readProfileNoFollow(path string) (raw []byte, exists bool, err error) {
 		return nil, false, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, true, fmt.Errorf("%s is a symbolic link", path)
+		return nil, true, fmt.Errorf("%s %w", path, errProfileSymlink)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, true, fmt.Errorf("%s is not a regular file", path)

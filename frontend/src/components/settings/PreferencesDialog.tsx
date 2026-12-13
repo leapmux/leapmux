@@ -57,7 +57,10 @@ interface PreferencesDialogProps {
 
 export const PreferencesDialog: Component<PreferencesDialogProps> = (props) => {
   const auth = useAuth()
-  createEffect(() => checkDevtoolsAttention(auth.workerTrustScope()))
+  createEffect(() => {
+    if (props.category !== 'devtools')
+      checkDevtoolsAttention(auth.workerTrustScope())
+  })
   const prefs = usePreferences()
   const narrow = useViewportBelow(breakpoints.sm)
 

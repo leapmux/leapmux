@@ -34,7 +34,7 @@ func TestAuthLoginSetupHintSharesTheAccountInvitation(t *testing.T) {
 		t.Run(fmt.Sprint("already claimed ", claimed), func(t *testing.T) {
 			f := clitest.NewSetupTerminal(t)
 			if claimed {
-				won, err := f.Host.ClaimSuggestion(f.Context)
+				won, err := f.Host.ClaimDesktopSuggestion(f.Context)
 				require.NoError(t, err)
 				require.True(t, won)
 			}
@@ -50,7 +50,7 @@ func TestAuthLoginSetupHintSharesTheAccountInvitation(t *testing.T) {
 					assert.NotContains(t, text, "Run leapmux setup")
 				}
 			}
-			won, err := f.Host.ClaimSuggestion(f.Context)
+			won, err := f.Host.ClaimDesktopSuggestion(f.Context)
 			require.NoError(t, err)
 			assert.False(t, won)
 		})

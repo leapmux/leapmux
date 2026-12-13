@@ -1,4 +1,6 @@
-package devtools
+//go:build windows
+
+package setupfs
 
 import (
 	"os"
@@ -7,7 +9,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func supportedSkillLink(path string, info os.FileInfo) bool {
+// SupportedSymlink reports whether path/info describes an ordinary Windows
+// symbolic link (IO_REPARSE_TAG_SYMLINK) rather than a junction or other
+// reparse point.
+func SupportedSymlink(path string, info os.FileInfo) bool {
 	if info.Mode()&os.ModeSymlink == 0 {
 		return false
 	}
@@ -27,7 +32,9 @@ func supportedSkillLink(path string, info os.FileInfo) bool {
 	return data.Reserved0 == windows.IO_REPARSE_TAG_SYMLINK
 }
 
-func restoreSkillLink(target, path string, info os.FileInfo) error {
+// RestoreSymlink recreates a backed-up Windows symbolic link at path,
+// preserving its directory attribute even when target no longer exists.
+func RestoreSymlink(target, path string, info os.FileInfo) error {
 	// os.Symlink guesses the kind from the target, which may no longer exist.
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
@@ -38,7 +45,7 @@ func restoreSkillLink(target, path string, info os.FileInfo) error {
 		return err
 	}
 	var flags uint32
-	if info.Sys().(*syscall.Win32FileAttributeData).FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY != 0 {
+	if attr, ok := info.Sys().(*syscall.Win32FileAttributeData); ok && attr.FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY != 0 {
 		flags = syscall.SYMBOLIC_LINK_FLAG_DIRECTORY
 	}
 	const allowUnprivilegedCreate = 0x2
