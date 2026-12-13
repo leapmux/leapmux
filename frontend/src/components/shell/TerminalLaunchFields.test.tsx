@@ -91,7 +91,6 @@ function renderDialog(blockedReason?: () => string | undefined, launch = testLau
         ? { blockedReason }
         : {})}
       onCreate={submitCreation}
-      onClose={() => {}}
       repoGitStore={createRepoGitStore()}
     />
   )))
@@ -274,7 +273,8 @@ describe('TerminalLaunchFields git setup', () => {
     }) as never)
     renderDialog()
 
-    fireEvent.click(await screen.findByLabelText('Create new branch'))
+    fireEvent.click(await screen.findByTestId('git-mode-trigger'))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Create new branch', hidden: true }))
     fireEvent.input(await screen.findByPlaceholderText('feature-branch'), {
       target: { value: 'feature-x' },
     })
@@ -326,7 +326,6 @@ describe('TerminalLaunchFields zero-worker setup', () => {
           launch={launch}
           blockedReason={() => 'Create a workspace first.'}
           onCreate={submitCreation}
-          onClose={() => {}}
           repoGitStore={createRepoGitStore()}
         />
       </WorkerRegistryProvider>
@@ -343,5 +342,57 @@ describe('TerminalLaunchFields zero-worker setup', () => {
     ])
     expect(await screen.findByRole('button', { name: 'Open terminal' })).toBeInTheDocument()
     expect(dialog.classList.contains(setupPanel)).toBe(false)
+  })
+})
+
+describe('TerminalLaunchFields quick focus and Enter submit', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('focuses Open terminal when ready and submits on bare Enter', async () => {
+    renderDialog()
+    const createButton = await findCreateButton()
+    await waitFor(() => expect(createButton).toBeEnabled())
+    await waitFor(() => expect(createButton).toHaveFocus())
+
+    fireEvent.keyDown(createButton, { key: 'Enter' })
+    await waitFor(() => expect(openTerminalMock).toHaveBeenCalledOnce())
+  })
+
+  it('falls back to focusing the worker selector when no working directory is selected yet', async () => {
+    const launch = testLaunch('terminal', 'w-1', '')
+    render(withPreferences(() => (
+      <TerminalLaunchFields
+        launch={launch}
+        onCreate={vi.fn(async () => true)}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+    const workerTrigger = await screen.findByTestId('worker-select-menu-trigger')
+    await waitFor(() => expect(workerTrigger).toHaveFocus())
+  })
+
+  it('passes { background: true } when Create more is enabled and keeps the regenerated title clean', async () => {
+    const onCreate = vi.fn<(input: TerminalCreationSubmission, validate: () => string | undefined, opts?: { background?: boolean }) => Promise<boolean>>(async () => true)
+    const launch = testLaunch('terminal', 'w-1', '/tmp')
+    render(withPreferences(() => (
+      <TerminalLaunchFields
+        launch={launch}
+        onCreate={onCreate}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+    const createButton = await findCreateButton()
+    await waitFor(() => expect(createButton).toBeEnabled())
+
+    const createMoreBtn = screen.getByTestId('launcher-create-more')
+    fireEvent.click(createMoreBtn)
+    expect(createMoreBtn).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(createButton)
+    await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
+    expect(onCreate.mock.calls[0]?.[2]).toEqual({ background: true })
+    expect(launch.draft.dirty).toBe(false)
   })
 })

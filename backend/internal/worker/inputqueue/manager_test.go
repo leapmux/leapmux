@@ -3362,7 +3362,7 @@ func TestManagerStageInitialMessage_CustomIDAndFallback(t *testing.T) {
 
 		tx, err := database.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", "  custom-req-99  ", "Start the run", nil))
+		require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", "  custom-req-99  ", "Start the run", nil, nil))
 		require.NoError(t, tx.Commit())
 
 		snapshot, err := manager.Snapshot(ctx, "agent-1")
@@ -3381,7 +3381,7 @@ func TestManagerStageInitialMessage_CustomIDAndFallback(t *testing.T) {
 
 			tx, err := database.BeginTx(ctx, nil)
 			require.NoError(t, err)
-			require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", blankID, "Start the run", nil))
+			require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", blankID, "Start the run", nil, nil))
 			require.NoError(t, tx.Commit())
 
 			snapshot, err := manager.Snapshot(ctx, "agent-1")
@@ -3402,7 +3402,7 @@ func TestManagerStageInitialMessage_CustomIDAndFallback(t *testing.T) {
 		maxID := strings.Repeat("a", maxQueueIdentityByteCount)
 		tx, err := database.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", maxID, "Start the run", nil))
+		require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", maxID, "Start the run", nil, nil))
 		require.NoError(t, tx.Commit())
 
 		snapshot, err := manager.Snapshot(ctx, "agent-1")
@@ -3429,9 +3429,48 @@ func TestManagerStageInitialMessage_CustomIDAndFallback(t *testing.T) {
 
 				tx, err := database.BeginTx(ctx, nil)
 				require.NoError(t, err)
-				err = manager.StageInitialMessage(ctx, tx, "agent-1", tc.id, "Start the run", nil)
+				err = manager.StageInitialMessage(ctx, tx, "agent-1", tc.id, "Start the run", nil, nil)
 				require.ErrorIs(t, err, ErrInvalidInput)
 				require.NoError(t, tx.Rollback())
+			})
+		}
+	})
+
+	t.Run("stages text with attachments and attachment-only inputs in one tx", func(t *testing.T) {
+		t.Parallel()
+		pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0x00, 0x0d}
+		cases := []struct {
+			name    string
+			inputID string
+			text    string
+		}{
+			{name: "text and PNG attachment", inputID: "with-text-1", text: "Inspect this screenshot"},
+			{name: "attachment-only with custom ID", inputID: "attach-only-1", text: ""},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				database, store := newStoreFixture(t)
+				manager := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+				t.Cleanup(manager.StopAndWait)
+
+				tx, err := database.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				require.NoError(t, manager.StageInitialMessage(ctx, tx, "agent-1", tc.inputID, tc.text, []Attachment{
+					{Filename: "shot.png", MimeType: "image/png", Data: pngBytes},
+				}, nil))
+				require.NoError(t, tx.Commit())
+
+				snapshot, err := manager.Snapshot(ctx, "agent-1")
+				require.NoError(t, err)
+				require.Len(t, snapshot.Items, 1)
+				assert.Equal(t, tc.inputID, snapshot.Items[0].ID)
+				assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, snapshot.Items[0].Kind)
+				assert.Equal(t, tc.text, snapshot.Items[0].TextPreview)
+				require.Len(t, snapshot.Items[0].Metadata, 1)
+				assert.Equal(t, "shot.png", snapshot.Items[0].Metadata[0].Filename)
+				assert.Equal(t, "image/png", snapshot.Items[0].Metadata[0].MimeType)
+				assert.Equal(t, int64(len(pngBytes)), snapshot.Items[0].Metadata[0].Size)
 			})
 		}
 	})

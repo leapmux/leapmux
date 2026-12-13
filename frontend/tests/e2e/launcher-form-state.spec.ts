@@ -9,8 +9,8 @@ test('keeps empty titles and unresolved child placement across mode changes', as
 
   for (const mode of ['Agent', 'Terminal'] as const) {
     await launcher.getByRole('radio', { name: mode, exact: true }).click()
-    const options = launcher.getByText('Options', { exact: true })
-    if (!(await options.evaluate(element => element.closest('details')?.open)))
+    const options = launcher.getByTestId('launcher-options')
+    if (await options.getAttribute('aria-expanded') !== 'true')
       await options.click()
     const title = launcher.getByTestId('title-input')
     await title.fill('')

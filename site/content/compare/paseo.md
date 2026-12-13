@@ -10,9 +10,9 @@ The statements about Paseo on this page describe what its site, its documentatio
 
 ## The main difference
 
-Paseo is made for one person and that person's machines. One daemon acts as one operating system user, and it has no user accounts. Its relay is a service that Paseo hosts, and it needs no account. The software of that relay is open source also. Around the agents, Paseo adds an editor, a diff review, pull requests, a browser that agents drive, voice input, and plugins.
+Paseo's interactive daemon is made for one person and that person's machines: one daemon acts as one operating system user with scoped permissions, and its hosted `Noise_NK` end-to-end encrypted relay needs no account (the Elixir relay is also open source). A separate component, Paseo Hub, adds multi-user organizations and async triggers from GitHub, Linear, Slack, and Discord. Around the agents, Paseo adds an editable file panel, inline diff review threads, pull requests, an Electron desktop-only browser panel, local voice mode, and daemon-synced plugins.
 
-LeapMux is made for one person or for a team on one relay server that you host. Each person signs in and has private workspaces, and each machine registers with the relay once. LeapMux stays closer to the agents themselves: its file viewer is read-only, it has no plugin system, and it tests the features of each agent in an automated suite.
+LeapMux runs one self-hosted relay server for one person or a team, where each person signs in to private interactive workspaces and each machine registers once. LeapMux stays closer to the agents and review outputs themselves: its file viewer is read-only and it has no plugin system, while it adds Worker-hosted Chromium browser tabs that work in any browser or on mobile, versioned interactive artifacts, synced tiling grids, and an automated test suite across {{< agent-provider-count >}} agents.
 
 ## How the concepts map
 
@@ -22,17 +22,17 @@ LeapMux is made for one person or for a team on one relay server that you host. 
 
 - You want native apps for iOS and Android, with voice input and push notifications. LeapMux has no native phone app, and its interface works in a phone browser.
 - You want nothing to operate. The Paseo desktop app includes the daemon, and the relay that Paseo hosts needs no account.
-- You want an editor, a diff review, pull requests, and a browser that agents drive in the same window as the agent.
-- You want agents that start from GitHub, Linear, Slack, Discord, or a webhook, or you want plugins or a TypeScript SDK.
+- You want an inline code editor, line-level diff review threads, and pull request views in the same window as the agent.
+- You want agents that start from GitHub, Linear, Slack, Discord, cron schedules, or Paseo Hub, or you want daemon-synced plugins or a TypeScript SDK.
 - You need an open-source license. Paseo uses the Apache 2.0 license, and LeapMux is source-available under FSL-1.1-ALv2.
 
 ## Choose LeapMux when
 
-- You want to host the relay yourself as the normal setup. LeapMux has no hosted relay, so no traffic of yours passes a server of the vendor.
-- You want several people on one relay server, each with private workspaces and their own sign-in.
-- You want a key exchange that also resists a quantum computer. LeapMux uses a hybrid post-quantum handshake, and the documentation of Paseo states none.
-- You want a support matrix for {{< agent-provider-count >}} agents that an automated test suite produces.
-- You want tabs that tile into splits, grids, and floating windows, with the same layout on each device.
+- You want to host the relay yourself as the normal setup, with no vendor server in the default path.
+- You want several people on one relay server with private interactive workspaces and their own sign-in (passkeys or OAuth/OIDC).
+- You want a hybrid post-quantum key exchange (`Noise_NK` with ML-KEM-1024 and SLH-DSA). Paseo uses classical X25519 `Noise_NK` with no post-quantum handshake.
+- You want Worker-hosted Chromium browser tabs that work from any browser or phone (Paseo's browser panel requires its Electron desktop app), plus versioned interactive artifacts.
+- You want a support matrix for {{< agent-provider-count >}} agents that an automated test suite produces, and tabs that tile into splits, grids, and floating windows across devices.
 
 ## Move from Paseo
 

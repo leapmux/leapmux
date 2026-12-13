@@ -1243,7 +1243,21 @@ CREATE UNIQUE INDEX idx_ssh_hosts_worker
     ON ssh_hosts(owner_user_id, hub_url, worker_id)
     WHERE worker_id <> '';
 
+-- Latest observed live option-group catalog per AgentProvider, used to populate
+-- pre-launch Model, Effort, and Mode controls in ListAvailableProviders before
+-- an agent starts.
+-- TestEnumColumnChecksMatchTheirProtoRanges pins the agent_provider range.
+CREATE TABLE provider_option_catalogs (
+    agent_provider INTEGER PRIMARY KEY NOT NULL
+        CHECK (typeof(agent_provider) = 'integer')
+        CHECK (agent_provider BETWEEN 1 AND 31),
+    option_groups  TEXT NOT NULL DEFAULT '[]'
+        CHECK (json_valid(option_groups) AND json_type(option_groups) = 'array'),
+    updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 -- +goose Down
+DROP TABLE IF EXISTS provider_option_catalogs;
 DROP TABLE IF EXISTS artifact_publication_receipts;
 DROP TABLE IF EXISTS artifact_tab_refs;
 DROP TABLE IF EXISTS artifact_discovery_identities;

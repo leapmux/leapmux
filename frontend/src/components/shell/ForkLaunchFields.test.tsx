@@ -89,7 +89,6 @@ describe('ForkLaunchFields', () => {
         tabs={() => [source]}
         repoGitStore={createRepoGitStore()}
         onCreate={onCreate}
-        onCancel={() => {}}
       />
     ))
     const submit = screen.getByRole('button', { name: 'Submit' })
@@ -167,7 +166,6 @@ describe('ForkLaunchFields', () => {
         focusedTabId={focusedId()}
         repoGitStore={createRepoGitStore()}
         onCreate={() => Promise.resolve(true)}
-        onCancel={() => {}}
       />
     ))
 
@@ -214,7 +212,6 @@ describe('ForkLaunchFields', () => {
         ]}
         repoGitStore={createRepoGitStore()}
         onCreate={() => Promise.resolve(true)}
-        onCancel={() => {}}
       />
     ))
 

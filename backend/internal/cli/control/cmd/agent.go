@@ -1061,8 +1061,8 @@ func runAgentProviders(inv *cli.Invocation) (any, error) {
 	for _, available := range resp.GetProviders() {
 		provider := available.GetProvider()
 		presets := make([]string, 0, len(available.GetPermissionPresets()))
-		for _, kind := range available.GetPermissionPresets() {
-			presets = append(presets, optionids.PermissionPresetName(kind))
+		for _, preset := range available.GetPermissionPresets() {
+			presets = append(presets, optionids.PermissionPresetName(preset.GetKind()))
 		}
 		rows = append(rows, providerRow{Name: agentProviderName(provider), Aliases: agentlabels.AliasesFor(provider), PermissionPresets: presets,
 			SupportsAdditionalDirs: available.GetSupportsAdditionalDirs(), ChecksAdditionalDirsAtStart: available.GetChecksAdditionalDirsAtStart(),

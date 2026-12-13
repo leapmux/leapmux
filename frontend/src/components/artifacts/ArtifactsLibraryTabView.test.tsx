@@ -212,7 +212,7 @@ describe('ArtifactsLibraryTabView', () => {
     const hideSpy = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema, {}))
     const unhideSpy = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema, {}))
     const notifSpy = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
-    const infoSpy = vi.spyOn(toast, 'showInfoToast').mockImplementation(() => {})
+    const infoSpy = vi.spyOn(toast, 'showInfoToast').mockImplementation(() => () => {})
     vi.spyOn(systemInfo, 'browserLinkOrigin').mockReturnValue('https://hub.example.test')
     const copySpy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
     const onOpenArtifact = vi.fn()

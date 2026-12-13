@@ -1,10 +1,16 @@
 import type { Accessor } from 'solid-js'
-import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider, AvailableAgentProvider, AvailableOptionGroup, PermissionPreset } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useMruProviders } from '~/hooks/useMruProviders'
 
+export interface ProviderPreLaunchCatalog {
+  optionGroups: AvailableOptionGroup[]
+  permissionPresets: PermissionPreset[]
+}
+
 const emptyProviders: readonly AgentProvider[] = []
+const emptyCatalogRecords: readonly AvailableAgentProvider[] = []
 
 /** Select a provider from the worker's latest list. */
 export function useAgentProviderSelection(
@@ -41,6 +47,18 @@ export function useWorkerAgentProviderSelection(workerId: Accessor<string>, enab
   return {
     ...selection,
     directorySupport: (provider: AgentProvider | undefined) => availability.records()?.find(r => r.provider === provider),
+    providerCatalog: (provider: AgentProvider | undefined): ProviderPreLaunchCatalog | undefined => {
+      if (provider === undefined)
+        return undefined
+      const record = availability.records()?.find(r => r.provider === provider)
+      if (!record)
+        return undefined
+      return {
+        optionGroups: record.optionGroups,
+        permissionPresets: record.permissionPresets,
+      }
+    },
+    allProviderCatalogs: (): readonly AvailableAgentProvider[] => availability.records() ?? emptyCatalogRecords,
     picker: {
       value: selection.agentProvider,
       onChange: selection.setAgentProvider,

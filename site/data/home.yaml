@@ -118,7 +118,7 @@ differences:
       points:
         - "Connect over SSH with automatic setup, or dial out from behind NAT"
         - "The relay cannot read chats, terminal output, files, or diffs"
-        - "You host the relay yourself, or run everything on one machine"
+        - "Host one relay for yourself or a whole team, each with private workspaces and their own sign-in"
       link:
         label: "What the relay can and cannot see"
         href: "/docs/admin/security-and-auth/#what-the-hub-can-and-cannot-see"
@@ -204,7 +204,7 @@ cli:
     - "Wait for one agent or for the first of several, with `--wait` and `--any`"
     - "Require a JSON schema for the reply of an agent"
     - "Resume an event stream from a checkpoint"
-    - "Six built-in Agent Skills teach your agents these commands"
+    - "Seven built-in Agent Skills teach your agents these commands"
   link:
     label: "Read the CLI guide"
     href: "/docs/using/cli-guide/"
@@ -292,6 +292,11 @@ comparison:
         - "Zero-install SSH from your machine, or outbound connections to your own relay from behind NAT — both end-to-end encrypted"
         - "SSH to each machine"
         - "SSH, a tunnel, or a relay that the vendor hosts"
+    - label: "Outputs & browser"
+      cells:
+        - "Versioned interactive artifacts (reports, charts, diagrams, visual image diffs, HTML previews) and remote-hosted browser tabs in any browser"
+        - "Terminal text only"
+        - "Inline previews or desktop-only webviews, by product"
     - label: "Where you work"
       cells:
         - "A desktop app on macOS, Linux, and Windows, or any browser"
@@ -312,7 +317,7 @@ comparison:
     - label: "License"
       weaker: true
       cells:
-        - "Source-available (FSL-1.1-ALv2). Each release becomes Apache 2.0 after two years."
+        - "Source-available (FSL-1.1-ALv2). Free for personal and internal company self-hosting; becomes Apache 2.0 after two years."
         - "Open source"
         - "Open source"
 

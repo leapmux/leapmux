@@ -334,6 +334,7 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
         {() => (
           <>
             <GitOptions
+              variant="inline"
               workerId={worker.workerId()}
               selectedPath={worker.workingDir()}
               homeDir={worker.getHomeDir()}
@@ -356,6 +357,7 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
                     threshold EnumControl uses. */}
                 <PillGroup
                   label="Open as"
+                  small
                   options={[
                     { key: TabType.AGENT, label: 'Agent' },
                     { key: TabType.TERMINAL, label: 'Terminal' },

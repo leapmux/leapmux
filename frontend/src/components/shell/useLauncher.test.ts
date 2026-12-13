@@ -1,13 +1,17 @@
 import { create } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
 import { describe, expect, it, vi } from 'vitest'
 import { sectionClient, workspaceClient } from '~/api/clients'
 import { workerAgent, workerTerminal } from '~/api/workerRpc'
+import { draftAttachmentKey, getAttachments, setAttachments } from '~/components/chat/attachments'
+import * as toast from '~/components/common/Toast'
 import { OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListSectionsResponseSchema } from '~/generated/proto/leapmux/v1/section_pb'
 import { OpenTerminalRequestSchema, OpenTerminalResponseSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { ListWorkspacesResponseSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import * as browserStorage from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -89,13 +93,14 @@ function setup(first: string, tile: string) {
   })
   const browser = vi.fn(async () => true)
   const ensureWorkspace = vi.fn(async () => ({ workspaceId: first, tileId: tile }))
+  const creation = createTestTabCreation(stores)
   const launcher = useLauncher({
     metadata: stores.metadata,
     drafts,
     view: stores.view,
     selection: stores.selection,
     layout: stores.layoutStore,
-    creation: createTestTabCreation(stores),
+    creation,
     activeWorkspace: () => first,
     writable: id => sectionStore.state.items.some(item => item.workspaceId === id && item.sectionId === 'live'),
     ready: () => sectionStore.state.loaded && !sectionStore.state.loading && !sectionStore.state.error,
@@ -127,6 +132,7 @@ function setup(first: string, tile: string) {
     a,
     b,
     launcher,
+    creation,
     drafts,
     list,
     browser,
@@ -414,5 +420,259 @@ describe('launch eligibility', () => {
     expect(launcher.isExpanded(floatingDraft.id)).toBe(false)
     expect(launcher.expandedDraft()).toBeUndefined()
     expect(drafts.get(floatingDraft.id)).toBe(floatingDraft)
+  }))
+
+  it('forwards input.onError on foreground agent launch failure', () => withLauncher(async ({ a, drafts, launcher }) => {
+    vi.spyOn(workerAgent, 'openAgent').mockRejectedValueOnce(new Error('worker boom'))
+    launcher.changeMode(a, 'agent')
+    drafts.edit(a.id, { workingDir: '/selected' })
+    const onError = vi.fn()
+    expect(await launcher.submit(a, {
+      workerId: 'host',
+      request: { workingDir: '/selected' },
+      onError,
+    })).toBe(false)
+    expect(onError).toHaveBeenCalledOnce()
+  }))
+
+  it('does not promote an implicit draft when validate fails or when changeMode targets the current mode', () => withLauncher(async ({ first, drafts, launcher, windows }) => {
+    const { tileId } = windows.addWindow()!
+    const implicit = drafts.empty({ workspaceId: first, tileId, mode: 'agent' })
+    expect(implicit.implicit).toBe(true)
+
+    launcher.changeMode(implicit, 'agent')
+    expect(implicit.implicit).toBe(true)
+
+    expect(await launcher.submit(implicit, {
+      workerId: 'host',
+      request: {},
+      onError: vi.fn(),
+    }, () => 'Pick a folder first')).toBe(false)
+    expect(implicit.implicit).toBe(true)
+  }))
+
+  it('closes a dirty draft immediately with a 5s Undo toast and protects slot B from fading toast A close clicks', () => withLauncher(async ({ a, drafts, launcher }) => {
+    const mountedToasts: HTMLElement[] = []
+    vi.stubGlobal('ot', {
+      toast: {
+        el: (el: HTMLElement) => {
+          const clone = el.cloneNode(true) as HTMLElement
+          document.body.appendChild(clone)
+          mountedToasts.push(clone)
+          return clone
+        },
+      },
+    })
+    try {
+      launcher.changeMode(a, 'agent')
+      drafts.edit(a.id, { prompt: 'First draft prompt' })
+      launcher.close(a)
+
+      // Closed immediately with zero confirm modal.
+      expect(launcher.confirmation()).toBeUndefined()
+      expect(drafts.get(a.id)).toBeUndefined()
+      expect(launcher.hasUndoableDiscard()).toBe(true)
+      expect(mountedToasts).toHaveLength(1)
+
+      // Open and close a second dirty draft -> toast A is dismissed (fading), slot holds B.
+      const second = launcher.open('agent', {}, a.tileId)!
+      drafts.edit(second.id, { prompt: 'Second draft prompt' })
+      launcher.close(second)
+      expect(mountedToasts).toHaveLength(2)
+      expect(mountedToasts[0]).toHaveAttribute('data-exiting')
+
+      // Clicking the fading toast A's close button must NOT clear slot B.
+      mountedToasts[0]!.querySelector<HTMLButtonElement>('[data-close]')!.click()
+      expect(launcher.hasUndoableDiscard()).toBe(true)
+
+      // Undo restores draft B cleanly.
+      expect(launcher.undoLastDiscard()).toBe(true)
+      expect(drafts.get(second.id)?.forms.agent.prompt).toBe('Second draft prompt')
+      expect(launcher.hasUndoableDiscard()).toBe(false)
+
+      // Account clear evicts any pending undo slot.
+      launcher.close(drafts.get(second.id)!)
+      expect(launcher.hasUndoableDiscard()).toBe(true)
+      drafts.clearAccount()
+      await settle()
+      expect(launcher.hasUndoableDiscard()).toBe(false)
+    }
+    finally {
+      for (const el of mountedToasts)
+        el.remove()
+      vi.unstubAllGlobals()
+    }
+  }))
+
+  it('clears dirty when setParent reverts back to the origin parentTabId', () => withLauncher(async ({ first, drafts, launcher }) => {
+    const d = drafts.openDraft({
+      workspaceId: first,
+      tileId: 'tile-parent',
+      mode: 'agent',
+      parentTabId: 'parent-1',
+    })
+    expect(d.dirty).toBe(false)
+    launcher.setParent(d, null)
+    expect(d.dirty).toBe(true)
+    launcher.setParent(d, 'parent-1')
+    expect(d.dirty).toBe(false)
+  }))
+
+  it('captures and restores binary attachment cache before restoreDraft on Undo', () => withLauncher(async ({ first, drafts, launcher }) => {
+    const d = drafts.openDraft({
+      workspaceId: first,
+      tileId: 'tile-att',
+      mode: 'agent',
+    })
+    const bytes = new Uint8Array([1, 2, 3, 4])
+    const file = new File([bytes], 'clip.png', { type: 'image/png' })
+    setAttachments(draftAttachmentKey(d.id), [
+      {
+        id: 'att-1',
+        file,
+        filename: 'clip.png',
+        mimeType: 'image/png',
+        data: bytes,
+        size: bytes.byteLength,
+      },
+    ])
+    drafts.edit(d.id, {
+      attachments: [
+        {
+          id: 'att-1',
+          filename: 'clip.png',
+          mimeType: 'image/png',
+          size: bytes.byteLength,
+        },
+      ],
+    })
+    launcher.close(d)
+    expect(drafts.get(d.id)).toBeUndefined()
+    // Closing evicted the live attachment cache.
+    expect(getAttachments(draftAttachmentKey(d.id))).toEqual([])
+
+    expect(launcher.undoLastDiscard()).toBe(true)
+    expect(drafts.get(d.id)?.forms.agent.attachments).toHaveLength(1)
+    expect(getAttachments(draftAttachmentKey(d.id)).map(a => a.filename)).toEqual(['clip.png'])
+  }))
+
+  it('runs background launches with select:false, unique retryKey, skip cross-mode confirm, and clean failure routing', () => withLauncher(async ({ first, drafts, launcher, creation, layout }) => {
+    using infoToast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
+    using warnToast = vi.spyOn(toast, 'showWarnToast').mockImplementation(() => {})
+    using notifToast = vi.spyOn(toast, 'showWarningNotificationToast').mockImplementation(() => {})
+    const tileId = layout.firstLeafIdFor(first)!
+    const d = drafts.openDraft({
+      workspaceId: first,
+      tileId,
+      mode: 'agent',
+      workerId: 'host',
+      workingDir: '/repo',
+    })
+    drafts.edit(d.id, { prompt: 'Background prompt 1' })
+    // Also edit terminal mode to verify cross-mode confirm is skipped in background mode.
+    drafts.update(d.id, { mode: 'terminal' })
+    drafts.edit(d.id, { shellStartDir: 'sub' })
+    drafts.update(d.id, { mode: 'agent' })
+
+    const bytes = new Uint8Array([9, 8, 7])
+    const file = new File([bytes], 'shot.png', { type: 'image/png' })
+    setAttachments(draftAttachmentKey(d.id), [
+      {
+        id: 'att-bg',
+        file,
+        filename: 'shot.png',
+        mimeType: 'image/png',
+        data: bytes,
+        size: bytes.byteLength,
+      },
+    ])
+    drafts.edit(d.id, {
+      attachments: [
+        {
+          id: 'att-bg',
+          filename: 'shot.png',
+          mimeType: 'image/png',
+          size: bytes.byteLength,
+        },
+      ],
+    })
+
+    // 1. Synchronous pre-onPrepared failure rolls back cleanly without detached toast or losing source attachments.
+    const onInputError = vi.fn()
+    using openAgentSpy = vi.spyOn(creation, 'openAgent').mockImplementationOnce((origin) => {
+      origin.onError(new Error('Sync validation failed'))
+      return Promise.resolve(false)
+    })
+    const syncStarted = await launcher.submit(d, {
+      workerId: 'host',
+      request: { workingDir: '/repo' } as never,
+      onError: onInputError,
+    }, undefined, { background: true })
+    expect(syncStarted).toBe(false)
+    expect(launcher.confirmation()).toBeUndefined()
+    expect(onInputError).toHaveBeenCalledOnce()
+    expect(d.forms.agent.error).toContain('Sync validation failed')
+    expect(d.forms.agent.prompt).toBe('Background prompt 1')
+    expect(getAttachments(draftAttachmentKey(d.id))).toHaveLength(1)
+    expect(warnToast).not.toHaveBeenCalled()
+    expect(notifToast).not.toHaveBeenCalled()
+    expect(drafts.all().filter(item => item.detached)).toHaveLength(0)
+
+    // 2. Confirmed background launch resolves immediately without awaiting onObserved, copies attachments, and resets source draft.
+    let capturedOrigin: Parameters<typeof creation.openAgent>[0] | undefined
+    const bgDeferred = deferred<boolean>()
+    openAgentSpy.mockImplementationOnce((origin) => {
+      capturedOrigin = origin
+      origin.draftOrigin?.onPrepared('tab-bg-1', TabType.AGENT, 'host', async () => false)
+      return bgDeferred.promise
+    })
+    const started = await launcher.submit(d, {
+      workerId: 'host',
+      request: { workingDir: '/repo' } as never,
+      onError: onInputError,
+    }, undefined, { background: true })
+    expect(started).toBe(true)
+    expect(capturedOrigin?.select).toBe(false)
+    expect(capturedOrigin?.retryKey).toMatch(/^launcher-bg:/)
+    expect(d.forms.agent.prompt).toBe('')
+    expect(d.forms.agent.attachments).toEqual([])
+    expect(infoToast).toHaveBeenCalledWith('Launching tab in background')
+    const detachedId = capturedOrigin!.draftOrigin!.id
+    expect(detachedId).not.toBe(d.id)
+    expect(getAttachments(draftAttachmentKey(detachedId))).toHaveLength(1)
+
+    // 3. Async onParentInvalid followed immediately by onError deduplicates to ONE notification toast and unhides detached draft with detached: false.
+    capturedOrigin!.onParentInvalid?.('parent-gone')
+    capturedOrigin!.onError(new Error('Parent gone duplicate'))
+    expect(notifToast).toHaveBeenCalledTimes(1)
+    expect(warnToast).not.toHaveBeenCalled()
+    const recovered = drafts.get(detachedId)
+    expect(recovered?.hidden).toBe(false)
+    expect(recovered?.detached).toBe(false)
+    expect(recovered?.phase).toBe('editing')
+    // Clicking the notification toast's "Open draft" selects the recovered draft.
+    notifToast.mock.calls[0]?.[0].destination?.run()
+    expect(drafts.selected(tileId)?.id).toBe(detachedId)
+    bgDeferred.resolve(false)
+
+    // 4. Async Terminal definitive failure removes detached even if inactive Agent form holds attachments, and calls showWarnToast.
+    drafts.selectDraft(d.id)
+    drafts.update(d.id, { mode: 'terminal' })
+    let termOrigin: Parameters<typeof creation.openTerminal>[0] | undefined
+    using _openTermSpy = vi.spyOn(creation, 'openTerminal').mockImplementationOnce((origin) => {
+      termOrigin = origin
+      origin.draftOrigin?.onPrepared('tab-bg-term', TabType.TERMINAL, 'host', async () => false)
+      return Promise.resolve(false)
+    })
+    const termStarted = await launcher.submit(d, {
+      workerId: 'host',
+      request: { workingDir: '/repo', shell: '/bin/sh' } as never,
+      onError: vi.fn(),
+    }, undefined, { background: true })
+    expect(termStarted).toBe(true)
+    const detachedTermId = termOrigin!.draftOrigin!.id
+    termOrigin!.onError(new ChannelError('rpc', 'Shell missing', { code: Code.InvalidArgument }))
+    expect(drafts.get(detachedTermId)).toBeUndefined()
+    expect(warnToast).toHaveBeenCalledTimes(1)
   }))
 })

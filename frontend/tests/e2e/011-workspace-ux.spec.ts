@@ -90,6 +90,9 @@ test.describe('workspace navigation', () => {
       await expect(page.getByTestId('tab')).toHaveCount(0)
       const workspaceId = await activeWorkspaceId(page)
       await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
+      // Workspace drafts hide the welcome utility footer while keeping Tip of the Day on roomy tiles.
+      await expect(visibleLauncher(page).getByTestId('launcher-footer')).toHaveCount(0)
+      await expect(visibleLauncher(page).getByTestId('launcher-tip')).toBeVisible()
       expect(createRequests).toHaveLength(1)
       expect(moves).toEqual([])
       await reopenEmptyWorkspace(page, workspaceId)

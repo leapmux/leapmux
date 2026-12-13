@@ -461,6 +461,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
         {/* Center panel */}
         <div
           class={styles.center}
+          data-launcher-center=""
           style={{ 'flex': '1 1 0px', 'min-width': '0px' }}
           ref={(el) => {
             const observer = createRafResizeObserver((entries) => {

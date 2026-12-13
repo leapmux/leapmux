@@ -1026,7 +1026,10 @@ func TestListAvailableProvidersLetsTheOwnerRetryAnIncompleteScan(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(retried.responses[0].GetPayload(), &response))
 	require.Len(t, response.GetProviders(), 1)
 	assert.Equal(t, provider, response.GetProviders()[0].GetProvider())
-	assert.Equal(t, []leapmuxv1.PermissionPresetKind{agent.PermissionPresetSmart, agent.PermissionPresetBypass}, response.GetProviders()[0].GetPermissionPresets())
+	presets := response.GetProviders()[0].GetPermissionPresets()
+	require.Len(t, presets, 2)
+	assert.Equal(t, agent.PermissionPresetSmart, presets[0].GetKind())
+	assert.Equal(t, agent.PermissionPresetBypass, presets[1].GetKind())
 	assert.Equal(t, 2, probes)
 }
 

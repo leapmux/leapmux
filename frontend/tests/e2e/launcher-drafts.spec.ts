@@ -15,7 +15,7 @@ import { holdWorkerReplies } from './helpers/holdWorkerReplies'
 import { openLocalDraft } from './helpers/localDraft'
 import { withExtraClients } from './helpers/multiClient'
 import { createTestDirectory } from './helpers/runDirectory'
-import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspaceViaUI, expandSidebarSection, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, queuePauseButton, sendMessage, sidebarSectionHeader, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspaceViaUI, expandSidebarSection, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, sendMessage, sidebarSectionHeader, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
 
 const submitOpsPath = procedureOf(UserCRDT.method.submitOps)
@@ -57,7 +57,7 @@ test('keeps two local drafts independent of a paused real agent', async ({ page,
     await expect(peer.getByText('first private draft')).toHaveCount(0)
     await page.getByTestId('draft-tab').getByRole('tab', { selected: false }).click()
     await expect(prompt).toHaveText('first private draft')
-    const draftTab = page.getByRole('tab', { name: 'New tab', selected: true })
+    const draftTab = page.getByRole('tab', { name: 'first private draft', selected: true })
     await draftTab.focus()
     await page.keyboard.press(`${PLATFORM_MOD}+Enter`)
     await expect(draftTab).toBeFocused()
@@ -66,8 +66,7 @@ test('keeps two local drafts independent of a paused real agent', async ({ page,
     await page.keyboard.press(`${PLATFORM_MOD}+BracketRight`)
     await expect(prompt).toHaveText('first private draft')
     await page.keyboard.press(`${PLATFORM_MOD}+w`)
-    const dialog = page.getByRole('dialog', { name: 'Confirm draft change' })
-    await dialog.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
     await expect(prompt).toHaveText('second private draft')
     await expect(page.getByTestId('draft-tab')).toHaveCount(1)
     expect((await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).map(agent => agent.id)).toEqual([agentId])
@@ -107,8 +106,8 @@ test('associates two local drafts and inactive terminal panels in the mobile she
     await expect(sheet.getByTestId('tab-sheet-title')).toHaveText('5 Tabs')
     await expect(sheet.getByRole('tab')).toHaveCount(5)
     const inspected = [
-      sheet.getByRole('tab', { name: 'New tab', selected: true }),
-      sheet.getByRole('tab', { name: 'New tab', selected: false }),
+      sheet.getByRole('tab', { name: 'Second local form', selected: true }),
+      sheet.getByRole('tab', { name: 'First local form', selected: false }),
       sheet.getByRole('tab', { name: 'First shell' }),
       sheet.getByRole('tab', { name: 'Second shell' }),
     ]
@@ -134,7 +133,10 @@ test('preserves text while a peer archives and unarchives an empty workspace', a
   const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
   await waitForWorker(page)
   await prompt.fill('Keep text through archive')
-  await launcher.getByRole('button', { name: 'Scratch', exact: true }).click()
+  const scratchBtn = launcher.getByRole('button', { name: 'Scratch', exact: true })
+  if (!await scratchBtn.isVisible())
+    await launcher.getByTestId('primary-directory').click()
+  await scratchBtn.click()
   const send = launcher.getByTestId('launch-agent')
   await expect(send).toBeEnabled()
   await withExtraClients(browser, leapmuxServer, 1, async ([peer]) => {
@@ -161,9 +163,12 @@ test('joins an early publication and retries the lost reply with one initial inp
     await openWorkspace(owner, workspaceId)
     await waitForWorker(owner)
     const panel = visibleLauncher(owner)
-    await panel.getByTestId('agent-provider-selector-trigger').click()
+    await panel.getByTestId('launcher-model-picker-trigger').click()
     await owner.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
-    await panel.getByRole('button', { name: 'Scratch', exact: true }).click()
+    const scratchBtn = panel.getByRole('button', { name: 'Scratch', exact: true })
+    if (!await scratchBtn.isVisible())
+      await panel.getByTestId('primary-directory').click()
+    await scratchBtn.click()
     await modelScript.queue({ text: 'One launch received.' })
     const prompt = panel.locator('[data-testid="launcher-editor"] .ProseMirror')
     await prompt.fill(modelScript.prompt('Only one initial input.'))
@@ -213,7 +218,7 @@ test('does not restore edited text or a delayed launch after the account changes
     await owner.keyboard.press(`${PLATFORM_MOD}+1`)
     await plus.click()
     await waitForWorker(owner)
-    const path = await panel.getByTestId('primary-directory').textContent() ?? ''
+    const path = await primaryDirectoryPath(panel)
     expect(path).toBeTruthy()
     const send = panel.getByTestId('launch-agent')
     await expect(send).toBeEnabled()
@@ -314,15 +319,15 @@ test('restores keyboard focus to the File tab after closing the launcher', async
   const newTab = page.getByRole('button', { name: 'New tab', exact: true })
   await newTab.click()
   const launcher = visibleLauncher(page)
-  await launcher.getByRole('button', { name: 'Close', exact: true }).press('Enter')
+  const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
+  await expect(prompt).toBeVisible()
+  await prompt.press('Escape')
   await expect(fileTab).toBeFocused()
 
   await newTab.click()
-  const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
   await prompt.fill('An edited draft')
   await prompt.press('Escape')
-  const dialog = page.getByRole('dialog', { name: 'Confirm draft change' })
-  await dialog.getByRole('button', { name: 'Continue' }).press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
   await expect(fileTab).toBeFocused()
 })
 
@@ -330,6 +335,7 @@ test('keeps separate edits through split, promotion, grid replacement and floati
   const { workspaceId } = authenticatedWorkspace
   const first = 'On the original leaf'
   const second = 'In a floating window'
+  await page.setViewportSize({ width: 1500, height: 1000 })
   await waitForActiveTabContext(page)
   await page.locator('[data-testid="new-tab-button"]:visible').first().click()
   const prompt = page.locator('[data-testid="launcher-editor"] .ProseMirror')
@@ -432,4 +438,161 @@ test('restores a draft and its selection when the Hub rejects a speculative spli
   finally {
     release.resolve()
   }
+})
+
+test('persists local draft text across immediate page.reload without blocking beforeunload', async ({ page, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  await waitForActiveTabContext(page)
+  await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+  const prompt = visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')
+  await prompt.fill('Persist across reload')
+  await expect(page.getByTestId('draft-tab')).toHaveCount(1)
+
+  // Immediate reload must not trigger a beforeunload prompt and must restore the draft.
+  await page.reload()
+  await expect(page.getByTestId('draft-tab')).toHaveCount(1)
+  await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Persist across reload')
+})
+
+test('discards a dirty draft immediately with dynamic TabBar label, dirty dot, middle-click close, and Undo via $mod+z and toast button', async ({ page, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  await waitForActiveTabContext(page)
+  await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+  const prompt = visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')
+  await prompt.fill('Undo this draft')
+
+  const draftRow = page.getByTestId('draft-tab').first()
+  await expect(draftRow).toContainText('Undo this draft')
+  await expect(draftRow.getByTestId('draft-dirty-dot')).toBeVisible()
+
+  // Middle-click closes immediately with zero confirmation dialog and shows Undo toast.
+  await draftRow.getByRole('tab').click({ button: 'middle' })
+  await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
+  await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+
+  // Blur any input so $mod+z triggers app.undoDraftDiscard.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press(`${PLATFORM_MOD}+z`)
+  await expect(page.getByTestId('draft-tab')).toHaveCount(1)
+  await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Undo this draft')
+
+  // Close again via $mod+w and restore via the Undo toast action button.
+  await page.keyboard.press(`${PLATFORM_MOD}+w`)
+  await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+  await page.locator('output:not([data-exiting]) [data-toast-action]').filter({ hasText: 'Undo' }).click()
+  await expect(page.getByTestId('draft-tab')).toHaveCount(1)
+  await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Undo this draft')
+})
+
+test('delivers a pre-launch image attachment atomically with the initial message', async ({ page, authenticatedEmptyWorkspace, modelScript }) => {
+  void authenticatedEmptyWorkspace
+  await waitForWorker(page)
+  const launcher = visibleLauncher(page)
+  await launcher.getByTestId('launcher-model-picker-trigger').click()
+  await page.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
+  const scratchBtn = launcher.getByRole('button', { name: 'Scratch', exact: true })
+  if (!await scratchBtn.isVisible())
+    await launcher.getByTestId('primary-directory').click()
+  await scratchBtn.click()
+
+  // Minimal valid 1x1 PNG buffer.
+  const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64')
+  await launcher.getByTestId('launcher-attach-input').setInputFiles({
+    name: 'prelaunch-shot.png',
+    mimeType: 'image/png',
+    buffer: pngBytes,
+  })
+  await expect(launcher.getByText('prelaunch-shot.png')).toBeVisible()
+
+  await modelScript.queue({ text: 'Image received in first turn.' })
+  await launcher.locator('[data-testid="launcher-editor"] .ProseMirror').fill(modelScript.prompt('Inspect this screenshot'))
+  await launcher.getByTestId('launch-agent').click()
+  await expect(page.getByTestId('tab')).toHaveCount(1)
+  await expect(userBubbles(page).filter({ hasText: 'Inspect this screenshot' })).toHaveCount(1)
+  await expect(page.getByText('Image received in first turn.', { exact: true }).first()).toBeVisible()
+})
+
+test('launches tabs in background with Create more while keeping the draft open and reset', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  const { workspaceId } = authenticatedWorkspace
+  const { hubUrl, adminToken, workerId } = leapmuxServer
+  await waitForActiveTabContext(page)
+  await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+  const launcher = visibleLauncher(page)
+  await waitForWorker(page)
+  await launcher.getByTestId('launcher-model-picker-trigger').click()
+  await page.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
+  const createMore = launcher.getByTestId('launcher-create-more')
+  await createMore.click()
+  await expect(createMore).toHaveAttribute('aria-pressed', 'true')
+
+  await modelScript.queue({ text: 'Background reply 1.' })
+  await modelScript.queue({ text: 'Background reply 2.' })
+  const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
+  await prompt.fill(modelScript.prompt('First background task'))
+  await launcher.getByTestId('launch-agent').click()
+
+  // Draft stays open and focused with cleared prompt while tab 1 spawns in background.
+  await expect(launcher).toBeVisible()
+  await expect(prompt).toHaveText('')
+  await expect.poll(async () => (await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).length).toBe(2)
+
+  // Launch a second tab in background from the same open draft.
+  await prompt.fill(modelScript.prompt('Second background task'))
+  await launcher.getByTestId('launch-agent').click()
+  await expect(launcher).toBeVisible()
+  await expect(prompt).toHaveText('')
+  await expect.poll(async () => (await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).length).toBe(3)
+  await modelScript.waitForSteps(2)
+})
+
+test('persists pre-launch Model, Effort, and Mode selections onto the spawned live agent ComposerStatusBar', async ({ page, authenticatedWorkspace, modelScript }) => {
+  void authenticatedWorkspace
+  await waitForActiveTabContext(page)
+  await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+  const launcher = visibleLauncher(page)
+  await waitForWorker(page)
+
+  // Open the unified Model picker and select a non-default Claude model that supports effort.
+  await launcher.getByTestId('launcher-model-picker-trigger').click()
+  const claudeModels = page.locator(`[data-testid^="launcher-model-option-${AgentProvider.CLAUDE_CODE}-"]`)
+  await expect(claudeModels.first()).toBeVisible()
+  const modelCount = await claudeModels.count()
+  let targetModel = claudeModels.first()
+  for (let i = 0; i < modelCount; i++) {
+    const candidate = claudeModels.nth(i)
+    const testId = (await candidate.getAttribute('data-testid')) ?? ''
+    if (testId.endsWith('-default') || testId.toLowerCase().includes('haiku'))
+      continue
+    if ((await candidate.getAttribute('aria-checked')) !== 'true') {
+      targetModel = candidate
+      break
+    }
+    targetModel = candidate
+  }
+  const chosenModelLabel = ((await targetModel.textContent()) ?? '').trim().split('\n')[0]!.trim()
+  await targetModel.click()
+
+  // Pick a non-default Effort (High) and Mode (Plan) pre-launch.
+  const effortTrigger = launcher.getByTestId('launcher-effort-trigger')
+  await expect(effortTrigger).toBeVisible()
+  await effortTrigger.click()
+  await page.getByTestId('launcher-effort-high').click()
+  await expect(effortTrigger).toContainText('High')
+
+  const modeTrigger = launcher.getByTestId('launcher-mode-trigger')
+  await expect(modeTrigger).toBeVisible()
+  await modeTrigger.click()
+  await page.getByTestId('launcher-mode-plan').click()
+  await expect(modeTrigger).toContainText('Plan')
+
+  await modelScript.queue({ text: 'Launched with pre-selected options.' })
+  await launcher.locator('[data-testid="launcher-editor"] .ProseMirror').fill(modelScript.prompt('Verify pre-launch options'))
+  await launcher.getByTestId('launch-agent').click()
+
+  await expect(page.getByTestId('tab')).toHaveCount(2)
+  await expect(page.getByText('Launched with pre-selected options.', { exact: true }).first()).toBeVisible()
+  const statusBar = page.locator('[data-testid="composer-status-bar"]:visible')
+  await expect(statusBar.getByTestId('composer-model-trigger')).toContainText(chosenModelLabel)
+  await expect(statusBar.getByTestId('composer-effort-trigger')).toContainText('High')
+  await expect(statusBar.getByTestId('composer-mode-trigger')).toContainText('Plan')
 })

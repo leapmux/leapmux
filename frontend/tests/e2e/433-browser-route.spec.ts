@@ -20,6 +20,7 @@ import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
 import { createServerOutput } from './helpers/serverOutput'
+import { PLATFORM_MOD, waitForActiveTabContext } from './helpers/ui'
 
 /** The name of the second Worker, which the pane states when it goes offline. */
 const NETWORK_WORKER_NAME = 'route-net'
@@ -144,5 +145,30 @@ test.describe('a Browser tab that reaches another Worker\'s network', () => {
         await deregisterWorkerViaAPI(hubUrl, adminToken, networkWorkerId).catch(() => {})
       rmSync(dataDir, { recursive: true, force: true })
     })
+  })
+
+  test('opens URL-first Browser draft with $mod+Shift+b and launches on Enter', async ({ page, authenticatedWorkspace, testPages }) => {
+    void authenticatedWorkspace
+    await waitForActiveTabContext(page)
+    const before = new Set(await browserPaneIds(page))
+
+    await page.keyboard.press(`${PLATFORM_MOD}+Shift+b`)
+    const launcher = page.locator('[data-testid="tab-launcher"]:visible')
+    await expect(launcher).toBeVisible()
+    const urlInput = launcher.getByTestId('new-browser-tab-url')
+    await expect(urlInput).toBeFocused()
+
+    // URL renders above Host and Network menus.
+    const hostTrigger = launcher.getByTestId('new-browser-tab-host-trigger')
+    const urlBox = await urlInput.boundingBox()
+    const hostBox = await hostTrigger.boundingBox()
+    expect(urlBox).not.toBeNull()
+    expect(hostBox).not.toBeNull()
+    expect(urlBox!.y).toBeLessThan(hostBox!.y)
+
+    await urlInput.fill(testPages.url('form.html'))
+    await urlInput.press('Enter')
+    const tabId = await waitForNewBrowserPaneId(page, before, '$mod+Shift+b opens a Browser tab on Enter')
+    await waitForBrowserFrame(page, tabId, 0)
   })
 })

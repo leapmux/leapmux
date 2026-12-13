@@ -15,6 +15,7 @@ import { AgentActivityState, AgentProvider, AgentStatus, ListAgentsResponseSchem
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListTerminalsResponseSchema, OpenTerminalRequestSchema, OpenTerminalResponseSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { formatShortcut } from '~/lib/shortcuts/display'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -36,6 +37,7 @@ async function waitForPromptEditor(): Promise<HTMLElement> {
     el = document.querySelector<HTMLElement>('[data-testid="launcher-editor"] .ProseMirror')
     expect(el).not.toBeNull()
   })
+  await settle()
   return el!
 }
 
@@ -52,10 +54,19 @@ vi.mock('~/stores/workerInfo.store', () => ({
 
 afterEach(cleanup)
 
-function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], parentTabId?: string, online = true, targetSeed?: Pick<NewTabTarget, 'workerId' | 'workingDir' | 'shellStartDir'> & { forkId?: string }) {
+function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], parentTabId?: string, online = true, targetSeed?: Pick<NewTabTarget, 'workerId' | 'workingDir' | 'shellStartDir'> & { forkId?: string }, multiTile = false) {
   const [ready, setReady] = createSignal(true)
   const [visible, setVisible] = createSignal(true)
   const stores = createTestTabStores('ws-test')
+  const tileId = stores.layoutStore.firstLeafIdFor('ws-test')!
+  const layout = multiTile
+    ? {
+        ...stores.layoutStore,
+        tileOrderFor: (workspaceId: string) => workspaceId === 'ws-test'
+          ? [tileId, 'second-tile']
+          : stores.layoutStore.tileOrderFor(workspaceId),
+      }
+    : stores.layoutStore
   const [tabs, setTabs] = createSignal(initialTabs)
   const view = {
     ...stores.view,
@@ -73,7 +84,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
     drafts,
     view,
     selection: stores.selection,
-    layout: stores.layoutStore,
+    layout,
     activeWorkspace: () => 'ws-test',
     writable: () => true,
     ready,
@@ -91,7 +102,6 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
       retryPinEdit: vi.fn(),
     }),
   })
-  const tileId = stores.layoutStore.firstLeafIdFor('ws-test')!
   const seed = {
     mode,
     tileId,
@@ -164,14 +174,15 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
 }
 
 describe('launcher lifetime', () => {
-  it('focuses the terminal Worker trigger when configuration opens', () => withTestBridge(async () => {
+  it('focuses the terminal launch button when configuration opens', () => withTestBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       shells: ['/bin/sh'],
       defaultShell: '/bin/sh',
     } as never)
     setup('terminal')
-    await waitFor(() => expect(screen.getByTestId('worker-select-menu-trigger')).toHaveFocus())
+    await waitFor(() => expect(screen.getByTestId('launch-terminal')).toBeEnabled())
+    await waitFor(() => expect(screen.getByTestId('launch-terminal')).toHaveFocus())
   }))
 
   it('submits the checkout and separate shell starting folder after an exact Worker reconnects', () => withTestBridge(async (harness) => {
@@ -492,13 +503,15 @@ describe('launcher lifetime', () => {
     expect(retry).toBeDisabled()
   }))
 
-  it('consumes the Escape that opens a confirmation so it cannot dismiss that dialog', () => withTestBridge(async () => {
-    const { launcher } = setup('agent')
+  it('closes an edited explicit draft immediately on Escape and makes it undoable', () => withTestBridge(async () => {
+    const { draft, drafts, launcher } = setup('agent')
+    drafts.promote(draft.id)
+    drafts.edit(draft.id, { prompt: 'Unsaved prompt' })
     const input = await waitForPromptEditor()
-    fireEvent.input(input)
     const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     input.dispatchEvent(escape)
-    expect(launcher.confirmation()?.message).toContain('Discard')
+    expect(drafts.get(draft.id)).toBeUndefined()
+    expect(launcher.hasUndoableDiscard()).toBe(true)
     expect(escape.defaultPrevented).toBe(true)
   }))
 
@@ -512,11 +525,6 @@ describe('launcher lifetime', () => {
     prompt.focus()
 
     fireEvent.keyDown(prompt, { key: 'Escape' })
-    if (dirty) {
-      const confirm = await screen.findByRole('button', { name: 'Continue' })
-      confirm.focus()
-      fireEvent.submit(confirm.closest('form')!)
-    }
 
     await waitFor(() => expect(screen.getByRole('tab', { name: 'File' })).toHaveFocus())
     expect(screen.queryByTestId('tab-launcher')).toBeNull()
@@ -581,13 +589,77 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
   }))
 
-  it('renders the utility footer with theme chooser and quick links', () => withTestBridge(async () => {
+  it('renders the utility footer only on the no-workspace welcome screen and hides TipOfTheDay on short workspace tiles', () => withTestBridge(async () => {
     using openPrefs = vi.spyOn(UserMenuState, 'openPreferences').mockImplementation(() => {})
     using setAbout = vi.spyOn(UserMenuState, 'setShowAboutDialog').mockImplementation(() => true)
+
+    // Workspace tile: no utility footer, TipOfTheDay shown on roomy tile.
     setup('agent')
+    expect(screen.queryByTestId('launcher-footer')).toBeNull()
+    const workspaceTip = screen.getByTestId('launcher-tip')
+    expect(workspaceTip).toBeInTheDocument()
+    const tipLink = screen.getByTestId('launcher-tip-link')
+    expect(tipLink.getAttribute('href')).toMatch(/^https:\/\/leapmux\.dev\/docs\//)
+    expect(tipLink).toHaveAttribute('target', '_blank')
+    expect(tipLink).toHaveAttribute('rel', 'noopener noreferrer')
+    cleanup()
+
+    // Short workspace tile (< 520px height): hides TipOfTheDay too.
+    {
+      using _shortRect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+        width: 700,
+        height: 480,
+        top: 0,
+        left: 0,
+        right: 700,
+        bottom: 480,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+      setup('agent')
+      expect(screen.queryByTestId('launcher-footer')).toBeNull()
+      await waitFor(() => expect(screen.queryByTestId('launcher-tip')).toBeNull())
+      cleanup()
+    }
+
+    // No-workspace welcome screen: renders both TipOfTheDay and utility footer with ThemeChooser + links.
+    const stores = createTestTabStores('ws-test')
+    const repoGitStore = createRepoGitStore()
+    const drafts = createDraftTabStore()
+    const launcher = useLauncher({
+      metadata: stores.metadata,
+      drafts,
+      view: stores.view,
+      selection: stores.selection,
+      layout: stores.layoutStore,
+      activeWorkspace: () => null,
+      writable: () => true,
+      ready: () => true,
+      retry: vi.fn(),
+      creation: createTestTabCreation(stores),
+      browser: vi.fn(async () => true),
+      selectWorkspace: vi.fn(),
+      selectTab: vi.fn(),
+      openChildFile: vi.fn(),
+      pins: createCheckoutPinsStore({
+        online: () => true,
+        visible: () => true,
+        repoGit: repoGitStore,
+        retryablePinEdits: () => [],
+        retryPinEdit: vi.fn(),
+      }),
+    })
+    const welcomeDraft = launcher.welcomeDraft()
+    render(withPreferences(() => (
+      <TabLauncher draft={welcomeDraft} launcher={launcher} view={stores.view} repoGitStore={repoGitStore} activity={() => undefined} />
+    )))
+
     const footer = screen.getByTestId('launcher-footer')
     expect(footer).toBeInTheDocument()
     expect(screen.getByTestId('theme-chooser')).toBeInTheDocument()
+    const welcomeTip = screen.getByTestId('launcher-tip')
+    expect(welcomeTip.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Appearance' }))
     expect(openPrefs).toHaveBeenCalledWith('appearance')
@@ -595,17 +667,8 @@ describe('launcher lifetime', () => {
     expect(openPrefs).toHaveBeenCalledWith('devtools')
     fireEvent.click(screen.getByRole('button', { name: 'About' }))
     expect(setAbout).toHaveBeenCalledWith(true)
-
     expect(screen.getByRole('link', { name: 'Homepage' })).toHaveAttribute('href', 'https://leapmux.dev/')
     expect(screen.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/leapmux/leapmux')
-
-    const tip = screen.getByTestId('launcher-tip')
-    expect(tip).toBeInTheDocument()
-    expect(tip.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    const tipLink = screen.getByTestId('launcher-tip-link')
-    expect(tipLink.getAttribute('href')).toMatch(/^https:\/\/leapmux\.dev\/docs\//)
-    expect(tipLink).toHaveAttribute('target', '_blank')
-    expect(tipLink).toHaveAttribute('rel', 'noopener noreferrer')
   }))
 
   it('classifies cramped multi-tile panels without collapsing mobile phones or normal splits', () => {
@@ -613,10 +676,12 @@ describe('launcher lifetime', () => {
     // Mobile phone (tile already fills viewport) stays on the responsive inline form.
     expect(isCrampedTile(320, 600, 320, 650)).toBe(false)
     expect(isCrampedTile(650, 260, 650, 320)).toBe(false)
-    // Standard 2-column split and 2x2 grid on desktop stay inline.
+    // Roomy 2-column split and >= 440x420 2x2 grid stay inline.
     expect(isCrampedTile(470, 820, 1440, 900)).toBe(false)
-    expect(isCrampedTile(390, 274, 1280, 720)).toBe(false)
-    // Short or narrow tiles inside a desktop viewport collapse to the compact card.
+    expect(isCrampedTile(440, 420, 1280, 720)).toBe(false)
+    // 3x2 (388x375), short 2x2 (585x375), or smaller tiles trigger compact / Full view.
+    expect(isCrampedTile(388, 375, 1440, 900)).toBe(true)
+    expect(isCrampedTile(585, 375, 1440, 900)).toBe(true)
     expect(isCrampedTile(450, 200, 1440, 900)).toBe(true)
     expect(isCrampedTile(260, 300, 1280, 720)).toBe(true)
     expect(isCrampedTile(140, 80, 1280, 720)).toBe(true)
@@ -639,7 +704,7 @@ describe('launcher lifetime', () => {
       toJSON: () => ({}),
     })
     try {
-      const { draft } = setup('agent')
+      const { draft } = setup('agent', true, [], undefined, true, undefined, true)
       await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
       expect(screen.getByTestId('tab-launcher')).toHaveAttribute('data-full', 'false')
       expect(screen.queryByTestId('launcher-footer')).toBeNull()
@@ -656,7 +721,7 @@ describe('launcher lifetime', () => {
     }
   }))
 
-  it('auto-opens center-area Full view for an explicit draft in a cramped tile and closes via top-right X', () => withTestBridge(async () => {
+  it('auto-opens center-area Full view for an explicit draft in a cramped tile and closes via Exit full view', () => withTestBridge(async () => {
     const originalWidth = window.innerWidth
     const originalHeight = window.innerHeight
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
@@ -673,10 +738,11 @@ describe('launcher lifetime', () => {
       toJSON: () => ({}),
     })
     try {
-      setup('terminal')
+      setup('terminal', true, [], undefined, true, undefined, true)
       await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toHaveAttribute('data-launcher-overlay-open', 'true'))
       expect(screen.getByTestId('tab-launcher')).toHaveAttribute('data-full', 'true')
       expect(screen.queryByTestId('launcher-compact')).toBeNull()
+      expect(screen.getByTestId('launcher-full-view-close')).toHaveTextContent('Exit full view')
 
       fireEvent.click(screen.getByTestId('launcher-full-view-close'))
       await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
@@ -736,13 +802,231 @@ describe('launcher lifetime', () => {
 
     const { prefs } = setup('agent')
     const hint = await screen.findByTestId('launcher-send-hint')
-    expect(hint.textContent).toBe(formatLauncherSendHint(false))
+    expect(hint.textContent).toBe(formatShortcut('$mod+Enter'))
     expect(hint.textContent).not.toContain('Cmd / Ctrl')
 
     prefs.setEnterKeyMode('enter-sends')
-    expect(hint.textContent).toBe(formatLauncherSendHint(true))
+    expect(hint.textContent).toBe(formatShortcut('Enter'))
 
     prefs.setEnterKeyMode('cmd-enter-sends')
-    expect(hint.textContent).toBe(formatLauncherSendHint(false))
+    expect(hint.textContent).toBe(formatShortcut('$mod+Enter'))
+  }))
+
+  it('does not promote an untouched implicit draft when typing in a menu filter input', () => withTestBridge(async () => {
+    const { draft } = setup('agent')
+    expect(draft.implicit).toBe(true)
+    const filter = document.querySelector<HTMLInputElement>('[data-testid="loading-menu-filter"]')
+    expect(filter).not.toBeNull()
+    fireEvent.input(filter!, {
+      target: { value: 'hos' },
+    })
+    expect(draft.implicit).toBe(true)
+    expect(draft.dirty).toBe(false)
+  }))
+
+  it('allows Escape to close an explicit draft while a hover tooltip popover is open, but blocks when a menu popover is open', () => withTestBridge(async () => {
+    const { draft, drafts } = setup('agent')
+    drafts.promote(draft.id)
+    const panel = screen.getByTestId('tab-launcher')
+
+    const menuPopover = document.createElement('div')
+    menuPopover.setAttribute('popover', 'manual')
+    menuPopover.setAttribute('role', 'menu')
+    menuPopover.setAttribute('data-popover-open', '')
+    document.body.append(menuPopover)
+    try {
+      fireEvent.keyDown(panel, { key: 'Escape' })
+      expect(drafts.get(draft.id)).toBeDefined()
+    }
+    finally {
+      menuPopover.remove()
+    }
+
+    const tooltipPopover = document.createElement('div')
+    tooltipPopover.setAttribute('popover', 'manual')
+    tooltipPopover.setAttribute('role', 'tooltip')
+    tooltipPopover.setAttribute('data-popover-open', '')
+    document.body.append(tooltipPopover)
+    try {
+      fireEvent.keyDown(panel, { key: 'Escape' })
+      expect(drafts.get(draft.id)).toBeUndefined()
+    }
+    finally {
+      tooltipPopover.remove()
+    }
+  }))
+
+  it('resets IME composing state if the user switches mode before compositionEnd fires', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('captured'))
+    const { draft, drafts, launcher } = setup('agent')
+    const input = await waitForPromptEditor()
+    fireEvent.compositionStart(input)
+    launcher.changeMode(draft, 'browser')
+    await waitFor(() => expect(document.querySelector('[data-testid="launcher-editor"] .ProseMirror')).toBeNull())
+    launcher.changeMode(draft, 'agent')
+    const nextInput = await waitForPromptEditor()
+    expect(nextInput).not.toBe(input)
+    drafts.edit(draft.id, { prompt: 'Ready to send' })
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    const ev = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    nextInput.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+  }))
+
+  it.each(['cmd-enter-sends', 'enter-sends'] as const)('submits Agent once on $mod+Enter in %s mode without double-submit', mode => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('captured'))
+    const { prefs } = setup('agent')
+    prefs.setEnterKeyMode(mode)
+    const editor = await waitForPromptEditor()
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+  }))
+
+  it('submits Terminal and Browser on universal $mod+Enter', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      shells: ['/bin/sh'],
+      defaultShell: '/bin/sh',
+    } as never)
+    using openTerminal = vi.spyOn(workerTerminal, 'openTerminal').mockRejectedValue(new Error('captured'))
+    const term = setup('terminal')
+    await waitFor(() => expect(screen.getByTestId('launch-terminal')).toBeEnabled())
+    fireEvent.keyDown(screen.getByTestId('tab-launcher'), { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(openTerminal).toHaveBeenCalledOnce())
+    expect(term.draft.mode).toBe('terminal')
+    cleanup()
+
+    const { browser } = setup('browser')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toBeEnabled())
+    fireEvent.keyDown(screen.getByTestId('new-browser-tab-url'), { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(browser).toHaveBeenCalledOnce())
+  }))
+
+  it('keeps a read-only MarkdownEditor fallback with typed prompt text when a Fork source disappears', () => withTestBridge(async () => {
+    const source = {
+      type: TabType.AGENT,
+      id: 'source-gone',
+      title: 'Source agent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    } as const
+    const { draft, drafts, setTabs } = setup('agent', true, [source], undefined, true, { forkId: source.id })
+    drafts.edit(draft.id, { prompt: 'Copyable fork prompt' })
+    setTabs([])
+    expect(await screen.findByRole('alert')).toHaveTextContent('The source agent is no longer available in this workspace.')
+    const fallbackEditor = await waitForPromptEditor()
+    expect(fallbackEditor.textContent).toContain('Copyable fork prompt')
+    expect(fallbackEditor.getAttribute('contenteditable')).toBe('false')
+  }))
+
+  it('does not trap a single-tile workspace in compact mode when canExpand is false', () => withTestBridge(async () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+    using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 300,
+      height: 200,
+      top: 0,
+      left: 0,
+      right: 300,
+      bottom: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    try {
+      const { draft, launcher } = setup('agent')
+      expect(launcher.canExpand(draft)).toBe(false)
+      await settle()
+      expect(screen.queryByTestId('launcher-compact')).toBeNull()
+    }
+    finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
+  }))
+
+  it('renders a Close button in compact quick-mode view for an explicit tile draft', () => withTestBridge(async () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+    using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 280,
+      height: 180,
+      top: 0,
+      left: 0,
+      right: 280,
+      bottom: 180,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    try {
+      const { draft, drafts, launcher } = setup('terminal', true, [], undefined, true, undefined, true)
+      await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toHaveAttribute('data-launcher-overlay-open', 'true'))
+      launcher.collapse(draft.id)
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+      expect(screen.getByTestId('launcher-quick-agent')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+      expect(drafts.get(draft.id)).toBeUndefined()
+    }
+    finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
+  }))
+
+  it('switches top mode pills to icon-only with accessible labels at <= 460px tile width', () => withTestBridge(async () => {
+    using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 440,
+      height: 600,
+      top: 0,
+      left: 0,
+      right: 440,
+      bottom: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    setup('agent')
+    await waitFor(() => {
+      const agentRadio = screen.getByRole('radio', { name: 'Agent' })
+      expect(agentRadio.querySelector('svg')).not.toBeNull()
+      expect(agentRadio.textContent?.trim()).toBe('')
+    })
+    expect(screen.getByRole('radio', { name: 'Terminal' }).querySelector('svg')).not.toBeNull()
+    expect(screen.getByRole('radio', { name: 'Browser' }).querySelector('svg')).not.toBeNull()
+  }))
+
+  it('restores focus to the Agent prompt editor when a picker popover closes', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    setup('agent')
+    const editor = await waitForPromptEditor()
+    const workerTrigger = screen.getByTestId('worker-select-menu-trigger')
+    workerTrigger.focus()
+    fireEvent.click(workerTrigger)
+    const workerMenu = screen.getByTestId('worker-select-menu')
+    // Closing the popover (leaving focus on body or trigger) returns focus to the prompt editor.
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    workerMenu.hidePopover()
+    await waitFor(() => expect(editor.contains(document.activeElement) || document.activeElement === editor).toBe(true))
   }))
 })

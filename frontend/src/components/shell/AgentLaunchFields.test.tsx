@@ -9,9 +9,11 @@ import { workerAgent, workerGit } from '~/api/workerRpc'
 import { AgentLaunchFields } from '~/components/shell/AgentLaunchFields'
 import { RESUME_SESSION_LABEL } from '~/components/shell/resumeSession'
 import { setupPanel } from '~/components/shell/WorkerLaunchPanel.css'
+import { usePreferences } from '~/context/PreferencesContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
-import { AgentProvider, ListAvailableProvidersResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, AvailableOptionGroupSchema, ListAvailableProvidersResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, settle } from '~/test-support/async'
 import { testLaunch } from '~/test-support/launch'
@@ -100,15 +102,13 @@ function renderDialog(blockedReason?: () => string | undefined, launch = testLau
         ? { blockedReason }
         : {})}
       onCreate={submitCreation}
-      onClose={() => {}}
       repoGitStore={createRepoGitStore()}
     />
   )))
 }
 
 async function findCreateButton(): Promise<HTMLButtonElement> {
-  await screen.findByRole('button', { name: 'Open without sending' })
-  return screen.getByRole('button', { name: 'Open without sending' }) as HTMLButtonElement
+  return await screen.findByTestId('launch-agent') as HTMLButtonElement
 }
 
 describe('AgentLaunchFields worker providers', () => {
@@ -116,7 +116,7 @@ describe('AgentLaunchFields worker providers', () => {
     const launch = testLaunch('agent', 'w-1', '/tmp')
     launch.edit({ checkoutPinId: 'verified' }, false)
     renderDialog(undefined, launch)
-    await waitFor(() => expect(screen.getByTestId('agent-provider-selector-trigger')).toHaveTextContent('Claude Code'))
+    await waitFor(() => expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('Claude Code'))
     fireEvent.click(screen.getByTestId('choose-primary'))
     fireEvent.click(screen.getByRole('button', { name: 'Use folder' }))
     expect(launch.form.workingDir).toBe('/tmp')
@@ -159,7 +159,7 @@ describe('AgentLaunchFields worker providers', () => {
     const open = await findCreateButton()
     expect(open).toBeDisabled()
     expect(openAgentMock).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByTestId('agent-provider-selector-trigger'))
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
     fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`))
     expect(open).toBeEnabled()
     fireEvent.click(open)
@@ -170,7 +170,7 @@ describe('AgentLaunchFields worker providers', () => {
 
   it('loads and refreshes the providers for the selected worker', async () => {
     renderDialog()
-    const providerPicker = () => screen.getByTestId('agent-provider-selector-trigger')
+    const providerPicker = () => screen.getByTestId('launcher-model-picker-trigger')
     await waitFor(() => expect(providerPicker()).toHaveTextContent('Claude Code'))
     expect(workerAgent.listAvailableProviders).toHaveBeenCalledWith('w-1', {}, expect.anything())
 
@@ -179,6 +179,7 @@ describe('AgentLaunchFields worker providers', () => {
     expect(workerAgent.listAvailableProviders).toHaveBeenLastCalledWith('w-2', {}, expect.anything())
 
     vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CURSOR]))
+    fireEvent.click(providerPicker())
     fireEvent.click(screen.getByRole('button', { name: 'Refresh available providers' }))
     await waitFor(() => expect(providerPicker()).toHaveTextContent('Cursor'))
     expect(workerAgent.listAvailableProviders).toHaveBeenLastCalledWith('w-2', {}, expect.anything())
@@ -205,7 +206,7 @@ describe('AgentLaunchFields tab-placement guard', () => {
     fireEvent.submit(form!)
 
     expect(openAgentMock, 'the blocked guard holds before the worker RPC').not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Open without sending' })).toBeDisabled()
+    expect(screen.getByTestId('launch-agent')).toBeDisabled()
   })
 
   it('keeps submit enabled once the placement precondition passes', async () => {
@@ -256,7 +257,7 @@ describe('AgentLaunchFields directory support', () => {
     }))
     expect(await screen.findByText('The provider checks additional folders at startup.')).toBeInTheDocument()
     expect(submit).toBeEnabled()
-    fireEvent.click(screen.getByTestId('agent-provider-selector-trigger'))
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
     fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`))
     expect(await screen.findByText('Change provider or use only the primary folder.')).toBeInTheDocument()
     expect(screen.getByText('/primary')).toBeInTheDocument()
@@ -275,10 +276,11 @@ describe('AgentLaunchFields directory support', () => {
     renderDialog(undefined, launch)
     await waitFor(() => expect(workerAgent.listAvailableProviders).toHaveBeenCalledWith('w-1', {}, expect.anything()))
     pickMenuValue('worker-select-menu', 'w-2')
+    fireEvent.click(screen.getByTestId('launcher-options'))
     expect(await screen.findByRole('radio', { name: 'Use native trust' })).toHaveAttribute('aria-checked', 'true')
     discovery.resolve(availableProvidersResponse([AgentProvider.CODEX]))
     await settle()
-    await waitFor(() => expect(screen.getByTestId('agent-provider-selector-trigger')).toHaveTextContent('Muse'))
+    await waitFor(() => expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('Muse'))
     expect(screen.getByRole('radio', { name: 'Use native trust' })).toHaveAttribute('aria-checked', 'true')
 
     fireEvent.click(screen.getByRole('button', { name: /^Scratch$/ }))
@@ -305,18 +307,21 @@ describe('AgentLaunchFields startup options', () => {
       <AgentLaunchFields
         launch={launch}
         onCreate={submitCreation}
-        onClose={() => {}}
         repoGitStore={createRepoGitStore()}
       />
     )))
     return (provider: AgentProvider) => {
       vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([provider]))
+      const trigger = screen.getByTestId('launcher-model-picker-trigger')
+      if (trigger.getAttribute('aria-expanded') !== 'true')
+        fireEvent.click(trigger)
       fireEvent.click(screen.getByRole('button', { name: 'Refresh available providers' }))
     }
   }
 
   it('sends the selected startup trust with the exact native provider', async () => {
     mountMuseDialog()
+    fireEvent.click(screen.getByTestId('launcher-options'))
     await fireEvent.click(await screen.findByRole('radio', { name: 'Trust for this agent' }))
     const createButton = await findCreateButton()
     await waitFor(() => expect(createButton).not.toBeDisabled())
@@ -330,6 +335,7 @@ describe('AgentLaunchFields startup options', () => {
 
   it('resets a startup choice after each provider change', async () => {
     const setProviders = mountMuseDialog()
+    fireEvent.click(screen.getByTestId('launcher-options'))
     await fireEvent.click(await screen.findByRole('radio', { name: 'Trust for this agent' }))
     expect(screen.getByRole('radio', { name: 'Trust for this agent' })).toHaveAttribute('aria-checked', 'true')
     setProviders(AgentProvider.CODEX)
@@ -337,6 +343,179 @@ describe('AgentLaunchFields startup options', () => {
     setProviders(AgentProvider.MUSE_CODE)
     const choice = await screen.findByRole('radio', { name: 'Use native trust' })
     expect(choice).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('keeps pre-launch option overrides separate from provider startup options on submit', async () => {
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    launch.edit({
+      options: { model: 'claude-opus-4-6' },
+    }, false)
+    renderDialog(undefined, launch)
+
+    const createButton = await findCreateButton()
+    await waitFor(() => expect(createButton).toBeEnabled())
+    fireEvent.click(createButton)
+
+    await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
+    expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      options: expect.objectContaining({ model: 'claude-opus-4-6' }),
+    }))
+  })
+
+  it('switches provider and model atomically without wiping model override or submitting on OptionAxisChip clicks', async () => {
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(create(ListAvailableProvidersResponseSchema, {
+      providers: [
+        {
+          provider: AgentProvider.MUSE_CODE,
+          optionGroups: [
+            create(AvailableOptionGroupSchema, {
+              id: 'model',
+              label: 'Model',
+              defaultValue: 'muse-1',
+              mutable: true,
+              options: [
+                { id: 'muse-1', name: 'Muse 1' },
+              ],
+            }),
+          ],
+        },
+        {
+          provider: AgentProvider.CLAUDE_CODE,
+          optionGroups: [
+            create(AvailableOptionGroupSchema, {
+              id: 'model',
+              label: 'Model',
+              defaultValue: 'claude-sonnet-4-6',
+              mutable: true,
+              options: [
+                { id: 'claude-sonnet-4-6', name: 'Sonnet 4.6' },
+                {
+                  id: 'claude-opus-4-6',
+                  name: 'Opus 4.6',
+                  subGroups: [
+                    create(AvailableOptionGroupSchema, {
+                      id: 'effort',
+                      label: 'Effort',
+                      defaultValue: 'medium',
+                      mutable: true,
+                      options: [
+                        { id: 'medium', name: 'Medium' },
+                        { id: 'high', name: 'High' },
+                      ],
+                    }),
+                  ],
+                },
+              ],
+            }),
+          ],
+        },
+      ],
+    }))
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    launch.edit({
+      provider: AgentProvider.MUSE_CODE,
+      startupOptions: { workspaceTrust: 'agent' },
+      resume: 'old-session',
+    }, false)
+    renderDialog(undefined, launch)
+
+    await waitFor(() => expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('Muse'))
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    fireEvent.click(screen.getByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-claude-opus-4-6`))
+
+    expect(launch.form.provider).toBe(AgentProvider.CLAUDE_CODE)
+    expect(launch.form.options).toEqual({ model: 'claude-opus-4-6' })
+    expect(launch.form.startupOptions).toEqual({})
+    expect(launch.form.resume).toBe('')
+
+    // Clicking the Effort OptionAxisChip must never trigger an accidental form submit.
+    const effortTrigger = await screen.findByTestId('launcher-effort-trigger')
+    fireEvent.click(effortTrigger)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /High/ }))
+    expect(openAgentMock).not.toHaveBeenCalled()
+    expect(launch.form.options).toEqual({ model: 'claude-opus-4-6', effort: 'high' })
+
+    const createButton = await findCreateButton()
+    fireEvent.click(createButton)
+    await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
+    expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      options: expect.objectContaining({ model: 'claude-opus-4-6', effort: 'high' }),
+    }))
+  })
+
+  it('preserves typed prompt text in the editor when a foreground launch fails', async () => {
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
+    openAgentMock.mockRejectedValueOnce(new Error('worker boom'))
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    launch.edit({ prompt: 'Keep my prompt safe' }, false)
+    renderDialog(undefined, launch)
+
+    let editorEl: HTMLElement | null = null
+    await waitFor(() => {
+      editorEl = document.querySelector<HTMLElement>('[data-testid="launcher-editor"] .ProseMirror')
+      expect(editorEl).not.toBeNull()
+      expect(editorEl?.textContent).toContain('Keep my prompt safe')
+    })
+    await settle()
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+
+    fireEvent.keyDown(editorEl!, { key: 'Enter', ctrlKey: true })
+    expect(await screen.findByRole('alert')).toHaveTextContent('worker boom')
+    expect(editorEl!.textContent).toContain('Keep my prompt safe')
+    expect(launch.form.prompt).toContain('Keep my prompt safe')
+  })
+
+  it('supports attachment-only submit, blocks incompatible attachments after provider switch, and never submits on remove click', async () => {
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    renderDialog(undefined, launch)
+
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    const attachInput = screen.getByTestId('launcher-attach-input') as HTMLInputElement
+    const pdf = new File([
+      new Uint8Array([0x25, 0x50, 0x44, 0x46]),
+    ], 'doc.pdf', { type: 'application/pdf' })
+    const png = new File([
+      new Uint8Array([0x89, 0x50, 0x4E, 0x47]),
+    ], 'img.png', { type: 'image/png' })
+    Object.defineProperty(attachInput, 'files', {
+      configurable: true,
+      value: [pdf, png],
+    })
+    fireEvent.change(attachInput)
+
+    await waitFor(() => expect(screen.getAllByTestId('attachment-pill')).toHaveLength(2))
+    expect(screen.getByTestId('launch-agent')).toHaveTextContent('Send')
+
+    // Switch to Codex (no PDF support) -> submit blocks until unsupported file is removed.
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`))
+    expect(await screen.findByTestId('launcher-incompatible-attachments')).toBeInTheDocument()
+    expect(screen.getByTestId('launch-agent')).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove unsupported' }))
+    expect(screen.queryByTestId('launcher-incompatible-attachments')).toBeNull()
+    expect(screen.getAllByTestId('attachment-pill')).toHaveLength(1)
+    expect(screen.getByTestId('launch-agent')).toBeEnabled()
+
+    // Attachment-only submit sends initialAttachments with no initialMessage.
+    fireEvent.click(screen.getByTestId('launch-agent'))
+    await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
+    expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      agentProvider: AgentProvider.CODEX,
+      initialAttachments: [
+        expect.objectContaining({ filename: 'img.png', mimeType: 'image/png' }),
+      ],
+    }))
+
+    // Clicking AttachmentStrip remove button never submits the form.
+    openAgentMock.mockClear()
+    fireEvent.click(screen.getByTestId('attachment-remove'))
+    expect(screen.queryByTestId('attachment-pill')).toBeNull()
+    expect(openAgentMock).not.toHaveBeenCalled()
   })
 })
 
@@ -478,7 +657,8 @@ describe('AgentLaunchFields git setup', () => {
     }) as never)
     renderDialog()
 
-    fireEvent.click(await screen.findByLabelText('Create new branch'))
+    fireEvent.click(await screen.findByTestId('git-mode-trigger'))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Create new branch', hidden: true }))
     fireEvent.input(await screen.findByPlaceholderText('feature-branch'), {
       target: { value: 'feature-x' },
     })
@@ -508,6 +688,27 @@ describe('AgentLaunchFields git setup', () => {
     expect(req.workingDir).toBe('/tmp')
     expect(req.gitSetup).toBeUndefined()
   })
+
+  it('places Git options directly before Options and reflects active overrides in the collapsed summary', async () => {
+    vi.mocked(workerGit.getGitInfo).mockImplementation(async () => ({
+      isGitRepo: true,
+      isRepoRoot: true,
+      repoRoot: '/tmp',
+      currentBranch: 'main',
+      attachedBranch: 'main',
+    }) as never)
+    renderDialog()
+
+    const gitSection = await screen.findByRole('region', { name: 'Git options' })
+    const options = screen.getByTestId('launcher-options')
+    expect(gitSection.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByTestId('launcher-options-summary')).toHaveTextContent('Title, resume')
+
+    fireEvent.input(screen.getByLabelText('Title'), {
+      target: { value: 'Refactor auth' },
+    })
+    expect(screen.getByTestId('launcher-options-summary')).toHaveTextContent('Title: Refactor auth')
+  })
 })
 
 describe('AgentLaunchFields resume session', () => {
@@ -517,17 +718,18 @@ describe('AgentLaunchFields resume session', () => {
 
   it('keeps the options expanded when a picked handle is cleared for manual entry', async () => {
     renderDialog()
+    const optionsButton = screen.getByTestId('launcher-options')
+    fireEvent.click(optionsButton)
+    expect(optionsButton).toHaveAttribute('aria-expanded', 'true')
     const input = await screen.findByLabelText(RESUME_SESSION_LABEL)
-    const options = input.closest('details')!
-    options.open = true
     fireEvent.input(input, {
       target: { value: 'saved-id' },
     })
-    expect(options.open).toBe(true)
+    expect(optionsButton).toHaveAttribute('aria-expanded', 'true')
     fireEvent.input(input, {
       target: { value: '' },
     })
-    expect(options.open).toBe(true)
+    expect(optionsButton).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('sends a trimmed session ID in sessionSource.resumeSessionId', async () => {
@@ -571,7 +773,6 @@ describe('AgentLaunchFields zero-worker setup', () => {
           launch={launch}
           blockedReason={() => 'Create a workspace first.'}
           onCreate={submitCreation}
-          onClose={() => {}}
           repoGitStore={createRepoGitStore()}
         />
       </WorkerRegistryProvider>
@@ -581,12 +782,132 @@ describe('AgentLaunchFields zero-worker setup', () => {
     expect(dialog.classList.contains(setupPanel)).toBe(true)
     expect(screen.getByTestId('worker-setup-panel')).toBeInTheDocument()
     expect(screen.getByTestId('new-tab-blocked-reason')).toHaveTextContent('Create a workspace first.')
-    expect(screen.queryByRole('button', { name: 'Open without sending' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('launch-agent')).toBeDisabled()
 
     setWorkers([
       create(WorkerSchema, { id: 'w-1', online: true }),
     ])
-    expect(await screen.findByRole('button', { name: 'Open without sending' })).toBeInTheDocument()
-    expect(dialog.classList.contains(setupPanel)).toBe(false)
+    await waitFor(() => expect(dialog.classList.contains(setupPanel)).toBe(false))
+    expect(screen.getByTestId('launch-agent')).toBeInTheDocument()
+  })
+})
+
+describe('AgentLaunchFields background launch and Create more', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('hides Create more on welcome drafts and Fork drafts', async () => {
+    const welcomeStore = createDraftTabStore()
+    const welcomeDraft = welcomeStore.openDraft({
+      workspaceId: '',
+      tileId: '__no_workspace__',
+      workerId: 'w-1',
+      workingDir: '/tmp',
+      mode: 'agent',
+    })
+    const welcomeLaunch = {
+      draft: welcomeDraft,
+      form: welcomeDraft.forms.agent,
+      isEditing: () => true,
+      shortcutsActive: () => true,
+      edit: (patch: Parameters<typeof welcomeStore.edit>[1], user?: boolean) => welcomeStore.edit(welcomeDraft.id, patch, user),
+      pins: [],
+      recent: [],
+      confirm: (_: string, accept: () => void) => accept(),
+    }
+    const first = render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={welcomeLaunch}
+        onCreate={submitCreation}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+    expect(await screen.findByTestId('launch-agent')).toBeInTheDocument()
+    expect(screen.queryByTestId('launcher-create-more')).toBeNull()
+    first.unmount()
+
+    const forkLaunch = testLaunch('agent', 'w-1', '/tmp', 'source-agent-1')
+    render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={forkLaunch}
+        forkHeader={<div>Fork header</div>}
+        onCreate={submitCreation}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+    expect(await screen.findByTestId('launch-agent')).toBeInTheDocument()
+    expect(screen.queryByTestId('launcher-create-more')).toBeNull()
+  })
+
+  it('keeps Alt+Enter foreground in enter-sends mode and fires background launches with clean resets when Create more is enabled', async () => {
+    const onCreate = vi.fn<(input: AgentCreationSubmission, validate: () => string | undefined, opts?: { background?: boolean }) => Promise<boolean>>(async () => true)
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    let setEnterKeyMode: ((mode: 'enter-sends' | 'cmd-enter-sends') => void) | undefined
+    render(withPreferences(() => {
+      const prefs = usePreferences()
+      setEnterKeyMode = prefs.setEnterKeyMode
+      return (
+        <AgentLaunchFields
+          launch={launch}
+          onCreate={onCreate}
+          repoGitStore={createRepoGitStore()}
+        />
+      )
+    }))
+    const createBtn = await findCreateButton()
+    await waitFor(() => expect(createBtn).toBeEnabled())
+
+    // Wait for ProseMirror editor mount and initial preferences load.
+    const editor = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="launcher-editor"] .ProseMirror')
+      expect(el).toBeTruthy()
+      return el!
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    // In enter-sends mode, Alt+Enter inside the editor must stay foreground (no { background: true }).
+    setEnterKeyMode?.('enter-sends')
+    await waitFor(() => expect(screen.getByTestId('launcher-send-hint').textContent).not.toMatch(/Ctrl|⌘/))
+    fireEvent.keyDown(editor, {
+      key: 'Enter',
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1))
+    expect(onCreate.mock.calls[0]?.[2]).toBeUndefined()
+
+    // In cmd-enter-sends mode, $mod+Alt+Enter inside the editor triggers { background: true }.
+    setEnterKeyMode?.('cmd-enter-sends')
+    await waitFor(() => expect(screen.getByTestId('launcher-send-hint').textContent).toMatch(/Ctrl|⌘/))
+    fireEvent.keyDown(editor, {
+      key: 'Enter',
+      ctrlKey: true,
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(2))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(onCreate.mock.calls[1]?.[2]).toEqual({ background: true })
+    expect(launch.draft.dirty).toBe(false)
+
+    // Enable Create more and fire 2 consecutive launches: resets attachments/prompt and keeps draft clean.
+    const createMoreBtn = screen.getByTestId('launcher-create-more')
+    fireEvent.click(createMoreBtn)
+    expect(createMoreBtn).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByTestId('launch-agent'))
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(3))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(onCreate.mock.calls[2]?.[2]).toEqual({ background: true })
+    expect(launch.draft.dirty).toBe(false)
+
+    fireEvent.click(screen.getByTestId('launch-agent'))
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(4))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(onCreate.mock.calls[3]?.[2]).toEqual({ background: true })
+    expect(launch.draft.dirty).toBe(false)
   })
 })

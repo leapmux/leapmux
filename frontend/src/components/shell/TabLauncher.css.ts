@@ -2,6 +2,8 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { chipBase, overlineProperties } from '~/styles/shared.css'
 
 export const narrowLauncher = '(width < 560px)'
+export const compactLauncher = '(width <= 540px)'
+export const iconOnlyLauncher = '(width <= 460px)'
 const safeAreaBottom = 'env(safe-area-inset-bottom, 0px)'
 
 export const panel = style({
@@ -34,18 +36,30 @@ export const content = style({
   'alignItems': 'stretch',
   'gap': 'var(--space-3)',
   'margin': 'clamp(0px, 3vh, 32px) auto var(--space-3)',
-  'width': 'min(100%, 700px)',
-  'padding': 'var(--space-4)',
+  'width': 'min(100%, 720px)',
+  'padding': 'var(--space-4) var(--space-3)',
   '@container': {
     [narrowLauncher]: {
       padding: 'var(--space-3) var(--space-2)',
       marginBlock: 'var(--space-1)',
+    },
+    [compactLauncher]: {
+      gap: 'var(--space-2)',
+      padding: 'var(--space-2)',
     },
   },
   'selectors': {
     // Keep the top header below the center overlay's top-right close button on short or narrow viewports.
     '[data-full="true"] &': {
       marginTop: 'clamp(var(--space-6), 3vh, 32px)',
+    },
+  },
+})
+
+globalStyle(`${content} [data-testid="launcher-send-hint"]`, {
+  '@container': {
+    [compactLauncher]: {
+      display: 'none',
     },
   },
 })
@@ -135,7 +149,7 @@ export const line = style({
   'gap': 'var(--space-2)',
   'minWidth': 0,
   '@container': {
-    '(max-width: 319px)': { flexDirection: 'column', alignItems: 'stretch' },
+    '(width <= 319px)': { flexDirection: 'column', alignItems: 'stretch' },
   },
 })
 
@@ -364,10 +378,65 @@ globalStyle(`${disclosure}[open] > summary`, {
   borderBottom: '1px solid var(--border)',
 })
 
+export const disclosureHeading = style({
+  ...overlineProperties,
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
+})
+
+export const disclosureTitle = style({
+  flexShrink: 0,
+})
+
+const disclosureSummaryBase = style({
+  marginLeft: 'auto',
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  fontSize: 'var(--text-8)',
+  lineHeight: 1.4,
+})
+
+export const disclosureSummaryHint = style([
+  disclosureSummaryBase,
+  {
+    fontWeight: 'var(--font-normal)',
+    color: 'var(--muted-foreground)',
+  },
+])
+
+export const disclosureSummaryActive = style([
+  disclosureSummaryBase,
+  {
+    fontWeight: 'var(--font-medium)',
+    color: 'var(--primary)',
+    backgroundColor: 'color-mix(in oklab, var(--primary) 10%, var(--background))',
+    border: '1px solid color-mix(in oklab, var(--primary) 24%, var(--border))',
+    borderRadius: 'var(--radius-small)',
+    padding: '1px var(--space-2)',
+  },
+])
+
+export const disclosureSummaryError = style([
+  disclosureSummaryBase,
+  {
+    fontWeight: 'var(--font-medium)',
+    color: 'var(--danger)',
+    backgroundColor: 'color-mix(in oklab, var(--danger) 10%, var(--background))',
+    border: '1px solid color-mix(in oklab, var(--danger) 30%, var(--border))',
+    borderRadius: 'var(--radius-small)',
+    padding: '1px var(--space-2)',
+  },
+])
+
 export const disclosureBody = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-3)',
+  margin: 0,
   padding: 'var(--space-3)',
   minWidth: 0,
 })
@@ -383,6 +452,14 @@ export const suggestionGrid = style({
     },
   },
 })
+
+export const suggestionGridInPicker = style([
+  suggestionGrid,
+  {
+    paddingBottom: 'var(--space-3)',
+    borderBottom: '1px solid var(--border)',
+  },
+])
 
 export const suggestionColumn = style({
   display: 'flex',
@@ -401,19 +478,79 @@ export const suggestionButton = style({
   minWidth: 0,
   padding: 'var(--space-2)',
   textAlign: 'left',
-  whiteSpace: 'normal',
-  overflowWrap: 'anywhere',
+  height: 'auto',
+  backgroundColor: 'var(--card)',
+  selectors: {
+    '&[data-active="true"]': {
+      borderColor: 'var(--primary)',
+      backgroundColor: 'color-mix(in oklab, var(--primary) 8%, var(--card))',
+    },
+  },
+})
+
+export const suggestionText = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '1px',
+  minWidth: 0,
+  flex: '1 1 0',
+})
+
+export const suggestionName = style({
+  fontFamily: 'var(--font-sans)',
+  fontSize: 'var(--text-7)',
+  fontWeight: 'var(--font-medium)',
+  color: 'var(--foreground)',
+  lineHeight: 1.3,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
+export const suggestionPath = style({
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-8)',
-  lineHeight: 1.4,
-  height: 'auto',
+  color: 'var(--muted-foreground)',
+  lineHeight: 1.3,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
+export const suggestionIconSlot = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  fontSize: 'var(--text-7)',
+  height: '1.3em',
+  flexShrink: 0,
 })
 
 export const suggestionIcon = style({
   color: 'var(--muted-foreground)',
   flexShrink: 0,
-  marginTop: '2px',
 })
+
+export const suggestionToggle = style([
+  chipBase,
+  {
+    'alignSelf': 'flex-start',
+    'padding': 'var(--space-1) var(--space-2)',
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 'var(--font-medium)',
+    'color': 'var(--muted-foreground)',
+    'borderRadius': 'var(--radius-medium)',
+    'border': '1px solid transparent',
+    ':hover': {
+      color: 'var(--foreground)',
+      borderColor: 'var(--border)',
+      backgroundColor: 'var(--card)',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+    },
+  },
+])
 
 export const inventoryRow = style({
   'display': 'flex',
@@ -432,6 +569,12 @@ export const inventoryPathButton = style([
   suggestionButton,
   {
     flex: '1 1 0',
+    alignItems: 'flex-start',
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
+    fontFamily: 'var(--font-mono)',
+    fontSize: 'var(--text-8)',
+    lineHeight: 1.4,
   },
 ])
 
@@ -552,7 +695,7 @@ export const pendingRow = style({
     },
   },
   '@media': {
-    '(max-width: 559px)': {
+    '(width <= 559px)': {
       flexDirection: 'column',
       alignItems: 'stretch',
     },
@@ -588,6 +731,15 @@ export const bottomBand = style({
   '@container': {
     [narrowLauncher]: {
       padding: 'var(--space-2) var(--space-2) var(--space-3)',
+    },
+  },
+})
+
+/** Hide Tip of the Day on narrow workspace split tiles while keeping it on the welcome screen. */
+export const workspaceTip = style({
+  '@container': {
+    [narrowLauncher]: {
+      display: 'none',
     },
   },
 })

@@ -27,7 +27,9 @@ import {
   branchGroupRow,
   chatScrollContainer,
   clickBranchMenuItem,
+  closeDraftTab,
   expectAgentTabCount,
+  expectPrimaryDirectory,
   loginViaToken,
   menuOptionTexts,
   openAgentLauncher,
@@ -166,7 +168,10 @@ test.describe('Branch context menu', () => {
       await loginViaToken(page, adminToken)
       await openWorkspace(page, workspaceId)
       const dialog = await openAgentLauncher(page)
-      await dialog.getByTestId('choose-primary').click()
+      const choosePrimary = dialog.getByTestId('choose-primary')
+      if (!await choosePrimary.isVisible())
+        await dialog.getByTestId('primary-directory').click()
+      await choosePrimary.click()
       const candidate = dialog.getByPlaceholder('Enter path...')
       await candidate.fill(repo)
       await candidate.press('Enter')
@@ -175,23 +180,21 @@ test.describe('Branch context menu', () => {
       const confirmation = page.getByRole('dialog', { name: 'Confirm draft change' })
       if (await confirmation.isVisible())
         await confirmation.getByRole('button', { name: 'Continue' }).click()
-      const picker = dialog.getByTestId('agent-provider-selector-trigger')
-      const options = dialog.locator('menu[popover]:visible [data-testid^="agent-provider-option-"]')
+      const picker = dialog.getByTestId('launcher-model-picker-trigger')
+      const options = page.locator('[data-testid="launcher-model-picker-menu"]:visible [data-testid^="agent-provider-option-"]')
       await expect(candidate).toHaveValue('')
       await expect(dialog.getByRole('button', { name: 'Use folder' })).toBeDisabled()
-      await expect(picker).toHaveText('Codex')
+      await expect(picker).toContainText('Codex')
       await picker.click()
       await expect(options).toHaveCount(1)
-      await picker.press('Escape')
 
       setProfilePath(refreshedBin)
-      const refresh = dialog.getByRole('button', { name: 'Refresh available providers' })
+      const refresh = page.getByRole('button', { name: 'Refresh available providers' })
       await refresh.click()
       await expect(refresh).toBeEnabled()
-      await picker.click()
       await expect(options).toHaveCount(refreshedCommands.length)
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await confirmation.getByRole('button', { name: 'Continue' }).click()
+      await page.keyboard.press('Escape')
+      await closeDraftTab(page)
 
       const otherRepo = createGitRepo(dataDir, 'provider-menu-other-repo')
       await openTerminalLauncher(page)
@@ -297,10 +300,10 @@ test.describe('Branch context menu', () => {
       const confirmation = page.getByRole('dialog', { name: 'Confirm draft change' })
       if (await confirmation.isVisible())
         await confirmation.getByRole('button', { name: 'Continue' }).click()
-      const picker = dialog.getByTestId('agent-provider-selector-trigger')
-      await expect(picker).toHaveText('Claude Code')
+      const picker = dialog.getByTestId('launcher-model-picker-trigger')
+      await expect(picker).toContainText('Claude Code')
       await picker.click()
-      await page.locator('menu[popover]:visible').getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
+      await page.locator('[data-testid="launcher-model-picker-menu"]:visible').getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
       await setWorkingDir(page, repo)
       await dialog.getByTestId('launch-agent').click()
       await waitForAgentStartupViaAPI(hubUrl, adminToken, worker.workerId, workspaceId)
@@ -760,8 +763,8 @@ test.describe('Branch context menu', () => {
 
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     await expect(dialog.locator('[data-testid="launcher-editor"] .ProseMirror')).toBeVisible()
-    await expect(dialog.getByTestId('primary-directory')).toHaveText(realpathSync(worktreeDir))
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expectPrimaryDirectory(dialog, realpathSync(worktreeDir))
+    await closeDraftTab(page)
   })
 
   test('removes the worktree checkout and its branch', async ({
@@ -1418,9 +1421,9 @@ test.describe('Branch context menu', () => {
     // Whichever item opened it, the dialog still offers all three modes: the
     // menu item preselects a radio, it does not narrow the dialog. Which radio
     // each item selects is pinned by the mode test above.
-    await expect(page.getByRole('dialog').getByText('Switch to branch', { exact: true })).toBeVisible()
-    await expect(page.getByRole('dialog').getByText('Create new branch', { exact: true })).toBeVisible()
-    await expect(page.getByRole('dialog').getByText('Create new worktree', { exact: true })).toBeVisible()
+    await expect(page.getByRole('dialog').getByRole('radio', { name: 'Switch to branch', exact: true })).toBeVisible()
+    await expect(page.getByRole('dialog').getByRole('radio', { name: 'Create new branch', exact: true })).toBeVisible()
+    await expect(page.getByRole('dialog').getByRole('radio', { name: 'Create new worktree', exact: true })).toBeVisible()
 
     // Cancel closes the dialog without changes.
     await page.getByRole('button', { name: 'Cancel' }).click()

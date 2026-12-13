@@ -5,6 +5,7 @@ import { openNewAgentFor, openStoredSessionRow, sessionMenuTrigger } from '../he
 import { currentNativeAgent } from '../helpers/nativeScenario'
 import { deliberateWorkingDir } from '../helpers/providerWorkingDir'
 import { uniqueMarker } from '../helpers/shellArguments'
+import { closeDraftTab } from '../helpers/ui'
 import { closeNativeAgentAndWait } from '../helpers/workerTabs'
 import { piTest } from '../pi-fixtures'
 
@@ -27,5 +28,5 @@ piTest('disables additional directories when resuming a saved session', async ({
   await row.click()
   await expect(sessionMenuTrigger(launcher)).toHaveAttribute('data-value', handle)
   await expect(launcher.getByRole('button', { name: 'Add folder' })).toBeDisabled()
-  await launcher.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await closeDraftTab(page)
 })

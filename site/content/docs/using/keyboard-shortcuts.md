@@ -44,8 +44,10 @@ Jump to tile tabs with [[cmd:app.switchToTab1]]–[[cmd:app.switchToTab9]], or c
 | New Agent | `⌘N` | `Ctrl+N` | Opens directly in a known tab context. Otherwise shows the Agent launcher. |
 | New Terminal | `⌘T` | `Ctrl+T` | Opens directly in a known tab context. Otherwise shows the Terminal launcher. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | Closes the displayed tab or local draft. |
-| Configure Agent Tab | `⇧⌘N` | `Ctrl+Shift+N` | Shows the Agent launcher. |
-| Configure Terminal Tab | `⇧⌘T` | `Ctrl+Shift+T` | Shows the Terminal launcher. |
+| Undo Discarded Draft | `⌘Z` | `Ctrl+Z` | Restores a recently discarded dirty draft within 5 seconds when focus is outside editors, terminals, and browser panes. |
+| Configure Agent Tab | `⇧⌘N` | `Ctrl+Shift+N` | Shows the Agent launcher (or switches an open draft to Agent mode). |
+| Configure Terminal Tab | `⇧⌘T` | `Ctrl+Shift+T` | Shows the Terminal launcher (or switches an open draft to Terminal mode). |
+| Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Shows the Browser launcher (or switches an open draft to Browser mode). |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Pops the active tab into a floating window, or docks a focused floating tab back into the main canvas. |
 | Switch to Tab 1–9 | `⌘1`–`⌘9` or `⌥1`–`⌥9` | `Ctrl+1`–`Ctrl+9` or `Alt+1`–`Alt+9` | Selects the Nth visible tab in the focused tile. |
 | Previous Tab | `⌘[` or `⌘PageUp` | `Ctrl+[` or `Ctrl+PageUp` | Wraps through tabs in the focused tile. |
@@ -61,6 +63,7 @@ Without an active workspace, Agent and Terminal shortcuts first ask for a worksp
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Inserts a vertical divider (side-by-side panes) in the focused tile. |
 | Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | Collapses or expands the Workspaces and Workers sidebar. |
 | Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | Collapses or expands the Files sidebar. |
+| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | Expands or collapses the center Full view overlay while a draft tab is active in a multi-tile layout. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Pages up in the active agent chat or terminal. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Pages down in the active agent chat or terminal. |
 
@@ -202,15 +205,15 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 ]
 ```
 
-**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`), `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
+**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`), `draftActive`, `hasUndoableDraftDiscard`, `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
 
 **Bindable workspace command IDs:**
 
 | Command ID | Action |
 | --- | --- |
-| `app.newAgent`, `app.newTerminal`, `app.closeActiveTab` | New Agent, New Terminal, Close Active Tab |
-| `app.configureAgentTab`, `app.configureTerminalTab`, `app.newWorkspaceDialog` | Configure Agent / Terminal Tab, New Workspace Dialog |
-| `app.toggleFloatingTab`, `app.openPreferences`, `app.openInExternalApp` | Toggle Floating Tab, Open Preferences, Open in External App |
+| `app.newAgent`, `app.newTerminal`, `app.closeActiveTab`, `app.undoDraftDiscard` | New Agent, New Terminal, Close Active Tab, Undo Discarded Draft |
+| `app.configureAgentTab`, `app.configureTerminalTab`, `app.configureBrowserTab`, `app.newWorkspaceDialog` | Configure Agent / Terminal / Browser Tab, New Workspace Dialog |
+| `app.toggleFloatingTab`, `app.toggleLauncherFullView`, `app.openPreferences`, `app.openInExternalApp` | Toggle Floating Tab, Toggle Launcher Full View, Open Preferences, Open in External App |
 | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` | Refresh Directory Tree, Toggle Hidden Files |
 | `app.switchToTab1` … `app.switchToTab9` | Switch to Tab 1–9 |
 | `app.previousTab`, `app.nextTab` | Previous / Next Tab |

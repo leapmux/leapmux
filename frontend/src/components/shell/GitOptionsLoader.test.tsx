@@ -128,4 +128,31 @@ describe('GitOptionsLoader', () => {
     expect(screen.queryByText(/Loading branch info/)).toBeNull()
     expect(screen.getByTestId('body')).toBeInTheDocument()
   })
+
+  it('uses framed card styling for loading and error states when framed is set', () => {
+    const loadingInfo = stubGitInfo({
+      loading: () => true,
+      showGitOptions: () => false,
+    })
+    const { container: framedLoading } = render(() => (
+      <GitOptionsLoader gitInfo={loadingInfo} framed>{() => <div />}</GitOptionsLoader>
+    ))
+    const { container: inlineLoading } = render(() => (
+      <GitOptionsLoader gitInfo={loadingInfo}>{() => <div />}</GitOptionsLoader>
+    ))
+    expect(framedLoading.firstElementChild?.className).not.toBe(inlineLoading.firstElementChild?.className)
+
+    const errorInfo = stubGitInfo({
+      loading: () => false,
+      showGitOptions: () => false,
+      info: () => ({ ...EMPTY_INFO, errorHint: 'permission denied' }),
+    })
+    const { container: framedError } = render(() => (
+      <GitOptionsLoader gitInfo={errorInfo} framed>{() => <div />}</GitOptionsLoader>
+    ))
+    const { container: inlineError } = render(() => (
+      <GitOptionsLoader gitInfo={errorInfo}>{() => <div />}</GitOptionsLoader>
+    ))
+    expect(framedError.firstElementChild?.className).not.toBe(inlineError.firstElementChild?.className)
+  })
 })

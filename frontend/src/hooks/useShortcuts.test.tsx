@@ -127,6 +127,7 @@ function makeProps() {
     },
     openAgentDraft: vi.fn(),
     openTerminalDraft: vi.fn(),
+    openBrowserDraft: vi.fn(),
     newWorkspaceDialog: {
       open: vi.fn(),
       close: vi.fn(),
@@ -1097,5 +1098,199 @@ describe('useShortcuts', () => {
     dialog.removeAttribute('open')
     expect(getContext('dialogOpen')).toBe(false)
     dialog.remove()
+  })
+
+  it('binds $mod+z to app.undoDraftDiscard only when hasUndoableDraftDiscard is true outside editors and terminals', () => {
+    let undoable = true
+    const undoLastDiscard = vi.fn(() => {
+      undoable = false
+      return true
+    })
+    const props = {
+      ...makeProps(),
+      launcher: {
+        hasUndoableDiscard: () => undoable,
+        undoLastDiscard,
+      } as unknown as Launcher,
+    }
+    renderShortcuts(props)
+
+    expect(getContext('hasUndoableDraftDiscard')).toBe(true)
+
+    const mod = /mac/i.test(navigator.platform)
+      ? { metaKey: true }
+      : { ctrlKey: true }
+
+    // Inside a text input / ProseMirror editor, $mod+z must not hijack editor undo.
+    const editor = document.createElement('div')
+    editor.className = 'ProseMirror'
+    editor.contentEditable = 'true'
+    document.body.appendChild(editor)
+    editor.focus()
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z',
+      code: 'KeyZ',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(undoLastDiscard).not.toHaveBeenCalled()
+    editor.remove()
+
+    // Outside inputs/terminals/browsers/dialogs, $mod+z runs app.undoDraftDiscard.
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z',
+      code: 'KeyZ',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(undoLastDiscard).toHaveBeenCalledOnce()
+    expect(getContext('hasUndoableDraftDiscard')).toBe(false)
+  })
+
+  it('reuses an implicit empty-tile draft on $mod+Shift+n without opening a second draft', () => {
+    const props = makeProps()
+    const drafts = createDraftTabStore()
+    const implicit = drafts.empty({ workspaceId: 'ws-1', tileId: 'tile-empty' })
+    const changeMode = vi.fn((d, mode) => drafts.update(d.id, { mode }))
+    props.layoutStore.focusedTileId = () => 'tile-empty'
+    props.view.forTile = () => []
+    props.selection.activeKeyForTile = () => null
+    renderShortcuts({
+      ...props,
+      launcher: { drafts, changeMode } as unknown as Launcher,
+    })
+
+    const mod = /mac/i.test(navigator.platform)
+      ? { metaKey: true }
+      : { ctrlKey: true }
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'N',
+      code: 'KeyN',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(changeMode).toHaveBeenCalledWith(implicit, 'agent')
+    expect(props.openAgentDraft).not.toHaveBeenCalled()
+
+    // $mod+Shift+b switches the implicit draft to browser mode without opening a second draft.
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'B',
+      code: 'KeyB',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(changeMode).toHaveBeenCalledWith(implicit, 'browser')
+    expect(props.openBrowserDraft).not.toHaveBeenCalled()
+
+    // $mod+n / $mod+t / $mod+w keep using explicit-only currentDraft() on an empty tile.
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'n',
+      code: 'KeyN',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(props.agentOps.handleOpenAgent).toHaveBeenCalledOnce()
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 't',
+      code: 'KeyT',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(props.termOps.handleOpenTerminal).toHaveBeenCalledOnce()
+    const close = vi.fn()
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'w',
+      code: 'KeyW',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('registers $mod+Shift+b (openBrowserDraft) and $mod+Shift+f (toggleLauncherFullView scoped to draftActive)', () => {
+    const props = makeProps()
+    const drafts = createDraftTabStore()
+    const realTab = makeTab(TabType.AGENT, { id: 'agent-1', tileId: 'tile-1' })
+    let tabs: Tab[] = [realTab]
+    let expandedId: string | null = null
+    props.layoutStore.focusedTileId = () => 'tile-1'
+    props.view.forTile = () => tabs
+    props.selection.activeKeyForTile = () => (tabs.length
+      ? tabKey(realTab)
+      : null)
+
+    const launcher = {
+      drafts,
+      changeMode: vi.fn(),
+      canExpand: vi.fn(() => true),
+      isExpanded: (id: string) => expandedId === id,
+      expand: vi.fn((id: string) => { expandedId = id }),
+      collapse: vi.fn(() => { expandedId = null }),
+    } as unknown as Launcher
+
+    renderShortcuts({ ...props, launcher })
+    const mod = /mac/i.test(navigator.platform)
+      ? { metaKey: true }
+      : { ctrlKey: true }
+
+    // On a real tab, draftActive is false so $mod+Shift+f must NOT claim the chord.
+    expect(getContext('draftActive')).toBe(false)
+    const onRealTab = new KeyboardEvent('keydown', {
+      key: 'F',
+      code: 'KeyF',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    window.dispatchEvent(onRealTab)
+    expect(onRealTab.defaultPrevented).toBe(false)
+    expect(launcher.expand).not.toHaveBeenCalled()
+
+    // $mod+Shift+b opens a new Browser draft when on a real tab.
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'B',
+      code: 'KeyB',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(props.openBrowserDraft).toHaveBeenCalledOnce()
+
+    // On an explicit draft, draftActive is true and $mod+Shift+f toggles Full View.
+    const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' }, tabs, realTab.id)
+    expect(getContext('draftActive')).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'F',
+      code: 'KeyF',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(launcher.expand).toHaveBeenCalledWith(draft.id)
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'F',
+      code: 'KeyF',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(launcher.collapse).toHaveBeenCalledWith(draft.id)
+
+    tabs = []
+    cleanup()
+    expect(getContext('draftActive')).toBeUndefined()
   })
 })

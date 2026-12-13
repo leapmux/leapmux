@@ -417,7 +417,7 @@ export function agentTabSupportsInterrupt(tab: (NativeTabIdentity & { acceptsInt
  * new array sorted by display order; the sub_group objects themselves are stable
  * references from the catalog, so `<For>` reconciliation doesn't churn the DOM.
  */
-function withSelectedModelSubGroups(groups: AvailableOptionGroup[], selectedModelId: string): AvailableOptionGroup[] {
+export function withSelectedModelSubGroups(groups: AvailableOptionGroup[], selectedModelId: string): AvailableOptionGroup[] {
   const modelOptions = optionGroup(groups, OPTION_ID_MODEL)?.options ?? []
   const dependentIds = new Set(modelOptions.flatMap(o => o.subGroups.map(g => g.id)))
   if (dependentIds.size === 0)
@@ -473,7 +473,7 @@ function agentTabOptionGroups(tab: AgentTab): AvailableOptionGroup[] {
   return result
 }
 
-function projectOptionGroups(base: AvailableOptionGroup[], values: Record<string, string> | undefined): AvailableOptionGroup[] {
+export function projectOptionGroups(base: AvailableOptionGroup[], values: Record<string, string> | undefined): AvailableOptionGroup[] {
   // Optimistic model switch: while the user's model click is still in flight
   // (the optimistic model differs from the catalog's confirmed model), rebuild the
   // model-dependent groups from the newly-selected model's sub_groups so effort

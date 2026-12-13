@@ -393,3 +393,65 @@ func (r *Registry) withModelGroupDefaultMarked(groups []*leapmuxv1.AvailableOpti
 	}
 	return out
 }
+
+// PreLaunchOptionGroups builds the sanitized pre-launch option-group catalog for
+// ListAvailableProviders, preferring a previously persisted live catalog and
+// falling back to static registry defaults. It rebuilds model-dependent
+// sub-groups for defaultModel (or the marked cached default model when
+// defaultModel is empty), clears per-session CurrentValue and ObservedValue,
+// and restores static mutability and options when a mutable static group was
+// persisted in a mid-session locked state. Never mutates cached or registry
+// templates.
+func (r *Registry) PreLaunchOptionGroups(
+	provider leapmuxv1.AgentProvider,
+	cached []*leapmuxv1.AvailableOptionGroup,
+	defaultModel string,
+) []*leapmuxv1.AvailableOptionGroup {
+	reg, ok := r.byProvider[provider]
+	if !ok {
+		return nil
+	}
+	effectiveDefaultModel := defaultModel
+	if effectiveDefaultModel == "" && len(cached) > 0 {
+		marked := r.withModelGroupDefaultMarked(cached, provider)
+		if mg := optionids.GroupByID(marked, OptionIDModel); mg != nil {
+			effectiveDefaultModel = mg.GetDefaultValue()
+		}
+	}
+	groups := r.optionGroupsFromCached(cachedCatalog{groups: cached, model: ""}, provider, effectiveDefaultModel)
+	groups = r.withModelGroupDefaultMarked(groups, provider)
+	if len(groups) == 0 {
+		return nil
+	}
+	staticByID := make(map[string]*leapmuxv1.AvailableOptionGroup, len(reg.OptionGroups))
+	for _, sg := range reg.OptionGroups {
+		if sg != nil {
+			staticByID[sg.GetId()] = sg
+		}
+	}
+	out := make([]*leapmuxv1.AvailableOptionGroup, 0, len(groups))
+	for _, g := range groups {
+		if g == nil {
+			continue
+		}
+		c := proto.Clone(g).(*leapmuxv1.AvailableOptionGroup)
+		c.CurrentValue = ""
+		c.ObservedValue = ""
+		if static, ok := staticByID[c.GetId()]; ok {
+			if static.GetMutable() && !c.GetMutable() {
+				clonedOpts := make([]*leapmuxv1.AvailableOption, 0, len(static.GetOptions()))
+				for _, opt := range static.GetOptions() {
+					if opt != nil {
+						clonedOpts = append(clonedOpts, proto.Clone(opt).(*leapmuxv1.AvailableOption))
+					}
+				}
+				c.Options = clonedOpts
+				c.DefaultValue = static.GetDefaultValue()
+			}
+			c.Mutable = static.GetMutable()
+			c.ReadOnlyReason = static.GetReadOnlyReason()
+		}
+		out = append(out, c)
+	}
+	return out
+}

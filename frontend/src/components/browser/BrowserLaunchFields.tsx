@@ -2,11 +2,18 @@ import type { Accessor, Component } from 'solid-js'
 import type { LoadingMenuOption } from '~/components/common/LoadingMenu'
 import type { LaunchBinding } from '~/components/shell/useLauncher'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { SshGatewayWorker } from '~/lib/sshGateways'
+import Settings from 'lucide-solid/icons/settings'
 import { createEffect, createMemo, createSignal, createUniqueId, onMount, Show, untrack } from 'solid-js'
+import { getCapabilities } from '~/api/platformBridge'
+import { Icon } from '~/components/common/Icon'
 import { LabeledField } from '~/components/common/LabeledField'
 import { LoadingMenu } from '~/components/common/LoadingMenu'
 import * as launcherStyles from '~/components/shell/TabLauncher.css'
-import { DialogFormFooter } from '~/components/shell/WorkerDialogShell'
+import { openPreferences } from '~/components/shell/UserMenuState'
+import * as setupStyles from '~/components/shell/WorkerLaunchPanel.css'
+import { WorkerSetupPanel } from '~/components/workers/WorkerSetupPanel'
+import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { shouldPrefetchOnline, workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './BrowserLaunchFields.css'
 import { browserUrlFromInput } from './browserUrl'
@@ -38,14 +45,19 @@ export interface BrowserLaunchFieldsProps {
   blocked?: boolean | undefined
   /** The online Workers of the account, which the two menus offer. */
   workers: Accessor<readonly Worker[]>
+  /** Optional overrides when rendered without `WorkerRegistryProvider`. */
+  workersLoaded?: Accessor<boolean> | undefined
+  allWorkers?: Accessor<readonly Worker[]> | undefined
+  sshGatewayWorkers?: Accessor<readonly SshGatewayWorker[]> | undefined
+  onRefreshWorkers?: (() => Promise<void> | void) | undefined
+  onPickerClose?: (() => void) | undefined
   /** Open the tab. The dialog closes after it returns. */
   onOpen: (choice: NewBrowserTabChoice) => void
-  onClose: () => void
 }
 
 /**
- * The Browser fields: the Worker that runs the browser, the Worker
- * whose network its connections leave from, and the URL to open.
+ * The Browser fields: URL + inline Open first, followed by compact Host and
+ * Network pickers.
  *
  * The network follows the host until the user chooses one, so a user who only
  * moves the browser also moves its network, as a tab with no route does. When
@@ -53,29 +65,37 @@ export interface BrowserLaunchFieldsProps {
  * Worker's machine.
  */
 export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) => {
+  const registry = useWorkerRegistry()
   // The keyed launcher binds each instance to one local draft.
   const launch = untrack(() => props.launch)
   const { form, edit } = launch
   const urlErrorId = `new-browser-tab-url-error-${launch.draft.id}`
-  const initial = form.workerId
-  const [hostWorkerId, setHostWorkerId] = createSignal(initial)
+  const hostWorkerId = () => form.workerId
+  const networkWorkerId = () => form.networkWorkerId || form.workerId
   createEffect(() => {
     const online = props.workers()
     const first = online[0]
-    if (!hostWorkerId() && online.length === 1 && first) {
-      setHostWorkerId(first.id)
+    if (!hostWorkerId() && online.length === 1 && first)
       edit({ workerId: first.id }, false)
-    }
   })
-  const [chosenNetwork, setChosenNetwork] = createSignal<string | null>(form.networkWorkerId || null)
-  const networkWorkerId = () => chosenNetwork() ?? hostWorkerId()
   const networkNoteId = createUniqueId()
   const [networkDetailsOpen, setNetworkDetailsOpen] = createSignal(false)
-  const [urlText, setUrlText] = createSignal(form.url)
   onMount(() => {
+    const initial = untrack(hostWorkerId)
     if (initial)
       void workerInfoStore.fetchWorkerInfo(initial)
   })
+
+  const workersLoaded = () => props.workersLoaded?.() ?? registry?.loaded() ?? false
+  const showSetup = createMemo(() => workersLoaded() && props.workers().length === 0)
+  const allWorkers = () => [
+    ...(props.allWorkers?.() ?? registry?.workers() ?? props.workers()),
+  ]
+  const gatewayWorkers = () => [
+    ...(props.sshGatewayWorkers?.() ?? registry?.sshGatewayWorkers() ?? []),
+  ]
+  const refreshWorkers = () => props.onRefreshWorkers?.() ?? registry?.refetch()
+  const openDesktopSettings = () => openPreferences('desktop')
 
   const workerName = (id: string) => workerInfoStore.getName(id) || id
 
@@ -96,7 +116,7 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
 
   /** The URL that the field asks for: empty for about:blank, or null when it specifies none. */
   const url = (): string | null => {
-    const text = urlText().trim()
+    const text = form.url.trim()
     if (!text)
       return ''
     return browserUrlFromInput(text)
@@ -125,83 +145,114 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
   }
 
   return (
-    <form aria-label="Open browser" class={launcherStyles.form} onSubmit={handleSubmit}>
-      <div data-testid="new-browser-tab-dialog" class={launcherStyles.card}>
-        <LabeledField label="Run the browser on">
-          <LoadingMenu
-            ariaLabel="Run the browser on"
-            value={hostWorkerId()}
-            onChange={(id) => {
-              const change = () => {
-                setHostWorkerId(id)
-                edit({ workerId: id, workingDir: '', checkoutPinId: '' })
-              }
-              if (id !== hostWorkerId() && form.workingDir)
-                props.launch.confirm('Changing the host clears the previous Worker’s folder.', change)
-              else if (id !== hostWorkerId())
-                change()
-            }}
-            emptyLabel="No Workers online"
-            placeholder="Select a Worker"
-            options={options()}
-            onOpen={prefetchNames}
-            data-testid="new-browser-tab-host"
-          />
-        </LabeledField>
-        <LabeledField label="Reach the network of">
-          <LoadingMenu
-            ariaLabel="Reach the network of"
-            value={networkWorkerId()}
-            onChange={(id) => {
-              setChosenNetwork(id)
-              edit({ networkWorkerId: id })
-            }}
-            emptyLabel="No Workers online"
-            placeholder="Select a Worker"
-            options={options()}
-            onOpen={prefetchNames}
-            data-testid="new-browser-tab-network"
-          />
-        </LabeledField>
-        <LabeledField label="URL" error={urlError()} errorId={urlErrorId}>
-          <input
-            type="text"
-            aria-label="URL"
-            aria-invalid={urlError() !== null}
-            {...(urlError() !== null
-              ? { 'aria-describedby': urlErrorId }
+    <Show
+      when={!showSetup()}
+      fallback={(
+        <section data-testid="worker-launch-panel" class={setupStyles.setupPanel}>
+          <WorkerSetupPanel
+            purpose="workspace"
+            workers={allWorkers()}
+            workersLoaded={workersLoaded()}
+            gatewayWorkers={gatewayWorkers()}
+            onRefreshWorkers={refreshWorkers}
+            {...(registry
+              ? {
+                  onRegisterWorker: () => registry.openRegisterWorker(),
+                }
               : {})}
-            placeholder="http://localhost:5173 (empty opens a blank page)"
-            autocomplete="off"
-            spellcheck={false}
-            value={urlText()}
-            onInput={(e) => {
-              setUrlText(e.currentTarget.value)
-              edit({ url: e.currentTarget.value })
-            }}
-            data-testid="new-browser-tab-url"
+            onOpenDesktopSettings={openDesktopSettings}
           />
-        </LabeledField>
-        <Show when={networkWorkerId() !== hostWorkerId() && known(networkWorkerId())}>
-          <div class={styles.networkDetails} data-expanded={networkDetailsOpen()}>
+          <Show when={getCapabilities().localWorker}>
             <button
               type="button"
-              class={`outline ${styles.networkDetailsButton}`}
-              aria-expanded={networkDetailsOpen()}
-              aria-controls={networkNoteId}
-              onClick={() => setNetworkDetailsOpen(open => !open)}
+              class={`outline ${setupStyles.setupSettingsButton}`}
+              data-testid="worker-setup-desktop-settings"
+              onClick={openDesktopSettings}
             >
-              Details
+              <Icon icon={Settings} size="xs" />
+              {' '}
+              Desktop settings
             </button>
-            <p id={networkNoteId} class={styles.networkNote} data-testid="new-browser-tab-network-note">
-              {`The URL resolves on ${workerName(networkWorkerId())}: localhost is that Worker's machine.`}
-            </p>
+          </Show>
+        </section>
+      )}
+    >
+      <form aria-label="Open browser" class={launcherStyles.form} onSubmit={handleSubmit}>
+        <div data-testid="new-browser-tab-dialog" class={launcherStyles.card}>
+          <div class={styles.urlRow}>
+            <div class={styles.urlField}>
+              <LabeledField label="URL" error={urlError()} errorId={urlErrorId}>
+                <input
+                  type="text"
+                  aria-label="URL"
+                  aria-invalid={urlError() !== null}
+                  {...(urlError() !== null
+                    ? { 'aria-describedby': urlErrorId }
+                    : {})}
+                  placeholder="http://localhost:5173 (empty opens a blank page)"
+                  autocomplete="off"
+                  spellcheck={false}
+                  value={form.url}
+                  onInput={e => edit({ url: e.currentTarget.value })}
+                  data-testid="new-browser-tab-url"
+                />
+              </LabeledField>
+            </div>
+            <button type="submit" class={styles.openButton} disabled={submitDisabled()}>Open</button>
           </div>
-        </Show>
-      </div>
-      <footer class={launcherStyles.actions}>
-        <DialogFormFooter submitLabel="Open" submitting={false} submitDisabled={submitDisabled()} onClose={props.onClose} />
-      </footer>
-    </form>
+          <div class={styles.endpointRow}>
+            <LabeledField label="Run the browser on">
+              <LoadingMenu
+                ariaLabel="Run the browser on"
+                value={hostWorkerId()}
+                onChange={(id) => {
+                  if (id !== hostWorkerId())
+                    edit({ workerId: id, workingDir: '', checkoutPinId: '' })
+                }}
+                emptyLabel="No Workers online"
+                placeholder="Select a Worker"
+                options={options()}
+                onOpen={prefetchNames}
+                {...(props.onPickerClose === undefined
+                  ? {}
+                  : { onClose: props.onPickerClose })}
+                data-testid="new-browser-tab-host"
+              />
+            </LabeledField>
+            <LabeledField label="Reach the network of">
+              <LoadingMenu
+                ariaLabel="Reach the network of"
+                value={networkWorkerId()}
+                onChange={id => edit({ networkWorkerId: id })}
+                emptyLabel="No Workers online"
+                placeholder="Select a Worker"
+                options={options()}
+                onOpen={prefetchNames}
+                {...(props.onPickerClose === undefined
+                  ? {}
+                  : { onClose: props.onPickerClose })}
+                data-testid="new-browser-tab-network"
+              />
+            </LabeledField>
+          </div>
+          <Show when={networkWorkerId() !== hostWorkerId() && known(networkWorkerId())}>
+            <div class={styles.networkDetails} data-expanded={networkDetailsOpen()}>
+              <button
+                type="button"
+                class={`outline ${styles.networkDetailsButton}`}
+                aria-expanded={networkDetailsOpen()}
+                aria-controls={networkNoteId}
+                onClick={() => setNetworkDetailsOpen(open => !open)}
+              >
+                Details
+              </button>
+              <p id={networkNoteId} class={styles.networkNote} data-testid="new-browser-tab-network-note">
+                {`The URL resolves on ${workerName(networkWorkerId())}: localhost is that Worker's machine.`}
+              </p>
+            </div>
+          </Show>
+        </div>
+      </form>
+    </Show>
   )
 }

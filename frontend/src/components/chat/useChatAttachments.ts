@@ -13,15 +13,18 @@ import {
   getAttachments,
   inferAttachmentDetails,
   isAttachmentSupported,
+  MAX_ATTACHMENTS_PER_ITEM,
   MAX_TOTAL_ATTACHMENT_SIZE,
   nextPastedImageName,
   readFileAsAttachment,
   setAttachments as setAttachmentsCache,
   totalAttachmentSize,
+  validateAttachmentCountAndSize,
 } from './attachments'
 import { providerFor } from './providers/registry'
 
 const ATTACHMENT_SIZE_WARNING = `One message accepts at most ${formatBytes(MAX_TOTAL_ATTACHMENT_SIZE)} of text and attachments`
+const ATTACHMENT_COUNT_WARNING = `One message accepts at most ${MAX_ATTACHMENTS_PER_ITEM} attachments`
 
 export interface UseChatAttachmentsOptions {
   agentId: Accessor<string>
@@ -104,10 +107,12 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
     if (!ownsDraft(draft))
       return 0
     let currentSize = totalAttachmentSize(attachments())
+    let currentCount = attachments().length
 
     const accepted: FileAttachment[] = []
     const rejectionReasons = new Map<string, number>()
     let sizeLimitHit = options.sizeLimitHit ?? false
+    let countLimitHit = false
     // Read files in sequence to avoid a burst of I/O under the 10 MiB cap.
     for (const item of [...files]) {
       if (!ownsDraft(draft))
@@ -115,7 +120,12 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
       const file = item instanceof File
         ? item
         : item.file
-      if (currentSize + file.size > MAX_TOTAL_ATTACHMENT_SIZE) {
+      const limitCheck = validateAttachmentCountAndSize(currentCount, currentSize, file.size)
+      if (limitCheck === 'count') {
+        countLimitHit = true
+        break
+      }
+      if (limitCheck === 'size') {
         sizeLimitHit = true
         break
       }
@@ -144,22 +154,30 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
         continue
       }
       accepted.push(attachment)
+      currentCount++
       currentSize += file.size
     }
 
     if (!ownsDraft(draft))
       return 0
     // Another selection or removal can finish while these files are read.
-    // Commit against the current draft and check its aggregate size again.
+    // Commit against the current draft and check its aggregate count and size again.
     const currentAttachments = attachments()
+    currentCount = currentAttachments.length
     currentSize = totalAttachmentSize(currentAttachments)
     const additions: FileAttachment[] = []
     for (const attachment of accepted) {
-      if (currentSize + attachment.size > MAX_TOTAL_ATTACHMENT_SIZE) {
+      const limitCheck = validateAttachmentCountAndSize(currentCount, currentSize, attachment.size)
+      if (limitCheck === 'count') {
+        countLimitHit = true
+        break
+      }
+      if (limitCheck === 'size') {
         sizeLimitHit = true
         break
       }
       additions.push(attachment)
+      currentCount++
       currentSize += attachment.size
     }
     if (additions.length > 0 && !writeAttachments([
@@ -174,6 +192,8 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
         ? reason
         : `${reason} (${count} files)`)
     }
+    if (countLimitHit)
+      showWarnToast(ATTACHMENT_COUNT_WARNING)
     if (sizeLimitHit)
       showWarnToast(ATTACHMENT_SIZE_WARNING)
 

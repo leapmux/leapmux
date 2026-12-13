@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { chipBase } from '~/styles/shared.css'
 import { motion } from '~/styles/tokens'
 
 /**
@@ -54,17 +55,32 @@ export const overlayPanel = style({
   },
 })
 
-/** Top-right close button matching `QuakeTerminalPanel`'s `quakeClose`. */
-export const overlayClose = style({
-  position: 'absolute',
-  top: 6,
-  right: 6,
-  zIndex: 2,
-  opacity: 0.65,
-  selectors: {
-    '&:hover, &:focus-visible': { opacity: 1 },
+/** Top-right labeled exit control for center-area Full view. */
+export const overlayClose = style([
+  chipBase,
+  {
+    'position': 'absolute',
+    'top': 'var(--space-2)',
+    'right': 'var(--space-3)',
+    'zIndex': 2,
+    'gap': 'var(--space-1)',
+    'padding': 'var(--space-1) var(--space-2)',
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 'var(--font-medium)',
+    'borderRadius': 'var(--radius-medium)',
+    'border': '1px solid var(--border)',
+    'backgroundColor': 'var(--card)',
+    'color': 'var(--muted-foreground)',
+    ':hover': {
+      color: 'var(--foreground)',
+      borderColor: 'var(--ring)',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+    },
   },
-})
+])
 
 export const overlayBody = style({
   position: 'relative',

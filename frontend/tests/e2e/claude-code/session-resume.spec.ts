@@ -10,7 +10,7 @@ import { createFromSessionRow, openNewAgentFor, openSessionMenu, openSoleSession
 import { openResumeSubject, sessionPickerRepository } from '../helpers/nativeResumePicker'
 import { exerciseWorkerRestart, expectAnswerAndTurnEnd, waitForWorkerConnection, withRestartWorkspace } from '../helpers/nativeWorkerRestart'
 import { retryUntilPass } from '../helpers/retryUntilPass'
-import { agentTabs, ARITHMETIC_ANSWER_TEXT, ARITHMETIC_PROMPT, assistantBubbles, chooseSettingsOption, composerEditor, expectAnyVisible, expectAssistantAnswer, expectSettingsChip, expectUserMessage, interruptButton, loginViaToken, menuOptionLabel, messageBubbles, openWorkspace, reopenWorkspace, SECOND_ARITHMETIC_ANSWER, SECOND_ARITHMETIC_ANSWER_TEXT, SECOND_ARITHMETIC_PROMPT, sendMessage, settingsBar, sidebarLeaves, tabById, visibleOnly, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
+import { agentTabs, ARITHMETIC_ANSWER_TEXT, ARITHMETIC_PROMPT, assistantBubbles, chooseSettingsOption, closeDraftTab, composerEditor, expectAnyVisible, expectAssistantAnswer, expectSettingsChip, expectUserMessage, interruptButton, loginViaToken, menuOptionLabel, messageBubbles, openWorkspace, reopenWorkspace, SECOND_ARITHMETIC_ANSWER, SECOND_ARITHMETIC_ANSWER_TEXT, SECOND_ARITHMETIC_PROMPT, sendMessage, settingsBar, sidebarLeaves, tabById, visibleOnly, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
 import { inspectLastTabCloseViaAPI, listAgentsViaAPI, waitForAgentStatusViaAPI, waitForWorkerAgentsClosed } from '../helpers/workerTabs'
 import { restartHub, restartWorker, stopHub, stopWorker, waitForWorkerOffline } from '../process-control-fixtures'
 import { CLAUDE_AGENT } from './scenarios'
@@ -476,8 +476,7 @@ claudeTest.describe('session picker in the Agent launcher', () => {
     await expect(firstDialog.getByTestId('session-field-refresh')).toBeEnabled()
     await expect(firstDialog.getByPlaceholder(/^Session ID/)).toBeVisible()
     await expect(sessionMenuTrigger(firstDialog)).toHaveCount(0)
-    await firstDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await page.getByRole('dialog', { name: 'Confirm draft change' }).getByRole('button', { name: 'Continue' }).click()
+    await closeDraftTab(page)
     await expect(firstDialog).toBeHidden()
 
     // The Worker requires proof that the Hub retired the tab. Close through the

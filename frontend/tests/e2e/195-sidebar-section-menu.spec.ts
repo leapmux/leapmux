@@ -91,7 +91,7 @@ test.describe('sidebar section menu', () => {
     await submitNewWorkspaceDialog(page, 'Repository seed')
     await waitForWorker(page)
     await expect(page.getByTestId('tab')).toHaveCount(0)
-    await expect(page.getByLabel('Use current state')).toBeVisible()
+    await expect(page.getByTestId('git-mode-trigger')).toContainText('Use current state')
   })
 
   test('retries a definite checkout pin refusal without creating another workspace or opening a tab', async ({ page, authenticatedWorkspace, leapmuxServer }) => {

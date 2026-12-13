@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { exerciseAgentDirectories } from '../helpers/agentDirectories'
 import { currentNativeAgent } from '../helpers/nativeScenario'
-import { setWorkingDir, tabById, visibleLauncher } from '../helpers/ui'
+import { closeDraftTab, setWorkingDir, tabById, visibleLauncher } from '../helpers/ui'
 import { kiloTest } from '../kilo-fixtures'
 
 kiloTest('refuses additional directories before creating a native session', async ({ native }) => {
@@ -23,7 +23,7 @@ kiloTest('disables additional directories for a history fork and enables them fo
   await launcher.getByRole('radio', { name: 'Settings only' }).click()
   await setWorkingDir(page, source.workingDir)
   await expect(folders).toBeEnabled()
-  await launcher.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await closeDraftTab(page)
 })
 
 kiloTest('refuses additional directories before restoring a saved native session', async ({ native }) => {

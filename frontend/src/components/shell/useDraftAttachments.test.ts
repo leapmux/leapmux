@@ -1,0 +1,142 @@
+import type { DraftAttachmentMeta } from '~/stores/draftTabs.store'
+import { createRoot, createSignal } from 'solid-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  clearAttachmentsWithPrefix,
+  DRAFT_ATTACHMENT_KEY_PREFIX,
+  draftAttachmentKey,
+  getAttachments,
+  MAX_ATTACHMENTS_PER_ITEM,
+  MAX_TOTAL_ATTACHMENT_SIZE,
+} from '~/components/chat/attachments'
+import { showWarnToast } from '~/components/common/Toast'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
+import { useDraftAttachments } from './useDraftAttachments'
+import '~/components/chat/providers'
+
+vi.mock('~/components/common/Toast', () => ({
+  showWarnToast: vi.fn(),
+  showInfoToast: vi.fn(() => () => {}),
+}))
+
+const disposals: (() => void)[] = []
+
+afterEach(() => {
+  for (const dispose of disposals.splice(0))
+    dispose()
+  clearAttachmentsWithPrefix(DRAFT_ATTACHMENT_KEY_PREFIX)
+  vi.mocked(showWarnToast).mockClear()
+})
+
+function setupDraftAttachments(initialProvider: AgentProvider = AgentProvider.CLAUDE_CODE) {
+  const [draftId, setDraftId] = createSignal('draft-1')
+  const [provider, setProvider] = createSignal<AgentProvider | undefined>(initialProvider)
+  const [prompt, setPrompt] = createSignal('')
+  const metaUpdates: { meta: DraftAttachmentMeta[], user: boolean }[] = []
+  let dispose = () => {}
+  const state = createRoot((cleanup) => {
+    dispose = cleanup
+    return useDraftAttachments({
+      draftId,
+      provider,
+      prompt,
+      onMetadataChange: (meta, user) => metaUpdates.push({ meta, user }),
+    })
+  })
+  disposals.push(dispose)
+  return {
+    state,
+    setDraftId,
+    setProvider,
+    setPrompt,
+    metaUpdates,
+  }
+}
+
+describe('useDraftAttachments', () => {
+  it('enforces combined text + attachment byte cap and 100-file cap', async () => {
+    const { state, setPrompt } = setupDraftAttachments(AgentProvider.CLAUDE_CODE)
+
+    // 101 small files: caps at MAX_ATTACHMENTS_PER_ITEM (100).
+    const files = Array.from({ length: MAX_ATTACHMENTS_PER_ITEM + 1 }, (_, i) =>
+      new File(['x'], `f-${i}.txt`, { type: 'text/plain' }))
+    const added = await state.addFiles(files)
+    expect(added).toBe(MAX_ATTACHMENTS_PER_ITEM)
+    expect(state.attachments()).toHaveLength(MAX_ATTACHMENTS_PER_ITEM)
+    expect(showWarnToast).toHaveBeenCalledWith(expect.stringContaining('100'))
+
+    // Combined prompt text + attachment bytes > 10 MiB surfaces payloadError.
+    state.clear()
+    const big = new File([
+      new Uint8Array(10),
+    ], 'big.png', { type: 'image/png' })
+    Object.defineProperty(big, 'size', { value: MAX_TOTAL_ATTACHMENT_SIZE - 50 })
+    expect(await state.addFiles([big])).toBe(1)
+    expect(state.payloadError()).toBeUndefined()
+    setPrompt('x'.repeat(100))
+    expect(state.payloadError()).toContain('10.0 MiB')
+  })
+
+  it('flags incompatible attachments after provider switch and removes only unsupported files', async () => {
+    const { state, setProvider } = setupDraftAttachments(AgentProvider.CLAUDE_CODE)
+    const pdf = new File([
+      new Uint8Array([0x25, 0x50, 0x44, 0x46]),
+    ], 'spec.pdf', { type: 'application/pdf' })
+    const img = new File([
+      new Uint8Array([0x89, 0x50, 0x4E, 0x47]),
+    ], 'shot.png', { type: 'image/png' })
+    expect(await state.addFiles([pdf, img])).toBe(2)
+    expect(state.incompatibleAttachments()).toHaveLength(0)
+
+    // Codex does not support PDF attachments.
+    setProvider(AgentProvider.CODEX)
+    expect(state.incompatibleAttachments().map(a => a.filename)).toEqual(['spec.pdf'])
+
+    state.removeUnsupported()
+    expect(state.incompatibleAttachments()).toHaveLength(0)
+    expect(state.attachments().map(a => a.filename)).toEqual(['shot.png'])
+  })
+
+  it('evicts cached attachment bytes on draft removal, deleteWorkspace, and clearAccount', async () => {
+    const drafts = createDraftTabStore()
+    const d1 = drafts.openDraft({ mode: 'agent', workspaceId: 'ws-1', tileId: 'tile-1' })
+    const d2 = drafts.openDraft({ mode: 'agent', workspaceId: 'ws-2', tileId: 'tile-2' })
+
+    const h1 = createRoot((dispose) => {
+      disposals.push(dispose)
+      return useDraftAttachments({
+        draftId: () => d1.id,
+        provider: () => AgentProvider.CLAUDE_CODE,
+        prompt: () => '',
+        onMetadataChange: (attachments, user) => drafts.edit(d1.id, { attachments }, user),
+      })
+    })
+    const h2 = createRoot((dispose) => {
+      disposals.push(dispose)
+      return useDraftAttachments({
+        draftId: () => d2.id,
+        provider: () => AgentProvider.CLAUDE_CODE,
+        prompt: () => '',
+        onMetadataChange: (attachments, user) => drafts.edit(d2.id, { attachments }, user),
+      })
+    })
+
+    await h1.addFiles([
+      new File(['a'], 'a.txt', { type: 'text/plain' }),
+    ])
+    await h2.addFiles([
+      new File(['b'], 'b.txt', { type: 'text/plain' }),
+    ])
+    expect(getAttachments(draftAttachmentKey(d1.id))).toHaveLength(1)
+    expect(getAttachments(draftAttachmentKey(d2.id))).toHaveLength(1)
+    expect(drafts.hasUnsavedAttachments()).toBe(true)
+
+    drafts.deleteWorkspace('ws-1')
+    expect(getAttachments(draftAttachmentKey(d1.id))).toHaveLength(0)
+    expect(getAttachments(draftAttachmentKey(d2.id))).toHaveLength(1)
+
+    drafts.clearAccount()
+    expect(getAttachments(draftAttachmentKey(d2.id))).toHaveLength(0)
+  })
+})

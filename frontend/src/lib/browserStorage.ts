@@ -142,6 +142,8 @@ export const PREFIX_LAUNCH_DIRECTORY = 'launch-directory:'
 export const PREFIX_CHECKOUT_PIN_BATCH = 'checkout-pin-batch:'
 /** Per-tab MRU stamp map (`Record<tabId, number>`), single blob. See tabMetadata.store. */
 export const KEY_TAB_MRU = 'tab-mru'
+/** Persisted local draft tabs snapshot per account. See draftTabs.persistence. */
+export const KEY_DRAFT_TABS = 'draft-tabs'
 
 /** Dynamic key prefixes — single source of truth for all consumers. */
 export const PREFIX_EDITOR_DRAFT = 'editor-draft:'
@@ -355,6 +357,12 @@ export const LOCAL_KEY_SPECS = {
   },
   [PREFIX_LAUNCH_DIRECTORY]: {
     match: 'prefix',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'async',
+  },
+  [KEY_DRAFT_TABS]: {
+    match: 'exact',
     scope: 'account',
     ttlMs: 30 * DAY_MS,
     access: 'async',

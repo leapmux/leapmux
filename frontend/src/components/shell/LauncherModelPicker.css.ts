@@ -1,0 +1,199 @@
+import { style } from '@vanilla-extract/css'
+
+export const trigger = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '3px',
+  maxWidth: '260px',
+  minWidth: '96px',
+  height: '28px',
+  padding: '0 4px',
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid transparent',
+  backgroundColor: 'transparent',
+  color: 'var(--foreground)',
+  fontFamily: 'var(--font-sans)',
+  fontSize: '12px',
+  fontWeight: 'var(--font-medium)',
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  transition: 'background-color 120ms ease, border-color 120ms ease',
+  selectors: {
+    '&:hover:not(:disabled)': {
+      backgroundColor: 'var(--muted)',
+      borderColor: 'var(--border)',
+    },
+    '&:focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '1px',
+    },
+    '&:disabled': {
+      opacity: 0.65,
+      cursor: 'default',
+    },
+    '&[data-compact="true"]': {
+      maxWidth: '150px',
+      padding: '0 var(--space-1)',
+    },
+  },
+})
+
+export const triggerLabel = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '3px',
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+})
+
+export const triggerProvider = style({
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
+})
+
+export const triggerSep = style({
+  color: 'var(--muted-foreground)',
+  flexShrink: 0,
+})
+
+export const triggerModel = style({
+  color: 'var(--muted-foreground)',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
+export const triggerChevron = style({
+  color: 'var(--muted-foreground)',
+  flexShrink: 0,
+})
+
+export const menu = style({
+  width: '300px',
+  maxWidth: 'min(340px, 90vw)',
+  padding: '0',
+  overflow: 'hidden',
+})
+
+export const menuHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  padding: 'var(--space-2)',
+  borderBottom: '1px solid var(--border)',
+})
+
+export const searchInput = style({
+  flex: 1,
+  minWidth: 0,
+  height: '28px',
+  padding: '0 var(--space-2)',
+  margin: 0,
+  fontSize: 'var(--text-8)',
+  fontFamily: 'var(--font-sans)',
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--background)',
+  color: 'var(--foreground)',
+})
+
+export const list = style({
+  maxHeight: '320px',
+  overflowY: 'auto',
+  padding: 'var(--space-1) 0',
+})
+
+export const empty = style({
+  padding: 'var(--space-3)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  textAlign: 'center',
+})
+
+export const providerGroup = style({
+  display: 'flex',
+  flexDirection: 'column',
+})
+
+export const providerHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  width: '100%',
+  padding: 'var(--space-1) var(--space-3)',
+  border: 'none',
+  borderRadius: 0,
+  backgroundColor: 'transparent',
+  color: 'var(--foreground)',
+  fontFamily: 'var(--font-sans)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 'var(--font-semibold)',
+  textAlign: 'left',
+  cursor: 'pointer',
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'var(--muted)',
+    },
+    '&[data-selected="true"]': {
+      backgroundColor: 'var(--secondary)',
+    },
+  },
+})
+
+export const providerHeaderLeft = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+})
+
+export const modelItem = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  width: '100%',
+  padding: 'var(--space-1) var(--space-3) var(--space-1) var(--space-6)',
+  border: 'none',
+  borderRadius: 0,
+  backgroundColor: 'transparent',
+  color: 'var(--foreground)',
+  fontFamily: 'var(--font-sans)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 'var(--font-normal)',
+  textAlign: 'left',
+  cursor: 'pointer',
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'var(--muted)',
+    },
+    '&[data-selected="true"]': {
+      backgroundColor: 'var(--secondary)',
+      fontWeight: 'var(--font-medium)',
+    },
+  },
+})
+
+export const modelItemName = style({
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  minWidth: 0,
+})
+
+export const modelDefaultTag = style({
+  marginLeft: 'var(--space-1)',
+  fontFamily: 'var(--font-mono)',
+  fontSize: '10px',
+  color: 'var(--muted-foreground)',
+  flexShrink: 0,
+})
+
+export const checkIcon = style({
+  color: 'var(--primary)',
+  flexShrink: 0,
+})

@@ -105,6 +105,7 @@ import { childTabBackgroundTasks, createTabTaskScope, shouldShowBackgroundTasksS
 import { hasGoalSurface, shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createControlStore } from '~/stores/control.store'
+import { createDraftTabsPersistence } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { createLayoutStore, useLayoutFocusSweep } from '~/stores/layout.store'
@@ -359,11 +360,9 @@ export const AppShell: Component = () => {
   // deliberately unsynced; survives a workspace switch in memory and a reload
   // via useTabPersistence.
   const drafts = createDraftTabStore()
-  onCleanup(auth.onAccountEnd(drafts.clearAccount))
-  onCleanup(onStorageAccountChange(drafts.clearAccount))
-  onCleanup(drafts.clearAccount)
+  createDraftTabsPersistence(drafts, { onAccountEnd: auth.onAccountEnd })
   createEffect(() => {
-    if (!drafts.hasEdits())
+    if (!drafts.pending().length && !drafts.hasUnsavedAttachments())
       return
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault()
@@ -2663,6 +2662,7 @@ export const AppShell: Component = () => {
     termOps,
     openAgentDraft,
     openTerminalDraft,
+    openBrowserDraft,
     launcher,
     newWorkspaceDialog,
     hasActiveWorkspace: () => activeWorkspace() !== null,

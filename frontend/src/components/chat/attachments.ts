@@ -2,7 +2,7 @@
 
 import type { AttachmentCapabilities } from './providers/registry'
 import type { AttachmentKind } from '~/generated/contracts/attachment-media'
-import { MAX_AGENT_INPUT_ITEM_BYTES } from '~/generated/contracts/agent-input'
+import { MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM, MAX_AGENT_INPUT_ITEM_BYTES } from '~/generated/contracts/agent-input'
 import { ATTACHMENT_MEDIA_AUDIO_MIME, ATTACHMENT_MEDIA_DOCUMENT_MIME, ATTACHMENT_MEDIA_IMAGE_MIME, ATTACHMENT_MEDIA_KIND } from '~/generated/contracts/attachment-media'
 import { randomUUID } from '~/lib/idGenerator'
 import { extname } from '~/lib/paths'
@@ -43,6 +43,30 @@ export interface AttachmentDetails {
  * that names the same limit the Worker states.
  */
 export const MAX_TOTAL_ATTACHMENT_SIZE = MAX_AGENT_INPUT_ITEM_BYTES
+export const MAX_ATTACHMENTS_PER_ITEM = MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM
+export const DRAFT_ATTACHMENT_KEY_PREFIX = 'draft:'
+
+export function draftAttachmentKey(draftId: string): string {
+  return `${DRAFT_ATTACHMENT_KEY_PREFIX}${draftId}`
+}
+
+/**
+ * Advisory client-side check against both per-item attachment caps from
+ * `contracts/agent-input.json`: at most `MAX_ATTACHMENTS_PER_ITEM` files and
+ * at most `MAX_TOTAL_ATTACHMENT_SIZE` combined UTF-8 text + attachment bytes.
+ */
+export function validateAttachmentCountAndSize(
+  existingCount: number,
+  existingBytes: number,
+  nextBytes: number,
+  textBytes = 0,
+): 'ok' | 'count' | 'size' {
+  if (existingCount + 1 > MAX_ATTACHMENTS_PER_ITEM)
+    return 'count'
+  if (textBytes + existingBytes + nextBytes > MAX_TOTAL_ATTACHMENT_SIZE)
+    return 'size'
+  return 'ok'
+}
 
 type WebkitDataTransferItem = DataTransferItem & {
   webkitGetAsEntry?: () => FileSystemEntry | null
@@ -432,6 +456,17 @@ export function setAttachments(agentId: string, attachments: FileAttachment[]): 
 export function clearAttachments(agentId: string): void {
   attachmentCache.delete(agentId)
   pastedImageCounters.delete(agentId)
+}
+
+export function clearAttachmentsWithPrefix(prefix: string): void {
+  for (const key of attachmentCache.keys()) {
+    if (key.startsWith(prefix))
+      attachmentCache.delete(key)
+  }
+  for (const key of pastedImageCounters.keys()) {
+    if (key.startsWith(prefix))
+      pastedImageCounters.delete(key)
+  }
 }
 
 export function forgetAgentAttachments(agentId: string): void {

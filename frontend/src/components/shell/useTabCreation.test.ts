@@ -1701,4 +1701,36 @@ describe('draft creation', () => {
     expect(s.selection.state.activeByTile[s.harness.rootTileId]).toBeUndefined()
     expect(s.focusEditor).not.toHaveBeenCalled()
   })
+
+  it('generates initialMessageId for attachment-only launches and distinguishes attachments with different bytes', async () => {
+    const s = setup()
+    mockOpenAgent.mockImplementation((_w, req) => s.agentReply(req, true))
+    const pngA = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x01])
+    const pngB = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x02])
+
+    await s.coordinator.openAgent({
+      ...s.origin,
+      request: {
+        ...s.request,
+        initialAttachments: [
+          { filename: 'shot.png', mimeType: 'image/png', data: pngA },
+        ],
+      },
+    })
+    expect(sentAgent(0).initialMessageId).toBeTruthy()
+    expect(sentAgent(0).initialAttachments).toHaveLength(1)
+
+    await s.coordinator.openAgent({
+      ...s.origin,
+      request: {
+        ...s.request,
+        initialAttachments: [
+          { filename: 'shot.png', mimeType: 'image/png', data: pngB },
+        ],
+      },
+    })
+    expect(mockOpenAgent).toHaveBeenCalledTimes(2)
+    expect(sentAgent(1).initialMessageId).toBeTruthy()
+    expect(sentAgent(1).initialMessageId).not.toBe(sentAgent(0).initialMessageId)
+  })
 })

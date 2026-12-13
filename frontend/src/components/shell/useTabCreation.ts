@@ -183,6 +183,35 @@ interface AttemptPreparation {
   prepare: (attempt: CreationContext) => PreparedTabCreation['send']
 }
 
+function hashBytesFnv1aPair(data: Uint8Array): string {
+  // Two independent 32-bit FNV-1a lanes (different seeds) keep the digest fast
+  // and synchronous without base64-encoding up to 10 MiB into the Map key.
+  let h1 = 0x811C9DC5
+  let h2 = 0x050C5D1F
+  for (let i = 0; i < data.length; i++) {
+    const b = data[i]!
+    h1 ^= b
+    h1 = Math.imul(h1, 0x01000193)
+    h2 ^= b ^ (i & 0xFF)
+    h2 = Math.imul(h2, 0x01000193)
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`
+}
+
+function agentRequestKey(request: OpenAgentRequest): string {
+  if (request.initialAttachments.length === 0)
+    return toJsonString(OpenAgentRequestSchema, request)
+  const stripped = clone(OpenAgentRequestSchema, request)
+  stripped.initialAttachments = []
+  const attachmentDigest = request.initialAttachments.map(att => ({
+    filename: att.filename,
+    mimeType: att.mimeType,
+    size: att.data.byteLength,
+    hash: hashBytesFnv1aPair(att.data),
+  }))
+  return `${toJsonString(OpenAgentRequestSchema, stripped)}|att:${JSON.stringify(attachmentDigest)}`
+}
+
 function captureAgentRequest(input: AgentTabCreation['request']): OpenAgentRequest {
   const request = clone(OpenAgentRequestSchema, create(OpenAgentRequestSchema, input))
   request.creation = undefined
@@ -803,7 +832,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       operation,
       placement: () => capturePlacement(input.workspaceId, input.parentTabId, undefined, input.draftOrigin),
       prepare: (prepared) => {
-        if (request.initialMessage)
+        if (request.initialMessage || request.initialAttachments.length > 0)
           request.initialMessageId = generateId()
         request.creation = prepared.creation
         const landed = watchTabWrites(options.metadata, [prepared.creation.tabId])
@@ -841,7 +870,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         origin: input,
         frame,
         type: TabType.AGENT,
-        requestKey: toJsonString(OpenAgentRequestSchema, request),
+        requestKey: agentRequestKey(request),
       })
       const attempt = agentAttempt(input, frame, request, operation)
       return observe(attempt, input, frame)

@@ -81,7 +81,10 @@ func startPresetIPC(t *testing.T, selfID string, settingsResponse *leapmuxv1.Upd
 			switch method {
 			case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
 				return &leapmuxv1.ListAvailableProvidersResponse{Providers: []*leapmuxv1.AvailableAgentProvider{
-					{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, PermissionPresets: []leapmuxv1.PermissionPresetKind{smartPreset, bypassPreset}},
+					{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, PermissionPresets: []*leapmuxv1.PermissionPreset{
+						{Kind: smartPreset, Options: map[string]string{optionids.PermissionMode: presetAutoMode}},
+						{Kind: bypassPreset, Options: map[string]string{optionids.PermissionMode: presetBypassMode}},
+					}},
 					{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE},
 				}}, nil
 			case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:

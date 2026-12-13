@@ -571,23 +571,3 @@ export const pathPreview = style({
   color: 'var(--muted-foreground)',
   wordBreak: 'break-all',
 })
-
-export const radioGroup = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-3)',
-})
-
-export const radioRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  cursor: 'pointer',
-})
-
-export const radioSubContent = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-2)',
-  paddingLeft: 'var(--space-6)',
-})

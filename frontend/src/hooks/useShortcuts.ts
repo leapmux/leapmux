@@ -43,6 +43,7 @@ export interface UseShortcutsProps {
   launcher?: Launcher
   openAgentDraft: (target: NewTabTarget) => void
   openTerminalDraft: (target: NewTabTarget) => void
+  openBrowserDraft: (target: NewTabTarget) => void
   newWorkspaceDialog: DialogState<NewWorkspacePayload>
   hasActiveWorkspace: Accessor<boolean>
   toggleFloatingTab: () => void
@@ -118,6 +119,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
     termOps,
     openAgentDraft,
     openTerminalDraft,
+    openBrowserDraft,
     newWorkspaceDialog,
     hasActiveWorkspace,
     toggleFloatingTab,
@@ -166,7 +168,19 @@ export function useShortcuts(props: UseShortcutsProps): void {
       ? item.draft
       : undefined
   }
-  const switchWelcomeMode = (mode: 'agent' | 'terminal') => {
+  const activeDraftIncludingImplicit = () => {
+    const explicit = currentDraft()
+    if (explicit)
+      return explicit
+    const tileId = layoutStore.focusedTileId()
+    if (!tileId || !props.launcher)
+      return undefined
+    const tabs = view.forTile(tileId)
+    if (tabs.length > 0 || displayedItem() !== undefined)
+      return undefined
+    return props.launcher.drafts.all().find(d => d.tileId === tileId && d.implicit && !d.hidden)
+  }
+  const switchWelcomeMode = (mode: 'agent' | 'terminal' | 'browser') => {
     if (!props.launcher)
       return false
     props.launcher.changeMode(props.launcher.welcomeDraft(), mode)
@@ -204,7 +218,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
         newWorkspaceDialog.open({ mode: 'agent' })
       return
     }
-    const draft = currentDraft()
+    const draft = activeDraftIncludingImplicit()
     if (draft)
       props.launcher?.changeMode(draft, 'agent')
     else
@@ -216,12 +230,33 @@ export function useShortcuts(props: UseShortcutsProps): void {
         newWorkspaceDialog.open({ mode: 'terminal' })
       return
     }
-    const draft = currentDraft()
+    const draft = activeDraftIncludingImplicit()
     if (draft)
       props.launcher?.changeMode(draft, 'terminal')
     else
       openTerminalDraft({})
   }, 'App')
+  cmd('app.configureBrowserTab', 'Configure Browser Tab', () => {
+    if (!hasActiveWorkspace()) {
+      if (!switchWelcomeMode('browser'))
+        newWorkspaceDialog.open({})
+      return
+    }
+    const draft = activeDraftIncludingImplicit()
+    if (draft)
+      props.launcher?.changeMode(draft, 'browser')
+    else
+      openBrowserDraft({})
+  }, 'App')
+  cmd('app.toggleLauncherFullView', 'Toggle Launcher Full View', () => {
+    const draft = activeDraftIncludingImplicit()
+    if (!draft || !props.launcher)
+      return
+    if (props.launcher.isExpanded(draft.id))
+      props.launcher.collapse(draft.id)
+    else if (props.launcher.canExpand(draft))
+      props.launcher.expand(draft.id)
+  }, 'View')
   cmd('app.newWorkspaceDialog', 'New Workspace Dialog', () => newWorkspaceDialog.open({}), 'App')
   cmd('app.refreshDirectoryTree', 'Refresh Directory Tree', () => refreshFileTree(), 'Files')
   cmd('app.toggleHiddenFiles', 'Toggle Hidden Files', () => toggleHiddenFiles(), 'Files')
@@ -243,6 +278,9 @@ export function useShortcuts(props: UseShortcutsProps): void {
       if (await tabOps.handleTabClose(tab) && document.activeElement === document.body)
         focusTabBarAfterClose(layoutStore.focusedTileId())
     })()
+  }, 'Tab')
+  cmd('app.undoDraftDiscard', 'Undo Discarded Draft', () => {
+    props.launcher?.undoLastDiscard()
   }, 'Tab')
   cmd('app.toggleLeftSidebar', 'Toggle Left Sidebar', toggleLeftSidebar, 'Layout')
   cmd('app.toggleRightSidebar', 'Toggle Right Sidebar', toggleRightSidebar, 'Layout')
@@ -467,6 +505,8 @@ export function useShortcuts(props: UseShortcutsProps): void {
   registerLazyContext('browserPaneFocused', isFocusInside(`[${BROWSER_PANE_ATTRIBUTE}]`))
 
   registerLazyContext('dialogOpen', () => document.querySelector('dialog[open]') !== null)
+  registerLazyContext('hasUndoableDraftDiscard', () => props.launcher?.hasUndoableDiscard() ?? false)
+  registerLazyContext('draftActive', () => activeDraftIncludingImplicit() !== undefined)
   createEffect(() => {
     const type = activeTabType()
     setContext('activeTabType', type !== null
@@ -487,6 +527,8 @@ export function useShortcuts(props: UseShortcutsProps): void {
     for (const cleanup of cleanups)
       cleanup()
     unregisterLazyContext('dialogOpen')
+    unregisterLazyContext('hasUndoableDraftDiscard')
+    unregisterLazyContext('draftActive')
     unregisterLazyContext('inputFocused')
     unregisterLazyContext('editorFocused')
     unregisterLazyContext('chatInputFocused')

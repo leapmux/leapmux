@@ -12,7 +12,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI, getTestChannel, openAgentViaAPI } from './helpers/api'
 import { getUserEventsSubscription } from './helpers/crdt'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { branchGroupRow, clickBranchMenuItem, deleteWorkspaceViaUI, loginViaToken, openWorkspace, setWorkingDir, tabById, visibleLauncher } from './helpers/ui'
+import { branchGroupRow, clickBranchMenuItem, deleteWorkspaceViaUI, expectPrimaryDirectory, loginViaToken, openWorkspace, setWorkingDir, tabById, visibleLauncher } from './helpers/ui'
 import { inspectLastTabCloseViaAPI, listTerminalsViaAPI, waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { addWorktree, branchExists, commitFile, createGitRepo, createGitRepoWithRemote, waitForPathDeleted } from './helpers/worktree'
@@ -220,11 +220,11 @@ test.describe('worktree close safety', () => {
     ] as const) {
       await clickBranchMenuItem(page, row, 'New tab here')
       const launcher = visibleLauncher(page)
-      await expect(launcher.getByTestId('primary-directory')).toHaveText(path)
+      await expectPrimaryDirectory(launcher, path)
       await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
       if (selectFolder)
         await setWorkingDir(page, path)
-      await expect(launcher.getByRole('radio', { name: 'Use current state' })).toBeChecked()
+      await expect(launcher.getByTestId('git-mode-trigger')).toContainText('Use current state')
       await launcher.getByTestId('launch-terminal').click()
       const terminals = () => listTerminalsViaAPI(hubUrl, cookie, workerId, workspaceId)
       const tabId = await retryUntilPass(async () => {

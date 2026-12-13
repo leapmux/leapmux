@@ -3,21 +3,27 @@ import type { AdditionalDirectoryCapability } from './LaunchDirectories'
 import type { TabParentOptions } from './TabParentPicker'
 import type { LaunchBinding, LaunchEligibilityCheck } from './useLauncher'
 import type { AgentCreationSubmission } from './useTabCreation'
-import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider, AvailableOptionGroup, PermissionPreset } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import { createEffect, createMemo, on, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
+import { AttachmentStrip } from '~/components/chat/AttachmentStrip'
+import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { openAgentRequestOptions, providerFor } from '~/components/chat/providers/registry'
 import { resolveStartupOptionValues } from '~/components/chat/providers/startupOptions'
+import { OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
-import { AgentProviderSelector } from '~/components/shell/AgentProviderSelector'
 import { AgentStartupOptions } from '~/components/shell/AgentStartupOptions'
 import { BlockedReasonNotice } from '~/components/shell/BlockedReasonNotice'
 import { isAgentCreateDisabled } from '~/components/shell/dialogValidation'
 import { WorkerGitOptionsSection } from '~/components/shell/GitOptionsLoader'
+import { LauncherComposerFooter } from '~/components/shell/LauncherComposerFooter'
+import { LauncherContextBar } from '~/components/shell/LauncherContextBar'
 import { ResumeSessionField } from '~/components/shell/ResumeSessionField'
 import { TitleInput } from '~/components/shell/TitleInput'
 import { WorkerLaunchPanel } from '~/components/shell/WorkerLaunchPanel'
 import { WorkerSelector } from '~/components/shell/WorkerSelector'
+import { usePreferences } from '~/context/PreferencesContext'
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { createSessionIdState } from '~/hooks/createSessionIdState'
 import { createTitleState } from '~/hooks/createTitleState'
@@ -25,16 +31,73 @@ import { useWorkerAgentProviderSelection } from '~/hooks/useAgentProviderSelecti
 import { GitMode } from '~/hooks/useGitModeState'
 import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { formatErrorMessage } from '~/lib/errors'
+import { formatShortcut } from '~/lib/shortcuts/display'
 import { randomAgentTitle } from '~/lib/tabTitles'
+import { projectOptionGroups, tabDisplayLabel } from '~/stores/tab.helpers'
 import { canLaunchWithAdditionalDirs, LaunchDirectories, useLaunchLocation } from './LaunchDirectories'
+import { formatOptionsHint, LaunchOptionsDisclosure } from './LaunchOptionsDisclosure'
+import { formatLauncherSendHint, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX } from './TabLauncher'
 import * as css from './TabLauncher.css'
 import { TabParentPicker, useLaunchParentDraft } from './TabParentPicker'
+import { useDraftAttachments } from './useDraftAttachments'
+
+function applyOptionOverride(
+  baseGroups: AvailableOptionGroup[],
+  currentOverrides: Readonly<Record<string, string>>,
+  baselineInitial: Readonly<Record<string, string>> | undefined,
+  groupId: string,
+  value: string,
+): Record<string, string> {
+  const next: Record<string, string> = { ...currentOverrides }
+  const writeGroup = (id: string, val: string, groups: AvailableOptionGroup[]) => {
+    const group = optionGroup(groups, id)
+    const baseline = baselineInitial !== undefined
+      ? baselineInitial[id]
+      : (group?.currentValue || group?.defaultValue)
+    if (!val || (baseline !== undefined && val === baseline))
+      delete next[id]
+    else
+      next[id] = val
+  }
+
+  const beforeGroups = projectOptionGroups(baseGroups, {
+    ...baselineInitial,
+    ...next,
+  })
+  writeGroup(groupId, value, beforeGroups)
+
+  const chosenGroup = optionGroup(beforeGroups, groupId)
+  const chosenOption = chosenGroup?.options.find(o => o.id === value)
+  for (const effect of chosenOption?.clears ?? [])
+    writeGroup(effect.groupId, effect.value, beforeGroups)
+
+  if (groupId === OPTION_ID_MODEL) {
+    const afterGroups = projectOptionGroups(baseGroups, {
+      ...baselineInitial,
+      ...next,
+    })
+    const byId = new Map(afterGroups.map(g => [g.id, g]))
+    for (const [id, val] of Object.entries(next)) {
+      if (id === OPTION_ID_MODEL)
+        continue
+      const group = byId.get(id)
+      if (!group || !group.options.some(o => o.id === val))
+        delete next[id]
+    }
+  }
+  return next
+}
 
 export interface AgentLaunchFieldsProps {
   launch: LaunchBinding
   parentOptions?: TabParentOptions | undefined
   forkHeader?: JSX.Element
-  promptSlot?: JSX.Element
+  editorDisabled?: boolean | undefined
+  editorDisabledPlaceholder?: string | undefined
+  suppressAutoFocus?: (() => boolean) | undefined
+  focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
+  submitBackgroundRef?: ((submit: (() => void) | undefined) => void) | undefined
+  onPickerClose?: (() => void) | undefined
   fixedWorkerId?: Accessor<string | undefined>
   defaultAgentProvider?: AgentProvider | undefined
   initialOptions?: Readonly<Record<string, string>> | undefined
@@ -53,12 +116,13 @@ export interface AgentLaunchFieldsProps {
    * active tab's branch would be the wrong answer for the directory the agent
    * actually lands in. The launch form supplies the selected mode.
    */
-  onCreate: (input: AgentCreationSubmission, validate: LaunchEligibilityCheck) => Promise<boolean>
-  onClose: () => void
+  onCreate: (input: AgentCreationSubmission, validate: LaunchEligibilityCheck, options?: { background?: boolean }) => Promise<boolean>
   repoGitStore: ReturnType<typeof createRepoGitStore>
 }
 
 export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
+  const prefs = usePreferences()
+  const enterSends = () => prefs.enterKeyMode() === 'enter-sends'
   const launch = untrack(() => props.launch)
   const { form, edit } = launch
   const parentDraft = useLaunchParentDraft(launch, () => props.parentOptions)
@@ -80,7 +144,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
       canRemapWorktreeRoot: () => form.directoryChoice === 'suggested',
     },
   })
-  const { submit: { submitting, error, setError, formHandler }, gitMode, pathInfo } = dialog
+  const { submit: { submitting, pending, error, setError, run, formHandler }, gitMode, pathInfo } = dialog
   const worker = useLaunchLocation(launch, dialog)
   const tree = createDirectoryTreeState()
 
@@ -125,20 +189,67 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
           ]
         : []
     })),
+    ...form.startupOptions,
+  })
+  const setStartupValue = (id: string, value: string) => {
+    const group = startupGroups().find(g => g.id === id)
+    const baseline = props.initialOptions?.[id] ?? group?.defaultValue
+    const next = { ...form.startupOptions }
+    if (baseline !== undefined && value === baseline)
+      delete next[id]
+    else
+      next[id] = value
+    edit({ startupOptions: next })
+  }
+
+  const catalog = createMemo(() => providerSelection.providerCatalog(agentProvider()))
+  const rawOptionGroups = createMemo(() => catalog()?.optionGroups ?? [])
+  const permissionPresets = createMemo(() => catalog()?.permissionPresets ?? [])
+  const effectiveOptionValues = createMemo<Record<string, string>>(() => ({
+    ...props.initialOptions,
     ...form.options,
-  })
-  const setStartupValue = (id: string, value: string) => edit({
-    options: {
-      ...startupValues(),
-      [id]: value,
-    },
-  })
+  }))
+  const projectedOptionGroups = createMemo(() =>
+    projectOptionGroups(rawOptionGroups(), effectiveOptionValues()),
+  )
+
+  const handleSelectProviderModel = (provider: AgentProvider, modelId: string | undefined) => {
+    const switched = provider !== agentProvider()
+    const targetBaseGroups = providerSelection.providerCatalog(provider)?.optionGroups ?? []
+    const baselineInitial = switched ? undefined : props.initialOptions
+    let nextOptions: Record<string, string> = switched
+      ? {}
+      : { ...form.options }
+    if (modelId !== undefined)
+      nextOptions = applyOptionOverride(targetBaseGroups, nextOptions, baselineInitial, OPTION_ID_MODEL, modelId)
+    edit({
+      provider,
+      lastProvider: provider,
+      ...(switched
+        ? { resume: '', startupOptions: {} }
+        : {}),
+      options: nextOptions,
+    })
+  }
+
+  const handleOptionChange = (groupId: string, value: string) => {
+    edit({
+      options: applyOptionOverride(rawOptionGroups(), form.options, props.initialOptions, groupId, value),
+    })
+  }
+
+  const handleApplyPermissionPreset = (preset: PermissionPreset) => {
+    let next: Record<string, string> = { ...form.options }
+    for (const [id, val] of Object.entries(preset.options))
+      next = applyOptionOverride(rawOptionGroups(), next, props.initialOptions, id, val)
+    edit({ options: next })
+  }
 
   const sessionId = createSessionIdState(agentProvider)
   sessionId.setValue(form.resume)
   createEffect(on(sessionId.value, resume => edit({ resume }), { defer: true }))
   createEffect(on(() => form.resume, value => sessionId.setValue(value), { defer: true }))
-  // Resume handles and startup options belong to the selected provider.
+  // Resume handles, startup options, and pre-launch overrides belong to the selected provider.
   createEffect(on(agentProvider, (provider) => {
     if (provider === undefined)
       return
@@ -146,7 +257,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     edit({
       lastProvider: provider,
       ...(previous !== undefined && previous !== provider
-        ? { resume: '', options: {} }
+        ? { resume: '', options: {}, startupOptions: {} }
         : {}),
     }, false)
   }))
@@ -156,15 +267,28 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   createEffect(on(title.value, (value, before) => edit({
     title: value,
     generatedTitle: title.isPristine(),
-  }, before !== undefined)))
+  }, before !== undefined && !title.isPristine())))
+
+  const canBackgroundLaunch = () => Boolean(launch.draft.workspaceId && !launch.draft.origin.forkId)
+  const [createMore, setCreateMore] = createSignal(false)
+  const [branchResetNonce, setBranchResetNonce] = createSignal(0)
 
   // One memo, two readers (submit gate + notice): `blockedReason` walks
   // the layout tree, and the submit computation re-runs on every field
   // keystroke — the memo keeps those walks to one per actual change.
   const blockedReason = createMemo(() => props.blockedReason?.())
 
+  const draftAttachments = useDraftAttachments({
+    draftId: () => launch.draft.id,
+    provider: agentProvider,
+    prompt: () => form.prompt,
+    onMetadataChange: (attachments, user) => edit({ attachments }, user),
+  })
+
   const formInvalid = () => {
     if (parentDraft.issue())
+      return true
+    if (draftAttachments.incompatibleAttachments().length > 0 || draftAttachments.payloadError())
       return true
     // Hoisted so the spread narrows; the state takes no explicit undefined.
     const reason = blockedReason()
@@ -184,17 +308,63 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     })
   }
 
-  const submitDisabled = () => submitting.loading() || formInvalid()
+  const submitDisabled = () => pending() || submitting.loading() || formInvalid()
 
-  const handleSubmit = formHandler(submitDisabled, async () => {
+  const optionsHasError = () => Boolean(parentDraft.issue() || title.error() || sessionId.error())
+  const optionsHint = createMemo(() => formatOptionsHint([
+    props.parentOptions && 'parent',
+    'title',
+    startupGroups().length > 0 && 'startup',
+    !props.forkHeader && !form.scratch && 'resume',
+  ]))
+  const optionsOverrides = createMemo(() => {
+    const items: string[] = []
+    if (props.parentOptions && parentDraft.placement() === 'child') {
+      const parent = parentDraft.parent()
+      items.push(parent
+        ? `Child of ${tabDisplayLabel(parent)}`
+        : 'Child tab')
+    }
+    if (!title.isPristine() && title.cleaned())
+      items.push(`Title: ${title.cleaned()}`)
+    const selected = startupValues()
+    for (const group of startupGroups()) {
+      const value = selected[group.id]
+      if (value !== undefined && value !== group.defaultValue) {
+        const optionLabel = group.options.find(option => option.value === value)?.label ?? value
+        items.push(`${group.label}: ${optionLabel}`)
+      }
+    }
+    if (!props.forkHeader && !form.scratch && sessionId.trimmed())
+      items.push('Resuming session')
+    return items
+  })
+
+  let composing = false
+  let readPrompt: (() => string) | undefined
+  let writePrompt: ((markdown: string) => void) | undefined
+  let focusPrompt: (() => void) | undefined
+
+  const syncPrompt = () => {
+    if (!readPrompt || props.editorDisabled)
+      return
+    const text = readPrompt()
+    if (text !== form.prompt)
+      edit({ prompt: text })
+  }
+
+  const submitAgent = async (backgroundOverride?: boolean) => {
+    syncPrompt()
     const provider = agentProvider()
     // submitDisabled already guards on noProviders(), so reaching here
     // with provider===undefined would be a UI bug; throw explicitly so
     // an undefined value never silently rides the wire as proto enum 0.
     if (provider === undefined)
       throw new Error('No agent provider available')
+    const protoAttachments = draftAttachments.toProtoAttachments()
     const validateLocation = worker.captureValidation()
-    await props.onCreate({
+    const background = Boolean((backgroundOverride ?? createMore()) && canBackgroundLaunch())
+    const started = await props.onCreate({
       parentTabId: parentDraft.parentTabId(),
       onParentInvalid: parentDraft.invalidate,
       workerId: worker.workerId(),
@@ -205,6 +375,9 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         additionalDirs: [...form.additionalDirs],
         ...(form.prompt.trim()
           ? { initialMessage: form.prompt }
+          : {}),
+        ...(protoAttachments.length > 0
+          ? { initialAttachments: protoAttachments }
           : {}),
         // The CLEANED title: the worker applies the same rule to whatever
         // arrives, so sending the raw text would show one title here and store
@@ -220,10 +393,10 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         ...(form.checkoutPinId
           ? { checkoutPinId: form.checkoutPinId }
           : {}),
-        ...openAgentRequestOptions(provider),
         options: {
           ...openAgentRequestOptions(provider).options,
           ...props.initialOptions,
+          ...form.options,
           ...resolveStartupOptionValues(startupGroups(), startupValues()),
         },
         gitSetup: gitMode.toGitSetup(),
@@ -242,13 +415,168 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
       formInvalid() || agentProvider() !== provider
         ? 'Review the Agent options before opening the tab.'
         : undefined
-    )))
+    )), background
+      ? { background: true }
+      : undefined)
+    if (background && started) {
+      writePrompt?.('')
+      draftAttachments.clear()
+      title.regenerate()
+      setBranchResetNonce(n => n + 1)
+      queueMicrotask(() => focusPrompt?.())
+    }
+  }
+
+  const handleSubmit = formHandler(submitDisabled, () => submitAgent())
+
+  const triggerSubmit = (backgroundOverride?: boolean) => {
+    if (submitDisabled())
+      return
+    const isBackground = Boolean((backgroundOverride ?? createMore()) && canBackgroundLaunch())
+    if (isBackground) {
+      setError(null)
+      void submitAgent(true).catch(err => setError(formatErrorMessage(err, 'Failed to create agent')))
+      return
+    }
+    void run(() => submitAgent(false))
+  }
+
+  createEffect(() => {
+    const register = props.submitBackgroundRef
+    if (!register)
+      return
+    register(() => triggerSubmit(true))
+    onCleanup(() => register(undefined))
   })
+
+  onCleanup(() => {
+    composing = false
+    syncPrompt()
+    readPrompt = undefined
+    writePrompt = undefined
+    focusPrompt = undefined
+    props.focusPromptRef?.(undefined)
+  })
+
+  const handleEditorSend = (markdown: string, chord: SendChord) => {
+    if (composing || document.querySelector('[data-cancel-folder-selection]') || document.querySelector('[popover]:popover-open:not([role="tooltip"])'))
+      return false
+    if (markdown !== form.prompt)
+      edit({ prompt: markdown })
+    const backgroundFromChord = chord === 'alternate' && prefs.enterKeyMode() === 'cmd-enter-sends'
+    triggerSubmit(backgroundFromChord ? true : undefined)
+    // Never let MarkdownEditor clear the prompt on foreground submit; failed
+    // launches must leave the user's typed text intact.
+    return false
+  }
+
+  const sendHint = () => formatShortcut(enterSends()
+    ? 'Enter'
+    : '$mod+Enter')
+  const sendHintTooltip = () => formatLauncherSendHint(enterSends())
 
   return (
     <>
       {props.forkHeader}
-      {props.promptSlot}
+      <div
+        class={css.composerField}
+        onCompositionStart={() => { composing = true }}
+        onCompositionEnd={() => { composing = false }}
+      >
+        <AttachmentStrip
+          attachments={draftAttachments.attachments}
+          onRemove={draftAttachments.removeAttachment}
+        />
+        <Show when={draftAttachments.incompatibleAttachments().length > 0}>
+          <div class={css.alertBanner} role="alert" data-testid="launcher-incompatible-attachments">
+            <span>
+              {`${draftAttachments.incompatibleAttachments().length === 1
+                ? '1 attached file is'
+                : `${draftAttachments.incompatibleAttachments().length} attached files are`} unsupported by ${agentProvider() !== undefined
+                ? agentProviderLabel(agentProvider()!)
+                : 'the selected agent'}.`}
+            </span>
+            <button
+              type="button"
+              class={`outline ${css.compactActionButton}`}
+              onClick={draftAttachments.removeUnsupported}
+            >
+              Remove unsupported
+            </button>
+          </div>
+        </Show>
+        <Show when={draftAttachments.payloadError()}>
+          {message => <p class={css.alertBanner} role="alert" data-testid="launcher-attachment-payload-error">{message()}</p>}
+        </Show>
+        <MarkdownEditor
+          surface="launcher"
+          ariaLabel="Agent prompt"
+          disabled={props.editorDisabled ?? false}
+          {...(props.editorDisabledPlaceholder !== undefined
+            ? { disabledPlaceholder: props.editorDisabledPlaceholder }
+            : {})}
+          {...(props.suppressAutoFocus !== undefined
+            ? { suppressAutoFocus: props.suppressAutoFocus }
+            : {})}
+          initialMarkdown={untrack(() => form.prompt)}
+          minHeight={PROMPT_MIN_HEIGHT_PX}
+          maxHeight={PROMPT_MAX_HEIGHT_PX}
+          placeholder="What would you like to do?"
+          allowEmptySend={!submitDisabled()}
+          attachments={{
+            onPaste: files => void draftAttachments.addFiles(files, true),
+            onDrop: dt => void draftAttachments.addDroppedDataTransfer(dt),
+          }}
+          onDocChange={syncPrompt}
+          onMarkdownChange={(markdown) => {
+            if (!props.editorDisabled && markdown !== form.prompt)
+              edit({ prompt: markdown })
+          }}
+          onSend={handleEditorSend}
+          actions={{
+            layout: 'fullWidth',
+            node: () => (
+              <LauncherComposerFooter
+                provider={agentProvider}
+                catalogs={providerSelection.allProviderCatalogs}
+                availableProviders={() => picker.availableProviders}
+                loadingProviders={picker.loading}
+                onRefreshProviders={picker.onRefresh}
+                forkFixedProvider={Boolean(props.forkHeader)}
+                optionGroups={projectedOptionGroups}
+                optionValues={effectiveOptionValues}
+                permissionPresets={permissionPresets}
+                onSelectProviderModel={handleSelectProviderModel}
+                onOptionChange={handleOptionChange}
+                onApplyPermissionPreset={handleApplyPermissionPreset}
+                onAttachFiles={files => void draftAttachments.addFiles(files)}
+                attachAccept={draftAttachments.acceptAttribute()}
+                attachDisabled={props.editorDisabled}
+                showCreateMore={canBackgroundLaunch()}
+                createMore={createMore()}
+                onToggleCreateMore={() => setCreateMore(v => !v)}
+                hasContent={form.prompt.trim() !== '' || draftAttachments.attachments().length > 0}
+                submitDisabled={submitDisabled()}
+                submitting={submitting.loading()}
+                sendHint={sendHint()}
+                sendHintTooltip={sendHintTooltip()}
+                onSubmit={() => triggerSubmit()}
+                onPickerClose={props.onPickerClose}
+              />
+            ),
+          }}
+          imperative={{
+            contentRef: (get, set) => {
+              readPrompt = get
+              writePrompt = set
+            },
+            focusRef: (focus) => {
+              focusPrompt = focus
+              props.focusPromptRef?.(focus)
+            },
+          }}
+        />
+      </div>
       <WorkerLaunchPanel
         title={props.forkHeader ? 'Fork agent' : 'New agent'}
         worker={worker}
@@ -256,46 +584,63 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         error={error()}
         onSubmit={handleSubmit}
         setupNotice={<BlockedReasonNotice reason={blockedReason()} />}
-        footer={(
-          <>
-            <button type="button" class="outline" onClick={() => props.onClose()}>Cancel</button>
-            <button type="submit" disabled={submitDisabled()} data-testid="launch-agent">
-              {form.prompt.trim()
-                ? 'Send'
-                : 'Open without sending'}
-            </button>
-          </>
-        )}
       >
-        <div class={css.choices}>
-          <Show when={!props.fixedWorkerId?.()}><WorkerSelector state={worker} /></Show>
-          <Show when={!props.forkHeader}>
-            <AgentProviderSelector
-              {...picker}
-              value={agentProvider}
-              onChange={provider => edit({ provider })}
-            />
-          </Show>
-        </div>
         <Show when={unavailableProvider()}>
           {provider => <p class={css.alertBanner} role="alert">{`${agentProviderLabel(provider())} is unavailable on this Worker.`}</p>}
         </Show>
         <BlockedReasonNotice reason={blockedReason()} />
-        <LaunchDirectories binding={props.launch} location={worker} tree={tree} repoGitStore={props.repoGitStore} agent additionalDirectoryCapability={additionalDirectoryCapability()} retryProviderDiscovery={picker.onRefresh} />
-        <details class={css.disclosure} open={form.optionsOpen} onToggle={event => edit({ optionsOpen: event.currentTarget.open }, false)}>
-          <summary>Options</summary>
-          <div class={css.disclosureBody}>
+        <LauncherContextBar>
+          <Show when={!props.fixedWorkerId?.()}>
+            <WorkerSelector
+              state={worker}
+              variant="chip"
+              {...(props.onPickerClose
+                ? { onClose: props.onPickerClose }
+                : {})}
+            />
+          </Show>
+          <LaunchDirectories
+            binding={props.launch}
+            location={worker}
+            tree={tree}
+            repoGitStore={props.repoGitStore}
+            agent
+            layout="chip"
+            additionalDirectoryCapability={additionalDirectoryCapability()}
+            retryProviderDiscovery={picker.onRefresh}
+            {...(props.onPickerClose
+              ? { onClose: props.onPickerClose }
+              : {})}
+          />
+          <Show when={!form.scratch && form.directoryChoice !== 'retained' && worker.workingDir()}>
+            <WorkerGitOptionsSection
+              worker={worker}
+              pathInfo={pathInfo}
+              gitMode={gitMode}
+              tree={tree}
+              variant="chip"
+              branchResetNonce={branchResetNonce}
+              {...(props.onPickerClose
+                ? { onClose: props.onPickerClose }
+                : {})}
+            />
+          </Show>
+          <LaunchOptionsDisclosure
+            variant="chip"
+            open={form.optionsOpen}
+            onOpenChange={open => edit({ optionsOpen: open }, false)}
+            hasError={optionsHasError()}
+            overrides={optionsOverrides()}
+            defaultHint={optionsHint()}
+          >
             <Show when={props.parentOptions}><TabParentPicker draft={parentDraft} disabled={submitting.loading()} /></Show>
             <TitleInput state={title} />
             <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={setStartupValue} disabled={submitting.loading()} />
             <Show when={!props.forkHeader && !form.scratch}>
               <ResumeSessionField state={sessionId} workerId={worker.workerId()} workingDir={worker.workingDir()} agentProvider={agentProvider()} />
             </Show>
-          </div>
-        </details>
-        <Show when={!form.scratch && form.directoryChoice !== 'retained' && worker.workingDir()}>
-          <WorkerGitOptionsSection worker={worker} pathInfo={pathInfo} gitMode={gitMode} tree={tree} />
-        </Show>
+          </LaunchOptionsDisclosure>
+        </LauncherContextBar>
       </WorkerLaunchPanel>
     </>
   )

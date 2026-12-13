@@ -8,7 +8,7 @@ import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, listWorkersViaAP
 import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, fillWorkspaceTitle, loginViaToken, openAppAs, openNewWorkspaceDialog, openWorkspace, PLATFORM_MOD, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady, workspaceChildren, workspaceRowTitle } from './helpers/ui'
+import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, expectPrimaryDirectory, fillWorkspaceTitle, loginViaToken, openAppAs, openNewWorkspaceDialog, openWorkspace, PLATFORM_MOD, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady, workspaceChildren, workspaceRowTitle } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { createGitRepo, git, initGitRepo } from './helpers/worktree'
 import { ensureWorkerOnline, processTest, restartWorker, stopWorker, waitForWorkerOffline } from './process-control-fixtures'
@@ -244,7 +244,7 @@ processTest('opens Agent and Terminal configuration from an offline tab without 
         await page.getByRole('button', { name: 'Close local draft' }).click()
     }
     await restartWorker(server)
-    await expect(launcher.getByTestId('primary-directory')).toHaveText(repo)
+    await expectPrimaryDirectory(launcher, repo)
   }
   finally {
     await ensureWorkerOnline(server)

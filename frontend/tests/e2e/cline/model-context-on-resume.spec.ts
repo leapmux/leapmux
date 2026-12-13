@@ -80,7 +80,7 @@ clineTest('offers a Cline session of the working directory and resumes the one p
   await openWorkspace(page, workspaceId)
 
   const dialog = await openNewAgentFor(page, AgentProvider.CLINE, subjectDir)
-  await expect(dialog.getByTestId('agent-provider-selector-trigger')).toContainText('Cline')
+  await expect(dialog.getByTestId('launcher-model-picker-trigger')).toContainText('Cline')
   // The one session of the subject directory, under the two rows that are not
   // sessions. The other directory's session is absent.
   const sessionRow = await openSoleSessionRow(dialog)

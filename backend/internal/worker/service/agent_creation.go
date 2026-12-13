@@ -99,8 +99,9 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		svc.restoreAgentCreation(op, sender)
 		return
 	}
-	if r.InitialMessage == nil && strings.TrimSpace(r.GetInitialMessageId()) != "" {
-		sendInvalidArgument(sender, "initial_message_id requires initial_message")
+	hasInitialInput := r.InitialMessage != nil || len(r.GetInitialAttachments()) > 0
+	if !hasInitialInput && strings.TrimSpace(r.GetInitialMessageId()) != "" {
+		sendInvalidArgument(sender, "initial_message_id requires initial_message or initial_attachments")
 		return
 	}
 	spawner, err := svc.agentMessageSender(caller)
@@ -110,7 +111,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		return
 	}
 	var initialSender *inputqueue.AgentSender
-	if r.InitialMessage != nil {
+	if hasInitialInput {
 		initialSender = spawner
 	}
 	var spawnedByAgentID string
@@ -253,6 +254,19 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		sendInvalidArgument(sender, err.Error())
 		return
 	}
+	var stagedAttachments []inputqueue.Attachment
+	if len(r.GetInitialAttachments()) > 0 {
+		var attachErr error
+		stagedAttachments, attachErr = svc.normalizeAttachmentsForProvider(agentProvider, r.GetInitialAttachments())
+		if attachErr != nil {
+			sendInvalidArgument(sender, attachErr.Error())
+			return
+		}
+		if err := inputqueue.ValidateContent(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, r.GetInitialMessage(), stagedAttachments); err != nil {
+			sendInvalidArgument(sender, err.Error())
+			return
+		}
+	}
 
 	// Track whether this agent was created via session resume or fork.
 	// Marking a forked agent resumed ensures resolveResumeSessionID resumes its
@@ -392,10 +406,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		if n != 1 {
 			return errors.New("the created agent disappeared before directory assignment")
 		}
-		if r.InitialMessage == nil {
+		if !hasInitialInput {
 			return nil
 		}
-		return svc.InputQueue.StageInitialMessage(ctx, tx, agentID, r.GetInitialMessageId(), r.GetInitialMessage(), initialSender)
+		return svc.InputQueue.StageInitialMessage(ctx, tx, agentID, r.GetInitialMessageId(), r.GetInitialMessage(), stagedAttachments, initialSender)
 	}); err != nil {
 		// A commit failure leaves the outcome unknown. Retry through the durable creation record.
 		if errors.Is(err, errNativeSessionAlreadyOpen) {

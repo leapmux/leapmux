@@ -28,7 +28,7 @@ export const PILL_OPTION_LIMIT = 4
  * Whether this option list fits the pill group, from one through PILL_OPTION_LIMIT entries.
  * Each caller uses the same limit when it selects a menu for a longer list.
  */
-export function isPillOptions<K extends string>(options: readonly PillOptionSpec<K>[]): options is PillOptions<K> {
+export function isPillOptions<K>(options: readonly PillOptionSpec<K>[]): options is PillOptions<K> {
   return options.length > 0 && options.length <= PILL_OPTION_LIMIT
 }
 

@@ -30,6 +30,8 @@ export interface OptionAxisChipProps {
   optional?: boolean
   /** data-testid prefix for the popover + trigger. */
   testIdPrefix?: string
+  /** Called when the axis popover closes, so launchers can restore focus. */
+  onClose?: () => void
 }
 
 /**
@@ -57,9 +59,13 @@ export function OptionAxisChip(props: OptionAxisChipProps): JSX.Element {
       {...(props.testIdPrefix === undefined
         ? {}
         : { itemTestIdPrefix: props.testIdPrefix })}
+      {...(props.onClose === undefined
+        ? {}
+        : { onClose: props.onClose })}
       trigger={(triggerProps, view) => (
         <Tooltip text={view.label}>
           <button
+            type="button"
             class={styles.axisChip}
             data-testid={props.testIdPrefix
               ? `${props.testIdPrefix}-trigger`

@@ -80,7 +80,7 @@ ampTest('offers the workspace\'s Amp threads and resumes the one picked', async 
   await openWorkspace(page, workspaceId)
 
   const dialog = await openNewAgentFor(page, AgentProvider.AMP, subjectDir)
-  await expect(dialog.getByTestId('agent-provider-selector-trigger')).toContainText('Amp')
+  await expect(dialog.getByTestId('launcher-model-picker-trigger')).toContainText('Amp')
   // The one resumable thread of the workspace, under the two rows that are not
   // threads. The archived, the empty and the other workspace's threads are absent.
   const threadRow = await openSoleSessionRow(dialog)

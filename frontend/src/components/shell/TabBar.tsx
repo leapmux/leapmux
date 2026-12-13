@@ -768,6 +768,13 @@ export const TabBar: Component<TabBarProps> = (props) => {
         data-draft-id={d.id}
         data-selected={selectedKey() === key}
         onDblClick={e => e.stopPropagation()}
+        onAuxClick={(e) => {
+          if (e.button === 1) {
+            e.preventDefault()
+            e.stopPropagation()
+            close(e.currentTarget)
+          }
+        }}
       >
         <Show when={axis === 'y'}>
           <span class={styles.sheetGripSpacer} aria-hidden="true" />
@@ -787,6 +794,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
           }}
         >
           <span class={styles.draftTabIcon}><Icon icon={draftIcon()} size="xs" /></span>
+          <Show when={d.dirty && d.phase === 'editing'}>
+            <span class={styles.draftDirtyDot} data-testid="draft-dirty-dot" aria-hidden="true" />
+          </Show>
           <span class={axis === 'x'
             ? styles.tabText
             : styles.sheetRowLabel}
@@ -794,7 +804,17 @@ export const TabBar: Component<TabBarProps> = (props) => {
             {draftTabLabel(d)}
           </span>
         </button>
-        <IconButton icon={X} class={styles.tabClose} title="Close local draft" onClick={e => close(e.currentTarget)} />
+        <IconButton
+          icon={X}
+          class={styles.tabClose}
+          data-testid="tab-close"
+          title="Close local draft"
+          onPointerDown={e => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            close(e.currentTarget)
+          }}
+        />
       </div>
     )
   }
@@ -1118,9 +1138,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
                     when={chipTab()}
                     fallback={(
                       <span>
-                        {items().length
-                          ? 'New tab (local)'
-                          : 'Pending launches'}
+                        {displayed()?.kind === 'draft'
+                          ? draftTabLabel((displayed() as Extract<StripItem, { kind: 'draft' }>).draft)
+                          : items().length
+                            ? 'New tab'
+                            : 'Pending launches'}
                       </span>
                     )}
                   >

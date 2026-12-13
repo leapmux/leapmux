@@ -1,4 +1,4 @@
-import type { Component, JSX } from 'solid-js'
+import type { Component } from 'solid-js'
 import type { LaunchBinding, LaunchEligibilityCheck } from './useLauncher'
 import type { AgentCreationSubmission } from './useTabCreation'
 import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -20,15 +20,18 @@ import * as css from './TabLauncher.css'
 
 export interface ForkLaunchFieldsProps {
   launch: LaunchBinding
-  promptSlot?: JSX.Element
   blockedReason?: () => string | undefined
+  editorDisabled?: boolean | undefined
+  editorDisabledPlaceholder?: string | undefined
+  suppressAutoFocus?: (() => boolean) | undefined
+  focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
+  onPickerClose?: (() => void) | undefined
   source: AgentTab
   sourceActivity: AgentActivityState | undefined
   tabs: () => readonly Tab[]
   focusedTabId?: string | undefined
   repoGitStore: ReturnType<typeof createRepoGitStore>
   onCreate: (input: AgentCreationSubmission, validate: LaunchEligibilityCheck) => Promise<boolean>
-  onCancel: () => void
 }
 
 export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
@@ -106,7 +109,11 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
   return (
     <AgentLaunchFields
       launch={props.launch}
-      promptSlot={props.promptSlot}
+      editorDisabled={props.editorDisabled}
+      editorDisabledPlaceholder={props.editorDisabledPlaceholder}
+      suppressAutoFocus={props.suppressAutoFocus}
+      focusPromptRef={props.focusPromptRef}
+      onPickerClose={props.onPickerClose}
       defaultAgentProvider={props.source.agentProvider}
       initialOptions={initialOptions()}
       repoGitStore={props.repoGitStore}
@@ -171,7 +178,6 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
           },
         }, validate)
       }}
-      onClose={props.onCancel}
     />
   )
 }

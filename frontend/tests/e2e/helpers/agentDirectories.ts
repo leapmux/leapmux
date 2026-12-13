@@ -19,7 +19,7 @@ import { readToolCall } from './providerToolCalls'
 import { deliberateWorkingDir } from './providerWorkingDir'
 import { retryUntilPass } from './retryUntilPass'
 import { uniqueMarker } from './shellArguments'
-import { archiveWorkspaceViaUI, clickWorkspaceMenuItem, openAgentLauncher, sendMessage, tabById, visibleOnly } from './ui'
+import { archiveWorkspaceViaUI, clickWorkspaceMenuItem, closeDraftTab, openAgentLauncher, sendMessage, tabById, visibleOnly } from './ui'
 import { waitForWorkerAgentsClosed } from './workerTabs'
 
 const refused = 'the selected provider does not support additional directories for this launch'
@@ -235,10 +235,13 @@ export async function exerciseAgentDirectories(
   }
   if (!expected.fresh) {
     const dialog = await openAgentLauncher(page)
-    await dialog.getByTestId('agent-provider-selector-trigger').click()
+    await dialog.getByTestId('launcher-model-picker-trigger').click()
     await page.getByTestId(`agent-provider-option-${provider}`).click()
-    await expect(dialog.getByRole('button', { name: 'Add folder' })).toBeDisabled()
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    const addFolder = dialog.getByRole('button', { name: 'Add folder' })
+    if (!await addFolder.isVisible())
+      await dialog.getByTestId('primary-directory').click()
+    await expect(addFolder).toBeDisabled()
+    await closeDraftTab(page)
     await refuse(primary)
     await refuse(primary, undefined, initial.id)
     const handle = initial.resumeHandle || initial.agentSessionId

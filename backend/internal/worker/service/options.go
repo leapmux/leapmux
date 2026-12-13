@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -229,4 +231,19 @@ func parseOptionGroups(raw string) []*leapmuxv1.AvailableOptionGroup {
 // marshalOptionGroups (protojson) emits.
 func optionGroupsEqual(a, b []*leapmuxv1.AvailableOptionGroup) bool {
 	return agent.OptionGroupSetEqualExact(a, b)
+}
+
+// recordProviderOptionCatalog saves the latest live option-group catalog for
+// provider on a best-effort basis so ListAvailableProviders can serve learned
+// models and option axes before an agent starts.
+func recordProviderOptionCatalog(ctx context.Context, queries *db.Queries, provider leapmuxv1.AgentProvider, catalog string) {
+	if queries == nil || provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || catalog == "" || catalog == "[]" {
+		return
+	}
+	if err := queries.UpsertProviderOptionCatalog(ctx, db.UpsertProviderOptionCatalogParams{
+		AgentProvider: provider,
+		OptionGroups:  catalog,
+	}); err != nil {
+		slog.Warn("failed to persist provider option-group catalog", "provider", provider, "error", err)
+	}
 }

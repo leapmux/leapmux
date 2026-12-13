@@ -256,6 +256,12 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), updatedSshRows)
 
+	// provider_option_catalogs.updated_at via strftime on UpsertProviderOptionCatalog.
+	require.NoError(t, queries.UpsertProviderOptionCatalog(ctx, gendb.UpsertProviderOptionCatalogParams{
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		OptionGroups:  "[]",
+	}))
+
 	offenders, columns, err := sqlitedb.FindNonCanonicalDatetimes(ctx, sqlDB, "goose_db_version")
 	require.NoError(t, err)
 	require.NotEmpty(t, columns, "walk discovered no DATETIME columns; the discovery query is broken")

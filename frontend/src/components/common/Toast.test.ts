@@ -418,3 +418,52 @@ describe('a missing toast host', () => {
     expect(shown).toHaveLength(0)
   })
 })
+
+describe('showInfoToast dismiss handle and options', () => {
+  it('returns a dismiss handle, respects custom durationMs, ignores fading close clicks, and does not run onDismiss on action click', () => {
+    const run = vi.fn()
+    const onDismiss = vi.fn()
+    const dismiss = showInfoToast('Draft discarded', { label: 'Undo', run }, { durationMs: 5000, onDismiss })
+
+    expect(shown).toHaveLength(1)
+    expect(shown[0]!.duration).toBe(5000)
+
+    // Clicking action runs action.run() and marks exiting without firing onDismiss.
+    const actionBtn = shown[0]!.el.querySelector<HTMLButtonElement>('[data-toast-action]')!
+    actionBtn.click()
+    expect(run).toHaveBeenCalledOnce()
+    expect(onDismiss).not.toHaveBeenCalled()
+
+    // Clicking [data-close] on a fading toast must be ignored.
+    const closeBtn = shown[0]!.el.querySelector<HTMLButtonElement>('[data-close]')!
+    closeBtn.click()
+    expect(onDismiss).not.toHaveBeenCalled()
+
+    // Clicking [data-close] on an active toast fires onDismiss once.
+    const onDismiss2 = vi.fn()
+    showInfoToast('Draft discarded', {
+      label: 'Undo',
+      run: vi.fn(),
+    }, { durationMs: 5000, onDismiss: onDismiss2 })
+    const closeBtn2 = shown[1]!.el.querySelector<HTMLButtonElement>('[data-close]')!
+    closeBtn2.click()
+    closeBtn2.click()
+    expect(onDismiss2).toHaveBeenCalledOnce()
+
+    // Returned dismiss() marks an active toast exiting without firing onDismiss.
+    const onDismiss3 = vi.fn()
+    const dismiss3 = showInfoToast('Draft discarded', {
+      label: 'Undo',
+      run: vi.fn(),
+    }, { durationMs: 5000, onDismiss: onDismiss3 })
+    dismiss3()
+    expect(shown[2]!.el).toHaveAttribute('data-exiting')
+    expect(onDismiss3).not.toHaveBeenCalled()
+
+    // Missing window.ot returns a safe no-op handle.
+    vi.stubGlobal('ot', undefined)
+    const noop = showInfoToast('Missing host')
+    expect(() => noop()).not.toThrow()
+    expect(() => dismiss()).not.toThrow()
+  })
+})

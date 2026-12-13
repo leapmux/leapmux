@@ -29,17 +29,15 @@ function online(...ids: string[]): Worker[] {
 
 function renderDialog(initialWorkerId = 'w-laptop', workers = online('w-laptop', 'w-build')) {
   const onOpen = vi.fn<(choice: NewBrowserTabChoice) => void>()
-  const onClose = vi.fn()
   const launch = testLaunch('browser', initialWorkerId)
   render(() => (
     <BrowserLaunchFields
       launch={launch}
       workers={() => workers}
       onOpen={onOpen}
-      onClose={onClose}
     />
   ))
-  return { onOpen, onClose }
+  return { onOpen }
 }
 
 function openButton(): HTMLButtonElement {
@@ -77,14 +75,13 @@ describe('BrowserLaunchFields', () => {
   })
 
   it('opens a blank page on the host Worker with its own network', () => {
-    const { onOpen, onClose } = renderDialog()
+    const { onOpen } = renderDialog()
     fireEvent.click(openButton())
     expect(onOpen).toHaveBeenCalledWith({
       hostWorkerId: 'w-laptop',
       networkWorkerId: '',
       url: '',
     })
-    expect(onClose).not.toHaveBeenCalled()
   })
 
   // A user who only moves the browser also moves its network, as a tab with
@@ -183,7 +180,6 @@ describe('BrowserLaunchFields', () => {
         launch={launch}
         workers={workers}
         onOpen={onOpen}
-        onClose={vi.fn()}
       />
     ))
     pickMenuValue(NETWORK, 'w-build')
@@ -246,10 +242,56 @@ describe('BrowserLaunchFields', () => {
     expect(menuOptionLabels(HOST)).toEqual(['w-laptop', 'w-build'])
   })
 
-  it('closes without opening on Cancel', () => {
-    const { onOpen, onClose } = renderDialog()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(onOpen).not.toHaveBeenCalled()
-    expect(onClose).toHaveBeenCalledOnce()
+  it('does not confirm clearing a folder when switching host Worker', () => {
+    const onOpen = vi.fn<(choice: NewBrowserTabChoice) => void>()
+    const launch = testLaunch('browser', 'w-laptop', '/repo')
+    const confirm = vi.spyOn(launch, 'confirm')
+    render(() => (
+      <BrowserLaunchFields
+        launch={launch}
+        workers={() => online('w-laptop', 'w-build')}
+        onOpen={onOpen}
+      />
+    ))
+    pickMenuValue(HOST, 'w-build')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(launch.form.workerId).toBe('w-build')
+  })
+
+  it('reads form.url directly so external edits update the URL input', () => {
+    const onOpen = vi.fn<(choice: NewBrowserTabChoice) => void>()
+    const launch = testLaunch('browser', 'w-laptop')
+    render(() => (
+      <BrowserLaunchFields
+        launch={launch}
+        workers={() => online('w-laptop', 'w-build')}
+        onOpen={onOpen}
+      />
+    ))
+    launch.edit({ url: 'http://localhost:8080' })
+    expect(screen.getByTestId('new-browser-tab-url')).toHaveValue('http://localhost:8080')
+  })
+
+  it('renders URL before Host and Network menus, and shows WorkerSetupPanel only once workersLoaded is true with 0 online workers', () => {
+    const [loaded, setLoaded] = createSignal(false)
+    const onOpen = vi.fn<(choice: NewBrowserTabChoice) => void>()
+    const launch = testLaunch('browser', '')
+    render(() => (
+      <BrowserLaunchFields
+        launch={launch}
+        workers={() => []}
+        workersLoaded={loaded}
+        onOpen={onOpen}
+      />
+    ))
+    const urlInput = screen.getByTestId('new-browser-tab-url')
+    const hostTrigger = screen.getByTestId(`${HOST}-trigger`)
+    expect(urlInput.compareDocumentPosition(hostTrigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByTestId('worker-setup-panel')).toBeNull()
+    expect(openButton().disabled).toBe(true)
+
+    setLoaded(true)
+    expect(screen.getByTestId('worker-setup-panel')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull()
   })
 })

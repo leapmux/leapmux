@@ -6,7 +6,7 @@ import { TabType, WorktreeAction } from '../../src/generated/proto/leapmux/v1/co
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { chooseGitMode, createWorkspaceAndOpenLauncherAt, loginViaToken, menuOptionTexts, openAgentLauncher, openMenu, openTerminalLauncher, openWorkspace, pickMenuOption, visibleLauncher, waitForActiveTabContext } from './helpers/ui'
+import { chooseGitMode, closeDraftTab, createWorkspaceAndOpenLauncherAt, expectPrimaryDirectory, loginViaToken, menuOptionTexts, openAgentLauncher, openMenu, openTerminalLauncher, openWorkspace, pickMenuOption, visibleLauncher, waitForActiveTabContext } from './helpers/ui'
 import { closeAgentViaAPI, inspectLastTabCloseViaAPI, waitForAgentStartupViaAPI, waitForSoleAgentViaAPI } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { addWorktree, branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, git, managedWorktreePath, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
@@ -165,12 +165,11 @@ test.describe('Worktree Git Modes', () => {
     await openAgentLauncher(page)
 
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
-    const pathInput = dialog.getByTestId('primary-directory')
 
     // The path should resolve to the original repo root, not the worktree path.
-    await expect(pathInput).toHaveText(realRepoDir)
+    await expectPrimaryDirectory(dialog, realRepoDir)
 
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 
   test('new terminal dialog defaults to repo root when opened from worktree tab', async ({
@@ -201,12 +200,11 @@ test.describe('Worktree Git Modes', () => {
     await openTerminalLauncher(page)
 
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
-    const pathInput = dialog.getByTestId('primary-directory')
 
     // The path should resolve to the original repo root, not the worktree path.
-    await expect(pathInput).toHaveText(realRepoDir)
+    await expectPrimaryDirectory(dialog, realRepoDir)
 
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 
   // ─── Git Mode: Switch to Branch ─────────────────────────────────────
@@ -317,7 +315,7 @@ test.describe('Worktree Git Modes', () => {
     // Warning about uncommitted changes should appear
     await expect(page.getByText('uncommitted changes')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 
   // ─── Git Mode: Use Existing Worktree ────────────────────────────────

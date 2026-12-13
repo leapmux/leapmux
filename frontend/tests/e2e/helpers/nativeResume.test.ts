@@ -835,7 +835,7 @@ describe('openNewAgentFor', () => {
     expect(dialogState.events).toEqual([
       'launcher',
       'worker',
-      'click:agent-provider-selector-trigger',
+      'click:launcher-model-picker-trigger',
       `click:agent-provider-option-${AgentProvider.CODEX}`,
       'working-dir:/project',
     ])
@@ -990,7 +990,7 @@ describe('reopenFromSessionPicker', () => {
     expect(dialogState.events).toEqual([
       'launcher',
       'worker',
-      'click:agent-provider-selector-trigger',
+      'click:launcher-model-picker-trigger',
       `click:agent-provider-option-${AgentProvider.GEMINI_CLI}`,
       'working-dir:/project',
       'enabled:session-select-menu-trigger',

@@ -57,7 +57,7 @@ export async function openNewAgentFor(page: Page, provider: AgentProvider, worki
     throw new Error('The Agent launcher requires a working directory.')
   const dialog = await openAgentLauncher(page)
   await waitForWorker(page)
-  await dialog.getByTestId('agent-provider-selector-trigger').click()
+  await dialog.getByTestId('launcher-model-picker-trigger').click()
   await page.getByTestId(`agent-provider-option-${provider}`).click()
   await setWorkingDir(page, workingDir)
   return dialog

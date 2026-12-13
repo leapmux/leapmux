@@ -473,14 +473,14 @@ func (m *Manager) Enqueue(ctx context.Context, input NewItem) (Snapshot, error) 
 // publication. When inputID is blank, a fresh ID is generated; otherwise the
 // caller-supplied ID is validated and stored verbatim. The caller wakes the
 // queue after it records the startup outcome.
-func (m *Manager) StageInitialMessage(ctx context.Context, tx *sql.Tx, agentID, inputID, text string, sender *AgentSender) error {
+func (m *Manager) StageInitialMessage(ctx context.Context, tx *sql.Tx, agentID, inputID, text string, attachments []Attachment, sender *AgentSender) error {
 	itemID := strings.TrimSpace(inputID)
 	if itemID == "" {
 		itemID = id.Generate()
 	}
 	prepared, err := m.store.prepareNewItemForEnqueue(NewItem{
 		ID: itemID, AgentID: agentID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
-		Sender: sender, Text: text, ReclassifyOnEdit: true,
+		Sender: sender, Text: text, Attachments: attachments, ReclassifyOnEdit: true,
 	})
 	if err != nil {
 		return err

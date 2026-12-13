@@ -121,7 +121,7 @@ describe('artifactCatalog', () => {
       .mockRejectedValueOnce(new Error('network error'))
     const unhideSpy = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema, {}))
     const notifSpy = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
-    const infoSpy = vi.spyOn(toast, 'showInfoToast').mockImplementation(() => {})
+    const infoSpy = vi.spyOn(toast, 'showInfoToast').mockImplementation(() => () => {})
 
     const wildcardRefresh = vi.fn()
     const unsubscribe = onArtifactHistoryChange('worker-1', undefined, wildcardRefresh)

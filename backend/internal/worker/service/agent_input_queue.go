@@ -103,16 +103,11 @@ func queueAttachments(attachments []*leapmuxv1.Attachment) []inputqueue.Attachme
 //
 // A missing agent passes, because the queue refuses the request for it with
 // its own error.
-func (svc *Service) prepareQueuedAttachments(agentID string, attachments []*leapmuxv1.Attachment) ([]inputqueue.Attachment, error) {
+// normalizeAttachmentsForProvider applies provider's attachment policy and
+// converts the normalized proto attachments into inputqueue.Attachment values.
+func (svc *Service) normalizeAttachmentsForProvider(provider leapmuxv1.AgentProvider, attachments []*leapmuxv1.Attachment) ([]inputqueue.Attachment, error) {
 	if len(attachments) == 0 {
 		return nil, nil
-	}
-	provider, err := svc.Queries.GetAgentProvider(bgCtx(), agentID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return queueAttachments(attachments), nil
-	}
-	if err != nil {
-		return nil, err
 	}
 	normalized, err := svc.Agents.Registry().NormalizeAttachments(provider, attachments)
 	if err != nil {
@@ -127,6 +122,20 @@ func (svc *Service) prepareQueuedAttachments(agentID string, attachments []*leap
 		}
 	}
 	return result, nil
+}
+
+func (svc *Service) prepareQueuedAttachments(agentID string, attachments []*leapmuxv1.Attachment) ([]inputqueue.Attachment, error) {
+	if len(attachments) == 0 {
+		return nil, nil
+	}
+	provider, err := svc.Queries.GetAgentProvider(bgCtx(), agentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return queueAttachments(attachments), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return svc.normalizeAttachmentsForProvider(provider, attachments)
 }
 
 func providerAttachments(attachments []inputqueue.Attachment) []*leapmuxv1.Attachment {

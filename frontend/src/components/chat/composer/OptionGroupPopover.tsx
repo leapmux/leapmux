@@ -58,6 +58,8 @@ export interface OptionGroupPopoverProps {
    * twice and be ambiguous for a test and for assistive tooling alike.
    */
   itemTestIdPrefix?: string
+  /** Called when the popover closes, so launchers can restore focus. */
+  onClose?: () => void
 }
 
 /**
@@ -230,7 +232,11 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
       // name. Without it assistive technology announces the values with nothing
       // that says which axis they set.
       aria-label={label()}
-      onToggle={setOpen}
+      onToggle={(next) => {
+        setOpen(next)
+        if (!next)
+          props.onClose?.()
+      }}
     >
       <OptionGroupMenuItems
         label={label()}

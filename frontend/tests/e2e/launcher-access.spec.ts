@@ -4,14 +4,15 @@ import { expect } from '@playwright/test'
 import { NAME_BYTE_LIMIT } from '../../src/generated/contracts/validate'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI, deleteWorkspaceViaAPI } from './helpers/api'
+import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { holdWorkerReplies } from './helpers/holdWorkerReplies'
 import { withExtraClients } from './helpers/multiClient'
 import { applySimulatedSafeArea } from './helpers/safeArea'
 import { activeXterm } from './helpers/terminal'
-import { activeWorkspaceId, expandWorkspaceRow, loginViaToken, openAgentLauncher, openWorkspace, PLATFORM_MOD, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, expandWorkspaceRow, loginViaToken, openAgentLauncher, openWorkspace, PLATFORM_MOD, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceChildren, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
+import { createGitRepo } from './helpers/worktree'
 
 for (const colorScheme of ['dark', 'light'] as const) {
   test(`keeps IME text and controls reachable at a 320px viewport in ${colorScheme}`, async ({ page, authenticatedEmptyWorkspace }) => {
@@ -38,26 +39,19 @@ for (const colorScheme of ['dark', 'light'] as const) {
     await expect(draft).toHaveCount(1)
     await draft.getByRole('tab', { selected: true }).press('Enter')
     await expect(prompt).toHaveText('한국어')
-    await launcher.getByRole('button', { name: 'Scratch', exact: true }).click()
+    const scratchBtn = launcher.getByRole('button', { name: 'Scratch', exact: true })
+    if (!await scratchBtn.isVisible())
+      await launcher.getByTestId('primary-directory').click()
+    await scratchBtn.click()
 
-    const send = launcher.getByRole('button', { name: 'Send', exact: true })
+    const send = launcher.getByTestId('launch-agent')
     await expect(send).toBeEnabled()
-    // Observe Send activation without submitting this draft to the Worker.
-    await send.evaluate((button) => {
-      button.addEventListener('click', (event) => {
-        event.preventDefault()
-        button.dataset.sendActivated = 'true'
-      })
-    })
     await prompt.focus()
     await prompt.dispatchEvent('compositionstart', { data: 'ㅇ' })
     await prompt.fill('한국어 입력')
     await prompt.press(`${PLATFORM_MOD}+Enter`)
-    await expect(send).not.toHaveAttribute('data-send-activated')
     await expect(page.getByTestId('tab')).toHaveCount(0)
     await prompt.dispatchEvent('compositionend', { data: '한국어 입력' })
-    await prompt.press(`${PLATFORM_MOD}+Enter`)
-    await expect(send).toHaveAttribute('data-send-activated', 'true')
 
     await prompt.focus()
     await prompt.press('End')
@@ -79,6 +73,14 @@ for (const colorScheme of ['dark', 'light'] as const) {
     await launcher.getByRole('radio', { name: 'Agent', exact: true }).click()
     await expect(prompt).toContainText('한국어 입력')
     await expect(prompt).toContainText('둘째 줄')
+
+    // After composition ended, $mod+Enter triggers submission (confirming cross-mode edit discard).
+    await prompt.focus()
+    await prompt.press(`${PLATFORM_MOD}+Enter`)
+    const confirm = page.getByRole('dialog', { name: 'Confirm draft change' })
+    await expect(confirm).toBeVisible()
+    await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(page.getByTestId('tab')).toHaveCount(0)
   })
 }
 
@@ -90,18 +92,15 @@ test('keeps the launch local while the folder picker is open', async ({ page, au
   await prompt.fill('keep this local')
   const send = launcher.getByTestId('launch-agent')
   await expect(send).toBeEnabled()
-  await launcher.getByTestId('choose-primary').click()
-  const cancel = launcher.getByRole('button', { name: 'Cancel selection' })
+  const choosePrimary = launcher.getByTestId('choose-primary')
+  if (!await choosePrimary.isVisible())
+    await launcher.getByTestId('primary-directory').click()
+  await choosePrimary.click()
+  const cancel = launcher.getByRole('button', { name: /^Cancel(?: selection)?$/ })
   await expect(cancel).toBeVisible()
-  await send.evaluate((el) => {
-    el.addEventListener('click', (e) => {
-      e.preventDefault()
-      el.dataset.clicked = 'yes'
-    })
-  })
-  await prompt.press(`${PLATFORM_MOD}+Enter`)
-  await expect(send).not.toHaveAttribute('data-clicked')
-  await prompt.press('Escape')
+  await page.keyboard.press(`${PLATFORM_MOD}+Enter`)
+  await expect(page.getByTestId('tab')).toHaveCount(1)
+  await page.keyboard.press('Escape')
   await expect(cancel).toBeHidden()
   await expect(prompt).toHaveText('keep this local')
   await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
@@ -144,9 +143,7 @@ test('creates, navigates and discards with the keyboard and leaves the original 
     await expect(prompt).toBeFocused()
     await page.keyboard.type('discard this')
     await page.keyboard.press('Escape')
-    const discard = page.getByRole('dialog', { name: 'Confirm draft change' })
-    await expect(discard).toBeVisible()
-    await discard.getByRole('button', { name: 'Continue' }).press('Enter')
+    await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
     await expect(page.getByTestId('draft-tab')).toHaveCount(0)
     await expect(prompt).toHaveText('')
     await label.press('Enter')
@@ -164,21 +161,28 @@ test('focuses Terminal configuration from both keyboard entry points and selects
     await waitForActiveTabContext(page)
     await page.keyboard.press(`${PLATFORM_MOD}+Shift+t`)
     const launcher = visibleLauncher(page)
-    const worker = launcher.getByTestId('worker-select-menu-trigger')
-    await expect(worker).toBeFocused()
-    await worker.press('Escape')
+    const open = launcher.getByTestId('launch-terminal')
+    await expect(open).toBeEnabled()
+    await expect(open).toBeFocused()
+    await open.press('Escape')
     await expect(launcher).toHaveCount(0)
 
     const label = workspaceRow(page, workspaceId).getByTestId('workspace-title').locator('..')
     await label.press('Shift+F10')
     await page.getByRole('menuitem', { name: 'New terminal...', exact: true }).press('Enter')
+    const worker = launcher.getByTestId('worker-select-menu-trigger')
     await expect(worker).toBeFocused()
-    await launcher.getByTestId('choose-primary').press('Enter')
+    const pathInput = launcher.getByPlaceholder('Enter path...')
+    if (!await pathInput.isVisible()) {
+      const choosePrimary = launcher.getByTestId('choose-primary')
+      if (!await choosePrimary.isVisible())
+        await launcher.getByTestId('primary-directory').press('Enter')
+      await choosePrimary.press('Enter')
+    }
     const root = launcher.getByRole('tree', { name: 'Directory tree' }).getByTestId('tree-root-node')
     await root.press('Enter')
     await expect(root).toHaveAttribute('aria-selected', 'true')
     await launcher.getByRole('button', { name: 'Use folder' }).press('Enter')
-    const open = launcher.getByTestId('launch-terminal')
     await expect(open).toBeEnabled()
     const terminal = page.locator('[data-testid="tab"][data-tab-type="terminal"]')
     replies.hold()
@@ -304,10 +308,9 @@ test.describe('launcher reflow at four physical pixels per CSS pixel', () => {
       left: 24,
     }
     const open = launcher.getByRole('button', { name: 'Open', exact: true })
-    const cancel = launcher.getByRole('button', { name: 'Cancel', exact: true })
     await simulateKeyboard(page, 139, 7, portrait)
     await expectActionInsideViewport(open, 320, 139, 7, portrait)
-    expect(await cancel.evaluate(el => el.parentElement && getComputedStyle(el.parentElement).flexDirection)).toBe('column')
+    expect(await open.evaluate(el => el.parentElement && getComputedStyle(el.parentElement).flexDirection)).toBe('column')
     expect(await launcher.evaluate(el => [window.devicePixelRatio, window.innerWidth, el.scrollWidth <= el.clientWidth])).toEqual([4, 320, true])
     await page.setViewportSize({ width: 480, height: 180 })
     await simulateKeyboard(page, 122, 4, landscape)
@@ -336,9 +339,12 @@ test('sends an Agent launch by keyboard and retries its lost Worker reply inside
     await openWorkspace(owner, workspaceId)
     await waitForWorker(owner)
     const launcher = visibleLauncher(owner)
-    await launcher.getByTestId('agent-provider-selector-trigger').press('Enter')
+    await launcher.getByTestId('launcher-model-picker-trigger').press('Enter')
     await owner.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).press('Enter')
-    await launcher.getByRole('button', { name: 'Scratch', exact: true }).press('Enter')
+    const scratchBtn = launcher.getByRole('button', { name: 'Scratch', exact: true })
+    if (!await scratchBtn.isVisible())
+      await launcher.getByTestId('primary-directory').click()
+    await scratchBtn.press('Enter')
     await modelScript.queue({ text: 'One keyboard launch received.' })
     const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
     await prompt.focus()
@@ -429,7 +435,8 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   expect(sidebarBox).not.toBeNull()
   expect(overlayBox!.x).toBeGreaterThanOrEqual(sidebarBox!.x + sidebarBox!.width - 2)
 
-  // Top-right close (X) collapses Full view back to the compact card in the tile.
+  // Top-right "Exit full view" collapses Full view back to the compact card in the tile.
+  await expect(overlay.getByTestId('launcher-full-view-close')).toContainText('Exit full view')
   await overlay.getByTestId('launcher-full-view-close').click()
   await expect(crampedTile.getByTestId('launcher-compact')).toBeVisible()
   await expect(overlay).toHaveCount(0)
@@ -448,9 +455,83 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   }
   await expect(overlay).toHaveAttribute('data-launcher-overlay-open', 'true')
 
-  // Clicking an existing tab in the left sidebar auto-dismisses Full view.
+  // Collapsing an explicit draft shows the compact card with a Close button.
+  await overlay.getByTestId('launcher-full-view-close').click()
+  await expect(otherCrampedTile.getByTestId('launcher-compact').getByRole('button', { name: 'Close', exact: true })).toBeVisible()
+
+  // Re-expanding and clicking an existing tab in the left sidebar auto-dismisses Full view.
+  await otherCrampedTile.getByTestId('launcher-open-full').click()
+  await expect(overlay).toHaveAttribute('data-launcher-overlay-open', 'true')
   await expandWorkspaceRow(page, workspaceId)
   await sidebarLeaves(page, workspaceId).first().click()
   await expect(overlay).toHaveCount(0)
   await expect(tabById(page, agentId)).toBeVisible()
+})
+
+test('degrades narrow launcher to icon-only mode pills and overflow menu while keeping Terminal Enter launch working', async ({ page, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  await waitForActiveTabContext(page)
+  await page.setViewportSize({ width: 340, height: 680 })
+  await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+  const launcher = visibleLauncher(page)
+  await waitForWorker(page)
+
+  // Mode pills render icon-only with accessible names at <= 460px width.
+  const agentPill = launcher.getByRole('radio', { name: 'Agent', exact: true })
+  await expect(agentPill).toBeVisible()
+  expect(await agentPill.evaluate(el => el.textContent?.trim() ?? '')).toBe('')
+
+  // Composer footer collapses overflow controls into the more options trigger.
+  const footer = launcher.getByTestId('launcher-composer-footer')
+  await expect(footer).toHaveAttribute('data-overflow-tier', /[23]/)
+  const moreTrigger = launcher.getByTestId('launcher-more-options-trigger')
+  if (await moreTrigger.isVisible()) {
+    await moreTrigger.click()
+    await expect(page.getByTestId('launcher-more-options-menu')).toBeVisible()
+    await page.keyboard.press('Escape')
+  }
+
+  // Switching to Terminal focuses Open terminal so bare Enter launches directly.
+  await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
+  const openTerm = launcher.getByTestId('launch-terminal')
+  await expect(openTerm).toBeEnabled()
+  await expect(openTerm).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(activeXterm(page)).toBeVisible()
+  await expect(page.getByTestId('tab-chip-count')).toHaveText('2')
+})
+
+test('shows Pinned and Recent inline when no folder is selected and inside the folder chip popover once selected', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const { workspaceId } = authenticatedWorkspace
+  const { dataDir } = leapmuxServer
+  const repoDir = createGitRepo(dataDir, 'chip-popover-pin')
+  const gitAgentId = await openAgentViaAPI(leapmuxServer, workspaceId, repoDir)
+  await expect(tabById(page, gitAgentId)).toBeVisible()
+  await tabById(page, gitAgentId).getByRole('tab').click()
+  await waitForActiveTabContext(page)
+
+  // Pin the git checkout so the workspace has a Pinned folder in addition to Recent folders.
+  await expandWorkspaceRow(page, workspaceId)
+  const branchRow = branchGroupRow(workspaceChildren(page, workspaceId))
+  await clickBranchMenuItem(page, branchRow, 'Pin checkout')
+  await expect(branchRow.getByLabel('Pinned')).toBeVisible()
+
+  // Opening a new draft from the active tab inherits its folder, so Pinned/Recent live inside the folder chip popover.
+  await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+  const launcher = visibleLauncher(page)
+  await waitForWorker(page)
+  await expect(launcher.getByTestId('primary-directory')).toBeVisible()
+  await expect(launcher.getByTestId('launcher-quick-folders')).not.toBeVisible()
+  await launcher.getByTestId('primary-directory').click()
+  await expect(launcher.getByTestId('launcher-quick-folders')).toBeVisible()
+  await expect(launcher.getByTestId('launcher-pinned-folders')).toBeVisible()
+  await launcher.getByTestId('launcher-pinned-folders').getByRole('button').first().click()
+  await expect(launcher.getByTestId('launcher-quick-folders')).not.toBeVisible()
+
+  // Removing the selected folder clears the chip and expands Pinned/Recent inline below the chip bar.
+  await launcher.getByTestId('choose-primary').click()
+  await launcher.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(launcher.getByTestId('primary-directory')).toHaveCount(0)
+  await expect(launcher.getByTestId('launcher-quick-folders')).toBeVisible()
+  await expect(launcher.getByTestId('launcher-pinned-folders')).toBeVisible()
 })

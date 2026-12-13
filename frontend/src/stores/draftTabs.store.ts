@@ -4,8 +4,11 @@ import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { GitModeIntent } from '~/hooks/useGitModeState'
 import { batch, createSignal, untrack } from 'solid-js'
-import { createStore, produce, reconcile } from 'solid-js/store'
+import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
+import { clearAttachments, clearAttachmentsWithPrefix, DRAFT_ATTACHMENT_KEY_PREFIX, draftAttachmentKey } from '~/components/chat/attachments'
+import { GitMode } from '~/hooks/useGitModeState'
 import { generateId } from '~/lib/crdt/ops'
+import { splitQuickFolderLabel } from '~/lib/paths'
 import { draftStrip, isDraftPublication } from './draftStrip'
 
 export type LaunchMode = 'agent' | 'terminal' | 'browser' | 'file'
@@ -31,6 +34,13 @@ export interface DraftSeed {
   shellStartDir?: string | undefined
 }
 
+export interface DraftAttachmentMeta {
+  id: string
+  filename: string
+  mimeType: string
+  size: number
+}
+
 export interface DraftForm {
   workerId: string
   workingDir: string
@@ -48,13 +58,21 @@ export interface DraftForm {
   url: string
   networkWorkerId: string
   shell: string
+  /** Auto-loaded default shell for this draft, used to tell user changes from defaults. */
+  initialShell?: string | undefined
   shellStartDir: string
   provider?: AgentProvider | undefined
   /** Effective provider that owns the saved startup options and resume handle. */
   lastProvider?: AgentProvider | undefined
   options: Record<string, string>
+  /** Explicit user overrides for immutable startup options (e.g., Muse startup groups). */
+  startupOptions: Record<string, string>
+  /** Lightweight metadata for in-memory pre-launch attachments (bytes live in attachments.ts cache). */
+  attachments: DraftAttachmentMeta[]
   optionsOpen: boolean
   git?: GitModeIntent | undefined
+  /** Baseline Git mode applied at open time (including sticky repo Git mode) so sticky defaults do not mark a fresh draft dirty. */
+  initialGitMode: GitMode
   resume: string
   history: boolean
   edited: boolean
@@ -73,13 +91,107 @@ export interface DraftTab extends DraftPlacement {
   phase: 'editing' | 'sending' | 'pending' | 'published'
   hidden: boolean
   implicit: boolean
+  /** True while this draft is a hidden background-launch tracking copy. */
+  detached?: boolean
   review: string
 }
 
-export function draftTabLabel(draft: DraftTab) {
-  return draft.phase === 'editing'
-    ? 'New tab'
-    : 'Pending launch'
+const DRAFT_LABEL_MAX_CHARS = 28
+const LAUNCH_MODES: readonly LaunchMode[] = ['agent', 'terminal', 'browser', 'file']
+
+function truncateDraftLabel(text: string): string {
+  const clean = text.trim()
+  if (clean.length <= DRAFT_LABEL_MAX_CHARS)
+    return clean
+  return `${clean.slice(0, DRAFT_LABEL_MAX_CHARS - 1).trimEnd()}…`
+}
+
+function formatBrowserDraftLabel(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  if (!trimmed)
+    return ''
+  try {
+    const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+      ? trimmed
+      : `http://${trimmed}`)
+    const path = parsed.pathname === '/'
+      ? ''
+      : parsed.pathname
+    return truncateDraftLabel(`${parsed.host}${path}`)
+  }
+  catch {
+    return truncateDraftLabel(trimmed)
+  }
+}
+
+export function draftTabLabel(draft: DraftTab): string {
+  if (draft.phase !== 'editing')
+    return 'Pending launch'
+  if (draft.mode === 'agent') {
+    const firstLine = draft.forms.agent.prompt
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .find(line => line.length > 0)
+    if (firstLine)
+      return truncateDraftLabel(firstLine)
+  }
+  if (draft.mode === 'browser') {
+    const snippet = formatBrowserDraftLabel(draft.forms.browser.url)
+    if (snippet)
+      return snippet
+  }
+  const activeForm = draft.forms[draft.mode]
+  if (draft.mode !== 'browser' && activeForm.directoryChoice === 'selected' && activeForm.workingDir.trim()) {
+    const { name } = splitQuickFolderLabel(activeForm.workingDir.trim())
+    if (name)
+      return truncateDraftLabel(name)
+  }
+  return 'New tab'
+}
+
+export function hasMeaningfulFormContent(f: DraftForm, origin: DraftSeed, mode: LaunchMode): boolean {
+  const dirChanged = f.directoryChoice === 'selected' && f.workingDir !== (origin.workingDir ?? '')
+  const gitChanged = (f.git?.mode ?? f.initialGitMode) !== f.initialGitMode
+  const baselineParent = origin.forkId
+    ? ''
+    : (origin.parentTabId ?? '')
+  const formParentChanged = (f.parentTabId ?? '') !== baselineParent
+  const userEditedTitle = f.generatedTitle !== true && f.title.trim() !== ''
+  switch (mode) {
+    case 'agent':
+      return f.prompt.trim() !== ''
+        || f.attachments.length > 0
+        || f.resume.trim() !== ''
+        || userEditedTitle
+        || f.additionalDirs.length > 0
+        || Object.keys(f.options).length > 0
+        || Object.keys(f.startupOptions).length > 0
+        || f.scratch
+        || dirChanged
+        || gitChanged
+        || formParentChanged
+    case 'terminal': {
+      const shellBaseline = f.initialShell ?? origin.shell ?? ''
+      const shellChanged = f.shell !== '' && f.shell !== shellBaseline
+      return f.shellStartDir.trim() !== (origin.shellStartDir ?? '').trim()
+        || userEditedTitle
+        || dirChanged
+        || gitChanged
+        || formParentChanged
+        || shellChanged
+    }
+    case 'browser':
+      return f.url.trim() !== ''
+        || (f.networkWorkerId !== '' && f.networkWorkerId !== f.workerId)
+    case 'file':
+      return false
+  }
+}
+
+export function isDraftDirty(draft: DraftTab): boolean {
+  if ((draft.parentTabId ?? null) !== (draft.origin.parentTabId ?? null))
+    return true
+  return LAUNCH_MODES.some(mode => hasMeaningfulFormContent(draft.forms[mode], draft.origin, mode))
 }
 
 type Retry = () => Promise<boolean>
@@ -114,9 +226,13 @@ function form(seed: DraftSeed): DraftForm {
     url: '',
     networkWorkerId: '',
     shell: seed.shell ?? '',
+    initialShell: seed.shell,
     shellStartDir: '',
     options: {},
+    startupOptions: {},
+    attachments: [],
     optionsOpen: !!seed.parentTabId,
+    initialGitMode: GitMode.Current,
     resume: '',
     history: !!seed.forkId,
     edited: false,
@@ -167,7 +283,21 @@ export function createDraftTabStore() {
     ? state.items.find(d => d.id === id)
     : undefined
   const selected = (tileId: string) => get(state.selected[tileId])
-  const update = (id: string, change: Partial<DraftTab>) => set('items', d => d.id === id, change)
+  const recomputeDirty = (id: string) => {
+    const d = get(id)
+    if (!d)
+      return
+    const nextDirty = isDraftDirty(d)
+    if (d.dirty !== nextDirty)
+      set('items', item => item.id === id, 'dirty', nextDirty)
+  }
+  const update = (id: string, change: Partial<DraftTab>) => {
+    batch(() => {
+      set('items', d => d.id === id, change)
+      if ('parentTabId' in change || 'forms' in change || 'origin' in change)
+        recomputeDirty(id)
+    })
+  }
   const selectDraft = (id: string) => {
     const d = get(id)
     if (!d)
@@ -203,11 +333,28 @@ export function createDraftTabStore() {
       && d.origin.workspaceId === seed.workspaceId && d.origin.workerId === seed.workerId && d.origin.workingDir === seed.workingDir
       && d.origin.parentTabId === seed.parentTabId && d.origin.checkoutPinId === seed.checkoutPinId
       && d.origin.shell === seed.shell && d.origin.shellStartDir === seed.shellStartDir
-      && d.origin.showInventory === seed.showInventory && d.origin.provider === seed.provider && d.origin.forkId === seed.forkId && d.origin.exact === seed.exact)
+      && d.origin.showInventory === seed.showInventory && d.origin.provider === seed.provider && d.origin.forkId === seed.forkId
+      && d.origin.exact === seed.exact && d.origin.stickyKey === seed.stickyKey)
     if (existing) {
       update(existing.id, { implicit: false })
       selectDraft(existing.id)
       return existing
+    }
+    if (tabs.length === 0) {
+      const tileDrafts = state.items.filter(d => d.tileId === seed.tileId)
+      const sole = tileDrafts.length === 1
+        ? tileDrafts[0]
+        : undefined
+      if (sole && !sole.dirty && sole.phase === 'editing' && !sole.review) {
+        const replacement = newDraft(seed, state.generation)
+        batch(() => {
+          set('items', items => items.map(item => (item.id === sole.id
+            ? replacement
+            : item)))
+          selectDraft(replacement.id)
+        })
+        return get(replacement.id)!
+      }
     }
     const displayed = displayedItem(seed.tileId, tabs.find(tab => tab.id === activeId), tabs)
     const current = displayed?.kind === 'draft'
@@ -216,14 +363,26 @@ export function createDraftTabStore() {
     const displayedTabId = displayed?.kind === 'crdt'
       ? displayed.tab.id
       : undefined
-    const left = tabs.findIndex(t => t.id === displayedTabId)
+    const left = displayedTabId !== undefined
+      ? tabs.findIndex(t => t.id === displayedTabId)
+      : -1
     const draft = newDraft(seed, state.generation)
-    draft.leftId = current ? current.leftId : tabs[left]?.id
-    draft.rightId = current
-      ? current.rightId
-      : tabs[left + 1]?.id
+    if (current) {
+      draft.leftId = current.leftId
+      draft.rightId = current.rightId
+    }
+    else if (left >= 0) {
+      draft.leftId = tabs[left]?.id
+      draft.rightId = tabs[left + 1]?.id
+    }
+    else if (tabs.length > 0) {
+      draft.leftId = tabs[tabs.length - 1]?.id
+      draft.rightId = undefined
+    }
     const strip = stripForTile(seed.tileId, tabs)
-    const following = strip[strip.findIndex(item => item.kind === 'crdt' && item.tab.id === displayedTabId) + 1]
+    const following = left >= 0
+      ? strip[strip.findIndex(item => item.kind === 'crdt' && item.tab.id === displayedTabId) + 1]
+      : undefined
     const index = current
       ? state.items.indexOf(current) + 1
       : following?.kind === 'draft'
@@ -255,17 +414,114 @@ export function createDraftTabStore() {
     const d = get(id)
     if (d?.phase !== 'editing')
       return
+    const mode = d.mode
+    const currentForm = d.forms[mode]
+    const nextPatch: Partial<DraftForm> = { ...patch }
+    if (!user && patch.shell !== undefined && currentForm.shell === '' && currentForm.initialShell === undefined)
+      nextPatch.initialShell = patch.shell
     batch(() => {
       if (user)
         promote(id)
-      set('items', item => item.id === id, 'forms', d.mode, { ...patch, edited: user || d.forms[d.mode].edited })
-      if (user)
-        update(id, { dirty: true })
+      set('items', item => item.id === id, 'forms', mode, nextPatch)
+      const updated = get(id)
+      if (!updated)
+        return
+      const edited = hasMeaningfulFormContent(updated.forms[mode], updated.origin, mode)
+      if (updated.forms[mode].edited !== edited)
+        set('items', item => item.id === id, 'forms', mode, 'edited', edited)
+      const dirty = isDraftDirty(updated)
+      if (updated.dirty !== dirty)
+        set('items', item => item.id === id, 'dirty', dirty)
     })
+  }
+  function restoreDraft(snapshot: DraftTab, wasSelected: boolean) {
+    if (get(snapshot.id))
+      return get(snapshot.id)!
+    const restored: DraftTab = {
+      ...snapshot,
+      generation: state.generation,
+      hidden: false,
+      implicit: false,
+      phase: 'editing',
+    }
+    for (const mode of LAUNCH_MODES)
+      restored.forms[mode].edited = hasMeaningfulFormContent(restored.forms[mode], restored.origin, mode)
+    restored.dirty = isDraftDirty(restored)
+    batch(() => {
+      set('items', items => [...items, restored])
+      if (wasSelected)
+        selectDraft(restored.id)
+    })
+    return get(restored.id)!
+  }
+  function hydratePersisted(snapshot: {
+    items: DraftTab[]
+    selected: Record<string, string>
+    recovered: { id: string, text: string }[]
+  }) {
+    batch(() => {
+      const existingIds = new Set(state.items.map(item => item.id))
+      const added: DraftTab[] = []
+      for (const raw of snapshot.items) {
+        if (existingIds.has(raw.id))
+          continue
+        existingIds.add(raw.id)
+        const restored: DraftTab = {
+          ...raw,
+          generation: state.generation,
+          phase: 'editing',
+          hidden: false,
+        }
+        for (const mode of LAUNCH_MODES)
+          restored.forms[mode].edited = hasMeaningfulFormContent(restored.forms[mode], restored.origin, mode)
+        restored.dirty = isDraftDirty(restored)
+        added.push(restored)
+      }
+      if (added.length) {
+        set('items', items => [
+          ...added,
+          ...items,
+        ])
+      }
+      const allIds = new Set(state.items.map(item => item.id))
+      for (const [tileId, draftId] of Object.entries(snapshot.selected)) {
+        if (!allIds.has(draftId))
+          continue
+        // Never override a tile where the user already selected a tab or opened a draft while load was in flight.
+        if (tileSelectionVersions.has(tileId) || state.selected[tileId])
+          continue
+        set('selected', tileId, draftId)
+      }
+      if (snapshot.recovered.length) {
+        const seenRecovered = new Set(state.recovered.map(r => r.id))
+        const extra = snapshot.recovered.filter(r => !seenRecovered.has(r.id))
+        if (extra.length) {
+          set('recovered', rows => [
+            ...rows,
+            ...extra,
+          ])
+        }
+      }
+    })
+  }
+  function exportPersisted() {
+    const items = state.items.filter(d => d.phase === 'editing' && !d.detached && (!d.implicit || d.dirty))
+    const ids = new Set(items.map(d => d.id))
+    const selectedMap: Record<string, string> = {}
+    for (const [tileId, draftId] of Object.entries(state.selected)) {
+      if (draftId && ids.has(draftId))
+        selectedMap[tileId] = draftId
+    }
+    return {
+      items,
+      selected: selectedMap,
+      recovered: state.recovered.map(row => ({ id: row.id, text: row.text })),
+    }
   }
   function remove(id: string) {
     const d = get(id)
     retries.delete(id)
+    clearAttachments(draftAttachmentKey(id))
     if (!d)
       return
     batch(() => {
@@ -394,15 +650,39 @@ export function createDraftTabStore() {
     })
   }
   function deleteWorkspace(workspaceId: string) {
-    for (const d of state.items.filter(d => d.workspaceId === workspaceId)) {
-      if (d.forms.agent.prompt) {
-        set('recovered', rows => [
-          ...rows,
-          { id: d.id, text: d.forms.agent.prompt },
-        ])
+    const targets = state.items.filter(d => d.workspaceId === workspaceId)
+    if (!targets.length)
+      return
+    batch(() => {
+      for (const d of targets) {
+        const salvaged: { id: string, text: string }[] = []
+        if (d.forms.agent.prompt.trim())
+          salvaged.push({ id: d.id, text: d.forms.agent.prompt })
+        if (d.forms.browser.url.trim()) {
+          salvaged.push({
+            id: salvaged.length
+              ? `${d.id}:browser`
+              : d.id,
+            text: d.forms.browser.url,
+          })
+        }
+        if (d.forms.terminal.edited && d.forms.terminal.shellStartDir.trim()) {
+          salvaged.push({
+            id: salvaged.length
+              ? `${d.id}:terminal`
+              : d.id,
+            text: d.forms.terminal.shellStartDir,
+          })
+        }
+        if (salvaged.length) {
+          set('recovered', rows => [
+            ...rows,
+            ...salvaged,
+          ])
+        }
+        remove(d.id)
       }
-      remove(d.id)
-    }
+    })
   }
   function originFor(d: DraftTab): DraftOrigin {
     const version = selectionVersion
@@ -426,6 +706,37 @@ export function createDraftTabStore() {
       onEnded: () => remove(d.id),
     }
   }
+  function spawnDetachedAttempt(fromDraftId: string): DraftTab | undefined {
+    const source = get(fromDraftId)
+    if (!source)
+      return undefined
+    const cloned = structuredClone(unwrap(source))
+    const detached: DraftTab = {
+      ...cloned,
+      id: generateId(),
+      generation: state.generation,
+      hidden: true,
+      implicit: false,
+      detached: true,
+      phase: 'editing',
+      preparedTabId: undefined,
+      preparedType: undefined,
+      preparedWorker: undefined,
+    }
+    set('items', items => [...items, detached])
+    return get(detached.id)
+  }
+  function resetAfterBackgroundLaunch(id: string) {
+    const d = get(id)
+    if (!d)
+      return
+    edit(id, {
+      prompt: '',
+      attachments: [],
+      resume: '',
+      error: '',
+    }, false)
+  }
   function fail(id: string, message: string, definitive: boolean) {
     const d = get(id)
     if (!d)
@@ -437,6 +748,22 @@ export function createDraftTabStore() {
         return
       }
       retries.delete(id)
+      if (d.detached) {
+        const keepVisible = d.mode === 'agent' && (d.forms.agent.prompt.trim() !== '' || d.forms.agent.attachments.length > 0)
+        if (!keepVisible) {
+          remove(id)
+          return
+        }
+        update(id, {
+          phase: 'editing',
+          hidden: false,
+          detached: false,
+          preparedTabId: undefined,
+          preparedType: undefined,
+          preparedWorker: undefined,
+        })
+        return
+      }
       update(id, {
         phase: 'editing',
         hidden: false,
@@ -457,6 +784,7 @@ export function createDraftTabStore() {
     selectionVersion++
     retries.clear()
     tileSelectionVersions.clear()
+    clearAttachmentsWithPrefix(DRAFT_ATTACHMENT_KEY_PREFIX)
     batch(() => {
       setLocalCloses([])
       set('selected', reconcile({}))
@@ -475,6 +803,9 @@ export function createDraftTabStore() {
     selectReal,
     selectDraft,
     closeDraft,
+    restoreDraft,
+    hydratePersisted,
+    exportPersisted,
     remove,
     edit,
     update,
@@ -489,7 +820,10 @@ export function createDraftTabStore() {
     recoveredText: () => state.recovered,
     discardText: (id: string) => set('recovered', rows => rows.filter(row => row.id !== id)),
     hasEdits: () => state.recovered.length > 0 || state.items.some(d => d.dirty || d.phase !== 'editing'),
+    hasUnsavedAttachments: () => state.items.some(d => d.phase === 'editing' && d.forms.agent.attachments.length > 0),
     originFor,
+    spawnDetachedAttempt,
+    resetAfterBackgroundLaunch,
     fail,
     recoverAttempt,
     clearAccount,

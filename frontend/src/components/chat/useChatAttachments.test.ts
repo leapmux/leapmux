@@ -435,4 +435,13 @@ describe('useChatAttachments', () => {
       forgetAgentAttachments('restricted-audio')
     }
   })
+
+  it('refuses attachments past the 100-file per-message cap', async () => {
+    const { state } = attachmentDraft()
+    const files = Array.from({ length: 101 }, (_, i) => new File(['a'], `f-${i}.txt`, { type: 'text/plain' }))
+    const added = await state.addFiles(files)
+    expect(added).toBe(100)
+    expect(state.attachments()).toHaveLength(100)
+    expect(showWarnToast).toHaveBeenCalledWith(expect.stringContaining('100'))
+  })
 })

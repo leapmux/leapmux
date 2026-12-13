@@ -557,3 +557,11 @@ export const draftTabIcon = style({
   height: '16px',
   color: 'var(--muted-foreground)',
 })
+
+export const draftDirtyDot = style({
+  width: '6px',
+  height: '6px',
+  borderRadius: 'var(--radius-full)',
+  backgroundColor: 'var(--primary)',
+  flexShrink: 0,
+})

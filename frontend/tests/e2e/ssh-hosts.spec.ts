@@ -41,6 +41,7 @@ import { createServerOutput } from './helpers/serverOutput'
 import { startSshFixture, waitForWorkerSshEnabled } from './helpers/sshFixture'
 import { activeXterm, getTerminalText, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import {
+  closeDraftTab,
   createEmptyWorkspaceViaUI,
   expandSidebarSection,
   expectAssistantAnswer,
@@ -167,7 +168,7 @@ async function openTerminalOnSshWorker(page: Page, hostLabel: string, workspaceT
 
 /** Select Claude Code in the Agent launcher. */
 async function selectClaudeProvider(dialog: Locator): Promise<void> {
-  const trigger = dialog.getByTestId('agent-provider-selector-trigger')
+  const trigger = dialog.getByTestId('launcher-model-picker-trigger')
   await expect(trigger).toBeEnabled()
   const text = await trigger.textContent()
   if (text && text.includes('Claude Code'))
@@ -628,7 +629,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await openAgentLauncher(page)
     const agentDialog = visibleLauncher(page)
     await expect(agentDialog.getByTestId('worker-select-menu-trigger')).toContainText('SSH Staging')
-    await agentDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await closeDraftTab(page)
     await expect(agentDialog).toHaveCount(0)
 
     // 4. The Terminal launcher opens an interactive PTY on the SSH Worker.
@@ -1142,7 +1143,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     const wsBox = await workspaceDialog.boundingBox()
     expect(wsBox).not.toBeNull()
     expect(wsBox!.height).toBeLessThan(550)
-    expect(wsBox!.width).toBeLessThanOrEqual(600)
+    expect(wsBox!.width).toBeLessThanOrEqual(700)
   })
 
   zeroGatewayTest('offers inline local Worker activation in Desktop Distributed mode across SSH, Register, and New workspace dialogs', async ({ page, server }) => {

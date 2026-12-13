@@ -5,21 +5,30 @@ import type { DirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import type { WorkerDialog } from '~/hooks/useWorkerDialog'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import Box from 'lucide-solid/icons/box'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Clock from 'lucide-solid/icons/clock'
 import Folder from 'lucide-solid/icons/folder'
 import Pin from 'lucide-solid/icons/pin'
 import Plus from 'lucide-solid/icons/plus'
-import { batch, createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { workerPrivate } from '~/api/workerRpc'
+import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
+import { Tooltip } from '~/components/common/Tooltip'
 import { GitMode } from '~/hooks/useGitModeState'
 import { storageAccountId } from '~/lib/browserStorage'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatErrorMessage } from '~/lib/errors'
+import { splitQuickFolderLabel } from '~/lib/paths'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { DirectorySelector } from './DirectorySelector'
+import * as contextCss from './LauncherContextBar.css'
 import * as css from './TabLauncher.css'
 import { loadLaunchDirectory } from './useLauncher'
+
+export { splitQuickFolderLabel }
+
+export const QUICK_FOLDER_PREVIEW_LIMIT = 4
 
 export function changeDirectories(roots: { workingDir: string, additionalDirs: string[] }, action: 'remove' | 'promote', index: number) {
   const additionalDirs = [...roots.additionalDirs]
@@ -70,6 +79,7 @@ export function useLaunchLocation(binding: LaunchBinding, dialog: WorkerDialog) 
           additionalDirs: [],
           scratch: false,
           options: {},
+          startupOptions: {},
           shell: '',
           shellStartDir: '',
           provider: undefined,
@@ -79,7 +89,8 @@ export function useLaunchLocation(binding: LaunchBinding, dialog: WorkerDialog) 
         worker.setWorkerId(id)
       })
     }
-    if (form.scratch || form.additionalDirs.length || worker.workingDir())
+    const hasCustomGit = (form.git?.mode ?? form.initialGitMode) !== form.initialGitMode
+    if (form.directoryChoice === 'selected' || form.additionalDirs.length > 0 || form.scratch || hasCustomGit)
       binding.confirm('Changing Workers clears the current directory grants and Git options.', change)
     else
       change()
@@ -163,6 +174,8 @@ export const LaunchDirectories: Component<{
   agent?: boolean
   additionalDirectoryCapability?: AdditionalDirectoryCapability
   retryProviderDiscovery?: () => void
+  layout?: 'card' | 'chip'
+  onClose?: () => void
 }> = (props) => {
   const [picker, setPicker] = createSignal<'primary' | 'extra'>()
   const [path, setPath] = createSignal('')
@@ -170,12 +183,34 @@ export const LaunchDirectories: Component<{
   const [inventory, setInventory] = createSignal<ScratchFolder[]>()
   const [afterId, setAfterId] = createSignal('')
   const [busy, setBusy] = createSignal(false)
+  const [showAllPins, setShowAllPins] = createSignal(false)
+  const [showAllRecent, setShowAllRecent] = createSignal(false)
+  let folderPopoverEl: HTMLElement | undefined
   const form = () => props.binding.form
   const showAddFolder = () => props.agent && !!form().workingDir && form().directoryChoice !== 'retained'
+  const showingPicker = () => Boolean(picker() || (!form().workingDir && !form().scratch))
+  const pinnedPaths = createMemo(() => new Set(props.binding.pins.map(pin => pin.path)))
+  const recentDirs = createMemo(() => props.binding.recent.filter(dir => !pinnedPaths().has(dir)))
+  const hasQuickFolders = () => props.binding.pins.length > 0 || recentDirs().length > 0
+  const normalizedPath = () => {
+    const raw = path()
+    // Preserve exact POSIX paths with trailing spaces picked from the directory
+    // tree (e.g. `/.exact `), while trimming surrounding whitespace on inputs
+    // pasted or typed with leading spaces (e.g. ` /repo `).
+    return raw.trimStart() !== raw
+      ? raw.trim()
+      : raw
+  }
   const closePicker = () => {
     setPicker(undefined)
     setPath('')
     setError('')
+    try {
+      folderPopoverEl?.hidePopover()
+    }
+    catch {
+      // Popover already closed or unmounted.
+    }
   }
   let request: AbortController | undefined
   createEffect(on(() => props.location.workerId(), () => {
@@ -183,6 +218,8 @@ export const LaunchDirectories: Component<{
     setInventory(undefined)
     setAfterId('')
     setBusy(false)
+    setShowAllPins(false)
+    setShowAllRecent(false)
     closePicker()
   }))
   onCleanup(() => request?.abort())
@@ -273,224 +310,592 @@ export const LaunchDirectories: Component<{
     else
       select()
   }
-  return (
-    <section class={css.section} aria-label="Working folders">
-      <div class={css.sectionHeader}>
-        <span class={css.sectionOverline}>Working folders</span>
-        <div class={css.headerActions}>
-          <Show when={!form().workingDir && !form().scratch}>
-            <button data-testid="choose-primary" class={`outline ${css.compactActionButton}`} type="button" onClick={() => pick('primary')}>
-              <Icon icon={Folder} size="xs" />
-              Choose folder
-            </button>
-          </Show>
-          <Show when={props.agent && !form().scratch && !form().resume && !(props.binding.draft.origin.forkId && form().history)}>
-            <button type="button" class={`outline ${css.compactActionButton}`} onClick={scratch}>
-              <Icon icon={Box} size="xs" />
-              Scratch
-            </button>
-          </Show>
-          <Show when={showAddFolder()}>
-            <button type="button" class={`outline ${css.compactActionButton}`} disabled={!canLaunchWithAdditionalDirs(props.additionalDirectoryCapability)} onClick={() => pick('extra')}>
-              <Icon icon={Plus} size="xs" />
-              Add folder
-            </button>
-          </Show>
-        </div>
-      </div>
-
-      <div class={css.card}>
-        <Show when={form().scratch}>
-          <div class={css.scratchBanner}>
-            <div class={css.scratchTitle}>
-              <Icon icon={Box} size="sm" />
-              Scratch on this Worker
-            </div>
-            <p class={css.subtleNote}>Start in a new folder on this Worker. Files remain after you close the tab.</p>
-            <div class={css.folderActions}>
-              <button data-testid="choose-primary" class={`outline ${css.compactActionButton}`} type="button" onClick={() => pick('primary')}>
-                <Icon icon={Folder} size="xs" />
-                Choose folder
-              </button>
+  const isFolderSelected = (dir: string, pinId = '') => (
+    (form().workingDir === dir && (!pinId || !form().checkoutPinId || form().checkoutPinId === pinId))
+    || form().additionalDirs.includes(dir)
+  )
+  const renderQuickFolders = (inPicker: boolean) => (
+    <Show when={hasQuickFolders()}>
+      <div
+        class={inPicker
+          ? css.suggestionGridInPicker
+          : css.suggestionGrid}
+        data-testid="launcher-quick-folders"
+      >
+        <Show when={props.binding.pins.length > 0}>
+          <div class={css.suggestionColumn} data-testid="launcher-pinned-folders">
+            <span class={css.sectionOverline}>Pinned</span>
+            <For each={showAllPins()
+              ? props.binding.pins
+              : props.binding.pins.slice(0, QUICK_FOLDER_PREVIEW_LIMIT)}
+            >
+              {(pin) => {
+                const label = splitQuickFolderLabel(pin.path)
+                return (
+                  <Tooltip text={pin.path}>
+                    <button
+                      type="button"
+                      class={`outline ${css.suggestionButton}`}
+                      data-active={isFolderSelected(pin.path, pin.pinId)
+                        ? 'true'
+                        : 'false'}
+                      onClick={() => choose(pin.path, pin.pinId)}
+                    >
+                      <span class={css.suggestionIconSlot}>
+                        <Icon icon={Pin} size="xs" class={css.suggestionIcon} />
+                      </span>
+                      <span class={css.suggestionText}>
+                        <span class={css.suggestionName}>{label.name}</span>
+                        <Show when={label.parent}>
+                          <span class={css.suggestionPath}>{label.parent}</span>
+                        </Show>
+                      </span>
+                    </button>
+                  </Tooltip>
+                )
+              }}
+            </For>
+            <Show when={props.binding.pins.length > QUICK_FOLDER_PREVIEW_LIMIT}>
               <button
                 type="button"
-                class={`outline ${css.compactActionButton}`}
-                disabled={busy()}
-                onClick={() => {
-                  setInventory(undefined)
-                  setAfterId('')
-                  void list()
-                }}
+                class={css.suggestionToggle}
+                onClick={() => setShowAllPins(open => !open)}
               >
-                <Icon icon={Clock} size="xs" />
-                Previous Scratch folders
+                {showAllPins()
+                  ? 'Show fewer'
+                  : `Show all (${props.binding.pins.length})`}
               </button>
-            </div>
-          </div>
-        </Show>
-
-        <Show when={form().workingDir}>
-          <div class={css.folderRow}>
-            <div class={css.folderIdentity}>
-              <Icon icon={Folder} size="sm" class={css.folderIcon} />
-              <span data-testid="primary-directory" class={css.path}>{form().workingDir}</span>
-              <span class={css.roleBadge}>Primary</span>
-            </div>
-            <div class={css.folderActions}>
-              <button data-testid="choose-primary" class={`outline ${css.compactActionButton}`} type="button" onClick={() => pick('primary')}>
-                Change
-              </button>
-              <button type="button" class={`outline ${css.compactActionButton}`} disabled={!!form().additionalDirs.length} onClick={() => change('remove', -1)}>
-                Remove
-              </button>
-            </div>
-          </div>
-        </Show>
-
-        <For each={form().additionalDirs}>
-          {(dir, index) => (
-            <div class={css.folderRowDivided}>
-              <div class={css.folderIdentity}>
-                <Icon icon={Folder} size="sm" class={css.folderIcon} />
-                <span class={css.path}>{dir}</span>
-                <span class={css.roleBadge}>Additional</span>
-              </div>
-              <div class={css.folderActions}>
-                <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => change('promote', index())}>Make primary</button>
-                <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => change('remove', index())}>Remove</button>
-              </div>
-            </div>
-          )}
-        </For>
-
-        <Show when={props.agent && form().additionalDirs.length > 0}>
-          <p class={css.subtleNote}>Agent permissions apply to every folder. Nested folders can overlap. Git and session discovery use the primary folder.</p>
-          <Show when={props.additionalDirectoryCapability === 'unsupported'}>
-            <div class={css.alertBanner} role="alert">
-              <span>Change provider or use only the primary folder.</span>
-              <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => props.binding.edit({ additionalDirs: [] })}>Use primary only</button>
-            </div>
-          </Show>
-          <Show when={props.additionalDirectoryCapability === 'startup'}>
-            <p class={css.statusBanner} role="status">The provider checks additional folders at startup.</p>
-          </Show>
-        </Show>
-
-        <Show when={showAddFolder() || (props.agent && form().additionalDirs.length > 0)}>
-          <Show when={props.additionalDirectoryCapability === 'checking'}>
-            <p class={css.statusBanner} role="status">Checking additional folder support…</p>
-          </Show>
-          <Show when={props.additionalDirectoryCapability === 'unknown'}>
-            <div class={css.statusBanner} role="status">
-              <span>Additional folder support is unknown.</span>
-              <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => props.retryProviderDiscovery?.()}>Retry checking folder support</button>
-            </div>
-          </Show>
-        </Show>
-
-        <Show when={picker() || (!form().workingDir && !form().scratch)}>
-          <div class={css.picker}>
-            <DirectorySelector
-              shortcutActive={props.binding.shortcutsActive}
-              tree={props.tree}
-              repoGitStore={props.repoGitStore}
-              state={{
-                workerId: props.location.workerId,
-                workingDir: path,
-                setWorkingDir: setPath,
-              }}
-            />
-            <div class={css.pickerFooter}>
-              <Show when={picker()}>
-                <button type="button" class="outline" data-cancel-folder-selection="" onClick={closePicker}>Cancel selection</button>
-              </Show>
-              <button type="button" disabled={!path().trim()} onClick={() => choose(path())}>Use folder</button>
-            </div>
-          </div>
-        </Show>
-
-        <Show when={props.agent && !form().scratch}>
-          <div class={css.scratchInventoryTriggerRow}>
-            <Show when={form().workingDir && form().additionalDirs.length === 0} fallback={<span />}>
-              <span class={css.subtleNote}>Git and session discovery use the primary folder.</span>
             </Show>
-            <button
-              type="button"
-              class={css.subtleGhostAction}
-              disabled={busy()}
-              onClick={() => {
-                setInventory(undefined)
-                setAfterId('')
-                void list()
-              }}
+          </div>
+        </Show>
+        <Show when={recentDirs().length > 0}>
+          <div class={css.suggestionColumn} data-testid="launcher-recent-folders">
+            <span class={css.sectionOverline}>Recent</span>
+            <For each={showAllRecent()
+              ? recentDirs()
+              : recentDirs().slice(0, QUICK_FOLDER_PREVIEW_LIMIT)}
             >
-              <Icon icon={Clock} size="xs" />
-              Previous Scratch folders
-            </button>
+              {(dir) => {
+                const label = splitQuickFolderLabel(dir)
+                return (
+                  <Tooltip text={dir}>
+                    <button
+                      type="button"
+                      class={`outline ${css.suggestionButton}`}
+                      data-active={isFolderSelected(dir)
+                        ? 'true'
+                        : 'false'}
+                      onClick={() => choose(dir)}
+                    >
+                      <span class={css.suggestionIconSlot}>
+                        <Icon icon={Clock} size="xs" class={css.suggestionIcon} />
+                      </span>
+                      <span class={css.suggestionText}>
+                        <span class={css.suggestionName}>{label.name}</span>
+                        <Show when={label.parent}>
+                          <span class={css.suggestionPath}>{label.parent}</span>
+                        </Show>
+                      </span>
+                    </button>
+                  </Tooltip>
+                )
+              }}
+            </For>
+            <Show when={recentDirs().length > QUICK_FOLDER_PREVIEW_LIMIT}>
+              <button
+                type="button"
+                class={css.suggestionToggle}
+                onClick={() => setShowAllRecent(open => !open)}
+              >
+                {showAllRecent()
+                  ? 'Show fewer'
+                  : `Show all (${recentDirs().length})`}
+              </button>
+            </Show>
           </div>
         </Show>
       </div>
+    </Show>
+  )
+  const canShowScratchButton = () =>
+    Boolean(props.agent && !form().scratch && !form().resume && !(props.binding.draft.origin.forkId && form().history))
+  const primaryChipLabel = () => {
+    if (form().scratch)
+      return 'Scratch'
+    const dir = form().workingDir
+    if (!dir)
+      return 'Choose folder'
+    return splitQuickFolderLabel(dir).name || dir
+  }
+  const hasSecondaryDirectoryRow = () =>
+    Boolean(
+      form().additionalDirs.length > 0
+      || showAddFolder()
+      || canShowScratchButton(),
+    )
 
-      <Show when={props.agent && inventory()}>
-        {rows => (
+  return (
+    <Show
+      when={props.layout === 'chip'}
+      fallback={(
+        <section class={css.section} aria-label="Working folders">
+          <div class={css.sectionHeader}>
+            <span class={css.sectionOverline}>Working folders</span>
+            <div class={css.headerActions}>
+              <Show when={!form().workingDir && !form().scratch && !showingPicker()}>
+                <button data-testid="choose-primary" class={`outline ${css.compactActionButton}`} type="button" onClick={() => pick('primary')}>
+                  <Icon icon={Folder} size="xs" />
+                  Choose folder
+                </button>
+              </Show>
+              <Show when={canShowScratchButton()}>
+                <button type="button" class={`outline ${css.compactActionButton}`} onClick={scratch}>
+                  <Icon icon={Box} size="xs" />
+                  Scratch
+                </button>
+              </Show>
+              <Show when={showAddFolder()}>
+                <button type="button" class={`outline ${css.compactActionButton}`} disabled={!canLaunchWithAdditionalDirs(props.additionalDirectoryCapability)} onClick={() => pick('extra')}>
+                  <Icon icon={Plus} size="xs" />
+                  Add folder
+                </button>
+              </Show>
+            </div>
+          </div>
+
           <div class={css.card}>
-            <p class={css.subtleNote}>These folders stay on this Worker after close. Open a folder to view its files in Files.</p>
-            <For each={rows()} fallback={<span class={css.subtleNote}>No retained folders found.</span>}>
-              {folder => (
-                <div class={css.inventoryRow}>
-                  <button type="button" class={`outline ${css.inventoryPathButton}`} onClick={() => choose(folder.path, '', true)}>
-                    <Icon icon={Folder} size="xs" class={css.suggestionIcon} />
-                    <span>{folder.path}</span>
+            <Show when={form().scratch}>
+              <div class={css.scratchBanner}>
+                <div class={css.scratchTitle}>
+                  <Icon icon={Box} size="sm" />
+                  Scratch on this Worker
+                </div>
+                <p class={css.subtleNote}>Start in a new folder on this Worker. Files remain after you close the tab.</p>
+                <div class={css.folderActions}>
+                  <button data-testid="choose-primary" class={`outline ${css.compactActionButton}`} type="button" onClick={() => pick('primary')}>
+                    <Icon icon={Folder} size="xs" />
+                    Choose folder
                   </button>
-                  <button type="button" class={`outline ${css.compactActionButton}`} aria-label={`Copy path for ${folder.path}`} onClick={() => void copyTextToClipboard(folder.path)}>Copy path</button>
+                  <button
+                    type="button"
+                    class={`outline ${css.compactActionButton}`}
+                    disabled={busy()}
+                    onClick={() => {
+                      setInventory(undefined)
+                      setAfterId('')
+                      void list()
+                    }}
+                  >
+                    <Icon icon={Clock} size="xs" />
+                    Previous Scratch folders
+                  </button>
+                </div>
+              </div>
+            </Show>
+
+            <Show when={form().workingDir}>
+              <div class={css.folderRow}>
+                <div class={css.folderIdentity}>
+                  <Icon icon={Folder} size="sm" class={css.folderIcon} />
+                  <span data-testid="primary-directory" class={css.path}>{form().workingDir}</span>
+                  <span class={css.roleBadge}>Primary</span>
+                </div>
+                <div class={css.folderActions}>
+                  <button data-testid="choose-primary" class={`outline ${css.compactActionButton}`} type="button" onClick={() => pick('primary')}>
+                    Change
+                  </button>
+                  <button type="button" class={`outline ${css.compactActionButton}`} disabled={!!form().additionalDirs.length} onClick={() => change('remove', -1)}>
+                    Remove
+                  </button>
+                </div>
+              </div>
+            </Show>
+
+            <For each={form().additionalDirs}>
+              {(dir, index) => (
+                <div class={css.folderRowDivided}>
+                  <div class={css.folderIdentity}>
+                    <Icon icon={Folder} size="sm" class={css.folderIcon} />
+                    <span class={css.path}>{dir}</span>
+                    <span class={css.roleBadge}>Additional</span>
+                  </div>
+                  <div class={css.folderActions}>
+                    <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => change('promote', index())}>Make primary</button>
+                    <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => change('remove', index())}>Remove</button>
+                  </div>
                 </div>
               )}
             </For>
-            <Show when={afterId()}>
-              <div>
-                <button type="button" class={`outline ${css.compactActionButton}`} disabled={busy()} onClick={() => void list()}>More folders</button>
+
+            <Show when={props.agent && form().additionalDirs.length > 0}>
+              <p class={css.subtleNote}>Agent permissions apply to every folder. Nested folders can overlap. Git and session discovery use the primary folder.</p>
+              <Show when={props.additionalDirectoryCapability === 'unsupported'}>
+                <div class={css.alertBanner} role="alert">
+                  <span>Change provider or use only the primary folder.</span>
+                  <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => props.binding.edit({ additionalDirs: [] })}>Use primary only</button>
+                </div>
+              </Show>
+              <Show when={props.additionalDirectoryCapability === 'startup'}>
+                <p class={css.statusBanner} role="status">The provider checks additional folders at startup.</p>
+              </Show>
+            </Show>
+
+            <Show when={showAddFolder() || (props.agent && form().additionalDirs.length > 0)}>
+              <Show when={props.additionalDirectoryCapability === 'checking'}>
+                <p class={css.statusBanner} role="status">Checking additional folder support…</p>
+              </Show>
+              <Show when={props.additionalDirectoryCapability === 'unknown'}>
+                <div class={css.statusBanner} role="status">
+                  <span>Additional folder support is unknown.</span>
+                  <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => props.retryProviderDiscovery?.()}>Retry checking folder support</button>
+                </div>
+              </Show>
+            </Show>
+
+            <Show when={showingPicker()}>
+              {renderQuickFolders(true)}
+              <div class={css.picker}>
+                <DirectorySelector
+                  shortcutActive={props.binding.shortcutsActive}
+                  tree={props.tree}
+                  repoGitStore={props.repoGitStore}
+                  state={{
+                    workerId: props.location.workerId,
+                    workingDir: path,
+                    setWorkingDir: setPath,
+                  }}
+                />
+                <div class={css.pickerFooter}>
+                  <Show when={picker()}>
+                    <button type="button" class="outline" data-cancel-folder-selection="" onClick={closePicker}>Cancel selection</button>
+                  </Show>
+                  <button type="button" disabled={!path().trim()} onClick={() => choose(normalizedPath())}>Use folder</button>
+                </div>
+              </div>
+            </Show>
+
+            <Show when={props.agent && !form().scratch}>
+              <div class={css.scratchInventoryTriggerRow}>
+                <Show when={form().workingDir && form().additionalDirs.length === 0} fallback={<span />}>
+                  <span class={css.subtleNote}>Git and session discovery use the primary folder.</span>
+                </Show>
+                <button
+                  type="button"
+                  class={css.subtleGhostAction}
+                  disabled={busy()}
+                  onClick={() => {
+                    setInventory(undefined)
+                    setAfterId('')
+                    void list()
+                  }}
+                >
+                  <Icon icon={Clock} size="xs" />
+                  Previous Scratch folders
+                </button>
               </div>
             </Show>
           </div>
-        )}
-      </Show>
 
-      <Show when={props.binding.pins.length || props.binding.recent.length}>
-        <details class={css.disclosure}>
-          <summary>Pinned and recent folders</summary>
-          <div class={css.disclosureBody}>
-            <div class={css.suggestionGrid}>
-              <Show when={props.binding.pins.length}>
-                <div class={css.suggestionColumn}>
-                  <span class={css.sectionOverline}>Pinned</span>
-                  <For each={props.binding.pins}>
-                    {pin => (
-                      <button type="button" class={`outline ${css.suggestionButton}`} onClick={() => choose(pin.path, pin.pinId)}>
-                        <Icon icon={Pin} size="xs" class={css.suggestionIcon} />
-                        <span>{pin.path}</span>
+          <Show when={props.agent && inventory()}>
+            {rows => (
+              <div class={css.card}>
+                <p class={css.subtleNote}>These folders stay on this Worker after close. Open a folder to view its files in Files.</p>
+                <For each={rows()} fallback={<span class={css.subtleNote}>No retained folders found.</span>}>
+                  {folder => (
+                    <div class={css.inventoryRow}>
+                      <button type="button" class={`outline ${css.inventoryPathButton}`} onClick={() => choose(folder.path, '', true)}>
+                        <Icon icon={Folder} size="xs" class={css.suggestionIcon} />
+                        <span>{folder.path}</span>
                       </button>
-                    )}
-                  </For>
+                      <button type="button" class={`outline ${css.compactActionButton}`} aria-label={`Copy path for ${folder.path}`} onClick={() => void copyTextToClipboard(folder.path)}>Copy path</button>
+                    </div>
+                  )}
+                </For>
+                <Show when={afterId()}>
+                  <div>
+                    <button type="button" class={`outline ${css.compactActionButton}`} disabled={busy()} onClick={() => void list()}>More folders</button>
+                  </div>
+                </Show>
+              </div>
+            )}
+          </Show>
+
+          <Show when={!showingPicker()}>
+            {renderQuickFolders(false)}
+          </Show>
+          <Show when={error()}>{message => <p class={css.alertBanner} role="alert">{message()}</p>}</Show>
+        </section>
+      )}
+    >
+      <div class={contextCss.chipSection}>
+        <div class={contextCss.chipItem}>
+          <Show
+            when={form().workingDir || form().scratch}
+            fallback={(
+              <span
+                class={contextCss.chip}
+                data-active="true"
+                data-testid="choose-primary"
+              >
+                <Icon icon={Folder} size="xs" class={contextCss.chipIcon} />
+                <span class={contextCss.chipLabel}>Choose folder</span>
+              </span>
+            )}
+          >
+            <DropdownMenu
+              as="div"
+              class={contextCss.folderPopover}
+              data-testid="launcher-folder-popover"
+              popoverRef={(el) => { folderPopoverEl = el }}
+              onToggle={(open) => {
+                if (open) {
+                  setPicker('primary')
+                  setPath(form().workingDir)
+                }
+                else {
+                  if (picker() === 'primary')
+                    setPicker(undefined)
+                  setError('')
+                  props.onClose?.()
+                }
+              }}
+              trigger={triggerProps => (
+                <Tooltip text={form().scratch
+                  ? 'Scratch on this Worker'
+                  : form().workingDir}
+                >
+                  <button
+                    type="button"
+                    class={contextCss.chip}
+                    data-testid="choose-primary"
+                    data-full-path={form().workingDir || undefined}
+                    data-active={form().scratch
+                      ? 'true'
+                      : undefined}
+                    aria-label={form().scratch
+                      ? 'Scratch folder'
+                      : `Folder: ${form().workingDir}`}
+                    aria-expanded={triggerProps['aria-expanded']}
+                    ref={triggerProps.ref}
+                    onPointerDown={triggerProps.onPointerDown}
+                    onClick={triggerProps.onClick}
+                  >
+                    <Icon
+                      icon={form().scratch
+                        ? Box
+                        : Folder}
+                      size="xs"
+                      class={contextCss.chipIcon}
+                    />
+                    <span
+                      class={contextCss.chipLabel}
+                      data-testid={form().workingDir
+                        ? 'primary-directory'
+                        : undefined}
+                      data-full-path={form().workingDir || undefined}
+                    >
+                      {primaryChipLabel()}
+                    </span>
+                    <Icon icon={ChevronDown} size="xs" class={contextCss.chipChevron} />
+                  </button>
+                </Tooltip>
+              )}
+            >
+              <Show when={form().workingDir}>
+                <div class={css.folderRow}>
+                  <div class={css.folderIdentity}>
+                    <Icon icon={Folder} size="sm" class={css.folderIcon} />
+                    <span class={css.path}>{form().workingDir}</span>
+                  </div>
+                  <div class={css.folderActions}>
+                    <button type="button" class={`outline ${css.compactActionButton}`} disabled={!!form().additionalDirs.length} onClick={() => change('remove', -1)}>
+                      Remove
+                    </button>
+                  </div>
                 </div>
               </Show>
-              <Show when={props.binding.recent.length}>
-                <div class={css.suggestionColumn}>
-                  <span class={css.sectionOverline}>Recent</span>
-                  <For each={props.binding.recent}>
-                    {dir => (
-                      <button type="button" class={`outline ${css.suggestionButton}`} onClick={() => choose(dir)}>
-                        <Icon icon={Clock} size="xs" class={css.suggestionIcon} />
-                        <span>{dir}</span>
-                      </button>
-                    )}
-                  </For>
+              {renderQuickFolders(true)}
+              <Show when={picker() === 'primary'}>
+                <div class={css.picker}>
+                  <DirectorySelector
+                    shortcutActive={props.binding.shortcutsActive}
+                    tree={props.tree}
+                    repoGitStore={props.repoGitStore}
+                    state={{
+                      workerId: props.location.workerId,
+                      workingDir: path,
+                      setWorkingDir: setPath,
+                    }}
+                  />
+                  <div class={css.pickerFooter}>
+                    <button type="button" class="outline" onClick={closePicker}>Cancel</button>
+                    <button type="button" disabled={!path().trim()} onClick={() => choose(normalizedPath())}>Use folder</button>
+                  </div>
                 </div>
               </Show>
-            </div>
+              <Show when={props.agent}>
+                <div class={css.scratchInventoryTriggerRow}>
+                  <Show when={canShowScratchButton()} fallback={<span />}>
+                    <button type="button" class={css.subtleGhostAction} onClick={scratch}>
+                      <Icon icon={Box} size="xs" />
+                      Use Scratch folder
+                    </button>
+                  </Show>
+                  <button
+                    type="button"
+                    class={css.subtleGhostAction}
+                    disabled={busy()}
+                    onClick={() => {
+                      closePicker()
+                      setInventory(undefined)
+                      setAfterId('')
+                      void list()
+                    }}
+                  >
+                    <Icon icon={Clock} size="xs" />
+                    Previous Scratch folders
+                  </button>
+                </div>
+              </Show>
+            </DropdownMenu>
+          </Show>
+        </div>
+
+        <Show when={hasSecondaryDirectoryRow()}>
+          <div class={contextCss.secondaryRow}>
+            <For each={form().additionalDirs}>
+              {(dir, index) => (
+                <span class={contextCss.dirPill}>
+                  <Icon icon={Folder} size="xs" class={contextCss.chipIcon} />
+                  <Tooltip text={dir}>
+                    <span class={contextCss.dirPillPath}>{dir}</span>
+                  </Tooltip>
+                  <button type="button" class={contextCss.dirPillAction} onClick={() => change('promote', index())}>Make primary</button>
+                  <button type="button" class={contextCss.dirPillAction} aria-label={`Remove ${dir}`} onClick={() => change('remove', index())}>Remove</button>
+                </span>
+              )}
+            </For>
+            <Show when={showAddFolder()}>
+              <button
+                type="button"
+                class={contextCss.subtleActionChip}
+                disabled={!canLaunchWithAdditionalDirs(props.additionalDirectoryCapability)}
+                onClick={() => pick('extra')}
+              >
+                <Icon icon={Plus} size="xs" />
+                Add folder
+              </button>
+            </Show>
+            <Show when={canShowScratchButton()}>
+              <button type="button" class={contextCss.subtleActionChip} onClick={scratch}>
+                <Icon icon={Box} size="xs" />
+                Scratch
+              </button>
+            </Show>
           </div>
-        </details>
-      </Show>
-      <Show when={error()}>{message => <p class={css.alertBanner} role="alert">{message()}</p>}</Show>
-    </section>
+        </Show>
+
+        <Show when={(!form().workingDir && !form().scratch) || picker() === 'extra' || form().scratch || (props.agent && form().additionalDirs.length > 0 && (props.additionalDirectoryCapability === 'unsupported' || props.additionalDirectoryCapability === 'startup' || props.additionalDirectoryCapability === 'checking' || props.additionalDirectoryCapability === 'unknown')) || (showAddFolder() && (props.additionalDirectoryCapability === 'checking' || props.additionalDirectoryCapability === 'unknown')) || (props.agent && inventory()) || error()}>
+          <div class={`${contextCss.attachedPanel} ${contextCss.attachedFolder}`}>
+            <Show when={form().scratch}>
+              <div class={css.scratchBanner}>
+                <div class={css.scratchTitle}>
+                  <Icon icon={Box} size="sm" />
+                  Scratch on this Worker
+                </div>
+                <p class={css.subtleNote}>Start in a new folder on this Worker. Files remain after you close the tab.</p>
+                <div class={css.folderActions}>
+                  <button
+                    type="button"
+                    class={`outline ${css.compactActionButton}`}
+                    disabled={busy()}
+                    onClick={() => {
+                      setInventory(undefined)
+                      setAfterId('')
+                      void list()
+                    }}
+                  >
+                    <Icon icon={Clock} size="xs" />
+                    Previous Scratch folders
+                  </button>
+                </div>
+              </div>
+            </Show>
+
+            <Show when={(!form().workingDir && !form().scratch) || picker() === 'extra'}>
+              {renderQuickFolders(true)}
+              <div class={css.picker}>
+                <DirectorySelector
+                  shortcutActive={props.binding.shortcutsActive}
+                  tree={props.tree}
+                  repoGitStore={props.repoGitStore}
+                  state={{
+                    workerId: props.location.workerId,
+                    workingDir: path,
+                    setWorkingDir: setPath,
+                  }}
+                />
+                <div class={css.pickerFooter}>
+                  <Show when={picker() === 'extra'}>
+                    <button type="button" class="outline" data-cancel-folder-selection="" onClick={closePicker}>Cancel selection</button>
+                  </Show>
+                  <button type="button" disabled={!path().trim()} onClick={() => choose(normalizedPath())}>Use folder</button>
+                </div>
+              </div>
+            </Show>
+
+            <Show when={props.agent && form().additionalDirs.length > 0}>
+              <Show when={props.additionalDirectoryCapability === 'unsupported'}>
+                <div class={css.alertBanner} role="alert">
+                  <span>Change provider or use only the primary folder.</span>
+                  <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => props.binding.edit({ additionalDirs: [] })}>Use primary only</button>
+                </div>
+              </Show>
+              <Show when={props.additionalDirectoryCapability === 'startup'}>
+                <p class={css.statusBanner} role="status">The provider checks additional folders at startup.</p>
+              </Show>
+            </Show>
+
+            <Show when={showAddFolder() || (props.agent && form().additionalDirs.length > 0)}>
+              <Show when={props.additionalDirectoryCapability === 'checking'}>
+                <p class={css.statusBanner} role="status">Checking additional folder support…</p>
+              </Show>
+              <Show when={props.additionalDirectoryCapability === 'unknown'}>
+                <div class={css.statusBanner} role="status">
+                  <span>Additional folder support is unknown.</span>
+                  <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => props.retryProviderDiscovery?.()}>Retry checking folder support</button>
+                </div>
+              </Show>
+            </Show>
+
+            <Show when={props.agent && inventory()}>
+              {rows => (
+                <div class={css.section}>
+                  <p class={css.subtleNote}>These folders stay on this Worker after close. Open a folder to view its files in Files.</p>
+                  <For each={rows()} fallback={<span class={css.subtleNote}>No retained folders found.</span>}>
+                    {folder => (
+                      <div class={css.inventoryRow}>
+                        <button type="button" class={`outline ${css.inventoryPathButton}`} onClick={() => choose(folder.path, '', true)}>
+                          <Icon icon={Folder} size="xs" class={css.suggestionIcon} />
+                          <span>{folder.path}</span>
+                        </button>
+                        <button type="button" class={`outline ${css.compactActionButton}`} aria-label={`Copy path for ${folder.path}`} onClick={() => void copyTextToClipboard(folder.path)}>Copy path</button>
+                      </div>
+                    )}
+                  </For>
+                  <Show when={afterId()}>
+                    <div>
+                      <button type="button" class={`outline ${css.compactActionButton}`} disabled={busy()} onClick={() => void list()}>More folders</button>
+                    </div>
+                  </Show>
+                </div>
+              )}
+            </Show>
+
+            <Show when={error()}>{message => <p class={css.alertBanner} role="alert">{message()}</p>}</Show>
+          </div>
+        </Show>
+      </div>
+    </Show>
   )
 }

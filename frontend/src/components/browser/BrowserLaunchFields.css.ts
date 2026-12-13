@@ -1,6 +1,40 @@
 import { style } from '@vanilla-extract/css'
 import { narrowLauncher } from '~/components/shell/TabLauncher.css'
 
+export const urlRow = style({
+  'display': 'flex',
+  'alignItems': 'flex-end',
+  'gap': 'var(--space-2)',
+  'minWidth': 0,
+  '@container': {
+    [narrowLauncher]: {
+      flexDirection: 'column',
+      alignItems: 'stretch',
+    },
+  },
+})
+
+export const urlField = style({
+  flex: '1 1 auto',
+  minWidth: 0,
+})
+
+export const openButton = style({
+  flexShrink: 0,
+})
+
+export const endpointRow = style({
+  'display': 'grid',
+  'gridTemplateColumns': 'repeat(2, minmax(0, 1fr))',
+  'gap': 'var(--space-2)',
+  'minWidth': 0,
+  '@container': {
+    [narrowLauncher]: {
+      gridTemplateColumns: 'minmax(0, 1fr)',
+    },
+  },
+})
+
 export const networkDetails = style({
   display: 'flex',
   flexDirection: 'column',

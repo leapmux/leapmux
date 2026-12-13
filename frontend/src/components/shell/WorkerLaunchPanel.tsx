@@ -17,7 +17,7 @@ export interface WorkerLaunchPanelProps {
   error: string | null | undefined
   onSubmit: (e: Event) => void
   setupNotice?: JSX.Element
-  footer: JSX.Element
+  footer?: JSX.Element
   children: JSX.Element
 }
 
@@ -63,7 +63,9 @@ export const WorkerLaunchPanel: Component<WorkerLaunchPanelProps> = (props) => {
       >
         <form aria-label={props.title} class={css.form} onSubmit={e => props.onSubmit(e)} aria-busy={props.submitting}>
           {props.children}
-          <footer class={css.actions}>{props.footer}</footer>
+          <Show when={props.footer}>
+            <footer class={css.actions}>{props.footer}</footer>
+          </Show>
         </form>
       </Show>
     </section>

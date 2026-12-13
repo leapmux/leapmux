@@ -4,9 +4,9 @@ import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { DraftTab } from '~/stores/draftTabs.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
-import X from 'lucide-solid/icons/x'
+import Minimize2 from 'lucide-solid/icons/minimize-2'
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
-import { IconButton } from '~/components/common/IconButton'
+import { Icon } from '~/components/common/Icon'
 import { usePreferences } from '~/context/PreferencesContext'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import * as styles from './LauncherFullViewOverlay.css'
@@ -95,15 +95,15 @@ export const LauncherFullViewOverlay: Component<LauncherFullViewOverlayProps> = 
                 setRenderedDraft(undefined)
             }}
           >
-            <IconButton
+            <button
+              type="button"
               class={styles.overlayClose}
-              icon={X}
-              iconSize="xs"
               data-testid="launcher-full-view-close"
-              title="Close full view"
-              aria-label="Close full view"
               onClick={() => props.launcher.collapse(shown().id)}
-            />
+            >
+              <Icon icon={Minimize2} size="xs" />
+              <span>Exit full view</span>
+            </button>
             <div class={styles.overlayBody}>
               <Show when={shown()} keyed>
                 {draft => (

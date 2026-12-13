@@ -673,3 +673,15 @@ function rootsMatch(a: string, b: string, flavor: PathFlavor): boolean {
     return rootA === rootB
   return pathEq(rootA, rootB, flavor)
 }
+
+/** Split a folder path into a scannable basename and muted parent path for quick-pick rows and tab labels. */
+export function splitQuickFolderLabel(dir: string): { name: string, parent: string } {
+  const flavor = detectFlavor(dir)
+  const parent = parentDirectory(dir, flavor)
+  if (!parent || parent === dir)
+    return { name: dir, parent: '' }
+  const name = basename(dir, flavor)
+  if (!name)
+    return { name: dir, parent: '' }
+  return { name, parent }
+}

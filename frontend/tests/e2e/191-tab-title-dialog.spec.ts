@@ -94,9 +94,10 @@ test.describe('Tab title in the create dialogs', () => {
     const titleInput = dialog.getByTestId('title-input')
     await expect(titleInput).toHaveValue(/^Terminal [A-Z][A-Za-z]+$/)
 
-    // The Shell field's refresh button: the field used to be a bare label
-    // with no room for one, and the hook's manual retry was unreachable.
-    await dialog.getByTestId('shell-selector-refresh').click()
+    // The Shell chip's refresh button inside its popover exercises the hook's manual retry.
+    await dialog.getByTestId('shell-select-menu-trigger').click()
+    await page.getByTestId('shell-selector-refresh').click()
+    await page.keyboard.press('Escape')
     await expect(dialog.getByTestId('shell-select-menu-trigger')).toBeEnabled()
 
     await titleInput.fill('')
@@ -148,7 +149,7 @@ test.describe('Tab title in the create dialogs', () => {
     // The field belongs to create-worktree only, the one mode that opens a tab.
     await expect(dialog.getByTestId('title-input')).toHaveCount(0)
 
-    await dialog.getByText('Create new worktree', { exact: true }).click()
+    await dialog.getByRole('radio', { name: 'Create new worktree', exact: true }).click()
     const titleInput = dialog.getByTestId('title-input')
     await expect(titleInput).toHaveValue(/^Agent [A-Z][A-Za-z]+$/)
 

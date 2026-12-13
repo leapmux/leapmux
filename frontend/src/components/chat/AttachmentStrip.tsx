@@ -47,6 +47,7 @@ export const AttachmentStrip: Component<AttachmentStripProps> = (props) => {
               <ClippedText text={attachment.filename} />
               <Tooltip text="Remove attachment" ariaLabel>
                 <button
+                  type="button"
                   class={styles.removeButton}
                   onClick={() => props.onRemove(attachment.id)}
                   data-testid="attachment-remove"

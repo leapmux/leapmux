@@ -1,13 +1,18 @@
-import type { Accessor, Component, JSX } from 'solid-js'
+import type { Accessor, Component } from 'solid-js'
+import type { PillOptionSpec } from '~/components/common/pillOptions'
 import type { GitBranchEntry } from '~/generated/proto/leapmux/v1/git_pb'
 import type { GitModeIntent } from '~/hooks/useGitModeState'
 import type { GitPathInfo } from '~/hooks/useGitPathInfo'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
 import GitBranch from 'lucide-solid/icons/git-branch'
-import { batch, createEffect, createMemo, createSignal, For, Match, on, Show, Switch, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, Show, Switch, untrack } from 'solid-js'
 import { workerGit } from '~/api/workerRpc'
-import { labelRow, pathPreview, radioGroup, radioRow, radioSubContent } from '~/components/common/Dialog.css'
+import { labelRow, pathPreview } from '~/components/common/Dialog.css'
+import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { LabeledField } from '~/components/common/LabeledField'
+import { PillGroup } from '~/components/common/PillGroup'
+import { isPillOptions } from '~/components/common/pillOptions'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorktreeSelect } from '~/components/shell/WorktreeSelect'
@@ -18,8 +23,9 @@ import { createLogger } from '~/lib/logger'
 import { detectFlavor, join, parentDirectory, tildify } from '~/lib/paths'
 import { validateBranchName } from '~/lib/validate'
 import { generateSlug } from '~/lib/wordSlugs'
-import { warningText } from '~/styles/shared.css'
-import * as compactStyles from './GitOptions.css'
+import { fieldTriggerChevron, srOnly, warningText } from '~/styles/shared.css'
+import * as styles from './GitOptions.css'
+import * as contextCss from './LauncherContextBar.css'
 
 const log = createLogger('GitOptions')
 
@@ -82,8 +88,16 @@ interface GitOptionsProps {
    * active. The parent is expected to re-issue its bundle RPC.
    */
   onRefreshBranches?: () => void
-  /** Render the mode radios as a compact wrapping chip bar inside a flat card (used in the inline launcher). */
-  compact?: boolean
+  /**
+   * Visual container style:
+   * - `'card'` (default): compact Warm Precision card with a `<DropdownMenu>` mode selector.
+   * - `'inline'`: borderless dialog section using `<PillGroup small>` when up to 4 modes are shown (`ChangeBranchDialog`).
+   * - `'chip'`: compact chip inside `LauncherContextBar` with an attached sub-row when a non-Current mode is active.
+   */
+  variant?: 'card' | 'inline' | 'chip'
+  onClose?: () => void
+  /** Incrementing this nonce re-rolls the generated branch name during CreateBranch/CreateWorktree. */
+  branchResetNonce?: Accessor<number>
 }
 
 const DEFAULT_GIT_MODES: readonly GitMode[] = [
@@ -112,15 +126,13 @@ export function indexBranches(branches: readonly GitBranchEntry[]): BranchIndex 
   }
 }
 
-/** The branch-name error node's id, so its input can point at it. */
-const BRANCH_NAME_ERROR_ID = 'git-options-branch-name-error'
-
 type WorkingTreeState
   = { kind: 'unrequested' }
     | { kind: 'known', isDirty: boolean }
     | { kind: 'unavailable' }
 
 export const GitOptions: Component<GitOptionsProps> = (props) => {
+  const branchNameErrorId = createUniqueId()
   // `?? DEFAULT_GIT_MODES` only triggers on null/undefined, not on an
   // empty array — but an empty array is the more dangerous shape: it
   // would yield `enabledModeList()[0] === undefined` below and the
@@ -431,6 +443,13 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     refetchForMode(activeMode())
   }, { defer: true }))
 
+  // Re-roll the generated branch name after a background launch so consecutive
+  // launches never collide on the same branch/worktree name.
+  createEffect(on(() => props.branchResetNonce?.(), () => {
+    if (activeMode() === GitMode.CreateBranch || activeMode() === GitMode.CreateWorktree)
+      setBranchName(generateSlug(3, { format: 'kebab' }))
+  }, { defer: true }))
+
   // Single uni-directional emit point: radio clicks and typed input
   // changes flow through `setRawMode` / `setBranchName` / etc.
   // → `intentFor` recomputes → this effect fires → parent's `setIntent`
@@ -492,12 +511,12 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // selectedBaseBranch() signals — the only thing that varies is the
   // optional worktree-path preview the caller slots in below.
   const renderBranchNameAndBase = () => (
-    <>
+    <div class={styles.branchFieldsGrid}>
       <LabeledField
         label="Branch Name"
         actions={<RefreshButton onClick={randomizeBranch} title="Generate random name" />}
         error={branchError()}
-        errorId={BRANCH_NAME_ERROR_ID}
+        errorId={branchNameErrorId}
       >
         <input
           type="text"
@@ -506,7 +525,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
             ? 'true'
             : undefined}
           aria-describedby={branchError()
-            ? BRANCH_NAME_ERROR_ID
+            ? branchNameErrorId
             : undefined}
           value={branchName()}
           onInput={e => setBranchName(e.currentTarget.value)}
@@ -520,194 +539,224 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
           showCurrent: true,
         })}
       </LabeledField>
-    </>
+    </div>
   )
 
-  // Per-mode row: enabledModes() controls the whole block, the active mode
-  // controls the sub-content. Callers own the `<div class={radioSubContent}>`
-  // wrapper inside `children` so the Current mode can omit it when there's
-  // no branch to display (an empty wrapper would still take a `gap` slot
-  // in `radioGroup`).
-  //
-  // The label comes from the shared table, NOT from a prop: pairing a mode with
-  // another mode's label is then impossible, and the menu item that opens this
-  // dialog on that radio reads the same table.
-  const ModeRadio: Component<{ mode: GitMode, children?: JSX.Element }> = rp => (
-    <Show when={enabledModes().has(rp.mode)}>
-      <label class={radioRow}>
-        <input
-          type="radio"
-          name="git-mode"
-          checked={activeMode() === rp.mode}
-          onChange={() => setRawMode(rp.mode)}
-        />
-        {GIT_MODE_LABELS[rp.mode]}
-      </label>
-      <Show when={activeMode() === rp.mode}>
-        {rp.children}
-      </Show>
-    </Show>
+  let modeMenuPanel: HTMLElement | undefined
+  const isInline = () => props.variant === 'inline'
+  const isChip = () => props.variant === 'chip'
+  const validPillOptions = createMemo(() => {
+    const options: readonly PillOptionSpec<GitMode>[] = enabledModeList().map(mode => ({
+      key: mode,
+      label: GIT_MODE_LABELS[mode],
+    }))
+    return isPillOptions(options)
+      ? options
+      : undefined
+  })
+  const renderModeMenu = () => (
+    <DropdownMenu
+      as="div"
+      aria-label="Git options"
+      class={styles.modeMenu}
+      popoverRef={(el) => { modeMenuPanel = el }}
+      onToggle={(open) => {
+        if (!open)
+          props.onClose?.()
+      }}
+      trigger={trigger => (
+        <Show
+          when={isChip()}
+          fallback={(
+            <button
+              type="button"
+              aria-label="Git mode"
+              data-testid="git-mode-trigger"
+              data-customized={activeMode() !== GitMode.Current
+                ? 'true'
+                : 'false'}
+              {...trigger}
+              class={styles.modeTrigger}
+            >
+              <span class={styles.modeTriggerLabel}>{GIT_MODE_LABELS[activeMode()]}</span>
+              <Icon icon={ChevronDown} size="xs" class={fieldTriggerChevron} />
+            </button>
+          )}
+        >
+          <Tooltip text={props.gitInfo.info().currentBranch
+            ? `${props.gitInfo.info().currentBranch} · ${GIT_MODE_LABELS[activeMode()]}`
+            : GIT_MODE_LABELS[activeMode()]}
+          >
+            <button
+              type="button"
+              aria-label="Git mode"
+              data-testid="git-mode-trigger"
+              data-customized={activeMode() !== GitMode.Current
+                ? 'true'
+                : 'false'}
+              {...trigger}
+              class={contextCss.chip}
+            >
+              <Icon icon={GitBranch} size="xs" class={contextCss.chipIcon} />
+              <Show when={props.gitInfo.info().currentBranch}>
+                {branch => (
+                  <>
+                    <span class={contextCss.chipLabel}>{branch()}</span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
+              </Show>
+              <span class={styles.modeTriggerLabel}>{GIT_MODE_LABELS[activeMode()]}</span>
+              <Icon icon={ChevronDown} size="xs" class={contextCss.chipChevron} />
+            </button>
+          </Tooltip>
+        </Show>
+      )}
+    >
+      <div role="menu" aria-label="Git options">
+        <For each={enabledModeList()}>
+          {mode => (
+            <DropdownMenuCheckableItem
+              kind="radio"
+              label={GIT_MODE_LABELS[mode]}
+              checked={activeMode() === mode}
+              onSelect={() => {
+                setRawMode(mode)
+                modeMenuPanel?.hidePopover()
+              }}
+            />
+          )}
+        </For>
+      </div>
+    </DropdownMenu>
+  )
+  const subContentClass = () => (isInline() || isChip()
+    ? styles.subContentInline
+    : styles.subContent)
+
+  const renderActiveSubContent = () => (
+    <Switch>
+      <Match when={activeMode() === GitMode.SwitchBranch}>
+        <div class={subContentClass()}>
+          {renderDirtyWarning(GitMode.SwitchBranch)}
+          {renderBranchSelect({
+            value: checkoutSelection.value(),
+            onChange: checkoutSelection.select,
+            // Label the current branch with `(current)` so the user
+            // can see which one is the no-op pick — paired with the
+            // checkoutBranchNoopNotice + disabled Apply below.
+            showCurrent: true,
+          })}
+          <Show when={checkoutBranchNoopNotice()}>
+            <div class={warningText}>{checkoutBranchNoopNotice()}</div>
+          </Show>
+        </div>
+      </Match>
+      <Match when={activeMode() === GitMode.CreateBranch}>
+        <div class={subContentClass()}>
+          {renderDirtyWarning(GitMode.CreateBranch)}
+          {renderBranchNameAndBase()}
+        </div>
+      </Match>
+      <Match when={activeMode() === GitMode.CreateWorktree}>
+        <div class={subContentClass()}>
+          {renderDirtyWarning(GitMode.CreateWorktree)}
+          {renderBranchNameAndBase()}
+          <Show when={worktreePath()}>
+            <div class={pathPreview}>
+              Worktree path:
+              {' '}
+              <Tooltip text={worktreePath()}><code>{tildify(worktreePath(), props.homeDir)}</code></Tooltip>
+            </div>
+          </Show>
+        </div>
+      </Match>
+      <Match when={activeMode() === GitMode.UseWorktree}>
+        <div class={subContentClass()}>
+          <WorktreeSelect
+            value={selectedWorktreePath()}
+            onChange={setSelectedWorktreePath}
+            worktrees={worktrees()}
+            loading={worktreesLoading()}
+            {...(props.homeDir !== undefined
+              ? { homeDir: props.homeDir }
+              : {})}
+          />
+        </div>
+      </Match>
+    </Switch>
   )
 
   return (
     <Show
-      when={!props.compact}
+      when={!isChip()}
       fallback={(
-        <section class={compactStyles.compactCard} aria-label="Git options">
-          <div class={compactStyles.compactHeader}>
-            <span class={compactStyles.compactTitle}>
-              <Icon icon={GitBranch} size="xs" />
-              Git options
-            </span>
-            <Show when={props.gitInfo.info().currentBranch}>
-              <span class={compactStyles.branchMeta}>
-                {props.gitInfo.info().attachedBranch
-                  ? 'Currently on branch: '
-                  : 'Detached HEAD: '}
-                {props.gitInfo.info().currentBranch}
-              </span>
-            </Show>
-          </div>
-          <div class={compactStyles.chipRow}>
-            <For each={enabledModeList()}>
-              {mode => (
-                <label
-                  class={compactStyles.modeChip}
-                  data-selected={activeMode() === mode
-                    ? 'true'
-                    : 'false'}
-                >
-                  <input
-                    class={compactStyles.modeChipRadio}
-                    type="radio"
-                    name="git-mode"
-                    checked={activeMode() === mode}
-                    onChange={() => setRawMode(mode)}
-                  />
-                  {GIT_MODE_LABELS[mode]}
-                </label>
-              )}
-            </For>
-          </div>
-          <Switch>
-            <Match when={activeMode() === GitMode.SwitchBranch}>
-              <div class={compactStyles.compactSubContent}>
-                {renderDirtyWarning(GitMode.SwitchBranch)}
-                {renderBranchSelect({
-                  value: checkoutSelection.value(),
-                  onChange: checkoutSelection.select,
-                  showCurrent: true,
-                })}
-                <Show when={checkoutBranchNoopNotice()}>
-                  <div class={warningText}>{checkoutBranchNoopNotice()}</div>
-                </Show>
-              </div>
-            </Match>
-            <Match when={activeMode() === GitMode.CreateBranch}>
-              <div class={compactStyles.compactSubContent}>
-                {renderDirtyWarning(GitMode.CreateBranch)}
-                {renderBranchNameAndBase()}
-              </div>
-            </Match>
-            <Match when={activeMode() === GitMode.CreateWorktree}>
-              <div class={compactStyles.compactSubContent}>
-                {renderDirtyWarning(GitMode.CreateWorktree)}
-                {renderBranchNameAndBase()}
-                <Show when={worktreePath()}>
-                  <div class={pathPreview}>
-                    Worktree path:
-                    {' '}
-                    <Tooltip text={worktreePath()}><code>{tildify(worktreePath(), props.homeDir)}</code></Tooltip>
-                  </div>
-                </Show>
-              </div>
-            </Match>
-            <Match when={activeMode() === GitMode.UseWorktree}>
-              <div class={compactStyles.compactSubContent}>
-                <WorktreeSelect
-                  value={selectedWorktreePath()}
-                  onChange={setSelectedWorktreePath}
-                  worktrees={worktrees()}
-                  loading={worktreesLoading()}
-                  {...(props.homeDir !== undefined
-                    ? { homeDir: props.homeDir }
-                    : {})}
-                />
-              </div>
-            </Match>
-          </Switch>
-        </section>
+        <div class={contextCss.chipSection}>
+          <section class={contextCss.chipItem} aria-label="Git options">
+            {renderModeMenu()}
+          </section>
+          <Show when={activeMode() !== GitMode.Current}>
+            <div class={`${contextCss.attachedPanel} ${contextCss.attachedGit}`}>
+              {renderActiveSubContent()}
+            </div>
+          </Show>
+        </div>
       )}
     >
-      <div class="vstack gap-2">
-        <div class={labelRow}>Git options</div>
-        <div class={radioGroup}>
-          <ModeRadio mode={GitMode.Current}>
-            <Show when={props.gitInfo.info().currentBranch}>
-              <div class={radioSubContent}>
-                <div class={pathPreview}>
-                  {props.gitInfo.info().attachedBranch
-                    ? 'Currently on branch: '
-                    : 'Detached HEAD: '}
-                  {props.gitInfo.info().currentBranch}
-                </div>
-              </div>
-            </Show>
-          </ModeRadio>
-
-          <ModeRadio mode={GitMode.SwitchBranch}>
-            <div class={radioSubContent}>
-              {renderDirtyWarning(GitMode.SwitchBranch)}
-              {renderBranchSelect({
-                value: checkoutSelection.value(),
-                onChange: checkoutSelection.select,
-                // Label the current branch with `(current)` so the user
-                // can see which one is the no-op pick — paired with the
-                // checkoutBranchNoopNotice + disabled Apply below.
-                showCurrent: true,
-              })}
-              <Show when={checkoutBranchNoopNotice()}>
-                <div class={warningText}>{checkoutBranchNoopNotice()}</div>
+      <section
+        class={isInline()
+          ? styles.inline
+          : styles.card}
+        aria-label="Git options"
+      >
+        <Show
+          when={!isInline()}
+          fallback={(
+            <>
+              <div class={labelRow}>Git options</div>
+              <Show when={validPillOptions()} fallback={renderModeMenu()}>
+                {options => (
+                  <PillGroup
+                    label="Git options"
+                    small
+                    options={options()}
+                    selectedKey={activeMode()}
+                    onSelect={mode => setRawMode(mode)}
+                  />
+                )}
+              </Show>
+            </>
+          )}
+        >
+          <div class={styles.header}>
+            <div class={styles.headerIdentity}>
+              <span class={styles.title}>
+                <Icon icon={GitBranch} size="xs" />
+                Git options
+              </span>
+              <Show when={props.gitInfo.info().currentBranch}>
+                <span
+                  class={styles.branchBadge}
+                  data-detached={props.gitInfo.info().attachedBranch
+                    ? 'false'
+                    : 'true'}
+                >
+                  <Show
+                    when={props.gitInfo.info().attachedBranch}
+                    fallback={`Detached HEAD: ${props.gitInfo.info().currentBranch}`}
+                  >
+                    <span class={srOnly}>Currently on branch: </span>
+                    {props.gitInfo.info().currentBranch}
+                  </Show>
+                </span>
               </Show>
             </div>
-          </ModeRadio>
+            {renderModeMenu()}
+          </div>
+        </Show>
 
-          <ModeRadio mode={GitMode.CreateBranch}>
-            <div class={radioSubContent}>
-              {renderDirtyWarning(GitMode.CreateBranch)}
-              {renderBranchNameAndBase()}
-            </div>
-          </ModeRadio>
-
-          <ModeRadio mode={GitMode.CreateWorktree}>
-            <div class={radioSubContent}>
-              {renderDirtyWarning(GitMode.CreateWorktree)}
-              {renderBranchNameAndBase()}
-              <Show when={worktreePath()}>
-                <div class={pathPreview}>
-                  Worktree path:
-                  {' '}
-                  <Tooltip text={worktreePath()}><code>{tildify(worktreePath(), props.homeDir)}</code></Tooltip>
-                </div>
-              </Show>
-            </div>
-          </ModeRadio>
-
-          <ModeRadio mode={GitMode.UseWorktree}>
-            <div class={radioSubContent}>
-              <WorktreeSelect
-                value={selectedWorktreePath()}
-                onChange={setSelectedWorktreePath}
-                worktrees={worktrees()}
-                loading={worktreesLoading()}
-                {...(props.homeDir !== undefined
-                  ? { homeDir: props.homeDir }
-                  : {})}
-              />
-            </div>
-          </ModeRadio>
-        </div>
-      </div>
+        {renderActiveSubContent()}
+      </section>
     </Show>
   )
 }

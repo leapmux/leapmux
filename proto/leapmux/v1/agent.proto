@@ -311,8 +311,9 @@ message OpenAgentRequest {
   TabCreation creation = 7;
   // If present, queue this message in the same transaction as the new agent.
   optional string initial_message = 8;
-  // Optional client-chosen input ID for initial_message. Requires initial_message
-  // when non-blank. When absent or blank, the Worker generates an ID.
+  // Optional client-chosen input ID for the initial message or initial
+  // attachments. Requires initial_message or initial_attachments when non-blank.
+  // When absent or blank, the Worker generates an ID.
   optional string initial_message_id = 9;
   // Mutually exclusive session-origin options. Absent starts a fresh session.
   oneof session_source {
@@ -334,6 +335,9 @@ message OpenAgentRequest {
   bool scratch = 14;
   repeated string additional_dirs = 15;
   string checkout_pin_id = 16;
+  // Optional attachments queued atomically with initial_message (or alone as
+  // an attachment-only first input) in the same transaction as the new agent.
+  repeated Attachment initial_attachments = 17;
 }
 
 message OpenAgentResponse {
@@ -1702,13 +1706,19 @@ message ListAvailableProvidersResponse {
 
 message AvailableAgentProvider {
   AgentProvider provider = 1;
-  // Preset kinds registered by the provider. Native session policy can narrow
-  // which values the provider can select at startup.
-  repeated PermissionPresetKind permission_presets = 2;
+  // Presets registered by the provider, with their resolved option deltas so
+  // callers can inspect kinds and apply or detect non-default overrides before
+  // startup. Native session policy can narrow which values apply at startup.
+  repeated PermissionPreset permission_presets = 2;
   bool supports_additional_dirs = 3;
   bool checks_additional_dirs_at_start = 4;
   bool supports_additional_dirs_on_resume = 5;
   bool supports_additional_dirs_on_fork = 6;
+  // Pre-launch option-group catalog for this provider: the Worker's most
+  // recently observed live catalog persisted for this provider, falling back
+  // to static registry defaults. Each group's current_value reflects the
+  // resolved fresh-session launch default (empty for unset effort).
+  repeated AvailableOptionGroup option_groups = 7;
 }
 
 // ListAgentSessions offers the sessions a user can resume in one working

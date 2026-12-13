@@ -1,6 +1,8 @@
+import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
+import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
+import { createDraftTabStore, draftTabLabel, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
 
 describe('draftTabs', () => {
   it('resumes remote relocation after the last local close releases the same draft', () => {
@@ -174,5 +176,205 @@ describe('draftTabs', () => {
     drafts.adoptWorkspace(welcome.id, 'ws-1', 'tile-1')
     expect(drafts.get(explicit.id)).toBeDefined()
     expect(drafts.selected('tile-1')?.id).toBe(welcome.id)
+  })
+
+  it('resets dirty and edited flags when edits are cleared back to empty', () => {
+    const drafts = createDraftTabStore()
+    const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1' })
+    drafts.edit(d.id, { prompt: 'hi' })
+    expect(d.dirty).toBe(true)
+    expect(d.forms.agent.edited).toBe(true)
+
+    drafts.edit(d.id, { prompt: '' })
+    expect(d.dirty).toBe(false)
+    expect(d.forms.agent.edited).toBe(false)
+  })
+
+  it('anchors openDraft after the last real tab when displayedTabId is undefined', () => {
+    const drafts = createDraftTabStore()
+    const tabs = ['t1', 't2'].map(id => ({
+      id,
+      type: TabType.TERMINAL as const,
+      workspaceId: 'ws',
+      workerId: 'host',
+    }))
+    const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1' }, tabs, undefined)
+    expect(d.leftId).toBe('t2')
+    expect(d.rightId).toBeUndefined()
+  })
+
+  it('does not deduplicate pristine drafts whose origin stickyKey differs', () => {
+    const drafts = createDraftTabStore()
+    const tabs = [
+      {
+        id: 't1',
+        type: TabType.TERMINAL as const,
+        workspaceId: 'ws',
+        workerId: 'host',
+      },
+    ]
+    const first = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', stickyKey: 'repo-a' }, tabs, 't1')
+    const second = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', stickyKey: 'repo-b' }, tabs, 't1')
+    expect(second.id).not.toBe(first.id)
+    expect(second.origin.stickyKey).toBe('repo-b')
+  })
+
+  it('replaces a sole untouched draft on an empty tile instead of stacking a second empty draft', () => {
+    const drafts = createDraftTabStore()
+    const first = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' }, [])
+    const second = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'terminal' }, [])
+    expect(second.id).not.toBe(first.id)
+    expect(second.mode).toBe('terminal')
+    expect(drafts.all().filter(d => d.tileId === 'tile-1')).toHaveLength(1)
+    expect(drafts.selected('tile-1')?.id).toBe(second.id)
+  })
+
+  it('keeps sticky initialGitMode clean and marks dirty when Git mode diverges', () => {
+    const drafts = createDraftTabStore()
+    const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1' })
+    drafts.edit(d.id, {
+      git: initialIntentForMode(GitMode.CreateWorktree),
+      initialGitMode: GitMode.CreateWorktree,
+    }, false)
+    expect(d.dirty).toBe(false)
+
+    drafts.edit(d.id, {
+      git: initialIntentForMode(GitMode.CreateBranch),
+    })
+    expect(d.dirty).toBe(true)
+
+    drafts.edit(d.id, {
+      git: initialIntentForMode(GitMode.CreateWorktree),
+    })
+    expect(d.dirty).toBe(false)
+  })
+
+  it('derives dynamic draftTabLabel from prompt, browser URL, explicit folder, and pending phase', () => {
+    const drafts = createDraftTabStore()
+    const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1' })
+    expect(draftTabLabel(d)).toBe('New tab')
+
+    drafts.edit(d.id, { workingDir: '/Users/me/leapmux-api', directoryChoice: 'selected' })
+    expect(draftTabLabel(d)).toBe('leapmux-api')
+
+    drafts.edit(d.id, { prompt: '\n  Fix auth retry backoff logic across reconnects\nsecond line' })
+    expect(draftTabLabel(d)).toBe('Fix auth retry backoff logi…')
+
+    drafts.update(d.id, { mode: 'browser' })
+    drafts.edit(d.id, { url: 'http://localhost:5173/docs' })
+    expect(draftTabLabel(d)).toBe('localhost:5173/docs')
+
+    drafts.update(d.id, { phase: 'sending' })
+    expect(draftTabLabel(d)).toBe('Pending launch')
+  })
+
+  it('restores a closed draft at its prior placement and tracks unsaved attachments', () => {
+    const drafts = createDraftTabStore()
+    const tabs = ['t1', 't2'].map(id => ({
+      id,
+      type: TabType.TERMINAL as const,
+      workspaceId: 'ws',
+      workerId: 'host',
+    }))
+    const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1' }, tabs, 't1')
+    drafts.edit(d.id, {
+      prompt: 'Inspect screenshot',
+      attachments: [
+        {
+          id: 'a1',
+          filename: 'shot.png',
+          mimeType: 'image/png',
+          size: 128,
+        },
+      ],
+    })
+    expect(drafts.hasUnsavedAttachments()).toBe(true)
+
+    const snapshot = structuredClone(unwrap(d))
+    drafts.closeDraft(d.id, tabs)
+    expect(drafts.get(d.id)).toBeUndefined()
+    expect(drafts.hasUnsavedAttachments()).toBe(false)
+
+    drafts.restoreDraft(snapshot, true)
+    const restored = drafts.get(d.id)
+    expect(restored).toBeDefined()
+    expect(restored?.leftId).toBe('t1')
+    expect(restored?.rightId).toBe('t2')
+    expect(restored?.dirty).toBe(true)
+    expect(drafts.selected('tile-1')?.id).toBe(d.id)
+    expect(drafts.hasUnsavedAttachments()).toBe(true)
+  })
+
+  it('salvages browser URL and terminal start dir alongside agent prompts in deleteWorkspace', () => {
+    const drafts = createDraftTabStore()
+    const b = drafts.openDraft({ workspaceId: 'ws', tileId: 't1', mode: 'browser' })
+    drafts.edit(b.id, { url: 'http://localhost:3000' })
+    const term = drafts.openDraft({ workspaceId: 'ws', tileId: 't2', mode: 'terminal' })
+    drafts.edit(term.id, { shellStartDir: 'apps/web' })
+
+    drafts.deleteWorkspace('ws')
+    expect(drafts.recoveredText().map(row => row.text)).toEqual(['http://localhost:3000', 'apps/web'])
+  })
+
+  it('spawns detached attempts, resets source drafts cleanly, and routes detached fail states', () => {
+    const drafts = createDraftTabStore()
+    const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
+    drafts.edit(d.id, {
+      prompt: 'Fix tests',
+      resume: 'sess-1',
+      attachments: [
+        {
+          id: 'a1',
+          filename: 'shot.png',
+          mimeType: 'image/png',
+          size: 64,
+        },
+      ],
+    })
+    const detached = drafts.spawnDetachedAttempt(d.id)
+    expect(detached).toBeDefined()
+    expect(detached!.id).not.toBe(d.id)
+    expect(detached!.hidden).toBe(true)
+    expect(detached!.detached).toBe(true)
+    expect(drafts.selected('tile-1')?.id).toBe(d.id)
+
+    drafts.resetAfterBackgroundLaunch(d.id)
+    expect(d.forms.agent.prompt).toBe('')
+    expect(d.forms.agent.attachments).toEqual([])
+    expect(d.forms.agent.resume).toBe('')
+    expect(d.forms.agent.error).toBe('')
+    expect(d.dirty).toBe(false)
+
+    // Transient failure keeps detached hidden in pending().
+    drafts.fail(detached!.id, 'Temporary disconnect', false)
+    expect(drafts.get(detached!.id)?.hidden).toBe(true)
+    expect(drafts.get(detached!.id)?.phase).toBe('pending')
+    expect(drafts.pending().some(item => item.id === detached!.id)).toBe(true)
+
+    // Definitive failure on Agent with prompt/attachments unhides and clears detached: false.
+    drafts.fail(detached!.id, 'Provider rejected', true)
+    const unhidden = drafts.get(detached!.id)
+    expect(unhidden).toBeDefined()
+    expect(unhidden?.hidden).toBe(false)
+    expect(unhidden?.detached).toBe(false)
+    expect(unhidden?.phase).toBe('editing')
+    expect(unhidden?.forms.agent.error).toBe('Provider rejected')
+
+    // Definitive failure on Terminal removes detached even if inactive Agent form holds attachments.
+    const termDraft = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
+    drafts.edit(termDraft.id, {
+      attachments: [
+        {
+          id: 'a2',
+          filename: 'img.png',
+          mimeType: 'image/png',
+          size: 32,
+        },
+      ],
+    })
+    drafts.update(termDraft.id, { mode: 'terminal' })
+    const detachedTerm = drafts.spawnDetachedAttempt(termDraft.id)!
+    drafts.fail(detachedTerm.id, 'Shell not found', true)
+    expect(drafts.get(detachedTerm.id)).toBeUndefined()
   })
 })

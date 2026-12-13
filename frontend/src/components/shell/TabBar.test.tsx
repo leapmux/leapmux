@@ -205,6 +205,7 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   sheetEmpty: 'sheetEmpty',
   sheetGripSpacer: 'sheetGripSpacer',
   draftTabIcon: 'draftTabIcon',
+  draftDirtyDot: 'draftDirtyDot',
 }))
 
 function noop() {}
@@ -1751,4 +1752,54 @@ it('restores a surviving mobile control when closing the final draft dismisses t
   await waitFor(() => expect(screen.getByTestId('new-tab-button')).toHaveFocus())
   expect(mobile.overlay()).not.toBe('sheet')
   expect(trigger.isConnected).toBe(false)
+})
+
+it('gives draft close button data-testid="tab-close" with stopPropagation, closes on middle click, shows dirty dot, and displays dynamic draftTabLabel in mobile chip', () => {
+  const drafts = createDraftTabStore()
+  const draft = drafts.openDraft({ tileId: 'tile-1', workspaceId: 'ws-1', mode: 'agent' })
+  drafts.edit(draft.id, { prompt: 'Fix auth retry backoff' })
+  const close = vi.fn()
+  const mobile = createMobileOverlayState()
+  const parentClick = vi.fn()
+  const { unmount } = render(() => (
+    <div onClick={parentClick}>
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          tabs={[]}
+          activeTabKey={null}
+          launcher={{ drafts, close } as unknown as Launcher}
+        />
+      </PreferencesProvider>
+    </div>
+  ))
+  const draftRow = screen.getByTestId('draft-tab')
+  expect(draftRow).toHaveTextContent('Fix auth retry backoff')
+  expect(within(draftRow).getByTestId('draft-dirty-dot')).toBeInTheDocument()
+  fireEvent(draftRow, new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+  expect(close).toHaveBeenCalledTimes(1)
+
+  const closeBtn = within(draftRow).getByTestId('tab-close')
+  fireEvent.click(closeBtn)
+  expect(close).toHaveBeenCalledTimes(2)
+  expect(parentClick).not.toHaveBeenCalled()
+  unmount()
+
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[]}
+        activeTabKey={null}
+        launcher={{ drafts, close } as unknown as Launcher}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  expect(screen.getByTestId('tab-chip')).toHaveTextContent('Fix auth retry backoff')
 })

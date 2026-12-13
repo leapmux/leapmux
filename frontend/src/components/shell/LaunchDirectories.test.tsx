@@ -9,7 +9,7 @@ import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/br
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred } from '~/test-support/async'
 import { testLaunch } from '~/test-support/launch'
-import { changeDirectories, LaunchDirectories, useLaunchLocation } from './LaunchDirectories'
+import { changeDirectories, LaunchDirectories, QUICK_FOLDER_PREVIEW_LIMIT, splitQuickFolderLabel, useLaunchLocation } from './LaunchDirectories'
 
 vi.mock('./DirectorySelector', () => ({
   DirectorySelector: (props: { state: { workingDir: () => string, setWorkingDir: (dir: string) => void } }) => (
@@ -150,5 +150,181 @@ describe('LaunchDirectories', () => {
     expect(launch.form).toMatchObject({ scratch: true, workingDir: '', additionalDirs: [] })
     expect(roots.queryByTestId('primary-directory')).not.toBeInTheDocument()
     expect(roots.queryByText('/b')).not.toBeInTheDocument()
+  })
+
+  it('splits POSIX and Windows folder paths into basename and parent labels', () => {
+    expect(splitQuickFolderLabel('/Users/trustin/Workspaces/leapmux')).toEqual({
+      name: 'leapmux',
+      parent: '/Users/trustin/Workspaces',
+    })
+    expect(splitQuickFolderLabel('/api')).toEqual({
+      name: 'api',
+      parent: '/',
+    })
+    expect(splitQuickFolderLabel('/')).toEqual({
+      name: '/',
+      parent: '',
+    })
+    expect(splitQuickFolderLabel('C:\\src\\api')).toEqual({
+      name: 'api',
+      parent: 'C:\\src',
+    })
+    expect(splitQuickFolderLabel('C:\\')).toEqual({
+      name: 'C:\\',
+      parent: '',
+    })
+  })
+
+  it('shows Pinned and Recent folders open by default, caps each column, and supports 1-click primary and additional selection', () => {
+    const launch = testLaunch('agent', 'host')
+    const pins = Array.from({ length: QUICK_FOLDER_PREVIEW_LIMIT + 2 }, (_, i) => ({
+      workerId: 'host',
+      pinId: `pin-${i + 1}`,
+      path: `/src/pinned-${i + 1}`,
+      state: 'ready' as const,
+    }))
+    const recent = [
+      '/src/pinned-1',
+      '/src/recent-1',
+      '/src/recent-2',
+    ]
+    render(() => (
+      <LaunchDirectories
+        binding={{
+          ...launch,
+          pins,
+          recent,
+        }}
+        location={{
+          workerId: () => 'host',
+          setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent
+        additionalDirectoryCapability="supported"
+      />
+    ))
+
+    const quick = screen.getByTestId('launcher-quick-folders')
+    expect(quick.closest('details')).toBeNull()
+
+    // Recent excludes paths that already appear in Pinned so the two columns stay distinct.
+    const initialRecentCol = within(screen.getByTestId('launcher-recent-folders'))
+    expect(initialRecentCol.queryByRole('button', { name: /pinned-1/ })).toBeNull()
+    expect(initialRecentCol.getAllByRole('button', { name: /recent-/ })).toHaveLength(2)
+
+    // While no folder is selected, Pinned and Recent render BEFORE the directory tree input.
+    const pickerInput = screen.getByLabelText('Folder path')
+    expect(quick.compareDocumentPosition(pickerInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // Pinned column is capped at QUICK_FOLDER_PREVIEW_LIMIT with a Show all toggle.
+    const pinnedCol = within(screen.getByTestId('launcher-pinned-folders'))
+    expect(pinnedCol.getAllByRole('button', { name: /pinned-/ })).toHaveLength(QUICK_FOLDER_PREVIEW_LIMIT)
+    fireEvent.click(pinnedCol.getByRole('button', { name: `Show all (${pins.length})` }))
+    expect(pinnedCol.getAllByRole('button', { name: /pinned-/ })).toHaveLength(pins.length)
+    fireEvent.click(pinnedCol.getByRole('button', { name: 'Show fewer' }))
+    expect(pinnedCol.getAllByRole('button', { name: /pinned-/ })).toHaveLength(QUICK_FOLDER_PREVIEW_LIMIT)
+
+    // 1-click selects a pinned folder as primary, moves the quick-pick grid below the card, and highlights it active.
+    fireEvent.click(pinnedCol.getByRole('button', { name: /pinned-1/ }))
+    expect(launch.form.workingDir).toBe('/src/pinned-1')
+    expect(launch.form.checkoutPinId).toBe('pin-1')
+    const pinnedColAfter = within(screen.getByTestId('launcher-pinned-folders'))
+    expect(pinnedColAfter.getByRole('button', { name: /pinned-1/ })).toHaveAttribute('data-active', 'true')
+
+    // Opening Add folder keeps Pinned and Recent accessible so 1-click adds an extra directory.
+    fireEvent.click(screen.getByRole('button', { name: 'Add folder' }))
+    const recentCol = within(screen.getByTestId('launcher-recent-folders'))
+    fireEvent.click(recentCol.getByRole('button', { name: /recent-2/ }))
+    expect(launch.form.additionalDirs).toEqual(['/src/recent-2'])
+  })
+
+  it('switches Workers without confirmation when the folder is only auto-suggested and clears startupOptions', () => {
+    const confirm = vi.fn()
+    const binding = {
+      ...testLaunch('agent', 'host', '/suggested'),
+      confirm,
+    }
+    binding.edit({
+      directoryChoice: 'suggested',
+      startupOptions: { workspaceTrust: 'agent' },
+    }, false)
+    const registry = {
+      workers: () => [],
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn(),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+    let switchWorker!: (id: string) => void
+    function Harness() {
+      const dialog = useWorkerDialog({
+        worker: { exact: false, preselectedWorkerId: 'host', defaultWorkingDir: '/suggested' },
+      })
+      const location = useLaunchLocation(binding, dialog)
+      switchWorker = id => location.setWorkerId(id, () => true)
+      return null
+    }
+    render(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <Harness />
+      </WorkerRegistryProvider>
+    ))
+    switchWorker('other')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(binding.form.workerId).toBe('other')
+    expect(binding.form.startupOptions).toEqual({})
+  })
+
+  it('hides redundant Choose folder button when picker is already open and trims whitespace from typed paths', () => {
+    const launch = testLaunch('agent', 'host')
+    render(() => (
+      <LaunchDirectories
+        binding={launch}
+        location={{
+          workerId: () => 'host',
+          setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent
+        additionalDirectoryCapability="supported"
+      />
+    ))
+    // Picker is already inline when workingDir is empty — no redundant Choose folder button.
+    expect(screen.queryByRole('button', { name: 'Choose folder' })).toBeNull()
+
+    fireEvent.input(screen.getByLabelText('Folder path'), {
+      target: { value: '  /repo/trimmed  ' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Use folder' }))
+    expect(launch.form.workingDir).toBe('/repo/trimmed')
+  })
+
+  it('exposes primary-directory with data-full-path on the chip label only when a folder is selected', () => {
+    const launch = testLaunch('agent', 'host', '/work/leapmux-api')
+    render(() => (
+      <LaunchDirectories
+        layout="chip"
+        binding={launch}
+        location={{
+          workerId: () => 'host',
+          setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent
+        additionalDirectoryCapability="supported"
+      />
+    ))
+    const primary = screen.getByTestId('primary-directory')
+    expect(primary).toHaveTextContent('leapmux-api')
+    expect(primary).toHaveAttribute('data-full-path', '/work/leapmux-api')
+
+    launch.edit({ workingDir: '' })
+    expect(screen.queryByTestId('primary-directory')).toBeNull()
   })
 })
