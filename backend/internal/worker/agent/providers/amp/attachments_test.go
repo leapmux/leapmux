@@ -84,7 +84,7 @@ func TestBuildUserLineSteer(t *testing.T) {
 
 func TestBuildUserLineTextAttachment(t *testing.T) {
 	t.Parallel()
-	line, err := buildUserLine("read it", []*leapmuxv1.Attachment{{Filename: "notes.md", Data: []byte("# Notes")}}, false, "")
+	line, err := buildUserLine("read it", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "notes.md", Data: []byte("# Notes")}}), false, "")
 	require.NoError(t, err)
 	blocks := lineBlocks(t, line)
 	require.Len(t, blocks, 2)
@@ -95,7 +95,7 @@ func TestBuildUserLineTextAttachment(t *testing.T) {
 
 func TestBuildUserLineAttachmentOnly(t *testing.T) {
 	t.Parallel()
-	line, err := buildUserLine("", []*leapmuxv1.Attachment{{Filename: "a.png", MimeType: "image/png", Data: pngBytes(t, 1, 1)}}, false, "")
+	line, err := buildUserLine("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "a.png", MimeType: "image/png", Data: pngBytes(t, 1, 1)}}), false, "")
 	require.NoError(t, err)
 	blocks := lineBlocks(t, line)
 	require.Len(t, blocks, 1, "no empty text block precedes an attachment")
@@ -107,7 +107,7 @@ func TestBuildUserLineAttachmentOnly(t *testing.T) {
 func TestBuildUserLineImageTakesTheTypeOfItsBytes(t *testing.T) {
 	t.Parallel()
 	data := pngBytes(t, 3, 2)
-	line, err := buildUserLine("look", []*leapmuxv1.Attachment{{Filename: "shot.jpg", MimeType: "image/jpeg", Data: data}}, false, "")
+	line, err := buildUserLine("look", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "shot.jpg", MimeType: "image/jpeg", Data: data}}), false, "")
 	require.NoError(t, err)
 	blocks := lineBlocks(t, line)
 	require.Len(t, blocks, 2)
@@ -123,12 +123,12 @@ func TestBuildUserLineImageTakesTheTypeOfItsBytes(t *testing.T) {
 
 func TestBuildUserLineImageCount(t *testing.T) {
 	t.Parallel()
-	images := func(n int) []*leapmuxv1.Attachment {
+	images := func(n int) []agent.ClassifiedAttachment {
 		out := make([]*leapmuxv1.Attachment, n)
 		for i := range out {
 			out[i] = &leapmuxv1.Attachment{Filename: "a.png", MimeType: "image/png", Data: pngBytes(t, 1, 1)}
 		}
-		return out
+		return agent.ClassifyAttachments(out)
 	}
 	_, err := buildUserLine("four", images(maxImagesPerLine), false, "")
 	require.NoError(t, err)
@@ -191,15 +191,15 @@ func TestBuildUserLineRefusesImagesThatOverflowTogether(t *testing.T) {
 	t.Parallel()
 	picture := &leapmuxv1.Attachment{Filename: "a.png", MimeType: "image/png", Data: paddedPNG(t, 450_000)}
 	require.NoError(t, validateAttachment(agent.ClassifyAttachments([]*leapmuxv1.Attachment{picture})[0]))
-	_, err := buildUserLine("both", []*leapmuxv1.Attachment{picture, picture}, false, "")
+	_, err := buildUserLine("both", agent.ClassifyAttachments([]*leapmuxv1.Attachment{picture, picture}), false, "")
 	assert.ErrorContains(t, err, "Remove an image or shorten the text")
 }
 
 func TestBuildUserLineRefusesPDFAndBinary(t *testing.T) {
 	t.Parallel()
-	_, err := buildUserLine("", []*leapmuxv1.Attachment{{Filename: "spec.pdf", Data: []byte("%PDF-1.7")}}, false, "")
+	_, err := buildUserLine("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "spec.pdf", Data: []byte("%PDF-1.7")}}), false, "")
 	assert.ErrorContains(t, err, "Amp does not support PDF attachments: spec.pdf")
-	_, err = buildUserLine("", []*leapmuxv1.Attachment{{Filename: "blob.bin", Data: []byte{0xff, 0xfe, 0x00}}}, false, "")
+	_, err = buildUserLine("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "blob.bin", Data: []byte{0xff, 0xfe, 0x00}}}), false, "")
 	assert.ErrorContains(t, err, "Amp does not support binary attachments: blob.bin")
 }
 
@@ -287,7 +287,7 @@ func TestImageWithAnUnreadableHeaderPassesToAmp(t *testing.T) {
 	require.False(t, ok, "the header cannot be read")
 	assert.NoError(t, validateAttachment(agent.ClassifyAttachments(attachments)[0]))
 
-	line, err := buildUserLine("", attachments, false, "")
+	line, err := buildUserLine("", agent.ClassifyAttachments(attachments), false, "")
 	require.NoError(t, err)
 	blocks := lineBlocks(t, line)
 	require.Len(t, blocks, 1)
@@ -350,7 +350,7 @@ func TestWebPWiderThanAmpTakesIsRefused(t *testing.T) {
 
 func TestBuildUserLineEncodesTextAndAttachmentBlocks(t *testing.T) {
 	t.Parallel()
-	line, err := buildUserLine("prompt", []*leapmuxv1.Attachment{{Filename: "notes.md", Data: []byte("# Notes")}}, true, "req-1")
+	line, err := buildUserLine("prompt", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "notes.md", Data: []byte("# Notes")}}), true, "req-1")
 	require.NoError(t, err)
 	var decoded map[string]any
 	require.NoError(t, json.Unmarshal(line, &decoded))

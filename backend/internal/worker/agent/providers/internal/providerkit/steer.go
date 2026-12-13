@@ -45,7 +45,7 @@ var steerImageExtensions = map[string][]string{
 // paths, Text states the paths in the steer text, and Write writes the files.
 // The zero value holds no image.
 type SteerImages struct {
-	uploadBatch
+	batch UploadBatch
 }
 
 // PlanSteerImages chooses a new file for each image attachment of a steer and
@@ -72,18 +72,18 @@ func PlanSteerImages(workingDir string, attachments []agent.ClassifiedAttachment
 		return SteerImages{}, rest, nil
 	}
 	taken := make(map[string]bool, len(images))
-	files := make([]uploadFile, 0, len(images))
+	files := make([]UploadFile, 0, len(images))
 	for _, image := range images {
-		files = append(files, uploadFile{
-			leaf: steerImageFileName(image, taken),
-			data: image.Data,
+		files = append(files, UploadFile{
+			Leaf: steerImageFileName(image, taken),
+			Data: image.Data,
 		})
 	}
-	batch, err := planUploadBatch(workingDir, steerImagesDir, files)
+	batch, err := PlanUploadBatch(workingDir, steerImagesDir, "", files)
 	if err != nil {
 		return SteerImages{}, nil, fmt.Errorf("%w: plan image upload for %q: %w", agent.ErrSteeringUnsupported, images[0].Filename, err)
 	}
-	return SteerImages{batch}, rest, nil
+	return SteerImages{batch: batch}, rest, nil
 }
 
 // steerImageFileName returns the name of an image's file: the base name of the
@@ -107,7 +107,7 @@ func steerImageFileName(image agent.ClassifiedAttachment, taken map[string]bool)
 // paragraph comes after content, so a slash command at the start of content
 // stays at the start.
 func (s SteerImages) Text(content string) string {
-	if len(s.files) == 0 {
+	if len(s.batch.files) == 0 {
 		return content
 	}
 	var b strings.Builder
@@ -115,14 +115,14 @@ func (s SteerImages) Text(content string) string {
 		b.WriteString(content)
 		b.WriteString("\n\n")
 	}
-	if len(s.files) == 1 {
+	if len(s.batch.files) == 1 {
 		b.WriteString("Attached image, saved as a file. Read the file to see the image:")
 	} else {
 		b.WriteString("Attached images, saved as files. Read each file to see its image:")
 	}
-	for _, file := range s.files {
+	for _, file := range s.batch.files {
 		b.WriteString("\n- ")
-		b.WriteString(filepath.Join(s.dir, file.leaf))
+		b.WriteString(filepath.Join(s.batch.dir, file.Leaf))
 	}
 	return b.String()
 }
@@ -132,13 +132,13 @@ func (s SteerImages) Text(content string) string {
 // directory to the exclude file of the repository. It does nothing for a
 // steer that has no image.
 //
-// A failure attempts to remove only the files this call created and returns ErrSteeringUnsupported, so
+// A failure rolls back the batch directory and returns ErrSteeringUnsupported, so
 // the worker sends the input, images and all, as the next turn. The files of a
 // steer that the agent then refuses, or that finds no running turn, stay in
 // the uploads category, as each other upload does.
 func (s SteerImages) Write() error {
-	if err := s.writeUploadFiles(); err != nil {
-		return fmt.Errorf("%w: write the images of the steer to %s: %w", agent.ErrSteeringUnsupported, s.dir, err)
+	if err := s.batch.Write(); err != nil {
+		return fmt.Errorf("%w: write the images of the steer to %s: %w", agent.ErrSteeringUnsupported, s.batch.dir, err)
 	}
 	return nil
 }

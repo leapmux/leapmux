@@ -3,6 +3,7 @@ package kimi
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 )
 
@@ -434,4 +436,63 @@ func TestKimiPublicSnapshotRevivesAnEndedChild(t *testing.T) {
 	assert.Equal(t, bgtask.StatusRunning, row.Status)
 	assert.Equal(t, []bool{true, false, true}, child.TurnActives())
 	assert.True(t, rig.agent.ActiveChildTurnState("session_1/agent-0").Active)
+}
+
+func TestKimiChildInputChecksAdmissionBeforeUploadAndModelAfterUpload(t *testing.T) {
+	t.Parallel()
+
+	newIdleChildRig := func(t *testing.T) *kimiTestRig {
+		t.Helper()
+		rig := newKimiTestRig(t, agent.Options{})
+		rig.agent.workingDir = t.TempDir()
+		spec := kimiRecoveryChild{agentID: "agent-0", callID: "call-child", taskID: "child-task", omitTaskReference: true}
+		spec.startNative(t, rig)
+		native := &kimiOutputRig{agent: rig.agent, sink: rig.sink}
+		native.conversationAgentFrame(t, "agent-0", `{"type":"turn.ended","turn":{"turn_id":"t0","ordinal":0,"kind":"agent","status":"ended","outcome":"completed","started_at":"2026-11-18T00:00:00Z","steps":[]}}`)
+		require.False(t, rig.agent.ActiveChildTurnState("session_1/agent-0").Active)
+		return rig
+	}
+
+	t.Run("pending child prompt refuses before writing PDF uploads", func(t *testing.T) {
+		t.Parallel()
+		rig := newIdleChildRig(t)
+		rig.agent.dispatchMu.Lock()
+		rig.agent.children.update("agent-0", func(c *kimiChild) { c.pendingPrompt = &kimiPromptSubmission{id: "in-flight"} })
+		rig.agent.finishDispatch()
+
+		_, err := rig.agent.SendChildInput("session_1/agent-0", agent.ChildInput{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
+		require.ErrorIs(t, err, agent.ErrInputPending)
+		assert.NoDirExists(t, filepath.Join(rig.agent.workingDir, ".leapmux"))
+	})
+
+	t.Run("stopped agent refuses child PDF before writing uploads", func(t *testing.T) {
+		t.Parallel()
+		rig := newIdleChildRig(t)
+		rig.agent.SetStoppedForTest(true)
+
+		_, err := rig.agent.SendChildInput("session_1/agent-0", agent.ChildInput{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
+		require.ErrorContains(t, err, "stopped")
+		assert.NoDirExists(t, filepath.Join(rig.agent.workingDir, ".leapmux"))
+	})
+
+	t.Run("child send rechecks model image support after upload", func(t *testing.T) {
+		t.Parallel()
+		rig := newIdleChildRig(t)
+		rig.agent.Mu.Lock()
+		rig.agent.settings.model = "kimi-k2"
+		rig.agent.Mu.Unlock()
+
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(rig.agent.workingDir, func() {
+			rig.agent.Mu.Lock()
+			rig.agent.settings.model = "kimi-text"
+			rig.agent.Mu.Unlock()
+		}))
+
+		_, err := rig.agent.SendChildInput("session_1/agent-0", agent.ChildInput{Attachments: []*leapmuxv1.Attachment{
+			agenttest.PDFAttachment(),
+			{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}},
+		}})
+		require.ErrorContains(t, err, "does not take images")
+		assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), "/prompts")))
+	})
 }

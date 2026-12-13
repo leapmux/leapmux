@@ -15,7 +15,7 @@ import (
 func (a *Agent) prepareQueuedSteer(request agent.SteerRequest, sessionID string, activityRev uint64) (string, *inputReply, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.checkInputAdmission(sessionID, true); err != nil {
+	if err := a.checkInputAdmission(nil, sessionID, true); err != nil {
 		return "", nil, err
 	}
 	if a.activityRev != activityRev {

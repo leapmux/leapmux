@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1015,14 +1016,14 @@ func TestPDFChildDelivery(t *testing.T) {
 	}
 }
 
-// This test changes the process logger to let an event arrive after the write
-// and before admission. A parallel test cannot own the same logger.
 func TestPDFInputRechecksMuseRoute(t *testing.T) {
-	for _, change := range []string{"child busy", "child idle", "child turn replaced", "child projection", "root busy", "root replaced"} {
+	t.Parallel()
+	for _, change := range []string{"child busy", "child idle", "child turn replaced", "child projection", "child stopped", "root busy", "root replaced", "root stopped", "root steer session retired"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			a, _ := testAgent(t)
 			a.viewWork.CloseAndWait()
-			a.opts.WorkingDir = testutil.NewGitRepo(t)
+			a.opts.WorkingDir = t.TempDir()
 			child := &sessionState{childKey: "key", childID: "child-agent", parentSessionID: "session", subagentID: "native-child", childViewPrefix: childViewPrefixReady}
 			if change == "child idle" {
 				child.turnID = "active"
@@ -1031,9 +1032,23 @@ func TestPDFInputRechecksMuseRoute(t *testing.T) {
 				child.turnID = "active"
 				child.nativeTurn = childNativeTurnState{known: true, turnID: "active"}
 			}
+			if change == "root steer session retired" {
+				a.sessions["session"].turnID = "active"
+			}
 			a.sessions["child"] = child
 			var expected error
-			agenttest.BeforeUploadReturns(t, a.opts.WorkingDir, func() {
+			wantStopped := false
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+				switch change {
+				case "root stopped":
+					a.SetStoppedForTest(true)
+					wantStopped = true
+					return
+				case "child stopped":
+					a.SetStoppedForTest(true)
+					expected = agent.ErrChildRouteNotReady
+					return
+				}
 				a.stateMu.Lock()
 				defer a.stateMu.Unlock()
 				switch change {
@@ -1055,8 +1070,11 @@ func TestPDFInputRechecksMuseRoute(t *testing.T) {
 				case "root replaced":
 					a.sessionID = "replaced"
 					expected = agent.ErrInputSessionChanged
+				case "root steer session retired":
+					a.sessions["session"].retired = true
+					expected = agent.ErrNoActiveTurn
 				}
-			})
+			}))
 			requests := 0
 			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(string, json.RawMessage) agenttest.RPCReply {
 				requests++
@@ -1065,6 +1083,8 @@ func TestPDFInputRechecksMuseRoute(t *testing.T) {
 			files := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
 			var err error
 			switch {
+			case change == "root steer session retired":
+				_, err = a.SteerInput(agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: files})
 			case strings.HasPrefix(change, "root"):
 				_, err = a.SendInputForSession("session", "", files)
 			case change == "child idle" || change == "child turn replaced":
@@ -1072,8 +1092,13 @@ func TestPDFInputRechecksMuseRoute(t *testing.T) {
 			default:
 				_, err = a.SendChildInput("key", agent.ChildInput{Attachments: files})
 			}
-			require.Error(t, expected)
-			assert.ErrorIs(t, err, expected)
+			if wantStopped {
+				require.ErrorContains(t, err, "stopped")
+				assert.NotErrorIs(t, err, agent.ErrInputSessionChanged)
+			} else {
+				require.Error(t, expected)
+				assert.ErrorIs(t, err, expected)
+			}
 			assert.Zero(t, requests)
 			assert.Empty(t, child.childInputCommands)
 		})

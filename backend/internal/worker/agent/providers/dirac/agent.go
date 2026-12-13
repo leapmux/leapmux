@@ -79,7 +79,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if err := plan.ValidateRemaining(diracProvider{}.ValidateAttachment); err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	images, others, err := providerkit.PlanSteerImages(wd, agent.ClassifyAttachments(plan.Attachments))
+	images, others, err := providerkit.PlanSteerImages(wd, plan.Attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}

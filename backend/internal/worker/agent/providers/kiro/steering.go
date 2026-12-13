@@ -35,17 +35,14 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if err := providerkit.TextOnlySteer("Kiro", others); err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	if err := images.Write(); err != nil {
-		return agent.NativeInputReceipt{}, err
-	}
 	message := images.Text(request.Content)
-	err = a.WithSessionID(func(sessionID string) error {
-		if !a.PromptActive() {
-			return agent.ErrNoActiveTurn
-		}
+	prepare := func() error {
 		if request.InputID == "" {
 			return errors.New("a Kiro steer requires an input ID")
 		}
+		return images.Write()
+	}
+	err = a.WithActivePromptSession(prepare, func(sessionID string) error {
 		params, err := json.Marshal(map[string]string{"sessionId": sessionID, "message": message})
 		if err != nil {
 			return fmt.Errorf("marshal the Kiro steer: %w", err)

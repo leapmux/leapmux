@@ -140,15 +140,23 @@ func (a *Agent) SendInputForSession(sessionID, content string, attachments []*le
 	return a.sendInputForSession(&sessionID, content, attachments)
 }
 
+func (a *Agent) planQoderInput(content string, attachments []*leapmuxv1.Attachment) (providerkit.PDFInput, any, error) {
+	plan, err := providerkit.PlanPDFInput(a.opts.WorkingDir, content, attachments)
+	if err != nil {
+		return providerkit.PDFInput{}, nil, err
+	}
+	userContent, err := qoderUserContent(plan.Content, plan.Attachments)
+	if err != nil {
+		return providerkit.PDFInput{}, nil, err
+	}
+	return plan, userContent, nil
+}
+
 func (a *Agent) sendInputForSession(expected *string, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
 	if a.IsStopped() {
 		return agent.NativeInputReceipt{}, fmt.Errorf("the Qoder process is stopped")
 	}
-	plan, err := providerkit.PlanPDFInput(a.opts.WorkingDir, content, attachments)
-	if err != nil {
-		return agent.NativeInputReceipt{}, err
-	}
-	userContent, err := qoderUserContent(plan.Content, plan.Attachments)
+	plan, userContent, err := a.planQoderInput(content, attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -176,7 +184,7 @@ func (a *Agent) sendInputForSession(expected *string, content string, attachment
 		return agent.NativeInputReceipt{}, err
 	}
 	a.mu.Lock()
-	if err := a.checkInputAdmission(sessionID, false); err != nil {
+	if err := a.checkInputAdmission(expected, sessionID, false); err != nil {
 		a.mu.Unlock()
 		return agent.NativeInputReceipt{}, err
 	}
@@ -203,21 +211,31 @@ func (a *Agent) readInputAdmission(expected *string, steer bool) (string, uint64
 	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
 		return "", 0, err
 	}
-	return a.sessionID, a.activityRev, a.checkInputAdmission(a.sessionID, steer)
+	return a.sessionID, a.activityRev, a.checkInputAdmission(expected, a.sessionID, steer)
 }
 
 // The caller holds mu. An upload can outlast the stream or the target turn.
-func (a *Agent) checkInputAdmission(sessionID string, steer bool) error {
+func (a *Agent) checkInputAdmission(expected *string, sessionID string, steer bool) error {
+	if a.IsStopped() {
+		return fmt.Errorf("the Qoder process is stopped")
+	}
 	if a.streamFinished {
 		return fmt.Errorf("the Qoder process has ended")
 	}
-	if a.sessionID != sessionID {
+	if steer {
+		if !a.active || a.sessionID != sessionID {
+			return agent.ErrNoActiveTurn
+		}
+		return nil
+	}
+	if expected != nil {
+		if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
+			return err
+		}
+	} else if sessionID != "" && a.sessionID != sessionID {
 		return agent.ErrInputSessionChanged
 	}
-	if steer && !a.active {
-		return agent.ErrNoActiveTurn
-	}
-	if !steer && a.active {
+	if a.active {
 		return agent.ErrAgentBusy
 	}
 	return nil
@@ -252,8 +270,7 @@ func marshalUserFrame(content any, commandID string) ([]byte, error) {
 //
 // The prompt text block stays when the text is empty. Qoder then reads an
 // empty prompt text and still runs its per-prompt work.
-func qoderUserContent(content string, attachments []*leapmuxv1.Attachment) (any, error) {
-	classified := agent.ClassifyAttachments(attachments)
+func qoderUserContent(content string, classified []agent.ClassifiedAttachment) (any, error) {
 	if len(classified) == 0 {
 		return content, nil
 	}
@@ -297,11 +314,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if a.IsStopped() {
 		return agent.NativeInputReceipt{}, fmt.Errorf("the Qoder process is stopped")
 	}
-	plan, err := providerkit.PlanPDFInput(a.opts.WorkingDir, content, attachments)
-	if err != nil {
-		return agent.NativeInputReceipt{}, err
-	}
-	userContent, err := qoderUserContent(plan.Content, plan.Attachments)
+	plan, userContent, err := a.planQoderInput(content, attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}

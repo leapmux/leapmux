@@ -291,22 +291,15 @@ func (a *Agent) publishChildInputState(run *kimiRun) {
 // it as the subagent's next turn. A subagent that is running refuses it with
 // ErrAgentBusy, so the input queue holds the message until the turn ends.
 func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.ChildInputResult, error) {
-	agentID, _, err := a.childRoute(childKey)
+	model, err := a.checkChildPromptAdmission(childKey)
 	if err != nil {
 		return agent.ChildInputResult{StartsTurn: true}, err
 	}
-	a.Mu.Lock()
-	busy := a.inputStateLocked(agentID).Active
-	model := a.settings.model
-	a.Mu.Unlock()
-	if busy {
-		return agent.ChildInputResult{StartsTurn: true}, &agent.AgentBusyError{Err: agent.ErrAgentBusy}
-	}
-	parts, err := a.prepareKimiContent(input.Content, input.Attachments, a.modelTakesImages(model))
+	parts, firstImage, err := a.prepareKimiContent(input.Content, input.Attachments, a.modelTakesImages(model))
 	if err != nil {
 		return agent.ChildInputResult{StartsTurn: true}, err
 	}
-	submission, err := a.reserveChildPromptSubmission(childKey, input)
+	submission, err := a.reserveChildPromptSubmission(childKey, input, firstImage)
 	if err != nil {
 		return agent.ChildInputResult{StartsTurn: true}, err
 	}
@@ -318,7 +311,42 @@ func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.C
 	return agent.ChildInputResult{NativeReceipt: receipt}, nil
 }
 
-func (a *Agent) reserveChildPromptSubmission(childKey string, input agent.ChildInput) (*kimiPromptSubmission, error) {
+func (a *Agent) checkChildPromptAdmission(childKey string) (string, error) {
+	a.dispatchMu.Lock()
+	defer a.finishDispatch()
+	agentID, _, err := a.childRoute(childKey)
+	if err != nil {
+		return "", err
+	}
+	a.Mu.Lock()
+	stopped := a.StoppedLocked()
+	busy := a.inputStateLocked(agentID).Active
+	model := a.settings.model
+	a.Mu.Unlock()
+	if stopped {
+		return "", errors.New("agent is stopped")
+	}
+	child, linked := a.children.get(agentID)
+	if !linked {
+		return "", errKimiChildUnknown
+	}
+	if busy {
+		return "", &agent.AgentBusyError{Err: agent.ErrAgentBusy}
+	}
+	if child.pendingPrompt != nil {
+		return "", agent.ErrInputPending
+	}
+	run := a.run(agentID)
+	if a.ProcessExited() || (run.childGraph != nil && run.childGraph.retired.Load()) {
+		return "", agent.ErrChildRouteNotReady
+	}
+	if (run.childLifetime == nil || run.childLifetime.retiring) && run.childParentAgentID == "" {
+		return "", agent.ErrChildRouteNotReady
+	}
+	return model, nil
+}
+
+func (a *Agent) reserveChildPromptSubmission(childKey string, input agent.ChildInput, firstImage string) (*kimiPromptSubmission, error) {
 	a.dispatchMu.Lock()
 	defer a.finishDispatch()
 	agentID, sessionID, err := a.childRoute(childKey)
@@ -326,8 +354,13 @@ func (a *Agent) reserveChildPromptSubmission(childKey string, input agent.ChildI
 		return nil, err
 	}
 	a.Mu.Lock()
+	stopped := a.StoppedLocked()
 	busy := a.inputStateLocked(agentID).Active
+	model := a.settings.model
 	a.Mu.Unlock()
+	if stopped {
+		return nil, errors.New("agent is stopped")
+	}
 	child, linked := a.children.get(agentID)
 	if !linked {
 		return nil, errKimiChildUnknown
@@ -337,6 +370,9 @@ func (a *Agent) reserveChildPromptSubmission(childKey string, input agent.ChildI
 	}
 	if child.pendingPrompt != nil {
 		return nil, agent.ErrInputPending
+	}
+	if firstImage != "" && !a.modelTakesImages(model) {
+		return nil, fmt.Errorf("the current Kimi Code model does not take images: %s", firstImage)
 	}
 	run := a.run(agentID)
 	if !a.ensureChildLifetime(run) {

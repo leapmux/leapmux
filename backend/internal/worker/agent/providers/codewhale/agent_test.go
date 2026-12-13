@@ -19,6 +19,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 )
 
@@ -711,4 +712,53 @@ func TestPDFPathDelivery(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCodewhaleUploadRevalidationAndPreSteerChecks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("send rechecks stopped and busy after PDF upload", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"stopped", "busy"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				rt := newFakeRuntime(t)
+				acceptTurns(rt, testTurnID)
+				a, _ := newTestAgent(t, rt)
+				a.workingDir = t.TempDir()
+				t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+					if mode == "stopped" {
+						a.SetStoppedForTest(true)
+					} else {
+						a.Mu.Lock()
+						a.turnID = "turn-other"
+						a.Mu.Unlock()
+					}
+				}))
+				_, err := a.SendInputForSession(testThreadID, "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				if mode == "stopped" {
+					require.ErrorContains(t, err, "stopped")
+					assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
+				} else {
+					require.ErrorIs(t, err, agent.ErrAgentBusy)
+				}
+				assert.Empty(t, rt.requestsTo(http.MethodPost, turnsRoute))
+			})
+		}
+	})
+
+	t.Run("steer checks finished turn before writing PDF uploads", func(t *testing.T) {
+		t.Parallel()
+		rt := newFakeRuntime(t)
+		acceptSteers(rt)
+		a, _ := newSteeringAgent(t, rt)
+		a.workingDir = t.TempDir()
+		a.Mu.Lock()
+		a.finishedTurns.add(testTurnID)
+		a.Mu.Unlock()
+
+		err := agenttest.SteerInput(a, testCodewhaleSteer(1, "", agenttest.PDFAttachment()))
+		require.ErrorIs(t, err, agent.ErrNoActiveTurn)
+		assert.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
+	})
 }

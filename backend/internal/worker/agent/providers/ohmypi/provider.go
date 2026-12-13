@@ -28,10 +28,7 @@ func (ompProvider) ChildCapabilities(optionmap.Map) agent.ChildCapabilities {
 
 // ValidateAttachment accepts text, images and PDFs delivered by path.
 func (ompProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
-	if attachment.Kind == contracts.AttachmentMediaKindPdf {
-		return providerkit.ValidatePDFFile(attachment)
-	}
-	return providerkit.ValidateTextAndImageAttachment("Oh My Pi", attachment)
+	return providerkit.ValidateTextImageAndPDFAttachment("Oh My Pi", attachment)
 }
 
 // ResolveResumeHandle accepts a session file path or a session ID.

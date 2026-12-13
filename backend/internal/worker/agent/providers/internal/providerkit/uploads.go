@@ -7,101 +7,158 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/util/repopaths"
 )
 
-// An uploadBatch chooses paths before native input preparation. It owns no open handles.
-type uploadBatch struct {
+var (
+	uploadReturnHooksMu    sync.RWMutex
+	uploadReturnHooks      map[string]func()
+	uploadReturnHooksCount atomic.Int32
+)
+
+// BeforeUploadReturnsForTest registers change to run once an upload targeting
+// dir has written its files and before Write returns. Call the returned cleanup
+// function when the test finishes. Safe for parallel tests using distinct dirs.
+func BeforeUploadReturnsForTest(dir string, change func()) func() {
+	key := uploadHookKey(dir)
+	uploadReturnHooksMu.Lock()
+	if uploadReturnHooks == nil {
+		uploadReturnHooks = make(map[string]func())
+	}
+	previous, hadPrevious := uploadReturnHooks[key]
+	uploadReturnHooks[key] = change
+	if !hadPrevious {
+		uploadReturnHooksCount.Add(1)
+	}
+	uploadReturnHooksMu.Unlock()
+	return func() {
+		uploadReturnHooksMu.Lock()
+		if hadPrevious {
+			uploadReturnHooks[key] = previous
+		} else {
+			delete(uploadReturnHooks, key)
+			uploadReturnHooksCount.Add(-1)
+		}
+		uploadReturnHooksMu.Unlock()
+	}
+}
+
+func uploadHookKey(dir string) string {
+	target := dir
+	if base, ok := repopaths.Dir(dir); ok {
+		target = filepath.Dir(base)
+	}
+	if resolved, err := filepath.EvalSymlinks(target); err == nil {
+		target = resolved
+	}
+	return filepath.Clean(target)
+}
+
+func runBeforeUploadReturnHook(root string) {
+	if uploadReturnHooksCount.Load() == 0 {
+		return
+	}
+	key := uploadHookKey(root)
+	uploadReturnHooksMu.RLock()
+	fn := uploadReturnHooks[key]
+	uploadReturnHooksMu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// UploadFile describes one file to save inside an UploadBatch.
+type UploadFile struct {
+	Leaf string
+	Data []byte
+}
+
+// UploadBatch chooses paths under .leapmux/uploads before native input
+// preparation and owns no open handles until Write runs.
+type UploadBatch struct {
 	root     string
 	rootInfo os.FileInfo
 	dir      string
-	files    []uploadFile
+	files    []UploadFile
 }
 
-type uploadFile struct {
-	leaf string
-	data []byte
+// Dir returns the planned batch directory path.
+func (b UploadBatch) Dir() string { return b.dir }
+
+// Paths returns the planned destination path for each file in order.
+func (b UploadBatch) Paths() []string {
+	paths := make([]string, len(b.files))
+	for i, file := range b.files {
+		paths[i] = filepath.Join(b.dir, file.Leaf)
+	}
+	return paths
 }
 
-type uploadEntry struct {
-	leaf string
-	info os.FileInfo
+// Write creates the planned batch directory and files under the verified
+// workspace root, rolling back the batch directory on any failure.
+func (b UploadBatch) Write() error { return b.writeUploadFiles() }
+
+func validUploadSegment(segment string) bool {
+	return segment != "" && segment != "." && filepath.IsLocal(segment) && filepath.Base(segment) == segment
 }
 
-type uploadDirectory struct {
-	uploadEntry
-	handle *os.Root
-}
-
-func planUploadBatch(workingDir, category string, files []uploadFile) (uploadBatch, error) {
+// PlanUploadBatch plans a private upload batch under
+// <repopaths.Dir(workingDir)>/uploads/<category>/<batchName>.
+// When batchName is empty, a unique random short ID is generated.
+func PlanUploadBatch(workingDir, category, batchName string, files []UploadFile) (UploadBatch, error) {
 	if !filepath.IsAbs(workingDir) {
-		return uploadBatch{}, errors.New("uploads require an absolute working directory")
+		return UploadBatch{}, errors.New("uploads require an absolute working directory")
+	}
+	if !validUploadSegment(category) {
+		return UploadBatch{}, fmt.Errorf("invalid upload category %q", category)
+	}
+	if batchName == "" {
+		batchName = id.Short()
+	} else if !validUploadSegment(batchName) {
+		return UploadBatch{}, fmt.Errorf("invalid upload batch name %q", batchName)
 	}
 	base, ok := repopaths.Dir(workingDir)
 	if !ok {
-		return uploadBatch{}, fmt.Errorf("the upload working directory %q is unavailable", workingDir)
+		return UploadBatch{}, fmt.Errorf("the upload working directory %q is unavailable", workingDir)
 	}
 	root := filepath.Dir(base)
 	handle, err := os.OpenRoot(root)
 	if err != nil {
-		return uploadBatch{}, err
+		return UploadBatch{}, err
 	}
 	// On Windows a pathname stat can defer the file ID lookup until after the checkout moves.
 	info, err := handle.Stat(".")
 	if err = errors.Join(err, handle.Close()); err != nil {
-		return uploadBatch{}, err
+		return UploadBatch{}, err
 	}
-	return uploadBatch{root: root, rootInfo: info, dir: filepath.Join(base, repopaths.CategoryUploads, category, id.Short()), files: files}, nil
+	return UploadBatch{
+		root:     root,
+		rootInfo: info,
+		dir:      filepath.Join(base, repopaths.CategoryUploads, category, batchName),
+		files:    files,
+	}, nil
 }
 
-func openUploadDirectory(parent *os.Root, leaf string, checked os.FileInfo) (uploadDirectory, error) {
-	handle, err := parent.OpenRoot(leaf)
-	if err != nil {
-		return uploadDirectory{}, err
-	}
-	info, err := handle.Stat(".")
-	if err == nil && (!info.IsDir() || !os.SameFile(info, checked)) {
-		err = fmt.Errorf("upload directory identity changed for %q", leaf)
-	}
-	// OpenRoot can follow a new in-root link back to the same directory. Check the entry too.
-	if err == nil {
-		var entry os.FileInfo
-		entry, err = parent.Lstat(leaf)
-		if err == nil {
-			err = checkUploadEntry(entry, uploadEntry{leaf, info}, "directory")
-		}
-	}
-	if err != nil {
-		return uploadDirectory{}, errors.Join(err, handle.Close())
-	}
-	return uploadDirectory{uploadEntry: uploadEntry{leaf, info}, handle: handle}, nil
-}
-
-func createUploadDirectory(parent *os.Root, leaf string, exclusive bool) (uploadDirectory, error) {
+func createUploadDirectory(parent *os.Root, leaf string, exclusive bool) (*os.Root, error) {
 	err := parent.Mkdir(leaf, 0o700)
 	if err != nil && (exclusive || !errors.Is(err, os.ErrExist)) {
-		return uploadDirectory{}, err
+		return nil, err
 	}
 	checked, err := parent.Lstat(leaf)
-	if err == nil && (!checked.IsDir() || checked.Mode()&os.ModeSymlink != 0) {
-		err = fmt.Errorf("upload directory %q must be a directory without a symbolic link", leaf)
+	if err != nil {
+		return nil, err
 	}
-	if err == nil {
-		var opened uploadDirectory
-		opened, err = openUploadDirectory(parent, leaf, checked)
-		if err == nil {
-			return opened, nil
-		}
+	if !checked.IsDir() || checked.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("upload directory %q must be a directory without a symbolic link", leaf)
 	}
-	if exclusive {
-		return uploadDirectory{}, fmt.Errorf("cannot establish ownership of upload batch %q for cleanup: %w", leaf, err)
-	}
-	return uploadDirectory{}, err
+	return parent.OpenRoot(leaf)
 }
 
-func (batch uploadBatch) writeUploadFiles() (err error) {
+func (batch UploadBatch) writeUploadFiles() (err error) {
 	if len(batch.files) == 0 {
 		return nil
 	}
@@ -113,10 +170,12 @@ func (batch uploadBatch) writeUploadFiles() (err error) {
 	if err != nil {
 		return err
 	}
-	var chain []uploadDirectory
+	var handles []*os.Root
 	defer func() {
-		for i := len(chain) - 1; i >= 0; i-- {
-			err = errors.Join(err, chain[i].handle.Close())
+		for i := len(handles) - 1; i >= 0; i-- {
+			if handles[i] != nil {
+				err = errors.Join(err, handles[i].Close())
+			}
 		}
 		err = errors.Join(err, root.Close())
 	}()
@@ -134,61 +193,47 @@ func (batch uploadBatch) writeUploadFiles() (err error) {
 		if openErr != nil {
 			return fmt.Errorf("open upload directory %q: %w", part, openErr)
 		}
-		chain = append(chain, child)
+		handles = append(handles, child)
 		if i < len(parts)-1 {
-			parent = child.handle
+			parent = child
 		}
 	}
-	dir := chain[len(chain)-1]
-	created := make([]uploadEntry, 0, len(batch.files))
+	batchLeaf := parts[len(parts)-1]
+	batchHandle := &handles[len(handles)-1]
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, rollbackUpload(parent, dir, created))
+			err = errors.Join(err, rollbackUpload(parent, batchHandle, batchLeaf))
 		}
 	}()
 	for _, file := range batch.files {
-		entry, writeErr := writeNewFile(dir.handle, file)
-		if entry.info != nil {
-			created = append(created, entry)
-		}
-		if writeErr != nil {
-			return fmt.Errorf("write upload %q: %w", file.leaf, writeErr)
+		if writeErr := writeNewFile(*batchHandle, file); writeErr != nil {
+			return fmt.Errorf("write upload %q: %w", file.Leaf, writeErr)
 		}
 	}
-	if err := verifyUploadPaths(batch.root, batch.rootInfo, chain, created); err != nil {
+	if err := verifyUploadRoot(batch.root, batch.rootInfo); err != nil {
 		return err
 	}
 	if err := repopaths.EnsureExcludedIfInside(batch.dir); err != nil {
 		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.", "dir", batch.dir, "error", err)
 	}
+	runBeforeUploadReturnHook(batch.root)
 	// Waiting for the Git lock can leave time for a checkout move.
-	return verifyUploadPaths(batch.root, batch.rootInfo, chain, created)
+	return verifyUploadRoot(batch.root, batch.rootInfo)
 }
 
-func writeNewFile(dir *os.Root, file uploadFile) (uploadEntry, error) {
-	if !filepath.IsLocal(file.leaf) || filepath.Base(file.leaf) != file.leaf || file.leaf == "." {
-		return uploadEntry{}, fmt.Errorf("invalid upload filename %q", file.leaf)
+func writeNewFile(dir *os.Root, file UploadFile) error {
+	if !validUploadSegment(file.Leaf) {
+		return fmt.Errorf("invalid upload filename %q", file.Leaf)
 	}
-	f, err := dir.OpenFile(file.leaf, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := dir.OpenFile(file.Leaf, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return uploadEntry{}, err
+		return err
 	}
-	info, err := f.Stat()
-	if err != nil {
-		return uploadEntry{}, errors.Join(fmt.Errorf("cannot identify %q for cleanup: %w", file.leaf, err), f.Close())
-	}
-	_, err = f.Write(file.data)
-	return uploadEntry{file.leaf, info}, errors.Join(err, f.Close())
+	_, err = f.Write(file.Data)
+	return errors.Join(err, f.Close())
 }
 
-func checkUploadEntry(info os.FileInfo, entry uploadEntry, kind string) error {
-	if info.Mode()&os.ModeSymlink != 0 || !os.SameFile(info, entry.info) {
-		return fmt.Errorf("upload %s identity changed for %q", kind, entry.leaf)
-	}
-	return nil
-}
-
-func verifyUploadPaths(root string, expected os.FileInfo, chain []uploadDirectory, files []uploadEntry) error {
+func verifyUploadRoot(root string, expected os.FileInfo) error {
 	current, err := os.Stat(root)
 	if err != nil {
 		return err
@@ -196,45 +241,14 @@ func verifyUploadPaths(root string, expected os.FileInfo, chain []uploadDirector
 	if !os.SameFile(current, expected) {
 		return fmt.Errorf("upload root identity changed for %q", root)
 	}
-	dir := root
-	for _, opened := range chain {
-		dir = filepath.Join(dir, opened.leaf)
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return err
-		}
-		if err := checkUploadEntry(info, opened.uploadEntry, "directory"); err != nil {
-			return err
-		}
-	}
-	for _, file := range files {
-		info, err := os.Lstat(filepath.Join(dir, file.leaf))
-		if err != nil {
-			return err
-		}
-		if err := checkUploadEntry(info, file, "leaf"); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
-// Cooperating writers never change another private batch. Identity checks and unlink are separate operations.
-func rollbackUpload(parent *os.Root, dir uploadDirectory, files []uploadEntry) error {
+func rollbackUpload(parent *os.Root, batchHandle **os.Root, batchLeaf string) error {
 	var err error
-	for _, file := range files {
-		err = errors.Join(err, removeUploadEntry(dir.handle, file, "leaf"))
+	if batchHandle != nil && *batchHandle != nil {
+		err = errors.Join(err, (*batchHandle).Close())
+		*batchHandle = nil
 	}
-	return errors.Join(err, removeUploadEntry(parent, dir.uploadEntry, "batch"))
-}
-
-func removeUploadEntry(parent *os.Root, entry uploadEntry, kind string) error {
-	info, err := parent.Lstat(entry.leaf)
-	if err != nil {
-		return err
-	}
-	if err := checkUploadEntry(info, entry, kind); err != nil {
-		return err
-	}
-	return parent.Remove(entry.leaf)
+	return errors.Join(err, parent.RemoveAll(batchLeaf))
 }

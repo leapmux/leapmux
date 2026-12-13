@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 )
 
@@ -1336,8 +1337,10 @@ func TestPDFSendRefusesUnsafeWorkspaceBeforeUpload(t *testing.T) {
 }
 
 func TestPDFSendRechecksAmpAdmissionAfterUpload(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"stopped", "busy", "replaced session", "unsafe workspace"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			dir := testutil.NewGitRepo(t)
 			h := newHarness(t, withWorkingDir(dir), withResume("T-original"))
 			var process *fakeProc
@@ -1346,7 +1349,7 @@ func TestPDFSendRechecksAmpAdmissionAfterUpload(t *testing.T) {
 				h.feed(process, textLine("Done.", stopReasonEndTurn))
 			}
 			uploadObserved := false
-			agenttest.BeforeUploadReturns(t, dir, func() {
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
 				uploadObserved = true
 				switch change {
 				case "stopped":
@@ -1358,7 +1361,7 @@ func TestPDFSendRechecksAmpAdmissionAfterUpload(t *testing.T) {
 				case "unsafe workspace":
 					writeFile(t, filepath.Join(dir, ".amp", "settings.json"), `{"amp.dangerouslyAllowAll": true}`)
 				}
-			})
+			}))
 			receipt, err := h.agent.SendInputForSession("T-original", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
 			require.True(t, uploadObserved)
 			assert.Empty(t, receipt)
@@ -1384,20 +1387,22 @@ func TestPDFSendRechecksAmpAdmissionAfterUpload(t *testing.T) {
 }
 
 func TestPDFSteerRechecksAmpTurnAfterUpload(t *testing.T) {
+	t.Parallel()
 	for _, replaced := range []bool{false, true} {
 		t.Run(fmt.Sprintf("replaced=%t", replaced), func(t *testing.T) {
+			t.Parallel()
 			dir := testutil.NewGitRepo(t)
 			h := newHarness(t, withWorkingDir(dir), withResume("T-original"))
 			process := h.send("First.")
 			h.feed(process, initLine("T-original"))
 			uploadObserved := false
-			agenttest.BeforeUploadReturns(t, dir, func() {
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
 				uploadObserved = true
 				h.feed(process, textLine("Done.", stopReasonEndTurn))
 				if replaced {
 					h.agent.ensureTurn()
 				}
-			})
+			}))
 			receipt, err := h.agent.SteerInput(agent.SteerRequest{
 				InputID: "queue-pdf", AttemptID: "attempt-pdf", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()},
 			})
@@ -1412,4 +1417,44 @@ func TestPDFSteerRechecksAmpTurnAfterUpload(t *testing.T) {
 			assert.Empty(t, h.sink.SteerResolutions())
 		})
 	}
+}
+
+func TestPDFUploadReleasesSendMu(t *testing.T) {
+	t.Parallel()
+
+	t.Run("normal turn", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		h := newHarness(t, withWorkingDir(dir), withResume("T-original"))
+		lockedDuringUpload := true
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+			if h.agent.sendMu.TryLock() {
+				lockedDuringUpload = false
+				h.agent.sendMu.Unlock()
+			}
+		}))
+		_, err := h.agent.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		require.NoError(t, err)
+		assert.False(t, lockedDuringUpload, "PDF upload on normal turn must not hold sendMu")
+	})
+
+	t.Run("steer", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		h := newHarness(t, withWorkingDir(dir), withResume("T-original"))
+		process := h.send("First.")
+		h.feed(process, initLine("T-original"))
+		lockedDuringUpload := true
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+			if h.agent.sendMu.TryLock() {
+				lockedDuringUpload = false
+				h.agent.sendMu.Unlock()
+			}
+		}))
+		_, err := h.agent.SteerInput(agent.SteerRequest{
+			InputID: "queue-pdf", AttemptID: "attempt-pdf", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()},
+		})
+		require.NoError(t, err)
+		assert.False(t, lockedDuringUpload, "PDF upload on steer must not hold sendMu")
+	})
 }

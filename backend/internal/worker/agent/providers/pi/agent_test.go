@@ -2247,7 +2247,7 @@ func TestPiPromptPayloadAttachments(t *testing.T) {
 
 	t.Run("text attachment with non-empty content appends separator", func(t *testing.T) {
 		t.Parallel()
-		payload, text := piPromptPayload("Read this:", []*leapmuxv1.Attachment{textAtt}, false)
+		payload, text := piPromptPayload("Read this:", agent.ClassifyAttachments([]*leapmuxv1.Attachment{textAtt}), false)
 		assert.True(t, strings.HasPrefix(text, "Read this:\n\n"))
 		assert.Contains(t, text, "hello text")
 		assert.Equal(t, text, payload["message"])
@@ -2257,7 +2257,7 @@ func TestPiPromptPayloadAttachments(t *testing.T) {
 
 	t.Run("text attachment with empty content has no leading separator", func(t *testing.T) {
 		t.Parallel()
-		payload, text := piPromptPayload("", []*leapmuxv1.Attachment{textAtt}, true)
+		payload, text := piPromptPayload("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{textAtt}), true)
 		assert.False(t, strings.HasPrefix(text, "\n"))
 		assert.Contains(t, text, "hello text")
 		assert.Equal(t, text, payload["message"])
@@ -2272,7 +2272,7 @@ func TestPiPromptPayloadAttachments(t *testing.T) {
 			{Filename: "blob.bin", MimeType: "application/octet-stream", Data: []byte{0x00, 0xff}},
 			{Filename: "clip.mp3", MimeType: "audio/mpeg", Data: []byte("ID3")},
 		}
-		payload, text := piPromptPayload("keep only text", unsupported, false)
+		payload, text := piPromptPayload("keep only text", agent.ClassifyAttachments(unsupported), false)
 		assert.Equal(t, "keep only text", text)
 		assert.Equal(t, "keep only text", payload["message"])
 		assert.NotContains(t, payload, "images")
@@ -2282,7 +2282,7 @@ func TestPiPromptPayloadAttachments(t *testing.T) {
 		t.Parallel()
 		imgBytes := []byte("\x89PNGimage")
 		imgAtt := &leapmuxv1.Attachment{Filename: "shot.png", MimeType: "image/png", Data: imgBytes}
-		payload, text := piPromptPayload("", []*leapmuxv1.Attachment{imgAtt}, false)
+		payload, text := piPromptPayload("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{imgAtt}), false)
 		assert.Empty(t, text)
 		assert.Equal(t, "", payload["message"])
 		images, ok := payload["images"].([]map[string]any)
@@ -2496,9 +2496,11 @@ func TestPDFPathDelivery(t *testing.T) {
 }
 
 func TestPDFSteerRequiresOriginalTurn(t *testing.T) {
+	t.Parallel()
 	for _, identify := range []bool{false, true} {
 		for _, replacement := range []bool{false, true} {
 			t.Run(fmt.Sprintf("identify=%t/replacement=%t", identify, replacement), func(t *testing.T) {
+				t.Parallel()
 				sink := &agenttest.Sink{}
 				rig := newPiTestRig(t, agent.NewProviderServices(sink))
 				a := rig.agent
@@ -2510,12 +2512,12 @@ func TestPDFSteerRequiresOriginalTurn(t *testing.T) {
 				})
 				a.HandleOutput([]byte(`{"type":"agent_start"}`))
 				request := agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}, InputID: "in", AttemptID: "att"}
-				agenttest.BeforeUploadReturns(t, a.workingDir, func() {
+				t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
 					a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 					if replacement {
 						a.HandleOutput([]byte(`{"type":"agent_start"}`))
 					}
-				})
+				}))
 				receipt, err := a.SteerInput(request)
 				assert.ErrorIs(t, err, agent.ErrNoActiveTurn)
 				assert.Empty(t, receipt)
@@ -2532,14 +2534,15 @@ func TestPDFSteerRequiresOriginalTurn(t *testing.T) {
 }
 
 func TestPDFSendRequiresUnchangedTurn(t *testing.T) {
+	t.Parallel()
 	rig := newPiTestRig(t, agent.NewProviderServices(&agenttest.Sink{}))
 	a := rig.agent
 	a.workingDir = testutil.NewGitRepo(t)
 	pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
-	agenttest.BeforeUploadReturns(t, a.workingDir, func() {
+	t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
 		a.HandleOutput([]byte(`{"type":"agent_start"}`))
 		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
-	})
+	}))
 	receipt, err := a.SendInput("", pdf)
 	assert.ErrorIs(t, err, agent.ErrAgentBusy)
 	assert.Empty(t, receipt)
@@ -2547,9 +2550,11 @@ func TestPDFSendRequiresUnchangedTurn(t *testing.T) {
 }
 
 func TestPDFInputRejectsExtensionRegisteredDuringUpload(t *testing.T) {
+	t.Parallel()
 	for _, steer := range []bool{false, true} {
 		for _, command := range []string{"/local", "/local arg"} {
 			t.Run(fmt.Sprintf("steer=%t/%s", steer, command), func(t *testing.T) {
+				t.Parallel()
 				rig := newPiTestRig(t, agent.NewProviderServices(&agenttest.Sink{}))
 				a := rig.agent
 				a.workingDir = testutil.NewGitRepo(t)
@@ -2558,11 +2563,11 @@ func TestPDFInputRejectsExtensionRegisteredDuringUpload(t *testing.T) {
 				rig.setResponder(func(piRecordedRequest) (json.RawMessage, bool, string) {
 					return json.RawMessage(`{"disposition":"handled"}`), true, ""
 				})
-				agenttest.BeforeUploadReturns(t, a.workingDir, func() {
+				t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
 					a.Mu.Lock()
 					a.extensionCommands = map[string]bool{"local": true}
 					a.Mu.Unlock()
-				})
+				}))
 				files := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
 				var err error
 				if steer {
@@ -2573,6 +2578,74 @@ func TestPDFInputRejectsExtensionRegisteredDuringUpload(t *testing.T) {
 				assert.ErrorContains(t, err, "paper.PDF")
 				assert.Empty(t, rig.requests())
 				assert.Empty(t, a.steers.Pending())
+			})
+		}
+	}
+}
+
+func TestPDFUploadReleasesSessionMuAndRechecksStop(t *testing.T) {
+	t.Parallel()
+
+	t.Run("releases sessionMu during PDF upload", func(t *testing.T) {
+		t.Parallel()
+		rig := newPiTestRig(t, agent.NewProviderServices(&agenttest.Sink{}))
+		a := rig.agent
+		a.workingDir = t.TempDir()
+		a.sessionFile = "session"
+		rig.setResponder(func(piRecordedRequest) (json.RawMessage, bool, string) {
+			return json.RawMessage(`{"disposition":"started"}`), true, ""
+		})
+		lockedDuringUpload := true
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+			if a.sessionMu.TryLock() {
+				lockedDuringUpload = false
+				a.sessionMu.Unlock()
+			}
+		}))
+		_, err := a.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		require.NoError(t, err)
+		assert.False(t, lockedDuringUpload, "PDF upload must not hold sessionMu")
+	})
+
+	t.Run("stop during PDF upload does not mask as ErrInputSessionChanged", func(t *testing.T) {
+		t.Parallel()
+		rig := newPiTestRig(t, agent.NewProviderServices(&agenttest.Sink{}))
+		a := rig.agent
+		a.workingDir = t.TempDir()
+		a.sessionFile = "session-1"
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+			a.SetStoppedForTest(true)
+			a.Mu.Lock()
+			a.sessionFile = ""
+			a.Mu.Unlock()
+		}))
+		_, err := a.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		require.ErrorContains(t, err, "agent is stopped")
+		assert.NotErrorIs(t, err, agent.ErrInputSessionChanged)
+	})
+}
+
+func TestPiExtensionCommandRejectsAllAttachments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		file *leapmuxv1.Attachment
+	}{
+		{name: "text", file: &leapmuxv1.Attachment{Filename: "note.txt", MimeType: "text/plain", Data: []byte("hello")}},
+		{name: "image", file: &leapmuxv1.Attachment{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}}},
+		{name: "pdf", file: agenttest.PDFAttachment()},
+	} {
+		for _, command := range []string{"/local", "/local arg"} {
+			t.Run(tc.name+"/"+command, func(t *testing.T) {
+				t.Parallel()
+				rig := newPiTestRig(t, agent.NewProviderServices(&agenttest.Sink{}))
+				a := rig.agent
+				a.workingDir = t.TempDir()
+				a.extensionCommands = map[string]bool{"local": true}
+				_, err := a.SendInput(command, []*leapmuxv1.Attachment{tc.file})
+				require.ErrorContains(t, err, tc.file.GetFilename())
+				assert.Empty(t, rig.requests())
+				assert.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
 			})
 		}
 	}

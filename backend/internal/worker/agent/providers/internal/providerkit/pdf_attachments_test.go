@@ -57,7 +57,7 @@ func TestPlanPDFInput(t *testing.T) {
 		p, err := PlanPDFInput("", "  exact  ", files)
 		require.NoError(t, err)
 		assert.Equal(t, "  exact  ", p.Content)
-		assert.Equal(t, files, p.Attachments)
+		assert.Equal(t, agent.ClassifyAttachments(files), p.Attachments)
 		require.NoError(t, p.Write())
 	}
 	dir := t.TempDir()
@@ -66,7 +66,7 @@ func TestPlanPDFInput(t *testing.T) {
 	plan, err := PlanPDFInput(dir, "/review now", input)
 	require.NoError(t, err)
 	paths := pdfEntries(t, plan.Content, "/review now\n\n", "a.pdf", "a.pdf")
-	assert.Equal(t, []*leapmuxv1.Attachment{text, image, audio}, plan.Attachments)
+	assert.Equal(t, agent.ClassifyAttachments([]*leapmuxv1.Attachment{text, image, audio}), plan.Attachments)
 	assert.Equal(t, []*leapmuxv1.Attachment{nil, text, one, nil, image, two, audio}, input)
 	require.NoDirExists(t, filepath.Join(dir, ".leapmux"))
 	require.NoError(t, plan.Write())
@@ -93,8 +93,16 @@ func TestPDFInputValidatesRemaining(t *testing.T) {
 	ordinary, err := PlanPDFInput("", "", []*leapmuxv1.Attachment{nil, text})
 	require.NoError(t, err)
 	require.NoError(t, ordinary.ValidateRemaining(validate))
-	assert.Empty(t, checked, "a native input keeps its own validation path")
+	assert.Equal(t, []string{"note.txt"}, checked)
 
+	checked = nil
+	binary := &leapmuxv1.Attachment{Filename: "bad.bin", Data: []byte{255, 0}}
+	nonPDFRefused, err := PlanPDFInput("", "", []*leapmuxv1.Attachment{text, binary})
+	require.NoError(t, err)
+	require.ErrorContains(t, nonPDFRefused.ValidateRemaining(validate), "bad.bin")
+	assert.Equal(t, []string{"note.txt", "bad.bin"}, checked)
+
+	checked = nil
 	pdf := pdfFile("report.pdf", 0, 255)
 	mixed, err := PlanPDFInput(dir, "", []*leapmuxv1.Attachment{text, nil, pdf, image})
 	require.NoError(t, err)
@@ -102,7 +110,6 @@ func TestPDFInputValidatesRemaining(t *testing.T) {
 	assert.Equal(t, []string{"note.txt", "image.png"}, checked)
 
 	checked = nil
-	binary := &leapmuxv1.Attachment{Filename: "bad.bin", Data: []byte{255, 0}}
 	refused, err := PlanPDFInput(dir, "", []*leapmuxv1.Attachment{pdf, text, binary, image})
 	require.NoError(t, err)
 	require.ErrorContains(t, refused.ValidateRemaining(validate), "bad.bin")
@@ -122,7 +129,7 @@ func TestPDFInputNames(t *testing.T) {
 	other := &leapmuxv1.Attachment{Filename: "file.pdf", MimeType: "text/plain", Data: []byte("text")}
 	plan, err := PlanPDFInput(t.TempDir(), "", append(files, other))
 	require.NoError(t, err)
-	require.Equal(t, []*leapmuxv1.Attachment{other}, plan.Attachments)
+	require.Equal(t, agent.ClassifyAttachments([]*leapmuxv1.Attachment{other}), plan.Attachments)
 	require.NoError(t, plan.Write())
 	assert.NotContains(t, plan.Content, "\u2028")
 	paths := pdfEntries(t, plan.Content, "", "a.pdf", "A.PDF", "attachment.pdf", "b.pdf", "c.pdf", "_CON.pdf", "attachment.pdf", "x__你好.txt", names[8], names[9])
@@ -150,12 +157,12 @@ func TestPDFInputLimits(t *testing.T) {
 		p, err := PlanPDFInput(t.TempDir(), "expanded text", files)
 		require.NoError(t, err)
 		require.NoError(t, p.Write())
-		last := p.files[len(p.files)-1]
-		b, err := os.ReadFile(filepath.Join(p.dir, last.leaf))
+		last := p.batch.files[len(p.batch.files)-1]
+		b, err := os.ReadFile(filepath.Join(p.batch.dir, last.Leaf))
 		require.NoError(t, err)
 		assert.Equal(t, files[len(files)-1].Data, b)
 		if len(files) == 100 {
-			assert.Equal(t, "100.pdf", last.leaf)
+			assert.Equal(t, "100.pdf", last.Leaf)
 		}
 	}
 }
@@ -193,21 +200,21 @@ func TestPDFInputWritesPrivateFiles(t *testing.T) {
 			require.NoError(t, p.Write())
 			resolved, err := filepath.EvalSymlinks(root)
 			require.NoError(t, err)
-			actual, err := filepath.EvalSymlinks(filepath.Dir(p.dir))
+			actual, err := filepath.EvalSymlinks(filepath.Dir(p.batch.dir))
 			require.NoError(t, err)
 			assert.Equal(t, filepath.Join(resolved, ".leapmux", "uploads", "pdfs"), actual)
 			b, err := os.ReadFile(paths[0])
 			require.NoError(t, err)
 			assert.Equal(t, []byte{0, 255}, b)
 			if runtime.GOOS != "windows" {
-				for name, perm := range map[string]os.FileMode{paths[0]: 0o600, p.dir: 0o700, filepath.Dir(p.dir): 0o700} {
+				for name, perm := range map[string]os.FileMode{paths[0]: 0o600, p.batch.dir: 0o700, filepath.Dir(p.batch.dir): 0o700} {
 					info, err := os.Stat(name)
 					require.NoError(t, err)
 					assert.Equal(t, perm, info.Mode().Perm())
 				}
 			}
 			if layout == "blocked exclude" {
-				require.Error(t, repopaths.EnsureExcludedIfInside(p.dir))
+				require.Error(t, repopaths.EnsureExcludedIfInside(p.batch.dir))
 			} else if git {
 				require.NoError(t, exec.Command("git", "-C", root, "check-ignore", "-q", "--", paths[0]).Run())
 				status, err := exec.Command("git", "-C", root, "status", "--porcelain").Output()
@@ -245,9 +252,9 @@ func TestPDFInputWriteFailure(t *testing.T) {
 			case "blocked":
 				require.NoError(t, os.WriteFile(filepath.Join(root, ".leapmux"), nil, 0o600))
 			case "duplicate":
-				p.files[1].leaf = p.files[0].leaf
+				p.batch.files[1].Leaf = p.batch.files[0].Leaf
 			case "existing":
-				require.NoError(t, os.MkdirAll(p.dir, 0o700))
+				require.NoError(t, os.MkdirAll(p.batch.dir, 0o700))
 			case "link", "internal link":
 				if change == "internal link" {
 					target = filepath.Join(root, "tracked")
@@ -262,9 +269,9 @@ func TestPDFInputWriteFailure(t *testing.T) {
 			}
 			require.Error(t, p.Write())
 			if change == "existing" {
-				assert.DirExists(t, p.dir)
+				assert.DirExists(t, p.batch.dir)
 			} else {
-				assert.NoDirExists(t, p.dir)
+				assert.NoDirExists(t, p.batch.dir)
 			}
 			switch change {
 			case "delete", "delete checkout":
@@ -297,10 +304,10 @@ func TestPDFInputSurvivesNewDispatch(t *testing.T) {
 	seen := map[string]bool{}
 	for i, p := range plans {
 		require.NoError(t, errs[i])
-		assert.False(t, seen[p.dir])
-		seen[p.dir] = true
+		assert.False(t, seen[p.batch.dir])
+		seen[p.batch.dir] = true
 		require.Error(t, p.Write())
-		b, err := os.ReadFile(filepath.Join(p.dir, "001.pdf"))
+		b, err := os.ReadFile(filepath.Join(p.batch.dir, "001.pdf"))
 		require.NoError(t, err)
 		assert.Equal(t, []byte{byte(i)}, b)
 	}
@@ -332,89 +339,103 @@ func TestPDFInputConcurrentBatchCollision(t *testing.T) {
 	}
 }
 
-func TestPDFInputDirectoryReplacement(t *testing.T) {
+func TestPDFInputRootReplacement(t *testing.T) {
 	t.Parallel()
-	for _, change := range []string{"directory", "link", "batch", "foreign entries", "root", "leaf"} {
-		t.Run(change, func(t *testing.T) {
-			t.Parallel()
-			outer := t.TempDir()
-			dir := filepath.Join(outer, "project")
-			require.NoError(t, os.Mkdir(dir, 0o700))
-			root, err := os.OpenRoot(dir)
-			require.NoError(t, err)
-			defer func() { require.NoError(t, root.Close()) }()
-			info, err := root.Stat(".")
-			require.NoError(t, err)
-			require.NoError(t, root.Mkdir("batch", 0o700))
-			expected, err := root.Lstat("batch")
-			require.NoError(t, err)
-			if change == "directory" || change == "link" {
-				require.NoError(t, root.Rename("batch", "old"))
-				if change == "directory" {
-					require.NoError(t, root.Mkdir("batch", 0o700))
-				} else if err := root.Symlink("old", "batch"); err != nil {
-					if runtime.GOOS == "windows" || os.IsPermission(err) {
-						t.Skipf("directory links unavailable: %v", err)
-					}
-					require.NoError(t, err)
-				}
-				opened, err := openUploadDirectory(root, "batch", expected)
-				require.ErrorContains(t, err, "identity")
-				assert.Nil(t, opened.handle)
-				return
-			}
-			batch, err := openUploadDirectory(root, "batch", expected)
-			require.NoError(t, err)
-			defer func() { require.NoError(t, batch.handle.Close()) }()
-			files := []uploadEntry{}
-			for _, leaf := range []string{"one", "two"} {
-				created, err := writeNewFile(batch.handle, uploadFile{leaf: leaf, data: []byte("owned")})
-				require.NoError(t, err)
-				files = append(files, created)
-			}
-			chain := []uploadDirectory{batch}
-			require.NoError(t, verifyUploadPaths(dir, info, chain, files))
-			switch change {
-			case "batch":
-				if err := root.Rename("batch", "old"); err != nil {
-					require.Equal(t, "windows", runtime.GOOS)
-					require.True(t, os.IsPermission(err) || strings.Contains(err.Error(), "another process"))
-					require.NoError(t, verifyUploadPaths(dir, info, chain, files))
-					batch.leaf = "replacement"
-				}
-				require.NoError(t, root.Mkdir(batch.leaf, 0o700))
-				replacement, err := root.Lstat(batch.leaf)
-				require.NoError(t, err)
-				require.ErrorContains(t, rollbackUpload(root, batch, files), "batch identity")
-				survived, err := root.Lstat(batch.leaf)
-				require.NoError(t, err)
-				assert.True(t, os.SameFile(replacement, survived))
-				_, err = batch.handle.Stat("one")
-				require.ErrorIs(t, err, os.ErrNotExist)
-			case "foreign entries", "leaf":
-				require.NoError(t, batch.handle.Rename("one", "sentinel"))
-				require.NoError(t, batch.handle.WriteFile("one", []byte("foreign"), 0o600))
-				if change == "leaf" {
-					require.ErrorContains(t, verifyUploadPaths(dir, info, chain, files), "leaf identity")
-					return
-				}
-				require.ErrorContains(t, rollbackUpload(root, batch, files), "leaf identity")
-				for _, leaf := range []string{"one", "sentinel"} {
-					_, err := batch.handle.Stat(leaf)
-					require.NoError(t, err)
-				}
-				_, err = batch.handle.Stat("two")
-				require.ErrorIs(t, err, os.ErrNotExist)
-			case "root":
-				if err := os.Rename(dir, filepath.Join(outer, "moved")); err != nil {
-					require.Equal(t, "windows", runtime.GOOS)
-					require.True(t, os.IsPermission(err) || strings.Contains(err.Error(), "another process"))
-					require.NoError(t, verifyUploadPaths(dir, info, chain, files))
-					dir = filepath.Join(outer, "other")
-				}
-				require.NoError(t, os.Mkdir(dir, 0o700))
-				require.ErrorContains(t, verifyUploadPaths(dir, info, chain, files), "root identity")
-			}
-		})
+	outer := t.TempDir()
+	dir := filepath.Join(outer, "project")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, root.Close()) }()
+	info, err := root.Stat(".")
+	require.NoError(t, err)
+	require.NoError(t, verifyUploadRoot(dir, info))
+	if err := os.Rename(dir, filepath.Join(outer, "moved")); err != nil {
+		require.Equal(t, "windows", runtime.GOOS)
+		require.True(t, os.IsPermission(err) || strings.Contains(err.Error(), "another process"))
+		require.NoError(t, verifyUploadRoot(dir, info))
+		dir = filepath.Join(outer, "other")
 	}
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.ErrorContains(t, verifyUploadRoot(dir, info), "root identity")
+}
+
+func TestRollbackUploadClosesBatchHandleBeforeRemoval(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, root.Close()) }()
+	batchHandle, err := createUploadDirectory(root, "batch", true)
+	require.NoError(t, err)
+	handle := batchHandle
+	require.NoError(t, writeNewFile(batchHandle, UploadFile{Leaf: "001.pdf", Data: []byte("%PDF")}))
+
+	require.NoError(t, rollbackUpload(root, &batchHandle, "batch"))
+	assert.Nil(t, batchHandle)
+	_, statErr := handle.Stat(".")
+	require.ErrorIs(t, statErr, os.ErrClosed, "rollbackUpload must close batchHandle before removing the batch directory")
+	assert.NoDirExists(t, filepath.Join(dir, "batch"))
+}
+
+func TestPlanUploadBatchCustomNameAndValidation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	batch, err := PlanUploadBatch(dir, "agent-1", "20261213T000000Z-abc", []UploadFile{{Leaf: "notes.txt", Data: []byte("hello")}})
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads", "agent-1", "20261213T000000Z-abc"), batch.Dir())
+	require.Equal(t, []string{filepath.Join(batch.Dir(), "notes.txt")}, batch.Paths())
+	require.NoError(t, batch.Write())
+	got, err := os.ReadFile(batch.Paths()[0])
+	require.NoError(t, err)
+	assert.Equal(t, "hello", string(got))
+
+	_, err = PlanUploadBatch(dir, "../escape", "ok", nil)
+	require.ErrorContains(t, err, "invalid upload category")
+	_, err = PlanUploadBatch(dir, "", "ok", nil)
+	require.ErrorContains(t, err, "invalid upload category")
+	_, err = PlanUploadBatch(dir, "agent-1", "../escape", nil)
+	require.ErrorContains(t, err, "invalid upload batch name")
+	_, err = PlanUploadBatch(dir, "agent-1", ".", nil)
+	require.ErrorContains(t, err, "invalid upload batch name")
+	_, err = PlanUploadBatch("relative/dir", "agent-1", "ok", nil)
+	require.ErrorContains(t, err, "absolute working directory")
+
+	emptyDir := t.TempDir()
+	emptyBatch, err := PlanUploadBatch(emptyDir, "agent-1", "", nil)
+	require.NoError(t, err)
+	assert.Empty(t, emptyBatch.Paths())
+	require.NoError(t, emptyBatch.Write())
+	assert.NoDirExists(t, filepath.Join(emptyDir, ".leapmux"), "an empty batch writes no directory")
+}
+
+func TestBeforeUploadReturnsForTestIsScopedToDir(t *testing.T) {
+	t.Parallel()
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	calls := 0
+	cleanup := BeforeUploadReturnsForTest(dirA, func() { calls++ })
+	t.Cleanup(cleanup)
+
+	require.NoError(t, pdfPlan(t, dirB).Write())
+	assert.Zero(t, calls)
+	require.NoError(t, pdfPlan(t, dirA).Write())
+	assert.Equal(t, 1, calls)
+	cleanup()
+	require.NoError(t, pdfPlan(t, dirA).Write())
+	assert.Equal(t, 1, calls)
+}
+
+func TestPDFInputValidateRemainingRunsWithoutPDFs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	plan, err := PlanPDFInput(dir, "Check binary.", []*leapmuxv1.Attachment{
+		{Filename: "archive.bin", MimeType: "application/octet-stream", Data: []byte{0xff, 0xfe, 0x00}},
+	})
+	require.NoError(t, err)
+	require.False(t, plan.HasPDFs())
+	err = plan.ValidateRemaining(func(att agent.ClassifiedAttachment) error {
+		return ValidateTextImageAndPDFAttachment("test-provider", att)
+	})
+	require.ErrorContains(t, err, "archive.bin")
 }

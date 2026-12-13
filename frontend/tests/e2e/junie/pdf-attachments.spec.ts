@@ -1,12 +1,12 @@
-import type { PDFScenario } from '../helpers/pdfPathScenario'
-import { exercisePDFPathSend, exercisePDFPathSteer, openPDFWorkspace, pdfRouteTitle } from '../helpers/pdfPathScenario'
+import type { PDFPathRoute } from '../helpers/pdfPathScenario'
+import { exercisePDFPathRoute, openPDFWorkspace, pdfRouteTitle } from '../helpers/pdfPathScenario'
 import { junieTest } from '../junie-fixtures'
 import { JUNIE_HOUSEKEEPING_RULES } from './housekeeping'
 import { junieModelTurns } from './modelTurns'
 import { readJuniePDFToolResult } from './pdfToolResult'
 import { nativeContext } from './scenarios'
 
-for (const route of ['ordinary', 'nested', 'during']) {
+for (const route of ['ordinary', 'nested', 'during'] satisfies PDFPathRoute[]) {
   junieTest(pdfRouteTitle(route), async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
     const context = await nativeContext({
       page,
@@ -16,7 +16,7 @@ for (const route of ['ordinary', 'nested', 'during']) {
     })
     context.readToolResult = readJuniePDFToolResult
     const directory = await openPDFWorkspace(context, route === 'nested')
-    const options: PDFScenario = {
+    await exercisePDFPathRoute(context, route, {
       directory,
       currentInput: (request) => {
         const text = junieModelTurns(request).findLast(turn => turn.role === 'user')?.text ?? ''
@@ -28,10 +28,6 @@ for (const route of ['ordinary', 'nested', 'during']) {
       owner: request => JUNIE_HOUSEKEEPING_RULES.some(rule => rule.name === request.rule)
         ? 'housekeeping'
         : 'target',
-    }
-    if (route === 'during')
-      await exercisePDFPathSteer(context, options, 'during')
-    else
-      await exercisePDFPathSend(context, options)
+    })
   })
 }

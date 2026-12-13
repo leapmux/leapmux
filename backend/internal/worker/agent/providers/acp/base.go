@@ -1552,8 +1552,10 @@ func (b *Base) WithActivePromptSession(prepare func() error, send func(string) e
 	if err != nil {
 		return err
 	}
-	if err := prepare(); err != nil {
-		return err
+	if prepare != nil {
+		if err := prepare(); err != nil {
+			return err
+		}
 	}
 
 	b.sessionMu.RLock()

@@ -300,33 +300,38 @@ func (a *Agent) sendInputForSession(expected *string, content string, attachment
 	return dispatch.receipt, err
 }
 
-// preparePiInput holds the session lock through validation and the command write, never through its response wait.
+// preparePiInput checks eligibility under the session lock, runs attachment and
+// PDF upload preparation outside it, and re-acquires the session lock to
+// revalidate state and write the command without waiting for its response.
 func (a *Agent) preparePiInput(expected *string, content string, attachments []*leapmuxv1.Attachment, steerReq *agent.SteerRequest) (piInputDispatch, error) {
-	a.sessionMu.Lock()
-	defer a.sessionMu.Unlock()
 	var dispatch piInputDispatch
 	steer := steerReq != nil
+	a.sessionMu.Lock()
 	a.Mu.Lock()
 	sessionID := a.sessionIdentityLocked()
 	if err := providerkit.CheckInputSession(expected, sessionID); err != nil {
 		a.Mu.Unlock()
+		a.sessionMu.Unlock()
 		return dispatch, err
 	}
 	if err := a.checkPiInputActivityLocked(steer); err != nil {
 		a.Mu.Unlock()
+		a.sessionMu.Unlock()
 		return dispatch, err
 	}
 	turnGeneration := a.turnGeneration
-	bridgeReady := a.steerBridgeReady
 	a.Mu.Unlock()
 	if instructions, compact := piCompactInstruction(content); compact && !steer {
+		defer a.sessionMu.Unlock()
 		return a.preparePiCompact(instructions, attachments)
 	}
+	a.sessionMu.Unlock()
 
-	if err := a.validatePiPDFCommand(content, attachments); err != nil {
+	classified := agent.ClassifyAttachments(attachments)
+	if err := a.validatePiExtensionCommand(content, classified); err != nil {
 		return dispatch, err
 	}
-	plan, err := providerkit.PlanPDFInput(a.workingDir, content, attachments)
+	plan, err := providerkit.PlanClassifiedPDFInput(a.workingDir, content, classified)
 	if err != nil {
 		return dispatch, err
 	}
@@ -337,31 +342,39 @@ func (a *Agent) preparePiInput(expected *string, content string, attachments []*
 	if err := plan.Write(); err != nil {
 		return dispatch, err
 	}
-	if plan.HasPDFs() {
-		a.Mu.Lock()
-		switch {
-		case sessionID != a.sessionIdentityLocked():
-			err = agent.ErrInputSessionChanged
-		default:
-			err = a.checkPiInputActivityLocked(steer)
-			if err == nil && turnGeneration != a.turnGeneration {
-				err = agent.ErrAgentBusy
-				if steer {
-					err = agent.ErrNoActiveTurn
-				}
-			}
+
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	a.Mu.Lock()
+	currentSessionID := a.sessionIdentityLocked()
+	switch {
+	case a.StoppedLocked():
+		err = fmt.Errorf("agent is stopped")
+	case steer && (!a.currentTurnActive || turnGeneration != a.turnGeneration || currentSessionID != sessionID):
+		err = agent.ErrNoActiveTurn
+	case sessionID != "" && currentSessionID != sessionID:
+		err = agent.ErrInputSessionChanged
+	case expected != nil && providerkit.CheckInputSession(expected, currentSessionID) != nil:
+		err = providerkit.CheckInputSession(expected, currentSessionID)
+	default:
+		err = a.checkPiInputActivityLocked(steer)
+		if err == nil && turnGeneration != a.turnGeneration {
+			err = agent.ErrAgentBusy
 		}
-		bridgeReady = a.steerBridgeReady
-		a.Mu.Unlock()
-		if err != nil {
-			return dispatch, err
-		}
-		// The extension catalog can refresh while the upload waits for Git.
-		if err := a.validatePiPDFCommand(content, attachments); err != nil {
+	}
+	sessionID = currentSessionID
+	bridgeReady := a.steerBridgeReady
+	a.Mu.Unlock()
+	if err != nil {
+		return dispatch, err
+	}
+	if len(classified) > 0 {
+		// The extension catalog can refresh while preparation or upload runs.
+		if err := a.validatePiExtensionCommand(content, classified); err != nil {
 			return dispatch, err
 		}
 	}
-	extension := !plan.HasPDFs() && a.isPiExtensionCommand(text)
+	extension := a.isPiExtensionCommand(content)
 	if steer {
 		identifiedSteer := bridgeReady && sessionID != "" && steerReq.InputID != "" && steerReq.AttemptID != ""
 		if identifiedSteer && !extension {
@@ -389,13 +402,9 @@ func (a *Agent) preparePiInput(expected *string, content string, attachments []*
 	})
 }
 
-func (a *Agent) validatePiPDFCommand(content string, attachments []*leapmuxv1.Attachment) error {
-	if len(attachments) > 0 && a.isPiExtensionCommand(content) {
-		for _, att := range agent.ClassifyAttachments(attachments) {
-			if att.Kind == contracts.AttachmentMediaKindPdf {
-				return fmt.Errorf("a Pi extension command cannot receive PDF attachment %q", att.Filename)
-			}
-		}
+func (a *Agent) validatePiExtensionCommand(content string, classified []agent.ClassifiedAttachment) error {
+	if len(classified) > 0 && a.isPiExtensionCommand(content) {
+		return fmt.Errorf("a Pi extension command cannot receive attachment %q", classified[0].Filename)
 	}
 	return nil
 }
@@ -440,9 +449,7 @@ func (a *Agent) preparePiCompact(instructions string, attachments []*leapmuxv1.A
 	return dispatch, nil
 }
 
-func piPromptPayload(content string, attachments []*leapmuxv1.Attachment, steer bool) (map[string]any, string) {
-	classified := agent.ClassifyAttachments(attachments)
-
+func piPromptPayload(content string, classified []agent.ClassifiedAttachment, steer bool) (map[string]any, string) {
 	var messageBuilder strings.Builder
 	if content != "" {
 		messageBuilder.WriteString(content)

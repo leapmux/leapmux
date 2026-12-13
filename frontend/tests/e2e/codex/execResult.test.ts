@@ -1,5 +1,7 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
+import { Buffer } from 'node:buffer'
 import { describe, expect, it } from 'vitest'
+import { expectPDFBytes } from '../helpers/pdfPathProof'
 import { readCodexExecResult, readCodexPDFToolResult } from './execResult'
 
 function response(output: unknown): MockModelRequestRecord {
@@ -135,5 +137,20 @@ describe('readCodexPDFToolResult', () => {
   it('accepts a completed receipt with exit zero', () => {
     expect(readCodexPDFToolResult(response(blocks({ output: 'COMPLETE', exit_code: 0 })), 'actual-exec'))
       .toEqual({ text: 'COMPLETE', exitCode: 0, failed: false })
+  })
+
+  it('rejects a completed receipt with a nonzero exit code and verifies PDF payload bytes', () => {
+    const read = {
+      callId: 'actual-exec',
+      delimiter: 'PDFnonce!',
+      bytes: Buffer.from([0, 255, 1, 128]),
+    }
+    const output = 'PDFnonce!AP8BgA==PDFnonce!'
+    expect(expectPDFBytes(read, {
+      callId: read.callId,
+      ...readCodexPDFToolResult(response(blocks({ output: `${output}\n`, exit_code: 0 })), read.callId),
+    })).toEqual(read.bytes)
+    expect(() => readCodexPDFToolResult(response(blocks({ output, exit_code: 3 })), read.callId))
+      .toThrow('The Codex PDF tool must finish with exit code zero.')
   })
 })

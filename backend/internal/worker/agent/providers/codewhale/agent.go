@@ -231,7 +231,6 @@ func (a *Agent) sendNativeInput(expected *string, content string, attachments []
 		return agent.NativeInputReceipt{}, fmt.Errorf("agent is stopped")
 	}
 	threadID, turnID := a.threadID, a.turnID
-	effort := a.settings.effort
 	imageInput := a.currentImageInputLocked()
 	a.Mu.Unlock()
 
@@ -248,12 +247,36 @@ func (a *Agent) sendNativeInput(expected *string, content string, attachments []
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	prompt, images, err := buildTurnInput(plan.Content, agent.ClassifyAttachments(plan.Attachments), imageInput)
+	prompt, images, err := buildTurnInput(plan.Content, plan.Attachments, imageInput)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
 	if err := plan.Write(); err != nil {
 		return agent.NativeInputReceipt{}, err
+	}
+	a.Mu.Lock()
+	if err := providerkit.CheckInputSession(expected, a.threadID); err != nil {
+		a.Mu.Unlock()
+		return agent.NativeInputReceipt{}, err
+	}
+	if a.StoppedLocked() {
+		a.Mu.Unlock()
+		return agent.NativeInputReceipt{}, fmt.Errorf("agent is stopped")
+	}
+	if a.threadID != threadID {
+		a.Mu.Unlock()
+		return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+	}
+	if a.turnID != "" {
+		activeTurnID := a.turnID
+		a.Mu.Unlock()
+		return agent.NativeInputReceipt{}, fmt.Errorf("%w: %s", agent.ErrAgentBusy, activeTurnID)
+	}
+	effort := a.settings.effort
+	imageInput = a.currentImageInputLocked()
+	a.Mu.Unlock()
+	if len(images) > 0 && imageInput == imageInputUnsupported {
+		return agent.NativeInputReceipt{}, fmt.Errorf("the current Codewhale model does not accept images")
 	}
 	// Auto states Codewhale's own `auto` tier, which overrides the configuration.
 	// An effort that nobody chose states none, so the thread default, then the
@@ -317,21 +340,28 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	content, attachments := request.Content, request.Attachments
 	a.steerMu.Lock()
 	defer a.steerMu.Unlock()
+	a.dispatchMu.Lock()
 	a.Mu.Lock()
 	stopped := a.StoppedLocked()
 	threadID, turnID := a.threadID, a.turnID
+	finished := turnID != "" && a.finishedTurns.contains(turnID)
+	unidentified := a.steers.unidentified()
 	a.Mu.Unlock()
+	a.dispatchMu.Unlock()
 	if stopped {
 		return agent.NativeInputReceipt{}, fmt.Errorf("agent is stopped")
 	}
-	if threadID == "" || turnID == "" {
+	if threadID == "" || turnID == "" || finished {
 		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+	}
+	if unidentified {
+		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
 	}
 	plan, err := providerkit.PlanPDFInput(a.workingDir, content, attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	prompt, images, err := buildTurnInput(plan.Content, agent.ClassifyAttachments(plan.Attachments), imageInputSupported)
+	prompt, images, err := buildTurnInput(plan.Content, plan.Attachments, imageInputSupported)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}

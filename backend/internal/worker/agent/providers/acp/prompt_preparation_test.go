@@ -253,15 +253,12 @@ func TestPDFPromptPreparation(t *testing.T) {
 				return err
 			}
 			files := []*leapmuxv1.Attachment{pdf, {Filename: "img.png", Data: []byte{1}}, {Filename: "a.txt", Data: []byte("body")}}
-			original, err := b.preparePromptBlocks("session-1", "Read.", files)
+			_, original, err := b.preparePromptBlocks("session-1", "Read.", files)
 			require.NoError(t, err)
 			require.Len(t, original, 4)
 			assert.Equal(t, "JVBERgD/", original[1]["resource"].(map[string]any)["blob"])
 			b.hooks.PDFPathPolicy = func(att agent.ClassifiedAttachment) error {
-				if att.Kind == contracts.AttachmentMediaKindPdf {
-					return providerkit.ValidatePDFFile(att)
-				}
-				return providerkit.ValidateTextAndImageAttachment("test", att)
+				return providerkit.ValidateTextImageAndPDFAttachment("test", att)
 			}
 			staleReceipt, err := b.SendInputForSession("stale", "Read.", files)
 			require.ErrorIs(t, err, agent.ErrInputSessionChanged)
@@ -287,6 +284,81 @@ func TestPDFPromptPreparation(t *testing.T) {
 			assert.Equal(t, 1, strings.Count(out.String(), "\n"))
 		})
 	}
+}
+
+func TestPDFPromptDefersUploadPastParamValidationAndReleasesSessionMu(t *testing.T) {
+	t.Parallel()
+
+	t.Run("PromptParams validation failure writes no PDF files", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		out := &agenttest.Stdin{}
+		b, _ := newACPTurnBase(t, out)
+		b.SetWorkingDirForTest(dir)
+		b.hooks.PDFPathPolicy = func(att agent.ClassifiedAttachment) error {
+			return providerkit.ValidateTextImageAndPDFAttachment("test", att)
+		}
+		b.hooks.PromptParams = func(fields map[string]any) {
+			fields["sessionId"] = "wrong-session"
+		}
+
+		_, err := b.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		require.ErrorContains(t, err, "another session")
+		assert.NoDirExists(t, filepath.Join(dir, ".leapmux"))
+	})
+
+	t.Run("PDF upload runs without holding sessionMu", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		out := &agenttest.Stdin{}
+		b, _ := newACPTurnBase(t, out)
+		b.SetWorkingDirForTest(dir)
+		b.hooks.PDFPathPolicy = func(att agent.ClassifiedAttachment) error {
+			return providerkit.ValidateTextImageAndPDFAttachment("test", att)
+		}
+		lockedDuringUpload := true
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+			if b.SessionMuForTest().TryLock() {
+				lockedDuringUpload = false
+				b.SessionMuForTest().Unlock()
+			}
+		}))
+
+		_, err := b.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		require.NoError(t, err)
+		assert.False(t, lockedDuringUpload, "PDF disk write must not hold sessionMu")
+	})
+
+	t.Run("WithActivePromptSession allows nil prepare", func(t *testing.T) {
+		t.Parallel()
+		b, _ := newACPTurnBase(t, &agenttest.Stdin{})
+		b.SetPromptActiveForTest(true)
+		var gotSession string
+		require.NoError(t, b.WithActivePromptSession(nil, func(sessionID string) error {
+			gotSession = sessionID
+			return nil
+		}))
+		assert.Equal(t, "session-1", gotSession)
+	})
+
+	t.Run("stop during PDF upload refuses dispatch without writing prompt", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		out := &agenttest.Stdin{}
+		b, _ := newACPTurnBase(t, out)
+		b.SetWorkingDirForTest(dir)
+		b.hooks.PDFPathPolicy = func(att agent.ClassifiedAttachment) error {
+			return providerkit.ValidateTextImageAndPDFAttachment("test", att)
+		}
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+			b.SetStoppedForTest(true)
+		}))
+
+		_, err := b.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		require.ErrorContains(t, err, "agent is stopped")
+		assert.Empty(t, out.String())
+		assert.False(t, b.PromptActive())
+	})
 }
 
 type pdfPromptTestStdin struct {

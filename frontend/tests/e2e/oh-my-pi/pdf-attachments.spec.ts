@@ -1,4 +1,4 @@
-import type { PDFScenario } from '../helpers/pdfPathScenario'
+import type { PDFPathRoute } from '../helpers/pdfPathScenario'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -9,7 +9,7 @@ import { withNativeConfigurationFile } from '../helpers/nativeConfigurationFile'
 import { selectedAgentTabId } from '../helpers/nativeScenario'
 import { ohMyPiAgentDirectory } from '../helpers/ohMyPiEnvironment'
 import { createOutputGate } from '../helpers/outputGate'
-import { exercisePDFChild, exercisePDFPathSend, exercisePDFPathSteer, openPDFWorkspace, pdfApprovalButton, pdfRouteTitle, withPDFChildApprovals } from '../helpers/pdfPathScenario'
+import { exercisePDFChild, exercisePDFPathRoute, openPDFWorkspace, pdfApprovalButton, pdfRouteTitle, withPDFChildApprovals } from '../helpers/pdfPathScenario'
 import { backgroundBashToolCall, bashToolCall, ohMyPiYieldToolCall } from '../helpers/providerToolCalls'
 import { getGlobalState } from '../helpers/server'
 import { HELD_CHILD_NAME, HELD_CHILD_TITLE, openHeldChildTab } from '../helpers/subagentRegistry'
@@ -18,7 +18,7 @@ import { ohMyPiTest } from '../ohmypi-fixtures'
 import { ohMyPiHeldChild } from './childScenario'
 import { nativeContext } from './scenarios'
 
-for (const route of ['ordinary', 'nested', 'before']) {
+for (const route of ['ordinary', 'nested', 'before'] satisfies PDFPathRoute[]) {
   ohMyPiTest(pdfRouteTitle(route), async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
     const context = await nativeContext({
       page,
@@ -27,11 +27,7 @@ for (const route of ['ordinary', 'nested', 'before']) {
       workspaceId: authenticatedEmptyWorkspace.workspaceId,
     })
     const directory = await openPDFWorkspace(context, route === 'nested')
-    const options: PDFScenario = { directory, wrapOutput: true }
-    if (route === 'before')
-      await exercisePDFPathSteer(context, options, 'before')
-    else
-      await exercisePDFPathSend(context, options)
+    await exercisePDFPathRoute(context, route, { directory, wrapOutput: true })
   })
 }
 

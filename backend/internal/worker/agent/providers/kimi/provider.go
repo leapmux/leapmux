@@ -105,10 +105,7 @@ func (kimiProvider) ResolveControlResponse(ctx agent.ControlResponseContext) age
 
 // ValidateAttachment accepts native text and images and PDFs delivered by path.
 func (kimiProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
-	if attachment.Kind == contracts.AttachmentMediaKindPdf {
-		return providerkit.ValidatePDFFile(attachment)
-	}
-	return providerkit.ValidateTextAndImageAttachment(kimiAttachmentLabel, attachment)
+	return providerkit.ValidateTextImageAndPDFAttachment(kimiAttachmentLabel, attachment)
 }
 
 // ListStoredSessions reads Kimi Code's own session store. See sessions.go.

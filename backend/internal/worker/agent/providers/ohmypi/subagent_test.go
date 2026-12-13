@@ -1327,6 +1327,7 @@ func TestPDFChildDelivery(t *testing.T) {
 }
 
 func TestPDFChildInputRequiresOriginalTurn(t *testing.T) {
+	t.Parallel()
 	const start = `{"type":"agent_start"}`
 	const end = `{"type":"agent_end","isTerminal":true,"messages":[]}`
 	const yield = `{"type":"agent_end","isTerminal":false,"yielded":true,"awaiting":true,"messages":[]}`
@@ -1343,6 +1344,7 @@ func TestPDFChildInputRequiresOriginalTurn(t *testing.T) {
 		{name: "active child yields and wakes", steer: true, events: []string{yield, start}, err: agent.ErrNoActiveTurn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := newRig(t)
 			a := r.agent
 			a.workingDir = testutil.NewGitRepo(t)
@@ -1353,11 +1355,11 @@ func TestPDFChildInputRequiresOriginalTurn(t *testing.T) {
 				r.emit(subagentEvent("Probe", start))
 			}
 			request := agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}, InputID: "input", AttemptID: "attempt"}
-			agenttest.BeforeUploadReturns(t, a.workingDir, func() {
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
 				for _, event := range tc.events {
 					r.emit(subagentEvent("Probe", event))
 				}
-			})
+			}))
 			receipt, err := a.sendChildInput(key, request, tc.steer)
 			assert.ErrorIs(t, err, tc.err)
 			assert.Empty(t, receipt)
@@ -1371,4 +1373,40 @@ func TestPDFChildInputRequiresOriginalTurn(t *testing.T) {
 			a.Mu.Unlock()
 		})
 	}
+}
+
+func TestChildPDFUploadChecksStoppedBeforeWriteAndReleasesSessionMu(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stopped agent writes no PDFs", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		a := r.agent
+		a.workingDir = t.TempDir()
+		r.emit(frameTaskStart, frameStarted)
+		key := subagentRowKey(a.sessionID, "Probe")
+		a.SetStoppedForTest(true)
+		_, err := a.sendChildInput(key, agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}}, false)
+		require.ErrorContains(t, err, "agent is stopped")
+		assert.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
+	})
+
+	t.Run("releases sessionMu during child PDF upload", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		a := r.agent
+		a.workingDir = t.TempDir()
+		r.emit(frameTaskStart, frameStarted)
+		key := subagentRowKey(a.sessionID, "Probe")
+		lockedDuringUpload := true
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+			if a.sessionMu.TryLock() {
+				lockedDuringUpload = false
+				a.sessionMu.Unlock()
+			}
+		}))
+		_, err := a.sendChildInput(key, agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}}, false)
+		require.NoError(t, err)
+		assert.False(t, lockedDuringUpload, "child PDF upload must not hold sessionMu")
+	})
 }

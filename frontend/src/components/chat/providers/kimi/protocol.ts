@@ -78,3 +78,6 @@ export const KIMI_OUTPUT_FILE_HEADER = {
 export const KIMI_OUTPUT_FILE_CONTENT_KIND = {
   Text: 'text',
 } as const
+
+/** Prefix Kimi prepends to command tool output with the elapsed time. */
+export const KIMI_WALL_TIME_HEADER = /^Wall time: \d+\.\d{3} seconds\n/u

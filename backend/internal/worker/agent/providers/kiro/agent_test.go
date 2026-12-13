@@ -16,10 +16,12 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -168,6 +170,81 @@ func TestKiroSteerInputRefusesAnIdleSession(t *testing.T) {
 
 	syncPeer(t, a)
 	assert.Empty(t, requestsFor(requests(), kiroSteerMethod), "no steer reaches Kiro with no turn to read it")
+	assert.NoDirExists(t, filepath.Join(a.WorkingDir(), ".leapmux"), "an idle steer writes no image file")
+
+	// Missing InputID on an active turn must also fail before writing any image.
+	a.SetPromptActiveForTest(true)
+	missingID := agent.SteerRequest{
+		Content:     "missing id",
+		Attachments: request.Attachments,
+	}
+	err = agenttest.SteerInput(a, missingID)
+	require.ErrorContains(t, err, "input ID")
+	assert.NoDirExists(t, filepath.Join(a.WorkingDir(), ".leapmux"), "a steer without an input ID writes no image file")
+}
+
+func TestKiroSteerInputRejectsTurnEndAndReplacementDuringImageUpload(t *testing.T) {
+	t.Parallel()
+	for _, replacement := range []bool{false, true} {
+		name := "ended"
+		if replacement {
+			name = "replaced"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			finishPrompt := make(chan struct{})
+			finishReplacement := make(chan struct{})
+			releaseReplacement := sync.OnceFunc(func() { close(finishReplacement) })
+			defer releaseReplacement()
+			prompts := 0
+			a, _, requests := newKiroAgent(t, agent.Options{}, func(req agenttest.RecordedRequest) agenttest.RPCReply {
+				switch req.Method {
+				case acp.MethodSessionPrompt:
+					prompts++
+					finish := finishPrompt
+					if prompts > 1 {
+						finish = finishReplacement
+					}
+					select {
+					case <-finish:
+					case <-t.Context().Done():
+					}
+					return agenttest.RPCReply{Result: json.RawMessage(`{"stopReason":"end_turn"}`)}
+				case kiroSteerMethod:
+					return agenttest.RPCReply{Result: json.RawMessage(`{"queued":true,"messageId":"steer-1"}`)}
+				default:
+					return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+				}
+			})
+			dir := t.TempDir()
+			a.SetWorkingDirForTest(dir)
+			require.NoError(t, agenttest.SendInput(a, "Start a turn.", nil))
+			require.True(t, a.PromptActive())
+
+			uploadObserved := false
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+				uploadObserved = true
+				close(finishPrompt)
+				acptest.WaitPromptIdle(t, a)
+				if replacement {
+					testutil.RequireEventually(t, a.SessionMuForTest().TryLock,
+						"the upload cannot wait for a prompt while holding the session lock")
+					a.SessionMuForTest().Unlock()
+					require.NoError(t, agenttest.SendInput(a, "Start a replacement turn.", nil))
+					require.True(t, a.PromptActive())
+				}
+			}))
+
+			request := kiroTestSteer("late")
+			request.Attachments = []*leapmuxv1.Attachment{{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}}}
+			err := agenttest.SteerInput(a, request)
+			require.True(t, uploadObserved, "the prompt must end before the upload returns")
+			require.ErrorIs(t, err, agent.ErrNoActiveTurn)
+			releaseReplacement()
+			syncPeer(t, a)
+			assert.Empty(t, requestsFor(requests(), kiroSteerMethod))
+		})
+	}
 }
 
 // The steer route takes text alone. A text file or a PDF sends the input in the

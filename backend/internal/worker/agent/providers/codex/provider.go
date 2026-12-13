@@ -23,9 +23,6 @@ type codexProvider struct {
 // Codex accepts audio on models whose native catalog declares audio input.
 // The input writer checks that model capability before native delivery.
 func (codexProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
-	if attachment.Kind == contracts.AttachmentMediaKindPdf {
-		return providerkit.ValidatePDFFile(attachment)
-	}
 	if attachment.Kind == contracts.AttachmentMediaKindAudio {
 		if !codexAudioMIME(attachment.MIMEType) {
 			return fmt.Errorf("codex does not support audio format %q: %s", attachment.MIMEType, attachment.Filename)
@@ -35,7 +32,7 @@ func (codexProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) e
 		}
 		return nil
 	}
-	return providerkit.ValidateTextAndImageAttachment("codex", attachment)
+	return providerkit.ValidateTextImageAndPDFAttachment("codex", attachment)
 }
 
 func (p codexProvider) ResolveControlResponse(ctx agent.ControlResponseContext) agent.ControlResponseResolution {

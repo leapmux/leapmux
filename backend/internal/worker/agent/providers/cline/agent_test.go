@@ -14,9 +14,9 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 func TestSendInputStartsATurnOnceClineConfirmsIt(t *testing.T) {
@@ -570,12 +570,14 @@ func TestPDFPathDelivery(t *testing.T) {
 }
 
 func TestPDFSendRechecksClineAdmissionAfterUpload(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"stopped", "busy", "replaced session"} {
 		t.Run(change, func(t *testing.T) {
-			dir := testutil.NewGitRepo(t)
+			t.Parallel()
+			dir := t.TempDir()
 			r := newRig(t, func(c *rigConfig) { c.opts.WorkingDir = dir })
 			uploadObserved := false
-			agenttest.BeforeUploadReturns(t, dir, func() {
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
 				uploadObserved = true
 				switch change {
 				case "stopped":
@@ -586,7 +588,7 @@ func TestPDFSendRechecksClineAdmissionAfterUpload(t *testing.T) {
 					_, err := r.agent.ClearContext()
 					require.NoError(t, err)
 				}
-			})
+			}))
 			if change == "replaced session" {
 				r.hub.handle(commandSessionSendInput, func(fakeCommand) fakeReply {
 					return fakeReply{Code: "session_not_found", Message: "the old session is gone"}
@@ -618,13 +620,15 @@ func TestPDFSendRechecksClineAdmissionAfterUpload(t *testing.T) {
 }
 
 func TestPDFSteerRechecksClineTurnAfterUpload(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"ended", "replaced turn", "replaced session", "stopped"} {
 		t.Run(change, func(t *testing.T) {
-			dir := testutil.NewGitRepo(t)
+			t.Parallel()
+			dir := t.TempDir()
 			r := newRig(t, func(c *rigConfig) { c.opts.WorkingDir = dir })
 			requestID := r.startTurn(t, "First.")
 			uploadObserved := false
-			agenttest.BeforeUploadReturns(t, dir, func() {
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
 				uploadObserved = true
 				switch change {
 				case "ended":
@@ -638,7 +642,7 @@ func TestPDFSteerRechecksClineTurnAfterUpload(t *testing.T) {
 				case "stopped":
 					r.agent.Stop()
 				}
-			})
+			}))
 			// Reply with a definite refusal if an unexpected stale command gets
 			// through, so the regression fails without waiting for proof.
 			r.hub.handle(commandSessionSendInput, func(fakeCommand) fakeReply {
@@ -672,4 +676,20 @@ func assertNoReservedPDFInput(t *testing.T, r *rig, originalReply *inputReply) {
 	assert.Empty(t, r.agent.steerProofs.pending)
 	assert.Nil(t, r.agent.steerProofs.admission)
 	assert.Empty(t, r.sink.SteerResolutions())
+}
+
+func TestClinePDFUploadReleasesSendMu(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	r := newRig(t, func(c *rigConfig) { c.opts.WorkingDir = dir })
+	lockedDuringUpload := true
+	t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+		if r.agent.sendMu.TryLock() {
+			lockedDuringUpload = false
+			r.agent.sendMu.Unlock()
+		}
+	}))
+	_, err := r.agent.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+	require.NoError(t, err)
+	assert.False(t, lockedDuringUpload, "PDF upload must not hold sendMu")
 }

@@ -32,7 +32,8 @@ const (
 	maxTurnImagesTotalBytes = 5 << 20
 )
 
-// validateCodewhaleAttachment is the static attachment policy.
+// validateCodewhaleAttachment enforces the native text and image policy after
+// PDF attachments are separated into workspace file paths.
 func validateCodewhaleAttachment(attachment agent.ClassifiedAttachment) error {
 	return providerkit.ValidateTextAndImageAttachment("Codewhale", attachment)
 }

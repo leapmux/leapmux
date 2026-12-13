@@ -210,10 +210,6 @@ func TestClaudeInputReplyRetiresOnConversationOrSessionReplacement(t *testing.T)
 	}
 }
 
-type claudeInputWriter func([]byte) (int, error)
-
-func (write claudeInputWriter) Write(data []byte) (int, error) { return write(data) }
-
 func TestClaudeInputReplyKeepsAResultThatArrivesDuringTheStdinWrite(t *testing.T) {
 	t.Parallel()
 	const sessionID = "native-session"
@@ -222,7 +218,7 @@ func TestClaudeInputReplyKeepsAResultThatArrivesDuringTheStdinWrite(t *testing.T
 	a := &Agent{sink: agent.NewProviderServices(sink), sessionID: sessionID}
 	a.Process = providerkit.NewProcessFrom(providerkit.ProcessConfig{
 		AgentID: "test-agent",
-		Stdin: agenttest.NopStdin(claudeInputWriter(func(data []byte) (int, error) {
+		Stdin: agenttest.NopStdin(agenttest.WriterFunc(func(data []byte) (int, error) {
 			var input UserInputMessage
 			if err := json.Unmarshal(data, &input); err != nil {
 				return 0, err
@@ -355,7 +351,7 @@ func TestClaudeSteerWriteFailureDoesNotDuplicateReportOnConcurrentReset(t *testi
 	a := &Agent{sink: agent.NewProviderServices(sink), sessionID: "native-session", turnActive: true}
 	a.Process = providerkit.NewProcessFrom(providerkit.ProcessConfig{
 		AgentID: "test-agent",
-		Stdin: agenttest.NopStdin(claudeInputWriter(func([]byte) (int, error) {
+		Stdin: agenttest.NopStdin(agenttest.WriterFunc(func([]byte) (int, error) {
 			// Session resets while WriteStdin is in flight and fails.
 			a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"next-session"}`))
 			return 0, errors.New("broken pipe")

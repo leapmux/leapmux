@@ -1,8 +1,8 @@
-import type { PDFScenario } from '../helpers/pdfPathScenario'
+import type { PDFPathRoute } from '../helpers/pdfPathScenario'
 import { expect } from '@playwright/test'
 import { systemText } from '../helpers/mockModelScript'
 import { selectedAgentTabId } from '../helpers/nativeScenario'
-import { exercisePDFChild, exercisePDFPathSend, exercisePDFPathSteer, exerciseRefusalWithoutUpload, openPDFWorkspace, pdfApprovalButton, pdfRouteTitle, withPDFChildApprovals } from '../helpers/pdfPathScenario'
+import { exercisePDFChild, exercisePDFPathRoute, exerciseRefusalWithoutUpload, openPDFWorkspace, pdfApprovalButton, pdfRouteTitle, withPDFChildApprovals } from '../helpers/pdfPathScenario'
 import { spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { expectRowBecomesFinal, openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
 import { assistantBubbles, expectSettingsChip, sendMessage, waitForAgentIdle, waitForSettingsHydrated } from '../helpers/ui'
@@ -17,7 +17,7 @@ kimiTest.describe('Kimi Code attachments', () => {
   })
 })
 
-for (const route of ['ordinary', 'nested', 'before']) {
+for (const route of ['ordinary', 'nested', 'before'] satisfies PDFPathRoute[]) {
   kimiTest(pdfRouteTitle(route), async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
     const context = await nativeContext({
       page,
@@ -29,11 +29,7 @@ for (const route of ['ordinary', 'nested', 'before']) {
     const directory = await openPDFWorkspace(context, route === 'nested')
     await waitForSettingsHydrated(page)
     await expectSettingsChip(page, 'Always Ask')
-    const options: PDFScenario = { directory }
-    if (route === 'before')
-      await exercisePDFPathSteer(context, options, 'before', 2)
-    else
-      await exercisePDFPathSend(context, options)
+    await exercisePDFPathRoute(context, route, { directory }, 2)
   })
 }
 

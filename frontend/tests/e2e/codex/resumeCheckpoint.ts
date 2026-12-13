@@ -9,7 +9,7 @@ import { getGlobalState } from '../helpers/server'
 
 interface CodexPDFCheckpoint {
   sessionId: string
-  pdfInput: Omit<PDFInput, 'nativePath'>
+  pdfInput: PDFInput
   pdfPath: string
   answer: string
 }

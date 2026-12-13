@@ -226,31 +226,29 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 // Its fresh admission proves which run owns replies and controls. Slash
 // commands can expand into native work and use the native follow-up path.
 func (a *Agent) sendInput(expected *string, content string, attachments []*leapmuxv1.Attachment, steerReq *agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	a.sessionMu.Lock()
-	defer a.sessionMu.Unlock()
-
 	var receipt agent.NativeInputReceipt
 	steer := steerReq != nil
+	a.sessionMu.Lock()
 	a.Mu.Lock()
 	sessionID := a.sessionIdentityLocked()
 	if err := providerkit.CheckInputSession(expected, sessionID); err != nil {
 		a.Mu.Unlock()
+		a.sessionMu.Unlock()
 		return receipt, err
 	}
 	if a.StoppedLocked() {
 		a.Mu.Unlock()
+		a.sessionMu.Unlock()
 		return receipt, fmt.Errorf("agent is stopped")
 	}
 	state := a.activityStateLocked()
 	turnGeneration := a.turnGeneration
-	bridgeReady := a.steerBridgeReady
 	a.Mu.Unlock()
+	a.sessionMu.Unlock()
 	if err := ompInputActivityError(state, steer); err != nil {
 		return receipt, err
 	}
 
-	isPrompt := sessionID != "" && !strings.HasPrefix(strings.TrimSpace(content), "/")
-	trackReply := !steer && isPrompt
 	plan, err := a.planOMPInput(content, attachments)
 	if err != nil {
 		return receipt, err
@@ -259,27 +257,34 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	if err := plan.Write(); err != nil {
 		return receipt, err
 	}
-	if plan.HasPDFs() {
-		a.Mu.Lock()
-		switch {
-		case sessionID != a.sessionIdentityLocked():
-			err = agent.ErrInputSessionChanged
-		case a.StoppedLocked():
-			err = fmt.Errorf("agent is stopped")
-		case steer && (!a.turn.active || turnGeneration != a.turnGeneration):
-			err = agent.ErrNoActiveTurn
-		default:
-			err = ompInputActivityError(a.activityStateLocked(), steer)
-			if err == nil && turnGeneration != a.turnGeneration {
-				err = agent.ErrAgentBusy
-			}
-		}
-		bridgeReady = a.steerBridgeReady
-		a.Mu.Unlock()
-		if err != nil {
-			return receipt, err
+
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	a.Mu.Lock()
+	currentSessionID := a.sessionIdentityLocked()
+	switch {
+	case a.StoppedLocked():
+		err = fmt.Errorf("agent is stopped")
+	case steer && (!a.turn.active || turnGeneration != a.turnGeneration || currentSessionID != sessionID):
+		err = agent.ErrNoActiveTurn
+	case sessionID != "" && currentSessionID != sessionID:
+		err = agent.ErrInputSessionChanged
+	case expected != nil && providerkit.CheckInputSession(expected, currentSessionID) != nil:
+		err = providerkit.CheckInputSession(expected, currentSessionID)
+	default:
+		err = ompInputActivityError(a.activityStateLocked(), steer)
+		if err == nil && turnGeneration != a.turnGeneration {
+			err = agent.ErrAgentBusy
 		}
 	}
+	sessionID = currentSessionID
+	bridgeReady := a.steerBridgeReady
+	a.Mu.Unlock()
+	if err != nil {
+		return receipt, err
+	}
+	isPrompt := sessionID != "" && !strings.HasPrefix(strings.TrimSpace(content), "/")
+	trackReply := !steer && isPrompt
 	identifySteer := steer && isPrompt && bridgeReady && steerReq.InputID != "" && steerReq.AttemptID != ""
 	if identifySteer {
 		return a.sendIdentifiedSteerLocked(sessionID, *steerReq, payload)
@@ -569,11 +574,11 @@ func (a *Agent) planOMPInput(content string, attachments []*leapmuxv1.Attachment
 }
 
 // promptPayload builds the native message and images after PDF preparation.
-func promptPayload(content string, attachments []*leapmuxv1.Attachment) map[string]any {
+func promptPayload(content string, classified []agent.ClassifiedAttachment) map[string]any {
 	var message strings.Builder
 	message.WriteString(content)
 	images := make([]map[string]any, 0)
-	for _, attachment := range agent.ClassifyAttachments(attachments) {
+	for _, attachment := range classified {
 		switch attachment.Kind {
 		case contracts.AttachmentMediaKindText:
 			if message.Len() > 0 {

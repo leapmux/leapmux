@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import type { Locator, Page } from '@playwright/test'
 import type { MockModelRequestRecord } from './mockModelScript'
 import { Buffer } from 'node:buffer'

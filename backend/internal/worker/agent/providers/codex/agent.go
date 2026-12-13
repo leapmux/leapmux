@@ -919,7 +919,7 @@ func (a *Agent) prepareCodexInput(content string, attachments []*leapmuxv1.Attac
 	if err != nil {
 		return nil, err
 	}
-	input, err := buildCodexInputBlocks(plan.Content, agent.ClassifyAttachments(plan.Attachments))
+	input, err := buildCodexInputBlocks(plan.Content, plan.Attachments)
 	if err != nil {
 		return nil, err
 	}

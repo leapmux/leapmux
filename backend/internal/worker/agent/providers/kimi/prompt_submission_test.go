@@ -37,6 +37,17 @@ func kimiPromptObserved(a *Agent, promptID string) bool {
 	return submission != nil && submission.observed
 }
 
+func submitPromptForTest(a *Agent, sessionID, receiver string, parts []map[string]any) (kimiPromptReply, *kimiPromptSubmission, error) {
+	a.dispatchMu.Lock()
+	submission, err := a.reservePromptSubmissionLocked(sessionID, receiver)
+	a.finishDispatch()
+	if err != nil {
+		return kimiPromptReply{}, nil, err
+	}
+	reply, err := a.submitReservedPrompt(submission, parts)
+	return reply, submission, err
+}
+
 func TestKimiPromptExecutionProofUsesItsSessionAndReceivingAgent(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []struct {
@@ -59,7 +70,7 @@ func TestKimiPromptExecutionProofUsesItsSessionAndReceivingAgent(t *testing.T) {
 			if scenario.name == "wrong receiving agent" {
 				receiver = "agent-0"
 			}
-			reply, _, err := rig.agent.submitPrompt(rig.sessionID(), receiver, []map[string]any{{"type": "text", "text": "Run the prompt."}})
+			reply, _, err := submitPromptForTest(rig.agent, rig.sessionID(), receiver, []map[string]any{{"type": "text", "text": "Run the prompt."}})
 			require.NoError(t, err)
 			requests := rig.fake.requestsTo("POST " + kimiSessionPath(rig.sessionID(), "/prompts"))
 			require.Len(t, requests, 1)
@@ -179,7 +190,7 @@ func TestKimiUnjoinedChildActivityStaysIndependentFromLaterParentInvocation(t *t
 			native.endPublicTurn(t, kimiMainAgentID, "t0", 0, "completed")
 			submit := func() string {
 				t.Helper()
-				reply, _, err := rig.agent.submitPrompt(rig.sessionID(), kimiMainAgentID, []map[string]any{{"type": "text", "text": "Resume again."}})
+				reply, _, err := submitPromptForTest(rig.agent, rig.sessionID(), kimiMainAgentID, []map[string]any{{"type": "text", "text": "Resume again."}})
 				require.NoError(t, err)
 				return reply.PromptID
 			}

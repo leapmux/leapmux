@@ -4,7 +4,7 @@ import { KIMI_CONVERSATION_ITEM_KIND, KIMI_CONVERSATION_OUTCOME, KIMI_CONVERSATI
 import { pickString } from '~/lib/jsonPick'
 import { isFilesystemPath } from '~/lib/paths'
 import { kimiConversationRow } from '../conversation'
-import { KIMI_OUTPUT_FILE_HEADER, KIMI_OUTPUT_FILE_LIMIT, KIMI_OUTPUT_FILE_POINTER } from '../protocol'
+import { KIMI_OUTPUT_FILE_HEADER, KIMI_OUTPUT_FILE_LIMIT, KIMI_OUTPUT_FILE_POINTER, KIMI_WALL_TIME_HEADER } from '../protocol'
 
 interface KimiOutputPointer {
   path: string
@@ -123,7 +123,7 @@ export function kimiOutputFilePaths(input: RowExtractionInput, call: ToolCall): 
     : native.item.error
   if (typeof output !== 'string')
     return []
-  const text = output.replace(/^Wall time: \d+\.\d{3} seconds\n/u, '')
+  const text = output.replace(KIMI_WALL_TIME_HEADER, '')
     .replace(/^<system>ERROR: Tool execution failed\.<\/system>\n/u, '')
   const pointer = kimiOutputPointer([text], call.id, call.name)
   return pointer && pointer.toolName === call.name && isFilesystemPath(pointer.path, true)

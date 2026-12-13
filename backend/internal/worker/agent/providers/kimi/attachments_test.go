@@ -27,7 +27,7 @@ func TestBuildKimiContent(t *testing.T) {
 
 	t.Run("a text file joins the text inline", func(t *testing.T) {
 		t.Parallel()
-		parts, err := buildKimiContent("Read this.", []*leapmuxv1.Attachment{{Filename: "notes.txt", MimeType: "text/plain", Data: []byte("line one")}}, false)
+		parts, err := buildKimiContent("Read this.", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "notes.txt", MimeType: "text/plain", Data: []byte("line one")}}), false)
 		require.NoError(t, err)
 		require.Len(t, parts, 1)
 		text, _ := parts[0]["text"].(string)
@@ -39,7 +39,7 @@ func TestBuildKimiContent(t *testing.T) {
 	t.Run("an image is an inline part for a model that takes images", func(t *testing.T) {
 		t.Parallel()
 		data := []byte{0x89, 0x50, 0x4e, 0x47}
-		parts, err := buildKimiContent("", []*leapmuxv1.Attachment{{Filename: "shot.png", MimeType: "image/png", Data: data}}, true)
+		parts, err := buildKimiContent("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "shot.png", MimeType: "image/png", Data: data}}), true)
 		require.NoError(t, err)
 		require.Len(t, parts, 1, "an image with no text is a prompt of its own")
 		assert.Equal(t, map[string]any{"type": "image", "source": map[string]any{
@@ -49,15 +49,15 @@ func TestBuildKimiContent(t *testing.T) {
 
 	t.Run("an image is refused for a text-only model", func(t *testing.T) {
 		t.Parallel()
-		_, err := buildKimiContent("Look.", []*leapmuxv1.Attachment{{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89}}}, false)
+		_, err := buildKimiContent("Look.", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89}}}), false)
 		require.ErrorContains(t, err, "does not take images")
 	})
 
 	t.Run("a PDF and a binary file are refused", func(t *testing.T) {
 		t.Parallel()
-		_, err := buildKimiContent("", []*leapmuxv1.Attachment{{Filename: "a.pdf", MimeType: "application/pdf", Data: []byte("%PDF")}}, true)
+		_, err := buildKimiContent("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "a.pdf", MimeType: "application/pdf", Data: []byte("%PDF")}}), true)
 		require.ErrorContains(t, err, "PDF")
-		_, err = buildKimiContent("", []*leapmuxv1.Attachment{{Filename: "a.bin", MimeType: "application/octet-stream", Data: []byte{0xff, 0x00}}}, true)
+		_, err = buildKimiContent("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "a.bin", MimeType: "application/octet-stream", Data: []byte{0xff, 0x00}}}), true)
 		require.ErrorContains(t, err, "binary")
 	})
 
@@ -67,13 +67,13 @@ func TestBuildKimiContent(t *testing.T) {
 		for i := range big {
 			big[i] = 'a'
 		}
-		_, err := buildKimiContent("", []*leapmuxv1.Attachment{
+		_, err := buildKimiContent("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{
 			{Filename: "a.txt", MimeType: "text/plain", Data: big},
 			{Filename: "b.txt", MimeType: "text/plain", Data: big},
-		}, false)
+		}), false)
 		require.ErrorContains(t, err, "20 MB")
 
-		_, err = buildKimiContent("", []*leapmuxv1.Attachment{{Filename: "a.txt", MimeType: "text/plain", Data: big}}, false)
+		_, err = buildKimiContent("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "a.txt", MimeType: "text/plain", Data: big}}), false)
 		require.NoError(t, err, "one file under the cap is taken")
 	})
 
@@ -86,25 +86,25 @@ func TestBuildKimiContent(t *testing.T) {
 	t.Run("the cap takes exactly its limit and refuses one byte more", func(t *testing.T) {
 		t.Parallel()
 		half := bytes.Repeat([]byte("a"), kimiMaxAttachmentBytes/2)
-		_, err := buildKimiContent("", []*leapmuxv1.Attachment{
+		_, err := buildKimiContent("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{
 			{Filename: "a.txt", MimeType: "text/plain", Data: half},
 			{Filename: "b.txt", MimeType: "text/plain", Data: half},
-		}, false)
+		}), false)
 		require.NoError(t, err, "attachments that sum to the cap are taken")
 
-		_, err = buildKimiContent("", []*leapmuxv1.Attachment{
+		_, err = buildKimiContent("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{
 			{Filename: "a.txt", MimeType: "text/plain", Data: half},
 			{Filename: "b.txt", MimeType: "text/plain", Data: append(half, 'b')},
-		}, false)
+		}), false)
 		require.ErrorContains(t, err, "20 MB")
 	})
 
 	t.Run("the text precedes the images, which keep their order", func(t *testing.T) {
 		t.Parallel()
-		parts, err := buildKimiContent("Compare them.", []*leapmuxv1.Attachment{
+		parts, err := buildKimiContent("Compare them.", agent.ClassifyAttachments([]*leapmuxv1.Attachment{
 			{Filename: "first.png", MimeType: "image/png", Data: []byte{0x89, 0x01}},
 			{Filename: "second.png", MimeType: "image/png", Data: []byte{0x89, 0x02}},
-		}, true)
+		}), true)
 		require.NoError(t, err)
 		require.Len(t, parts, 3)
 		assert.Equal(t, map[string]any{"type": "text", "text": "Compare them."}, parts[0])
@@ -118,9 +118,9 @@ func TestBuildKimiContent(t *testing.T) {
 	t.Run("blank text beside a text file sends the file alone", func(t *testing.T) {
 		t.Parallel()
 		file := &leapmuxv1.Attachment{Filename: "notes.txt", MimeType: "text/plain", Data: []byte("line one")}
-		parts, err := buildKimiContent(" \n ", []*leapmuxv1.Attachment{file}, false)
-		require.NoError(t, err)
 		classified := agent.ClassifyAttachments([]*leapmuxv1.Attachment{file})
+		parts, err := buildKimiContent(" \n ", classified, false)
+		require.NoError(t, err)
 		require.Len(t, classified, 1)
 		assert.Equal(t, []map[string]any{{"type": "text", "text": providerkit.BuildInlineTextAttachmentBlock(classified[0])}}, parts,
 			"the blank text does not open the prompt")
@@ -158,10 +158,10 @@ func TestKimiContentLimitsIncludePDFBytes(t *testing.T) {
 	pdf := agenttest.PDFAttachment()
 	pdf.Data = make([]byte, contracts.MaxAgentInputItemBytes)
 	files := []*leapmuxv1.Attachment{pdf, {Filename: "note.txt", Data: []byte("x")}}
-	_, err := a.prepareKimiContent("", files, false)
+	_, _, err := a.prepareKimiContent("", files, false)
 	require.ErrorContains(t, err, "input limit")
 	pdf.Data = pdf.Data[:len(pdf.Data)-1]
-	parts, err := a.prepareKimiContent("", files, false)
+	parts, _, err := a.prepareKimiContent("", files, false)
 	require.NoError(t, err)
 	require.Len(t, parts, 1)
 	assert.Contains(t, parts[0]["text"], "paper.PDF")

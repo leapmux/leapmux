@@ -300,9 +300,6 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		return agent.NativeInputReceipt{}, err
 	}
 
-	a.sendMu.Lock()
-	defer a.sendMu.Unlock()
-
 	a.mu.Lock()
 	if err := providerkit.CheckInputSession(expected, a.threadID); err != nil {
 		a.mu.Unlock()
@@ -330,6 +327,8 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		if err := plan.Write(); err != nil {
 			return agent.NativeInputReceipt{}, err
 		}
+		a.sendMu.Lock()
+		defer a.sendMu.Unlock()
 		var resolution agent.SteerResolution
 		if steer.InputID != "" && steer.AttemptID != "" {
 			resolution = agent.SteerResolution{
@@ -354,7 +353,20 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	if expected == nil && threadID != "" {
 		expected = &threadID
 	}
-	proc, err = a.processForTurn(expected, plan)
+	a.sendMu.Lock()
+	if plan.HasPDFs() {
+		if _, _, _, err := a.checkTurnRoute(expected); err != nil {
+			a.sendMu.Unlock()
+			return agent.NativeInputReceipt{}, err
+		}
+		a.sendMu.Unlock()
+		if err := plan.Write(); err != nil {
+			return agent.NativeInputReceipt{}, err
+		}
+		a.sendMu.Lock()
+	}
+	defer a.sendMu.Unlock()
+	proc, err = a.processForTurn(expected)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -378,19 +390,10 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 // is on its way out, and Amp's server refuses a second executor on the same
 // thread ("already open and active in another Amp"). So the new process starts
 // only once the old one is gone.
-func (a *Agent) processForTurn(expected *string, plan providerkit.PDFInput) (*ampProcess, error) {
+func (a *Agent) processForTurn(expected *string) (*ampProcess, error) {
 	proc, threadID, config, err := a.checkTurnRoute(expected)
 	if err != nil {
 		return nil, err
-	}
-	if plan.HasPDFs() {
-		if err := plan.Write(); err != nil {
-			return nil, err
-		}
-		proc, threadID, config, err = a.checkTurnRoute(expected)
-		if err != nil {
-			return nil, err
-		}
 	}
 	if proc != nil {
 		return proc, nil

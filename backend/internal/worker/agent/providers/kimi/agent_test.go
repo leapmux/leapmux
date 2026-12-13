@@ -16,7 +16,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -163,24 +162,23 @@ func TestKimiPublishTurnActiveRaisesItsToken(t *testing.T) {
 	agenttest.AssertRisingTurnTokens(t, sink, a)
 }
 
-// The Git exclude warning lets the test replace the turn during the upload.
-// The logger is process-wide, so the test runs serially.
 func TestKimiSteerSkipsSubmitWhenTurnChangesDuringUpload(t *testing.T) {
+	t.Parallel()
 	rig := newKimiTestRig(t, agent.Options{})
 	native := &kimiOutputRig{agent: rig.agent, sink: rig.sink}
 	native.startPublicTurn(t, kimiMainAgentID, "t0", 0)
 	native.publicOpener(t, kimiMainAgentID, "t0", `{"kind":"user"}`)
 	rig.fake.setBusy(rig.sessionID(), true)
-	dir := testutil.NewGitRepo(t)
+	dir := t.TempDir()
 	rig.agent.workingDir = dir
 
 	replaced := false
-	agenttest.BeforeUploadReturns(t, dir, func() {
+	t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
 		replaced = true
 		native.endPublicTurn(t, kimiMainAgentID, "t0", 0, "completed")
 		native.startPublicTurn(t, kimiMainAgentID, "t1", 1)
 		native.publicOpener(t, kimiMainAgentID, "t1", `{"kind":"goal"}`)
-	})
+	}))
 
 	receipt, err := rig.agent.SteerInput(agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 	require.True(t, replaced)
@@ -191,6 +189,120 @@ func TestKimiSteerSkipsSubmitWhenTurnChangesDuringUpload(t *testing.T) {
 	rig.agent.dispatchMu.Lock()
 	defer rig.agent.finishDispatch()
 	assert.Empty(t, rig.agent.promptSubmissions)
+}
+
+func TestKimiUploadRevalidationRechecksStopBusySessionAndModel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("steer reports stopped rather than ErrNoActiveTurn when stop clears turn during upload", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiTestRig(t, agent.Options{})
+		native := &kimiOutputRig{agent: rig.agent, sink: rig.sink}
+		native.startPublicTurn(t, kimiMainAgentID, "t0", 0)
+		native.publicOpener(t, kimiMainAgentID, "t0", `{"kind":"user"}`)
+		dir := t.TempDir()
+		rig.agent.workingDir = dir
+
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+			rig.agent.SetStoppedForTest(true)
+			rig.agent.Mu.Lock()
+			rig.agent.runs[kimiMainAgentID].conversation.activeTurnID = ""
+			rig.agent.Mu.Unlock()
+		}))
+
+		_, err := rig.agent.SteerInput(agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
+		require.ErrorContains(t, err, "stopped")
+		assert.NotErrorIs(t, err, agent.ErrNoActiveTurn)
+	})
+
+	t.Run("steer rechecks model image support after upload", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiTestRig(t, agent.Options{})
+		native := &kimiOutputRig{agent: rig.agent, sink: rig.sink}
+		native.startPublicTurn(t, kimiMainAgentID, "t0", 0)
+		native.publicOpener(t, kimiMainAgentID, "t0", `{"kind":"user"}`)
+		rig.agent.Mu.Lock()
+		rig.agent.settings.model = "kimi-k2"
+		rig.agent.Mu.Unlock()
+		dir := t.TempDir()
+		rig.agent.workingDir = dir
+
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+			rig.agent.Mu.Lock()
+			rig.agent.settings.model = "kimi-text"
+			rig.agent.Mu.Unlock()
+		}))
+
+		_, err := rig.agent.SteerInput(agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{
+			agenttest.PDFAttachment(),
+			{Filename: "shot.png", MimeType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}},
+		}})
+		require.ErrorContains(t, err, "does not take images")
+		assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), "/prompts")))
+	})
+
+	t.Run("root send rechecks busy and session change after upload", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name   string
+			mutate func(*kimiTestRig, *kimiOutputRig)
+			want   error
+		}{
+			{
+				name: "busy turn starts",
+				mutate: func(_ *kimiTestRig, native *kimiOutputRig) {
+					native.startPublicTurn(t, kimiMainAgentID, "t0", 0)
+				},
+				want: agent.ErrAgentBusy,
+			},
+			{
+				name: "session swaps",
+				mutate: func(rig *kimiTestRig, _ *kimiOutputRig) {
+					rig.agent.Mu.Lock()
+					rig.agent.sessionID = "session_2"
+					rig.agent.Mu.Unlock()
+				},
+				want: agent.ErrInputSessionChanged,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				rig := newKimiTestRig(t, agent.Options{})
+				native := &kimiOutputRig{agent: rig.agent, sink: rig.sink}
+				dir := t.TempDir()
+				rig.agent.workingDir = dir
+				t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() { tc.mutate(rig, native) }))
+
+				_, err := rig.agent.SendInputForSession(rig.sessionID(), "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				require.ErrorIs(t, err, tc.want)
+				assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), "/prompts")))
+			})
+		}
+	})
+
+	t.Run("steer reservation flushes queued output on dispatch unlock", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiTestRig(t, agent.Options{})
+		native := &kimiOutputRig{agent: rig.agent, sink: rig.sink}
+		native.startPublicTurn(t, kimiMainAgentID, "t0", 0)
+		native.publicOpener(t, kimiMainAgentID, "t0", `{"kind":"user"}`)
+		secondary := agent.OutputQueueFor(agent.NewProviderServices(&agenttest.Sink{}))
+		require.NotNil(t, secondary)
+		var ran atomic.Bool
+		rig.agent.dispatchMu.Lock()
+		err := rig.agent.queueOutputWrite(secondary, "deferred steer flush", func() error {
+			ran.Store(true)
+			return nil
+		})
+		var pendingErr *agent.PendingOutputError
+		require.ErrorAs(t, err, &pendingErr)
+		rig.agent.dispatchMu.Unlock()
+		assert.False(t, ran.Load())
+
+		_, err = rig.agent.reserveSteerPromptSubmission(kimiSteerTarget{sessionID: rig.sessionID(), turnID: "t0"}, "")
+		require.NoError(t, err)
+		assert.True(t, ran.Load(), "reserveSteerPromptSubmission must flush queued output via finishDispatch")
+	})
 }
 
 func TestKimiSteerInput(t *testing.T) {

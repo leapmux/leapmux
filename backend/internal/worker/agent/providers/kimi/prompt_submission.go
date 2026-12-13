@@ -2,6 +2,7 @@ package kimi
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -18,12 +19,6 @@ type kimiPromptSubmission struct {
 	conflictingConsumption  bool
 	ready                   func(agent.CapturedTranscript) error
 	readyCapture            agent.CapturedTranscript
-}
-
-func (a *Agent) reservePromptSubmission(sessionID, receiver string) (*kimiPromptSubmission, error) {
-	a.dispatchMu.Lock()
-	defer a.finishDispatch()
-	return a.reservePromptSubmissionLocked(sessionID, receiver)
 }
 
 func (a *Agent) reservePromptSubmissionLocked(sessionID, receiver string) (*kimiPromptSubmission, error) {
@@ -43,7 +38,7 @@ func (submission *kimiPromptSubmission) receipt() agent.NativeInputReceipt {
 
 func (a *Agent) hasObservedPrompt(submission *kimiPromptSubmission) bool {
 	a.dispatchMu.Lock()
-	defer a.dispatchMu.Unlock()
+	defer a.finishDispatch()
 	return submission.wasConsumed()
 }
 
@@ -54,10 +49,14 @@ func (submission *kimiPromptSubmission) wasConsumed() bool {
 
 func (a *Agent) registerPromptSubmissionLocked(sessionID, receiver string) (*kimiPromptSubmission, error) {
 	a.Mu.Lock()
-	current := a.sessionID == sessionID && !a.StoppedLocked()
+	stopped := a.StoppedLocked()
+	currentSession := a.sessionID
 	a.Mu.Unlock()
-	if !current {
-		return nil, errors.New("the Kimi Code session changed before prompt submission")
+	if stopped {
+		return nil, errors.New("agent is stopped")
+	}
+	if currentSession != sessionID {
+		return nil, fmt.Errorf("%w: the Kimi Code session changed before prompt submission", agent.ErrInputSessionChanged)
 	}
 	submission := &kimiPromptSubmission{id: id.Generate(), sessionID: sessionID, receiver: receiver}
 	if a.promptSubmissions == nil {

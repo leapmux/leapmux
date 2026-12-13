@@ -2,15 +2,13 @@ package cline
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // Attachments.
@@ -86,7 +84,7 @@ func (a *Agent) buildInput(content string, attachments []*leapmuxv1.Attachment) 
 		return clineInput{}, err
 	}
 	in := clineInput{prompt: plan.Content}
-	classified := agent.ClassifyAttachments(plan.Attachments)
+	classified := plan.Attachments
 	for _, attachment := range classified {
 		if err := validateAttachment(attachment); err != nil {
 			return clineInput{}, err
@@ -103,18 +101,18 @@ func (a *Agent) buildInput(content string, attachments []*leapmuxv1.Attachment) 
 			// PDF paths are in the prompt. Validation refused the other kinds.
 		}
 	}
+	if strings.TrimSpace(in.prompt) == "" && len(in.userImages) == 0 && len(texts) == 0 {
+		return clineInput{}, fmt.Errorf("the message states no text and no attachment")
+	}
+	if err := plan.Write(); err != nil {
+		return clineInput{}, err
+	}
 	if len(texts) > 0 {
 		paths, err := a.writeTextAttachments(texts)
 		if err != nil {
 			return clineInput{}, err
 		}
 		in.userFiles = paths
-	}
-	if strings.TrimSpace(in.prompt) == "" && len(in.userImages) == 0 && len(in.userFiles) == 0 {
-		return clineInput{}, fmt.Errorf("the message states no text and no attachment")
-	}
-	if err := plan.Write(); err != nil {
-		return clineInput{}, err
 	}
 	return in, nil
 }
@@ -124,31 +122,25 @@ func (a *Agent) buildInput(content string, attachments []*leapmuxv1.Attachment) 
 // The directory is <LeapMux dir>/uploads/<agent ID>/<UTC time>-<random>: a
 // counter would restart after a restart of the Worker and overwrite the file of
 // an earlier message. The files stay after the agent stops, because the
-// conversation refers to them. The Worker tries to exclude uploads from Git at startup.
+// conversation refers to them.
 func (a *Agent) writeTextAttachments(texts []agent.ClassifiedAttachment) ([]string, error) {
-	root, ok := repopaths.Dir(a.opts.WorkingDir)
-	if !ok {
-		return nil, fmt.Errorf("prepare the attachment directory: the working directory \"%s\" does not exist", a.opts.WorkingDir)
+	files := make([]providerkit.UploadFile, 0, len(texts))
+	taken := make(map[string]bool, len(texts))
+	for _, text := range texts {
+		files = append(files, providerkit.UploadFile{
+			Leaf: providerkit.AttachmentFileName(text.Filename, "attachment.txt", taken),
+			Data: text.Data,
+		})
 	}
-	parent := filepath.Join(root, repopaths.CategoryUploads, a.AgentID())
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return nil, fmt.Errorf("prepare the attachment directory: %w", err)
-	}
-	dir, err := os.MkdirTemp(parent, a.clock.Now().UTC().Format(uploadDirTimeLayout)+"-*")
+	batchName := a.clock.Now().UTC().Format(uploadDirTimeLayout) + "-" + id.Short()
+	batch, err := providerkit.PlanUploadBatch(a.opts.WorkingDir, a.AgentID(), batchName, files)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the attachment directory: %w", err)
 	}
-	paths := make([]string, 0, len(texts))
-	taken := make(map[string]bool)
-	for _, text := range texts {
-		name := providerkit.AttachmentFileName(text.Filename, "attachment.txt", taken)
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, text.Data, 0o600); err != nil {
-			return nil, fmt.Errorf("write the attachment %s: %w", text.Filename, err)
-		}
-		paths = append(paths, path)
+	if err := batch.Write(); err != nil {
+		return nil, fmt.Errorf("prepare the attachment directory: %w", err)
 	}
-	return paths, nil
+	return batch.Paths(), nil
 }
 
 // uploadDirTimeLayout starts the name of the directory of one message's

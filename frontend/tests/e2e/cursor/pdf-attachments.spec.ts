@@ -76,7 +76,12 @@ for (const route of ['ordinary', 'nested', 'queue']) {
     await expectNativeOptionValue(context, CURSOR_OPTION.BypassPermissions, 'false')
     const options = { directory }
     if (route === 'queue') {
-      await exercisePDFPathQueue(context, options, (read, start) => proveCursorRead(context, read, start))
+      await exercisePDFPathQueue(context, options, {
+        steps: read => [
+          { ...read.step, text: read.answer },
+        ],
+        verify: (read, start) => proveCursorRead(context, read, start),
+      })
       return
     }
     const read = pdfReadStep(context, options)

@@ -216,7 +216,7 @@ func (w *zcodeRecordedStdin) Close() error { return nil }
 // A nil response leaves the request for cancellation during test cleanup.
 func zcodeRespondToRequestsForTest(t *testing.T, a *Agent, respond func(zcodeSentRequest) json.RawMessage) {
 	t.Helper()
-	a.SetStdinForTest(agenttest.NopStdin(zcodeInputWriter(func(raw []byte) (int, error) {
+	a.SetStdinForTest(agenttest.NopStdin(agenttest.WriterFunc(func(raw []byte) (int, error) {
 		var request zcodeSentRequest
 		if err := json.Unmarshal(raw, &request); err != nil {
 			return 0, err

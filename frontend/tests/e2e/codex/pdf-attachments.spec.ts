@@ -1,4 +1,4 @@
-import type { PDFScenario } from '../helpers/pdfPathScenario'
+import type { PDFPathRoute } from '../helpers/pdfPathScenario'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -19,7 +19,7 @@ import { currentNativeAgent, expectNativeOptionValue, nativeModelConversationTur
 import { runNativeToolTurn, waitForNativeToolSteps } from '../helpers/nativeToolExecution'
 import { waitForWorkerConnection } from '../helpers/nativeWorkerRestart'
 import { containsPDFPath, expectPDFBytes, nextPDFRequest, readPDFPath } from '../helpers/pdfPathProof'
-import { exercisePDFPathSend, exercisePDFPathSteer, expectNoPDFSourceData, expectPDFHistory, openPDFWorkspace, pdfReadStep, pdfRouteTitle, verifyPDFRead } from '../helpers/pdfPathScenario'
+import { exercisePDFPathRoute, exercisePDFPathSend, expectNoPDFSourceData, expectPDFHistory, openPDFWorkspace, pdfReadStep, pdfRouteTitle, verifyPDFRead } from '../helpers/pdfPathScenario'
 import { queuedInputRow, steerButton } from '../helpers/steer'
 import { expectToastRecorded } from '../helpers/toast'
 import { assistantBubbles, composerEditor, fillComposer, inputQueue, sendMessage, userBubbles, waitForAgentIdle, waitForNativeSettingsHydrated } from '../helpers/ui'
@@ -29,7 +29,7 @@ import { waitForCodexPDFCheckpoint } from './resumeCheckpoint'
 import { nativeContext } from './scenarios'
 
 for (const profile of [':workspace', ':read-only']) {
-  for (const route of ['ordinary', 'nested', 'preempt']) {
+  for (const route of ['ordinary', 'nested', 'preempt'] satisfies PDFPathRoute[]) {
     codexTest(`${pdfRouteTitle(route)} under ${profile}`, async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
       const context = await nativeContext({
         page,
@@ -43,11 +43,7 @@ for (const profile of [':workspace', ':read-only']) {
       await expectNativeOptionValue(context, CODEX_OPTION.PermissionProfile, profile)
       await expectNativeOptionValue(context, 'permissionMode', 'on-request')
       context.readToolResult = readCodexPDFToolResult
-      const options: PDFScenario = { directory }
-      if (route === 'preempt')
-        await exercisePDFPathSteer(context, options, 'preempt')
-      else
-        await exercisePDFPathSend(context, options)
+      await exercisePDFPathRoute(context, route, { directory })
     })
   }
 }

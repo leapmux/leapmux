@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -425,4 +426,37 @@ func TestPDFPathDelivery(t *testing.T) {
 			}}, a.steerReplies.active.inputs)
 		})
 	}
+}
+
+func TestJuniePDFSteerReleasesSessionMuAndRechecksPromptAfterUpload(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const sessionID = "junie-session"
+	a, requests := acptest.NewAgentForRPCWithRequestResponder(t,
+		func() *Agent { return &Agent{} },
+		func(a *Agent) *acp.Base { return &a.Base },
+		func(agenttest.RecordedRequest) agenttest.RPCReply {
+			return agenttest.RPCReply{Result: json.RawMessage(`{"outcome":"startedNewTurn"}`)}
+		},
+	)
+	a.SetWorkingDirForTest(dir)
+	a.SetSinkForTest(agent.NewProviderServices(&agenttest.Sink{}))
+	a.SetSessionIDForTest(sessionID)
+	a.SetPromptActiveForTest(true)
+
+	lockedDuringUpload := true
+	t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+		if a.SessionMuForTest().TryLock() {
+			lockedDuringUpload = false
+			a.SessionMuForTest().Unlock()
+		}
+		a.SetPromptActiveForTest(false)
+	}))
+
+	_, err := a.SteerInput(agent.SteerRequest{
+		InputID: "queue-steer", AttemptID: "attempt-steer", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()},
+	})
+	require.ErrorIs(t, err, agent.ErrNoActiveTurn)
+	assert.False(t, lockedDuringUpload, "Junie PDF steer upload must not hold sessionMu")
+	assert.Empty(t, requests())
 }

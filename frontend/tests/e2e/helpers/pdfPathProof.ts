@@ -38,7 +38,6 @@ export interface PDFInput {
   marker: string
   names: readonly string[]
   ordinal: number
-  nativePath?: (text: string) => string
 }
 
 // JSON.parse discards repeated keys. Match exactly two string members before decoding them.
@@ -46,12 +45,15 @@ const JSON_STRING = String.raw`"(?:[^"\\]|\\.)*"`
 const JSON_MEMBER = String.raw`\s*${JSON_STRING}\s*:\s*${JSON_STRING}\s*`
 const PDF_MAPPING = new RegExp(String.raw`^\{${JSON_MEMBER},${JSON_MEMBER}\}$`)
 
+/** Ensure the current user input or injected segment carries one unambiguous PDF marker. */
+export function assertSinglePDFMarker(text: string, marker: string) {
+  if (marker && text.split(marker).length !== 2)
+    throw new Error('The current input must contain one PDF marker.')
+}
+
 /** The caller isolates the current user input or the exact injected segment. */
 export function readPDFPath(text: string, input: PDFInput): string {
-  if (input.marker && text.split(input.marker).length !== 2)
-    throw new Error('The current input must contain one PDF marker.')
-  if (input.nativePath)
-    return input.nativePath(text)
+  assertSinglePDFMarker(text, input.marker)
   const parts = text.split(`${PDF_PARAGRAPH}\n`)
   if (parts.length !== 2 || !parts[0]!.includes(input.marker))
     throw new Error('The current input must introduce its PDF mappings after the marker.')

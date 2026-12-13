@@ -32,10 +32,7 @@ func (diracProvider) Classify(content json.RawMessage) agent.NotificationClassif
 }
 
 func (diracProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
-	if attachment.Kind == contracts.AttachmentMediaKindPdf {
-		return providerkit.ValidatePDFFile(attachment)
-	}
-	return providerkit.ValidateTextAndImageAttachment("Dirac", attachment)
+	return providerkit.ValidateTextImageAndPDFAttachment("Dirac", attachment)
 }
 
 // SupportsFork reports that Dirac advertises ACP sessionCapabilities.fork.

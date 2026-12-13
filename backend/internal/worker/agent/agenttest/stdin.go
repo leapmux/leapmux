@@ -43,6 +43,11 @@ func (b *Stdin) Reset() {
 	b.text.Reset()
 }
 
+// WriterFunc adapts a function to io.Writer.
+type WriterFunc func([]byte) (int, error)
+
+func (write WriterFunc) Write(p []byte) (int, error) { return write(p) }
+
 // NopStdin returns w as a process stdin whose Close does nothing, for a test
 // that reads what the agent wrote from its own writer.
 func NopStdin(w io.Writer) io.WriteCloser {

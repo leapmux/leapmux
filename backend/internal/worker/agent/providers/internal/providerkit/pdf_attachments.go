@@ -22,67 +22,62 @@ func ValidatePDFFile(attachment agent.ClassifiedAttachment) error {
 	return nil
 }
 
-// PDFInput keeps non-PDF attachments in native order. Call Write after the provider accepts the complete payload.
+// PDFInput keeps classified non-PDF attachments in native order. Call Write after the provider accepts the complete payload.
 type PDFInput struct {
 	Content     string
-	Attachments []*leapmuxv1.Attachment
-	uploadBatch
+	Attachments []agent.ClassifiedAttachment
+	batch       UploadBatch
 }
 
 // HasPDFs reports whether this plan needs a new batch of files.
-func (p PDFInput) HasPDFs() bool { return len(p.files) > 0 }
+func (p PDFInput) HasPDFs() bool { return len(p.batch.files) > 0 }
 
-// ValidateRemaining checks a mixed PDF input before a native builder can omit unsupported files.
+// ValidateRemaining checks every remaining classified attachment against the provider validator.
 func (p PDFInput) ValidateRemaining(validate func(agent.ClassifiedAttachment) error) error {
-	if p.HasPDFs() {
-		for _, att := range agent.ClassifyAttachments(p.Attachments) {
-			if err := validate(att); err != nil {
-				return err
-			}
+	for _, att := range p.Attachments {
+		if err := validate(att); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func PlanPDFInput(workingDir, content string, attachments []*leapmuxv1.Attachment) (PDFInput, error) {
-	classified := agent.ClassifyAttachments(attachments)
-	var files []uploadFile
+	return PlanClassifiedPDFInput(workingDir, content, agent.ClassifyAttachments(attachments))
+}
+
+func PlanClassifiedPDFInput(workingDir, content string, classified []agent.ClassifiedAttachment) (PDFInput, error) {
+	var files []UploadFile
 	var labels []string
-	var residual []*leapmuxv1.Attachment
-	n := 0
+	var residual []agent.ClassifiedAttachment
 	remaining := contracts.MaxAgentInputItemBytes
-	for _, original := range attachments {
-		if original == nil {
-			continue
-		}
-		att := classified[n]
-		n++
+	for _, att := range classified {
 		remaining -= len(att.Data)
 		if att.Kind != contracts.AttachmentMediaKindPdf {
-			residual = append(residual, original)
+			residual = append(residual, att)
 			continue
 		}
 		if err := ValidatePDFFile(att); err != nil {
 			return PDFInput{}, err
 		}
-		files = append(files, uploadFile{leaf: fmt.Sprintf("%03d.pdf", len(files)+1), data: att.Data})
+		files = append(files, UploadFile{Leaf: fmt.Sprintf("%03d.pdf", len(files)+1), Data: att.Data})
 		labels = append(labels, attachmentBaseName(att.Filename, "attachment.pdf"))
 	}
 	if len(files) == 0 {
-		return PDFInput{Content: content, Attachments: attachments}, nil
+		return PDFInput{Content: content, Attachments: classified}, nil
 	}
 	// The queue counted the original text. Service expansion is not user input.
-	if n > contracts.MaxAgentInputAttachmentsPerItem || remaining < 0 {
+	if len(classified) > contracts.MaxAgentInputAttachmentsPerItem || remaining < 0 {
 		return PDFInput{}, fmt.Errorf("attachments including %q exceed the input limit", labels[0])
 	}
-	batch, err := planUploadBatch(workingDir, "pdfs", files)
+	batch, err := PlanUploadBatch(workingDir, "pdfs", "", files)
 	if err != nil {
 		return PDFInput{}, fmt.Errorf("plan PDF upload for %q: %w", labels[0], err)
 	}
-	return PDFInput{Content: pdfPromptText(content, batch, labels), Attachments: residual, uploadBatch: batch}, nil
+	return PDFInput{Content: pdfPromptText(content, batch, labels), Attachments: residual, batch: batch}, nil
 }
 
-func pdfPromptText(content string, batch uploadBatch, labels []string) string {
+func pdfPromptText(content string, batch UploadBatch, labels []string) string {
 	var text strings.Builder
 	if strings.TrimSpace(content) != "" {
 		text.WriteString(content)
@@ -94,7 +89,7 @@ func pdfPromptText(content string, batch uploadBatch, labels []string) string {
 		line, _ := json.Marshal(struct {
 			Name string `json:"name"`
 			Path string `json:"path"`
-		}{labels[i], filepath.Join(batch.dir, file.leaf)})
+		}{labels[i], filepath.Join(batch.dir, file.Leaf)})
 		text.WriteByte('\n')
 		text.Write(line)
 	}
@@ -103,8 +98,8 @@ func pdfPromptText(content string, batch uploadBatch, labels []string) string {
 
 // Write saves one batch. Completed uploads remain available for later turns.
 func (p PDFInput) Write() error {
-	if err := p.writeUploadFiles(); err != nil {
-		return fmt.Errorf("save PDF attachments in %q: %w", p.dir, err)
+	if err := p.batch.Write(); err != nil {
+		return fmt.Errorf("save PDF attachments in %q: %w", p.batch.dir, err)
 	}
 	return nil
 }

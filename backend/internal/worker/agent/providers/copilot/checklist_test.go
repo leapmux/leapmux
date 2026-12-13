@@ -73,17 +73,13 @@ func TestExtractTodoEventReadsAnEmptySqlSnapshot(t *testing.T) {
 	}
 }
 
-type copilotRequestWriter func([]byte) (int, error)
-
-func (w copilotRequestWriter) Write(raw []byte) (int, error) { return w(raw) }
-
 func TestSqlTodosChangeStoresOneSnapshotRow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a, sink := newNativeCopilotForEvents(t)
 		done := make(chan struct{})
 		response := `{"rows":[{"id":"a","title":"First","status":"pending"}]}`
 		calls := 0
-		writer := copilotRequestWriter(func(raw []byte) (int, error) {
+		writer := agenttest.WriterFunc(func(raw []byte) (int, error) {
 			var request struct {
 				ID     int64  `json:"id"`
 				Method string `json:"method"`

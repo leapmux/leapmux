@@ -13,6 +13,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 func replyFrame(t *testing.T, a *Agent, frame map[string]any) {
@@ -446,4 +447,26 @@ func TestPDFPathDelivery(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLettaPDFUploadReleasesSendMu(t *testing.T) {
+	t.Parallel()
+	fake, a, _ := newLettaCompactionTestAgent(t)
+	a.workingDir = t.TempDir()
+	go func() {
+		command := fake.nextCommand(t)
+		fake.replies <- agenttest.MustJSON(t, map[string]any{
+			"type": "input_accepted", "request_id": command["request_id"], "runtime": command["runtime"], "accepted": true,
+		})
+	}()
+	lockedDuringUpload := true
+	t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+		if a.sendMu.TryLock() {
+			lockedDuringUpload = false
+			a.sendMu.Unlock()
+		}
+	}))
+	_, err := a.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+	require.NoError(t, err)
+	assert.False(t, lockedDuringUpload, "PDF upload must not hold sendMu")
 }

@@ -208,6 +208,22 @@ func TestStopKeepsTheAttachedFiles(t *testing.T) {
 	assert.Equal(t, "A", string(data))
 }
 
+func TestBuildInputLeavesNoTextUploadsWhenPDFWriteFails(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) { c.noSession = true })
+	// Block .leapmux/uploads/pdfs with a regular file so plan.Write() fails.
+	uploads := filepath.Join(r.agent.opts.WorkingDir, ".leapmux", "uploads")
+	require.NoError(t, os.MkdirAll(uploads, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(uploads, "pdfs"), []byte("blocker"), 0o600))
+
+	_, err := r.agent.buildInput("Read.", []*leapmuxv1.Attachment{
+		{Filename: "note.txt", MimeType: "text/plain", Data: []byte("hello")},
+		agenttest.PDFAttachment(),
+	})
+	require.Error(t, err)
+	assert.NoDirExists(t, uploadsDir(r), "a failed PDF write must not leave orphaned text uploads")
+}
+
 // uploadsDir is the directory that holds the attachments of the rig's agent.
 func uploadsDir(r *rig) string {
 	return filepath.Join(r.agent.opts.WorkingDir, ".leapmux", "uploads", r.agent.AgentID())
@@ -224,4 +240,22 @@ func TestBuildInputTakesImagesAlone(t *testing.T) {
 	require.Len(t, in.userImages, 1)
 	assert.Empty(t, in.userFiles)
 	assert.NoDirExists(t, filepath.Join(r.agent.opts.WorkingDir, ".leapmux"), "no text file, no directory")
+}
+
+func TestBuildInputRejectsSymlinkedUploadsDirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, ".leapmux")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	r := newRig(t, func(c *rigConfig) {
+		c.noSession = true
+		c.opts.WorkingDir = dir
+	})
+	_, err := r.agent.buildInput("Read.", []*leapmuxv1.Attachment{{Filename: "a.md", MimeType: "text/markdown", Data: []byte("A")}})
+	require.ErrorContains(t, err, "prepare the attachment directory")
+	entries, err := os.ReadDir(outside)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "symlinked .leapmux must receive no uploaded files")
 }

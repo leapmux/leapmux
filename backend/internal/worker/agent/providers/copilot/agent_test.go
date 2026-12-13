@@ -264,7 +264,7 @@ func newCopilotRuntimeHarness(t *testing.T, answers map[string]string, before fu
 	var once sync.Once
 	finish := func() { once.Do(func() { close(done) }) }
 	var stop func()
-	writer := copilotRequestWriter(func(raw []byte) (int, error) {
+	writer := agenttest.WriterFunc(func(raw []byte) (int, error) {
 		var request copilotSteerRequest
 		if err := json.Unmarshal(raw, &request); err != nil {
 			return 0, err
@@ -329,7 +329,7 @@ func newCopilotSteeringAgent(t *testing.T, script copilotSteerScript) (*Agent, *
 	a.active = true
 	done := make(chan struct{})
 	var calls []copilotSteerRequest
-	writer := copilotRequestWriter(func(raw []byte) (int, error) {
+	writer := agenttest.WriterFunc(func(raw []byte) (int, error) {
 		var request copilotSteerRequest
 		if err := json.Unmarshal(raw, &request); err != nil {
 			return 0, err

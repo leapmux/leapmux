@@ -223,9 +223,6 @@ func (a *Agent) SendInputForSession(sessionID, content string, attachments []*le
 // The send returns when the daemon publishes run.started with the command's request ID.
 // The daemon sends the command reply only when the turn ends.
 func (a *Agent) sendInput(expected *string, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	a.sendMu.Lock()
-	defer a.sendMu.Unlock()
-
 	a.Mu.Lock()
 	sessionID := a.sessionID
 	err := a.checkSendInputLocked(expected)
@@ -237,6 +234,8 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
+	a.sendMu.Lock()
+	defer a.sendMu.Unlock()
 	a.Mu.Lock()
 	err = a.checkSendInputLocked(&sessionID)
 	a.Mu.Unlock()
@@ -406,8 +405,6 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 // Cline stops the running model request as soon as it accepts the steer.
 // The cut answer keeps an interrupted completion. The next model request receives the steer.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	a.sendMu.Lock()
-	defer a.sendMu.Unlock()
 	a.Mu.Lock()
 	sessionID, sequence := a.sessionID, a.turn.sequence
 	err := a.checkSteerTurnLocked(sessionID, sequence)
@@ -419,6 +416,8 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
+	a.sendMu.Lock()
+	defer a.sendMu.Unlock()
 	a.Mu.Lock()
 	err = a.checkSteerTurnLocked(sessionID, sequence)
 	a.Mu.Unlock()

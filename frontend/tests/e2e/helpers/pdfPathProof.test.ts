@@ -2,15 +2,8 @@ import type { MockModelRequestRecord, MockModelScenarioStatus } from './mockMode
 import { Buffer } from 'node:buffer'
 import { posix, win32 } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { readAmpPDFToolResult } from '../amp/toolResult'
-import { readClinePDFToolResult } from '../cline/pdfToolResult'
-import { readCodexPDFToolResult } from '../codex/execResult'
-import { readDiracPDFToolResult } from '../dirac/pdfToolResult'
-import { readJuniePDFToolResult } from '../junie/pdfToolResult'
-import { readKimiPDFToolResult } from '../kimi-code/pdfToolResult'
-import { readMusePDFToolResult } from '../muse-code/pdfToolResult'
 import { resolveStepCaptures } from './mockModelScript'
-import { expectPDFBytes, nextPDFRequest, pdfPathCapture, readPDFPath, readPlainPDFToolResult } from './pdfPathProof'
+import { assertSinglePDFMarker, expectPDFBytes, nextPDFRequest, pdfPathCapture, readPDFPath, readPlainPDFToolResult } from './pdfPathProof'
 
 const root = '/repo [+] "docs" (x) & \\data/.leapmux/uploads/pdfs'
 const token = 'abcd1234abcde'
@@ -73,12 +66,10 @@ describe('pdfPathCapture', () => {
 })
 
 describe('readPDFPath', () => {
-  it('requires an unambiguous marker before delegating to a native copy reader', () => {
-    const nativePath = (text: string) => text.split('@')[1] ?? ''
-    const native = { ...input, nativePath }
-    expect(readPDFPath('CURRENT @copy.pdf', native)).toBe('copy.pdf')
+  it('requires an unambiguous marker before reading a native copy path', () => {
+    expect(() => assertSinglePDFMarker('CURRENT @copy.pdf', 'CURRENT')).not.toThrow()
     for (const text of ['OLD @copy.pdf', 'CURRENT CURRENT @copy.pdf'])
-      expect(() => readPDFPath(text, native)).toThrow('one PDF marker')
+      expect(() => assertSinglePDFMarker(text, 'CURRENT')).toThrow('one PDF marker')
   })
 
   it('checks each ordinal even when labels repeat', () => {
@@ -273,200 +264,5 @@ describe('nextPDFRequest', () => {
     expect(() => nextPDFRequest(status(read, result), 1, 'read', r => r === read
       ? 'target'
       : 'unknown')).toThrow()
-  })
-})
-
-describe('provider PDF tool results', () => {
-  const callId = 'read'
-  const read = {
-    callId,
-    delimiter: 'PDFnonce!',
-    bytes: Buffer.from([0, 255, 1, 128]),
-  }
-  const output = 'PDFnonce!AP8BgA==PDFnonce!'
-  const command = `node -e '…' '/repo/doc.pdf'`
-  const textBlock = (text: string) => [
-    { type: 'text', text },
-  ]
-  const chatRequest = (content: unknown, fields = {}): MockModelRequestRecord => ({
-    protocol: 'openai-chat-completions',
-    path: '/v1/chat/completions',
-    body: {
-      messages: [
-        {
-          role: 'assistant',
-          tool_calls: [
-            {
-              id: callId,
-              type: 'function',
-              function: {
-                name: 'execute_command',
-                arguments: JSON.stringify({
-                  commands: [command],
-                }),
-              },
-            },
-          ],
-        },
-        {
-          role: 'tool',
-          tool_call_id: callId,
-          content,
-          ...fields,
-        },
-      ],
-    },
-  })
-  const responsesRequest = (output: unknown): MockModelRequestRecord => ({
-    protocol: 'openai-responses',
-    path: '/responses',
-    body: {
-      input: [
-        { type: 'function_call_output', call_id: callId, output },
-      ],
-    },
-  })
-  const ampRequest = (content: unknown): MockModelRequestRecord => ({
-    protocol: 'anthropic-messages',
-    path: '/v1/messages',
-    body: {
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'tool_result',
-              tool_use_id: callId,
-              content: JSON.stringify(content),
-            },
-          ],
-        },
-      ],
-    },
-  })
-
-  it('verifies Amp shell output only after the exact executor run finishes', () => {
-    const result = { output: `${output}\n`, exitCode: 0 }
-    const outcome = readAmpPDFToolResult(ampRequest({ status: 'done', result }), callId)
-    expect(expectPDFBytes(read, { callId, ...outcome })).toEqual(read.bytes)
-    for (const receipt of [
-      { status: 'pending', result },
-      {
-        status: 'done',
-        result: { output, exitCode: 1 },
-      },
-      {
-        status: 'done',
-        result: { output },
-      },
-      { status: 'done', error: result },
-    ]) {
-      expect(() => readAmpPDFToolResult(ampRequest(receipt), callId)).toThrow('must finish with exit code zero')
-    }
-  })
-
-  it('requires one successful Cline result and checks the outer tool record', async () => {
-    const result = { query: command, result: `${output}\n`, success: true }
-    const request = chatRequest(JSON.stringify([result]))
-    expect(expectPDFBytes(read, {
-      callId,
-      ...await readClinePDFToolResult(request, callId),
-    })).toEqual(read.bytes)
-    for (const results of [
-      [
-        { ...result, success: false },
-      ],
-      [
-        { query: command, result: output },
-      ],
-      [
-        { ...result, error: 'Command exited with code 3' },
-      ],
-      [result, result],
-    ]) {
-      expect(() => readClinePDFToolResult(chatRequest(JSON.stringify(results)), callId)).toThrow('one successful command result')
-    }
-    expect(() => readClinePDFToolResult(chatRequest(JSON.stringify([result]), { truncated: true }), callId)).toThrow('truncated result')
-  })
-
-  it('requires a completed Codex execution', () => {
-    const request = responsesRequest({ output: `${output}\n`, exit_code: 0 })
-    expect(expectPDFBytes(read, {
-      callId,
-      ...readCodexPDFToolResult(request, callId),
-    })).toEqual(read.bytes)
-    expect(() => readCodexPDFToolResult(responsesRequest({ output, session_id: 123 }), callId)).toThrow('must finish with exit code zero')
-    expect(() => readCodexPDFToolResult(responsesRequest({ output, exit_code: 3 }), callId)).toThrow('must finish with exit code zero')
-  })
-
-  it('checks the exact Dirac command and its success line before extracting the output', async () => {
-    const header = `--- Output for '${command}' ---\nCommand executed successfully (exit code 0).\nOutput:\n`
-    const outcome = await readDiracPDFToolResult(chatRequest(header + output), callId)
-    expect(expectPDFBytes(read, { callId, ...outcome })).toEqual(read.bytes)
-    for (const change of [
-      header.replace('exit code 0', 'exit code 7'),
-      header.replace(command, 'different command'),
-      `unexpected preface\n${header}`,
-      '',
-    ]) {
-      expect(() => readDiracPDFToolResult(chatRequest(change + output), callId)).toThrow('exact command with exit code zero')
-    }
-  })
-
-  it('checks Junie command status and removes only its native metadata', async () => {
-    const text = `Command finished with exit code 0.\nCommand output:\n${output}\n\n`
-      + '<terminal_status>\nCurrent directory: /repo\nScratch directory for temporary files, wiped at session end: /tmp/junie\n</terminal_status>\n\n'
-      + '<language_detection>\nUser\'s language detected: en.\n## RESPONSE FORMAT (additional instructions):\n'
-      + '  - All assistant free-form text, such as thoughts, analysis, planning, questions, or answers must be written in [en] language.\n</language_detection>\n'
-    const outcome = await readJuniePDFToolResult(chatRequest(textBlock(text)), callId)
-    expect(expectPDFBytes(read, { callId, ...outcome })).toEqual(read.bytes)
-    for (const change of [
-      text.replace('exit code 0', 'exit code 7'),
-      text.replace('<terminal_status>', 'unexpected metadata'),
-      `${text}unexpected trailing content\n`,
-      `${text}\n`,
-    ]) {
-      expect(() => readJuniePDFToolResult(chatRequest(textBlock(change)), callId)).toThrow('one complete command result')
-    }
-    expect(() => readJuniePDFToolResult(chatRequest([
-      ...textBlock(text),
-      ...textBlock(text),
-    ]), callId)).toThrow('one complete command result')
-  })
-
-  it('allows the Kimi elapsed-time header and rejects native failure text', async () => {
-    const header = 'Wall time: 0.134 seconds\n'
-    const outcome = await readKimiPDFToolResult(chatRequest(`${header}${output}\n`), callId)
-    expect(expectPDFBytes(read, { callId, ...outcome })).toEqual(read.bytes)
-    const failure = await readKimiPDFToolResult(chatRequest(`${header}<system>ERROR: Tool execution failed.</system>\n${output}`), callId)
-    expect(() => expectPDFBytes(read, { callId, ...failure })).toThrow('one complete canonical PDF payload')
-  })
-
-  it('requires completed, untruncated Muse output and removes its exact Node color warning', async () => {
-    const warning = '(node:42743) Warning: The \'NO_COLOR\' env is ignored due to the \'FORCE_COLOR\' env being set.\n'
-      + '(Use `node --trace-warnings ...` to show where the warning was created)\n'
-    const result = {
-      exit_code: 0,
-      terminal_status: 'completed',
-      truncated: false,
-      output: `${output}\n${warning}`,
-    }
-    const outcome = await readMusePDFToolResult(responsesRequest(JSON.stringify(result)), callId)
-    expect(expectPDFBytes(read, { callId, ...outcome })).toEqual(read.bytes)
-    for (const change of [
-      { exit_code: 5 },
-      { terminal_status: 'running' },
-      { truncated: true },
-      { truncated: undefined },
-    ]) {
-      const response = responsesRequest(JSON.stringify({
-        ...result,
-        ...change,
-      }))
-      expect(() => readMusePDFToolResult(response, callId)).toThrow('complete with exit code zero')
-    }
-    const response = responsesRequest(JSON.stringify({ ...result, output: `${output}\nunknown stderr\n` }))
-    const unexpected = await readMusePDFToolResult(response, callId)
-    expect(() => expectPDFBytes(read, { callId, ...unexpected })).toThrow('one complete canonical PDF payload')
   })
 })

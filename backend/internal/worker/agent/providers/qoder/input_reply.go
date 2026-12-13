@@ -67,6 +67,12 @@ func (result *inputResult) outcome(state string) leapmuxv1.AgentInputTurnOutcome
 
 // observeInputEcho accepts the replay of the submitted root user message.
 func (a *Agent) observeInputEcho(raw []byte) {
+	a.mu.Lock()
+	waiting := (a.inputReply != nil && a.inputReply.started) || len(a.queuedSteers) > 0
+	a.mu.Unlock()
+	if !waiting {
+		return
+	}
 	if !bytes.Contains(raw, []byte(`"isReplay"`)) {
 		return
 	}
@@ -304,12 +310,17 @@ func (a *Agent) completeInputWrite(reply *inputReply, retirable bool) {
 	}
 	a.mu.Unlock()
 	if exitPending && retirable {
+		a.outputMu.Lock()
+		defer a.outputMu.Unlock()
 		a.retireUnprovedReply(reply)
 	}
 }
 
 func (a *Agent) retireUnprovedReply(reply *inputReply) {
-	if reply.steer != nil && (!reply.started || !reply.echoed) {
+	a.mu.Lock()
+	started, echoed := reply.started, reply.echoed
+	a.mu.Unlock()
+	if reply.steer != nil && (!started || !echoed) {
 		a.resolveQueuedSteer(reply, agent.SteerOutcomeUncertain)
 		return
 	}

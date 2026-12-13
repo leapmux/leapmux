@@ -91,29 +91,24 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	}
 	a.steerDispatchMu.Lock()
 	defer a.steerDispatchMu.Unlock()
-	err := a.WithSessionID(func(sessionID string) error {
-		if !a.PromptActive() {
-			return agent.ErrNoActiveTurn
-		}
-		plan, err := providerkit.PlanPDFInput(a.WorkingDir(), request.Content, request.Attachments)
+	var (
+		plan   providerkit.PDFInput
+		blocks []map[string]any
+	)
+	err := a.WithActivePromptSession(func() error {
+		var err error
+		plan, blocks, err = a.PlanPDFPromptBlocks(request.Content, request.Attachments, (junieProvider{}).ValidateAttachment)
 		if err != nil {
 			return err
 		}
-		classified := agent.ClassifyAttachments(plan.Attachments)
-		for _, att := range classified {
-			if err := (junieProvider{}).ValidateAttachment(att); err != nil {
-				return err
-			}
-		}
+		return plan.Write()
+	}, func(sessionID string) error {
 		params, err := json.Marshal(map[string]any{
 			"sessionId": sessionID,
-			"prompt":    acp.BuildPromptBlocks(plan.Content, classified),
+			"prompt":    blocks,
 		})
 		if err != nil {
 			return fmt.Errorf("encode the Junie steer: %w", err)
-		}
-		if err := plan.Write(); err != nil {
-			return err
 		}
 		var cursor sessionstore.JournalCursor
 		track := false

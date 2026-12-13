@@ -167,7 +167,11 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	if busy {
 		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: steerable}
 	}
-	parts, err := a.prepareKimiContent(content, attachments, a.modelTakesImages(model))
+	parts, firstImage, err := a.prepareKimiContent(content, attachments, a.modelTakesImages(model))
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	submission, err := a.reserveRootPromptSubmission(expected, sessionID, firstImage)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -177,7 +181,7 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	// with no event left to clear it. A second message that slips in before
 	// the native turn header waits in the server's queue and runs next, which delivers
 	// it all the same.
-	reply, submission, err := a.submitPrompt(sessionID, kimiMainAgentID, parts)
+	reply, err := a.submitReservedPrompt(submission, parts)
 	receipt, _, err := a.settlePromptSubmission(submission, reply, err)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
@@ -186,6 +190,34 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		a.PublishTurnActive()
 	}
 	return receipt, nil
+}
+
+func (a *Agent) reserveRootPromptSubmission(expected *string, sessionID, firstImage string) (*kimiPromptSubmission, error) {
+	a.dispatchMu.Lock()
+	defer a.finishDispatch()
+	a.Mu.Lock()
+	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
+		a.Mu.Unlock()
+		return nil, err
+	}
+	if a.StoppedLocked() {
+		a.Mu.Unlock()
+		return nil, errors.New("agent is stopped")
+	}
+	if a.sessionID != sessionID {
+		a.Mu.Unlock()
+		return nil, fmt.Errorf("%w: the Kimi Code session changed before prompt submission", agent.ErrInputSessionChanged)
+	}
+	inputState := a.inputStateLocked(kimiMainAgentID)
+	model := a.settings.model
+	a.Mu.Unlock()
+	if inputState.Active {
+		return nil, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: inputState.Steerable}
+	}
+	if firstImage != "" && !a.modelTakesImages(model) {
+		return nil, fmt.Errorf("the current Kimi Code model does not take images: %s", firstImage)
+	}
+	return a.reservePromptSubmissionLocked(sessionID, kimiMainAgentID)
 }
 
 // settlePromptSubmission reconciles POST /prompts with native stream proof.
@@ -208,16 +240,6 @@ func (a *Agent) settlePromptSubmission(submission *kimiPromptSubmission, reply k
 		return submission.receipt(), true, nil
 	}
 	return submission.receipt(), false, nil
-}
-
-// submitPrompt reserves a native identity before it posts the prompt.
-func (a *Agent) submitPrompt(sessionID, agentID string, parts []map[string]any) (kimiPromptReply, *kimiPromptSubmission, error) {
-	submission, err := a.reservePromptSubmission(sessionID, agentID)
-	if err != nil {
-		return kimiPromptReply{}, nil, err
-	}
-	reply, err := a.submitReservedPrompt(submission, parts)
-	return reply, submission, err
 }
 
 func (a *Agent) submitReservedPrompt(submission *kimiPromptSubmission, parts []map[string]any) (kimiPromptReply, error) {
@@ -274,7 +296,7 @@ type kimiSteerTarget struct {
 
 // The caller holds dispatchMu so the native turn cannot change while checking
 // admission or reserving a prompt.
-func (a *Agent) steerTargetLocked() (kimiSteerTarget, string, error) {
+func (a *Agent) steerTargetLocked() (kimiSteerTarget, string, bool, error) {
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
 	target := kimiSteerTarget{sessionID: a.sessionID}
@@ -282,35 +304,41 @@ func (a *Agent) steerTargetLocked() (kimiSteerTarget, string, error) {
 		target.turnID = run.conversation.activeTurnID
 	}
 	if a.StoppedLocked() {
-		return target, "", errors.New("agent is stopped")
+		return target, "", true, errors.New("agent is stopped")
 	}
 	state := a.inputStateLocked(kimiMainAgentID)
 	if !state.Active {
-		return target, "", agent.ErrNoActiveTurn
+		return target, "", false, agent.ErrNoActiveTurn
 	}
 	if !state.Steerable {
-		return target, "", &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
+		return target, "", false, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
 	}
-	return target, a.settings.model, nil
+	return target, a.settings.model, false, nil
 }
 
-func (a *Agent) reserveSteerPromptSubmission(target kimiSteerTarget) (*kimiPromptSubmission, error) {
+func (a *Agent) reserveSteerPromptSubmission(target kimiSteerTarget, firstImage string) (*kimiPromptSubmission, error) {
 	a.dispatchMu.Lock()
-	defer a.dispatchMu.Unlock()
-	current, _, err := a.steerTargetLocked()
+	defer a.finishDispatch()
+	current, model, stopped, err := a.steerTargetLocked()
+	if stopped {
+		return nil, err
+	}
 	if current != target {
 		return nil, agent.ErrNoActiveTurn
 	}
 	if err != nil {
 		return nil, err
 	}
+	if firstImage != "" && !a.modelTakesImages(model) {
+		return nil, fmt.Errorf("the current Kimi Code model does not take images: %s", firstImage)
+	}
 	return a.reservePromptSubmissionLocked(target.sessionID, kimiMainAgentID)
 }
 
 func (a *Agent) canPromoteSteer(target kimiSteerTarget, submission *kimiPromptSubmission) bool {
 	a.dispatchMu.Lock()
-	defer a.dispatchMu.Unlock()
-	current, _, err := a.steerTargetLocked()
+	defer a.finishDispatch()
+	current, _, _, err := a.steerTargetLocked()
 	return err == nil && current == target && !submission.wasConsumed()
 }
 
@@ -326,16 +354,16 @@ func (a *Agent) canPromoteSteer(target kimiSteerTarget, submission *kimiPromptSu
 // until the turn ends.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
 	a.dispatchMu.Lock()
-	target, model, err := a.steerTargetLocked()
-	a.dispatchMu.Unlock()
+	target, model, _, err := a.steerTargetLocked()
+	a.finishDispatch()
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	parts, err := a.prepareKimiContent(request.Content, request.Attachments, a.modelTakesImages(model))
+	parts, firstImage, err := a.prepareKimiContent(request.Content, request.Attachments, a.modelTakesImages(model))
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	submission, err := a.reserveSteerPromptSubmission(target)
+	submission, err := a.reserveSteerPromptSubmission(target, firstImage)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}

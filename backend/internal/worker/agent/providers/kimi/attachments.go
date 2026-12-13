@@ -30,21 +30,32 @@ const kimiMaxAttachmentBytes = 20 * 1024 * 1024
 // kimiAttachmentLabel names the provider in an attachment refusal.
 const kimiAttachmentLabel = "Kimi Code"
 
-func (a *Agent) prepareKimiContent(content string, attachments []*leapmuxv1.Attachment, takesImages bool) ([]map[string]any, error) {
+func (a *Agent) prepareKimiContent(content string, attachments []*leapmuxv1.Attachment, takesImages bool) ([]map[string]any, string, error) {
 	plan, err := providerkit.PlanPDFInput(a.workingDir, content, attachments)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	parts, err := buildKimiContent(plan.Content, plan.Attachments, takesImages)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return parts, plan.Write()
+	if err := plan.Write(); err != nil {
+		return nil, "", err
+	}
+	return parts, firstKimiImageName(plan.Attachments), nil
 }
 
-// buildKimiContent turns a user message and its attachments into prompt parts.
-func buildKimiContent(content string, attachments []*leapmuxv1.Attachment, takesImages bool) ([]map[string]any, error) {
-	classified := agent.ClassifyAttachments(attachments)
+func firstKimiImageName(attachments []agent.ClassifiedAttachment) string {
+	for _, attachment := range attachments {
+		if attachment.Kind == contracts.AttachmentMediaKindImage {
+			return attachment.Filename
+		}
+	}
+	return ""
+}
+
+// buildKimiContent turns a user message and its classified attachments into prompt parts.
+func buildKimiContent(content string, classified []agent.ClassifiedAttachment, takesImages bool) ([]map[string]any, error) {
 	text := content
 	var images []map[string]any
 	total := 0

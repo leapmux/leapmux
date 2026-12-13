@@ -19,15 +19,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type piInterruptWriter func([]byte) (int, error)
-
-func (write piInterruptWriter) Write(data []byte) (int, error) { return write(data) }
-func (piInterruptWriter) Close() error                         { return nil }
-
 // Reply to sideband statistics without changing the abort writer's sequence.
-func setPiInterruptWriter(a *Agent, write piInterruptWriter) {
+func setPiInterruptWriter(a *Agent, write func([]byte) (int, error)) {
 	a.SetContextForTest(context.Background())
-	a.SetStdinForTest(piInterruptWriter(func(data []byte) (int, error) {
+	a.SetStdinForTest(agenttest.NopStdin(agenttest.WriterFunc(func(data []byte) (int, error) {
 		var command struct {
 			ID   string `json:"id"`
 			Type string `json:"type"`
@@ -44,7 +39,7 @@ func setPiInterruptWriter(a *Agent, write piInterruptWriter) {
 			return len(data), nil
 		}
 		return write(data)
-	}))
+	})))
 }
 
 // Output-only fixtures represent a stop whose write completed successfully.

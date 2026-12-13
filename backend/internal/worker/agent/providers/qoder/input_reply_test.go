@@ -13,9 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 func commandFrame(sessionID, commandID, state string) []byte {
@@ -486,7 +486,7 @@ type qoderActivePublicationSink struct {
 	onActive func()
 }
 
-func (s qoderActivePublicationSink) SetTurnState(state agent.TurnState, seq uint64) {
+func (s *qoderActivePublicationSink) SetTurnState(state agent.TurnState, seq uint64) {
 	s.ProviderServices.SetTurnState(state, seq)
 	if state.Active {
 		s.onActive()
@@ -498,7 +498,7 @@ func TestQoderExitDuringActivePublicationDoesNotRetireUnsentInput(t *testing.T) 
 	a, sink, _ := newGoalAgent(t)
 	a.opts.WorkingDir = t.TempDir()
 	a.SetStdinForTest(agenttest.FailingStdin{})
-	a.sink = qoderActivePublicationSink{ProviderServices: a.sink, onActive: a.finishStream}
+	a.sink = &qoderActivePublicationSink{ProviderServices: a.sink, onActive: a.finishStream}
 
 	receipt, err := a.SendInputForSession("session-1", "", []*leapmuxv1.Attachment{testPDFAttachment()})
 	require.ErrorIs(t, err, assert.AnError)
@@ -529,7 +529,7 @@ func TestQoderExitDuringInputWriteUsesTheTransportOutcome(t *testing.T) {
 				a.opts.WorkingDir = t.TempDir()
 				a.setTurnActive(steer)
 				var native agent.NativeInputReceipt
-				a.SetStdinForTest(agenttest.NopStdin(qoderInputWriter(func(data []byte) (int, error) {
+				a.SetStdinForTest(agenttest.NopStdin(agenttest.WriterFunc(func(data []byte) (int, error) {
 					var sent struct {
 						SessionID string `json:"session_id"`
 						UUID      string `json:"uuid"`
@@ -605,22 +605,20 @@ func TestQoderExitDuringInputWriteUsesTheTransportOutcome(t *testing.T) {
 	}
 }
 
-type qoderInputWriter func([]byte) (int, error)
-
-func (write qoderInputWriter) Write(p []byte) (int, error) { return write(p) }
-
-// The log handler ends the stream after the upload and before native dispatch.
+// The hook ends the stream after the upload and before native dispatch.
 func TestQoderExitDuringPDFUploadDoesNotRetireUnsentInput(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"send", "steer"} {
 		t.Run(route, func(t *testing.T) {
+			t.Parallel()
 			a, sink, stdin := newGoalAgent(t)
-			a.opts.WorkingDir = testutil.NewGitRepo(t)
+			a.opts.WorkingDir = t.TempDir()
 
 			exited := false
-			agenttest.BeforeUploadReturns(t, a.opts.WorkingDir, func() {
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
 				exited = true
 				a.finishStream()
-			})
+			}))
 			files := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
 			var err error
 			if route == "steer" {
@@ -638,6 +636,60 @@ func TestQoderExitDuringPDFUploadDoesNotRetireUnsentInput(t *testing.T) {
 			assert.False(t, a.PublishTurnActive().Active)
 		})
 	}
+}
+
+func TestQoderUploadRevalidationHandlesStopInitAndSteerSessionChange(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stop during PDF upload refuses send before publishing active turn", func(t *testing.T) {
+		t.Parallel()
+		a, sink, stdin := newGoalAgent(t)
+		a.opts.WorkingDir = t.TempDir()
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+			a.SetStoppedForTest(true)
+		}))
+
+		_, err := a.SendInputForSession("session-1", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		require.ErrorContains(t, err, "stopped")
+		assert.Empty(t, stdin.String())
+		assert.Empty(t, sink.TurnActives())
+		assert.False(t, a.PublishTurnActive().Active)
+	})
+
+	t.Run("system/init populating empty sessionID during SendInput upload succeeds", func(t *testing.T) {
+		t.Parallel()
+		a, _, stdin := newGoalAgent(t)
+		a.opts.WorkingDir = t.TempDir()
+		a.mu.Lock()
+		a.sessionID = ""
+		a.mu.Unlock()
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+			a.mu.Lock()
+			a.sessionID = "session-init"
+			a.mu.Unlock()
+		}))
+
+		_, err := a.SendInput("", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		require.NoError(t, err)
+		assert.NotEmpty(t, stdin.String())
+	})
+
+	t.Run("steer returns ErrNoActiveTurn when turn ends and session changes during upload", func(t *testing.T) {
+		t.Parallel()
+		a, _, stdin := newGoalAgent(t)
+		a.opts.WorkingDir = t.TempDir()
+		a.setTurnActive(true)
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+			a.mu.Lock()
+			a.sessionID = "session-2"
+			a.active = false
+			a.mu.Unlock()
+		}))
+
+		_, err := a.SteerInput(agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
+		require.ErrorIs(t, err, agent.ErrNoActiveTurn)
+		assert.Empty(t, stdin.String())
+	})
 }
 
 func TestQoderRetireQueuedSteersUsesDeterministicSortedOrder(t *testing.T) {

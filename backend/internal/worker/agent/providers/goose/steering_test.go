@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 func TestGooseSessionUpdateTracksActiveRunForSteering(t *testing.T) {
@@ -190,4 +191,47 @@ func TestPDFPathDelivery(t *testing.T) {
 		{InputID: "queue-steer", AttemptID: "attempt-queue-steer", Outcome: agent.SteerOutcomeDropped},
 		{InputID: "queue-mixed", AttemptID: "attempt-queue-mixed", Outcome: agent.SteerOutcomeDropped},
 	}, sink.SteerResolutions())
+}
+
+func TestGoosePDFSteerRechecksTargetAndStopAfterUpload(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"ended", "stopped"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			a, requests := acptest.NewAgentForRPCWithRequestResponder(t,
+				func() *Agent { return &Agent{} },
+				func(a *Agent) *acp.Base { return &a.Base },
+				func(agenttest.RecordedRequest) agenttest.RPCReply {
+					return agenttest.RPCReply{Result: json.RawMessage(`{"runId":"run-1","messageId":"m1"}`)}
+				},
+			)
+			sink := &agenttest.Sink{}
+			a.SetSinkForTest(agent.NewProviderServices(sink))
+			a.SetWorkingDirForTest(dir)
+			a.SetSteerMethodForTest(gooseSteerMethod)
+			a.SetPromptActiveForTest(true)
+			a.SetSteerRunIDForTest("run-1")
+
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+				if mode == "stopped" {
+					a.SetStoppedForTest(true)
+				} else {
+					a.SetSteerRunIDForTest("")
+				}
+			}))
+
+			_, err := a.SteerInput(agent.SteerRequest{
+				InputID: "queue-steer", AttemptID: "attempt-steer", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()},
+			})
+			if mode == "stopped" {
+				require.ErrorContains(t, err, "stopped")
+				assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
+			} else {
+				require.ErrorIs(t, err, agent.ErrNoActiveTurn)
+			}
+			assert.Empty(t, requests())
+			assert.Empty(t, sink.SteerResolutions())
+		})
+	}
 }

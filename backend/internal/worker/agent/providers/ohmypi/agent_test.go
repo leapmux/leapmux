@@ -276,20 +276,20 @@ func TestPromptPayload(t *testing.T) {
 
 	t.Run("a text attachment with no message opens the message", func(t *testing.T) {
 		t.Parallel()
-		payload := promptPayload("", []*leapmuxv1.Attachment{text})
+		payload := promptPayload("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{text}))
 		assert.Equal(t, block(text), payload["message"], "no blank line precedes the first block")
 		assert.NotContains(t, payload, "images")
 	})
 
 	t.Run("text attachments follow the message in order", func(t *testing.T) {
 		t.Parallel()
-		payload := promptPayload("look", []*leapmuxv1.Attachment{text, nil, other})
+		payload := promptPayload("look", agent.ClassifyAttachments([]*leapmuxv1.Attachment{text, nil, other}))
 		assert.Equal(t, "look\n\n"+block(text)+"\n\n"+block(other), payload["message"])
 	})
 
 	t.Run("an image alone keeps the message empty", func(t *testing.T) {
 		t.Parallel()
-		payload := promptPayload("", []*leapmuxv1.Attachment{image})
+		payload := promptPayload("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{image}))
 		assert.Equal(t, "", payload["message"])
 		images, ok := payload["images"].([]map[string]any)
 		require.True(t, ok)
@@ -299,7 +299,7 @@ func TestPromptPayload(t *testing.T) {
 
 	t.Run("a PDF and a binary file never reach omp", func(t *testing.T) {
 		t.Parallel()
-		payload := promptPayload("hi", []*leapmuxv1.Attachment{pdf, binary})
+		payload := promptPayload("hi", agent.ClassifyAttachments([]*leapmuxv1.Attachment{pdf, binary}))
 		assert.Equal(t, "hi", payload["message"])
 		assert.NotContains(t, payload, "images")
 	})
@@ -1077,6 +1077,7 @@ func TestPDFPathDelivery(t *testing.T) {
 }
 
 func TestPDFRootInputRequiresOriginalTurn(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		steer  bool
@@ -1089,6 +1090,7 @@ func TestPDFRootInputRequiresOriginalTurn(t *testing.T) {
 		{name: "active turn is replaced", steer: true, frames: []string{`{"type":"agent_end","isTerminal":true,"messages":[]}`, `{"type":"agent_start"}`}, err: agent.ErrNoActiveTurn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := newRig(t)
 			a := r.agent
 			a.workingDir = testutil.NewGitRepo(t)
@@ -1100,9 +1102,9 @@ func TestPDFRootInputRequiresOriginalTurn(t *testing.T) {
 				r.emit(`{"type":"agent_start"}`)
 				steer = &agent.SteerRequest{Attachments: pdf, InputID: "input", AttemptID: "attempt"}
 			}
-			agenttest.BeforeUploadReturns(t, a.workingDir, func() {
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
 				r.emit(tc.frames...)
-			})
+			}))
 			receipt, err := a.sendInput(nil, "", pdf, steer)
 			assert.ErrorIs(t, err, tc.err)
 			assert.Empty(t, receipt)
@@ -1116,4 +1118,41 @@ func TestPDFRootInputRequiresOriginalTurn(t *testing.T) {
 			assert.Empty(t, r.sink.SteerResolutions())
 		})
 	}
+}
+
+func TestPDFUploadReleasesSessionMu(t *testing.T) {
+	t.Parallel()
+
+	t.Run("releases sessionMu during PDF upload", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		a := r.agent
+		a.workingDir = t.TempDir()
+		lockedDuringUpload := true
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+			if a.sessionMu.TryLock() {
+				lockedDuringUpload = false
+				a.sessionMu.Unlock()
+			}
+		}))
+		_, err := a.sendInput(nil, "Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()}, nil)
+		require.NoError(t, err)
+		assert.False(t, lockedDuringUpload, "PDF upload must not hold sessionMu")
+	})
+
+	t.Run("stop during PDF upload does not mask as ErrInputSessionChanged", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		a := r.agent
+		a.workingDir = t.TempDir()
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.workingDir, func() {
+			a.SetStoppedForTest(true)
+			a.Mu.Lock()
+			a.sessionID = ""
+			a.Mu.Unlock()
+		}))
+		_, err := a.sendInput(nil, "Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()}, nil)
+		require.ErrorContains(t, err, "agent is stopped")
+		assert.NotErrorIs(t, err, agent.ErrInputSessionChanged)
+	})
 }

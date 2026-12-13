@@ -1,6 +1,6 @@
-import type { PDFScenario } from '../helpers/pdfPathScenario'
+import type { PDFPathRoute } from '../helpers/pdfPathScenario'
 import { clineTest } from '../cline-fixtures'
-import { exercisePDFPathSend, exercisePDFPathSteer, exerciseRefusalWithoutUpload, openPDFWorkspace, pdfRouteTitle } from '../helpers/pdfPathScenario'
+import { exercisePDFPathRoute, exerciseRefusalWithoutUpload, openPDFWorkspace, pdfRouteTitle } from '../helpers/pdfPathScenario'
 import { readClinePDFToolResult } from './pdfToolResult'
 import { nativeContext } from './scenarios'
 
@@ -10,7 +10,7 @@ clineTest.describe('Cline attachments', () => {
   })
 })
 
-for (const route of ['ordinary', 'nested', 'during']) {
+for (const route of ['ordinary', 'nested', 'during'] satisfies PDFPathRoute[]) {
   clineTest(pdfRouteTitle(route), async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
     const context = await nativeContext({
       page,
@@ -20,10 +20,6 @@ for (const route of ['ordinary', 'nested', 'during']) {
     })
     const directory = await openPDFWorkspace(context, route === 'nested')
     context.readToolResult = readClinePDFToolResult
-    const options: PDFScenario = { directory }
-    if (route === 'during')
-      await exercisePDFPathSteer(context, options, 'during')
-    else
-      await exercisePDFPathSend(context, options)
+    await exercisePDFPathRoute(context, route, { directory })
   })
 }

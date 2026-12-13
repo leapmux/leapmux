@@ -19,10 +19,7 @@ type piProvider struct {
 
 // Pi accepts native text and image blocks. A PDF reaches Pi as an uploaded file path.
 func (piProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
-	if attachment.Kind == contracts.AttachmentMediaKindPdf {
-		return providerkit.ValidatePDFFile(attachment)
-	}
-	return providerkit.ValidateTextAndImageAttachment("pi", attachment)
+	return providerkit.ValidateTextImageAndPDFAttachment("pi", attachment)
 }
 
 // SupportsFork reports that Pi supports native conversation-history forking by

@@ -1493,7 +1493,7 @@
       },
       "codewhale": {
         "support": "agent-limit",
-        "userNote": "CodeWhale's runtime accepts only text and inline images in a message. Its file tool cannot read other binary files, so LeapMux refuses a binary attachment.",
+        "userNote": "CodeWhale's runtime has no input type for generic binary files, and its file tool cannot read them, so LeapMux refuses generic binary attachments.",
         "detailNote": "The current Codewhale attachment path refuses arbitrary binary bytes. It does not convert a filename into usable binary input.\n\nClassified as an agent limit: the turn body of CodeWhale 0.10.0 has no file field, and the description of its `read_file` tool says that it cannot read binary files other than PDFs (documentation and source checked 2026-10-05).",
         "spec": "frontend/tests/e2e/codewhale/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1502,7 +1502,7 @@
       },
       "kimi-code": {
         "support": "agent-limit",
-        "userNote": "Kimi Code can read only text files, images, and videos. Its tools refuse other binary files, so LeapMux refuses a binary attachment.",
+        "userNote": "Kimi Code's tools refuse generic binary files, so LeapMux refuses them.",
         "detailNote": "The current Kimi Code attachment path refuses arbitrary binary bytes. It does not convert a filename into usable binary input.\n\nClassified as an agent limit: Kimi Code 2.1.1 gives the model only a path notice for a `file` part, and `Read` and `ReadMediaFile` refuse other binary formats; the media tool says to use Bash or an MCP tool for them (source checked 2026-10-05).",
         "spec": "frontend/tests/e2e/kimi-code/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1529,7 +1529,7 @@
       },
       "oh-my-pi": {
         "support": "agent-limit",
-        "userNote": "Oh My Pi accepts text and images as input. It has no input type for binary files other than images, so LeapMux refuses them. See the [Oh My Pi RPC documentation](https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md).",
+        "userNote": "Oh My Pi has no generic binary input type, so LeapMux refuses these files. See the [Oh My Pi RPC documentation](https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md).",
         "detailNote": "The current Oh My Pi attachment path refuses arbitrary binary bytes. It does not convert a filename into usable binary input.\n\nClassified as an agent limit: the prompt, steer and follow_up commands of Oh My Pi 18.6.0 take a message and an images field (ImageContent[]), and its wire user content type is text or image. It has no field for other binary data (documentation checked 2026-10-05).\n\nSources fetched on 2026-10-05:\n- <https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md>: The prompt command schema takes message and images (ImageContent[]). The wire content type is text or image only.",
         "spec": "frontend/tests/e2e/oh-my-pi/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1556,7 +1556,7 @@
       },
       "amp": {
         "support": "agent-limit",
-        "userNote": "Amp's stream input accepts only text and images, so LeapMux cannot send any other binary file to Amp. LeapMux refuses the attachment. See [Amp's streaming JSON documentation](https://ampcode.com/docs/cli/streaming-json).",
+        "userNote": "Amp's stream input has no generic binary block, so LeapMux refuses generic binary attachments. See [Amp's streaming JSON documentation](https://ampcode.com/docs/cli/streaming-json).",
         "detailNote": "The current Amp attachment path refuses arbitrary binary bytes. It does not convert a filename into usable binary input.\n\nClassified as an agent limit: the stdin schema of Amp 0.0.1791074829 stream-JSON takes text blocks and base64 image blocks only (checked 2026-10-05 in the documentation and in the installed CLI bundle). A malformed line ends the Amp session, so LeapMux refuses the file before it writes the line.\n\nSources fetched on 2026-10-05:\n- <https://ampcode.com/docs/cli/streaming-json>: The stream JSON input schema lists text blocks and image blocks only.",
         "spec": "frontend/tests/e2e/amp/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1565,7 +1565,7 @@
       },
       "cline": {
         "support": "agent-limit",
-        "userNote": "Cline accepts only text files and images as input, and it refuses a file that holds binary data. LeapMux refuses any other binary attachment.",
+        "userNote": "Cline refuses generic binary files as input, so LeapMux refuses generic binary attachments.",
         "detailNote": "The current Cline attachment path refuses arbitrary binary bytes. It does not convert a filename into usable binary input.\n\nClassified as an agent limit: Cline 3.0.68 reads an attached file as text and refuses a file with a NUL byte; its own `read_files` tool states that it does not support binary files other than images (source checked 2026-10-05).",
         "spec": "frontend/tests/e2e/cline/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1583,7 +1583,7 @@
       },
       "junie": {
         "support": "agent-limit",
-        "userNote": "Junie documents image input only, so LeapMux refuses a binary file that is not an image.",
+        "userNote": "Junie has no generic binary input type, so LeapMux refuses generic binary attachments.",
         "detailNote": "Junie exposes no supported other binary input through this integration. LeapMux refuses the upload and keeps the actual file bytes out of the next native model request.\n\nClassified as an agent limit with medium confidence: Junie 26.9.22 documents image inputs only. It stores an inline blob as a temporary file for its text tools. LeapMux refuses the upload before the request, so the agent was not tried with a binary file (checked 2026-10-05).",
         "spec": "frontend/tests/e2e/junie/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1592,7 +1592,7 @@
       },
       "letta-code": {
         "support": "agent-limit",
-        "userNote": "Letta Code accepts only text and images in a message. It has no input for other binary files, so LeapMux refuses such an upload.",
+        "userNote": "Letta Code has no input type for generic binary files, so LeapMux refuses generic binary attachments.",
         "detailNote": "Letta Code exposes no supported other binary input through this integration. LeapMux refuses the upload and keeps the actual file bytes out of the next native model request.\n\nClassified as an agent limit: Letta Code 0.34.2 accepts text parts and base64 image parts in a message (installed letta.js checked 2026-10-05).",
         "spec": "frontend/tests/e2e/letta-code/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1601,7 +1601,7 @@
       },
       "dirac": {
         "support": "agent-limit",
-        "userNote": "Dirac reads only the text and images of a message. It drops the bytes of any other binary file, so LeapMux refuses to attach one.",
+        "userNote": "Dirac drops the bytes of generic binary files, so LeapMux refuses generic binary attachments.",
         "detailNote": "Dirac exposes no supported other binary input through this integration. LeapMux refuses the upload and keeps the actual file bytes out of the next native model request.\n\nClassified as an agent limit. Dirac 0.5.17 parsePromptContent keeps text blocks, image blocks and only the URI of an embedded resource. Its ACP prompt capabilities state audio false (upstream source checked 2026-10-05). No route carries other binary bytes to the model.",
         "spec": "frontend/tests/e2e/dirac/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1610,7 +1610,7 @@
       },
       "qoder-cli": {
         "support": "agent-limit",
-        "userNote": "Qoder CLI reads only text and image blocks in its stream JSON input. It cannot represent another binary file as model input, so LeapMux refuses such an upload.",
+        "userNote": "Qoder CLI cannot represent generic binary files as model input, so LeapMux refuses generic binary attachments.",
         "detailNote": "Qoder's prompt parser ignores inline PDF and binary blocks. Its file-upload path requires a separate file identifier that LeapMux does not create.\n\nClassified as an agent limit: the stream JSON input of Qoder CLI 1.1.65 carries text and image blocks only (installed binary strings checked 2026-10-05).",
         "spec": "frontend/tests/e2e/qoder-cli/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1664,7 +1664,7 @@
       },
       "muse-code": {
         "support": "agent-limit",
-        "userNote": "Muse MSP input accepts text and images only; its media/upload route carries video alone. LeapMux refuses binary attachments.",
+        "userNote": "Muse MSP input has no generic binary input type, so LeapMux refuses generic binary attachments.",
         "detailNote": "Muse MSP input accepts text and images only; its media/upload route carries video alone. LeapMux refuses binary attachments. The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock.",
         "spec": "frontend/tests/e2e/muse-code/other-binary-attachments.spec.ts",
         "audit": "covered-negative",
@@ -9352,8 +9352,8 @@
       },
       "zcode": {
         "support": "supported",
-        "userNote": "You can steer a running ZCode turn. ZCode adds your message to the turn after the running tool finishes, or continues the turn with it after the model's answer. If you interrupt the turn first, the message returns to the queue and runs as the next turn. A message with an image or another binary file goes in the next turn.",
-        "detailNote": "LeapMux sends a steer through ZCode's command inbox (`v4/command`, a `sendText` with the `guide` delivery) on the stdio app-server. ZCode injects it into the running turn at the next boundary: after a tool result, or after the model's answer, where the turn continues. The model reads it as the user's own message. LeapMux writes the steer's row when ZCode reports that it drained the steer (`turn.steerDrained`). Before an interrupt, and after a turn that ends with a steer still queued (a failed turn keeps it there), LeapMux takes the steer back (`deleteQueueItem`), so the queue runs it as the next turn instead of ZCode draining it into the conversation unread. A steer carries text only, because the command inbox takes uploaded attachment references rather than inline data. This route replaces the earlier session-mailbox route, which presented the steer to the model as reference material from another session.\n\nVerified with ZCode 3.16.3 through private native probes of a steer after a tool result, after a streamed answer, before an interrupt with and without the withdrawal, at a failed turn, and while no turn ran. All 90 ZCode browser cases passed with zero retries in e2e-yRHQz0, including a steer after a tool result, a steer that continues a streamed answer, and a steer pending at an interrupt that returns to the queue and runs once. All 1,666 tests of the ZCode package and the shared provider kit passed under the race detector.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/519.",
+        "userNote": "You can steer a running ZCode turn with text and images (saved under `.leapmux/uploads/steer-images/`). ZCode adds the steer after the running tool or answer; interrupting first runs it as the next turn. A PDF or other binary file waits for the next turn.",
+        "detailNote": "LeapMux sends a steer through ZCode's command inbox (`v4/command`, a `sendText` with the `guide` delivery) on the stdio app-server. ZCode injects it into the running turn at the next boundary: after a tool result, or after the model's answer, where the turn continues. The model reads it as the user's own message. LeapMux writes the steer's row when ZCode reports that it drained the steer (`turn.steerDrained`). Before an interrupt, and after a turn that ends with a steer still queued (a failed turn keeps it there), LeapMux takes the steer back (`deleteQueueItem`), so the queue runs it as the next turn instead of ZCode draining it into the conversation unread. For image steers, LeapMux saves each image under `.leapmux/uploads/steer-images/` and passes its path in the steer text; PDFs and other binary files wait for the next turn. This route replaces the earlier session-mailbox route, which presented the steer to the model as reference material from another session.\n\nVerified with ZCode 3.16.3 through private native probes of a steer after a tool result, after a streamed answer, before an interrupt with and without the withdrawal, at a failed turn, and while no turn ran. All 90 ZCode browser cases passed with zero retries in e2e-yRHQz0, including a steer after a tool result, a steer that continues a streamed answer, and a steer pending at an interrupt that returns to the queue and runs once. All 1,666 tests of the ZCode package and the shared provider kit passed under the race detector.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/519.",
         "spec": "frontend/tests/e2e/zcode/steer-mid-turn.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -9442,8 +9442,8 @@
       },
       "codebuddy-code": {
         "support": "supported",
-        "userNote": "CodeBuddy Code steers a running turn with text only. If the message attaches an image, a PDF, or another binary file, LeapMux sends the whole message as the next turn.",
-        "detailNote": "CodeBuddy Code accepts text while it works. Its stream-JSON steering path converts `control_request/steer.content_blocks` to text.\n\nThe steer handler of CodeBuddy 2.160.0 keeps the text of the content blocks only. SteerInput therefore refuses a non-text file, and the worker sends the whole input as the next turn. No image filename goes to the model as steer text. The image bytes reach the model in the next turn.",
+        "userNote": "CodeBuddy Code steers a running turn with text and images. LeapMux saves a steered image to `.leapmux/uploads/steer-images/` and passes its path to CodeBuddy Code. If the message attaches a PDF or another binary file, LeapMux sends the whole message as the next turn.",
+        "detailNote": "CodeBuddy Code accepts text while it works. Its stream-JSON steering path converts `control_request/steer.content_blocks` to text.\n\nFor image steers, LeapMux saves each image under `.leapmux/uploads/steer-images/` and passes its path in the steer text so CodeBuddy can inspect it during the running turn. SteerInput still refuses PDFs and other binary files, and the worker sends the whole input as the next turn.",
         "spec": "frontend/tests/e2e/codebuddy-code/steer-mid-turn.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",

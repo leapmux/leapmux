@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 const diracTestSession = "session-1"
@@ -247,9 +248,8 @@ func TestPDFPathDelivery(t *testing.T) {
 	}
 }
 
-// This test swaps the process logger to let the peer change the prompt during
-// an upload, so it runs serially.
 func TestDiracSteerSkipsWhisperWhenPromptChangesDuringUpload(t *testing.T) {
+	t.Parallel()
 	pdf := agenttest.PDFAttachment()
 	image := &leapmuxv1.Attachment{Filename: "shot.png", Data: []byte{1}}
 	for _, scenario := range []struct {
@@ -262,6 +262,7 @@ func TestDiracSteerSkipsWhisperWhenPromptChangesDuringUpload(t *testing.T) {
 		{image, true},
 	} {
 		t.Run(fmt.Sprintf("%s/replacement=%t", scenario.attachment.GetFilename(), scenario.replacement), func(t *testing.T) {
+			t.Parallel()
 			finishPrompt := make(chan struct{})
 			finishReplacement := make(chan struct{})
 			releaseReplacement := sync.OnceFunc(func() { close(finishReplacement) })
@@ -294,7 +295,7 @@ func TestDiracSteerSkipsWhisperWhenPromptChangesDuringUpload(t *testing.T) {
 			require.True(t, a.PromptActive())
 
 			uploadObserved := false
-			agenttest.BeforeUploadReturns(t, dir, func() {
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
 				uploadObserved = true
 				close(finishPrompt)
 				acptest.WaitPromptIdle(t, a)
@@ -305,7 +306,7 @@ func TestDiracSteerSkipsWhisperWhenPromptChangesDuringUpload(t *testing.T) {
 					require.NoError(t, agenttest.SendInput(a, "Start a replacement turn.", nil))
 					require.True(t, a.PromptActive())
 				}
-			})
+			}))
 
 			receipt, err := a.SteerInput(agent.SteerRequest{
 				InputID: "queue-steer", AttemptID: "attempt-steer", Attachments: []*leapmuxv1.Attachment{scenario.attachment},

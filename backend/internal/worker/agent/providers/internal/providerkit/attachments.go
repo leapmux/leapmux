@@ -48,6 +48,15 @@ func ValidateAudioAttachments(attachments []agent.ClassifiedAttachment, validate
 	return found, nil
 }
 
+// ValidateTextImageAndPDFAttachment enforces the text, image, and path-delivered PDF
+// policy of each provider that plans PDFs with PlanPDFInput before its native builder runs.
+func ValidateTextImageAndPDFAttachment(label string, attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return ValidatePDFFile(attachment)
+	}
+	return ValidateTextAndImageAttachment(label, attachment)
+}
+
 // ValidateTextAndImageAttachment enforces the "text and image only" policy of each provider that has no
 // input representation for PDF, audio or binary content blocks. label gives the provider name in the
 // rejection message, so every provider that calls this function shares one policy body.

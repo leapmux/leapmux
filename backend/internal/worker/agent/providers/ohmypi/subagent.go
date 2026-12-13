@@ -80,7 +80,7 @@ func (a *Agent) sendChildInput(childKey string, request agent.SteerRequest, stee
 		return receipt, err
 	}
 	// Native child input carries a message string only, unlike the root prompt's image array.
-	for _, attachment := range agent.ClassifyAttachments(plan.Attachments) {
+	for _, attachment := range plan.Attachments {
 		if attachment.Kind != contracts.AttachmentMediaKindText {
 			return receipt, fmt.Errorf("the Oh My Pi child message supports text attachments only")
 		}
@@ -91,41 +91,53 @@ func (a *Agent) sendChildInput(childKey string, request agent.SteerRequest, stee
 		return receipt, fmt.Errorf("the child message must not be empty")
 	}
 	a.sessionMu.Lock()
-	defer a.sessionMu.Unlock()
 	a.Mu.Lock()
+	if a.StoppedLocked() {
+		a.Mu.Unlock()
+		a.sessionMu.Unlock()
+		return receipt, fmt.Errorf("agent is stopped")
+	}
 	child, err := a.inputChildLocked(childKey, steer)
 	if err != nil {
 		a.Mu.Unlock()
+		a.sessionMu.Unlock()
 		return receipt, err
 	}
 	if plan.HasPDFs() {
 		turnGeneration := child.conv.childTurnGeneration
 		a.Mu.Unlock()
+		a.sessionMu.Unlock()
 		if err := plan.Write(); err != nil {
 			return receipt, err
 		}
+		a.sessionMu.Lock()
 		a.Mu.Lock()
 		if a.StoppedLocked() {
 			a.Mu.Unlock()
+			a.sessionMu.Unlock()
 			return receipt, fmt.Errorf("agent is stopped")
 		}
 		current, err := a.inputChildLocked(childKey, steer)
 		if err != nil {
 			a.Mu.Unlock()
+			a.sessionMu.Unlock()
 			return receipt, err
 		}
 		if current != child {
 			a.Mu.Unlock()
+			a.sessionMu.Unlock()
 			return receipt, agent.ErrChildRouteNotReady
 		}
 		if turnGeneration != current.conv.childTurnGeneration {
 			a.Mu.Unlock()
+			a.sessionMu.Unlock()
 			if steer {
 				return receipt, agent.ErrNoActiveTurn
 			}
 			return receipt, agent.ErrAgentBusy
 		}
 	}
+	defer a.sessionMu.Unlock()
 	id := child.id
 	steerAtEcho := steer && request.InputID != "" && request.AttemptID != ""
 	if request.InputID != "" && (!steer || steerAtEcho) &&

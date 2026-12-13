@@ -2255,7 +2255,7 @@ func TestZCodeRuntimeHeaderReply_ReleasesCompletedContexts(t *testing.T) {
 			answer := a.prepareZCodeRuntimeHeaderAnswer(json.RawMessage(`1`), json.RawMessage(`{"requestId":"logical","sessionId":"sess-1"}`))
 			require.NotNil(t, answer)
 			if failure {
-				a.SetStdinForTest(agenttest.NopStdin(zcodeInputWriter(func([]byte) (int, error) { return 0, errors.New("failed write") })))
+				a.SetStdinForTest(agenttest.NopStdin(agenttest.WriterFunc(func([]byte) (int, error) { return 0, errors.New("failed write") })))
 			}
 			a.replyZCodeRuntimeHeader(json.RawMessage(`1`), answer, map[string]any{})
 			assert.Error(t, answer.ctx.Err(), "every completed answer must release its process-context registration")

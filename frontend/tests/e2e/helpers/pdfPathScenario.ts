@@ -1,12 +1,11 @@
 import type { Locator, Page } from '@playwright/test'
 import type { AgentOpenOverrides } from '../agentSettings'
 import type { RefusedAttachment } from './attachmentModelProbe'
-import type { MockModelMatcher, MockModelRequestRecord, MockModelStep } from './mockModelScript'
+import type { MockModelMatcher, MockModelRequestRecord, MockModelScenarioStatus, MockModelStep } from './mockModelScript'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import type { NativeApprovalOptions } from './nativeToolExecution'
 import type { PDFRequestOwner } from './pdfPathProof'
 import { Buffer } from 'node:buffer'
-import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { Code } from '@connectrpc/connect'
@@ -19,7 +18,6 @@ import { getTestChannel } from './api'
 import { exerciseAttachmentRefusal } from './attachmentModelProbe'
 import { attachmentPills, expectAttachmentOutcome, PDF_PAGE_MARKER, sendWithAttachment, writeAttachmentFixture } from './attachments'
 import { cleanupOnFailure, finishCleanup, withCleanup } from './cleanup'
-import { pasteText } from './composer'
 import { cssAttributeValue } from './cssAttribute'
 import { parseGenerationCounters } from './generationProgress'
 import { ruleRequest, stepRequest } from './mockModelScript'
@@ -30,23 +28,28 @@ import { assertPrivateNativePath } from './nativePrivatePath'
 import { currentNativeAgent, nativeModelContextText, nativeModelLastUserText, nativeTextStep, selectedAgentTabId } from './nativeScenario'
 import { readNativeSidebarSnapshot } from './nativeSidebarSnapshot'
 import { approveNativeToolsUntil, runNativeToolTurn, waitForNativeToolSteps } from './nativeToolExecution'
-import { containsPDFPath, expectPDFBytes, nextPDFRequest, PDF_PARAGRAPH, pdfPathCapture, readPDFPath, readPlainPDFToolResult } from './pdfPathProof'
+import { assertSinglePDFMarker, containsPDFPath, expectPDFBytes, nextPDFRequest, pdfPathCapture, readPDFPath, readPlainPDFToolResult } from './pdfPathProof'
 import { bashToolCall } from './providerToolCalls'
 import { deliberateWorkingDir, gitRepositoryWorkingDir } from './providerWorkingDir'
 import { quotePosixShellArgument, uniqueMarker } from './shellArguments'
 import { queuedInputRow, steerQueuedInput } from './steer'
 import { AGENT_TAB_SELECTOR, tabIdSelector } from './tabSelectors'
 import { createToolOutputControl } from './toolOutputControl'
-import { assistantBubbles, controlBanner, focusComposer, interruptButton, messageContents, sendMessage, tabById, userBubbles, waitForAgentIdle } from './ui'
+import { assistantBubbles, controlBanner, interruptButton, messageContents, sendMessage, tabById, userBubbles, waitForAgentIdle } from './ui'
 
 type Context = ManagedNativeScenarioContext
 
 export interface PDFScenario {
   directory: string
-  staged?: boolean
   requireReadApproval?: boolean
   owner?: PDFRequestOwner
-  verifyServiceCall?: (read: PDFRead, path: string, next: MockModelRequestRecord) => Promise<void>
+  verifyToolCall?: (
+    status: MockModelScenarioStatus,
+    read: PDFRead,
+    selector: number | string,
+    path: string,
+    request: MockModelRequestRecord,
+  ) => Promise<MockModelRequestRecord>
   xml?: boolean
   wrapOutput?: boolean
   currentInput?: (request: MockModelRequestRecord, marker: string) => string
@@ -66,12 +69,33 @@ export async function exerciseRefusalWithoutUpload(context: Context, file: Refus
   expect(existsSync(join(workingDir, '.leapmux', 'uploads'))).toBe(false)
 }
 
+export type PDFPathRoute = 'ordinary' | 'nested' | 'before' | 'during' | 'preempt' | 'queue'
+
 export function pdfRouteTitle(route: string) {
   if (route.includes('child'))
     return `delivers a PDF to the addressed child via ${route}`
   return route === 'ordinary' || route === 'nested'
     ? `delivers the attached PDF through a native tool via ${route}`
     : `delivers the queued PDF through a native tool via ${route}`
+}
+
+export async function exercisePDFPathRoute(
+  context: Context,
+  route: PDFPathRoute,
+  options: PDFScenario,
+  dividers?: number,
+) {
+  switch (route) {
+    case 'ordinary':
+    case 'nested':
+      return exercisePDFPathSend(context, options)
+    case 'before':
+    case 'during':
+    case 'preempt':
+      return exercisePDFPathSteer(context, options, route, dividers)
+    case 'queue':
+      return exercisePDFPathQueue(context, options)
+  }
 }
 
 export async function openPDFWorkspace(context: Context, nested: boolean, overrides: AgentOpenOverrides = {}) {
@@ -104,17 +128,6 @@ function pdfSource(name: string) {
   return { source, bytes }
 }
 
-function stagePDF(directory: string, root: string, bytes: Buffer) {
-  mkdirSync(root, { recursive: true, mode: 0o700 })
-  const batch = join(root, uniqueMarker().slice(0, 13))
-  mkdirSync(batch, { mode: 0o700 })
-  const path = join(batch, '001.pdf')
-  writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 })
-  if (existsSync(join(directory, '.git')))
-    execFileSync('git', ['check-ignore', '--', path], { cwd: directory })
-  return path
-}
-
 export function pdfReadStep(context: Context, options: PDFScenario, file?: {
   name: string
   ordinal?: number
@@ -129,13 +142,7 @@ export function pdfReadStep(context: Context, options: PDFScenario, file?: {
   const name = file?.name ?? `${uniqueMarker('document')}.pdf`
   const { source, bytes } = file?.original ?? pdfSource(name)
   const root = join(options.directory, '.leapmux', 'uploads', 'pdfs')
-  const staged = options.staged
-    ? stagePDF(options.directory, root, bytes)
-    : undefined
-  const marked = context.modelScript.prompt(marker).replace('\n\n', ' ')
-  const prompt = staged
-    ? `${marked}\n\n${PDF_PARAGRAPH}\n${JSON.stringify({ name, path: staged })}`
-    : marked
+  const prompt = context.modelScript.prompt(marker).replace('\n\n', ' ')
   const capture = options.native?.capture ?? pdfPathCapture(root, file?.ordinal ?? 1)
   const encode = 'require("node:fs").readFileSync(process.argv[1]).toString("base64")'
   const value = options.wrapOutput
@@ -156,22 +163,11 @@ export function pdfReadStep(context: Context, options: PDFScenario, file?: {
   }
   const answer = uniqueMarker('PDFANSWER')
   const prepare = async () => {
-    if (!staged) {
-      await expectAttachmentOutcome(context.page, 'pdf', { supported: true, fixturePath: source })
-      return prompt
-    }
-    // Typing Enter creates separate paragraphs and adds a blank line before the JSON mapping.
-    const editor = await focusComposer(context.page)
-    await pasteText(context.page, prompt)
-    await expect(editor).toContainText(staged)
-    return ''
+    await expectAttachmentOutcome(context.page, 'pdf', { supported: true, fixturePath: source })
+    return prompt
   }
   const send = async () => {
-    const text = await prepare()
-    if (staged)
-      await sendMessage(context.page, text)
-    else
-      await sendWithAttachment(context.page, text)
+    await sendWithAttachment(context.page, await prepare())
   }
   const steer = async () => steerQueuedInput(context.page, { message: await prepare(), match: marker })
   return {
@@ -184,7 +180,6 @@ export function pdfReadStep(context: Context, options: PDFScenario, file?: {
     bytes,
     prompt,
     root,
-    staged,
     call,
     step,
     answer,
@@ -211,31 +206,27 @@ export async function verifyPDFRead(context: Context, read: PDFRead, selector: n
   const text = options.currentInput?.(request, marker)
     ?? context.readConversationTurns?.(request).findLast(turn => turn.role === 'user')?.text
     ?? nativeModelLastUserText(request)
-  const path = readPDFPath(text, {
-    root,
-    marker,
-    names: [name],
-    ordinal: 1,
-    ...(options.native
-      ? {
-          nativePath: (input: string) => options.native!.read(input, request, source),
-        }
-      : {}),
-  })
-  if (read.staged)
-    expect(path).toBe(read.staged)
+  const path = options.native
+    ? (() => {
+        assertSinglePDFMarker(text, marker)
+        return options.native.read(text, request, source)
+      })()
+    : readPDFPath(text, {
+        root,
+        marker,
+        names: [name],
+        ordinal: 1,
+      })
   expectNoPDFSourceData(request, [read])
   if (checkResult) {
-    const service = options.verifyServiceCall
-    if (!service) {
-      expect(request.response?.toolCalls).toEqual([
-        read.call(path),
-      ])
-    }
-    const next = nextPDFRequest(status, selector, service
-      ? { service: true }
-      : callId, options.owner)
-    await service?.(read, path, next)
+    const next = options.verifyToolCall
+      ? await options.verifyToolCall(status, read, selector, path, request)
+      : (() => {
+          expect(request.response?.toolCalls).toEqual([
+            read.call(path),
+          ])
+          return nextPDFRequest(status, selector, callId, options.owner)
+        })()
     const result = await (context.readToolResult ?? readPlainPDFToolResult)(next, callId)
     expectPDFBytes(read, { callId, ...result }, options.wrapOutput)
   }
@@ -256,8 +247,6 @@ export async function expectPDFHistory(context: Context, read: PDFRead) {
     expect(assistantBubbles(page).filter({ hasText: read.answer }).first()).toBeVisible(),
   ])
   await expect.poll(async () => (await readNativeInputQueue(context.leapmuxServer, agent.id)).items).toEqual([])
-  if (read.staged)
-    return
   await Promise.all([
     expect(attachmentPills(page)).toHaveCount(0),
     expect(user).toContainText(read.name),
@@ -439,7 +428,12 @@ export async function exercisePDFPathSteer(context: Context, options: PDFScenari
   }, release)
 }
 
-export async function exercisePDFPathQueue(context: Context, options: PDFScenario, singleRun?: (read: PDFRead, start: number) => Promise<void>) {
+export interface QueuedPDFDelivery {
+  steps: (read: PDFRead) => MockModelStep[]
+  verify: (read: PDFRead, start: number) => Promise<void>
+}
+
+export async function exercisePDFPathQueue(context: Context, options: PDFScenario, delivery?: QueuedPDFDelivery) {
   const { page, modelScript, leapmuxServer: server } = context
   const agent = await currentNativeAgent(context)
   const channel = await getTestChannel(server.hubUrl, server.adminToken)
@@ -451,10 +445,8 @@ export async function exercisePDFPathQueue(context: Context, options: PDFScenari
       ...nativeTextStep(context, first),
       gate,
     },
-    ...(singleRun
-      ? [
-          { ...read.step, text: read.answer },
-        ]
+    ...(delivery
+      ? delivery.steps(read)
       : [
           read.step,
           nativeTextStep(context, read.answer),
@@ -486,8 +478,8 @@ export async function exercisePDFPathQueue(context: Context, options: PDFScenari
     expect(heldRequests).toContainEqual(stepRequest(held, start))
     expectNoPDFSubmission(heldRequests, read)
     await modelScript.releaseGate(gate)
-    if (singleRun) {
-      await singleRun(read, start + 1)
+    if (delivery) {
+      await delivery.verify(read, start + 1)
     }
     else {
       await waitForNativeToolSteps(context, start + 3)

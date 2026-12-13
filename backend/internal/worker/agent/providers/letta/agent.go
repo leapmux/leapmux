@@ -249,30 +249,34 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		}
 	}
 
+	a.Mu.Lock()
+	scope, err := a.inputScopeLocked(expected)
+	a.Mu.Unlock()
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	if plan.HasPDFs() {
+		if err := plan.Write(); err != nil {
+			return agent.NativeInputReceipt{}, err
+		}
+	}
+
 	a.sendMu.Lock()
 	defer a.sendMu.Unlock()
 
 	a.Mu.Lock()
-	scope, err := a.inputScopeLocked(expected)
+	if a.StoppedLocked() {
+		a.Mu.Unlock()
+		return agent.NativeInputReceipt{}, errAgentStopped
+	}
+	current, err := a.inputScopeLocked(&scope.ConversationID)
 	if err != nil {
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, err
 	}
-	if plan.HasPDFs() {
+	if current != scope {
 		a.Mu.Unlock()
-		if err := plan.Write(); err != nil {
-			return agent.NativeInputReceipt{}, err
-		}
-		a.Mu.Lock()
-		current, err := a.inputScopeLocked(&scope.ConversationID)
-		if err != nil {
-			a.Mu.Unlock()
-			return agent.NativeInputReceipt{}, err
-		}
-		if current != scope {
-			a.Mu.Unlock()
-			return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
-		}
+		return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
 	}
 
 	var cmd lettaCommand
@@ -361,13 +365,13 @@ func (a *Agent) runtime() runtimeScope {
 // buildUserMessages encodes a user message as Letta's MessageCreate list. The
 // message states a fresh id (see newLettaClientMessageID), so the worker knows
 // the echo of the message when Letta Code queues it.
-func buildUserMessages(content string, attachments []*leapmuxv1.Attachment) ([]any, string, error) {
+func buildUserMessages(content string, classified []agent.ClassifiedAttachment) ([]any, string, error) {
 	blocks := []any{}
 	text := strings.TrimSpace(content)
 	if text != "" {
 		blocks = append(blocks, map[string]any{"type": "text", "text": text})
 	}
-	for _, attachment := range agent.ClassifyAttachments(attachments) {
+	for _, attachment := range classified {
 		if attachment.Kind == contracts.AttachmentMediaKindPdf {
 			return nil, "", fmt.Errorf("the Letta message needs a saved path for PDF %q", attachment.Filename)
 		}
