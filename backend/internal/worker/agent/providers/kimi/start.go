@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -17,6 +18,19 @@ import (
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog launches `kimi web`, reads the model catalog via REST, and stops
+// without opening the WebSocket stream or creating a session.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	registration := Registration()
+	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	if err != nil {
+		return nil, err
+	}
+	_, groups, err := startServerWith(ctx, opts, agent.NewProbeProviderServices(), spec, registration.ShutdownGrace, true)
+	return groups, err
+}
 
 // Start launches `kimi web`, connects to it, and opens the agent's session.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
@@ -30,6 +44,11 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 // startServer launches the native server and completes its authenticated handshake.
 func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration) (agent.Agent, error) {
+	a, _, err := startServerWith(ctx, opts, sink, spec, shutdownGrace, false)
+	return a, err
+}
+
+func startServerWith(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:      opts.Shell,
@@ -41,14 +60,14 @@ func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	})
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	cmd := prepared.Cmd
 
 	cmd.Env = providerkit.FinalizeAgentEnv(cmd.Environ(), opts)
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
@@ -60,7 +79,7 @@ func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	a.clock = a.Clock()
 	a.serverLaunchedAt = a.clock.Now()
 	if err := a.StartCmd(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	a.DrainStderr(stderrPipe)
 
@@ -75,18 +94,23 @@ func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	address, err := ready.waiter.Wait(ctx, a.Clock(), a.ProcessDone(), timeout)
 	if err != nil {
 		cleanup()
-		return nil, a.FormatStartupError("server start", err)
+		return nil, nil, a.FormatStartupError("server start", err)
 	}
-	if err := a.connect(ctx, address, ready.token(), opts, timeout); err != nil {
+	if err := a.connectWithMode(ctx, address, ready.token(), opts, timeout, probeOnly); err != nil {
 		cleanup()
-		return nil, a.FormatStartupError("server connection", err)
+		return nil, nil, a.FormatStartupError("server connection", err)
+	}
+	if probeOnly {
+		groups := a.OptionGroups()
+		cleanup()
+		return nil, groups, nil
 	}
 	if err := a.openStartupSession(opts, timeout); err != nil {
 		cleanup()
 		if resumeID := opts.Session.ResumeID(); resumeID != "" {
-			return nil, providerkit.ResumeFailedError(resumeID, err)
+			return nil, nil, providerkit.ResumeFailedError(resumeID, err)
 		}
-		return nil, a.FormatStartupError("session open", err)
+		return nil, nil, a.FormatStartupError("session open", err)
 	}
 
 	a.Mu.Lock()
@@ -99,12 +123,16 @@ func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	a.sink.BroadcastStatusActive(sessionID)
 	go a.checkWorkspaceTrust()
 	a.requestUsageRefresh()
-	return a, nil
+	return a, nil, nil
 }
 
 // connect builds the REST client and the event stream, and reads what the
 // server offers.
 func (a *Agent) connect(ctx context.Context, address, token string, opts agent.Options, timeout time.Duration) error {
+	return a.connectWithMode(ctx, address, token, opts, timeout, false)
+}
+
+func (a *Agent) connectWithMode(ctx context.Context, address, token string, opts agent.Options, timeout time.Duration, probeOnly bool) error {
 	if token == "" {
 		return errors.New("the Kimi Code server stated no access token")
 	}
@@ -133,11 +161,13 @@ func (a *Agent) connect(ctx context.Context, address, token string, opts agent.O
 		}
 	}
 
-	a.stream = newKimiStream(endpoint, a.AgentID(), a.clock, a.handleFrame, a.resyncSession)
-	a.stream.recovering = a.beginInvocationRecovery
-	a.stream.confirmControls = a.confirmControlReplay
-	if err := a.stream.start(a.Context(), timeout); err != nil {
-		return err
+	if !probeOnly {
+		a.stream = newKimiStream(endpoint, a.AgentID(), a.clock, a.handleFrame, a.resyncSession)
+		a.stream.recovering = a.beginInvocationRecovery
+		a.stream.confirmControls = a.confirmControlReplay
+		if err := a.stream.start(a.Context(), timeout); err != nil {
+			return err
+		}
 	}
 	catalog, err := a.loadKimiCatalog(reqCtx)
 	if err != nil {

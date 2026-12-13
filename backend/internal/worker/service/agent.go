@@ -1353,26 +1353,94 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		}
 		available := make([]*leapmuxv1.AvailableAgentProvider, 0, len(providers))
 		for _, provider := range providers {
-			reg, _ := registry.Registration(provider)
-			launchDefaults := resolveLaunchOptions(registry, nil, provider, false).Options
-			optionGroups := overlayOptionGroupCurrents(
-				registry.PreLaunchOptionGroups(provider, cached[provider], launchDefaults[agent.OptionIDModel]),
-				launchDefaults,
-			)
-			available = append(available, &leapmuxv1.AvailableAgentProvider{
-				SupportsAdditionalDirs:         reg.Directories.Fresh,
-				ChecksAdditionalDirsAtStart:    reg.Directories.CheckAtStart,
-				SupportsAdditionalDirsOnResume: reg.Directories.Resume,
-				SupportsAdditionalDirsOnFork:   reg.Directories.Fork,
-				Provider:                       provider,
-				PermissionPresets:              registry.PermissionPresets(provider),
-				OptionGroups:                   optionGroups,
-			})
+			available = append(available, buildAvailableAgentProvider(registry, provider, cached[provider]))
 		}
 		sendProtoResponse(sender, &leapmuxv1.ListAvailableProvidersResponse{Providers: available})
 	})
 
+	// RefreshProviderOptionCatalog probes one provider's live model, effort, and
+	// mode catalog on demand, persists the sanitized result into
+	// provider_option_catalogs, and returns the updated provider record.
+	// Owner-only for the same reason as ListAvailableProviders: it runs the
+	// host's installed CLI and inspects machine-scoped provider configuration.
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure, dispatchTracked, func(ctx context.Context, _ channel.Caller, r *leapmuxv1.RefreshProviderOptionCatalogRequest, sender channel.ResponseWriter) {
+		provider := r.GetProvider()
+		if provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+			sendInvalidArgument(sender, "provider is required")
+			return
+		}
+		registry := svc.Agents.Registry()
+		if _, ok := registry.Registration(provider); !ok {
+			sendInvalidArgument(sender, fmt.Sprintf("unknown provider %v", provider))
+			return
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, svc.agentStartupTimeout())
+		defer cancel()
+		opts := svc.baseAgentOptions("", "", provider)
+		groups, err := svc.Agents.ProbeProviderOptionCatalog(probeCtx, provider, opts)
+		if err != nil {
+			switch {
+			case errors.Is(err, context.Canceled) && ctx.Err() != nil:
+				_ = sender.SendError(int32(codes.Canceled), "provider catalog refresh canceled")
+			case errors.Is(err, context.DeadlineExceeded):
+				_ = sender.SendError(int32(codes.DeadlineExceeded), "provider catalog refresh timed out")
+			case errors.Is(err, agent.ErrManagerClosed):
+				sendUnavailable(sender, "worker is shutting down")
+			case errors.Is(err, agent.ErrStartupCanceled):
+				sendFailedPrecondition(sender, "provider requires interactive credential approval; start a session to refresh its models")
+			default:
+				sendFailedPrecondition(sender, err.Error())
+			}
+			return
+		}
+		var cachedForResponse []*leapmuxv1.AvailableOptionGroup
+		if len(groups) > 0 {
+			if sanitized := registry.SanitizeProviderOptionCatalog(provider, groups); len(sanitized) > 0 {
+				recordProviderOptionCatalog(bgCtx(), svc.Queries, registry, provider, groups)
+				cachedForResponse = sanitized
+			} else if svc.Queries != nil {
+				if rows, readErr := svc.Queries.ListProviderOptionCatalogs(ctx); readErr == nil {
+					for _, row := range rows {
+						if row.AgentProvider == provider {
+							cachedForResponse = parseOptionGroups(row.OptionGroups)
+							break
+						}
+					}
+				}
+			}
+		}
+		sendProtoResponse(sender, &leapmuxv1.RefreshProviderOptionCatalogResponse{
+			Provider: buildAvailableAgentProvider(registry, provider, cachedForResponse),
+		})
+	})
+
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, dispatchPlain, handleWatchEvents(svc))
+}
+
+func buildAvailableAgentProvider(
+	registry *agent.Registry,
+	provider leapmuxv1.AgentProvider,
+	cached []*leapmuxv1.AvailableOptionGroup,
+) *leapmuxv1.AvailableAgentProvider {
+	reg, _ := registry.Registration(provider)
+	launchDefaults := resolveLaunchOptions(registry, nil, provider, false).Options
+	preLaunch := registry.PreLaunchOptionGroups(provider, cached, launchDefaults[agent.OptionIDModel])
+	if mg := optionids.GroupByID(preLaunch, agent.OptionIDModel); mg != nil && len(mg.GetOptions()) > 0 {
+		if m := launchDefaults[agent.OptionIDModel]; m == "" || !registry.ModelGroupContains(mg, provider, m) {
+			launchDefaults[agent.OptionIDModel] = mg.GetDefaultValue()
+		}
+	}
+	optionGroups := overlayOptionGroupCurrents(preLaunch, launchDefaults)
+	return &leapmuxv1.AvailableAgentProvider{
+		SupportsAdditionalDirs:         reg.Directories.Fresh,
+		ChecksAdditionalDirsAtStart:    reg.Directories.CheckAtStart,
+		SupportsAdditionalDirsOnResume: reg.Directories.Resume,
+		SupportsAdditionalDirsOnFork:   reg.Directories.Fork,
+		Provider:                       provider,
+		PermissionPresets:              registry.PermissionPresets(provider),
+		OptionGroups:                   optionGroups,
+		SupportsCatalogRefresh:         !reg.StaticCatalogOnly,
+	}
 }
 
 // resolveChildRegistryRow looks up the registry row for a child agent id and

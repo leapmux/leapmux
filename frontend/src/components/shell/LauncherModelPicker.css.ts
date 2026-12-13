@@ -229,20 +229,52 @@ export const providerHeader = style({
   },
 })
 
-export const providerExpandBtn = style({
+export const providerHeaderActions = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: '2px',
   flexShrink: 0,
-  height: '24px',
   marginRight: 'var(--space-2)',
-  padding: '0 6px',
+})
+
+export const providerRefreshBtn = style({
+  width: '24px',
+  height: '24px',
+  padding: 0,
+  color: 'var(--muted-foreground)',
+  opacity: 0.45,
+  transition: 'opacity 120ms ease, background-color 120ms ease, color 120ms ease',
+  selectors: {
+    [`${providerHeaderRow}:hover &, ${providerHeaderRow}:focus-within &, ${providerHeaderRow}[data-expanded="true"] &`]: {
+      opacity: 1,
+    },
+    '&:hover:not(:disabled)': {
+      opacity: 1,
+      backgroundColor: 'var(--muted)',
+      color: 'var(--foreground)',
+    },
+    '&[data-refreshing="true"]': {
+      opacity: 1,
+      color: 'var(--foreground)',
+    },
+  },
+})
+
+export const providerExpandBtn = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+  gap: '2px',
+  flexShrink: 0,
+  height: '24px',
+  padding: '0 4px',
   border: 'none',
   borderRadius: 'var(--radius-small)',
   backgroundColor: 'transparent',
   color: 'var(--muted-foreground)',
   fontFamily: 'var(--font-mono)',
   fontSize: '11px',
+  fontVariantNumeric: 'tabular-nums',
   cursor: 'pointer',
   transition: 'background-color 120ms ease, color 120ms ease',
   selectors: {

@@ -37,10 +37,11 @@ var staticOptionGroups = []*leapmuxv1.AvailableOptionGroup{permissionModeGroup}
 // of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_LETTA,
-		Plugin:   lettaProvider{},
-		Start:    Start,
-		Locator:  lettaLocator,
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_LETTA,
+		Plugin:       lettaProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      lettaLocator,
 		// The running server reports the models its provider configuration
 		// exposes (catalog.go).
 		DefaultModels:       defaultModels,

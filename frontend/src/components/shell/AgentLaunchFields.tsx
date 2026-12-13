@@ -595,6 +595,8 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
                 availableProviders={() => picker.availableProviders}
                 loadingProviders={picker.loading}
                 onRefreshProviders={picker.onRefresh}
+                refreshingProvider={picker.refreshingProvider}
+                onRefreshProviderCatalog={provider => void picker.onRefreshProviderCatalog(provider)}
                 forkFixedProvider={Boolean(props.forkHeader)}
                 optionGroups={projectedOptionGroups}
                 optionValues={effectiveOptionValues}

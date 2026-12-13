@@ -69,11 +69,12 @@ var staticOptionGroups = []*leapmuxv1.AvailableOptionGroup{approvalModeGroup, ou
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI,
-		Plugin:   ompProvider{},
-		Start:    Start,
-		Locator:  ompLocator,
-		AgentDir: &agentdir.Spec{Prefix: "ohmypi"},
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI,
+		Plugin:       ompProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      ompLocator,
+		AgentDir:     &agentdir.Spec{Prefix: "ohmypi"},
 		// No static catalog. omp's models come from its own configuration and its
 		// provider discovery, so a hard-coded entry could identify a model that this
 		// installation does not have. The catalog appears once the agent reports it.

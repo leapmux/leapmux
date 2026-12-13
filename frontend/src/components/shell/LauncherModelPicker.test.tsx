@@ -15,6 +15,7 @@ function makeCatalogs() {
   return [
     create(AvailableAgentProviderSchema, {
       provider: AgentProvider.CLAUDE_CODE,
+      supportsCatalogRefresh: true,
       optionGroups: [
         create(AvailableOptionGroupSchema, {
           id: 'model',
@@ -31,6 +32,7 @@ function makeCatalogs() {
     }),
     create(AvailableAgentProviderSchema, {
       provider: AgentProvider.CODEX,
+      supportsCatalogRefresh: true,
       optionGroups: [
         create(AvailableOptionGroupSchema, {
           id: 'model',
@@ -48,6 +50,7 @@ function makeCatalogs() {
     // Dynamic provider with no cached models yet.
     create(AvailableAgentProviderSchema, {
       provider: AgentProvider.OPENCODE,
+      supportsCatalogRefresh: true,
       optionGroups: [],
     }),
   ]
@@ -286,5 +289,92 @@ describe('LauncherModelPicker', () => {
     fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('button', { name: 'Refresh available providers' }))
     expect(onRefresh).toHaveBeenCalledOnce()
+  })
+
+  it('refreshes a single provider catalog without selecting or closing the menu and expands collapsed providers', () => {
+    const onSelect = vi.fn()
+    const onRefreshCatalog = vi.fn()
+    const [refreshing, setRefreshing] = createSignal<AgentProvider | undefined>(undefined)
+    const catalogs = makeCatalogs()
+
+    render(() => (
+      <LauncherModelPicker
+        provider={() => AgentProvider.CLAUDE_CODE}
+        modelId={() => 'opus'}
+        catalogs={() => catalogs}
+        availableProviders={() => catalogs.map(c => c.provider)}
+        refreshingProvider={p => refreshing() === p}
+        onRefreshProviderCatalog={onRefreshCatalog}
+        onSelect={onSelect}
+      />
+    ))
+
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    // Codex starts collapsed because Claude Code is active.
+    expect(screen.queryByTestId(`launcher-model-option-${AgentProvider.CODEX}-gpt-5.4`)).toBeNull()
+
+    const codexRefresh = screen.getByTestId(`launcher-provider-refresh-${AgentProvider.CODEX}`)
+    expect(codexRefresh).toHaveAttribute('aria-label', 'Refresh Codex models and options')
+    fireEvent.click(codexRefresh)
+
+    expect(onRefreshCatalog).toHaveBeenCalledExactlyOnceWith(AgentProvider.CODEX)
+    expect(onSelect).not.toHaveBeenCalled()
+    // Clicking refresh expands the collapsed provider so refreshed models appear immediately.
+    expect(screen.getByTestId(`launcher-model-option-${AgentProvider.CODEX}-gpt-5.4`)).toBeInTheDocument()
+
+    // While refreshing, the button disables and updates its accessible label.
+    setRefreshing(AgentProvider.CODEX)
+    expect(codexRefresh).toBeDisabled()
+    expect(codexRefresh).toHaveAttribute('data-refreshing', 'true')
+    expect(codexRefresh).toHaveAttribute('aria-label', 'Refreshing Codex models…')
+  })
+
+  it('keeps Fork trigger openable when a fixed provider has no cached models yet but catalog refresh is available', () => {
+    const onRefreshCatalog = vi.fn()
+    const catalogs = makeCatalogs()
+
+    render(() => (
+      <LauncherModelPicker
+        provider={() => AgentProvider.OPENCODE}
+        modelId={() => ''}
+        catalogs={() => catalogs}
+        availableProviders={() => catalogs.map(c => c.provider)}
+        onRefreshProviderCatalog={onRefreshCatalog}
+        onSelect={vi.fn()}
+        disabled
+      />
+    ))
+
+    const trigger = screen.getByTestId('launcher-model-picker-trigger')
+    expect(trigger).not.toBeDisabled()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByTestId(`launcher-provider-refresh-${AgentProvider.OPENCODE}`))
+    expect(onRefreshCatalog).toHaveBeenCalledExactlyOnceWith(AgentProvider.OPENCODE)
+  })
+
+  it('omits the per-provider refresh button for static-only providers', () => {
+    const catalogs = [
+      ...makeCatalogs(),
+      create(AvailableAgentProviderSchema, {
+        provider: AgentProvider.AMP,
+        supportsCatalogRefresh: false,
+        optionGroups: [],
+      }),
+    ]
+
+    render(() => (
+      <LauncherModelPicker
+        provider={() => AgentProvider.CLAUDE_CODE}
+        modelId={() => 'opus'}
+        catalogs={() => catalogs}
+        availableProviders={() => catalogs.map(c => c.provider)}
+        onRefreshProviderCatalog={vi.fn()}
+        onSelect={vi.fn()}
+      />
+    ))
+
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    expect(screen.queryByTestId(`launcher-provider-refresh-${AgentProvider.AMP}`)).toBeNull()
+    expect(screen.getByTestId(`launcher-provider-refresh-${AgentProvider.CLAUDE_CODE}`)).toBeInTheDocument()
   })
 })

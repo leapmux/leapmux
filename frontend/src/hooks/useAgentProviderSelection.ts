@@ -66,6 +66,8 @@ export function useWorkerAgentProviderSelection(workerId: Accessor<string>, enab
       get availableProviders() { return availability.providers() },
       get loading() { return availability.loading() },
       onRefresh: availability.refresh,
+      refreshingProvider: availability.refreshingProvider,
+      onRefreshProviderCatalog: availability.refreshProviderCatalog,
     },
   }
 }

@@ -66,6 +66,14 @@ type Manager struct {
 	// missed.
 	turnRetries sync.WaitGroup
 
+	// catalogProbes deduplicates concurrent live option-catalog probes per
+	// provider so two callers do not spawn duplicate CLIs simultaneously.
+	// catalogProbeWG counts every active probe goroutine (including dying ones
+	// detached from catalogProbes when their last waiter canceled) so StopAll
+	// joins all of them. Both are guarded by m.mu for registration/closure.
+	catalogProbes  map[leapmuxv1.AgentProvider]*catalogProbeCall
+	catalogProbeWG sync.WaitGroup
+
 	// closed refuses every later start and turn retry. StopAll sets it once
 	// and nothing clears it: a manager that is shutting down admits no new
 	// process, because nothing would stop a process started after the sweep
@@ -99,6 +107,7 @@ func NewManager(registry *Registry, onExit ExitHandler) *Manager {
 		agents:             make(map[string]*agentRegistration),
 		cachedOptionGroups: make(map[string]cachedCatalog),
 		lifecycleLocks:     make(map[string]*lifecycleEntry),
+		catalogProbes:      make(map[leapmuxv1.AgentProvider]*catalogProbeCall),
 		onExit:             onExit,
 		startupSlots:       newStartupSlots(config.ResolveStartupConcurrency(0)),
 	}
@@ -1362,9 +1371,23 @@ func (m *Manager) StopAll(timeout time.Duration) []string {
 	for id, entry := range m.agents {
 		stoppages = append(stoppages, stoppage{id: id, provider: entry.provider, done: entry.done})
 	}
+	activeProbes := make([]*catalogProbeCall, 0, len(m.catalogProbes))
+	for provider, probe := range m.catalogProbes {
+		activeProbes = append(activeProbes, probe)
+		delete(m.catalogProbes, provider)
+	}
 	m.mu.Unlock()
 
+	for _, probe := range activeProbes {
+		probe.cancel()
+	}
+
 	var drain drain.Counter
+	drain.Add()
+	go func() {
+		defer drain.Done()
+		m.catalogProbeWG.Wait()
+	}()
 	for _, s := range stoppages {
 		drain.Add()
 		go func(s stoppage) {

@@ -53,6 +53,8 @@ export interface LauncherComposerFooterProps {
   availableProviders: Accessor<readonly AgentProvider[] | undefined>
   loadingProviders?: boolean | undefined
   onRefreshProviders?: (() => void) | undefined
+  refreshingProvider?: ((provider: AgentProvider) => boolean) | undefined
+  onRefreshProviderCatalog?: ((provider: AgentProvider) => void) | undefined
   forkFixedProvider?: boolean | undefined
   optionGroups: Accessor<AvailableOptionGroup[]>
   optionValues: Accessor<Record<string, string>>
@@ -259,6 +261,8 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
           availableProviders={props.availableProviders}
           loading={props.loadingProviders}
           onRefresh={props.onRefreshProviders}
+          refreshingProvider={props.refreshingProvider}
+          onRefreshProviderCatalog={props.onRefreshProviderCatalog}
           onSelect={props.onSelectProviderModel}
           disabled={props.forkFixedProvider}
           compact={tier() >= 3}

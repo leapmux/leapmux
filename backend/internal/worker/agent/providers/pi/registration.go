@@ -18,6 +18,7 @@ func Registration() agent.Registration {
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
 		Plugin:        piProvider{},
 		Start:         Start,
+		ProbeCatalog:  ProbeCatalog,
 		Locator:       piLocator,
 		DefaultModels: piDefaultModels,
 		// No static option groups; thinking levels live on each model.

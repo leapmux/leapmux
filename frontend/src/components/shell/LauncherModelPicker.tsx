@@ -68,6 +68,8 @@ export interface LauncherModelPickerProps {
   availableProviders: Accessor<readonly AgentProvider[] | undefined>
   loading?: boolean | undefined
   onRefresh?: (() => void) | undefined
+  refreshingProvider?: ((provider: AgentProvider) => boolean) | undefined
+  onRefreshProviderCatalog?: ((provider: AgentProvider) => void) | undefined
   onSelect: (provider: AgentProvider, modelId: string | undefined) => void
   /** When true (e.g., Fork copying history), provider is fixed while model selection remains available if offered. */
   disabled?: boolean | undefined
@@ -80,6 +82,7 @@ interface ProviderSection {
   label: string
   defaultModelId: string
   models: AvailableOption[]
+  supportsCatalogRefresh: boolean
 }
 
 export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) => {
@@ -124,12 +127,14 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
       const modelGroup = optionGroup(record?.optionGroups, OPTION_ID_MODEL)
       const allModels = modelGroup?.options ?? []
       const defaultModelId = modelGroup?.defaultValue ?? ''
+      const supportsCatalogRefresh = record?.supportsCatalogRefresh ?? false
       if (!q || label.toLowerCase().includes(q)) {
         result.set(provider, {
           provider,
           label,
           defaultModelId,
           models: allModels,
+          supportsCatalogRefresh,
         })
       }
       else {
@@ -142,6 +147,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
             label,
             defaultModelId,
             models: matched,
+            supportsCatalogRefresh,
           })
         }
       }
@@ -174,6 +180,8 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
     if (p === undefined)
       return true
     const record = catalogByProvider().get(p)
+    if (props.onRefreshProviderCatalog && record?.supportsCatalogRefresh)
+      return false
     const modelGroup = optionGroup(record?.optionGroups, OPTION_ID_MODEL)
     return !modelGroup || modelGroup.options.length === 0
   })
@@ -449,10 +457,19 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                           isExpanded()
                           && !searching()
                           && sec().models.length > PROVIDER_MODEL_PREVIEW_LIMIT
+                        const isRefreshing = () => props.refreshingProvider?.(provider) ?? false
+                        const showExpandBtn = () => !searching() && sec().models.length > 0 && visibleProviders().length > 1
+                        const showRefreshBtn = () => Boolean(props.onRefreshProviderCatalog) && sec().supportsCatalogRefresh
+                        const showHeaderActions = () => showExpandBtn() || showRefreshBtn()
 
                         return (
                           <div class={styles.providerGroup}>
-                            <div class={styles.providerHeaderRow}>
+                            <div
+                              class={styles.providerHeaderRow}
+                              data-expanded={isExpanded()
+                                ? 'true'
+                                : undefined}
+                            >
                               <button
                                 type="button"
                                 role="menuitemradio"
@@ -472,30 +489,57 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                                   <Icon icon={Check} size="xs" class={styles.checkIcon} />
                                 </Show>
                               </button>
-                              <Show when={!searching() && sec().models.length > 0 && visibleProviders().length > 1}>
-                                <button
-                                  type="button"
-                                  class={styles.providerExpandBtn}
-                                  data-testid={`launcher-provider-toggle-${provider}`}
-                                  aria-expanded={isExpanded()
-                                    ? 'true'
-                                    : 'false'}
-                                  aria-label={isExpanded()
-                                    ? `Collapse ${sec().label} models`
-                                    : `Expand ${sec().label} models`}
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    toggleProviderExpanded(provider)
-                                  }}
-                                >
-                                  <span>{sec().models.length}</span>
-                                  <Icon
-                                    icon={isExpanded()
-                                      ? ChevronDown
-                                      : ChevronRight}
-                                    size="xs"
-                                  />
-                                </button>
+                              <Show when={showHeaderActions()}>
+                                <div class={styles.providerHeaderActions}>
+                                  <Show when={showExpandBtn()}>
+                                    <button
+                                      type="button"
+                                      class={styles.providerExpandBtn}
+                                      data-testid={`launcher-provider-toggle-${provider}`}
+                                      aria-expanded={isExpanded()
+                                        ? 'true'
+                                        : 'false'}
+                                      aria-label={isExpanded()
+                                        ? `Collapse ${sec().label} models`
+                                        : `Expand ${sec().label} models`}
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        toggleProviderExpanded(provider)
+                                      }}
+                                    >
+                                      <span>{sec().models.length}</span>
+                                      <Icon
+                                        icon={isExpanded()
+                                          ? ChevronDown
+                                          : ChevronRight}
+                                        size="xs"
+                                      />
+                                    </button>
+                                  </Show>
+                                  <Show when={showRefreshBtn()}>
+                                    <RefreshButton
+                                      size="sm"
+                                      iconSize="xs"
+                                      class={styles.providerRefreshBtn}
+                                      loading={isRefreshing()}
+                                      data-testid={`launcher-provider-refresh-${provider}`}
+                                      title={isRefreshing()
+                                        ? `Refreshing ${sec().label} models…`
+                                        : `Refresh ${sec().label} models and options`}
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        if (!expandedProviders().has(provider)) {
+                                          setExpandedProviders((prev) => {
+                                            const next = new Set(prev)
+                                            next.add(provider)
+                                            return next
+                                          })
+                                        }
+                                        props.onRefreshProviderCatalog?.(provider)
+                                      }}
+                                    />
+                                  </Show>
+                                </div>
                               </Show>
                             </div>
                             <For each={displayedModels()}>

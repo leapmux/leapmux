@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -15,46 +16,60 @@ import (
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog launches `dsh --profile web`, authenticates, fetches
+// `session/modelCatalog` and auto-review availability, and stops without
+// opening the Remote stream or creating a session.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	_, groups, err := startDeepSeekHarness(ctx, opts, agent.NewProbeProviderServices(), true)
+	return groups, err
+}
 
 // Start chooses the full native Web profile and opens its Remote stream before input.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	a, _, err := startDeepSeekHarness(ctx, opts, sink, false)
+	return a, err
+}
+
+func startDeepSeekHarness(ctx context.Context, opts agent.Options, sink agent.ProviderServices, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	registration := Registration()
 	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	if opts.AgentDirs == nil {
 		cancel()
-		return nil, fmt.Errorf("DeepSeek Harness requires the Worker's private Agent directories")
+		return nil, nil, fmt.Errorf("DeepSeek Harness requires the Worker's private Agent directories")
 	}
 	directory, err := opts.AgentDirs.New(ctx, agentDirSpec())
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	imageReceipts, err := prepareImageHook(directory.Path())
 	if err != nil {
 		cancel()
-		return nil, errors.Join(err, directory.Close())
+		return nil, nil, errors.Join(err, directory.Close())
 	}
 	autoReviewOverlay, err := prepareAutoReviewOverlay(directory.Path())
 	if err != nil {
 		cancel()
-		return nil, errors.Join(err, directory.Close())
+		return nil, nil, errors.Join(err, directory.Close())
 	}
 	pinnedEnv := []string{"TMPDIR=" + imageReceipts.Temporary, "TMP=" + imageReceipts.Temporary, "TEMP=" + imageReceipts.Temporary}
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec, BaseArgs: []string{"--profile", "web", "--patch", imageReceipts.Overlay, "--patch", autoReviewOverlay, "--host", "127.0.0.1", "--port", "0", "--no-open"}, WorkingDir: opts.WorkingDir, SetEnv: pinnedEnv})
 	if err != nil {
 		cancel()
-		return nil, errors.Join(err, directory.Close())
+		return nil, nil, errors.Join(err, directory.Close())
 	}
 	cmd := prepared.Cmd
 	cmd.Env = envutil.PinEnv(providerkit.FinalizeAgentEnv(cmd.Environ(), opts), pinnedEnv...)
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
-		return nil, errors.Join(err, directory.Close())
+		return nil, nil, errors.Join(err, directory.Close())
 	}
 	stdout, stderr := pipes.Stdout(), pipes.Stderr()
 	a := newAgent(agent.NewModelProgressResetSink(sink), opts.WorkingDir)
@@ -64,7 +79,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.sink = agent.NewModelProgressResetSink(newToolTranscript(ctx, sink, a))
 	a.rpc.timeout = opts.EffectiveAPITimeout()
 	if err := a.StartCmd(); err != nil {
-		return nil, errors.Join(err, directory.Close())
+		return nil, nil, errors.Join(err, directory.Close())
 	}
 	a.DrainStderr(stderr)
 	listen := providerkit.NewListenWaiter(nativeListenPattern)
@@ -74,10 +89,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 			slog.Debug("DeepSeek Harness stdout", "agent_id", a.AgentID(), "line", string(line))
 		}
 	})
-	fail := func(phase string, err error) (agent.Agent, error) {
+	fail := func(phase string, err error) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
 		a.Stop()
 		_ = a.Wait()
-		return nil, a.FormatStartupError(phase, err)
+		return nil, nil, a.FormatStartupError(phase, err)
 	}
 	address, err := listen.Wait(ctx, a.Clock(), a.ProcessDone(), opts.EffectiveStartupTimeout())
 	if err != nil {
@@ -99,6 +114,15 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	a.selection = a.catalog.defaultSelection
 	autoReview := a.loadAutoReview(startup)
+	if probeOnly {
+		a.Mu.Lock()
+		a.autoReview = autoReview
+		a.Mu.Unlock()
+		groups := a.OptionGroups()
+		a.Stop()
+		_ = a.Wait()
+		return nil, groups, nil
+	}
 	if err := opts.CheckRequiredPermissionPreset(func(id string) string {
 		if value := opts.Get(id); id == contracts.DeepseekHarnessOptionPermissions && permissionOffered(value, autoReview) {
 			return value
@@ -155,7 +179,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.sink.UpdateSessionID(sessionID)
 	a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
 	a.sink.BroadcastStatusActive(sessionID)
-	return a, nil
+	return a, nil, nil
 }
 
 // applyStartupSettings selects the stored model, effort, mode and permissions in the opened

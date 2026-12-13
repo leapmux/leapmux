@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
@@ -21,6 +22,28 @@ import (
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog reads Command Code's declarative local provider catalog without
+// spawning the RPC host or creating a session.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	if _, err := providerkit.ResolveLaunch(ctx, opts, Registration()); err != nil {
+		return nil, err
+	}
+	return probeCatalogLocal(opts, os.Getenv), nil
+}
+
+func probeCatalogLocal(opts agent.Options, getenv func(string) string) []*leapmuxv1.AvailableOptionGroup {
+	home := userHome(agent.StoredSessionQuery{HomeDir: opts.HomeDir})
+	val := getenv("CMD_LOCAL_ONLY")
+	localOnly := val == "1" || val == "true"
+	models := loadModels(home, "", localOnly)
+	var groups []*leapmuxv1.AvailableOptionGroup
+	if len(models) > 0 {
+		groups = providerkit.ModelAndEffortGroups(models, "", "", "Effort", nil)
+	}
+	return append(groups, providerkit.LiveGroup(permissionModeGroup, contracts.CommandCodePermissionModeDefault))
+}
 
 // Start launches the native RPC host and confirms its session before input can arrive.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {

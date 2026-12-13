@@ -52,8 +52,11 @@ func permissionGroup(current string, autoReview bool) *leapmuxv1.AvailableOption
 // Registration keeps launch and fallback settings in one provider-owned source.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS,
-		Plugin:   deepseekHarnessProvider{}, Start: Start, Locator: nativeLocator,
+		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS,
+		Plugin:        deepseekHarnessProvider{},
+		Start:         Start,
+		ProbeCatalog:  ProbeCatalog,
+		Locator:       nativeLocator,
 		DefaultModels: nil,
 		// The launch overlay loads the Auto review layer, so the static groups offer Auto.
 		OptionGroups:        []*leapmuxv1.AvailableOptionGroup{modeGroup(""), permissionGroup("", true)},

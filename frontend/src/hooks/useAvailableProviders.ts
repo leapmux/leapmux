@@ -1,8 +1,9 @@
 import type { Accessor } from 'solid-js'
-import type { AvailableAgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider, AvailableAgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createEffect, createMemo, on, onCleanup, untrack, useContext } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { workerAgent } from '~/api/workerRpc'
+import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { showWarnToastUnlessDisconnected } from '~/components/common/Toast'
 import { createStableContext } from '~/lib/createStableContext'
 
@@ -11,9 +12,15 @@ interface WorkerProviders {
   request: AbortController | undefined
 }
 
+function catalogRefreshKey(workerId: string, provider: AgentProvider): string {
+  return `${workerId}:${provider}`
+}
+
 /** Share the latest successful answer and the current request for each worker. */
 export function createAvailableProvidersStore() {
   const [workers, setWorkers] = createStore<Record<string, WorkerProviders | undefined>>({})
+  const [refreshingCatalogs, setRefreshingCatalogs] = createStore<Record<string, boolean | undefined>>({})
+  const catalogControllers = new Map<string, AbortController>()
   const observers = new Map<string, number>()
   let disposed = false
 
@@ -21,6 +28,9 @@ export function createAvailableProvidersStore() {
     disposed = true
     for (const worker of Object.values(workers))
       worker?.request?.abort()
+    for (const controller of catalogControllers.values())
+      controller.abort()
+    catalogControllers.clear()
     observers.clear()
   })
 
@@ -55,6 +65,52 @@ export function createAvailableProvidersStore() {
       setWorkers(workerId, { records: discovered, request: undefined })
   }
 
+  const refreshProviderCatalog = async (workerId: string, provider: AgentProvider): Promise<void> => {
+    if (!workerId || disposed)
+      return
+    const key = catalogRefreshKey(workerId, provider)
+    if (catalogControllers.has(key))
+      return
+
+    const controller = new AbortController()
+    catalogControllers.set(key, controller)
+    setRefreshingCatalogs(key, true)
+
+    try {
+      const response = await workerAgent.refreshProviderOptionCatalog(
+        workerId,
+        { provider },
+        { signal: controller.signal, waitWhileConnected: true, retryUnavailable: false },
+      )
+      const updated = response.provider
+      if (controller.signal.aborted || disposed || !updated)
+        return
+      const current = untrack(() => workers[workerId])
+      const existing = current?.records ?? []
+      const idx = existing.findIndex(item => item.provider === updated.provider)
+      const nextRecords = idx >= 0
+        ? existing.map((item, i) => (i === idx
+            ? updated
+            : item))
+        : [...existing, updated]
+      setWorkers(workerId, { records: nextRecords, request: current?.request })
+    }
+    catch (error) {
+      if (!controller.signal.aborted && !disposed) {
+        showWarnToastUnlessDisconnected(
+          `Failed to refresh ${agentProviderLabel(provider)} models`,
+          error,
+        )
+      }
+    }
+    finally {
+      if (catalogControllers.get(key) === controller)
+        catalogControllers.delete(key)
+      if (!disposed)
+        setRefreshingCatalogs(key, undefined)
+    }
+  }
+
   const observe = (workerId: string): (() => void) => {
     if (!workerId || disposed)
       return () => {}
@@ -86,8 +142,11 @@ export function createAvailableProvidersStore() {
     records: (workerId: string) => workers[workerId]?.records,
     providers: (workerId: string) => workers[workerId]?.records?.map(item => item.provider),
     loading: (workerId: string) => workers[workerId]?.request !== undefined,
+    refreshingProvider: (workerId: string, provider: AgentProvider) =>
+      Boolean(workerId && refreshingCatalogs[catalogRefreshKey(workerId, provider)]),
     observe,
     refresh: (workerId: string) => scan(workerId, true),
+    refreshProviderCatalog,
   }
 }
 
@@ -112,5 +171,7 @@ export function useAvailableProviders(
     providers: createMemo(() => store.providers(selectedWorkerId())),
     loading: () => store.loading(selectedWorkerId()),
     refresh: () => store.refresh(selectedWorkerId()),
+    refreshingProvider: (provider: AgentProvider) => store.refreshingProvider(selectedWorkerId(), provider),
+    refreshProviderCatalog: (provider: AgentProvider) => store.refreshProviderCatalog(selectedWorkerId(), provider),
   }
 }

@@ -22,8 +22,11 @@ var permissionModeGroup = &leapmuxv1.AvailableOptionGroup{
 // Registration states the native launch metadata and safe default permission mode.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE,
-		Plugin:   commandcodeProvider{}, Start: Start, Locator: commandcodeLocator,
+		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE,
+		Plugin:              commandcodeProvider{},
+		Start:               Start,
+		ProbeCatalog:        ProbeCatalog,
+		Locator:             commandcodeLocator,
 		DefaultModels:       registrationModels(),
 		OptionGroups:        []*leapmuxv1.AvailableOptionGroup{permissionModeGroup},
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},

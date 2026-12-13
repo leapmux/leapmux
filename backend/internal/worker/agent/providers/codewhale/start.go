@@ -11,11 +11,75 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog launches a disposable Codewhale runtime backed by a temporary
+// store directory, discovers the active provider's model catalog, stops the
+// runtime, and deletes the temporary store so nothing leaks into
+// codewhaleStoresRoot.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	return probeCatalogWith(ctx, opts, quartz.NewReal())
+}
+
+func probeCatalogWith(ctx context.Context, opts agent.Options, clock quartz.Clock) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	spec, err := providerkit.ResolveLaunch(ctx, opts, Registration())
+	if err != nil {
+		return nil, err
+	}
+	storeRoot, err := os.MkdirTemp("", "leapmux-codewhale-probe-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temporary Codewhale store root: %w", err)
+	}
+	defer func() {
+		_ = os.RemoveAll(storeRoot)
+	}()
+	store, err := newCodewhaleStore(storeRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer discardFreshStore(true, store)
+	token, err := providerkit.NewServerSecret()
+	if err != nil {
+		return nil, err
+	}
+	launched, err := launchRuntime(ctx, agent.NewProbeProviderServices(), runtimeLaunch{opts: opts, spec: spec, store: store, token: token, clock: clock})
+	if err != nil {
+		return nil, err
+	}
+	a := launched.agent
+	defer func() {
+		a.Stop()
+		_ = a.Wait()
+	}()
+	thread, err := a.openThread(opts)
+	if err != nil {
+		return nil, a.FormatStartupError("thread open", err)
+	}
+	detail, err := a.readThread(thread.ID)
+	if err != nil {
+		return nil, a.FormatStartupError("thread read", err)
+	}
+	a.Mu.Lock()
+	a.threadID = thread.ID
+	a.applyThreadRecordLocked(detail.Thread)
+	a.settings.defaultModel = a.settings.model
+	provider, providerID := a.settings.provider, a.settings.providerID
+	a.Mu.Unlock()
+	if provider != "" {
+		models, err := a.listProviderModels(provider, providerID)
+		if err != nil {
+			return nil, a.FormatStartupError("model catalog", err)
+		}
+		a.applyModelCatalog(models)
+	}
+	return a.OptionGroups(), nil
+}
 
 // Start runs one Codewhale runtime for the agent and opens its thread.
 //

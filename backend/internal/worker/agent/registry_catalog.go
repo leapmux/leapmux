@@ -480,14 +480,39 @@ func (r *Registry) SanitizeProviderOptionCatalog(
 	return out
 }
 
+// ModelGroupContains reports whether modelGroup lists modelID (matching either
+// verbatim or after provider normalization).
+func (r *Registry) ModelGroupContains(
+	modelGroup *leapmuxv1.AvailableOptionGroup,
+	provider leapmuxv1.AgentProvider,
+	modelID string,
+) bool {
+	if modelGroup == nil || modelID == "" {
+		return false
+	}
+	for _, o := range modelGroup.GetOptions() {
+		if o.GetId() == modelID {
+			return true
+		}
+	}
+	want := r.NormalizeModelID(provider, modelID)
+	for _, o := range modelGroup.GetOptions() {
+		if r.NormalizeModelID(provider, o.GetId()) == want {
+			return true
+		}
+	}
+	return false
+}
+
 // PreLaunchOptionGroups builds the sanitized pre-launch option-group catalog for
 // ListAvailableProviders, preferring a previously persisted live catalog and
 // falling back to static registry defaults. It rebuilds model-dependent
 // sub-groups for defaultModel (or the marked cached default model when
-// defaultModel is empty), clears per-session CurrentValue and ObservedValue
-// recursively, ignores read-only model stubs, and restores static mutability
-// and options when a mutable static group was persisted in a mid-session locked
-// state. Never mutates cached or registry templates.
+// defaultModel is empty or absent from the cached live catalog), clears
+// per-session CurrentValue and ObservedValue recursively, ignores read-only
+// model stubs, and restores static mutability and options when a mutable static
+// group was persisted in a mid-session locked state. Never mutates cached or
+// registry templates.
 func (r *Registry) PreLaunchOptionGroups(
 	provider leapmuxv1.AgentProvider,
 	cached []*leapmuxv1.AvailableOptionGroup,
@@ -501,10 +526,12 @@ func (r *Registry) PreLaunchOptionGroups(
 		cached = nil
 	}
 	effectiveDefaultModel := defaultModel
-	if effectiveDefaultModel == "" && len(cached) > 0 {
+	if len(cached) > 0 {
 		marked := r.withModelGroupDefaultMarked(cached, provider)
-		if mg := optionids.GroupByID(marked, OptionIDModel); mg != nil {
-			effectiveDefaultModel = mg.GetDefaultValue()
+		if mg := optionids.GroupByID(marked, OptionIDModel); mg != nil && len(mg.GetOptions()) > 0 {
+			if effectiveDefaultModel == "" || !r.ModelGroupContains(mg, provider, effectiveDefaultModel) {
+				effectiveDefaultModel = mg.GetDefaultValue()
+			}
 		}
 	}
 	groups := r.optionGroupsFromCached(cachedCatalog{groups: cached, model: ""}, provider, effectiveDefaultModel)

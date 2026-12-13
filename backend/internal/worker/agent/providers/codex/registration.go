@@ -123,6 +123,7 @@ func Registration() agent.Registration {
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 		Plugin:        codexProvider{},
 		Start:         Start,
+		ProbeCatalog:  ProbeCatalog,
 		Locator:       codexLocator,
 		DefaultModels: codexDefaultModels,
 		OptionGroups:  codexStaticOptionGroups,

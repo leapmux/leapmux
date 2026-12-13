@@ -62,10 +62,11 @@ func mimoPermissionPolicyGroup(current string) *leapmuxv1.AvailableOptionGroup {
 // of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE,
-		Plugin:   mimoProvider{},
-		Start:    Start,
-		Locator:  mimoLocator,
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE,
+		Plugin:       mimoProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      mimoLocator,
 		// The user's MiMo configuration decides which models exist, so the catalog
 		// comes from the running server (GET /config/providers) and not from here.
 		DefaultModels: nil,

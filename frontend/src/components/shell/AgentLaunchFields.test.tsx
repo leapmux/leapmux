@@ -262,7 +262,7 @@ describe('AgentLaunchFields directory support', () => {
     fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
     fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`))
     expect(await screen.findByText('Change provider or use only the primary folder.')).toBeInTheDocument()
-    expect(screen.getByText('/primary')).toBeInTheDocument()
+    expect(screen.getByTestId('launcher-folder-popover')).toHaveTextContent('/primary')
     expect(screen.getByTestId('additional-directory')).toHaveTextContent('/additional')
     expect(submit).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Use primary only' }))

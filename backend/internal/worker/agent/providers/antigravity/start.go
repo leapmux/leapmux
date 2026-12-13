@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
@@ -21,25 +22,42 @@ import (
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
 
 const antigravityStopSignal = syscall.SIGTERM
 
+// ProbeCatalog launches `agy acp`, discovers the language server and loads the
+// live model catalog, then stops without starting a persistent cascade.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	_, groups, err := startAntigravity(ctx, opts, agent.NewProbeProviderServices(), true)
+	return groups, err
+}
+
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	a, _, err := startAntigravity(ctx, opts, sink, false)
+	return a, err
+}
+
+func startAntigravity(ctx context.Context, opts agent.Options, sink agent.ProviderServices, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
 	mode := opts.PermissionMode()
 	if mode != "" && !validAntigravityMode(mode) {
-		return nil, fmt.Errorf("permission mode %q is not valid for Antigravity", mode)
+		return nil, nil, fmt.Errorf("permission mode %q is not valid for Antigravity", mode)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	registration := Registration()
 	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
+	}
+	if opts.AgentDirs == nil {
+		cancel()
+		return nil, nil, fmt.Errorf("antigravity requires the Worker's private agent directories")
 	}
 	directory, err := opts.AgentDirs.New(ctx, agentdir.Spec{Prefix: "antigravity"})
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	logPath := filepath.Join(directory.Path(), "acp.log")
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
@@ -49,7 +67,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil {
 		providerkit.RemoveAgentDir("antigravity", opts.AgentID, directory)
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	prepared.Cmd.Env = providerkit.FinalizeAgentEnv(prepared.Cmd.Environ(), opts)
 
@@ -57,7 +75,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil {
 		providerkit.RemoveAgentDir("antigravity", opts.AgentID, directory)
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	a := newAgentState(sink, antigravityRPC{timeout: opts.EffectiveAPITimeout()}, opts.WorkingDir, quartz.NewReal())
 	a.JSONRPCProcess = providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{
@@ -82,23 +100,23 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err := a.StartCmd(); err != nil {
 		providerkit.RemoveAgentDir("antigravity", opts.AgentID, directory)
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	a.DrainStderr(pipes.Stderr())
 	go a.ReadOutputLoop(a.NewOutputScanner(pipes.Stdout()), a.RefuseUnsupportedRequest)
 	resumeID := opts.Session.ResumeID()
-	cleanup := func(stage string, cause error) (agent.Agent, error) {
+	cleanup := func(stage string, cause error) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
 		logTail := lastLogLines(logPath, 20)
 		a.Stop()
 		_ = a.Wait()
 		cause = a.FinalizeStartupCause(cause)
 		if resumeID != "" && !errors.Is(cause, errAntigravitySignIn) {
-			return nil, cause
+			return nil, nil, cause
 		}
 		if logTail != "" {
 			cause = fmt.Errorf("%w\nLast Antigravity log lines:\n%s", cause, logTail)
 		}
-		return nil, a.FormatStartupError(stage, cause)
+		return nil, nil, a.FormatStartupError(stage, cause)
 	}
 	if err := a.initializeACP(ctx); err != nil {
 		return cleanup("initialize", err)
@@ -112,6 +130,15 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	capability, catalogErr := a.probeAutoAndLoadCatalog(ctx)
 	if catalogErr != nil {
 		return cleanup("model catalog", catalogErr)
+	}
+	if probeOnly {
+		a.Mu.Lock()
+		a.autoSettingsPath = capability.path
+		a.Mu.Unlock()
+		groups := a.OptionGroups()
+		a.Stop()
+		_ = a.Wait()
+		return nil, groups, nil
 	}
 	if mode == contracts.AntigravityModeAuto {
 		if capability.err != nil {
@@ -155,7 +182,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.sink.UpdateSessionID(sessionID)
 	a.sink.BroadcastStatusActive(sessionID)
 	a.PublishTurnActive()
-	return a, nil
+	return a, nil, nil
 }
 
 // autoCapability is the result of the Auto permission probe: the path of the

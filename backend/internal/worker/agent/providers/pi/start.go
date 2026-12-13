@@ -9,8 +9,10 @@ import (
 	"os"
 	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -76,67 +78,94 @@ var _ agent.StartFunc = Start
 // `agent_session_id` after a failed start, so a stored handle that Pi refuses
 // keeps failing until `/clear` replaces it -- which is what providerkit.ResumeFailedError
 // tells the user to send.
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog launches `pi --mode rpc --no-session`, runs `get_state` and
+// `get_available_models`, and exits without creating a session file or writing
+// a steer extension.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	_, groups, err := startPi(ctx, opts, agent.NewProbeProviderServices(), true)
+	return groups, err
+}
+
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	a, _, err := startPi(ctx, opts, sink, false)
+	return a, err
+}
+
+func startPi(ctx context.Context, opts agent.Options, sink agent.ProviderServices, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
 	ctx, cancel := context.WithCancel(ctx)
 
 	registration := Registration()
 	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
 		cancel()
-		return nil, err
-	}
-	if err := opts.ValidateSessionSource(); err != nil {
-		cancel()
-		return nil, err
-	}
-	if opts.AgentDirs == nil {
-		cancel()
-		return nil, fmt.Errorf("the Pi provider requires the Worker's private agent directories")
+		return nil, nil, err
 	}
 	var (
-		resumeArgs []string
-		forkedPath string
+		baseArgs    []string
+		forkedPath  string
+		directory   *agentdir.Dir
+		steerBridge *piSteerBridge
 	)
-	if opts.Session.IsFork() {
-		launchEnv := providerkit.FinalizeAgentEnv(os.Environ(), opts)
-		var forkErr error
-		forkedPath, forkErr = forkPiSessionFile(
-			providerkit.StoredSessionQueryForLaunch(opts.HomeDir, launchEnv),
-			opts.Session.ForkID(),
-			opts.Session.ForkSourceWorkingDir(),
-			opts.WorkingDir,
-		)
-		if forkErr != nil {
-			cancel()
-			return nil, forkErr
-		}
-		resumeArgs = []string{"--session", forkedPath}
-	} else {
-		resumeArgs, err = piResumeArgs(opts.Session.ResumeID(), opts.HomeDir)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-	}
 	removeForkedSession := func() {
 		if forkedPath != "" {
 			_ = os.Remove(forkedPath)
 		}
 	}
-	directory, err := opts.AgentDirs.New(ctx, *registration.AgentDir)
-	if err != nil {
+	failLaunch := func(err error) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
 		cancel()
 		removeForkedSession()
-		return nil, err
+		if directory != nil {
+			return nil, nil, errors.Join(err, directory.Close())
+		}
+		return nil, nil, err
 	}
-	failLaunch := func(err error) (agent.Agent, error) {
-		cancel()
-		removeForkedSession()
-		return nil, errors.Join(err, directory.Close())
-	}
-	extensionPath, steerBridge, err := writePiSteerBridge(directory.Path())
-	if err != nil {
-		return failLaunch(err)
+	if probeOnly {
+		baseArgs = []string{"--mode", "rpc", "--no-session"}
+	} else {
+		if err := opts.ValidateSessionSource(); err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		if opts.AgentDirs == nil {
+			cancel()
+			return nil, nil, fmt.Errorf("the Pi provider requires the Worker's private agent directories")
+		}
+		var resumeArgs []string
+		if opts.Session.IsFork() {
+			launchEnv := providerkit.FinalizeAgentEnv(os.Environ(), opts)
+			var forkErr error
+			forkedPath, forkErr = forkPiSessionFile(
+				providerkit.StoredSessionQueryForLaunch(opts.HomeDir, launchEnv),
+				opts.Session.ForkID(),
+				opts.Session.ForkSourceWorkingDir(),
+				opts.WorkingDir,
+			)
+			if forkErr != nil {
+				cancel()
+				return nil, nil, forkErr
+			}
+			resumeArgs = []string{"--session", forkedPath}
+		} else {
+			resumeArgs, err = piResumeArgs(opts.Session.ResumeID(), opts.HomeDir)
+			if err != nil {
+				cancel()
+				return nil, nil, err
+			}
+		}
+		directory, err = opts.AgentDirs.New(ctx, *registration.AgentDir)
+		if err != nil {
+			cancel()
+			removeForkedSession()
+			return nil, nil, err
+		}
+		var extensionPath string
+		extensionPath, steerBridge, err = writePiSteerBridge(directory.Path())
+		if err != nil {
+			return failLaunch(err)
+		}
+		baseArgs = append([]string{"--mode", "rpc", "--extension", extensionPath}, resumeArgs...)
 	}
 	// Pi has no --working-dir flag (it uses the process cwd). Wrap
 	// already sets cmd.Dir to opts.WorkingDir, so the agent picks up the right
@@ -145,7 +174,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		Shell:      opts.Shell,
 		LoginShell: opts.LoginShell,
 		Launch:     launchSpec,
-		BaseArgs:   append([]string{"--mode", "rpc", "--extension", extensionPath}, resumeArgs...),
+		BaseArgs:   baseArgs,
 		WorkingDir: opts.WorkingDir,
 	})
 	if err != nil {
@@ -199,9 +228,20 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	stateRaw, err := a.sendPiCommand(CommandGetState, nil, timeout)
 	if err != nil {
 		cleanup()
-		return nil, a.FormatStartupError(CommandGetState, err)
+		return nil, nil, a.FormatStartupError(CommandGetState, err)
 	}
 	a.applyStateResponse(stateRaw)
+	if probeOnly {
+		modelsRaw, err := a.sendPiCommand(CommandGetAvailableModels, nil, timeout)
+		if err != nil {
+			cleanup()
+			return nil, nil, a.FormatStartupError(CommandGetAvailableModels, err)
+		}
+		a.applyAvailableModels(modelsRaw)
+		groups := a.OptionGroups()
+		cleanup()
+		return nil, groups, nil
+	}
 	commandsKnown := a.refreshPiCommands(timeout)
 	a.schedulePiGoalRefresh(true)
 
@@ -237,7 +277,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		_, _ = a.refreshPiSessionStats(piSessionStatsTimeout(timeout))
 	}()
 
-	return a, nil
+	return a, nil, nil
 }
 
 // applyLaunchSettings makes the new session run the stored model and effort.

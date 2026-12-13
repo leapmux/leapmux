@@ -1,0 +1,263 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/channel"
+)
+
+func TestRefreshProviderOptionCatalog_ProbesPersistsAndUpdatesListAvailableProviders(t *testing.T) {
+	t.Parallel()
+
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	reg, ok := testRegistry.Registration(provider)
+	require.True(t, ok)
+	reg.Locator = agenttest.RetryableLocator("codex", func(context.Context) bool { return true })
+	reg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		return []*leapmuxv1.AvailableOptionGroup{
+			{
+				Id:           agent.OptionIDModel,
+				Label:        "Model",
+				CurrentValue: "gpt-5.5-pro",
+				DefaultValue: "gpt-5.5-pro",
+				Mutable:      true,
+				Order:        agent.OptionOrderModel,
+				Options: []*leapmuxv1.AvailableOption{
+					{
+						Id:   "gpt-5.5-pro",
+						Name: "GPT-5.5 Pro",
+						SubGroups: []*leapmuxv1.AvailableOptionGroup{
+							{
+								Id:            agent.OptionIDEffort,
+								Label:         "Effort",
+								CurrentValue:  "high",
+								ObservedValue: "medium",
+								DefaultValue:  "medium",
+								Mutable:       true,
+								Order:         agent.OptionOrderEffort,
+								Options: []*leapmuxv1.AvailableOption{
+									{Id: "low", Name: "Low"},
+									{Id: "medium", Name: "Medium"},
+									{Id: "high", Name: "High"},
+									{Id: "xhigh", Name: "Extra High"},
+								},
+							},
+						},
+					},
+				},
+			},
+			{
+				Id:           "live_mode_axis",
+				Label:        "Mode",
+				CurrentValue: "session-leftover",
+				DefaultValue: "plan",
+				Mutable:      true,
+				Order:        agent.OptionOrderProviderFirst,
+				Options: []*leapmuxv1.AvailableOption{
+					{Id: "plan", Name: "Plan"},
+					{Id: "code", Name: "Code"},
+				},
+			},
+		}, nil
+	}
+
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+	caller := channel.LocalAgentCaller(userid.MustNew("user-1"))
+
+	// Seed an older catalog in SQLite so we verify Refresh overwrites it.
+	recordProviderOptionCatalog(t.Context(), svc.Queries, svc.Agents.Registry(), provider, []*leapmuxv1.AvailableOptionGroup{
+		{
+			Id:           agent.OptionIDModel,
+			Label:        "Model",
+			DefaultValue: "stale-model",
+			Mutable:      true,
+			Options:      []*leapmuxv1.AvailableOption{{Id: "stale-model", Name: "Stale Model"}},
+		},
+	})
+
+	payload, err := proto.Marshal(&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: provider})
+	require.NoError(t, err)
+	w := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+		Payload: payload,
+	}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+
+	var resp leapmuxv1.RefreshProviderOptionCatalogResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	got := resp.GetProvider()
+	require.NotNil(t, got)
+	assert.Equal(t, provider, got.GetProvider())
+	assert.NotEmpty(t, got.GetPermissionPresets())
+	assert.Equal(t, reg.Directories.Fresh, got.GetSupportsAdditionalDirs())
+
+	modelGroup := optionids.GroupByID(got.GetOptionGroups(), agent.OptionIDModel)
+	require.NotNil(t, modelGroup)
+	require.Len(t, modelGroup.GetOptions(), 1)
+	assert.Equal(t, "gpt-5.5-pro", modelGroup.GetOptions()[0].GetId())
+
+	effortGroup := optionids.GroupByID(got.GetOptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, effortGroup)
+	assert.Empty(t, effortGroup.GetCurrentValue(), "unset effort must remain empty pre-launch")
+	assert.Empty(t, effortGroup.GetObservedValue(), "observed effort must be cleared pre-launch")
+	assert.Len(t, effortGroup.GetOptions(), 4)
+
+	liveMode := optionids.GroupByID(got.GetOptionGroups(), "live_mode_axis")
+	require.NotNil(t, liveMode)
+	assert.Empty(t, liveMode.GetCurrentValue(), "stale per-session value must be cleared")
+
+	// ListAvailableProviders must now serve the refreshed persisted catalog.
+	wList := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method: leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure,
+	}, wList)
+	require.Empty(t, wList.errors)
+	require.Len(t, wList.responses, 1)
+	var listResp leapmuxv1.ListAvailableProvidersResponse
+	require.NoError(t, proto.Unmarshal(wList.responses[0].GetPayload(), &listResp))
+	require.Len(t, listResp.GetProviders(), 1)
+	listedModel := optionids.GroupByID(listResp.GetProviders()[0].GetOptionGroups(), agent.OptionIDModel)
+	require.NotNil(t, listedModel)
+	require.Len(t, listedModel.GetOptions(), 1)
+	assert.Equal(t, "gpt-5.5-pro", listedModel.GetOptions()[0].GetId())
+}
+
+func TestRefreshProviderOptionCatalog_StaticAndStubAndErrorPaths(t *testing.T) {
+	t.Parallel()
+
+	const staticProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP
+	staticReg, ok := testRegistry.Registration(staticProvider)
+	require.True(t, ok)
+
+	const stubProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	stubReg, ok := testRegistry.Registration(stubProvider)
+	require.True(t, ok)
+	stubReg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		return []*leapmuxv1.AvailableOptionGroup{
+			{
+				Id:             agent.OptionIDModel,
+				Label:          "Model",
+				CurrentValue:   "stub-only",
+				Mutable:        false,
+				ReadOnlyReason: "waiting for session",
+				Options:        []*leapmuxv1.AvailableOption{{Id: "stub-only", Name: "Stub"}},
+			},
+		}, nil
+	}
+
+	const failingProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE
+	failingReg, ok := testRegistry.Registration(failingProvider)
+	require.True(t, ok)
+	var probeErr error
+	failingReg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		return nil, probeErr
+	}
+
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(staticReg, stubReg, failingReg)))
+	caller := channel.LocalAgentCaller(userid.MustNew("user-1"))
+
+	// 1. Unspecified provider returns InvalidArgument.
+	wBad := newTestWriter()
+	payloadBad, err := proto.Marshal(&leapmuxv1.RefreshProviderOptionCatalogRequest{})
+	require.NoError(t, err)
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+		Payload: payloadBad,
+	}, wBad)
+	require.Len(t, wBad.errors, 1)
+	assert.Equal(t, int32(codes.InvalidArgument), wBad.errors[0].code)
+
+	// 2. Static provider returns static option groups without persisting an empty cache.
+	payloadStatic, err := proto.Marshal(&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: staticProvider})
+	require.NoError(t, err)
+	wStatic := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+		Payload: payloadStatic,
+	}, wStatic)
+	require.Empty(t, wStatic.errors)
+	require.Len(t, wStatic.responses, 1)
+	var staticResp leapmuxv1.RefreshProviderOptionCatalogResponse
+	require.NoError(t, proto.Unmarshal(wStatic.responses[0].GetPayload(), &staticResp))
+	assert.Equal(t, staticProvider, staticResp.GetProvider().GetProvider())
+	assert.False(t, staticResp.GetProvider().GetSupportsCatalogRefresh())
+	assert.NotEmpty(t, staticResp.GetProvider().GetOptionGroups())
+
+	// 3. Read-only stub probe preserves existing persisted catalog instead of clobbering it.
+	recordProviderOptionCatalog(t.Context(), svc.Queries, svc.Agents.Registry(), stubProvider, []*leapmuxv1.AvailableOptionGroup{
+		{
+			Id:           agent.OptionIDModel,
+			Label:        "Model",
+			DefaultValue: "kept-model",
+			Mutable:      true,
+			Options: []*leapmuxv1.AvailableOption{
+				{
+					Id:   "kept-model",
+					Name: "Kept Model",
+					SubGroups: []*leapmuxv1.AvailableOptionGroup{
+						{
+							Id:      agent.OptionIDEffort,
+							Label:   "Effort",
+							Mutable: true,
+							Options: []*leapmuxv1.AvailableOption{{Id: "high", Name: "High"}},
+						},
+					},
+				},
+			},
+		},
+	})
+	payloadStub, err := proto.Marshal(&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: stubProvider})
+	require.NoError(t, err)
+	wStub := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+		Payload: payloadStub,
+	}, wStub)
+	require.Empty(t, wStub.errors)
+	require.Len(t, wStub.responses, 1)
+	var stubResp leapmuxv1.RefreshProviderOptionCatalogResponse
+	require.NoError(t, proto.Unmarshal(wStub.responses[0].GetPayload(), &stubResp))
+	keptModel := optionids.GroupByID(stubResp.GetProvider().GetOptionGroups(), agent.OptionIDModel)
+	require.NotNil(t, keptModel)
+	require.Len(t, keptModel.GetOptions(), 1)
+	assert.Equal(t, "kept-model", keptModel.GetOptions()[0].GetId())
+
+	// 4. ErrStartupCanceled surfaces a clear credential-approval FailedPrecondition error.
+	probeErr = agent.ErrStartupCanceled
+	payloadFail, err := proto.Marshal(&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: failingProvider})
+	require.NoError(t, err)
+	wCanceled := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+		Payload: payloadFail,
+	}, wCanceled)
+	require.Len(t, wCanceled.errors, 1)
+	assert.Equal(t, int32(codes.FailedPrecondition), wCanceled.errors[0].code)
+	assert.Contains(t, wCanceled.errors[0].message, "interactive credential approval")
+
+	// 5. Generic probe failure returns FailedPrecondition with the underlying error.
+	probeErr = errors.New("CLI binary not logged in")
+	wErr := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+		Payload: payloadFail,
+	}, wErr)
+	require.Len(t, wErr.errors, 1)
+	assert.Equal(t, int32(codes.FailedPrecondition), wErr.errors[0].code)
+	assert.Contains(t, wErr.errors[0].message, "CLI binary not logged in")
+}

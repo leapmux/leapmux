@@ -13,8 +13,11 @@ var antigravityLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1
 
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
-		Plugin:   antigravityProvider{}, Start: Start, Locator: antigravityLocator,
+		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+		Plugin:        antigravityProvider{},
+		Start:         Start,
+		ProbeCatalog:  ProbeCatalog,
+		Locator:       antigravityLocator,
 		DefaultModels: []*agent.ModelInfo{antigravityAccountDefaultModel()},
 		OptionGroups:  []*leapmuxv1.AvailableOptionGroup{antigravityModeGroup("", false)},
 		PermissionPresets: agent.PermissionPresets{

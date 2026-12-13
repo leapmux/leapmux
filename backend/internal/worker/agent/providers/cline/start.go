@@ -8,6 +8,7 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -15,6 +16,31 @@ import (
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog reads the user's local Cline provider configuration without
+// starting a hub daemon or creating a session.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	if _, err := providerkit.ResolveLaunch(ctx, opts, Registration()); err != nil {
+		return nil, err
+	}
+	return probeCatalogLocal(ctx, opts, os.Getenv)
+}
+
+func probeCatalogLocal(ctx context.Context, opts agent.Options, getenv func(string) string) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	home := opts.HomeDir
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	env, home := settingsEnvironment(ctx, opts.Shell, opts.LoginShell, getenv, home)
+	selection, err := readProviderSelection(providerSettingsPath(env, home))
+	if err != nil {
+		return nil, err
+	}
+	models := sessionCatalog(selection.Provider, selection.Model)
+	groups := providerkit.ModelAndEffortGroups(models, selection.Model, "", agent.EffortGroupLabel, nil)
+	return append(groups, permissionGroup(defaultPermissionMode), thinkingGroup(thinkingAuto), agentTeamsGroup(agentTeamsOn)), nil
+}
 
 // Start starts a private Cline hub daemon, connects to it, and opens the
 // agent's session on it.

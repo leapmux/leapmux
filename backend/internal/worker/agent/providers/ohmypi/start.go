@@ -14,8 +14,10 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -84,6 +86,15 @@ func launchArgs(opts agent.Options, resume []string) []string {
 }
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog launches `omp --mode rpc-ui --no-session`, runs the startup
+// handshake to query `get_available_models`, and exits without creating a
+// session file or writing runtime extensions.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	_, groups, err := startWithMode(ctx, opts, agent.NewProbeProviderServices(), nil, true)
+	return groups, err
+}
 
 // Start starts an `omp --mode rpc-ui` process and runs the startup handshake.
 //
@@ -95,92 +106,109 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 }
 
 func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices, clock quartz.Clock) (agent.Agent, error) {
+	a, _, err := startWithMode(ctx, opts, sink, clock, false)
+	return a, err
+}
+
+func startWithMode(ctx context.Context, opts agent.Options, sink agent.ProviderServices, clock quartz.Clock, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	outputStyle, err := launchOutputStyle(opts)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 
 	registration := Registration()
 	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
 		cancel()
-		return nil, err
-	}
-	if err := opts.ValidateSessionSource(); err != nil {
-		cancel()
-		return nil, err
-	}
-	if opts.AgentDirs == nil {
-		cancel()
-		return nil, fmt.Errorf("the Oh My Pi provider requires the Worker's private agent directories")
+		return nil, nil, err
 	}
 	var (
-		resume     []string
-		forkedPath string
+		baseArgs    []string
+		forkedPath  string
+		directory   *agentdir.Dir
+		steerBridge ompSteerBridge
 	)
-	if opts.Session.IsFork() {
-		launchEnv := providerkit.FinalizeAgentEnv(os.Environ(), opts)
-		var forkErr error
-		forkedPath, forkErr = forkOhMyPiSessionFile(
-			providerkit.StoredSessionQueryForLaunch(opts.HomeDir, launchEnv),
-			opts.Session.ForkID(),
-			opts.Session.ForkSourceWorkingDir(),
-			opts.WorkingDir,
-		)
-		if forkErr != nil {
-			cancel()
-			return nil, forkErr
-		}
-		resume = []string{"--resume", forkedPath}
-	} else {
-		resume, err = resumeArgs(opts.Session.ResumeID(), opts.HomeDir)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-	}
 	removeForkedSession := func() {
 		if forkedPath != "" {
 			_ = os.Remove(forkedPath)
 		}
 	}
-	directory, err := opts.AgentDirs.New(ctx, *registration.AgentDir)
-	if err != nil {
+	failLaunch := func(err error) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
 		cancel()
 		removeForkedSession()
-		return nil, err
+		if directory != nil {
+			return nil, nil, errors.Join(err, directory.Close())
+		}
+		return nil, nil, err
 	}
-	failLaunch := func(err error) (agent.Agent, error) {
-		cancel()
-		removeForkedSession()
-		return nil, errors.Join(err, directory.Close())
-	}
-	// Native goals otherwise continue only in interactive mode. This overlay changes
-	// this process alone and leaves the user's persistent configuration untouched.
-	configPath := filepath.Join(directory.Path(), "config.yml")
-	configuration := map[string]any{"goal": map[string]any{"enabled": true, "continuationModes": []string{"rpc"}}}
-	if outputStyle != outputStyleGroup.DefaultValue {
-		configuration["personality"] = outputStyle
-	}
-	configBytes, err := json.Marshal(configuration)
-	if err != nil {
-		return failLaunch(fmt.Errorf("encode the Oh My Pi runtime configuration: %w", err))
-	}
-	if err := os.WriteFile(configPath, configBytes, 0o600); err != nil {
-		return failLaunch(fmt.Errorf("write the Oh My Pi runtime configuration: %w", err))
-	}
-	steerExtension, steerBridge, err := writeOMPSteerBridge(directory.Path())
-	if err != nil {
-		return failLaunch(err)
+	if probeOnly {
+		baseArgs = []string{"--mode", "rpc-ui", "--no-session"}
+	} else {
+		if err := opts.ValidateSessionSource(); err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		if opts.AgentDirs == nil {
+			cancel()
+			return nil, nil, fmt.Errorf("the Oh My Pi provider requires the Worker's private agent directories")
+		}
+		var resume []string
+		if opts.Session.IsFork() {
+			launchEnv := providerkit.FinalizeAgentEnv(os.Environ(), opts)
+			var forkErr error
+			forkedPath, forkErr = forkOhMyPiSessionFile(
+				providerkit.StoredSessionQueryForLaunch(opts.HomeDir, launchEnv),
+				opts.Session.ForkID(),
+				opts.Session.ForkSourceWorkingDir(),
+				opts.WorkingDir,
+			)
+			if forkErr != nil {
+				cancel()
+				return nil, nil, forkErr
+			}
+			resume = []string{"--resume", forkedPath}
+		} else {
+			resume, err = resumeArgs(opts.Session.ResumeID(), opts.HomeDir)
+			if err != nil {
+				cancel()
+				return nil, nil, err
+			}
+		}
+		directory, err = opts.AgentDirs.New(ctx, *registration.AgentDir)
+		if err != nil {
+			cancel()
+			removeForkedSession()
+			return nil, nil, err
+		}
+		// Native goals otherwise continue only in interactive mode. This overlay changes
+		// this process alone and leaves the user's persistent configuration untouched.
+		configPath := filepath.Join(directory.Path(), "config.yml")
+		configuration := map[string]any{"goal": map[string]any{"enabled": true, "continuationModes": []string{"rpc"}}}
+		if outputStyle != outputStyleGroup.DefaultValue {
+			configuration["personality"] = outputStyle
+		}
+		configBytes, err := json.Marshal(configuration)
+		if err != nil {
+			return failLaunch(fmt.Errorf("encode the Oh My Pi runtime configuration: %w", err))
+		}
+		if err := os.WriteFile(configPath, configBytes, 0o600); err != nil {
+			return failLaunch(fmt.Errorf("write the Oh My Pi runtime configuration: %w", err))
+		}
+		var steerExtension string
+		steerExtension, steerBridge, err = writeOMPSteerBridge(directory.Path())
+		if err != nil {
+			return failLaunch(err)
+		}
+		baseArgs = append(launchArgs(opts, resume), "--config", configPath, "--extension", steerExtension)
 	}
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:        opts.Shell,
 		LoginShell:   opts.LoginShell,
 		Launch:       launchSpec,
 		StripEnvKeys: terminalIdentityEnvKeys,
-		BaseArgs:     append(launchArgs(opts, resume), "--config", configPath, "--extension", steerExtension),
+		BaseArgs:     baseArgs,
 		WorkingDir:   opts.WorkingDir,
 	})
 	if err != nil {
@@ -223,7 +251,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	}
 	a.sessionMu.Lock()
 	err = a.handshake(opts.EffectiveStartupTimeout())
-	if err == nil {
+	if err == nil && !probeOnly {
 		if value := opts.Options[OptionFastMode]; value != "" {
 			a.Mu.Lock()
 			current := strconv.FormatBool(a.fastMode)
@@ -236,7 +264,12 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	a.sessionMu.Unlock()
 	if err != nil {
 		cleanup()
-		return nil, a.FormatStartupError("", err)
+		return nil, nil, a.FormatStartupError("", err)
+	}
+	if probeOnly {
+		groups := a.OptionGroups()
+		cleanup()
+		return nil, groups, nil
 	}
 
 	a.Mu.Lock()
@@ -249,7 +282,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	a.sink.BroadcastStatusActive(sessionID)
 	a.startupSnapshot.Store(false)
 	a.refreshSessionStatsAsync()
-	return a, nil
+	return a, nil, nil
 }
 
 // handshake performs the native startup steps in order:

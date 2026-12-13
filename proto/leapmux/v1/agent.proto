@@ -77,6 +77,9 @@ service WorkerAgentService {
   rpc ListAvailableProviders(ListAvailableProvidersRequest) returns (ListAvailableProvidersResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
+  rpc RefreshProviderOptionCatalog(RefreshProviderOptionCatalogRequest) returns (RefreshProviderOptionCatalogResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
   rpc ListAgentSessions(ListAgentSessionsRequest) returns (ListAgentSessionsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
@@ -1704,6 +1707,17 @@ message ListAvailableProvidersResponse {
   repeated AvailableAgentProvider providers = 1;
 }
 
+// RefreshProviderOptionCatalog probes one provider's live model, effort, and
+// mode catalog on demand, updates the Worker's persisted cache, and returns the
+// refreshed provider record in the same shape as ListAvailableProviders.
+message RefreshProviderOptionCatalogRequest {
+  AgentProvider provider = 1;
+}
+
+message RefreshProviderOptionCatalogResponse {
+  AvailableAgentProvider provider = 1;
+}
+
 message AvailableAgentProvider {
   AgentProvider provider = 1;
   // Presets registered by the provider, with their resolved option deltas so
@@ -1719,6 +1733,10 @@ message AvailableAgentProvider {
   // to static registry defaults. Each group's current_value reflects the
   // resolved fresh-session launch default (empty for unset effort).
   repeated AvailableOptionGroup option_groups = 7;
+  // True when the Worker can probe this provider on demand for a live model,
+  // effort, or mode catalog. False for static-only providers (such as Amp and
+  // fast-agent) that report no dynamic catalog.
+  bool supports_catalog_refresh = 8;
 }
 
 // ListAgentSessions offers the sessions a user can resume in one working

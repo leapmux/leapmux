@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -78,6 +80,15 @@ var codexOptedOutNotificationMethods = []string{
 }
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog launches `codex app-server`, runs `initialize` + `model/list` +
+// permission discovery, and exits without calling `thread/start` so no empty
+// Codex session rollout is created.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	_, groups, err := startCodex(ctx, opts, agent.NewProbeProviderServices(), true)
+	return groups, err
+}
 
 // codexInitializeParams builds the `initialize` request: the client identity
 // and the capabilities the worker opts into or out of.
@@ -93,10 +104,15 @@ func codexInitializeParams() map[string]interface{} {
 
 // Start starts a Codex agent process and performs the JSON-RPC handshake.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	a, _, err := startCodex(ctx, opts, sink, false)
+	return a, err
+}
+
+func startCodex(ctx context.Context, opts agent.Options, sink agent.ProviderServices, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	if err := opts.ValidateSessionSource(); err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Codex doesn't have third-party provider detection or model/effort
@@ -105,7 +121,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:        opts.Shell,
@@ -119,7 +135,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	})
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	cmd := prepared.Cmd
 
@@ -131,7 +147,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
@@ -153,7 +169,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.sink = agent.NewModelProgressResetSink(a.sink)
 
 	if err := a.StartCmd(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Drain stderr in background.
@@ -174,17 +190,17 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	initParams, err := json.Marshal(codexInitializeParams())
 	if err != nil {
 		cleanup()
-		return nil, fmt.Errorf("marshal initialize params: %w", err)
+		return nil, nil, fmt.Errorf("marshal initialize params: %w", err)
 	}
 	if _, err := a.SendRequest("initialize", json.RawMessage(initParams), timeout); err != nil {
 		cleanup()
-		return nil, a.FormatStartupError("initialize", err)
+		return nil, nil, a.FormatStartupError("initialize", err)
 	}
 
 	// 2. Send "initialized" notification.
 	if err := a.SendNotification("initialized", nil); err != nil {
 		cleanup()
-		return nil, a.FormatStartupError("initialized notification", err)
+		return nil, nil, a.FormatStartupError("initialized notification", err)
 	}
 	// Model discovery needs no thread. Its result can arrive during permission discovery or the thread handshake.
 	modelCatalog := make(chan []*agent.ModelInfo, 1)
@@ -193,13 +209,27 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	// 3. Learn which permission profiles and modes Codex allows, and settle the stored
 	// values against them before thread/start sends them.
 	permissions := a.discoverPermissions(opts.WorkingDir, timeout)
+	if probeOnly {
+		models := <-modelCatalog
+		if len(models) == 0 {
+			cleanup()
+			return nil, nil, errors.New("codex model discovery returned no models")
+		}
+		a.Mu.Lock()
+		a.availableModels = models
+		a.reconcileModelCatalog()
+		a.Mu.Unlock()
+		groups := a.OptionGroups()
+		cleanup()
+		return nil, groups, nil
+	}
 	a.Mu.Lock()
 	presetErr := opts.CheckRequiredPermissionPreset(a.selectablePermissionValueLocked(permissions))
 	a.Mu.Unlock()
 	if presetErr != nil {
 		cleanup()
 		<-modelCatalog
-		return nil, presetErr
+		return nil, nil, presetErr
 	}
 
 	// 4. Send "thread/start", "thread/resume", or "thread/fork" request.
@@ -248,7 +278,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		cleanup()
 		// Stop ends the pending model request before this join.
 		<-modelCatalog
-		return nil, a.FormatStartupError(threadMethod, err)
+		return nil, nil, a.FormatStartupError(threadMethod, err)
 	}
 	if err := opts.CheckRequiredPermissionPreset(func(id string) string {
 		if value := thread.settings[id]; value != nil {
@@ -259,7 +289,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		a.resumingThread.Store(false)
 		cleanup()
 		<-modelCatalog
-		return nil, &agent.PermissionPresetSessionError{ResumeHandle: thread.ID, Err: err}
+		return nil, nil, &agent.PermissionPresetSessionError{ResumeHandle: thread.ID, Err: err}
 	}
 	// Under the lock: the read loop has been running since before the handshake
 	// and reads threadID through isMainThreadID on every routed notification.
@@ -288,7 +318,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	// default when no configuration sets one, as the observed level only.
 	a.publishSettings()
 
-	return a, nil
+	return a, nil, nil
 }
 
 // codexBaseArgs launches one independently owned app-server process per

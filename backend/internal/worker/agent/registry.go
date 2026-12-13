@@ -19,6 +19,10 @@ import (
 // StartFunc starts one agent of a provider.
 type StartFunc func(ctx context.Context, opts Options, sink ProviderServices) (Agent, error)
 
+// CatalogProbeFunc discovers a provider's live option-group catalog without
+// leaving a persistent session behind.
+type CatalogProbeFunc func(ctx context.Context, opts Options) ([]*leapmuxv1.AvailableOptionGroup, error)
+
 // DirectorySupport reports the operations that can carry additional roots.
 // CheckAtStart requires verification by the running provider.
 // NoCommaOrOuterSpace rejects paths containing commas or surrounding whitespace
@@ -79,6 +83,14 @@ type Registration struct {
 	Plugin Provider
 	// Start starts one agent of the provider.
 	Start StartFunc
+	// ProbeCatalog discovers the provider's live option-group catalog without
+	// leaving a persistent session behind. When nil (and StaticCatalogOnly is
+	// false), Manager.ProbeProviderOptionCatalog runs an ephemeral Start +
+	// OptionGroups + Stop cycle in an empty temp directory.
+	ProbeCatalog CatalogProbeFunc
+	// StaticCatalogOnly marks a provider whose option catalog is entirely
+	// static (no live models or options to probe on demand).
+	StaticCatalogOnly bool
 	// Locator supplies a shared candidate list or resolver for availability and launch.
 	Locator launch.Locator
 	// DefaultModels is the static model catalog served before a running agent
