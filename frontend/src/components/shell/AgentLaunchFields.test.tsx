@@ -263,10 +263,10 @@ describe('AgentLaunchFields directory support', () => {
     fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`))
     expect(await screen.findByText('Change provider or use only the primary folder.')).toBeInTheDocument()
     expect(screen.getByText('/primary')).toBeInTheDocument()
-    expect(screen.getByText('/additional')).toBeInTheDocument()
+    expect(screen.getByTestId('additional-directory')).toHaveTextContent('/additional')
     expect(submit).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Use primary only' }))
-    expect(screen.queryByText('/additional')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('additional-directory')).not.toBeInTheDocument()
     expect(submit).toBeEnabled()
   })
 
@@ -425,6 +425,7 @@ describe('AgentLaunchFields startup options', () => {
 
     await waitFor(() => expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('Muse'))
     fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    fireEvent.click(screen.getByTestId(`launcher-provider-toggle-${AgentProvider.CLAUDE_CODE}`))
     fireEvent.click(screen.getByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-claude-opus-4-6`))
 
     expect(launch.form.provider).toBe(AgentProvider.CLAUDE_CODE)

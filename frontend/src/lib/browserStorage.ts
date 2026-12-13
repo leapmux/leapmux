@@ -120,6 +120,7 @@ export type { KeyInvalidationChange, StorageWrite } from './browserStorageDb'
 /** Long-lived localStorage singletons (exact-match in the key registry). */
 export const KEY_BROWSER_PREFS = 'browser-prefs'
 export const KEY_MRU_AGENT_PROVIDERS = 'mru-agent-providers'
+export const KEY_MRU_LAUNCHER_MODELS = 'mru-launcher-models'
 export const KEY_KEY_PINS = 'key-pins'
 /**
  * The key pin store's removal revision: a counter that every pin removal
@@ -325,6 +326,13 @@ export const LOCAL_KEY_SPECS = {
   // `sync`: read from `useMruProviders.mruProviders()`, a plain accessor the
   // render path calls, and from the synchronous `pickDefaultProvider`.
   [KEY_MRU_AGENT_PROVIDERS]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: YEAR_MS,
+    access: 'sync',
+  },
+  // `sync`: read inside `LauncherModelPicker` when opening the model menu.
+  [KEY_MRU_LAUNCHER_MODELS]: {
     match: 'exact',
     scope: 'account',
     ttlMs: YEAR_MS,

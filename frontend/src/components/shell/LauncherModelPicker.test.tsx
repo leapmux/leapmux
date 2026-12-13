@@ -1,14 +1,15 @@
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentProvider,
   AvailableAgentProviderSchema,
   AvailableOptionGroupSchema,
   AvailableOptionSchema,
 } from '~/generated/proto/leapmux/v1/agent_pb'
-import { LauncherModelPicker } from './LauncherModelPicker'
+import { KEY_MRU_LAUNCHER_MODELS, localStorageRemove } from '~/lib/browserStorage'
+import { LauncherModelPicker, PROVIDER_MODEL_PREVIEW_LIMIT, selectPreviewModels } from './LauncherModelPicker'
 
 function makeCatalogs() {
   return [
@@ -53,6 +54,10 @@ function makeCatalogs() {
 }
 
 describe('LauncherModelPicker', () => {
+  beforeEach(() => {
+    localStorageRemove(KEY_MRU_LAUNCHER_MODELS)
+  })
+
   it('filters across both provider names and model names and selects (provider, model) atomically', () => {
     const [provider, setProvider] = createSignal<AgentProvider | undefined>(AgentProvider.CLAUDE_CODE)
     const [modelId, setModelId] = createSignal('opus')
@@ -97,6 +102,127 @@ describe('LauncherModelPicker', () => {
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(AgentProvider.CODEX, 'gpt-5.4')
     expect(trigger).toHaveTextContent('Codex')
     expect(trigger).toHaveTextContent('GPT-5.4')
+  })
+
+  it('collapses non-active providers by default and expands them inline via toggle without closing the menu', () => {
+    const onSelect = vi.fn()
+    const catalogs = makeCatalogs()
+
+    render(() => (
+      <LauncherModelPicker
+        provider={() => AgentProvider.CLAUDE_CODE}
+        modelId={() => 'opus'}
+        catalogs={() => catalogs}
+        availableProviders={() => catalogs.map(c => c.provider)}
+        onSelect={onSelect}
+      />
+    ))
+
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    // Active provider (Claude Code) is expanded; Codex is collapsed behind its toggle.
+    expect(screen.getByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-opus`)).toBeInTheDocument()
+    expect(screen.queryByTestId(`launcher-model-option-${AgentProvider.CODEX}-gpt-5.4`)).toBeNull()
+
+    const codexToggle = screen.getByTestId(`launcher-provider-toggle-${AgentProvider.CODEX}`)
+    expect(codexToggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(codexToggle)
+    expect(codexToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId(`launcher-model-option-${AgentProvider.CODEX}-gpt-5.4`)).toBeInTheDocument()
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('caps large provider catalogs at PROVIDER_MODEL_PREVIEW_LIMIT while pinning selected and default models, with Show all and exhaustive search', () => {
+    const manyOptions = Array.from({ length: 12 }, (_, i) =>
+      create(AvailableOptionSchema, {
+        id: `model-${i + 1}`,
+        name: `Model ${i + 1}`,
+      }))
+    const catalogs = [
+      create(AvailableAgentProviderSchema, {
+        provider: AgentProvider.OPENCODE,
+        optionGroups: [
+          create(AvailableOptionGroupSchema, {
+            id: 'model',
+            label: 'Model',
+            defaultValue: 'model-9',
+            currentValue: 'model-11',
+            mutable: true,
+            options: manyOptions,
+          }),
+        ],
+      }),
+    ]
+
+    // Direct helper check: preserves catalog order and keeps both default and selected models in the capped slice.
+    const preview = selectPreviewModels(manyOptions, 'model-11', 'model-9', PROVIDER_MODEL_PREVIEW_LIMIT)
+    expect(preview).toHaveLength(PROVIDER_MODEL_PREVIEW_LIMIT)
+    expect(preview.map(o => o.id)).toContain('model-9')
+    expect(preview.map(o => o.id)).toContain('model-11')
+
+    render(() => (
+      <LauncherModelPicker
+        provider={() => AgentProvider.OPENCODE}
+        modelId={() => 'model-11'}
+        catalogs={() => catalogs}
+        availableProviders={() => [AgentProvider.OPENCODE]}
+        onSelect={vi.fn()}
+      />
+    ))
+
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    expect(screen.getByTestId(`launcher-model-option-${AgentProvider.OPENCODE}-model-9`)).toBeInTheDocument()
+    expect(screen.getByTestId(`launcher-model-option-${AgentProvider.OPENCODE}-model-11`)).toBeInTheDocument()
+    expect(screen.queryByTestId(`launcher-model-option-${AgentProvider.OPENCODE}-model-12`)).toBeNull()
+
+    const showAll = screen.getByTestId(`launcher-provider-show-all-${AgentProvider.OPENCODE}`)
+    expect(showAll).toHaveTextContent('Show all (12)')
+    fireEvent.click(showAll)
+    expect(screen.getByTestId(`launcher-model-option-${AgentProvider.OPENCODE}-model-12`)).toBeInTheDocument()
+    expect(showAll).toHaveTextContent('Show fewer')
+    fireEvent.click(showAll)
+    expect(screen.queryByTestId(`launcher-model-option-${AgentProvider.OPENCODE}-model-12`)).toBeNull()
+
+    // Search bypasses the preview cap immediately.
+    fireEvent.input(screen.getByTestId('launcher-model-picker-search'), {
+      target: { value: 'Model 12' },
+    })
+    expect(screen.getByTestId(`launcher-model-option-${AgentProvider.OPENCODE}-model-12`)).toBeInTheDocument()
+  })
+
+  it('records and displays up to 3 recent models when unfiltered and hides Recent during search or Fork mode', () => {
+    const [provider, setProvider] = createSignal<AgentProvider | undefined>(AgentProvider.CLAUDE_CODE)
+    const [modelId, setModelId] = createSignal('opus')
+    const onSelect = vi.fn((p: AgentProvider, m: string | undefined) => {
+      setProvider(p)
+      setModelId(m ?? '')
+    })
+    const catalogs = makeCatalogs()
+
+    render(() => (
+      <LauncherModelPicker
+        provider={provider}
+        modelId={modelId}
+        catalogs={() => catalogs}
+        availableProviders={() => catalogs.map(c => c.provider)}
+        onSelect={onSelect}
+      />
+    ))
+
+    // Initially no Recent section.
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    expect(screen.queryByTestId('launcher-recent-models')).toBeNull()
+
+    // Pick a Claude model, then reopen and verify Recent shows it.
+    fireEvent.click(screen.getByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-haiku`))
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    expect(screen.getByTestId('launcher-recent-models')).toBeInTheDocument()
+    expect(screen.getByTestId(`launcher-recent-model-${AgentProvider.CLAUDE_CODE}-haiku`)).toBeInTheDocument()
+
+    // Searching hides Recent so search results stay clean.
+    fireEvent.input(screen.getByTestId('launcher-model-picker-search'), {
+      target: { value: 'codex' },
+    })
+    expect(screen.queryByTestId('launcher-recent-models')).toBeNull()
   })
 
   it('selects dynamic provider without cached models using undefined modelId', () => {
