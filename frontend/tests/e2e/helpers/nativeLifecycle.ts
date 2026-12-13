@@ -492,7 +492,7 @@ export async function exerciseSessionResume(
   await closeNativeAgentAndWait(context, before.id)
   await tabById(context.page, keeper).click()
   await currentNativeAgent(context)
-  await reopenFromSessionPicker(context.page, { provider: context.provider, workingDir: storedDir, sessionId: before.agentSessionId })
+  await reopenFromSessionPicker(context.page, { provider: context.provider, workingDir: storedDir, sessionId: before.resumeHandle || before.agentSessionId })
   if (options.resumeEvidence)
     await options.resumeEvidence({ phase: 'opened', prior: before })
   const reopened = await expectReopenedNativeAgent(context, before, [before.id, keeper])

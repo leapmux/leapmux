@@ -2,6 +2,7 @@ package goose
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -27,6 +28,9 @@ const (
 )
 
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+	if a.IsStopped() {
+		return agent.NativeInputReceipt{}, errors.New("agent is stopped")
+	}
 	content, attachments := request.Content, request.Attachments
 	method, active, sessionID, runID := a.SteerTarget()
 	if method == "" {
@@ -35,13 +39,30 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if !active || runID == "" {
 		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 	}
+	plan, blocks, err := a.PlanPDFPromptBlocks(content, attachments, (gooseProvider{}).ValidateAttachment)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
 	params, err := json.Marshal(map[string]any{
 		"sessionId":     sessionID,
 		"expectedRunId": runID,
-		"prompt":        acp.BuildPromptBlocks(content, agent.ClassifyAttachments(attachments)),
+		"prompt":        blocks,
 	})
 	if err != nil {
 		return agent.NativeInputReceipt{}, fmt.Errorf("marshal ACP steer params: %w", err)
+	}
+	if err := plan.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	if a.IsStopped() {
+		return agent.NativeInputReceipt{}, errors.New("agent is stopped")
+	}
+	currentMethod, currentActive, currentSessionID, currentRunID := a.SteerTarget()
+	if currentMethod == "" {
+		return agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported
+	}
+	if !currentActive || currentMethod != method || currentSessionID != sessionID || currentRunID != runID {
+		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 	}
 	if request.InputID == "" || request.AttemptID == "" {
 		if _, err := a.SendRequest(method, params, a.APITimeout()); err != nil {

@@ -222,7 +222,7 @@ func TestKimiGoalActions(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(bodies[i]), &body))
 			assert.Equal(t, control, body.Config[kimiConfigGoalControl])
 		}
-		assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), kimiActionAbort)), "an idle goal needs no abort")
+		assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), kimiActionCancel)), "an idle goal needs no abort")
 		assert.Equal(t, []bool{true}, rig.sink.GoalClearSnapshots(), "the initial snapshot clears once; a cancel waits for the native goal update")
 	})
 
@@ -245,10 +245,10 @@ func TestKimiGoalActions(t *testing.T) {
 		native := &kimiOutputRig{agent: rig.agent, sink: rig.sink}
 		native.conversationFrame(t, `{"type":"turn.started","turn":{"turn_id":"t0","ordinal":0,"kind":"agent","status":"running","started_at":"2026-11-18T00:00:00Z","steps":[]}}`)
 		native.conversationFrame(t, `{"type":"item.ended","turn_id":"t0","item":{"type":"user_message","item_id":"goal-opener","status":"ended","outcome":"completed","created_at":"2026-11-18T00:00:00Z","prompt_ids":[],"placement":"opener","origin":{"kind":"goal"},"text":"Continue the release goal.","attachments":[],"skills":[]}}`)
-		rig.fake.reply("POST "+kimiSessionPath(rig.sessionID(), kimiActionAbort), fakeKapReply{Code: 50000, Msg: "no turn"})
+		rig.fake.reply("POST "+kimiSessionPath(rig.sessionID(), kimiActionCancel), fakeKapReply{Code: 50000, Msg: "no turn"})
 		_, err := rig.agent.PerformGoalAction(agent.GoalActionPause, "")
 		require.NoError(t, err, "the goal is paused, which is what the reader asked for")
-		assert.Len(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), kimiActionAbort)), 1)
+		assert.Len(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), kimiActionCancel)), 1)
 	})
 
 	t.Run("a resume the server refuses fails", func(t *testing.T) {
@@ -279,7 +279,7 @@ func TestKimiGoalActions(t *testing.T) {
 		native.conversationFrame(t, `{"type":"item.ended","turn_id":"t0","item":{"type":"user_message","item_id":"goal-opener","status":"ended","outcome":"completed","created_at":"2026-11-18T00:00:00Z","prompt_ids":[],"placement":"opener","origin":{"kind":"goal"},"text":"Continue the release goal.","attachments":[],"skills":[]}}`)
 		_, err := rig.agent.PerformGoalAction(agent.GoalActionPause, "")
 		require.NoError(t, err)
-		assert.Len(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), kimiActionAbort)), 1)
+		assert.Len(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), kimiActionCancel)), 1)
 	})
 
 	// The server removes a goal by itself once it completes, so a Clear or a Set

@@ -3,6 +3,8 @@ package muse
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -201,6 +204,66 @@ func TestUnknownFinalBackgroundShellStatusEndsWithoutAnOutcome(t *testing.T) {
 }
 
 func TestChildCommandsKeepUncertainIdentityUntilConfirmed(t *testing.T) {
+	t.Parallel()
+	t.Run("interrupt and input retries have separate owners", func(t *testing.T) {
+		t.Parallel()
+		a, _ := testAgent(t)
+		child := &sessionState{childKey: "key", childID: "child-agent", parentSessionID: "session", subagentID: "native-child", childViewPrefix: childViewPrefixReady}
+		a.sessions["child"] = child
+		a.viewWork.CloseAndWait()
+		var ids []string
+		var accept bool
+		a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+			var params map[string]any
+			require.NoError(t, json.Unmarshal(raw, &params))
+			id := params["commandId"].(string)
+			ids = append(ids, id)
+			if method == methodChildInterrupt {
+				assert.NotContains(t, params, "turnId")
+				assert.NotContains(t, params, "expectedTurnId")
+			}
+			if accept {
+				return agenttest.RPCReply{Result: json.RawMessage(`{"commandId":"` + id + `","status":"accepted"}`)}
+			}
+			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+		}})
+		send := func() {
+			require.ErrorIs(t, agenttest.SendChildInput(a, "key", agent.ChildInput{InputID: "in", Content: "note"}), agent.ErrDeliveryUncertain)
+		}
+		stop := func() {
+			err := a.InterruptChild("key", agent.StopContext{})
+			if accept {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
+			}
+		}
+		send()
+		stop()
+		stop()
+		send()
+		stop()
+		accept = true
+		stop()
+		accept = false
+		send()
+		stop()
+		child.turnID = "A"
+		stop()
+		stop()
+		child.nativeTurn = childNativeTurnState{known: true, turnID: "B"}
+		stop()
+		require.Len(t, ids, 11)
+		assert.Equal(t, ids[0], ids[3])
+		assert.Equal(t, ids[0], ids[6])
+		assert.Equal(t, ids[1], ids[2])
+		assert.NotEqual(t, ids[2], ids[4])
+		assert.Equal(t, ids[4], ids[5])
+		assert.NotEqual(t, ids[5], ids[7])
+		assert.NotEqual(t, ids[7], ids[8])
+		assert.Equal(t, ids[8], ids[9])
+		assert.NotEqual(t, ids[9], ids[10])
+	})
 	for _, operation := range []string{"send", "steer", "interrupt"} {
 		t.Run(operation, func(t *testing.T) {
 			a, _ := testAgent(t)
@@ -327,27 +390,58 @@ func TestChildInputValidatesBeforeNativeAdmission(t *testing.T) {
 }
 
 func TestChildCommandIdentityChangesWithInputAndConfirmedRefusal(t *testing.T) {
-	a, _ := testAgent(t)
-	a.sessions["child"] = &sessionState{childKey: "key", childID: "child-agent", parentSessionID: "session", subagentID: "native-child", childViewPrefix: childViewPrefixReady}
-	a.viewWork.CloseAndWait()
-	var ids []string
-	a.SetStdinForTest(&museTestPeer{agent: a, reply: func(_ string, raw json.RawMessage) agenttest.RPCReply {
-		var p map[string]any
-		require.NoError(t, json.Unmarshal(raw, &p))
-		ids = append(ids, p["commandId"].(string))
-		if len(ids) <= 2 {
-			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
-		}
-		return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32602,"message":"invalid input"}`)}
-	}})
-	require.ErrorIs(t, agenttest.SendChildInput(a, "key", agent.ChildInput{Content: "one"}), agent.ErrDeliveryUncertain)
-	require.ErrorIs(t, agenttest.SendChildInput(a, "key", agent.ChildInput{Content: "two"}), agent.ErrDeliveryUncertain)
-	require.Error(t, agenttest.SendChildInput(a, "key", agent.ChildInput{Content: "two"}))
-	require.Error(t, agenttest.SendChildInput(a, "key", agent.ChildInput{Content: "two"}))
-	require.Len(t, ids, 4)
-	assert.NotEqual(t, ids[0], ids[1])
-	assert.Equal(t, ids[1], ids[2])
-	assert.NotEqual(t, ids[2], ids[3])
+	t.Parallel()
+	for _, change := range []string{"text", "PDF bytes", "PDF target"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			a, _ := testAgent(t)
+			a.opts.WorkingDir = t.TempDir()
+			child := &sessionState{childKey: "key", childID: "child-agent", parentSessionID: "session", subagentID: "native-child", childViewPrefix: childViewPrefixReady}
+			a.sessions["child"] = child
+			a.viewWork.CloseAndWait()
+			var ids, bodies []string
+			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(_ string, raw json.RawMessage) agenttest.RPCReply {
+				var params struct{ CommandID, SubagentID, Body string }
+				require.NoError(t, json.Unmarshal(raw, &params))
+				assert.Equal(t, child.subagentID, params.SubagentID)
+				ids = append(ids, params.CommandID)
+				bodies = append(bodies, params.Body)
+				if len(ids) <= 2 {
+					return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+				}
+				return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32602,"message":"invalid input"}`)}
+			}})
+			input := agent.ChildInput{Content: "one", InputID: "input"}
+			if change != "text" {
+				input.Attachments = []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
+			}
+			send := func() error { return agenttest.SendChildInput(a, "key", input) }
+			require.ErrorIs(t, send(), agent.ErrDeliveryUncertain)
+			switch change {
+			case "text":
+				input.Content = "two"
+			case "PDF bytes":
+				input.Attachments[0].Data[0]++
+			case "PDF target":
+				child.subagentID = "replacement"
+			}
+			require.ErrorIs(t, send(), agent.ErrDeliveryUncertain)
+			for range 2 {
+				err := send()
+				require.ErrorContains(t, err, "invalid input")
+				require.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
+			}
+			require.Len(t, ids, 4)
+			assert.NotEqual(t, ids[0], ids[1])
+			assert.Equal(t, ids[1], ids[2])
+			assert.NotEqual(t, ids[2], ids[3])
+			assert.NotEqual(t, bodies[0], bodies[1])
+			assert.Equal(t, bodies[1], bodies[2])
+			if change != "text" {
+				assert.NotEqual(t, bodies[2], bodies[3])
+			}
+		})
+	}
 }
 
 func TestChildViewRefreshBuffersLiveOverlapBeforeItsStoredPrefix(t *testing.T) {
@@ -832,6 +926,181 @@ func TestChildInputCleansUpUnprovedCommandOnRPCFailure(t *testing.T) {
 			a.retireHost(agent.MessageCompletionInterrupted)
 			assert.Empty(t, childSink.NativeReplyRetirements())
 			assert.Empty(t, childSink.SteerResolutions())
+		})
+	}
+}
+
+func TestPDFChildDelivery(t *testing.T) {
+	t.Parallel()
+	for _, steer := range []bool{false, true} {
+		t.Run(fmt.Sprint(steer), func(t *testing.T) {
+			t.Parallel()
+			a, root := testAgent(t)
+			a.opts.WorkingDir = t.TempDir()
+			childSink := root.Child("child-agent")
+			child := &sessionState{sink: a.sink.ChildSink("child-agent"), childKey: "key", childID: "child-agent", parentSessionID: "session", subagentID: "native-child", childViewPrefix: childViewPrefixReady}
+			if steer {
+				child.turnID = "active"
+			}
+			a.sessions["child"] = child
+			a.viewWork.CloseAndWait()
+			var calls int
+			var ids, bodies []string
+			var uncertain bool
+			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+				calls++
+				var p struct{ Body, CommandID, SubagentID string }
+				require.NoError(t, json.Unmarshal(raw, &p))
+				assert.Equal(t, "native-child", p.SubagentID)
+				if method != methodChildInterrupt {
+					ids = append(ids, p.CommandID)
+					bodies = append(bodies, p.Body)
+					require.NoError(t, agenttest.CheckPDFPrompt(a.opts.WorkingDir, p.Body))
+				}
+				if uncertain {
+					return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+				}
+				return agenttest.RPCReply{Result: json.RawMessage(`{"commandId":"` + p.CommandID + `","status":"accepted"}`)}
+			}})
+			inputID := "input"
+			dispatch := func(text string, files []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+				if steer {
+					return a.SteerChildInput("key", agent.SteerRequest{InputID: inputID, AttemptID: "try", Content: text, Attachments: files})
+				}
+				result, err := a.SendChildInput("key", agent.ChildInput{InputID: inputID, Content: text, Attachments: files})
+				return result.NativeReceipt, err
+			}
+			send := func(text string, files []*leapmuxv1.Attachment) error {
+				_, err := dispatch(text, files)
+				return err
+			}
+			sendInitial := func(text string, files []*leapmuxv1.Attachment) error {
+				receipt, err := dispatch(text, files)
+				if err != nil {
+					require.Empty(t, receipt)
+					require.Zero(t, calls)
+					require.Empty(t, child.childInputCommands)
+					require.Empty(t, a.uncertainChildCommands)
+					require.Empty(t, a.uncertainChildInterrupts)
+					require.Empty(t, childSink.TurnStates())
+					require.Empty(t, childSink.NativeReplyRetirements())
+					require.Empty(t, childSink.SteerResolutions())
+				}
+				return err
+			}
+			require.ErrorContains(t, sendInitial("", []*leapmuxv1.Attachment{agenttest.PDFAttachment(), {Filename: "shot.png", Data: []byte{1}}}), "text attachments only")
+			agenttest.PDFDispatch(t, a.opts.WorkingDir, true, sendInitial)
+			require.Equal(t, 1, calls)
+			require.Len(t, ids, 1)
+			assert.Contains(t, bodies[0], "KEEP_TEXT")
+			uncertain = true
+			files := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
+			require.ErrorIs(t, send("", files), agent.ErrDeliveryUncertain)
+			require.ErrorIs(t, a.InterruptChild("key", agent.StopContext{}), agent.ErrDeliveryUncertain)
+			require.ErrorIs(t, send("", files), agent.ErrDeliveryUncertain)
+			assert.Equal(t, ids[1], ids[2])
+			assert.Equal(t, bodies[1], bodies[2])
+			dirs, err := os.ReadDir(filepath.Join(a.opts.WorkingDir, ".leapmux", "uploads", "pdfs"))
+			require.NoError(t, err)
+			assert.Len(t, dirs, 2)
+			inputID = "second"
+			require.ErrorIs(t, send("", files), agent.ErrDeliveryUncertain)
+			assert.NotEqual(t, ids[2], ids[3])
+			assert.NotEqual(t, bodies[2], bodies[3])
+			uncertain = false
+			require.NoError(t, send("", files))
+			assert.Equal(t, ids[3], ids[4])
+			require.NoError(t, send("", files))
+			assert.NotEqual(t, ids[4], ids[5])
+		})
+	}
+}
+
+func TestPDFInputRechecksMuseRoute(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"child busy", "child idle", "child turn replaced", "child projection", "child stopped", "root busy", "root replaced", "root stopped", "root steer session retired"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			a, _ := testAgent(t)
+			a.viewWork.CloseAndWait()
+			a.opts.WorkingDir = t.TempDir()
+			child := &sessionState{childKey: "key", childID: "child-agent", parentSessionID: "session", subagentID: "native-child", childViewPrefix: childViewPrefixReady}
+			if change == "child idle" {
+				child.turnID = "active"
+			}
+			if change == "child turn replaced" {
+				child.turnID = "active"
+				child.nativeTurn = childNativeTurnState{known: true, turnID: "active"}
+			}
+			if change == "root steer session retired" {
+				a.sessions["session"].turnID = "active"
+			}
+			a.sessions["child"] = child
+			var expected error
+			wantStopped := false
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+				switch change {
+				case "root stopped":
+					a.SetStoppedForTest(true)
+					wantStopped = true
+					return
+				case "child stopped":
+					a.SetStoppedForTest(true)
+					expected = agent.ErrChildRouteNotReady
+					return
+				}
+				a.stateMu.Lock()
+				defer a.stateMu.Unlock()
+				switch change {
+				case "child busy":
+					child.turnID = "new"
+					expected = agent.ErrAgentBusy
+				case "child idle":
+					child.nativeTurn = childNativeTurnState{known: true}
+					expected = agent.ErrNoActiveTurn
+				case "child turn replaced":
+					child.nativeTurn = childNativeTurnState{known: true, turnID: "next"}
+					expected = agent.ErrNoActiveTurn
+				case "child projection":
+					child.childViewPrefix = childViewPrefixPending
+					expected = agent.ErrChildRouteNotReady
+				case "root busy":
+					a.sessions["session"].turnID = "new"
+					expected = agent.ErrAgentBusy
+				case "root replaced":
+					a.sessionID = "replaced"
+					expected = agent.ErrInputSessionChanged
+				case "root steer session retired":
+					a.sessions["session"].retired = true
+					expected = agent.ErrNoActiveTurn
+				}
+			}))
+			requests := 0
+			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(string, json.RawMessage) agenttest.RPCReply {
+				requests++
+				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+			}})
+			files := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
+			var err error
+			switch {
+			case change == "root steer session retired":
+				_, err = a.SteerInput(agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: files})
+			case strings.HasPrefix(change, "root"):
+				_, err = a.SendInputForSession("session", "", files)
+			case change == "child idle" || change == "child turn replaced":
+				_, err = a.SteerChildInput("key", agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: files})
+			default:
+				_, err = a.SendChildInput("key", agent.ChildInput{Attachments: files})
+			}
+			if wantStopped {
+				require.ErrorContains(t, err, "stopped")
+				assert.NotErrorIs(t, err, agent.ErrInputSessionChanged)
+			} else {
+				require.Error(t, expected)
+				assert.ErrorIs(t, err, expected)
+			}
+			assert.Zero(t, requests)
+			assert.Empty(t, child.childInputCommands)
 		})
 	}
 }

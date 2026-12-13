@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/util/imageheader"
@@ -86,18 +85,18 @@ type ampSourceEstimate struct {
 // The text travels as one block and each text attachment as a block of its
 // own, delimited with its file name. Each image travels as a base64 block of
 // its detected type.
-func buildUserLine(content string, attachments []*leapmuxv1.Attachment, steer bool, requestID string) ([]byte, error) {
-	blocks := make([]any, 0, len(attachments)+1)
-	estimate := make([]ampContentEstimate, 0, len(attachments)+1)
+func buildUserLine(content string, classified []agent.ClassifiedAttachment, steer bool, requestID string) ([]byte, error) {
+	blocks := make([]any, 0, len(classified)+1)
+	estimate := make([]ampContentEstimate, 0, len(classified)+1)
 	addText := func(text string) {
 		blocks = append(blocks, textBlock{Type: contracts.AmpBlockTypeText, Text: text})
 		estimate = append(estimate, ampContentEstimate{Type: contracts.AmpBlockTypeText, Text: text})
 	}
-	if content != "" || len(attachments) == 0 {
+	if content != "" || len(classified) == 0 {
 		addText(content)
 	}
 	images := 0
-	for _, attachment := range agent.ClassifyAttachments(attachments) {
+	for _, attachment := range classified {
 		switch attachment.Kind {
 		case contracts.AttachmentMediaKindText:
 			addText(providerkit.BuildInlineTextAttachmentBlock(attachment))
@@ -108,7 +107,7 @@ func buildUserLine(content string, attachments []*leapmuxv1.Attachment, steer bo
 			}
 			images++
 			if images > maxImagesPerLine {
-				return nil, fmt.Errorf("the message holds %d images, and Amp takes at most %d in one message", countImages(attachments), maxImagesPerLine)
+				return nil, fmt.Errorf("the message holds %d images, and Amp takes at most %d in one message", countImages(classified), maxImagesPerLine)
 			}
 			data := base64.StdEncoding.EncodeToString(attachment.Data)
 			blocks = append(blocks, imageBlock{Type: blockTypeImage, Source: imageSource{Type: imageSourceBase64, MediaType: mediaType, Data: data}})
@@ -118,7 +117,7 @@ func buildUserLine(content string, attachments []*leapmuxv1.Attachment, steer bo
 				Source:     &ampSourceEstimate{Type: imageSourceBase64, MediaType: mediaType, Data: data},
 			})
 		default:
-			// ValidateAttachment refused these before the queue accepted them.
+			// The native line must never receive an unprepared PDF or another binary.
 			return nil, providerkit.ValidateTextAndImageAttachment("Amp", attachment)
 		}
 	}
@@ -138,9 +137,9 @@ func buildUserLine(content string, attachments []*leapmuxv1.Attachment, steer bo
 }
 
 // countImages counts the image attachments of one message.
-func countImages(attachments []*leapmuxv1.Attachment) int {
+func countImages(classified []agent.ClassifiedAttachment) int {
 	count := 0
-	for _, attachment := range agent.ClassifyAttachments(attachments) {
+	for _, attachment := range classified {
 		if attachment.Kind == contracts.AttachmentMediaKindImage {
 			count++
 		}
@@ -148,20 +147,16 @@ func countImages(attachments []*leapmuxv1.Attachment) int {
 	return count
 }
 
-// validateAttachment is the policy that ValidateAttachment states: text and
-// images, and no PDF or other binary file, because Amp's stdin line carries
-// text and image blocks alone. An image must be one Amp can read and one that
-// fits in a line by itself.
+// validateAttachment accepts text, images and saved PDFs. Each image must fit in one input line.
 func validateAttachment(attachment agent.ClassifiedAttachment) error {
-	switch attachment.Kind {
-	case contracts.AttachmentMediaKindText:
-		return nil
-	case contracts.AttachmentMediaKindImage:
+	if err := providerkit.ValidateTextImageAndPDFAttachment("Amp", attachment); err != nil {
+		return err
+	}
+	if attachment.Kind == contracts.AttachmentMediaKindImage {
 		_, err := checkImage(attachment)
 		return err
-	default:
-		return providerkit.ValidateTextAndImageAttachment("Amp", attachment)
 	}
+	return nil
 }
 
 // checkImage returns the media type of an image that Amp can take. Amp

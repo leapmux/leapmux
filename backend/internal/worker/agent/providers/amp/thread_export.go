@@ -270,16 +270,11 @@ func (a *Agent) exportContextForProc(proc *ampProcess) (context.Context, func())
 	return ctx, func() { cancel(); timer.Stop(); <-done }
 }
 
-func (a *Agent) rememberSteer(proc *ampProcess, threadID string, resolution agent.SteerResolution) (*ampSteerSubmission, error) {
+func (a *Agent) rememberSteer(proc *ampProcess, threadID string, turnGeneration uint64, resolution agent.SteerResolution) (*ampSteerSubmission, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.stopped || a.proc != proc || a.threadID != threadID || !a.turn.active || proc.ending() {
-		return nil, agent.ErrNoActiveTurn
-	}
-	select {
-	case <-proc.ProcessDone():
-		return nil, agent.ErrNoActiveTurn
-	default:
+	if err := a.checkSteerTargetLocked(proc, threadID, turnGeneration); err != nil {
+		return nil, err
 	}
 	if resolution.Receipt.InputID == "" {
 		return nil, nil
@@ -287,6 +282,19 @@ func (a *Agent) rememberSteer(proc *ampProcess, threadID string, resolution agen
 	submission := &ampSteerSubmission{threadID: threadID, resolution: resolution}
 	a.nativeSteers = append(a.nativeSteers, submission)
 	return submission, nil
+}
+
+func (a *Agent) checkSteerTargetLocked(proc *ampProcess, threadID string, turnGeneration uint64) error {
+	if a.stopped || proc == nil || a.proc != proc || a.threadID != threadID || !a.turn.active ||
+		a.turnGeneration != turnGeneration || proc.ending() {
+		return agent.ErrNoActiveTurn
+	}
+	select {
+	case <-proc.ProcessDone():
+		return agent.ErrNoActiveTurn
+	default:
+		return nil
+	}
 }
 
 // forgetUnconsumedSteer removes a failed write unless native history or

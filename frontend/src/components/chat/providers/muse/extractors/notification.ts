@@ -44,6 +44,33 @@ export function museCompactionBoundary(parsed: ParsedMessageContent): Compaction
   }
 }
 export function museNotificationEntry(payload: Record<string, unknown>): NotificationEntry[] {
+  if (payload.method === 'turn/toolBatchSubmitted') {
+    const params = museParams(payload)
+    const calls = params?.calls
+    if (!pickString(params, 'sessionId').trim() || !pickString(params, 'turnId').trim() || !Array.isArray(calls) || !calls.length
+      || calls.some(call => !isObject(call) || !pickString(call, 'callId').trim() || !pickString(call, 'tool').trim())) {
+      return []
+    }
+    return [
+      {
+        kind: 'text',
+        text: calls.length === 1
+          ? 'Muse submitted one tool call.'
+          : `Muse submitted ${calls.length} tool calls.`,
+      },
+    ]
+  }
+  if (payload.method === 'backgroundTerminal/inboxItemDrained') {
+    const params = museParams(payload)
+    const target = params?.drainTargetRunStream
+    if (!pickString(params, 'sessionId').trim() || !pickString(params, 'itemId').trim()
+      || params?.deliveryVisible !== true || !isObject(target) || target.kind !== 'run' || !pickString(target, 'id').trim()) {
+      return []
+    }
+    return [
+      { kind: 'text', text: 'Muse delivered a background result.' },
+    ]
+  }
   if (payload.method === MUSE_METHOD.SessionModelRouteUnserved) {
     const params = museParams(payload)
     const provider = pickString(params, 'installedProviderId').trim()
@@ -76,6 +103,15 @@ export function museNotificationEntry(payload: Record<string, unknown>): Notific
     })
   }
   const item = museItem(payload)
+  // Only the browser uses these parent status records. The text field holds the child's input or answer.
+  if (item?.kind === 'subagentInput' || item?.kind === 'subagentResult') {
+    const text = pickString(item, 'fallbackText').trim()
+    return text
+      ? [
+          { kind: 'text', text },
+        ]
+      : []
+  }
   if (item?.kind === MUSE_ITEM_KIND.HookRun) {
     let outcome: HookOutcome
     switch (item.status) {

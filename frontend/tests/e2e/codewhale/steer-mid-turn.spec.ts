@@ -12,7 +12,7 @@ codewhaleTest.describe('Codewhale settings', () => {
 
   codewhaleTest('shows one steer row when a steer arrives during streamed text', async ({ native }) => {
     await exerciseSteerDuringText(native, {
-      answer: 'continue',
+      answer: 'preempt',
       checkTranscript: async () => {
         await expect(messageContents(native.page).filter({ hasText: 'Steer input queued' })).toHaveCount(0)
       },

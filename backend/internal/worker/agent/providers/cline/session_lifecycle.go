@@ -509,7 +509,7 @@ func (a *Agent) applyModeChange(continuePlan bool) {
 	after, sessionID := a.settings, a.sessionID
 	continuePlan = continuePlan && err == nil && after.sessionMode() == sessionModeAct && !a.turn.interruptRequested
 	if continuePlan {
-		a.turn = turnState{active: true, steerable: true, startedAt: a.clock.Now()}
+		a.startInputTurnLocked()
 	} else {
 		a.turn = turnState{}
 	}

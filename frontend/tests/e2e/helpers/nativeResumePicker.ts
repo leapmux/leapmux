@@ -161,10 +161,11 @@ export async function resumePickerScenario(
   await waitForAgentIdle(page)
   // Read the record after the turn, for the same reason as the resumed request below.
   const originalRequest = await modelScript.requestAt(originalStep)
-  const sessionId = await retryUntilPass(async () => {
-    const stored = (await nativeAgentById(context, subjectId))?.agentSessionId ?? ''
-    expect(stored, 'the Worker stores the native session of the first turn').not.toBe('')
-    return stored
+  const stored = await retryUntilPass(async () => {
+    const agent = await nativeAgentById(context, subjectId)
+    if (!agent?.agentSessionId)
+      throw new Error('The Worker has not stored the native session of the first turn.')
+    return agent
   })
   const { answerRows: originalAnswerRows, userSequence } = await readOriginalConversationRows(context, subjectId, texts)
   // What the live transcript drew before the close is what the reopened one must
@@ -179,12 +180,12 @@ export async function resumePickerScenario(
   await reopenFromSessionPicker(page, {
     provider,
     workingDir: subjectDir,
-    sessionId,
+    sessionId: stored.resumeHandle || stored.agentSessionId,
     ...(options.sessionList
       ? { list: options.sessionList }
       : {}),
   })
-  const reopened = await expectReopenedNativeAgent(context, { agentProvider: provider, agentSessionId: sessionId }, [keeperId, subjectId])
+  const reopened = await expectReopenedNativeAgent(context, { agentProvider: provider, agentSessionId: stored.agentSessionId }, [keeperId, subjectId])
 
   expect(await countChatBubbles(page, 'user', texts.originalPrompt, userSequence)).toBe(1)
   expect(await countChatBubbles(page, 'agent', texts.originalAnswer, userSequence)).toBe(originalAnswerBubbles)

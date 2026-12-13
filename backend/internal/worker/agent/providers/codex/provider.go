@@ -32,7 +32,7 @@ func (codexProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) e
 		}
 		return nil
 	}
-	return providerkit.ValidateTextAndImageAttachment("codex", attachment)
+	return providerkit.ValidateTextImageAndPDFAttachment("codex", attachment)
 }
 
 func (p codexProvider) ResolveControlResponse(ctx agent.ControlResponseContext) agent.ControlResponseResolution {

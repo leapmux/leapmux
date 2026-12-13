@@ -1,6 +1,8 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
+import { Buffer } from 'node:buffer'
 import { describe, expect, it } from 'vitest'
-import { readCodexExecResult } from './execResult'
+import { expectPDFBytes } from '../helpers/pdfPathProof'
+import { readCodexExecResult, readCodexPDFToolResult } from './execResult'
 
 function response(output: unknown): MockModelRequestRecord {
   return {
@@ -41,6 +43,10 @@ describe('readCodexExecResult', () => {
   })
   it('preserves a genuinely unfinished native session without inventing exit zero', () => {
     expect(readCodexExecResult(response(blocks({ output: 'PARTIAL_NATIVE_OUTPUT', session_id: 42 })), 'actual-exec')).toEqual({ text: 'PARTIAL_NATIVE_OUTPUT' })
+  })
+  it('rejects an active session combined with an explicit exit code', () => {
+    expect(() => readCodexExecResult(response(blocks({ output: 'ACTUAL', session_id: 42, exit_code: 7 })), 'actual-exec'))
+      .toThrow('The native Codex execution result cannot contain an exit code and an active session.')
   })
   it('preserves an empty native output string and explicit exit zero', () => {
     expect(readCodexExecResult(response(blocks({ output: '', exit_code: 0 })), 'actual-exec')).toEqual({ text: '', exitCode: 0, failed: false })
@@ -114,5 +120,37 @@ describe('readCodexExecResult', () => {
       },
     }
     expect(() => readCodexExecResult(request, 'actual-exec')).toThrow('The native request contains 0 results for actual-exec.')
+  })
+})
+
+describe('readCodexPDFToolResult', () => {
+  it('requires completed execution even when an active receipt reports exit zero', () => {
+    expect(() => readCodexPDFToolResult(response(blocks({ output: 'PARTIAL', session_id: 42, exit_code: 0 })), 'actual-exec'))
+      .toThrow('The native Codex execution result cannot contain an exit code and an active session.')
+  })
+
+  it('rejects an active receipt with no exit code', () => {
+    expect(() => readCodexPDFToolResult(response(blocks({ output: 'PARTIAL', session_id: 42 })), 'actual-exec'))
+      .toThrow('The Codex PDF tool must finish with exit code zero.')
+  })
+
+  it('accepts a completed receipt with exit zero', () => {
+    expect(readCodexPDFToolResult(response(blocks({ output: 'COMPLETE', exit_code: 0 })), 'actual-exec'))
+      .toEqual({ text: 'COMPLETE', exitCode: 0, failed: false })
+  })
+
+  it('rejects a completed receipt with a nonzero exit code and verifies PDF payload bytes', () => {
+    const read = {
+      callId: 'actual-exec',
+      delimiter: 'PDFnonce!',
+      bytes: Buffer.from([0, 255, 1, 128]),
+    }
+    const output = 'PDFnonce!AP8BgA==PDFnonce!'
+    expect(expectPDFBytes(read, {
+      callId: read.callId,
+      ...readCodexPDFToolResult(response(blocks({ output: `${output}\n`, exit_code: 0 })), read.callId),
+    })).toEqual(read.bytes)
+    expect(() => readCodexPDFToolResult(response(blocks({ output, exit_code: 3 })), read.callId))
+      .toThrow('The Codex PDF tool must finish with exit code zero.')
   })
 })

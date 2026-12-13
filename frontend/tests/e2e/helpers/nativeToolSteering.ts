@@ -13,7 +13,7 @@ import { currentNativeAgent, nativeAgentById, nativeModelContextText, nativeMode
 import { prepareOnLiveCatalog } from './nativeSettings'
 import { bashToolCall } from './providerToolCalls'
 import { retryUntilPass } from './retryUntilPass'
-import { uniqueMarker } from './shellArguments'
+import { quotePosixShellArgument, uniqueMarker } from './shellArguments'
 import { expectSteeredReply, queuedInputRow, steerQueuedInput } from './steer'
 import { createToolOutputControl } from './toolOutputControl'
 import { answerControl, assistantBubbles, expectRowsInOrder, interruptButton, messageContents, resumePausedQueue, sendMessage, userBubbles, waitForAgentIdle, waitForControlBanner } from './ui'
@@ -204,7 +204,7 @@ export const NATIVE_TOOL_STEERING_TEXT = 'Also append the word steered to your f
  * steering message. The end of the second output is its padding (see
  * `secondLiveTail`), not its marker: a provider can keep only the start and the
  * end of a large output and drop its middle, where the second marker sits.
- * Cline does this. The command reaches the model only in base64, so the padding
+ * Cline does this. The model receives only the script path, so the padding
  * in the request can come only from the output.
  */
 export async function exerciseSteerAfterTool(context: ManagedNativeScenarioContext, options: { expectDisplayedOutput?: boolean, prepare?: () => Promise<void> } = {}): Promise<void> {
@@ -216,7 +216,7 @@ export async function exerciseSteerAfterTool(context: ManagedNativeScenarioConte
     const start = await context.modelScript.queue(
       {
         toolCalls: [
-          bashToolCall(context.provider, 'held-native-steer-tool', output.command),
+          bashToolCall(context.provider, 'held-native-steer-tool', `node ${quotePosixShellArgument(output.scriptPath)}`),
         ],
       },
       nativeTextStep(context, 'finished steered'),

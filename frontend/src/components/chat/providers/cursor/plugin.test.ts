@@ -11,11 +11,11 @@ describe('cursor provider', () => {
   const plugin = providerFor(AgentProvider.CURSOR)!
 
   // Cursor keeps the standard ACP text/image behavior and interrupts. It drops
-  // embedded blob content, so PDF and binary attachments must be refused.
+  // embedded blobs, so the Worker delivers PDFs by path and refuses other binaries.
   describeACPProviderBasics(AgentProvider.CURSOR, {
     text: true,
     image: true,
-    pdf: false,
+    pdf: true,
     audio: false,
     binary: false,
   })

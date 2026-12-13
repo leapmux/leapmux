@@ -2,6 +2,9 @@ package junie
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -11,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -353,4 +357,106 @@ func TestJunieSteerSessionMismatchDoesNotReturnOrphanedReceipt(t *testing.T) {
 	a.steerReplies.mu.Lock()
 	assert.Nil(t, a.steerReplies.active)
 	a.steerReplies.mu.Unlock()
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	// SteerInput locates the session journal using JUNIE_HOME.
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprint(mixed), func(t *testing.T) {
+			const sessionID = "session-261003-225241-1cba"
+			home := t.TempDir()
+			t.Setenv("JUNIE_HOME", home)
+			journal := filepath.Join(home, "sessions", sessionID, "events.jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(journal), 0o700))
+			require.NoError(t, os.WriteFile(journal, nil, 0o600))
+			dir := t.TempDir()
+			a, requests := acptest.NewAgentForRPCWithRequestResponder(t,
+				func() *Agent { return &Agent{} },
+				func(a *Agent) *acp.Base { return &a.Base },
+				func(request agenttest.RecordedRequest) agenttest.RPCReply {
+					assert.Equal(t, junieSteerMethod, request.Method)
+					assert.Equal(t, sessionID, request.Params["sessionId"])
+					blocks, _ := request.Params["prompt"].([]any)
+					if assert.NotEmpty(t, blocks) {
+						block, _ := blocks[0].(map[string]any)
+						text, _ := block["text"].(string)
+						assert.Equal(t, "text", block["type"])
+						assert.NoError(t, agenttest.CheckPDFPrompt(dir, text))
+					}
+					return agenttest.RPCReply{Result: json.RawMessage(`{"outcome":"injected"}`)}
+				},
+			)
+			a.SetWorkingDirForTest(dir)
+			a.SetSinkForTest(agent.NewProviderServices(&agenttest.Sink{}))
+			a.SetSessionIDForTest(sessionID)
+			a.SetPromptActiveForTest(true)
+			var accepted agent.NativeInputReceipt
+			agenttest.PDFDispatch(t, dir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+				receipt, err := a.SteerInput(agent.SteerRequest{
+					InputID: "queue-steer", AttemptID: "attempt-steer", Content: text, Attachments: files,
+				})
+				if err != nil {
+					assert.Empty(t, receipt)
+					assert.Empty(t, requests())
+					assert.False(t, a.steerReplies.hasActiveSession(sessionID))
+				} else {
+					accepted = receipt
+				}
+				return err
+			})
+			require.Equal(t, sessionID, accepted.SessionID)
+			require.NotEmpty(t, accepted.InputID)
+			recorded := requests()
+			require.Len(t, recorded, 1)
+			blocks := recorded[0].Params["prompt"].([]any)
+			if mixed {
+				require.Len(t, blocks, 2)
+				resource := blocks[1].(map[string]any)["resource"].(map[string]any)
+				assert.Equal(t, "KEEP_TEXT", resource["text"])
+				assert.NotContains(t, resource, "blob")
+			} else {
+				require.Len(t, blocks, 1)
+			}
+			a.steerReplies.mu.Lock()
+			defer a.steerReplies.mu.Unlock()
+			require.NotNil(t, a.steerReplies.active)
+			require.Equal(t, []junieSteerInput{{
+				receipt: accepted,
+				text:    blocks[0].(map[string]any)["text"].(string),
+			}}, a.steerReplies.active.inputs)
+		})
+	}
+}
+
+func TestJuniePDFSteerReleasesSessionMuAndRechecksPromptAfterUpload(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const sessionID = "junie-session"
+	a, requests := acptest.NewAgentForRPCWithRequestResponder(t,
+		func() *Agent { return &Agent{} },
+		func(a *Agent) *acp.Base { return &a.Base },
+		func(agenttest.RecordedRequest) agenttest.RPCReply {
+			return agenttest.RPCReply{Result: json.RawMessage(`{"outcome":"startedNewTurn"}`)}
+		},
+	)
+	a.SetWorkingDirForTest(dir)
+	a.SetSinkForTest(agent.NewProviderServices(&agenttest.Sink{}))
+	a.SetSessionIDForTest(sessionID)
+	a.SetPromptActiveForTest(true)
+
+	lockedDuringUpload := true
+	t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+		if a.SessionMuForTest().TryLock() {
+			lockedDuringUpload = false
+			a.SessionMuForTest().Unlock()
+		}
+		a.SetPromptActiveForTest(false)
+	}))
+
+	_, err := a.SteerInput(agent.SteerRequest{
+		InputID: "queue-steer", AttemptID: "attempt-steer", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()},
+	})
+	require.ErrorIs(t, err, agent.ErrNoActiveTurn)
+	assert.False(t, lockedDuringUpload, "Junie PDF steer upload must not hold sessionMu")
+	assert.Empty(t, requests())
 }

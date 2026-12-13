@@ -30,11 +30,12 @@ import (
 type fakeRuntime struct {
 	server *httptest.Server
 
-	mu            sync.Mutex
-	requests      []recordedRequest
-	handlers      map[string]http.HandlerFunc
-	steerStore    codewhaleStore
-	steerSequence uint64
+	mu             sync.Mutex
+	requests       []recordedRequest
+	handlers       map[string]http.HandlerFunc
+	observeRequest func(recordedRequest)
+	steerStore     codewhaleStore
+	steerSequence  uint64
 	// streams holds the open event-stream connections, oldest first.
 	streams []*fakeStream
 	// streamOpened receives one value for each stream connection.
@@ -139,10 +140,15 @@ func (rt *fakeRuntime) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	// The handler reads the body too, so it gets the bytes this read took.
 	r.Body = io.NopCloser(bytes.NewReader(body))
+	request := recordedRequest{Method: r.Method, Path: r.URL.Path, RawQuery: r.URL.RawQuery, Body: body, Auth: r.Header.Get("Authorization")}
 	rt.mu.Lock()
-	rt.requests = append(rt.requests, recordedRequest{Method: r.Method, Path: r.URL.Path, RawQuery: r.URL.RawQuery, Body: body, Auth: r.Header.Get("Authorization")})
+	rt.requests = append(rt.requests, request)
 	handler := rt.handlers[r.Method+" "+r.URL.Path]
+	observe := rt.observeRequest
 	rt.mu.Unlock()
+	if observe != nil {
+		observe(request)
+	}
 	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, threadRouteEvents) && handler == nil {
 		rt.serveStream(w, r)
 		return

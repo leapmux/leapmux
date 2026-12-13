@@ -12,17 +12,17 @@ import (
 
 // prepareQueuedSteer records the attempt before stdin can reach Qoder. The
 // native command can start before the Worker handles the write's return.
-func (a *Agent) prepareQueuedSteer(request agent.SteerRequest) (string, *inputReply, error) {
+func (a *Agent) prepareQueuedSteer(request agent.SteerRequest, sessionID string, activityRev uint64) (string, *inputReply, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.active {
+	if err := a.checkInputAdmission(nil, sessionID, true); err != nil {
+		return "", nil, err
+	}
+	if a.activityRev != activityRev {
 		return "", nil, agent.ErrNoActiveTurn
 	}
 	if request.AttemptID == "" {
 		return "", nil, nil
-	}
-	if a.sessionID == "" {
-		return "", nil, fmt.Errorf("the Qoder session is not initialized")
 	}
 	id, err := uuid.NewRandom()
 	if err != nil {
@@ -33,8 +33,9 @@ func (a *Agent) prepareQueuedSteer(request agent.SteerRequest) (string, *inputRe
 		a.queuedSteers = make(map[string]*inputReply)
 	}
 	steer := &inputReply{
-		receipt: agent.NativeInputReceipt{SessionID: a.sessionID, InputID: commandID, TurnID: commandID},
-		steer:   &agent.SteerResolution{InputID: request.InputID, AttemptID: request.AttemptID},
+		receipt:    agent.NativeInputReceipt{SessionID: sessionID, InputID: commandID, TurnID: commandID},
+		steer:      &agent.SteerResolution{InputID: request.InputID, AttemptID: request.AttemptID},
+		writeState: inputWritePending,
 	}
 	a.queuedSteers[commandID] = steer
 	return commandID, steer, nil
@@ -66,6 +67,7 @@ func (a *Agent) handleQueuedSteer(sessionID, commandID, state string) bool {
 		delete(a.queuedSteers, commandID)
 		previous := a.inputReply
 		reply.started = true
+		echoed := reply.echoed
 		// A start before the preceding result can belong to a shared query.
 		reply.incomplete = previous != nil && previous.started && previous.result == nil
 		a.inputReply = reply
@@ -74,6 +76,9 @@ func (a *Agent) handleQueuedSteer(sessionID, commandID, state string) bool {
 		a.interruptRequested = false
 		a.mu.Unlock()
 		a.finishUnprovedInput(previous)
+		if echoed {
+			a.publishInputEcho(reply)
+		}
 		a.PublishTurnActive()
 	case commandDiscarded, commandCancelled:
 		delete(a.queuedSteers, commandID)
@@ -105,7 +110,7 @@ func (a *Agent) retireQueuedSteers() {
 	}
 	slices.Sort(commandIDs)
 	for _, commandID := range commandIDs {
-		a.resolveQueuedSteer(queued[commandID], agent.SteerOutcomeUncertain)
+		a.retireAfterInputWrite(queued[commandID])
 	}
 }
 

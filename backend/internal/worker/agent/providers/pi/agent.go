@@ -300,44 +300,89 @@ func (a *Agent) sendInputForSession(expected *string, content string, attachment
 	return dispatch.receipt, err
 }
 
-// preparePiInput holds the session lock through validation and the command write, never through its response wait.
+// preparePiInput checks eligibility under the session lock, runs attachment and
+// PDF upload preparation outside it, and re-acquires the session lock to
+// revalidate state and write the command without waiting for its response.
 func (a *Agent) preparePiInput(expected *string, content string, attachments []*leapmuxv1.Attachment, steerReq *agent.SteerRequest) (piInputDispatch, error) {
-	a.sessionMu.Lock()
-	defer a.sessionMu.Unlock()
 	var dispatch piInputDispatch
 	steer := steerReq != nil
+	a.sessionMu.Lock()
 	a.Mu.Lock()
 	sessionID := a.sessionIdentityLocked()
 	if err := providerkit.CheckInputSession(expected, sessionID); err != nil {
 		a.Mu.Unlock()
+		a.sessionMu.Unlock()
 		return dispatch, err
 	}
-	if a.StoppedLocked() {
+	if err := a.checkPiInputActivityLocked(steer); err != nil {
 		a.Mu.Unlock()
-		return dispatch, fmt.Errorf("agent is stopped")
+		a.sessionMu.Unlock()
+		return dispatch, err
 	}
-	turnActive := a.currentTurnActive
-	identifiedSteer := steer && a.steerBridgeReady && sessionID != "" && steerReq.InputID != "" && steerReq.AttemptID != ""
-	replyPending := a.replyPending.InputID != "" || a.replyRun != nil
+	turnGeneration := a.turnGeneration
 	a.Mu.Unlock()
-	if steer && !turnActive {
-		return dispatch, agent.ErrNoActiveTurn
-	}
-	if !steer && (turnActive || replyPending) {
-		return dispatch, agent.ErrAgentBusy
-	}
 	if instructions, compact := piCompactInstruction(content); compact && !steer {
+		defer a.sessionMu.Unlock()
 		return a.preparePiCompact(instructions, attachments)
 	}
+	a.sessionMu.Unlock()
 
-	payload, text := piPromptPayload(content, attachments, steer)
+	classified := agent.ClassifyAttachments(attachments)
+	if err := a.validatePiExtensionCommand(content, classified); err != nil {
+		return dispatch, err
+	}
+	plan, err := providerkit.PlanClassifiedPDFInput(a.workingDir, content, classified)
+	if err != nil {
+		return dispatch, err
+	}
+	if err := plan.ValidateRemaining(piProvider{}.ValidateAttachment); err != nil {
+		return dispatch, err
+	}
+	payload, text := piPromptPayload(plan.Content, plan.Attachments, steer)
+	if err := plan.Write(); err != nil {
+		return dispatch, err
+	}
+
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	a.Mu.Lock()
+	currentSessionID := a.sessionIdentityLocked()
+	switch {
+	case a.StoppedLocked():
+		err = fmt.Errorf("agent is stopped")
+	case steer && (!a.currentTurnActive || turnGeneration != a.turnGeneration || currentSessionID != sessionID):
+		err = agent.ErrNoActiveTurn
+	case sessionID != "" && currentSessionID != sessionID:
+		err = agent.ErrInputSessionChanged
+	case expected != nil && providerkit.CheckInputSession(expected, currentSessionID) != nil:
+		err = providerkit.CheckInputSession(expected, currentSessionID)
+	default:
+		err = a.checkPiInputActivityLocked(steer)
+		if err == nil && turnGeneration != a.turnGeneration {
+			err = agent.ErrAgentBusy
+		}
+	}
+	sessionID = currentSessionID
+	bridgeReady := a.steerBridgeReady
+	a.Mu.Unlock()
+	if err != nil {
+		return dispatch, err
+	}
+	if len(classified) > 0 {
+		// The extension catalog can refresh while preparation or upload runs.
+		if err := a.validatePiExtensionCommand(content, classified); err != nil {
+			return dispatch, err
+		}
+	}
+	extension := a.isPiExtensionCommand(content)
 	if steer {
-		if identifiedSteer && !a.isPiExtensionCommand(text) {
+		identifiedSteer := bridgeReady && sessionID != "" && steerReq.InputID != "" && steerReq.AttemptID != ""
+		if identifiedSteer && !extension {
 			return a.prepareIdentifiedPiSteer(sessionID, *steerReq, payload, text)
 		}
 		return a.prepareLegacyPiSteer(payload, text)
 	}
-	if a.isPiExtensionCommand(text) {
+	if extension {
 		return a.preparePiExtensionCommand(payload)
 	}
 	if sessionID != "" {
@@ -355,6 +400,27 @@ func (a *Agent) preparePiInput(expected *string, content string, attachments []*
 			a.PublishTurnActive()
 		}
 	})
+}
+
+func (a *Agent) validatePiExtensionCommand(content string, classified []agent.ClassifiedAttachment) error {
+	if len(classified) > 0 && a.isPiExtensionCommand(content) {
+		return fmt.Errorf("a Pi extension command cannot receive attachment %q", classified[0].Filename)
+	}
+	return nil
+}
+
+// checkPiInputActivityLocked reads input eligibility under Mu.
+func (a *Agent) checkPiInputActivityLocked(steer bool) error {
+	switch {
+	case a.StoppedLocked():
+		return fmt.Errorf("agent is stopped")
+	case steer && !a.currentTurnActive:
+		return agent.ErrNoActiveTurn
+	case !steer && (a.currentTurnActive || a.replyPending.InputID != "" || a.replyRun != nil):
+		return agent.ErrAgentBusy
+	default:
+		return nil
+	}
 }
 
 func (a *Agent) preparePiCompact(instructions string, attachments []*leapmuxv1.Attachment) (piInputDispatch, error) {
@@ -383,9 +449,7 @@ func (a *Agent) preparePiCompact(instructions string, attachments []*leapmuxv1.A
 	return dispatch, nil
 }
 
-func piPromptPayload(content string, attachments []*leapmuxv1.Attachment, steer bool) (map[string]any, string) {
-	classified := agent.ClassifyAttachments(attachments)
-
+func piPromptPayload(content string, classified []agent.ClassifiedAttachment, steer bool) (map[string]any, string) {
 	var messageBuilder strings.Builder
 	if content != "" {
 		messageBuilder.WriteString(content)

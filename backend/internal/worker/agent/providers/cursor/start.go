@@ -44,6 +44,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 			)
 			a.transcript = transcript
 			return acp.Hooks{
+				PDFPathPolicy:          cursorProvider{}.ValidateAttachment,
 				LocalOptionGroups:      a.localOptionGroups,
 				Sink:                   transcript,
 				ClientCapabilityMeta:   map[string]any{"subagents": true, "parameterizedModelPicker": true},

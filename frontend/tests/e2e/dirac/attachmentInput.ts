@@ -1,6 +1,8 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { isObject } from '../../../src/lib/jsonPick'
+import { nativeModelLastUserText } from '../helpers/nativeScenario'
 import { nativeToolCallArguments } from '../helpers/nativeToolResult'
+import { nativeXmlField } from '../helpers/nativeXml'
 
 /** Select actual user input after Dirac ends its prior turn through the respond tool. */
 export function diracAttachmentRequest(request: MockModelRequestRecord): MockModelRequestRecord {
@@ -36,4 +38,15 @@ export function diracAttachmentRequest(request: MockModelRequestRecord): MockMod
       messages: [last],
     },
   }
+}
+
+/** A PDF sent after a completed Dirac turn must arrive in its user feedback envelope. */
+export function diracPDFFeedbackInput(request: MockModelRequestRecord): string {
+  const feedback = diracAttachmentRequest(request)
+  const text = feedback === request
+    ? undefined
+    : nativeXmlField(nativeModelLastUserText(feedback), 'feedback')
+  if (text === undefined)
+    throw new Error('The Dirac PDF must arrive as user feedback after a completed response.')
+  return text
 }

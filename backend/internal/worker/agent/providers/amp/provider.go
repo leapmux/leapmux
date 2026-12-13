@@ -30,7 +30,7 @@ func (ampProvider) ControlRequestKey(payload []byte, _ string) (string, bool) {
 	return agent.EnvelopeControlRequestKey(payload)
 }
 
-// ValidateAttachment accepts text and images and refuses the rest. See
+// ValidateAttachment accepts text, images and PDFs delivered by path. See
 // validateAttachment for the whole policy.
 func (ampProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
 	if err := (agent.ProviderDefaults{}).ValidateAttachment(attachment); err != nil {

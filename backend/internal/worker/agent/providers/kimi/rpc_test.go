@@ -3,6 +3,7 @@ package kimi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -28,6 +29,45 @@ func newKimiTestClient(t *testing.T, handler http.HandlerFunc) *kimiClient {
 func TestKimiClientCall(t *testing.T) {
 	t.Parallel()
 
+	for i, raw := range []string{"", " ", "null", "{}", `{"data":{"id":"changed"}}`, `{"code":null}`, `{"code":"0"}`, `{"code":0.1}`, "{"} {
+		t.Run(fmt.Sprintf("invalid envelope %d", i), func(t *testing.T) {
+			t.Parallel()
+			client := newKimiTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(raw)) })
+			out := kimiSessionReply{ID: "unchanged"}
+			for _, err := range []error{client.get(t.Context(), "/api/v1/test", &out), client.post(t.Context(), "/api/v1/test", nil, nil)} {
+				require.Error(t, err)
+				_, stated := kimiErrorCode(err)
+				assert.False(t, stated)
+				assert.NotContains(t, err.Error(), "changed")
+			}
+			assert.Equal(t, "unchanged", out.ID)
+		})
+	}
+	t.Run("requires a code even without a result", func(t *testing.T) {
+		t.Parallel()
+		client := newKimiTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		require.ErrorContains(t, client.post(t.Context(), "/api/v1/test", nil, nil), "POST /api/v1/test")
+	})
+	t.Run("accepts zero without data and an explicitly allowed refusal", func(t *testing.T) {
+		t.Parallel()
+		client := newKimiTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "GET" {
+				_, _ = w.Write([]byte(`{"code":0}`))
+				return
+			}
+			writeFakeKapEnvelope(w, http.StatusOK, 40903, "already completed", nil)
+		})
+		require.NoError(t, client.get(t.Context(), "/api/v1/test", nil))
+		require.NoError(t, client.post(t.Context(), "/api/v1/test", nil, nil, 40903))
+	})
+	t.Run("keeps HTTP failure without an integer refusal", func(t *testing.T) {
+		t.Parallel()
+		client := newKimiTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"code":null}`))
+		})
+		assert.True(t, providerkit.IsHTTPStatus(client.get(t.Context(), "/api/v1/test", nil), 403))
+	})
 	t.Run("decodes the data of a successful reply", func(t *testing.T) {
 		t.Parallel()
 		client := newKimiTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +184,7 @@ func TestKimiClientCall(t *testing.T) {
 			got <- string(body)
 			writeFakeKapEnvelope(w, http.StatusOK, 0, "success", nil)
 		})
-		require.NoError(t, client.post(context.Background(), "/api/v1/sessions/s:abort", nil, nil))
+		require.NoError(t, client.post(context.Background(), "/api/v1/sessions/s:cancel", nil, nil))
 		assert.JSONEq(t, `{}`, <-got)
 	})
 

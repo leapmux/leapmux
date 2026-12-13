@@ -183,6 +183,9 @@ func (a *Agent) ClearContext() (string, error) {
 	var retired map[string]*sessionState
 	if old != replacement {
 		retired = a.retireSessionTreeLocked(old)
+		a.uncertainInput = nil
+		clear(a.uncertainChildCommands)
+		clear(a.uncertainChildInterrupts)
 	}
 	a.stateMu.Unlock()
 	a.retireSessionStates(retired, agent.MessageCompletionInterrupted)

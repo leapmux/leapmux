@@ -15,6 +15,7 @@ import { bashToolCall } from '../helpers/providerToolCalls'
 import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, sendMessage, waitForAgentIdle, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { kimiTest } from '../kimi-fixtures'
 import { kimiPlanModeFromInstructions } from './planScenario'
+import { expectKimiSwarmMode } from './scenarios'
 
 kimiTest.describe('applies Kimi Code session settings', () => {
   kimiTest('switches the effort and mode in native turns, and keeps them after a reload', async ({ native, authenticatedKimiWorkspace }) => {
@@ -67,10 +68,10 @@ kimiTest.describe('applies Kimi Code session settings', () => {
       nativeProof: (restored) => {
         expect(nativeToolResult(restored, 'mode-delete-restored')).toContain('was not run because the user rejected the approval request')
         expect(restored.body).toHaveProperty('reasoning_effort', 'low')
-        expect(nativeModelInstructionText(restored)).toContain('You are now in "agent swarm" mode.')
         expect(existsSync(directory)).toBe(true)
       },
     })
+    await expectKimiSwarmMode(native, true)
   })
 })
 kimiTest('returns from Plan to Always Ask and keeps each native mode after reload', async ({ native, page }) => {

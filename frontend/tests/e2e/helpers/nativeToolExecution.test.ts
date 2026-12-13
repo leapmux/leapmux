@@ -70,7 +70,7 @@ function guardedBrowserHandle<T extends object>(methods: Partial<T>): T {
     get: (target, property, receiver) => {
       if (property in target)
         return Reflect.get(target, property, receiver)
-      if (typeof property === 'symbol')
+      if (typeof property === 'symbol' || property === 'then')
         return undefined
       throw new Error(`The native tool wait fixture lacks ${String(property)}.`)
     },
@@ -684,6 +684,44 @@ describe('approveNativeToolsUntil', () => {
     await approveNativeToolsUntil(guardedBrowserHandle<Page>({}), async () => true, {
       allow: allowButton(flags, () => true),
     })
+    expect(flags).toEqual([])
+  })
+
+  it('rejects a required approval when the operation completes without a click', async () => {
+    const flags: boolean[] = []
+    await expect(approveNativeToolsUntil(guardedBrowserHandle<Page>({}), async () => true, {
+      allow: allowButton(flags, () => true),
+      requireApproval: true,
+    })).rejects.toThrow('the scripted tool required a native approval')
+    expect(flags).toEqual([])
+  })
+
+  it('requires a click on a resolved approval control before accepting completion', async () => {
+    const flags: boolean[] = []
+    let attempts = 0
+    await approveNativeToolsUntil(guardedBrowserHandle<Page>({}), async approvals => approvals === 1, {
+      allow: async () => ++attempts === 1
+        ? undefined
+        : allowButton(flags, () => true),
+      requireApproval: true,
+    })
+    expect(attempts).toBe(2)
+    expect(flags).toEqual([true])
+  })
+
+  it('checks whether it may click after the approval resolver yields', async () => {
+    let done = false
+    const flags: boolean[] = []
+    const options = {
+      allow: async () => {
+        queueMicrotask(() => {
+          done = true
+        })
+        return allowButton(flags, () => true)
+      },
+      canClick: () => !done,
+    }
+    await approveNativeToolsUntil(guardedBrowserHandle<Page>({}), async () => done, options)
     expect(flags).toEqual([])
   })
 

@@ -53,42 +53,92 @@ func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (ag
 	return agent.NativeInputReceipt{}, err
 }
 
-// ChildSteerPolicy holds the steer row until echo and keeps it across a racing yield.
+// ChildSteerPolicy holds a submitted steer until its echo, including across a yield.
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy {
 	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
 }
 
+func (a *Agent) inputChildLocked(key string, steer bool) (*subagentState, error) {
+	child := a.childForKeyLocked(key)
+	if child == nil || child.conv == nil {
+		return nil, agent.ErrChildRouteNotReady
+	}
+	active := child.conv.childLoopActive()
+	if active && !steer {
+		return nil, agent.ErrAgentBusy
+	}
+	if !active && steer {
+		return nil, agent.ErrNoActiveTurn
+	}
+	return child, nil
+}
+
 func (a *Agent) sendChildInput(childKey string, request agent.SteerRequest, steer bool) (agent.NativeInputReceipt, error) {
 	var receipt agent.NativeInputReceipt
+	plan, err := a.planOMPInput(request.Content, request.Attachments)
+	if err != nil {
+		return receipt, err
+	}
 	// Native child input carries a message string only, unlike the root prompt's image array.
-	for _, attachment := range agent.ClassifyAttachments(request.Attachments) {
+	for _, attachment := range plan.Attachments {
 		if attachment.Kind != contracts.AttachmentMediaKindText {
 			return receipt, fmt.Errorf("the Oh My Pi child message supports text attachments only")
 		}
 	}
-	payload := promptPayload(request.Content, request.Attachments)
+	payload := promptPayload(plan.Content, plan.Attachments)
 	message := payload["message"].(string)
 	if strings.TrimSpace(message) == "" {
 		return receipt, fmt.Errorf("the child message must not be empty")
 	}
 	a.sessionMu.Lock()
-	defer a.sessionMu.Unlock()
 	a.Mu.Lock()
-	child := a.childForKeyLocked(childKey)
-	if child == nil || child.conv == nil {
+	if a.StoppedLocked() {
 		a.Mu.Unlock()
-		return receipt, agent.ErrChildRouteNotReady
+		a.sessionMu.Unlock()
+		return receipt, fmt.Errorf("agent is stopped")
 	}
+	child, err := a.inputChildLocked(childKey, steer)
+	if err != nil {
+		a.Mu.Unlock()
+		a.sessionMu.Unlock()
+		return receipt, err
+	}
+	if plan.HasPDFs() {
+		turnGeneration := child.conv.childTurnGeneration
+		a.Mu.Unlock()
+		a.sessionMu.Unlock()
+		if err := plan.Write(); err != nil {
+			return receipt, err
+		}
+		a.sessionMu.Lock()
+		a.Mu.Lock()
+		if a.StoppedLocked() {
+			a.Mu.Unlock()
+			a.sessionMu.Unlock()
+			return receipt, fmt.Errorf("agent is stopped")
+		}
+		current, err := a.inputChildLocked(childKey, steer)
+		if err != nil {
+			a.Mu.Unlock()
+			a.sessionMu.Unlock()
+			return receipt, err
+		}
+		if current != child {
+			a.Mu.Unlock()
+			a.sessionMu.Unlock()
+			return receipt, agent.ErrChildRouteNotReady
+		}
+		if turnGeneration != current.conv.childTurnGeneration {
+			a.Mu.Unlock()
+			a.sessionMu.Unlock()
+			if steer {
+				return receipt, agent.ErrNoActiveTurn
+			}
+			return receipt, agent.ErrAgentBusy
+		}
+	}
+	defer a.sessionMu.Unlock()
 	id := child.id
-	active := child.conv.childLoopActive()
-	if active && !steer {
-		a.Mu.Unlock()
-		return receipt, agent.ErrAgentBusy
-	}
-	if !active && steer {
-		a.Mu.Unlock()
-		return receipt, agent.ErrNoActiveTurn
-	}
 	steerAtEcho := steer && request.InputID != "" && request.AttemptID != ""
 	if request.InputID != "" && (!steer || steerAtEcho) &&
 		a.steerBridgeReady && child.conv.sessionFile != "" && !strings.HasPrefix(strings.TrimSpace(message), "/") {
@@ -605,6 +655,9 @@ func (a *Agent) startChildRun(c *conversation) {
 	now := a.Clock().Now()
 	a.Mu.Lock()
 	c.ttsrPending = false
+	if !c.childLoopActive() {
+		c.childTurnGeneration++
+	}
 	c.runStartedAt = now
 	c.awaitingWake = false
 	c.toolUses = 0

@@ -268,26 +268,65 @@ type museChildInputCommand struct {
 	provedReceipt  agent.NativeInputReceipt
 }
 
+// The caller holds stateMu. An upload can outlast the turn or its projection.
+func (state *sessionState) checkChildInput(steer bool) error {
+	if state == nil || state.childViewPrefix != childViewPrefixReady {
+		return agent.ErrChildRouteNotReady
+	}
+	if p := state.projection; p != nil && (p.failed != nil || len(p.frames) != 0 || len(p.heads) != 0) {
+		return agent.ErrChildRouteNotReady
+	}
+	if busy := state.childTurnActive(); busy != steer {
+		if busy {
+			return agent.ErrAgentBusy
+		}
+		return agent.ErrNoActiveTurn
+	}
+	return nil
+}
+
 func (a *Agent) childInput(key string, input agent.ChildInput, steer bool, steerAttemptID string) (agent.NativeInputReceipt, error) {
 	a.sendMu.Lock()
-	defer a.sendMu.Unlock()
+	prior, hasPrior := a.uncertainChildCommands[key]
+	a.sendMu.Unlock()
 	a.stateMu.Lock()
 	id, child := a.ownedChildRoute(key)
-	busy := child != nil && child.childTurnActive()
-	projectionReady := child != nil && child.childViewPrefix == childViewPrefixReady && (child.projection == nil || child.projection.failed == nil && len(child.projection.frames) == 0 && len(child.projection.heads) == 0)
+	err := child.checkChildInput(steer)
+	var turnID, parentSessionID, subagentID string
+	if child != nil {
+		parentSessionID, subagentID = child.parentSessionID, child.subagentID
+	}
+	if err == nil {
+		turnID = child.childTurnID()
+	}
 	a.stateMu.Unlock()
 	if child == nil || a.IsStopped() {
 		return agent.NativeInputReceipt{}, agent.ErrChildRouteNotReady
 	}
-	if !projectionReady {
-		a.requestChildView(id)
-		return agent.NativeInputReceipt{}, agent.ErrChildRouteNotReady
+	if err != nil {
+		if err == agent.ErrChildRouteNotReady {
+			a.requestChildView(id)
+		}
+		return agent.NativeInputReceipt{}, err
+	}
+	method := methodChildFollowup
+	if steer {
+		method = methodChildSend
+	}
+	var priorPtr *museUncertainInput
+	if hasPrior {
+		priorPtr = &prior
+	}
+	target := []string{method, id, parentSessionID, subagentID, input.InputID}
+	plan, digest, hasPDFContent, err := a.planMuseInput(priorPtr, target, input.Content, input.Attachments)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
 	}
 	var body strings.Builder
-	body.WriteString(input.Content)
-	for _, attachment := range agent.ClassifyAttachments(input.Attachments) {
+	body.WriteString(plan.Content)
+	for _, attachment := range plan.Attachments {
 		if attachment.Kind != contracts.AttachmentMediaKindText {
-			return agent.NativeInputReceipt{}, fmt.Errorf("the Muse host child messages accept text attachments only")
+			return agent.NativeInputReceipt{}, fmt.Errorf("the Muse host child messages accept text attachments only: %s", attachment.Filename)
 		}
 		body.WriteString("\n\n")
 		body.WriteString(providerkit.BuildInlineTextAttachmentBlock(attachment))
@@ -296,25 +335,41 @@ func (a *Agent) childInput(key string, input agent.ChildInput, steer bool, steer
 	if text == "" {
 		return agent.NativeInputReceipt{}, fmt.Errorf("the Muse child message is empty")
 	}
-	method := methodChildFollowup
-	if steer {
-		if !busy {
-			return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
-		}
-		method = methodChildSend
-	} else if busy {
-		return agent.NativeInputReceipt{}, agent.ErrAgentBusy
+	command := childCommand{
+		key:       key,
+		method:    method,
+		inputID:   input.InputID,
+		sessionID: id,
+		digest:    digest,
+		digestFn:  func() string { return museInputIdentity(target, input.Content, input.Attachments) },
 	}
+	if hasPDFContent {
+		command.pdfContent = plan.Content
+	}
+	if err := plan.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	a.sendMu.Lock()
+	defer a.sendMu.Unlock()
 	// Muse 1.4.13 can refuse a human follow-up after a parent-driven follow-up,
 	// even when the result is drained. Reading that drained result again does
 	// not change eligibility, so the input queue must retain the native refusal.
-	params := map[string]any{"sessionId": child.parentSessionID, "subagentId": child.subagentID, "body": text}
+	params := map[string]any{"sessionId": parentSessionID, "subagentId": subagentID, "body": text}
 	var tracked *museChildInputCommand
-	commandID, err := a.commandChild(key, method, input.InputID, params, func(commandID string) error {
+	commandID, err := a.commandChild(command, params, func(commandID string) error {
+		if a.IsStopped() {
+			return agent.ErrChildRouteNotReady
+		}
 		a.stateMu.Lock()
 		defer a.stateMu.Unlock()
 		if !a.currentSessionState(id, child) {
 			return agent.ErrChildRouteNotReady
+		}
+		if err := child.checkChildInput(steer); err != nil {
+			return err
+		}
+		if steer && child.childTurnID() != turnID {
+			return agent.ErrNoActiveTurn
 		}
 		if !steer || steerAttemptID != "" {
 			if child.childInputCommands == nil {
@@ -354,38 +409,92 @@ func (a *Agent) childInput(key string, input agent.ChildInput, steer bool, steer
 	return agent.NativeInputReceipt{SessionID: id, InputID: commandID}, nil
 }
 
+type childCommand struct {
+	digest, pdfContent                      string
+	digestFn                                func() string
+	key, method, inputID, sessionID, turnID string
+}
+
 // The caller holds sendMu. A retry with the same target, method and body keeps
 // the native command UUID for the same Worker input until the host replies.
-func (a *Agent) commandChild(key, method, inputID string, params map[string]any, register func(string) error) (string, error) {
-	encoded, err := json.Marshal(params)
-	if err != nil {
-		return "", fmt.Errorf("encode the Muse child command: %w", err)
+func (a *Agent) commandChild(command childCommand, params map[string]any, register func(string) error) (string, error) {
+	key, method := command.key, command.method
+	pending := &a.uncertainChildCommands
+	if method == methodChildInterrupt {
+		pending = &a.uncertainChildInterrupts
 	}
-	digest := fmt.Sprintf("%s:%q:%x", method, inputID, sha256.Sum256(encoded))
+	digest := command.digest
+	computeDigest := func() (string, error) {
+		if digest != "" {
+			return digest, nil
+		}
+		if command.digestFn != nil {
+			digest = command.digestFn()
+			return digest, nil
+		}
+		encoded, err := json.Marshal(params)
+		if err != nil {
+			return "", fmt.Errorf("encode the Muse child command: %w", err)
+		}
+		digest = fmt.Sprintf("%s:%q:%q:%q:%x", method, command.inputID, command.sessionID, command.turnID, sha256.Sum256(encoded))
+		return digest, nil
+	}
 	payload, commandID, err := commandParams(params)
 	if err != nil {
 		return "", err
 	}
-	if prior, ok := a.uncertainChildCommands[key]; ok && prior.digest == digest {
-		commandID = prior.commandID
+	if prior, ok := (*pending)[key]; ok {
+		d, err := computeDigest()
+		if err != nil {
+			return "", err
+		}
+		if prior.digest == d {
+			commandID = prior.commandID
+		}
 	}
 	if register != nil {
 		if err := register(commandID); err != nil {
 			return "", err
 		}
 	}
-	delete(a.uncertainChildCommands, key)
+	delete(*pending, key)
+	if method != methodChildInterrupt {
+		delete(a.uncertainChildInterrupts, key)
+	}
 	_, err = a.commandWithID(method, payload, commandID, a.APITimeout(), nil)
 	if err != nil {
 		err = providerkit.ClassifyJSONRPCDeliveryError(method, err)
 		if errors.Is(err, agent.ErrDeliveryUncertain) {
-			if a.uncertainChildCommands == nil {
-				a.uncertainChildCommands = make(map[string]museUncertainInput)
+			d, digestErr := computeDigest()
+			if digestErr == nil {
+				a.pruneRetiredUncertainChildMaps()
+				if *pending == nil {
+					*pending = make(map[string]museUncertainInput)
+				}
+				(*pending)[key] = museUncertainInput{sessionID: command.sessionID, digest: d, commandID: commandID, pdfContent: command.pdfContent}
 			}
-			a.uncertainChildCommands[key] = museUncertainInput{digest: digest, commandID: commandID}
 		}
 	}
 	return commandID, err
+}
+
+// The caller holds sendMu. Drops uncertain retry state for child sessions that have retired.
+func (a *Agent) pruneRetiredUncertainChildMaps() {
+	if len(a.uncertainChildCommands) == 0 && len(a.uncertainChildInterrupts) == 0 {
+		return
+	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	for k, entry := range a.uncertainChildCommands {
+		if state := a.sessions[entry.sessionID]; state == nil || state.retired {
+			delete(a.uncertainChildCommands, k)
+		}
+	}
+	for k, entry := range a.uncertainChildInterrupts {
+		if state := a.sessions[entry.sessionID]; state == nil || state.retired {
+			delete(a.uncertainChildInterrupts, k)
+		}
+	}
 }
 func (a *Agent) InterruptChild(key string, stop agent.StopContext) error {
 	var childSessionID string
@@ -394,12 +503,26 @@ func (a *Agent) InterruptChild(key string, stop agent.StopContext) error {
 		defer a.sendMu.Unlock()
 		a.stateMu.Lock()
 		id, child := a.ownedChildRoute(key)
+		if child == nil {
+			a.stateMu.Unlock()
+			return agent.ErrChildRouteNotReady
+		}
+		command := childCommand{key: key, method: methodChildInterrupt, sessionID: id, turnID: child.childTurnID()}
+		params := map[string]any{"sessionId": child.parentSessionID, "subagentId": child.subagentID}
 		a.stateMu.Unlock()
-		if child == nil || a.IsStopped() {
+		if a.IsStopped() {
 			return agent.ErrChildRouteNotReady
 		}
 		childSessionID = id
-		_, err := a.commandChild(key, methodChildInterrupt, "", map[string]any{"sessionId": child.parentSessionID, "subagentId": child.subagentID}, nil)
+		_, err := a.commandChild(command, params, func(string) error {
+			a.stateMu.Lock()
+			defer a.stateMu.Unlock()
+			currentID, current := a.ownedChildRoute(key)
+			if currentID != id || current != child || current.childTurnID() != command.turnID {
+				return agent.ErrChildRouteNotReady
+			}
+			return nil
+		})
 		return err
 	}()
 	if err != nil {

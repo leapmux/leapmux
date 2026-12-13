@@ -88,7 +88,9 @@ func (b *Base) sendPreparedPromptForSession(expected *string, content string, at
 	}
 	submitNative, err := b.sendOwnedPromptDetachedLocked(sessionID, target, content, attachments, releaseOperation)
 	if err != nil {
-		b.finishUnsentPrompt(sessionID)
+		if b.ownsUnsentPrompt(sessionID, target) {
+			b.finishUnsentPrompt(sessionID)
+		}
 		return agent.NativeInputReceipt{}, err
 	}
 	if submitNative != nil {
@@ -273,17 +275,38 @@ func (b *Base) SendPromptDetachedUsing(sessionID, content string, attachments []
 	if stopped {
 		return fmt.Errorf("agent is stopped")
 	}
-	prepared, err := b.prepareDetachedPromptLocked(sessionID, content, attachments, nil)
+	prepared, plan, err := b.prepareDetachedPromptLocked(sessionID, content, attachments, nil)
 	if err != nil {
 		return err
+	}
+	if plan.HasPDFs() {
+		b.sessionMu.Unlock()
+		writeErr := plan.Write()
+		b.sessionMu.Lock()
+		if writeErr != nil {
+			return writeErr
+		}
+		b.Mu.Lock()
+		stopped := b.inputAdmissionClosedLocked()
+		err = providerkit.CheckInputSession(&sessionID, b.sessionID)
+		b.Mu.Unlock()
+		if stopped {
+			return fmt.Errorf("agent is stopped")
+		}
+		if err != nil {
+			return err
+		}
+		if err := b.writeDeferredOptionsBeforePrompt(sessionID); err != nil {
+			return err
+		}
 	}
 	return send(prepared)
 }
 
-func (b *Base) prepareDetachedPromptLocked(sessionID, content string, attachments []*leapmuxv1.Attachment, target *acpTranscriptTarget) (PreparedPrompt, error) {
-	blocks, err := b.preparePromptBlocks(sessionID, content, attachments)
+func (b *Base) prepareDetachedPromptLocked(sessionID, content string, attachments []*leapmuxv1.Attachment, target *acpTranscriptTarget) (PreparedPrompt, providerkit.PDFInput, error) {
+	plan, blocks, err := b.preparePromptBlocks(sessionID, content, attachments)
 	if err != nil {
-		return PreparedPrompt{}, err
+		return PreparedPrompt{}, providerkit.PDFInput{}, err
 	}
 	fields := map[string]any{
 		"sessionId": sessionID,
@@ -301,45 +324,45 @@ func (b *Base) prepareDetachedPromptLocked(sessionID, content string, attachment
 		if b.hooks.PromptParams != nil || target.transcript != nil {
 			params, err := prepared.MarshalParams()
 			if err != nil {
-				return PreparedPrompt{}, err
+				return PreparedPrompt{}, providerkit.PDFInput{}, err
 			}
 			var sent struct {
 				SessionID string          `json:"sessionId"`
 				Prompt    json.RawMessage `json:"prompt"`
 			}
 			if err := json.Unmarshal(params, &sent); err != nil {
-				return PreparedPrompt{}, err
+				return PreparedPrompt{}, providerkit.PDFInput{}, err
 			}
 			if sent.SessionID != target.sessionID {
-				return PreparedPrompt{}, errors.New("the prepared ACP prompt belongs to another session")
+				return PreparedPrompt{}, providerkit.PDFInput{}, errors.New("the prepared ACP prompt belongs to another session")
 			}
 			trimmed := bytes.TrimSpace(sent.Prompt)
 			if len(trimmed) == 0 || trimmed[0] != '[' {
-				return PreparedPrompt{}, errors.New("the prepared ACP prompt is not a block array")
+				return PreparedPrompt{}, providerkit.PDFInput{}, errors.New("the prepared ACP prompt is not a block array")
 			}
 			if target.transcript != nil {
 				var selected []json.RawMessage
 				if err := json.Unmarshal(trimmed, &selected); err != nil {
-					return PreparedPrompt{}, err
+					return PreparedPrompt{}, providerkit.PDFInput{}, err
 				}
 				// Unmarshal copies each raw value. The provider cannot mutate the packet.
 				if err := target.transcript.PrepareInput(selected); err != nil {
-					return PreparedPrompt{}, err
+					return PreparedPrompt{}, providerkit.PDFInput{}, err
 				}
 			}
 		} else {
 			if sessionID != target.sessionID {
-				return PreparedPrompt{}, errors.New("the prepared ACP prompt belongs to another session")
+				return PreparedPrompt{}, providerkit.PDFInput{}, errors.New("the prepared ACP prompt belongs to another session")
 			}
 			if blocks == nil {
-				return PreparedPrompt{}, errors.New("the prepared ACP prompt is not a block array")
+				return PreparedPrompt{}, providerkit.PDFInput{}, errors.New("the prepared ACP prompt is not a block array")
 			}
 		}
 	}
 	if err := b.writeDeferredOptionsBeforePrompt(sessionID); err != nil {
-		return PreparedPrompt{}, err
+		return PreparedPrompt{}, providerkit.PDFInput{}, err
 	}
-	return prepared, nil
+	return prepared, plan, nil
 }
 
 // writeDeferredOptionsBeforePrompt runs under the prompt's exclusive session
@@ -357,17 +380,56 @@ func (b *Base) writeDeferredOptionsBeforePrompt(sessionID string) error {
 	return nil
 }
 
-// preparePromptBlocks keeps the provider's validation on the original bytes.
-// The hook can rewrite the standard ACP blocks without decoding their blobs.
-func (b *Base) preparePromptBlocks(sessionID, content string, attachments []*leapmuxv1.Attachment) ([]map[string]any, error) {
+// PlanPDFPromptBlocks validates attachments, plans PDF path uploads, and builds
+// ACP prompt blocks without writing files yet. When validate is nil, it falls
+// back to the provider's PDFPathPolicy hook.
+func (b *Base) PlanPDFPromptBlocks(content string, attachments []*leapmuxv1.Attachment, validate func(agent.ClassifiedAttachment) error) (providerkit.PDFInput, []map[string]any, error) {
 	classified := agent.ClassifyAttachments(attachments)
-	blocks := BuildPromptBlocks(content, classified)
-	if b.hooks.PreparePrompt != nil {
-		if err := b.hooks.PreparePrompt(sessionID, classified, blocks); err != nil {
-			return nil, err
+	if validate == nil {
+		validate = b.hooks.PDFPathPolicy
+	}
+	if validate != nil {
+		for _, att := range classified {
+			if err := validate(att); err != nil {
+				return providerkit.PDFInput{}, nil, err
+			}
 		}
 	}
-	return blocks, nil
+	plan, err := providerkit.PlanClassifiedPDFInput(b.WorkingDir(), content, classified)
+	if err != nil {
+		return providerkit.PDFInput{}, nil, err
+	}
+	return plan, BuildPromptBlocks(plan.Content, plan.Attachments), nil
+}
+
+// preparePromptBlocks keeps the provider's validation on the original bytes.
+// The hook can rewrite the standard ACP blocks without decoding their blobs.
+// Callers write any planned PDF files after releasing sessionMu.
+func (b *Base) preparePromptBlocks(sessionID, content string, attachments []*leapmuxv1.Attachment) (providerkit.PDFInput, []map[string]any, error) {
+	classified := agent.ClassifyAttachments(attachments)
+	native := classified
+	var plan providerkit.PDFInput
+	if validate := b.hooks.PDFPathPolicy; validate != nil {
+		for _, att := range classified {
+			if err := validate(att); err != nil {
+				return providerkit.PDFInput{}, nil, err
+			}
+		}
+		var err error
+		plan, err = providerkit.PlanClassifiedPDFInput(b.WorkingDir(), content, classified)
+		if err != nil {
+			return providerkit.PDFInput{}, nil, err
+		}
+		content = plan.Content
+		native = plan.Attachments
+	}
+	blocks := BuildPromptBlocks(content, native)
+	if b.hooks.PreparePrompt != nil {
+		if err := b.hooks.PreparePrompt(sessionID, classified, blocks); err != nil {
+			return providerkit.PDFInput{}, nil, err
+		}
+	}
+	return plan, blocks, nil
 }
 
 // SendChildPromptDetached sends a prompt to an owned child session and
@@ -403,9 +465,23 @@ func (b *Base) SendChildPromptDetachedUsing(target ChildSessionTarget, content s
 	if !current || b.childSessionRow(target.SessionID) != target.RowKey {
 		return agent.ErrChildRouteNotReady
 	}
-	blocks, err := b.preparePromptBlocks(target.SessionID, content, attachments)
+	plan, blocks, err := b.preparePromptBlocks(target.SessionID, content, attachments)
 	if err != nil {
 		return err
+	}
+	if plan.HasPDFs() {
+		b.sessionMu.Unlock()
+		writeErr := plan.Write()
+		b.sessionMu.Lock()
+		if writeErr != nil {
+			return writeErr
+		}
+		b.Mu.Lock()
+		current := b.sessionID == target.RootSessionID && !b.inputAdmissionClosedLocked()
+		b.Mu.Unlock()
+		if !current || b.childSessionRow(target.SessionID) != target.RowKey {
+			return agent.ErrChildRouteNotReady
+		}
 	}
 	return send(PreparedPrompt{SessionID: target.SessionID, Blocks: blocks})
 }

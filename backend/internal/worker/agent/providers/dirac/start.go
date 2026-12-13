@@ -72,6 +72,7 @@ func startWithClock(ctx context.Context, opts agent.Options, sink agent.Provider
 func (a *Agent) configure(clock quartz.Clock) acp.Hooks {
 	a.clock = clock
 	return acp.Hooks{
+		PDFPathPolicy: diracProvider{}.ValidateAttachment,
 		// Enabling these native settings can remove a permission card before
 		// Dirac's ACP bridge submits the reader's response to that card.
 		ConfigOptionRequiresIdle: func(id, value string) bool {

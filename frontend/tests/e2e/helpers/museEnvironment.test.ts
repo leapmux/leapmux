@@ -67,18 +67,30 @@ describe('createMuseEnvironment', () => {
 
   it.each([
     {
+      sandbox: '1',
+      input: ['serve', '--trust-workspace'],
+      expected: ['serve', '--trust-workspace'],
+    },
+    {
+      sandbox: '1',
+      input: ['--version'],
+      expected: ['--version'],
+    },
+    {
+      sandbox: undefined,
       input: ['serve', '--trust-workspace'],
       expected: ['serve', '--trust-workspace', '--disable-sandbox'],
     },
     {
+      sandbox: undefined,
       input: ['--version'],
       expected: ['--version'],
     },
-  ])('preserves native arguments and adds only a supported test sandbox option: $input', ({ input, expected }) => {
+  ])('preserves native arguments and adds only a supported test sandbox option: $input with sandbox $sandbox', ({ input, expected, sandbox }) => {
     const nativeDirectory = join(directory, 'native')
     mkdirSync(nativeDirectory)
     const script = join(nativeDirectory, 'arguments.mjs')
-    writeFileSync(script, 'process.stdout.write(JSON.stringify(process.argv.slice(2)))\n')
+    writeFileSync(script, 'process.stdout.write(JSON.stringify({ args: process.argv.slice(2), flag: process.env.LEAPMUX_E2E_MUSE_SANDBOX }))\n')
     const nativeBinary = writeNodeLauncher(nativeDirectory, 'native-muse', { node: process.execPath, script })
     createMuseEnvironment({
       ...options(),
@@ -89,11 +101,12 @@ describe('createMuseEnvironment', () => {
       : 'muse'), input, {
       encoding: 'utf8',
       timeout: 30000,
+      env: { ...process.env, LEAPMUX_E2E_MUSE_SANDBOX: sandbox },
       shell: process.platform === 'win32',
     })
     expect(result.error).toBeUndefined()
     expect(result.status, result.stderr).toBe(0)
-    expect(JSON.parse(result.stdout)).toEqual(expected)
+    expect(JSON.parse(result.stdout)).toEqual({ args: expected })
   })
 
   it.each([true, false])('imports the private writer and mock server in a fresh Bun process with writer first: %s', (writerFirst) => {

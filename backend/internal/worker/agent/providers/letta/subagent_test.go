@@ -772,3 +772,61 @@ func TestLettaClosedChildRevivesWithUpdatedPromptAndToolCallID(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
 }
+
+func TestLettaChildTaskNotificationReadsTranscriptTag(t *testing.T) {
+	t.Parallel()
+	directory, err := os.MkdirTemp("", "letta-background-")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(directory)) })
+	path := filepath.Join(directory, "task_1.log")
+	const fullReport = "FULL_LETTA_CHILD_REPORT_FROM_TRANSCRIPT"
+	log := "[Task started: Count the files]\n[subagent_type: general-purpose]\n\n" +
+		"subagent_type=general-purpose subagent_id=" + lettaTestChildID +
+		" subagent_status=success agent_id=agent-child conversation_id=default\n\n" +
+		fullReport + "\n\n[Task completed]\n"
+	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
+
+	notifyWithTranscript := func(transcriptPath string) []byte {
+		result := "subagent_type=general-purpose subagent_id=" + lettaTestChildID +
+			" subagent_status=success agent_id=agent-child conversation_id=default\n\nSHORT_SUMMARY"
+		return lettaRootDeltaFrame(t, map[string]any{
+			"message_type": "user_message",
+			"content": "<task-notification>\n<task-id>task_1</task-id>\n<status>completed</status>\n" +
+				"<summary>Child completed</summary>\n<result>" + result + "</result>\n" +
+				"<transcript>" + transcriptPath + "</transcript>\n</task-notification>",
+		})
+	}
+
+	t.Run("mismatched transcript tag does not read child outputFile", func(t *testing.T) {
+		t.Parallel()
+		a, sink := newLettaChildTestAgent(t)
+		a.HandleOutput(lettaChildStateFrame(t, "running"))
+		row, ok := sink.BackgroundTask(lettaTestChildID)
+		require.True(t, ok)
+		a.HandleOutput(lettaChildTaskReceiptWithOutput(t, path))
+		a.HandleOutput(notifyWithTranscript(filepath.Join(directory, "other.log")))
+
+		var joined strings.Builder
+		for _, msg := range sink.Child(row.ChildAgentID).Messages() {
+			joined.Write(msg.Content)
+		}
+		assert.Contains(t, joined.String(), "SHORT_SUMMARY")
+		assert.NotContains(t, joined.String(), fullReport, "mismatched <transcript> must not load child.outputFile")
+	})
+
+	t.Run("matching transcript tag reads full child report", func(t *testing.T) {
+		t.Parallel()
+		a, sink := newLettaChildTestAgent(t)
+		a.HandleOutput(lettaChildStateFrame(t, "running"))
+		row, ok := sink.BackgroundTask(lettaTestChildID)
+		require.True(t, ok)
+		a.HandleOutput(lettaChildTaskReceiptWithOutput(t, path))
+		a.HandleOutput(notifyWithTranscript(path))
+
+		var joined strings.Builder
+		for _, msg := range sink.Child(row.ChildAgentID).Messages() {
+			joined.Write(msg.Content)
+		}
+		assert.Contains(t, joined.String(), fullReport)
+	})
+}

@@ -77,13 +77,10 @@ func (codewhaleProvider) IsInterrupt(content string) bool {
 }
 
 // ValidateAttachment enforces the static half of Codewhale's attachment
-// policy: text and images, nothing else. The model-dependent image check runs
+// policy for text, images and saved PDFs. The model-dependent image check runs
 // in SendInput. See attachments.go.
 func (codewhaleProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
-	if err := (agent.ProviderDefaults{}).ValidateAttachment(attachment); err != nil {
-		return err
-	}
-	return validateCodewhaleAttachment(attachment)
+	return providerkit.ValidateTextImageAndPDFAttachment("Codewhale", attachment)
 }
 
 // ListStoredSessions reads LeapMux's own Codewhale stores. See sessions.go.

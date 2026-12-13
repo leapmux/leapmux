@@ -302,7 +302,7 @@ func (a *Agent) SupportsSteering() bool { return true }
 // The steer drain of CodeBuddy keeps the text of the blocks only (ny and ly in
 // 2.160.0). An image, a PDF or a binary file would lose its bytes there, and its
 // label would still tell the model that a file is attached. So each image goes
-// to a file under .leapmux/tmp, and the steer text states its path
+// to a file under .leapmux/uploads/steer-images, and the steer text states its path
 // (providerkit.PlanSteerImages). SteerInput refuses an input that carries a
 // PDF or a binary file as unsupported, and the worker sends that input as the
 // next turn, files and all. The refusal depends on the input alone, so it

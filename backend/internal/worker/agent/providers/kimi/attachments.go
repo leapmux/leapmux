@@ -20,9 +20,7 @@ import (
 // model takes image input -- the server would accept an image for a text-only
 // model and drop it on the way to the model.
 //
-// A PDF and a binary file are refused. The server's `file` part hands the model
-// a path, which leaves the reading to the model's own tools and states nothing
-// about a file LeapMux holds only as bytes.
+// PDF paths join the prompt before the native builder runs. Other binary files are refused.
 
 // kimiMaxAttachmentBytes caps one prompt's total attachment payload. The server
 // states no cap for inline parts; the one it applies to uploads is the sensible
@@ -32,9 +30,32 @@ const kimiMaxAttachmentBytes = 20 * 1024 * 1024
 // kimiAttachmentLabel names the provider in an attachment refusal.
 const kimiAttachmentLabel = "Kimi Code"
 
-// buildKimiContent turns a user message and its attachments into prompt parts.
-func buildKimiContent(content string, attachments []*leapmuxv1.Attachment, takesImages bool) ([]map[string]any, error) {
-	classified := agent.ClassifyAttachments(attachments)
+func (a *Agent) prepareKimiContent(content string, attachments []*leapmuxv1.Attachment, takesImages bool) ([]map[string]any, string, error) {
+	plan, err := providerkit.PlanPDFInput(a.workingDir, content, attachments)
+	if err != nil {
+		return nil, "", err
+	}
+	parts, err := buildKimiContent(plan.Content, plan.Attachments, takesImages)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := plan.Write(); err != nil {
+		return nil, "", err
+	}
+	return parts, firstKimiImageName(plan.Attachments), nil
+}
+
+func firstKimiImageName(attachments []agent.ClassifiedAttachment) string {
+	for _, attachment := range attachments {
+		if attachment.Kind == contracts.AttachmentMediaKindImage {
+			return attachment.Filename
+		}
+	}
+	return ""
+}
+
+// buildKimiContent turns a user message and its classified attachments into prompt parts.
+func buildKimiContent(content string, classified []agent.ClassifiedAttachment, takesImages bool) ([]map[string]any, error) {
 	text := content
 	var images []map[string]any
 	total := 0

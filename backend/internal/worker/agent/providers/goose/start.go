@@ -32,6 +32,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 func (a *Agent) hooks() acp.Hooks {
 	return acp.Hooks{
+		PDFPathPolicy:          gooseProvider{}.ValidateAttachment,
 		WithBypassPermission:   a.BypassPresetHook(Registration().PermissionPresets),
 		PermissionAllowsBypass: func(*providerkit.ParsedLine) bool { return true },
 		ModeChannel:            acp.ModeChannelPermissionMode,

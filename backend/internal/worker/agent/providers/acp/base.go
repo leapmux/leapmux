@@ -683,7 +683,6 @@ func (b *Base) validateNewSessionIDLocked(sessionID string) error {
 // WithSessionID runs fn with the current session ID and holds sessionMu.RLock for the complete call.
 // ClearContext holds sessionMu.Lock around session/new and the sessionID replacement in newSessionLocked.
 // Thus a concurrent context clear cannot replace the session during this request.
-// Each session/* RPC uses this method and targets either the previous session or its replacement.
 func (b *Base) WithSessionID(fn func(sessionID string) error) error {
 	b.sessionMu.RLock()
 	defer b.sessionMu.RUnlock()
@@ -1540,24 +1539,55 @@ func (b *Base) inputAdmissionClosedLocked() bool {
 	return b.stopDone != nil || b.StoppedLocked()
 }
 
-// WithActivePromptSession holds the current session while a provider sends
-// input to its active prompt. Shutdown closes admission before its pre-stop hook.
-func (b *Base) WithActivePromptSession(fn func(string) error) error {
+// WithActivePromptSession sends input only if the same prompt remains current
+// after preparation. A session change and prompt completion can run during
+// preparation. The session lock prevents a swap between the final check and send.
+func (b *Base) WithActivePromptSession(prepare func() error, send func(string) error) error {
 	if b.inputAdmissionClosed() {
 		return errors.New("agent is stopped")
 	}
-	return b.WithSessionID(func(sessionID string) error {
-		b.Mu.Lock()
-		stopped, active := b.inputAdmissionClosedLocked(), b.promptActive
-		b.Mu.Unlock()
-		if stopped {
-			return errors.New("agent is stopped")
+	b.sessionMu.RLock()
+	prompt, err := b.snapshotActivePrompt()
+	b.sessionMu.RUnlock()
+	if err != nil {
+		return err
+	}
+	if prepare != nil {
+		if err := prepare(); err != nil {
+			return err
 		}
-		if !active {
-			return agentapi.ErrNoActiveTurn
-		}
-		return fn(sessionID)
-	})
+	}
+
+	b.sessionMu.RLock()
+	defer b.sessionMu.RUnlock()
+	current, err := b.snapshotActivePrompt()
+	if err != nil {
+		return err
+	}
+	if current != prompt {
+		return agentapi.ErrNoActiveTurn
+	}
+	return send(prompt.sessionID)
+}
+
+type acpActivePrompt struct {
+	sessionID string
+	target    *acpTranscriptTarget
+	request   *acpRootPromptRequest
+}
+
+func (b *Base) snapshotActivePrompt() (acpActivePrompt, error) {
+	b.turnMu.Lock()
+	defer b.turnMu.Unlock()
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	if b.inputAdmissionClosedLocked() {
+		return acpActivePrompt{}, errors.New("agent is stopped")
+	}
+	if !b.promptActive || b.promptOutputDrained {
+		return acpActivePrompt{}, agentapi.ErrNoActiveTurn
+	}
+	return acpActivePrompt{sessionID: b.sessionID, target: b.promptTarget, request: b.rootPromptRequest}, nil
 }
 
 // stopSnapshot does not wait for a prompt write or session replacement that

@@ -3,13 +3,11 @@ import { CODEWHALE_DEFAULT_MODE, CODEWHALE_MODE, CODEWHALE_OPTION } from '~/gene
 
 /** The complete Codewhale configuration channel, separate from registration. */
 export const codewhaleConfiguration: ProviderConfigurationCapability = {
-  // A turn takes text and inline images. Text is inlined into the prompt, and an image
-  // rides in the turn's `images` list. The runtime has no file field, so a PDF or any
-  // other binary is refused rather than sent as text it cannot read.
+  // The Worker inlines text and PDF paths in the prompt. Images travel in the images list.
   attachments: {
     text: true,
     image: true,
-    pdf: false,
+    pdf: true,
     audio: false,
     binary: false,
   },

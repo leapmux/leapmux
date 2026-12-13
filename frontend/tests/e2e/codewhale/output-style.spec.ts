@@ -16,8 +16,15 @@ function expectNativeStyle(request: MockModelRequestRecord, concise: boolean) {
   if (!isObject(request.body) || !Array.isArray(request.body.messages))
     throw new Error('The native Codewhale request has no messages.')
   const messages = request.body.messages.filter(isObject)
-  const instructions = JSON.stringify(messages.filter(message => message.role === 'system' || message.role === 'developer'))
-  expect(instructions.includes('## Concise Output Discipline')).toBe(concise)
+  const instructions = messages.filter(message => message.role === 'system' || message.role === 'developer')
+  const settings = instructions.flatMap(({ content }) => typeof content === 'string'
+    ? [
+        ...content.matchAll(/<!-- cw:ctx:route -->\nverbosity: (\S+)/g),
+      ].map(match => match[1])
+    : [])
+  expect(settings).toEqual([
+    concise ? 'concise' : 'normal',
+  ])
   return { body: request.body, messages }
 }
 

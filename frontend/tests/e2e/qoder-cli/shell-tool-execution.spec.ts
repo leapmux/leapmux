@@ -65,9 +65,7 @@ qoderTest('keeps two native Bash calls and their different commands and outputs'
     if (!isObject(call.arguments) || typeof call.arguments.command !== 'string' || !call.arguments.command.trim())
       throw new Error('The scripted Qoder Bash call requires a nonempty command.')
     const command = call.arguments.command
-    expect(nativeToolResultContent(request, call.id)).toEqual([
-      { type: 'text', text: output },
-    ])
+    expect(nativeToolResultContent(request, call.id)).toBe(output)
     const rows = snapshot.messages.filter(message => message.agentSessionId === current.agentSessionId && message.spanId === call.id)
     expect(rows).toHaveLength(2)
     const originals = rows.map(nativeMessageBody)

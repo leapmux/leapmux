@@ -51,7 +51,7 @@ func (a *Agent) Interrupt(stop agent.StopContext) error {
 	}
 	ctx, cancel := a.requestContext()
 	defer cancel()
-	return a.api.post(ctx, kimiSessionPath(sessionID, kimiActionAbort), nil, nil)
+	return a.api.post(ctx, kimiSessionPath(sessionID, kimiActionCancel), nil, nil)
 }
 
 // Stop ends the server and its captured descendants. It is safe to call more
@@ -121,7 +121,7 @@ func (a *Agent) abortTurnForShutdown() bool {
 			return false
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), kimiStopStepTimeout)
-		if err := a.api.post(ctx, kimiSessionPath(sessionID, kimiActionAbort), nil, nil); err != nil {
+		if err := a.api.post(ctx, kimiSessionPath(sessionID, kimiActionCancel), nil, nil); err != nil {
 			slog.Debug("kimi abort on stop", "agent_id", a.AgentID(), "error", err)
 		}
 		cancel()

@@ -562,9 +562,40 @@ func (b *Base) completeBufferedTextProgress(turn acpTurnSnapshot) {
 }
 
 func (b *Base) sendOwnedPromptDetachedLocked(sessionID string, target *acpTranscriptTarget, content string, attachments []*leapmuxv1.Attachment, releaseOperation func()) (func() error, error) {
-	prepared, err := b.prepareDetachedPromptLocked(sessionID, content, attachments, target)
+	prepared, plan, err := b.prepareDetachedPromptLocked(sessionID, content, attachments, target)
 	if err != nil {
 		return nil, err
+	}
+	if plan.HasPDFs() {
+		b.sessionMu.Unlock()
+		writeErr := plan.Write()
+		b.sessionMu.Lock()
+		if writeErr != nil {
+			return nil, writeErr
+		}
+		b.turnMu.Lock()
+		b.Mu.Lock()
+		stopped := b.inputAdmissionClosedLocked()
+		currentSession := b.sessionID
+		stillOwned := currentSession == sessionID && b.promptTarget == target && b.promptActive && !b.promptOutputDrained
+		interrupted := b.interruptRequested
+		b.Mu.Unlock()
+		b.turnMu.Unlock()
+		if stopped {
+			return nil, errors.New("agent is stopped")
+		}
+		if currentSession != sessionID {
+			return nil, fmt.Errorf("%w: active session is %q, not %q", agent.ErrInputSessionChanged, currentSession, sessionID)
+		}
+		if interrupted {
+			return nil, errors.New("prompt interrupted before dispatch")
+		}
+		if !stillOwned {
+			return nil, agent.ErrNoActiveTurn
+		}
+		if err := b.writeDeferredOptionsBeforePrompt(sessionID); err != nil {
+			return nil, err
+		}
 	}
 	var nativeSender func(func(json.RawMessage, error)) error
 	if b.hooks.RootPromptTransport != nil && target != nil && target.inputReceipt.InputID != "" {
@@ -606,6 +637,14 @@ func (b *Base) sendOwnedPromptDetachedLocked(sessionID string, target *acpTransc
 		b.persistUnownedText(preceding)
 	}
 	return nil, err
+}
+
+func (b *Base) ownsUnsentPrompt(sessionID string, target *acpTranscriptTarget) bool {
+	b.turnMu.Lock()
+	defer b.turnMu.Unlock()
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	return b.sessionID == sessionID && b.promptTarget == target && b.promptActive
 }
 
 func (b *Base) finishUnsentPrompt(sessionID string) {

@@ -11,14 +11,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNormalizeAttachmentsForProvider_PiRejectsPDFAndBinary(t *testing.T) {
+func TestPDFFilePolicy(t *testing.T) {
 	t.Parallel()
 
+	agenttest.CheckPDFPolicy(t, Registration().Plugin.ValidateAttachment)
 	cases := map[string]struct {
 		att  *leapmuxv1.Attachment
 		want string
 	}{
-		"pdf":    {&leapmuxv1.Attachment{Filename: "spec.pdf", MimeType: "application/pdf", Data: []byte("%PDF")}, "pi does not support PDF attachments"},
+		"pdf":    {&leapmuxv1.Attachment{Filename: "spec.pdf", MimeType: "application/pdf", Data: nil}, "empty"},
 		"binary": {&leapmuxv1.Attachment{Filename: "archive.bin", MimeType: "application/octet-stream", Data: []byte{0xff, 0x00}}, "pi does not support binary attachments"},
 	}
 	for kind, tc := range cases {

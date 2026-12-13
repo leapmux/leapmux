@@ -15,7 +15,7 @@ registerACPProvider({
   attachments: {
     text: true,
     image: true,
-    pdf: false,
+    pdf: true,
     audio: false,
     binary: false,
   },

@@ -5,6 +5,16 @@ import { providerFor } from '../registry'
 import './plugin'
 
 describe('dirac provider', () => {
+  it('accepts PDFs and keeps audio and arbitrary binaries disabled', () => {
+    expect(providerFor(AgentProvider.DIRAC)?.configuration?.attachments).toEqual({
+      text: true,
+      image: true,
+      pdf: true,
+      audio: false,
+      binary: false,
+    })
+  })
+
   it('declares Plan mode on the permission-mode axis', () => {
     const plugin = providerFor(AgentProvider.DIRAC)
     expect(plugin?.configuration?.planMode).toMatchObject({ groupKey: 'permissionMode', planValue: 'plan', defaultValue: 'act' })

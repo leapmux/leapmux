@@ -22,6 +22,7 @@
  * createDualVersionListener serves both protocols.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { CursorExecutionReceipt } from './cursorExecution'
 import type { CursorRunRequestWitness } from './cursorRequestWire'
 import type { CursorContextRule, CursorExecutionCall, CursorGenerateImageCall, CursorInteractionCall, CursorInteractionReply, CursorMcpCall, CursorModel, CursorModelParameter, CursorTaskCall, CursorTodoCall, CursorTodoStatus } from './cursorWire'
 import type { InstructionFileGuard, MockModelScriptHost, MockSurface, ModelRequestContext, SelectedModelAnswer } from './mockModelRequest'
@@ -244,6 +245,7 @@ export function isCursorPath(pathname: string): boolean {
 interface CursorConversationState {
   scenarioID: string
   messages: MockModelServerContext['messages']
+  executions: readonly CursorExecutionReceipt[]
 }
 
 /** The Cursor service, which keeps each remote conversation until its scenario ends. */
@@ -277,7 +279,7 @@ export function createCursorSurface(host: MockModelScriptHost, instructionFiles:
         answerCursorStartup(request, response, url.pathname)
         return true
       }
-      let completedTurn: ((text: string) => void) | undefined
+      let completedTurn: ((text: string, executions: readonly CursorExecutionReceipt[]) => void) | undefined
       let activeAnswer: Extract<SelectedModelAnswer, { kind: 'step' }> | undefined
       let nativeError: MockModelDeliveredError | undefined
       // The request of the turn, and the witness that its record keeps. The rules that the CLI states later reach both.
@@ -302,7 +304,7 @@ export function createCursorSurface(host: MockModelScriptHost, instructionFiles:
             if (currentScenarioID === AMBIENT_SCENARIO_ID)
               scenarioID = conversation?.scenarioID ?? currentScenarioID
             if (host.hasScenario(scenarioID) && conversation?.scenarioID !== scenarioID) {
-              conversation = { scenarioID, messages: [] }
+              conversation = { scenarioID, messages: [], executions: [] }
               conversations.set(conversationID, conversation)
             }
           }
@@ -327,6 +329,11 @@ export function createCursorSurface(host: MockModelScriptHost, instructionFiles:
               ? {
                   serverContext: {
                     conversationId: conversationID,
+                    ...(conversation.executions.length
+                      ? {
+                          previousExecutions: conversation.executions.map(receipt => ({ ...receipt })),
+                        }
+                      : {}),
                     messages: conversation.messages.map(message => ({ ...message })),
                   },
                 }
@@ -348,9 +355,10 @@ export function createCursorSurface(host: MockModelScriptHost, instructionFiles:
             return undefined
           const ownedConversation = conversation
           if (conversationID && ownedConversation) {
-            completedTurn = (text) => {
+            completedTurn = (text, executions) => {
               if (answer.isClosed() || conversations.get(conversationID) !== ownedConversation)
                 return
+              ownedConversation.executions = executions
               ownedConversation.messages.push({ role: 'user', content: prompt }, { role: 'assistant', content: text })
             }
           }
@@ -367,7 +375,7 @@ export function createCursorSurface(host: MockModelScriptHost, instructionFiles:
               : {}),
           }
         },
-        completed: (_prompt, _frame, text) => completedTurn?.(text),
+        completed: (_prompt, _frame, text, executions) => completedTurn?.(text, executions),
         errorResponse: error => (nativeError = error),
         holdToolCompletion: (_callID, name) => activeAnswer
           ? activeAnswer.holdGate(name, { request, response })
@@ -707,7 +715,7 @@ export interface CursorRunHandlers {
    */
   answer: (prompt: string, requestFrame: Uint8Array) => Promise<CursorTurnAnswer | undefined>
   /** Receipt for a successful native turn, after its final text and end update. */
-  completed?: (prompt: string, requestFrame: Uint8Array, text: string) => void
+  completed?: (prompt: string, requestFrame: Uint8Array, text: string, executions: readonly CursorExecutionReceipt[]) => void
   /** The native error encoder supplies the code that this response sends. */
   errorResponse?: (error: MockModelDeliveredError) => void
   holdToolCompletion?: (callId: string, gate: string) => Promise<boolean>
@@ -813,6 +821,7 @@ export async function serveCursorRun(
   let pendingExecution: CursorExecution | undefined
   let pendingSubagent: { execution: CursorSubagentExecution, callID: string, completionGate?: string } | undefined
   const replies: string[] = []
+  const executions: CursorExecutionReceipt[] = []
 
   const advance = async (): Promise<'waiting' | 'finished'> => {
     const tools = answer?.toolCalls ?? []
@@ -892,7 +901,7 @@ export async function serveCursorRun(
       ? replies.join('\n')
       : undefined)
     if (answer && opening && text !== undefined)
-      handlers.completed?.(opening.prompt, opening.frame, text)
+      handlers.completed?.(opening.prompt, opening.frame, text, executions)
     return 'finished'
   }
 
@@ -943,6 +952,7 @@ export async function serveCursorRun(
           continue
         }
         response.write(Buffer.from(connectFrame(result.update)))
+        executions.push(result.receipt)
         replies.push(result.receipt.text)
         pendingExecution = undefined
         if (await advance() === 'finished')

@@ -29,14 +29,15 @@ type cursorProvider struct {
 	acp.Provider
 }
 
-// ValidateAttachment refuses a PDF and a binary file, whose bytes Cursor's ACP
-// agent omits. A shared handoff of a PDF as a file path:
-// https://github.com/leapmux/leapmux/issues/537.
+// ValidateAttachment accepts PDFs for delivery by path and refuses unsupported native blobs.
 func (cursorProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return providerkit.ValidatePDFFile(attachment)
+	}
 	if err := (agent.ProviderDefaults{}).ValidateAttachment(attachment); err != nil {
 		return err
 	}
-	if attachment.Kind == contracts.AttachmentMediaKindPdf || attachment.Kind == contracts.AttachmentMediaKindBinary {
+	if attachment.Kind == contracts.AttachmentMediaKindBinary {
 		return fmt.Errorf("cursor ACP omits %s attachment %q", attachment.Kind, attachment.Filename)
 	}
 	return nil

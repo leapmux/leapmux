@@ -15,10 +15,8 @@ import (
 // A turn takes text and inline images, and nothing else: its `images` field is
 // `[{mime, dataBase64}]`, and the runtime has no file field -- an `@path` in the
 // prompt is only a prompt convention. So a text attachment is inlined into the
-// prompt, an image travels in `images`, and a PDF or any other binary is
-// refused. codewhaleProvider.ValidateAttachment states the same policy for the
-// stateless check, and the browser plugin's `configuration.attachments` states
-// it for the composer.
+// prompt and an image travels in `images`. The provider replaces PDFs with
+// file paths before building the native input. Other binary files are refused.
 //
 // The runtime refuses an image for a model whose route does not report
 // `image_input: supported`, with a 400 that names the rule. The catalog states
@@ -34,7 +32,8 @@ const (
 	maxTurnImagesTotalBytes = 5 << 20
 )
 
-// validateCodewhaleAttachment is the static attachment policy.
+// validateCodewhaleAttachment enforces the native text and image policy after
+// PDF attachments are separated into workspace file paths.
 func validateCodewhaleAttachment(attachment agent.ClassifiedAttachment) error {
 	return providerkit.ValidateTextAndImageAttachment("Codewhale", attachment)
 }
@@ -77,7 +76,7 @@ func buildTurnInput(content string, classified []agent.ClassifiedAttachment, ima
 				DataBase64: base64.StdEncoding.EncodeToString(attachment.Data),
 			})
 		case contracts.AttachmentMediaKindPdf, contracts.AttachmentMediaKindBinary, contracts.AttachmentMediaKindAudio:
-			// validateCodewhaleAttachment refused both above: a turn carries text
+			// validateCodewhaleAttachment refused these above: a turn carries text
 			// and images alone.
 		}
 	}

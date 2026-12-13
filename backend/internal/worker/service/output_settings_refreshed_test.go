@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -67,6 +68,39 @@ func newRefreshTestFixture(t *testing.T, seed settingsSeed) refreshTestFixture {
 
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	return refreshTestFixture{svc: svc, sink: sink, mock: mock}
+}
+
+func TestUpdatePermissionModeBroadcastsConcurrentConfirmation(t *testing.T) {
+	t.Parallel()
+
+	svc, _, writer := setupTestService(t)
+	const id = "agent-1"
+	sink := setupAgentWithWatcher(t, svc, writer, id, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	store := func(mode string) {
+		t.Helper()
+		require.NoError(t, svc.Queries.SetAgentOptions(t.Context(), db.SetAgentOptionsParams{
+			ID: id, Options: settingsSeed{Model: "opus", PermissionMode: mode}.options(),
+		}))
+	}
+	store("default")
+	before := len(agentStatusChanges(t, writer, id))
+	// The RPC confirms the same mode between the stream's read and its first comparison.
+	var comparisons int
+	svc.Output.queries = db.New(rewritingDBTX{inner: svc.DB, rewrite: func(query string) string {
+		if strings.HasPrefix(query, "-- name: SetAgentOptionsIfUnchanged :execrows") {
+			comparisons++
+			if comparisons == 1 {
+				store("plan")
+			}
+		}
+		return query
+	}})
+	sink.UpdatePermissionMode("plan")
+	require.Equal(t, 1, comparisons)
+	require.Equal(t, "plan", parseOptions(mustGetAgent(t, svc).Options)[agent.OptionIDPermissionMode])
+	changes := agentStatusChanges(t, writer, id)[before:]
+	require.Len(t, changes, 1)
+	assert.Equal(t, "plan", optionids.CurrentValue(changes[0].GetOptionGroups(), agent.OptionIDPermissionMode))
 }
 
 // TestPersistSettingsRefresh_SkipsWhenUnchanged verifies that a refresh

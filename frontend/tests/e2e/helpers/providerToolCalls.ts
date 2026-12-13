@@ -536,7 +536,13 @@ function ohMyPiTaskToolCall(id: string, requests: readonly SubagentRequest[]): M
     name: 'task',
     arguments: {
       context: requests.map(request => request.description).join('\n'),
-      tasks: requests.map((request, index) => ({ name: names[index], agent: 'task', task: request.prompt })),
+      // With task.structured enabled, only a task with a result schema offers the child the yield tool.
+      tasks: requests.map((request, index) => ({
+        name: names[index],
+        agent: 'task',
+        task: request.prompt,
+        outputSchema: { type: 'string' },
+      })),
     },
   }
 }
@@ -2507,7 +2513,6 @@ const TOOL_VOCABULARY = {
         arguments: {
           description,
           prompt,
-          harness: 'letta',
           fork_context: false,
         },
       }

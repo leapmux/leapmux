@@ -526,3 +526,24 @@ describe('museNotificationEntry retry', () => {
     ])
   })
 })
+
+describe('museNotificationEntry child status', () => {
+  it.each(['subagentInput', 'subagentResult'])('uses only the native status label for %s', (kind) => {
+    const entry = (fallbackText: unknown) => museNotificationEntry({
+      method: 'item/completed',
+      params: {
+        item: {
+          kind,
+          itemId: 'child-event',
+          text: 'Child message',
+          fallbackText,
+        },
+      },
+    })
+    expect(entry(' Delivered input ')).toEqual([
+      { kind: 'text', text: 'Delivered input' },
+    ])
+    for (const invalid of [undefined, null, 0, false, '', '   '])
+      expect(entry(invalid)).toEqual([])
+  })
+})

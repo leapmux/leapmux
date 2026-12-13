@@ -4,13 +4,11 @@ import { buildPlanMode } from '../../settingsGroups'
 
 /** The complete Cline configuration channel, separate from registration. */
 export const clineConfiguration: ProviderConfigurationCapability = {
-  // The same policy as the worker's ValidateAttachment: Cline takes an image as a data
-  // URL and a text file as a path it reads itself, and it has no input for a PDF or
-  // another binary file.
+  // Cline reads text files through userFiles. The Worker puts PDF paths in the prompt.
   attachments: {
     text: true,
     image: true,
-    pdf: false,
+    pdf: true,
     audio: false,
     binary: false,
   },

@@ -276,3 +276,134 @@ describe('classifyMuseMessage obsolete hidden rows', () => {
     expect(classifyMuseMessage(input(frame, undefined, AgentProvider.MUSE_CODE))).toEqual({ kind: 'tool_result' })
   })
 })
+
+describe('classifyMuseMessage child status', () => {
+  it.each([
+    ['subagentInput', 'Queued input'],
+    ['subagentInput', 'Delivered input'],
+    ['subagentResult', 'Subagent result · subagent-1 · completed'],
+  ])('shows the native %s status without copying a child message into the parent', (kind, fallbackText) => {
+    const frame = {
+      method: 'item/completed',
+      params: {
+        sessionId: 'parent',
+        item: {
+          itemId: 'item',
+          kind,
+          subagentId: 'subagent-1',
+          fallbackText,
+          text: 'Private child message',
+        },
+      },
+    }
+    expect(providerRow(AgentProvider.MUSE_CODE, frame)).toEqual({
+      kind: 'notification',
+      thread: {
+        entries: [
+          { kind: 'text', text: fallbackText },
+        ],
+      },
+    })
+  })
+
+  it.each(['subagentInput', 'subagentResult', 'unknownItem'])('keeps an unrecognized %s record visible', (kind) => {
+    const frame = {
+      method: 'item/completed',
+      params: {
+        sessionId: 'parent',
+        item: {
+          itemId: 'item',
+          kind,
+          fallbackText: kind === 'unknownItem'
+            ? 'Future event'
+            : ' ',
+        },
+      },
+    }
+    expect(classifyMuseMessage(input(frame, undefined, AgentProvider.MUSE_CODE))).toEqual({ kind: 'unknown' })
+  })
+})
+
+describe('classifyMuseMessage background delivery', () => {
+  it('reports the native delivery of a background result to the parent', () => {
+    const frame = {
+      method: 'backgroundTerminal/inboxItemDrained',
+      params: {
+        sessionId: 'parent',
+        itemId: 'inbox',
+        drainTargetRunStream: { kind: 'run', id: 'run' },
+        deliveryVisible: true,
+      },
+    }
+    expect(providerRow(AgentProvider.MUSE_CODE, frame)).toEqual({
+      kind: 'notification',
+      thread: {
+        entries: [
+          { kind: 'text', text: 'Muse delivered a background result.' },
+        ],
+      },
+    })
+    for (const invalid of [
+      { deliveryVisible: false },
+      { sessionId: ' ' },
+      { itemId: '' },
+      { drainTargetRunStream: null },
+      {
+        drainTargetRunStream: { kind: 'run', id: '' },
+      },
+      {
+        drainTargetRunStream: { kind: 'other', id: 'run' },
+      },
+    ]) {
+      const malformed = {
+        ...frame,
+        params: {
+          ...frame.params,
+          ...invalid,
+        },
+      }
+      expect(classifyMuseMessage(input(malformed, undefined, AgentProvider.MUSE_CODE))).toEqual({ kind: 'unknown' })
+    }
+    expect(classifyMuseMessage(input({ ...frame, params: {} }, undefined, AgentProvider.MUSE_CODE))).toEqual({ kind: 'unknown' })
+  })
+})
+
+describe('classifyMuseMessage tool batches', () => {
+  it('reports a submitted batch without repeating the arguments of its individual tool rows', () => {
+    const batch = (calls: unknown) => ({
+      method: 'turn/toolBatchSubmitted',
+      params: { sessionId: 'session', turnId: 'turn', calls },
+    })
+    const call = { callId: 'first', tool: 'bash', args: 'private' }
+    expect(providerRow(AgentProvider.MUSE_CODE, batch([call]))).toEqual({
+      kind: 'notification',
+      thread: {
+        entries: [
+          { kind: 'text', text: 'Muse submitted one tool call.' },
+        ],
+      },
+    })
+    expect(providerRow(AgentProvider.MUSE_CODE, batch([
+      call,
+      { ...call, callId: 'second' },
+    ]))).toEqual({
+      kind: 'notification',
+      thread: {
+        entries: [
+          { kind: 'text', text: 'Muse submitted 2 tool calls.' },
+        ],
+      },
+    })
+    for (const invalid of [
+      undefined,
+      [],
+      [null],
+      [{}],
+      [
+        call,
+        { ...call, tool: ' ' },
+      ],
+    ])
+      expect(classifyMuseMessage(input(batch(invalid), undefined, AgentProvider.MUSE_CODE))).toEqual({ kind: 'unknown' })
+  })
+})

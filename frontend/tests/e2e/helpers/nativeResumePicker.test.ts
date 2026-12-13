@@ -28,6 +28,7 @@ const picker = vi.hoisted(() => ({
   idleTimeouts: [] as (number | undefined)[],
   /** How many reads of the agent list return no session yet. */
   emptySessionReads: 0,
+  resumeHandle: '',
   openOptions: [] as unknown[],
   /** The arguments of each picker reopen. */
   reopens: [] as { provider: AgentProvider, workingDir: string, sessionId: string, list?: StoredSessionList }[],
@@ -106,7 +107,7 @@ vi.mock('./nativeScenario', async importOriginal => ({
       ? ''
       : STORED_SESSION
     picker.emptySessionReads = Math.max(0, picker.emptySessionReads - 1)
-    return create(AgentInfoSchema, { id: agentId, agentSessionId })
+    return create(AgentInfoSchema, { id: agentId, agentSessionId, resumeHandle: picker.resumeHandle })
   },
 }))
 
@@ -317,6 +318,7 @@ beforeEach(() => {
   picker.conversation.length = 0
   picker.reopens.length = 0
   picker.emptySessionReads = 0
+  picker.resumeHandle = ''
   picker.closeRefusal = undefined
   picker.bubblesPerAnswer = []
   picker.historyInBody = true
@@ -572,6 +574,15 @@ describe('resumePickerScenario', () => {
           sessionId: STORED_SESSION,
         },
       ])
+    })
+
+    it('selects the stored path without changing the expected native session ID', async () => {
+      picker.resumeHandle = '/sessions/subject.jsonl'
+      await run()
+      expect(picker.reopens).toEqual([
+        expect.objectContaining({ sessionId: picker.resumeHandle }),
+      ])
+      expect(picker.events).toContain(`reopened:${STORED_SESSION}:${KEEPER_ID},${SUBJECT_ID}`)
     })
 
     it('passes the stated session list to the picker', async () => {

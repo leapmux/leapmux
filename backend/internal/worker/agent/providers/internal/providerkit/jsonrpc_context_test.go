@@ -28,7 +28,7 @@ func TestJSONRPCRequestContextAlreadyCancelledWritesNothing(t *testing.T) {
 func TestJSONRPCRequestContextCancelsOnlyItsOwnRequest(t *testing.T) {
 	t.Parallel()
 	written := make(chan jsonrpcMessage, 2)
-	connection := newObserverTestProcess(t, observerRequestWriter(func(raw []byte) (int, error) {
+	connection := newObserverTestProcess(t, agenttest.WriterFunc(func(raw []byte) (int, error) {
 		var request jsonrpcMessage
 		if err := json.Unmarshal(raw, &request); err != nil {
 			return 0, err

@@ -308,7 +308,7 @@ func TestCodebuddySteerInputPutsThePromptTextLast(t *testing.T) {
 
 // assertCodebuddySteerSavedThePNG checks that a steer carried one text block:
 // the prompt text, then the path of the file that holds codebuddyOrderPNG,
-// under .leapmux/tmp of the agent's working directory.
+// under .leapmux/uploads/steer-images of the agent's working directory.
 func assertCodebuddySteerSavedThePNG(t *testing.T, a *Agent, content string, raw json.RawMessage) {
 	t.Helper()
 	var blocks []codebuddyTextBlock

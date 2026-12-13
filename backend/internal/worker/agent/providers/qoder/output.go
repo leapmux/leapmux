@@ -793,6 +793,7 @@ func (a *Agent) finishStream() {
 		a.outputMu.Lock()
 		defer a.outputMu.Unlock()
 		a.mu.Lock()
+		a.streamFinished = true
 		var unfinished *inputReply
 		unfinished, a.inputReply = a.inputReply, nil
 		a.mu.Unlock()

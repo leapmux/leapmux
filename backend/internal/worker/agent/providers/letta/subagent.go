@@ -344,7 +344,7 @@ type lettaTaskNotification struct {
 	TaskID     string `xml:"task-id"`
 	Status     string `xml:"status"`
 	Result     string `xml:"result"`
-	OutputFile string `xml:"-"`
+	OutputFile string `xml:"transcript"`
 }
 
 // observeChildTaskNotifications closes a child only when the task ID and the
@@ -368,10 +368,13 @@ func (a *Agent) observeChildTaskNotifications(content string) {
 		if xml.Unmarshal([]byte(block), &notice) != nil || !safeLettaTaskID(notice.TaskID) {
 			continue
 		}
+		notice.OutputFile = strings.TrimSpace(notice.OutputFile)
 		const outputPrefix = "Full transcript available at: "
-		if line, ok := strings.CutPrefix(strings.TrimLeft(content, "\r\n"), outputPrefix); ok {
-			notice.OutputFile, _, _ = strings.Cut(line, "\n")
-			notice.OutputFile = strings.TrimSuffix(notice.OutputFile, "\r")
+		if notice.OutputFile == "" {
+			if line, ok := strings.CutPrefix(strings.TrimLeft(content, "\r\n"), outputPrefix); ok {
+				notice.OutputFile, _, _ = strings.Cut(line, "\n")
+				notice.OutputFile = strings.TrimSuffix(notice.OutputFile, "\r")
+			}
 		}
 		a.finishChildFromNotification(notice)
 	}

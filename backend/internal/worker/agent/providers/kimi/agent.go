@@ -167,7 +167,11 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	if busy {
 		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: steerable}
 	}
-	parts, err := buildKimiContent(content, attachments, a.modelTakesImages(model))
+	parts, firstImage, err := a.prepareKimiContent(content, attachments, a.modelTakesImages(model))
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	submission, err := a.reserveRootPromptSubmission(expected, sessionID, firstImage)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -177,7 +181,7 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	// with no event left to clear it. A second message that slips in before
 	// the native turn header waits in the server's queue and runs next, which delivers
 	// it all the same.
-	reply, submission, err := a.submitPrompt(sessionID, kimiMainAgentID, parts)
+	reply, err := a.submitReservedPrompt(submission, parts)
 	receipt, _, err := a.settlePromptSubmission(submission, reply, err)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
@@ -186,6 +190,34 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		a.PublishTurnActive()
 	}
 	return receipt, nil
+}
+
+func (a *Agent) reserveRootPromptSubmission(expected *string, sessionID, firstImage string) (*kimiPromptSubmission, error) {
+	a.dispatchMu.Lock()
+	defer a.finishDispatch()
+	a.Mu.Lock()
+	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
+		a.Mu.Unlock()
+		return nil, err
+	}
+	if a.StoppedLocked() {
+		a.Mu.Unlock()
+		return nil, errors.New("agent is stopped")
+	}
+	if a.sessionID != sessionID {
+		a.Mu.Unlock()
+		return nil, fmt.Errorf("%w: the Kimi Code session changed before prompt submission", agent.ErrInputSessionChanged)
+	}
+	inputState := a.inputStateLocked(kimiMainAgentID)
+	model := a.settings.model
+	a.Mu.Unlock()
+	if inputState.Active {
+		return nil, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: inputState.Steerable}
+	}
+	if firstImage != "" && !a.modelTakesImages(model) {
+		return nil, fmt.Errorf("the current Kimi Code model does not take images: %s", firstImage)
+	}
+	return a.reservePromptSubmissionLocked(sessionID, kimiMainAgentID)
 }
 
 // settlePromptSubmission reconciles POST /prompts with native stream proof.
@@ -208,19 +240,6 @@ func (a *Agent) settlePromptSubmission(submission *kimiPromptSubmission, reply k
 		return submission.receipt(), true, nil
 	}
 	return submission.receipt(), false, nil
-}
-
-// submitPrompt reserves a native identity before it posts the prompt.
-func (a *Agent) submitPrompt(sessionID, agentID string, parts []map[string]any) (kimiPromptReply, *kimiPromptSubmission, error) {
-	if err := kimiCheckID("session", sessionID); err != nil {
-		return kimiPromptReply{}, nil, err
-	}
-	submission, err := a.reservePromptSubmission(sessionID, agentID)
-	if err != nil {
-		return kimiPromptReply{}, nil, err
-	}
-	reply, err := a.submitReservedPrompt(submission, parts)
-	return reply, submission, err
 }
 
 func (a *Agent) submitReservedPrompt(submission *kimiPromptSubmission, parts []map[string]any) (kimiPromptReply, error) {
@@ -270,36 +289,85 @@ func classifyKimiDeliveryError(err error) error {
 // state says so.
 func (a *Agent) SupportsSteering() bool { return true }
 
+type kimiSteerTarget struct {
+	sessionID string
+	turnID    string
+}
+
+// The caller holds dispatchMu so the native turn cannot change while checking
+// admission or reserving a prompt.
+func (a *Agent) steerTargetLocked() (kimiSteerTarget, string, bool, error) {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	target := kimiSteerTarget{sessionID: a.sessionID}
+	if run := a.runs[kimiMainAgentID]; run != nil && run.conversation != nil {
+		target.turnID = run.conversation.activeTurnID
+	}
+	if a.StoppedLocked() {
+		return target, "", true, errors.New("agent is stopped")
+	}
+	state := a.inputStateLocked(kimiMainAgentID)
+	if !state.Active {
+		return target, "", false, agent.ErrNoActiveTurn
+	}
+	if !state.Steerable {
+		return target, "", false, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
+	}
+	return target, a.settings.model, false, nil
+}
+
+func (a *Agent) reserveSteerPromptSubmission(target kimiSteerTarget, firstImage string) (*kimiPromptSubmission, error) {
+	a.dispatchMu.Lock()
+	defer a.finishDispatch()
+	current, model, stopped, err := a.steerTargetLocked()
+	if stopped {
+		return nil, err
+	}
+	if current != target {
+		return nil, agent.ErrNoActiveTurn
+	}
+	if err != nil {
+		return nil, err
+	}
+	if firstImage != "" && !a.modelTakesImages(model) {
+		return nil, fmt.Errorf("the current Kimi Code model does not take images: %s", firstImage)
+	}
+	return a.reservePromptSubmissionLocked(target.sessionID, kimiMainAgentID)
+}
+
+func (a *Agent) canPromoteSteer(target kimiSteerTarget, submission *kimiPromptSubmission) bool {
+	a.dispatchMu.Lock()
+	defer a.finishDispatch()
+	current, _, _, err := a.steerTargetLocked()
+	return err == nil && current == target && !submission.wasConsumed()
+}
+
 // SteerInput adds a message to the running main turn and returns its receipt.
 //
-// It posts the message, which the server queues behind the turn, and then
-// steers the queued prompt into it. A turn that ended in between launched the
-// message as a turn of its own, which delivered it as well.
+// It posts the message once. If Kimi queues the prompt, the Worker promotes
+// it only while the same turn is active. Kimi can run a queued prompt as a
+// separate turn.
 //
 // A turn that no tracked prompt started refuses the steer, and the posted
 // message would wait in the server's queue behind it. SteerInput posts nothing
 // for such a turn and reports it busy, so the input queue holds the message
 // until the turn ends.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	content, attachments := request.Content, request.Attachments
-	a.Mu.Lock()
-	inputState := a.inputStateLocked(kimiMainAgentID)
-	sessionID, active, steerable, stopped, model := a.sessionID, inputState.Active, inputState.Steerable, a.StoppedLocked(), a.settings.model
-	a.Mu.Unlock()
-	if stopped {
-		return agent.NativeInputReceipt{}, errors.New("agent is stopped")
-	}
-	if !active {
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
-	}
-	if !steerable {
-		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
-	}
-	parts, err := buildKimiContent(content, attachments, a.modelTakesImages(model))
+	a.dispatchMu.Lock()
+	target, model, _, err := a.steerTargetLocked()
+	a.finishDispatch()
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	reply, submission, err := a.submitPrompt(sessionID, kimiMainAgentID, parts)
+	parts, firstImage, err := a.prepareKimiContent(request.Content, request.Attachments, a.modelTakesImages(model))
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	submission, err := a.reserveSteerPromptSubmission(target, firstImage)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	reply, err := a.submitReservedPrompt(submission, parts)
 	receipt, settled, err := a.settlePromptSubmission(submission, reply, err)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
@@ -311,9 +379,24 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if err := kimiCheckID("prompt", reply.PromptID); err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
+	if !a.canPromoteSteer(target, submission) {
+		// Kimi already accepted the prompt. If it is still queued, let Kimi
+		// run it in its own turn.
+		return receipt, nil
+	}
+	sessionID := target.sessionID
 	ctx, cancel := context.WithTimeout(a.Context(), kimiSendWait)
-	defer cancel()
-	err = a.api.post(ctx, kimiItemPath(sessionID, "prompts", reply.PromptID, ":steer"), nil, nil)
+	var promoted struct {
+		Steered   bool     `json:"steered"`
+		PromptIDs []string `json:"prompt_ids"`
+	}
+	// Kimi promotes queued prompts in a batch. Only this submission belongs to this steer.
+	err = a.api.post(ctx, kimiSessionPath(sessionID, "/prompts:steer"),
+		map[string][]string{"prompt_ids": {reply.PromptID}}, &promoted)
+	cancel()
+	if err == nil && (!promoted.Steered || len(promoted.PromptIDs) != 1 || promoted.PromptIDs[0] != reply.PromptID) {
+		err = errors.New("the Kimi Code server did not confirm steering the submitted prompt")
+	}
 	if err == nil || a.hasObservedPrompt(submission) {
 		return receipt, nil
 	}
@@ -329,22 +412,27 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		//     The prompt stays queued and runs as the turn after that one.
 		return receipt, nil
 	}
-	// The prompt still waits in the server's queue and would run after the turn.
-	// Withdraw it, so a caller that retries the steer cannot deliver the text
-	// twice. A withdrawal that fails leaves the delivery uncertain, and the
-	// queue must not send it again.
-	abortErr := a.api.post(ctx, kimiItemPath(sessionID, "prompts", reply.PromptID, kimiActionAbort), nil, nil)
+	// Attempt to withdraw the submitted prompt. Kimi returns aborted=true
+	// even if a running turn already consumed the prompt. Keep its identity
+	// so a later native echo can prove delivery.
+	var withdrawal struct {
+		Aborted bool `json:"aborted"`
+	}
+	abortCtx, cancelAbort := context.WithTimeout(a.Context(), kimiSendWait)
+	abortErr := a.api.post(abortCtx, kimiItemPath(sessionID, "prompts", reply.PromptID, kimiActionAbort), nil, &withdrawal)
+	cancelAbort()
+	if abortErr == nil && !withdrawal.Aborted {
+		abortErr = errors.New("the Kimi Code server did not confirm withdrawal of the submitted prompt")
+	}
+	if a.hasObservedPrompt(submission) {
+		return receipt, nil
+	}
 	if abortErr != nil {
-		if a.hasObservedPrompt(submission) {
-			return receipt, nil
-		}
 		return agent.NativeInputReceipt{}, fmt.Errorf("%w: the steer failed (%v) and the queued prompt could not be withdrawn: %v",
 			agent.ErrDeliveryUncertain, err, abortErr)
 	}
-	if a.finishPromptSubmission(submission, nil) {
-		return receipt, nil
-	}
-	return agent.NativeInputReceipt{}, fmt.Errorf("steer the queued prompt into the running turn: %w", err)
+	return agent.NativeInputReceipt{}, fmt.Errorf("%w: the steer failed (%v) and the abort reply did not establish whether Kimi Code consumed the prompt",
+		agent.ErrDeliveryUncertain, err)
 }
 
 // kimiCodePromptNotPending (PROMPT_NOT_FOUND) refuses a steer. The server states

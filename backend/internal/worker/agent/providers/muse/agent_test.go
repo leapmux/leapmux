@@ -4,12 +4,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -166,7 +170,7 @@ func TestMuseInputReceiptRetainsATurnThatCompletedBeforeTheAcknowledgment(t *tes
 func TestInputPartsRetainsTextAndImageBytes(t *testing.T) {
 	t.Parallel()
 	data := []byte{0, 1, 2, 255}
-	parts, err := inputParts("", []*leapmuxv1.Attachment{{Filename: "proof.png", MimeType: "image/png", Data: data}})
+	parts, err := inputParts("", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "proof.png", MimeType: "image/png", Data: data}}))
 	require.NoError(t, err)
 	require.Len(t, parts, 2)
 	require.NotNil(t, parts[0].Text)
@@ -181,7 +185,7 @@ func TestInputPartsRetainsTextAndImageBytes(t *testing.T) {
 func TestInputPartsRejectsUnsupportedBinaryPayloads(t *testing.T) {
 	t.Parallel()
 	for _, media := range []string{"application/pdf", "application/octet-stream"} {
-		_, err := inputParts("proof", []*leapmuxv1.Attachment{{Filename: "proof.bin", MimeType: media, Data: []byte{255, 1}}})
+		_, err := inputParts("proof", agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "proof.bin", MimeType: media, Data: []byte{255, 1}}}))
 		require.Error(t, err)
 	}
 }
@@ -383,4 +387,193 @@ func TestMuseInputTurnOutcomeMapsFinalStatuses(t *testing.T) {
 	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_FAILED, museInputTurnOutcome(contracts.MuseTurnOutcomeFailed))
 	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, museInputTurnOutcome(""))
 	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, museInputTurnOutcome("unknown"))
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	agenttest.CheckPDFPolicy(t, museProvider{}.ValidateAttachment)
+	for _, steer := range []bool{false, true} {
+		for _, mixed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("steer=%t/mixed=%t", steer, mixed), func(t *testing.T) {
+				t.Parallel()
+				a, sink := testAgent(t)
+				a.opts.WorkingDir = t.TempDir()
+				var calls int
+				a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+					calls++
+					var p struct {
+						Input                     []inputPart
+						CommandID, ExpectedTurnID string
+					}
+					require.NoError(t, json.Unmarshal(raw, &p))
+					if steer {
+						assert.Equal(t, methodTurnSteer, method)
+						assert.Equal(t, "turn", p.ExpectedTurnID)
+					} else {
+						assert.Equal(t, methodTurnStart, method)
+					}
+					require.NotEmpty(t, p.Input)
+					require.NoError(t, agenttest.CheckPDFPrompt(a.opts.WorkingDir, *p.Input[0].Text))
+					if mixed {
+						require.Len(t, p.Input, 2)
+						assert.Contains(t, *p.Input[1].Text, "KEEP_TEXT")
+					} else {
+						assert.Len(t, p.Input, 1)
+					}
+					return agenttest.RPCReply{Result: json.RawMessage(`{"commandId":"` + p.CommandID + `","status":"accepted","disposition":"queued","turnId":"turn"}`)}
+				}})
+				if steer {
+					a.startTurn("session", "turn")
+				}
+				before := sink.TurnStates()
+				checkRefusal := func(receipt agent.NativeInputReceipt) {
+					t.Helper()
+					require.Empty(t, receipt)
+					require.Zero(t, calls)
+					require.Nil(t, a.uncertainInput)
+					require.Empty(t, a.inFlightSteers)
+					require.Empty(t, a.steerLedger.TakeUnechoed("session", ""))
+					require.Equal(t, before, sink.TurnStates())
+					require.Empty(t, sink.NativeReplyRetirements())
+					require.Empty(t, sink.SteerResolutions())
+				}
+				receipt, err := a.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				checkRefusal(receipt)
+				agenttest.PDFDispatch(t, a.opts.WorkingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+					var receipt agent.NativeInputReceipt
+					var err error
+					if steer {
+						receipt, err = a.SteerInput(agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
+					} else {
+						receipt, err = a.SendInputForSession("session", text, files)
+					}
+					if err != nil {
+						checkRefusal(receipt)
+					}
+					return err
+				})
+				assert.Equal(t, 1, calls)
+			})
+		}
+	}
+}
+
+func TestMuseRetriedInputPDFIdentity(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"same", "byte", "order", "name", "MIME", "session", "text", "deleted"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			a, _ := testAgent(t)
+			a.opts.WorkingDir = t.TempDir()
+			var ids, prompts []string
+			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(_ string, raw json.RawMessage) agenttest.RPCReply {
+				var p struct {
+					Input     []inputPart
+					CommandID string
+				}
+				require.NoError(t, json.Unmarshal(raw, &p))
+				ids = append(ids, p.CommandID)
+				prompts = append(prompts, *p.Input[0].Text)
+				if len(ids) == 1 {
+					return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+				}
+				return agenttest.RPCReply{Result: json.RawMessage(`{"commandId":"` + p.CommandID + `","status":"accepted","disposition":"queued","turnId":"turn"}`)}
+			}})
+			files := []*leapmuxv1.Attachment{agenttest.PDFAttachment(), agenttest.PDFAttachment()}
+			files[1].Data = []byte{0, 1}
+			text := "Read."
+			send := func() error { return agenttest.SendInput(a, text, files) }
+			require.ErrorIs(t, send(), agent.ErrDeliveryUncertain)
+			dir := filepath.Join(a.opts.WorkingDir, ".leapmux", "uploads", "pdfs")
+			dirs, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, dirs, 1)
+			path := filepath.Join(dir, dirs[0].Name(), "001.pdf")
+			assert.Contains(t, prompts[0], strings.ReplaceAll(path, `\`, `\\`))
+			switch change {
+			case "byte":
+				files[1].Data[1]++
+			case "order":
+				files[0], files[1] = files[1], files[0]
+			case "name":
+				files[0].Filename = "new.pdf"
+			case "MIME":
+				files[0].MimeType = "application/pdf"
+			case "session":
+				a.sessionID = "other"
+				a.sessions["other"] = &sessionState{}
+			case "text":
+				text = "changed"
+			case "deleted":
+				require.NoError(t, os.Remove(path))
+			}
+			require.NoError(t, send())
+			dirs, err = os.ReadDir(dir)
+			require.NoError(t, err)
+			if change == "same" || change == "deleted" {
+				assert.Equal(t, ids[0], ids[1])
+				assert.Equal(t, prompts[0], prompts[1])
+				assert.Len(t, dirs, 1)
+				if change == "deleted" {
+					assert.NoFileExists(t, path)
+				}
+			} else {
+				assert.NotEqual(t, ids[0], ids[1])
+				assert.NotEqual(t, prompts[0], prompts[1])
+				assert.Len(t, dirs, 2)
+			}
+			require.NoError(t, send())
+			assert.NotEqual(t, ids[1], ids[2])
+		})
+	}
+}
+
+func TestMusePDFUploadReleasesSendMuAndClearContextPrunesUncertainChildMaps(t *testing.T) {
+	t.Parallel()
+
+	t.Run("releases sendMu during PDF upload", func(t *testing.T) {
+		t.Parallel()
+		a, _ := testAgent(t)
+		a.opts.WorkingDir = t.TempDir()
+		a.SetStdinForTest(&museTestPeer{agent: a, reply: func(_ string, raw json.RawMessage) agenttest.RPCReply {
+			var p struct{ CommandID string }
+			require.NoError(t, json.Unmarshal(raw, &p))
+			return agenttest.RPCReply{Result: json.RawMessage(`{"commandId":"` + p.CommandID + `","status":"accepted","disposition":"queued","turnId":"turn"}`)}
+		}})
+		lockedDuringUpload := true
+		t.Cleanup(providerkit.BeforeUploadReturnsForTest(a.opts.WorkingDir, func() {
+			if a.sendMu.TryLock() {
+				lockedDuringUpload = false
+				a.sendMu.Unlock()
+			}
+		}))
+		require.NoError(t, agenttest.SendInput(a, "Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()}))
+		assert.False(t, lockedDuringUpload, "PDF upload must not hold sendMu")
+	})
+
+	t.Run("ClearContext prunes uncertainChildCommands and uncertainChildInterrupts", func(t *testing.T) {
+		t.Parallel()
+		a, _ := testAgent(t)
+		a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, _ json.RawMessage) agenttest.RPCReply {
+			if method == methodSessionStart {
+				return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"replacement"}}`)}
+			}
+			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+		}})
+		a.sendMu.Lock()
+		a.uncertainChildCommands = map[string]museUncertainInput{
+			"child-1": {commandID: "cmd-1", pdfContent: "cached"},
+		}
+		a.uncertainChildInterrupts = map[string]museUncertainInput{
+			"child-1": {commandID: "int-1"},
+		}
+		a.sendMu.Unlock()
+		_, err := a.ClearContext()
+		require.NoError(t, err)
+		a.sendMu.Lock()
+		assert.Empty(t, a.uncertainChildCommands)
+		assert.Empty(t, a.uncertainChildInterrupts)
+		a.sendMu.Unlock()
+	})
 }

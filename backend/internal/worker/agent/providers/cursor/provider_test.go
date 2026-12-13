@@ -12,15 +12,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCursorRefusesEmbeddedBlobAttachments(t *testing.T) {
+func TestPDFFilePolicy(t *testing.T) {
 	t.Parallel()
 	provider := Registration().Plugin
 	for _, kind := range []contracts.AttachmentMediaKind{contracts.AttachmentMediaKindText, contracts.AttachmentMediaKindImage} {
 		assert.NoError(t, provider.ValidateAttachment(agentapi.ClassifiedAttachment{Kind: kind, Filename: "input"}), kind)
 	}
-	for _, kind := range []contracts.AttachmentMediaKind{contracts.AttachmentMediaKindPdf, contracts.AttachmentMediaKindBinary} {
-		assert.ErrorContains(t, provider.ValidateAttachment(agentapi.ClassifiedAttachment{Kind: kind, Filename: "input"}), string(kind))
-	}
+	agenttest.CheckPDFPolicy(t, provider.ValidateAttachment)
+	assert.ErrorContains(t, provider.ValidateAttachment(agentapi.ClassifiedAttachment{Kind: contracts.AttachmentMediaKindBinary, Filename: "archive.bin"}), "cursor ACP omits binary")
+	assert.False(t, (&Agent{}).SupportsSteering())
 }
 
 // Each answer below addresses the Worker's key of its request: "jsonrpc:"

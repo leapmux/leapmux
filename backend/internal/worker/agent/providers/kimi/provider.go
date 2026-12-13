@@ -103,11 +103,9 @@ func (kimiProvider) ResolveControlResponse(ctx agent.ControlResponseContext) age
 	return kimiResolveControlResponse(ctx)
 }
 
-// ValidateAttachment accepts text and images. See attachments.go for why a PDF
-// and a binary file are refused. The browser plugin's attachment policy states
-// the same rule.
+// ValidateAttachment accepts native text and images and PDFs delivered by path.
 func (kimiProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
-	return providerkit.ValidateTextAndImageAttachment(kimiAttachmentLabel, attachment)
+	return providerkit.ValidateTextImageAndPDFAttachment(kimiAttachmentLabel, attachment)
 }
 
 // ListStoredSessions reads Kimi Code's own session store. See sessions.go.

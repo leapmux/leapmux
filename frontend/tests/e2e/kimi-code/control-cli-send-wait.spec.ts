@@ -180,7 +180,7 @@ kimiTest('prints the canonical Kimi reply seen in the transcript', async ({ nati
     '--request-id',
     'kimi-release-checklist-input',
   ]
-  const result = await runCLI(cli, args)
+  const result = await runCLI(cli, args) as { state: string }
   expect(result).toMatchObject({
     id: agentId,
     message: 'delivered',
@@ -188,7 +188,9 @@ kimiTest('prints the canonical Kimi reply seen in the transcript', async ({ nati
   })
   await native.modelScript.waitForSteps(step + 1)
   await waitForAgentIdle(native.page)
-  expect(await runCLI(cli, args)).toEqual(result)
+  // State describes activity at the end of each wait. Only the reply and its identity are immutable.
+  expect(['working', 'idle']).toContain(result.state)
+  expect(await runCLI(cli, args)).toEqual({ ...result, state: 'idle' })
   await expect(userBubbles(native.page).filter({ hasText: question })).toHaveCount(1)
   await expect(assistantBubbles(native.page).filter({ hasText: answer })).toHaveCount(1)
 })

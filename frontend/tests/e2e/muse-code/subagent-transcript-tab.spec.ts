@@ -15,6 +15,7 @@ import { nativeModelContextText } from '../helpers/nativeScenario'
 import { exerciseWorkerRestart } from '../helpers/nativeWorkerRestart'
 import { bashToolCall, museSendChildMessageToolCall, museSpawnChildToolCall, museSubmitResultToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
+import { steerQueuedInput } from '../helpers/steer'
 import { backgroundTaskRows, expandBackgroundTasksSection, openChildTabFromRow } from '../helpers/subagentRegistry'
 import { assistantBubbles, chatScrollContainer, sendMessage, tabById, userBubbles, waitForAgentIdle } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
@@ -220,7 +221,17 @@ for (const active of [true, false]) {
         { text: 'The parent delivered its native instruction.' },
       )
       // Only the native parent tool supplies the note to the child.
-      await sendMessage(page, modelScript.prompt('Deliver the scripted parent instruction.'))
+      const instruction = 'Deliver the scripted parent instruction.'
+      // The queue waits for background work, and this test holds the child until the parent answers.
+      if (active) {
+        await steerQueuedInput(page, {
+          message: modelScript.prompt(instruction),
+          match: instruction,
+        })
+      }
+      else {
+        await sendMessage(page, modelScript.prompt(instruction))
+      }
       await modelScript.waitForSteps(send + 2)
       await expect(assistantBubbles(page).filter({ hasText: 'The parent delivered its native instruction.' })).toHaveCount(1)
       if (active)

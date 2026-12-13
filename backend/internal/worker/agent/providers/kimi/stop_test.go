@@ -63,7 +63,7 @@ func TestKimiStop(t *testing.T) {
 		exitOnShutdown(rig)
 		rig.agent.Stop()
 		assert.Len(t, rig.fake.requestsTo("POST "+kimiRouteShutdown), 1)
-		assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath("session_1", kimiActionAbort)), "no turn runs")
+		assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath("session_1", kimiActionCancel)), "no turn runs")
 		assert.True(t, rig.agent.IsStopped())
 		require.Error(t, rig.agent.stream.write(map[string]any{"type": "noop"}), "the stream closes with the stop")
 
@@ -77,9 +77,9 @@ func TestKimiStop(t *testing.T) {
 		rig := newKimiTestRig(t, agent.Options{})
 		exitOnShutdown(rig)
 		rig.startPublicMainTurn(t, "t0", 0, `{"kind":"user"}`)
-		rig.fake.reply("POST "+kimiSessionPath("session_1", kimiActionAbort), fakeKapReply{Code: 50000, Msg: "abort failed"})
+		rig.fake.reply("POST "+kimiSessionPath("session_1", kimiActionCancel), fakeKapReply{Code: 50000, Msg: "abort failed"})
 		rig.agent.Stop()
-		assert.Len(t, rig.fake.requestsTo("POST "+kimiSessionPath("session_1", kimiActionAbort)), 1)
+		assert.Len(t, rig.fake.requestsTo("POST "+kimiSessionPath("session_1", kimiActionCancel)), 1)
 		assert.Len(t, rig.fake.requestsTo("POST "+kimiRouteShutdown), 1)
 	})
 
@@ -96,11 +96,21 @@ func TestKimiStop(t *testing.T) {
 func TestKimiInterrupt(t *testing.T) {
 	t.Parallel()
 
-	t.Run("reports an abort the server refuses", func(t *testing.T) {
+	t.Run("cancels the main turn without cancelling background jobs", func(t *testing.T) {
 		t.Parallel()
 		rig := newKimiTestRig(t, agent.Options{})
 		rig.startPublicMainTurn(t, "t0", 0, `{"kind":"user"}`)
-		rig.fake.reply("POST "+kimiSessionPath("session_1", kimiActionAbort), fakeKapReply{Code: 40401, Msg: "no running turn"})
+		require.NoError(t, rig.agent.Interrupt(agent.StopContext{}))
+		requests := rig.fake.requestsTo("POST /api/v1/sessions/session_1:cancel")
+		require.Len(t, requests, 1)
+		assert.JSONEq(t, `{}`, string(requests[0].Body))
+		assert.Empty(t, rig.fake.requestsTo("POST /api/v1/sessions/session_1:abort"))
+	})
+	t.Run("reports a cancellation the server refuses", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiTestRig(t, agent.Options{})
+		rig.startPublicMainTurn(t, "t0", 0, `{"kind":"user"}`)
+		rig.fake.reply("POST "+kimiSessionPath("session_1", kimiActionCancel), fakeKapReply{Code: 40401, Msg: "no running turn"})
 		require.ErrorContains(t, rig.agent.Interrupt(agent.StopContext{}), "no running turn")
 	})
 

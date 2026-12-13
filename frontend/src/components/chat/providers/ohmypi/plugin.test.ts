@@ -33,12 +33,12 @@ describe('ohmypi plugin', () => {
     expect(plugin.session?.validateResumeHandle).toBe(ohMyPiValidateResumeHandle)
   })
 
-  // The worker's ValidateAttachment refuses a PDF and a binary file with the same policy.
-  it('accepts text and images, and no PDF or binary', () => {
+  // The Worker delivers PDFs through paths and refuses other binaries.
+  it('accepts text, images and PDFs and refuses other binaries', () => {
     expect(plugin.configuration?.attachments).toEqual({
       text: true,
       image: true,
-      pdf: false,
+      pdf: true,
       audio: false,
       binary: false,
     })

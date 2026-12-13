@@ -9,15 +9,14 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestGooseRefusesEmbeddedBlobAttachments(t *testing.T) {
+func TestPDFFilePolicy(t *testing.T) {
 	t.Parallel()
 	provider := Registration().Plugin
 	for _, kind := range []contracts.AttachmentMediaKind{contracts.AttachmentMediaKindText, contracts.AttachmentMediaKindImage} {
 		assert.NoError(t, provider.ValidateAttachment(agent.ClassifiedAttachment{Kind: kind, Filename: "input"}), kind)
 	}
-	for _, kind := range []contracts.AttachmentMediaKind{contracts.AttachmentMediaKindPdf, contracts.AttachmentMediaKindBinary} {
-		assert.ErrorContains(t, provider.ValidateAttachment(agent.ClassifiedAttachment{Kind: kind, Filename: "input"}), string(kind))
-	}
+	agenttest.CheckPDFPolicy(t, provider.ValidateAttachment)
+	assert.ErrorContains(t, provider.ValidateAttachment(agent.ClassifiedAttachment{Kind: contracts.AttachmentMediaKindBinary, Filename: "archive.bin"}), "goose does not support binary")
 }
 
 // The plugin states the child capabilities that the agent type implements. A

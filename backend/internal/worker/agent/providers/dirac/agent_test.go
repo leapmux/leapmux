@@ -1,10 +1,13 @@
 package dirac
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,10 +15,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 const diracTestSession = "session-1"
@@ -82,7 +87,7 @@ func TestDiracSteerInputSendsAWhisper(t *testing.T) {
 }
 
 // The whisper carries text alone, so an image goes to a file under
-// .leapmux/tmp, and the whisper states its path after the text. An image alone
+// .leapmux/uploads/steer-images, and the whisper states its path after the text. An image alone
 // still makes a whisper.
 func TestDiracSteerInputSavesAnImageToAFile(t *testing.T) {
 	t.Parallel()
@@ -117,9 +122,9 @@ func TestDiracSteerInputSavesAnImageToAFile(t *testing.T) {
 	}
 }
 
-// Any attachment but an image sends the input in the next turn, and the steer
-// writes none of its images then.
-func TestDiracSteerInputRefusesAnAttachmentOtherThanAnImage(t *testing.T) {
+// A text attachment keeps the input for the next turn. The steer saves none
+// of its images in this case.
+func TestDiracSteerInputDefersTextFiles(t *testing.T) {
 	t.Parallel()
 	a, requests := newDiracAgent(t)
 	workingDir := t.TempDir()
@@ -170,23 +175,152 @@ func TestDiracSteerInputRefusesWhenNoTurnRuns(t *testing.T) {
 	assert.Empty(t, requestsFor(requests(), diracSteerMethod), "no whisper reaches a session with no turn")
 }
 
-// diracUpdateFrame is a session/update frame of one session that carries the
-// given update object.
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprint(mixed), func(t *testing.T) {
+			t.Parallel()
+			a, _ := newDiracAgent(t)
+			dir := t.TempDir()
+			a.SetWorkingDirForTest(dir)
+			a.SetPromptActiveForTest(true)
+			out := &agenttest.Stdin{}
+			a.SetStdinForTest(&diracHookWriter{w: out, onLine: func(line []byte) {
+				var whisper struct {
+					Method string `json:"method"`
+					Params struct {
+						SessionID string `json:"sessionId"`
+						Text      string `json:"text"`
+					} `json:"params"`
+				}
+				if !assert.NoError(t, json.Unmarshal(line, &whisper)) {
+					return
+				}
+				assert.Equal(t, diracSteerMethod, whisper.Method)
+				assert.Equal(t, diracTestSession, whisper.Params.SessionID)
+				assert.NoError(t, agenttest.CheckPDFPrompt(dir, whisper.Params.Text))
+				if mixed {
+					assert.True(t, strings.HasPrefix(whisper.Params.Text, "Look.\n\n"))
+					_, path, found := strings.Cut(whisper.Params.Text, "\n- ")
+					assert.True(t, found)
+					data, err := os.ReadFile(path)
+					assert.NoError(t, err)
+					assert.Equal(t, []byte{1}, data)
+				}
+			}})
+			steer := func(text string, files ...*leapmuxv1.Attachment) error {
+				t.Helper()
+				receipt, err := a.SteerInput(agent.SteerRequest{
+					InputID: "queue-steer", AttemptID: "attempt-steer", Content: text, Attachments: files,
+				})
+				assert.Empty(t, receipt, "Dirac reports admission through its native status notification")
+				if err != nil {
+					assert.Empty(t, out.String())
+					a.steers.mu.Lock()
+					defer a.steers.mu.Unlock()
+					assert.Empty(t, a.steers.unassigned)
+					assert.Empty(t, a.steers.byMessageID)
+				}
+				return err
+			}
+			pdf := agenttest.PDFAttachment()
+			require.ErrorContains(t, steer("", pdf, agenttest.BinaryAttachment()), "archive.bin")
+			require.ErrorContains(t, steer("", &leapmuxv1.Attachment{Filename: "empty.pdf"}), "empty.pdf")
+			require.ErrorIs(t, steer("", pdf, &leapmuxv1.Attachment{Filename: "notes.txt", Data: []byte("note")}), agent.ErrSteeringUnsupported)
+			root := filepath.Join(dir, ".leapmux")
+			require.NoDirExists(t, root)
+			require.NoError(t, os.WriteFile(root, nil, 0o600))
+			require.ErrorContains(t, steer("", pdf), "save PDF attachments")
+			require.NoError(t, os.Remove(root))
 
-// Dirac 0.5.17 replays the history of a loaded session after its session/load
-// reply, while no prompt runs. In cli/src/acp/AcpAgent.ts, loadSession awaits
-// replayLoadedSessionHistory, and the journal emitter flushes behind the reply.
-// The Worker already stores that transcript, so an idle conversation update of
-// the current session draws nothing. Before this rule, the replayed answer
-// persisted beside the stored row, and the resumed chat showed the old answer
-// twice.
-//
-// The test marks the prompt active directly. The peer can answer a prompt at
-// once, and the prompt could then end before the live chunk arrives. The rule
-// would consume that chunk. The running turn assembles its text in the base,
-// so the text that the base holds shows which updates reached it.
+			if mixed {
+				require.NoError(t, steer("Look.", pdf, &leapmuxv1.Attachment{Filename: "shot.png", Data: []byte{1}}))
+			} else {
+				require.NoError(t, steer("", pdf))
+			}
+			assert.Equal(t, 1, strings.Count(out.String(), "\n"))
+			a.steers.mu.Lock()
+			defer a.steers.mu.Unlock()
+			require.Len(t, a.steers.unassigned, 1)
+			assert.Equal(t, "queue-steer", a.steers.unassigned[0].resolution.InputID)
+			assert.Equal(t, "attempt-steer", a.steers.unassigned[0].resolution.AttemptID)
+		})
+	}
+}
 
-// The hook consumes an idle conversation update of the session that the agent
-// serves, and nothing else. A state update, an update of another session, and
-// each update while a prompt runs reach the base. An update of another session
-// belongs to a child, and a consumed one would vanish from the child's tab.
+func TestDiracSteerSkipsWhisperWhenPromptChangesDuringUpload(t *testing.T) {
+	t.Parallel()
+	pdf := agenttest.PDFAttachment()
+	image := &leapmuxv1.Attachment{Filename: "shot.png", Data: []byte{1}}
+	for _, scenario := range []struct {
+		attachment  *leapmuxv1.Attachment
+		replacement bool
+	}{
+		{pdf, false},
+		{pdf, true},
+		{image, false},
+		{image, true},
+	} {
+		t.Run(fmt.Sprintf("%s/replacement=%t", scenario.attachment.GetFilename(), scenario.replacement), func(t *testing.T) {
+			t.Parallel()
+			finishPrompt := make(chan struct{})
+			finishReplacement := make(chan struct{})
+			releaseReplacement := sync.OnceFunc(func() { close(finishReplacement) })
+			defer releaseReplacement()
+			prompts := 0
+			a, requests := acptest.NewAgentForRPCWithResponder(t,
+				func() *Agent { return &Agent{} },
+				func(a *Agent) *acp.Base { return &a.Base },
+				func(method string) agenttest.RPCReply {
+					if method == acp.MethodSessionPrompt {
+						prompts++
+						finish := finishPrompt
+						if prompts > 1 {
+							finish = finishReplacement
+						}
+						select {
+						case <-finish:
+						case <-t.Context().Done():
+						}
+						return agenttest.RPCReply{Result: json.RawMessage(`{"stopReason":"end_turn"}`)}
+					}
+					return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+				},
+			)
+			*a.HooksForTest() = a.configure(nil)
+			a.SetSinkForTest(agent.NewProviderServices(&agenttest.Sink{}))
+			dir := testutil.NewGitRepo(t)
+			a.SetWorkingDirForTest(dir)
+			require.NoError(t, agenttest.SendInput(a, "Start a turn.", nil))
+			require.True(t, a.PromptActive())
+
+			uploadObserved := false
+			t.Cleanup(providerkit.BeforeUploadReturnsForTest(dir, func() {
+				uploadObserved = true
+				close(finishPrompt)
+				acptest.WaitPromptIdle(t, a)
+				if scenario.replacement {
+					testutil.RequireEventually(t, a.SessionMuForTest().TryLock,
+						"the upload cannot wait for a prompt while holding the session lock")
+					a.SessionMuForTest().Unlock()
+					require.NoError(t, agenttest.SendInput(a, "Start a replacement turn.", nil))
+					require.True(t, a.PromptActive())
+				}
+			}))
+
+			receipt, err := a.SteerInput(agent.SteerRequest{
+				InputID: "queue-steer", AttemptID: "attempt-steer", Attachments: []*leapmuxv1.Attachment{scenario.attachment},
+			})
+			require.True(t, uploadObserved, "the prompt must end before the upload returns")
+			require.ErrorIs(t, err, agent.ErrNoActiveTurn)
+			assert.Empty(t, receipt)
+			releaseReplacement()
+			syncPeer(t, a)
+			assert.Empty(t, requestsFor(requests(), diracSteerMethod))
+			a.steers.mu.Lock()
+			defer a.steers.mu.Unlock()
+			assert.Empty(t, a.steers.unassigned)
+			assert.Empty(t, a.steers.byMessageID)
+		})
+	}
+}

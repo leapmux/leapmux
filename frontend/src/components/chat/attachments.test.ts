@@ -130,6 +130,18 @@ describe('attachment support', () => {
     expect(isAttachmentSupported('binary', textAndImageCapabilities)).toBe(false)
   })
 
+  it('accepts a PDF without enabling arbitrary binaries', () => {
+    const policy = { ...textAndImageCapabilities, pdf: true }
+    const data = new Uint8Array([0xFF, 0])
+    const pdf = inferAttachmentDetails('paper.PDF', 'application/octet-stream', data)
+    expect(pdf.kind).toBe('pdf')
+    expect(buildAcceptAttribute(policy)).toContain('application/pdf')
+    expect(isAttachmentSupported(pdf.kind, policy)).toBe(true)
+    const archive = inferAttachmentDetails('archive.bin', 'application/octet-stream', data)
+    expect(archive.kind).toBe('binary')
+    expect(isAttachmentSupported(archive.kind, policy)).toBe(false)
+  })
+
   it('builds provider-specific rejection copy', () => {
     expect(describeUnsupportedAttachment('pdf', 'Codex')).toBe('Codex does not support PDF attachments')
     expect(describeUnsupportedAttachment('binary', 'Claude Code')).toBe('Claude Code does not support binary attachments')

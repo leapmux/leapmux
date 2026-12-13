@@ -32,10 +32,15 @@ type childNativeHead struct {
 
 // The caller holds stateMu.
 func (state *sessionState) childTurnActive() bool {
+	return state.childTurnID() != ""
+}
+
+// The caller holds stateMu. Native observations can precede the projection.
+func (state *sessionState) childTurnID() string {
 	if state.nativeTurn.known {
-		return state.nativeTurn.turnID != ""
+		return state.nativeTurn.turnID
 	}
-	return state.turnID != ""
+	return state.turnID
 }
 
 // observeChildNativeTurn runs before recovery buffering. The caller holds dispatcher.mu.

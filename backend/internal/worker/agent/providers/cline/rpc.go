@@ -365,8 +365,9 @@ func (c *hubClient) command(ctx context.Context, name, sessionID string, payload
 //
 // prepare, when set, runs with the request id BEFORE the frame leaves. A caller
 // that waits for an event which states the request id -- run.started -- records
-// the id there, because the event can arrive before send returns.
-func (c *hubClient) send(ctx context.Context, name, sessionID string, payload any, prepare func(requestID string)) (string, <-chan hubReply, error) {
+// the id there, because the event can arrive before send returns. An error
+// from prepare refuses the command before the frame leaves.
+func (c *hubClient) send(ctx context.Context, name, sessionID string, payload any, prepare func(requestID string) error) (string, <-chan hubReply, error) {
 	// A caller that gave up sends nothing: the command would run with nobody to
 	// read its reply.
 	if err := ctx.Err(); err != nil {
@@ -382,7 +383,10 @@ func (c *hubClient) send(ctx context.Context, name, sessionID string, payload an
 	c.pending[requestID] = replies
 	c.mu.Unlock()
 	if prepare != nil {
-		prepare(requestID)
+		if err := prepare(requestID); err != nil {
+			c.forget(requestID)
+			return "", nil, err
+		}
 	}
 
 	envelope, err := json.Marshal(hubCommandEnvelope{

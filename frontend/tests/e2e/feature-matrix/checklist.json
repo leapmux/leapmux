@@ -849,20 +849,20 @@
         "verified": true
       },
       "codex": {
-        "support": "agent-limit",
-        "userNote": "Codex has no input type for PDF files, so LeapMux refuses them. [An upstream request for PDF support](https://github.com/openai/codex/issues/1797) is open.",
-        "detailNote": "Codex accepts text and image input blocks. Its LeapMux provider rejects PDF bytes because its native input has no PDF representation. See providers/codex/provider.go.\n\nClassified as an agent limit: the Codex 0.160.0 app-server UserInput type has text, image, local image, audio, local audio, skill and mention entries, and no PDF or document entry. Upstream issue 1797 asks for PDF support and is open (checked 2026-10-05).\n\nSources fetched on 2026-10-05:\n- <https://github.com/openai/codex/issues/1797> (open): Asks Codex to read text, pictures, charts and tables of PDF files. No maintainer response, no linked change.",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "The app-server UserInput schema in 0.160.0 had no PDF block. LeapMux adds the path to the text block.\n\nVerified Codex 0.177.3 on 2026-12-13 on macOS. With on-request approval in both :workspace and :read-only, exec read the file on send and after a steer interrupted streaming text. The suite also checks duplicate filenames, PDF-only input, an empty file, explicit retries and a read after Worker restart. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 12/12 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/codex/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
       "cursor": {
-        "support": "agent-limit",
-        "userNote": "Cursor 2026.09.28 does not take PDF files over the connection that LeapMux uses. It replaces the PDF with its file name and a notice that it omitted the bytes. LeapMux refuses a PDF before the turn starts.",
-        "detailNote": "The installed Cursor CLI's ACP bridge replaces embedded PDF and binary resources with a filename and a notice that it omitted the bytes. LeapMux refuses these attachments before the turn.\n\nClassified as an agent limit: the Cursor 2026.09.28-64d2043 ACP agent advertises embeddedContext false and replaces an embedded binary resource with its URI and the text '(binary content omitted)' (installed bundle read 2026-10-05).",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "Cursor ACP omits embedded binary content. LeapMux uses the prompt text.\n\nVerified Cursor 2026.11.11-b912975 on 2026-12-13 on macOS. Without --force, shell returned the exact bytes on send and on the queued next turn. Cursor cannot steer. The next neutral Run carried the same conversation ID. Its scripted service context held the structured client receipt with the matching call ID, zero exit and the same stdout as the transcript. The service owns history. This proves delivery to the scripted service only. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. The complete file passed 4/4 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/cursor/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
@@ -894,27 +894,27 @@
         "verified": true
       },
       "goose": {
-        "support": "agent-limit",
-        "userNote": "Goose 1.53.0 accepts images and text files over the connection that LeapMux uses, but it drops an embedded PDF. LeapMux refuses a PDF before the turn starts.",
-        "detailNote": "Goose converts ACP text resources and images. Its ACP bridge drops embedded blob resources, so LeapMux refuses PDF and other binary attachments before the turn starts.\n\nClassified as an agent limit: Goose 1.53.0 convert_acp_prompt_to_message keeps text resources and images and ignores a blob resource, although initialize advertises embeddedContext true (source read 2026-10-05).",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "Goose drops embedded ACP blobs. LeapMux uses prompt text.\n\nVerified Goose 1.62.0 on 2026-12-13 on macOS. With Smart Approve, Goose requested shell approval. Shell read the file on send and on a steer with the active run ID during tool execution. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 4/4 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/goose/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
       "pi": {
-        "support": "agent-limit",
-        "userNote": "Pi accepts text and images as input. It has no input type for PDF files, so LeapMux refuses them. See the [Pi RPC documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md).",
-        "detailNote": "Pi RPC accepts text and image input. It provides no PDF or generic binary input path, so LeapMux refuses these files before dispatch.\n\nClassified as an agent limit: the prompt, steer and follow_up commands of Pi 1.0.0 take a message and an images field in ImageContent format. They have no PDF or document field (documentation checked 2026-10-05).\n\nSources fetched on 2026-10-05:\n- <https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md>: States that the prompt command takes images only, in the ImageContent format (base64 data and MIME type). No PDF or other binary field.",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission. Extension commands cannot take PDFs.",
+        "detailNote": "RPC accepts messages and images. LeapMux adds the path to the message and refuses PDFs on registered extension commands.\n\nVerified Pi 1.8.0 on 2026-12-13 on macOS. With normal RPC permissions and isolated context files, bash read the file on send and on a steer before tool execution. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.\n\nEarlier native input documentation from 2026-10-05\n- <https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md>: States that the prompt command takes images only, in the ImageContent format (base64 data and MIME type). No PDF or other binary field.",
         "spec": "frontend/tests/e2e/pi/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
       "reasonix": {
         "support": "supported",
         "userNote": "Reasonix saves each PDF as an attachment that its tools can read.",
-        "detailNote": "Re-evaluated on 2026-10-29 against the installed Reasonix v2.53.1 binary and matching source tag, revision 74805c102cf483aed637f30c9316928d3048c18c. Source: internal/frontend/acp/prompt_attachments.go. Native blob resources become workspace attachments. The current user input identifies the copy, and acceptance compares every uploaded PDF byte with that distinct native file.\n\nBrowser acceptance: all 1 case(s) in the complete spec passed with zero retries in e2e-OFqqN3. The complete Reasonix run passed 87 cases in all 54 files.",
+        "detailNote": "Re-evaluated on 2026-10-29 against the installed Reasonix v2.53.1 binary and matching source tag, revision 74805c102cf483aed637f30c9316928d3048c18c. Source: internal/frontend/acp/prompt_attachments.go. Native blob resources become workspace attachments. The current user input identifies the copy, and acceptance compares every uploaded PDF byte with that distinct native file.\n\nBrowser acceptance: all 1 case(s) in the complete spec passed with zero retries in e2e-OFqqN3. The complete Reasonix run passed 87 cases in all 54 files.\n\nVerified Reasonix 2.61.0 on 2026-12-13 on macOS with normal approvals. ACP still saves the resource under .reasonix/attachments in the working directory. The bash tool read the native copy on ordinary and nested sends and the file in the injected steer before tool execution. For each route the next model request held a matching result with the exact uploaded bytes. The complete file passed 4/4 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/reasonix/pdf-attachments.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -930,20 +930,20 @@
         "verified": true
       },
       "codewhale": {
-        "support": "agent-limit",
-        "userNote": "CodeWhale's runtime accepts only text and inline images in a message, so LeapMux cannot send a PDF file to CodeWhale. LeapMux refuses the attachment.",
-        "detailNote": "The current Codewhale attachment path refuses PDF bytes. It supplies no supported native PDF input in LeapMux.\n\nClassified as an agent limit: the turn body of CodeWhale 0.10.0 holds `images: [{mime, dataBase64}]` and no file field; an `@path` in the prompt is only a convention. CodeWhale's own `read_file` tool extracts PDF text by path when the optional `pdftotext` program exists; using it would need LeapMux to write the file and name its path, which is an emulation that LeapMux does not build (documentation and source checked 2026-10-05).",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "The turn body in 0.10.0 carried a string and inline images. LeapMux adds the path to the prompt.\n\nVerified Codewhale 0.10.4 on 2026-12-13 on macOS. In Ask mode, bash read the file on send and on a text steer before tool execution. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/codewhale/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
       "kimi-code": {
-        "support": "agent-limit",
-        "userNote": "Kimi Code cannot read a PDF file. Its file tool refuses PDFs, and its media tool reads only images and videos, so LeapMux refuses a PDF attachment. See [Kimi Code's tools reference](https://moonshotai.github.io/kimi-code/en/reference/tools.html).",
-        "detailNote": "The current Kimi Code attachment path refuses PDF bytes. It supplies no supported native PDF input in LeapMux.\n\nClassified as an agent limit: a `file` part of Kimi Code 2.1.1 only adds a text notice with the file path, and the `Read` tool answers 'not readable' for a PDF, while `ReadMediaFile` accepts images and videos (source checked 2026-10-05). The model would need Bash or an MCP tool to read the file, which is an emulation that LeapMux does not build.\n\nSources fetched on 2026-10-05:\n- <https://moonshotai.github.io/kimi-code/en/reference/tools.html>: ReadMediaFile sends an image or video to the model; the page lists no tool that reads a PDF.",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "The native file part in 2.1.1 added a path notice. ReadMediaFile accepts images and video. LeapMux uses a text part.\n\nVerified Kimi Code 2.9.1 on 2026-12-13 on macOS. In Always Ask, Bash read the file on send, on a steer of the queued prompt ID before tool execution and on direct send to the idle child. The parent tab handled child approval. Child steering is unavailable. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 5/5 in e2e-kC2wNn.\n\nEarlier native input documentation from 2026-10-05\n- <https://moonshotai.github.io/kimi-code/en/reference/tools.html>: ReadMediaFile sends an image or video to the model; the page lists no tool that reads a PDF.",
         "spec": "frontend/tests/e2e/kimi-code/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
@@ -966,11 +966,11 @@
         "verified": true
       },
       "oh-my-pi": {
-        "support": "agent-limit",
-        "userNote": "Oh My Pi accepts text and images as input. It has no input type for PDF files, so LeapMux refuses them. See the [Oh My Pi RPC documentation](https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md).",
-        "detailNote": "The current Oh My Pi attachment path refuses PDF bytes. It supplies no supported native PDF input in LeapMux.\n\nClassified as an agent limit: the prompt, steer and follow_up commands of Oh My Pi 18.6.0 take a message and an images field (ImageContent[]), and its wire user content type is text or image. It has no PDF or document field (documentation checked 2026-10-05).\n\nSources fetched on 2026-10-05:\n- <https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md>: The prompt command schema takes message and images (ImageContent[]). The wire content type is text or image only.",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "RPC accepts a message and images. LeapMux uses the message.\n\nVerified Oh My Pi 19.4.9 on 2026-12-13 on macOS. In write mode, bash read the file on send, on a steer before tool execution, on direct send to a waiting child and on an active child steer. Structured tasks need a result schema to yield. The test wraps base64 at 512 characters to avoid native line truncation. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 5/5 in e2e-kC2wNn.\n\nEarlier native input documentation from 2026-10-05\n- <https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md>: The prompt command schema takes message and images (ImageContent[]). The wire content type is text or image only.",
         "spec": "frontend/tests/e2e/oh-my-pi/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
@@ -993,20 +993,20 @@
         "verified": true
       },
       "amp": {
-        "support": "agent-limit",
-        "userNote": "Amp's stream input accepts only text and images, so LeapMux cannot send a PDF file to Amp. LeapMux refuses the attachment. See [Amp's streaming JSON documentation](https://ampcode.com/docs/cli/streaming-json).",
-        "detailNote": "The current Amp attachment path refuses PDF bytes. It supplies no supported native PDF input in LeapMux.\n\nClassified as an agent limit: the stdin schema of Amp 0.0.1791074829 stream-JSON takes text blocks and base64 image blocks (PNG, JPEG, GIF, WebP) only; the installed CLI bundle rejects any other block (checked 2026-10-05). The `--attach` flag uploads files only with a remote executor (`-ox`), and a remote executor refuses `--stream-json-input`. Writing the file to disk and telling the model its path would be an emulation that LeapMux does not build.\n\nSources fetched on 2026-10-05:\n- <https://ampcode.com/docs/cli/streaming-json>: The stream JSON input schema lists text blocks and image blocks (jpeg, png, gif, webp) only.",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "Stream JSON accepts text and image blocks. LeapMux uses a text block.\n\nVerified Amp 0.0.1797033668-g03c7eb on 2026-12-13 on macOS. In Ask mode, shell_command read the file on send and during a steer while another command ran. The test resolves the tool ID on the actual thread and checks exit status. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.\n\nEarlier native input documentation from 2026-10-05\n- <https://ampcode.com/docs/cli/streaming-json>: The stream JSON input schema lists text blocks and image blocks (jpeg, png, gif, webp) only.",
         "spec": "frontend/tests/e2e/amp/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
       "cline": {
-        "support": "agent-limit",
-        "userNote": "Cline's input accepts only text files and images, so LeapMux cannot send a PDF file to Cline. LeapMux refuses the attachment.",
-        "detailNote": "The current Cline attachment path refuses PDF bytes. It supplies no supported native PDF input in LeapMux.\n\nClassified as an agent limit: the hub command `session.send_input` of Cline 3.0.68 takes `userImages` (data URLs) and `userFiles` (paths that the daemon reads as text); the SDK builds no PDF block for a user message (source checked 2026-10-05). Cline's VS Code extension extracts PDF text in its own client code, outside the hub; LeapMux would need to build that emulation. Medium confidence because the Cline documentation says drag and drop accepts PDFs in that extension.",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "The Hub reads userFiles as text. LeapMux adds PDF paths to session.send_input prompt text.\n\nVerified Cline 3.0.76 on 2026-12-13 on macOS. In Act mode, run_commands read the file on send and during a steer while another command ran. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 4/4 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/cline/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
@@ -1020,38 +1020,38 @@
         "verified": true
       },
       "junie": {
-        "support": "agent-limit",
-        "userNote": "Junie documents image input only, so LeapMux refuses a PDF file. See the [Junie docs](https://junie.jetbrains.com/docs/junie-cli.html).",
-        "detailNote": "Junie exposes no supported PDF input through this integration. LeapMux refuses the upload and keeps the actual file bytes out of the next native model request.\n\nClassified as an agent limit with medium confidence: the Junie 26.9.22 docs state image inputs only (PNG and JPEG). Its ACP prompt capabilities are image true, audio false, and embeddedContext true. AcpPromptAttachmentStorage writes an inline blob to a temporary file (acp-prompt-attachments), and Junie has no PDF reader. LeapMux refuses the upload in junieProvider.ValidateAttachment, so the agent was not tried with a PDF (checked 2026-10-05).\n\nSources fetched on 2026-10-05:\n- <https://junie.jetbrains.com/docs/junie-cli.html>: The quickstart documents image inputs (PNG and JPEG) and the @ file reference. It does not mention PDF or other file attachments.",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "The CLI documents image inputs. LeapMux sends the path in ACP text.\n\nVerified Junie 3419.7 on 2026-12-13 on macOS. With default permissions and Brave off, bash read the file on send and through _session/steering during a running command. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.\n\nEarlier native input documentation from 2026-10-05\n- <https://junie.jetbrains.com/docs/junie-cli.html>: The quickstart documents image inputs (PNG and JPEG) and the @ file reference. It does not mention PDF or other file attachments.",
         "spec": "frontend/tests/e2e/junie/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
       "letta-code": {
-        "support": "agent-limit",
-        "userNote": "Letta Code accepts only text and images in a message. It has no input for PDF files, so LeapMux refuses a PDF upload for it.",
-        "detailNote": "Letta Code exposes no supported PDF input through this integration. LeapMux refuses the upload and keeps the actual file bytes out of the next native model request.\n\nClassified as an agent limit: Letta Code 0.34.2 accepts text parts and base64 image parts in a message (installed letta.js checked 2026-10-05).",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "App Server accepts text and image parts. LeapMux uses a text part.\n\nVerified Letta Code 0.34.98 on 2026-12-13 on macOS. In Standard mode, Bash read the file on send and on a separate queued turn. Steering is unavailable. The history survived reload. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/letta-code/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
       "dirac": {
-        "support": "agent-limit",
-        "userNote": "Dirac reads only the text and images of a message. It drops the bytes of a PDF, so LeapMux refuses to attach one.",
-        "detailNote": "Dirac exposes no supported PDF input through this integration. LeapMux refuses the upload and keeps the actual file bytes out of the next native model request.\n\nClassified as an agent limit. Dirac 0.5.17 parsePromptContent keeps text blocks, image blocks and only the URI of an embedded resource. PDF bytes never reach the model (upstream source checked 2026-10-05). Dirac extracts PDF text only from a file path on the host. LeapMux does not build that route.",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "Dirac 0.5.17 retained only the URI of an embedded ACP resource. LeapMux uses prompt text or a text whisper.\n\nVerified Dirac 0.6.4 on 2026-12-13 on macOS. In Act mode with automatic approval disabled, execute_command read the file on send and after dev.dirac/whisper before tool execution. The respond tool completed the turn. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/dirac/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
       "qoder-cli": {
-        "support": "agent-limit",
-        "userNote": "Qoder CLI reads only text and image blocks in its stream JSON input. It cannot represent a PDF block as model input, so LeapMux refuses a PDF upload for it.",
-        "detailNote": "Qoder's prompt parser ignores inline PDF and binary blocks. Its file-upload path requires a separate file identifier that LeapMux does not create.\n\nClassified as an agent limit: the stream JSON input of Qoder CLI 1.1.65 carries text and image blocks only (installed binary strings checked 2026-10-05). The documentation lists PDF as multimodal input, and the --attachment flag attaches files to the initial prompt only, so a long-lived stream session cannot use it. A model that reads a PDF by path would be an emulation that LeapMux does not build.",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "The stream JSON parser ignores inline PDFs. LeapMux appends the path to the prompt block.\n\nVerified Qoder CLI 1.1.108 on 2026-12-13 on macOS. In Default mode, Bash read the file on send and after a queued frame before tool execution. The adapter pairs the matching replay with command start in either order. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/qoder-cli/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
@@ -1093,19 +1093,19 @@
       },
       "command-code": {
         "support": "agent-limit",
-        "userNote": "Command Code's JSON-RPC mode accepts only text and images, so LeapMux cannot send it a PDF file. LeapMux refuses the attachment.",
-        "detailNote": "The native RPC parseBlock accepts text and base64 images only. It rejects document blocks. Native file conversion is separate from direct attachments.\n\nClassified as an agent limit: parseBlock in Command Code 1.74.1 (dist/cli.mjs, checked 2026-10-05) throws invalid params for any block that is not a text block or a base64 image block. LeapMux rejects the attachment before it sends the turn.",
+        "userNote": "In Default mode, Command Code blocks shell commands and its file reader cannot attach PDF content.",
+        "detailNote": "The native RPC parseBlock accepts text and base64 images only. It rejects document blocks. Native file conversion is separate from direct attachments.\n\nClassified as an agent limit: parseBlock in Command Code 1.74.1 (dist/cli.mjs, checked 2026-10-05) throws invalid params for any block that is not a text block or a base64 image block. LeapMux rejects the attachment before it sends the turn.\n\nVerified Command Code 1.96.1 on 2026-12-13 on macOS. Default mode denied shell_command before execution. In both ordinary and nested Git layouts and on a steer before a permitted tool, read_file returned a text control but explicitly refused PDF content. LeapMux rejected the real attachment without a pill, an upload or a model request. The next clean turn contained no file data. The complete negative file passed 4/4 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/command-code/pdf-attachments.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered-negative",
         "testStatus": "passed",
         "verified": true
       },
       "muse-code": {
-        "support": "agent-limit",
-        "userNote": "Muse MSP input accepts text and images only; its media/upload route carries video alone. LeapMux refuses PDF attachments.",
-        "detailNote": "Muse MSP input accepts text and images only; its media/upload route carries video alone. LeapMux refuses PDF attachments. The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock.",
+        "support": "supported",
+        "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
+        "detailNote": "MSP takes text and image parts. Its media upload accepts video. LeapMux uses text.\n\nVerified Muse Code 1.4.25-R9361.1 on 2026-12-13 on macOS. With the sandbox enabled and on-request approval, bash read the file on send, on a steer before tool execution and through both child routes. Direct send to the idle child required agent workspace trust. Active child steering used ordinary trust. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 5/5 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/muse-code/pdf-attachments.spec.ts",
-        "audit": "covered-negative",
+        "audit": "covered",
         "testStatus": "passed",
         "verified": true
       },
@@ -1421,8 +1421,8 @@
       },
       "cursor": {
         "support": "agent-limit",
-        "userNote": "Cursor 2026.09.28 does not take binary files over the connection that LeapMux uses. It replaces a binary file with its file name and a notice that it omitted the bytes. LeapMux refuses a binary file before the turn starts.",
-        "detailNote": "The installed Cursor CLI's ACP bridge replaces embedded PDF and binary resources with a filename and a notice that it omitted the bytes. LeapMux refuses these attachments before the turn.\n\nClassified as an agent limit: the Cursor 2026.09.28-64d2043 ACP agent advertises embeddedContext false and replaces an embedded binary resource with its URI and the text '(binary content omitted)' (installed bundle read 2026-10-05).",
+        "userNote": "Cursor omits the contents of generic binary attachments, so LeapMux refuses them.",
+        "detailNote": "The installed Cursor CLI's ACP bridge replaces embedded binary resources with a filename and a notice that it omitted the bytes. LeapMux refuses these attachments before the turn.\n\nClassified as an agent limit: the Cursor 2026.09.28-64d2043 ACP agent advertises embeddedContext false and replaces an embedded binary resource with its URI and the text '(binary content omitted)' (installed bundle read 2026-10-05).",
         "spec": "frontend/tests/e2e/cursor/other-binary-attachments.spec.ts",
         "audit": "unsupported",
         "testStatus": "passed",
@@ -1457,8 +1457,8 @@
       },
       "goose": {
         "support": "agent-limit",
-        "userNote": "Goose 1.53.0 accepts images and text files over the connection that LeapMux uses, but it drops an embedded binary file. LeapMux refuses a binary file before the turn starts.",
-        "detailNote": "Goose converts ACP text resources and images. Its ACP bridge drops embedded blob resources, so LeapMux refuses PDF and other binary attachments before the turn starts.\n\nClassified as an agent limit: Goose 1.53.0 convert_acp_prompt_to_message keeps text resources and images and ignores a blob resource, although initialize advertises embeddedContext true (source read 2026-10-05).",
+        "userNote": "Goose drops generic binary attachments, so LeapMux refuses them.",
+        "detailNote": "Goose converts ACP text resources and images. Its ACP bridge drops embedded blob resources, so LeapMux refuses generic binary attachments before the turn starts.\n\nClassified as an agent limit: Goose 1.53.0 convert_acp_prompt_to_message keeps text resources and images and ignores a blob resource, although initialize advertises embeddedContext true (source read 2026-10-05).",
         "spec": "frontend/tests/e2e/goose/other-binary-attachments.spec.ts",
         "audit": "unsupported",
         "testStatus": "passed",
@@ -1466,8 +1466,8 @@
       },
       "pi": {
         "support": "agent-limit",
-        "userNote": "Pi accepts text and images as input. It has no input type for binary files other than images, so LeapMux refuses them. See the [Pi RPC documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md).",
-        "detailNote": "Pi RPC accepts text and image input. It provides no PDF or generic binary input path, so LeapMux refuses these files before dispatch.\n\nClassified as an agent limit: the prompt, steer and follow_up commands of Pi 1.0.0 take a message and an images field in ImageContent format. They have no field for other binary data (documentation checked 2026-10-05).\n\nSources fetched on 2026-10-05:\n- <https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md>: States that the prompt command takes images only, in the ImageContent format (base64 data and MIME type). No PDF or other binary field.",
+        "userNote": "Pi has no generic binary input type, so LeapMux refuses these files. See the [Pi RPC documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md).",
+        "detailNote": "Pi RPC accepts text and image input. It provides no generic binary input path, so LeapMux refuses these files before dispatch.\n\nClassified as an agent limit: the prompt, steer and follow_up commands of Pi 1.0.0 take a message and an images field in ImageContent format. They have no field for other binary data (documentation checked 2026-10-05).\n\nSources fetched on 2026-10-05:\n- <https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md>: States that the prompt command takes images only, in the ImageContent format (base64 data and MIME type). No generic binary field.",
         "spec": "frontend/tests/e2e/pi/other-binary-attachments.spec.ts",
         "audit": "unsupported",
         "testStatus": "passed",
@@ -1493,7 +1493,7 @@
       },
       "codewhale": {
         "support": "agent-limit",
-        "userNote": "CodeWhale's runtime accepts only text and inline images in a message. Its file tool cannot read other binary files, so LeapMux refuses a binary attachment.",
+        "userNote": "CodeWhale's runtime has no input type for generic binary files, and its file tool cannot read them, so LeapMux refuses generic binary attachments.",
         "detailNote": "The current Codewhale attachment path refuses arbitrary binary bytes. It does not convert a filename into usable binary input.\n\nClassified as an agent limit: the turn body of CodeWhale 0.10.0 has no file field, and the description of its `read_file` tool says that it cannot read binary files other than PDFs (documentation and source checked 2026-10-05).",
         "spec": "frontend/tests/e2e/codewhale/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1502,7 +1502,7 @@
       },
       "kimi-code": {
         "support": "agent-limit",
-        "userNote": "Kimi Code can read only text files, images, and videos. Its tools refuse other binary files, so LeapMux refuses a binary attachment.",
+        "userNote": "Kimi Code's tools refuse generic binary files, so LeapMux refuses them.",
         "detailNote": "The current Kimi Code attachment path refuses arbitrary binary bytes. It does not convert a filename into usable binary input.\n\nClassified as an agent limit: Kimi Code 2.1.1 gives the model only a path notice for a `file` part, and `Read` and `ReadMediaFile` refuse other binary formats; the media tool says to use Bash or an MCP tool for them (source checked 2026-10-05).",
         "spec": "frontend/tests/e2e/kimi-code/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1529,7 +1529,7 @@
       },
       "oh-my-pi": {
         "support": "agent-limit",
-        "userNote": "Oh My Pi accepts text and images as input. It has no input type for binary files other than images, so LeapMux refuses them. See the [Oh My Pi RPC documentation](https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md).",
+        "userNote": "Oh My Pi has no generic binary input type, so LeapMux refuses these files. See the [Oh My Pi RPC documentation](https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md).",
         "detailNote": "The current Oh My Pi attachment path refuses arbitrary binary bytes. It does not convert a filename into usable binary input.\n\nClassified as an agent limit: the prompt, steer and follow_up commands of Oh My Pi 18.6.0 take a message and an images field (ImageContent[]), and its wire user content type is text or image. It has no field for other binary data (documentation checked 2026-10-05).\n\nSources fetched on 2026-10-05:\n- <https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md>: The prompt command schema takes message and images (ImageContent[]). The wire content type is text or image only.",
         "spec": "frontend/tests/e2e/oh-my-pi/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1556,7 +1556,7 @@
       },
       "amp": {
         "support": "agent-limit",
-        "userNote": "Amp's stream input accepts only text and images, so LeapMux cannot send any other binary file to Amp. LeapMux refuses the attachment. See [Amp's streaming JSON documentation](https://ampcode.com/docs/cli/streaming-json).",
+        "userNote": "Amp's stream input has no generic binary block, so LeapMux refuses generic binary attachments. See [Amp's streaming JSON documentation](https://ampcode.com/docs/cli/streaming-json).",
         "detailNote": "The current Amp attachment path refuses arbitrary binary bytes. It does not convert a filename into usable binary input.\n\nClassified as an agent limit: the stdin schema of Amp 0.0.1791074829 stream-JSON takes text blocks and base64 image blocks only (checked 2026-10-05 in the documentation and in the installed CLI bundle). A malformed line ends the Amp session, so LeapMux refuses the file before it writes the line.\n\nSources fetched on 2026-10-05:\n- <https://ampcode.com/docs/cli/streaming-json>: The stream JSON input schema lists text blocks and image blocks only.",
         "spec": "frontend/tests/e2e/amp/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1565,7 +1565,7 @@
       },
       "cline": {
         "support": "agent-limit",
-        "userNote": "Cline accepts only text files and images as input, and it refuses a file that holds binary data. LeapMux refuses any other binary attachment.",
+        "userNote": "Cline refuses generic binary files as input, so LeapMux refuses generic binary attachments.",
         "detailNote": "The current Cline attachment path refuses arbitrary binary bytes. It does not convert a filename into usable binary input.\n\nClassified as an agent limit: Cline 3.0.68 reads an attached file as text and refuses a file with a NUL byte; its own `read_files` tool states that it does not support binary files other than images (source checked 2026-10-05).",
         "spec": "frontend/tests/e2e/cline/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1583,7 +1583,7 @@
       },
       "junie": {
         "support": "agent-limit",
-        "userNote": "Junie documents image input only, so LeapMux refuses a binary file that is not an image.",
+        "userNote": "Junie has no generic binary input type, so LeapMux refuses generic binary attachments.",
         "detailNote": "Junie exposes no supported other binary input through this integration. LeapMux refuses the upload and keeps the actual file bytes out of the next native model request.\n\nClassified as an agent limit with medium confidence: Junie 26.9.22 documents image inputs only. It stores an inline blob as a temporary file for its text tools. LeapMux refuses the upload before the request, so the agent was not tried with a binary file (checked 2026-10-05).",
         "spec": "frontend/tests/e2e/junie/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1592,7 +1592,7 @@
       },
       "letta-code": {
         "support": "agent-limit",
-        "userNote": "Letta Code accepts only text and images in a message. It has no input for other binary files, so LeapMux refuses such an upload.",
+        "userNote": "Letta Code has no input type for generic binary files, so LeapMux refuses generic binary attachments.",
         "detailNote": "Letta Code exposes no supported other binary input through this integration. LeapMux refuses the upload and keeps the actual file bytes out of the next native model request.\n\nClassified as an agent limit: Letta Code 0.34.2 accepts text parts and base64 image parts in a message (installed letta.js checked 2026-10-05).",
         "spec": "frontend/tests/e2e/letta-code/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1601,7 +1601,7 @@
       },
       "dirac": {
         "support": "agent-limit",
-        "userNote": "Dirac reads only the text and images of a message. It drops the bytes of any other binary file, so LeapMux refuses to attach one.",
+        "userNote": "Dirac drops the bytes of generic binary files, so LeapMux refuses generic binary attachments.",
         "detailNote": "Dirac exposes no supported other binary input through this integration. LeapMux refuses the upload and keeps the actual file bytes out of the next native model request.\n\nClassified as an agent limit. Dirac 0.5.17 parsePromptContent keeps text blocks, image blocks and only the URI of an embedded resource. Its ACP prompt capabilities state audio false (upstream source checked 2026-10-05). No route carries other binary bytes to the model.",
         "spec": "frontend/tests/e2e/dirac/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1610,7 +1610,7 @@
       },
       "qoder-cli": {
         "support": "agent-limit",
-        "userNote": "Qoder CLI reads only text and image blocks in its stream JSON input. It cannot represent another binary file as model input, so LeapMux refuses such an upload.",
+        "userNote": "Qoder CLI cannot represent generic binary files as model input, so LeapMux refuses generic binary attachments.",
         "detailNote": "Qoder's prompt parser ignores inline PDF and binary blocks. Its file-upload path requires a separate file identifier that LeapMux does not create.\n\nClassified as an agent limit: the stream JSON input of Qoder CLI 1.1.65 carries text and image blocks only (installed binary strings checked 2026-10-05).",
         "spec": "frontend/tests/e2e/qoder-cli/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1664,7 +1664,7 @@
       },
       "muse-code": {
         "support": "agent-limit",
-        "userNote": "Muse MSP input accepts text and images only; its media/upload route carries video alone. LeapMux refuses binary attachments.",
+        "userNote": "Muse MSP input has no generic binary input type, so LeapMux refuses generic binary attachments.",
         "detailNote": "Muse MSP input accepts text and images only; its media/upload route carries video alone. LeapMux refuses binary attachments. The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock.",
         "spec": "frontend/tests/e2e/muse-code/other-binary-attachments.spec.ts",
         "audit": "covered-negative",
@@ -9352,8 +9352,8 @@
       },
       "zcode": {
         "support": "supported",
-        "userNote": "You can steer a running ZCode turn. ZCode adds your message to the turn after the running tool finishes, or continues the turn with it after the model's answer. If you interrupt the turn first, the message returns to the queue and runs as the next turn. A message with an image or another binary file goes in the next turn.",
-        "detailNote": "LeapMux sends a steer through ZCode's command inbox (`v4/command`, a `sendText` with the `guide` delivery) on the stdio app-server. ZCode injects it into the running turn at the next boundary: after a tool result, or after the model's answer, where the turn continues. The model reads it as the user's own message. LeapMux writes the steer's row when ZCode reports that it drained the steer (`turn.steerDrained`). Before an interrupt, and after a turn that ends with a steer still queued (a failed turn keeps it there), LeapMux takes the steer back (`deleteQueueItem`), so the queue runs it as the next turn instead of ZCode draining it into the conversation unread. A steer carries text only, because the command inbox takes uploaded attachment references rather than inline data. This route replaces the earlier session-mailbox route, which presented the steer to the model as reference material from another session.\n\nVerified with ZCode 3.16.3 through private native probes of a steer after a tool result, after a streamed answer, before an interrupt with and without the withdrawal, at a failed turn, and while no turn ran. All 90 ZCode browser cases passed with zero retries in e2e-yRHQz0, including a steer after a tool result, a steer that continues a streamed answer, and a steer pending at an interrupt that returns to the queue and runs once. All 1,666 tests of the ZCode package and the shared provider kit passed under the race detector.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/519.",
+        "userNote": "You can steer a running ZCode turn with text and images (saved under `.leapmux/uploads/steer-images/`). ZCode adds the steer after the running tool or answer; interrupting first runs it as the next turn. A PDF or other binary file waits for the next turn.",
+        "detailNote": "LeapMux sends a steer through ZCode's command inbox (`v4/command`, a `sendText` with the `guide` delivery) on the stdio app-server. ZCode injects it into the running turn at the next boundary: after a tool result, or after the model's answer, where the turn continues. The model reads it as the user's own message. LeapMux writes the steer's row when ZCode reports that it drained the steer (`turn.steerDrained`). Before an interrupt, and after a turn that ends with a steer still queued (a failed turn keeps it there), LeapMux takes the steer back (`deleteQueueItem`), so the queue runs it as the next turn instead of ZCode draining it into the conversation unread. For image steers, LeapMux saves each image under `.leapmux/uploads/steer-images/` and passes its path in the steer text; PDFs and other binary files wait for the next turn. This route replaces the earlier session-mailbox route, which presented the steer to the model as reference material from another session.\n\nVerified with ZCode 3.16.3 through private native probes of a steer after a tool result, after a streamed answer, before an interrupt with and without the withdrawal, at a failed turn, and while no turn ran. All 90 ZCode browser cases passed with zero retries in e2e-yRHQz0, including a steer after a tool result, a steer that continues a streamed answer, and a steer pending at an interrupt that returns to the queue and runs once. All 1,666 tests of the ZCode package and the shared provider kit passed under the race detector.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/519.",
         "spec": "frontend/tests/e2e/zcode/steer-mid-turn.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -9442,8 +9442,8 @@
       },
       "codebuddy-code": {
         "support": "supported",
-        "userNote": "CodeBuddy Code steers a running turn with text only. If the message attaches an image, a PDF, or another binary file, LeapMux sends the whole message as the next turn.",
-        "detailNote": "CodeBuddy Code accepts text while it works. Its stream-JSON steering path converts `control_request/steer.content_blocks` to text.\n\nThe steer handler of CodeBuddy 2.160.0 keeps the text of the content blocks only. SteerInput therefore refuses a non-text file, and the worker sends the whole input as the next turn. No image filename goes to the model as steer text. The image bytes reach the model in the next turn.",
+        "userNote": "CodeBuddy Code steers a running turn with text and images. LeapMux saves a steered image to `.leapmux/uploads/steer-images/` and passes its path to CodeBuddy Code. If the message attaches a PDF or another binary file, LeapMux sends the whole message as the next turn.",
+        "detailNote": "CodeBuddy Code accepts text while it works. Its stream-JSON steering path converts `control_request/steer.content_blocks` to text.\n\nFor image steers, LeapMux saves each image under `.leapmux/uploads/steer-images/` and passes its path in the steer text so CodeBuddy can inspect it during the running turn. SteerInput still refuses PDFs and other binary files, and the worker sends the whole input as the next turn.",
         "spec": "frontend/tests/e2e/codebuddy-code/steer-mid-turn.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",

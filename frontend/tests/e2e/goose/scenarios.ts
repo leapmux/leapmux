@@ -35,9 +35,8 @@ export async function bypassToolRequests(context: Pick<ManagedNativeScenarioCont
 }
 
 /**
- * Make Goose ask before each native tool, in the Smart Approve mode that a new session starts in.
- * Smart Approve asks Goose's permission-safety classifier about each tool call, as one more model request. The rule
- * answers that no call is read-only, so each call raises a permission request.
+ * Use Smart Approve and mark no call read-only if Goose consults the permission classifier.
+ * Goose can also ask for approval directly without sending a classifier request.
  */
 export async function askBeforeEachTool(context: Pick<ManagedNativeScenarioContext, 'page' | 'leapmuxServer' | 'modelScript'>): Promise<void> {
   await expectNativeOptionValue(context, 'permissionMode', GOOSE_MODE.SmartApprove)

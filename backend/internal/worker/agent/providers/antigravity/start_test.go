@@ -294,7 +294,7 @@ func TestAntigravityStartupReadsTheCatalogAfterTheAutoProbe(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	a.SetStdinForTest(agenttest.NopStdin(antigravityACPTestWriter(func(data []byte) (int, error) {
+	a.SetStdinForTest(agenttest.NopStdin(agenttest.WriterFunc(func(data []byte) (int, error) {
 		var request struct {
 			ID     int64  `json:"id"`
 			Method string `json:"method"`

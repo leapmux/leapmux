@@ -56,6 +56,30 @@ describe('expectGrokCopiedBytes', () => {
     expect(() => expectGrokCopiedBytes(request, source, 'application/pdf')).toThrow(error)
   })
 
+  it('reads a descriptor only in the last user message and only from its text parts', () => {
+    const descriptor = body().messages[0]!.content
+    const part = { type: 'text', text: descriptor }
+    const request = (content: unknown) => ({
+      messages: [
+        { role: 'user', content: descriptor },
+        { role: 'user', content },
+      ],
+    })
+    expect(() => expectGrokCopiedBytes(request([
+      { type: 'text', text: 'Read it.' },
+      part,
+    ]), source, 'application/pdf')).not.toThrow()
+    for (const content of [
+      [],
+      [null],
+      [
+        { ...part, type: 'image_url' },
+      ],
+      [part, part],
+    ])
+      expect(() => expectGrokCopiedBytes(request(content), source, 'application/pdf')).toThrow()
+  })
+
   it('rejects a mismatched native MIME value', () => {
     expect(() => expectGrokCopiedBytes(body('application/octet-stream'), source, 'application/pdf')).toThrow('the Grok copied-file descriptor states the media type of the source')
   })

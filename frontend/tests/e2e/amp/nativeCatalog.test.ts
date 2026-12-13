@@ -13,11 +13,9 @@ import { fileURLToPath } from 'node:url'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentInfoSchema, AgentProvider, AgentStatus, ControlResponseState } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
-import { WorkerTabService } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
 import { isObject } from '../../../src/lib/jsonPick'
-import { fakeTabCloseChannel } from '../../../src/test-support/fakeTabCloseChannel'
 import { ampToolUseID } from '../helpers/ampSurface'
+import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
 import { ampCatalogPermission, ampCatalogProcess, ampExecutorToolNames, ampPidReceipt, ampSettingsPath, ampWorkspaceMcpAwaitingApproval, ampWorkspaceMcpConfiguration, assertAmpGeneratedSettings, readAmpExecutorCatalog } from './nativeCatalog'
 
 const calls = vi.hoisted(() => ({
@@ -29,7 +27,6 @@ const calls = vi.hoisted(() => ({
   idle: vi.fn(),
   watch: vi.fn(),
   cancelWatch: vi.fn(),
-  channel: vi.fn(),
   nativeAgent: vi.fn(),
   state: {
     binaryPath: '',
@@ -57,9 +54,9 @@ vi.mock('../helpers/server', () => ({
 }))
 vi.mock('../helpers/ui', () => ({ sendMessage: calls.send, waitForAgentIdle: calls.idle }))
 vi.mock('../helpers/nativeControlWatch', () => ({ watchNativeControls: calls.watch }))
-vi.mock('../helpers/api', async importOriginal => ({
-  ...await importOriginal<typeof import('../helpers/api')>(),
-  getTestChannel: calls.channel,
+vi.mock('../helpers/cli', () => ({
+  mintCLITokenForAdmin: vi.fn(),
+  runCLI: vi.fn(),
 }))
 vi.mock('../helpers/retryUntilPass', () => ({
   retryUntilPass: async (attempt: () => Promise<unknown>) => {
@@ -287,13 +284,7 @@ function catalogFixture(options: {
     controls: () => controls,
     cancel: calls.cancelWatch,
   })
-  const workerClose = vi.fn(async () => ({ failureMessage: '', failureDetail: '' }))
-  calls.channel.mockResolvedValue(fakeTabCloseChannel(workerClose))
   calls.nativeAgent.mockResolvedValue(liveAgent)
-  workerClose.mockImplementation(async () => {
-    calls.nativeAgent.mockResolvedValue(null)
-    return { failureMessage: '', failureDetail: '' }
-  })
   const status = (stepCount: number): MockModelScenarioStatus => ({
     complete: stepCount === 2,
     nextStep: stepCount,
@@ -363,6 +354,18 @@ function catalogFixture(options: {
       agentEnv: { HOME: directory, AMP_URL: 'http://unit.invalid', AMP_API_KEY: 'private-test-key' },
     },
   }
+  const closeCredential = {
+    path: 'unit-cli-config',
+    hubURL: context.leapmuxServer.hubUrl,
+    bearer: 'unit-cli-token',
+    userID: 'unit-admin',
+  }
+  vi.mocked(mintCLITokenForAdmin).mockResolvedValue(closeCredential)
+  vi.mocked(runCLI).mockImplementation(async (_credential, args) => {
+    if (args[2] === agentId)
+      calls.nativeAgent.mockResolvedValue(null)
+    return { id: agentId, tombstoned: true }
+  })
   calls.send.mockImplementation(async () => {
     const call = queue.mock.calls.at(-1)?.[0]?.toolCalls?.[0]
     const input = call?.arguments
@@ -419,7 +422,7 @@ function catalogFixture(options: {
     tool,
     approve,
     controls,
-    workerClose,
+    closeCredential,
   }
 }
 
@@ -698,12 +701,13 @@ describe('readAmpExecutorCatalog', () => {
   })
 
   it('refuses a changed native thread before approving the held catalog call', async () => {
-    const { context, approve, workerClose } = catalogFixture({ permission: 'ask' })
+    const { context, approve } = catalogFixture({ permission: 'ask' })
     const original = await calls.current(context)
     calls.nativeAgent.mockResolvedValue(create(AgentInfoSchema, { ...original, agentSessionId: 'T-other-session' }))
     await expect(readAmpExecutorCatalog(context, {}, calls.catalog)).rejects.toThrow('native Amp catalog session changed')
     expect(approve).not.toHaveBeenCalled()
-    expect(workerClose).toHaveBeenCalledTimes(1)
+    expect(runCLI).toHaveBeenCalledTimes(1)
+    expect(calls.nativeAgent).toHaveBeenLastCalledWith(context, 'actual-agent')
   })
 
   it('cancels its native control subscription and sends nothing when the tool step cannot be queued', async () => {
@@ -726,13 +730,20 @@ describe('readAmpExecutorCatalog', () => {
   })
 
   it.each(['call', 'command'])('refuses an unrelated native permission %s and stops the exact agent before PID creation', async (identity) => {
-    const { context, approve, workerClose, files } = catalogFixture({ permission: 'ask', wrongCall: identity === 'call', wrongCommand: identity === 'command' })
+    const { context, approve, closeCredential, files } = catalogFixture({ permission: 'ask', wrongCall: identity === 'call', wrongCommand: identity === 'command' })
     await expect(readAmpExecutorCatalog(context, {}, calls.catalog)).rejects.toThrow(/native.*permission|permission.*native/i)
     expect(approve).not.toHaveBeenCalled()
     expect(calls.catalog).not.toHaveBeenCalled()
-    expect(workerClose).toHaveBeenCalledWith('actual-worker', WorkerTabService.method.closeTab, expect.objectContaining({
-      tab: { tabType: TabType.AGENT, tabId: 'actual-agent' },
-    }))
+    expect(mintCLITokenForAdmin).toHaveBeenCalledExactlyOnceWith(context.leapmuxServer)
+    expect(runCLI).toHaveBeenCalledExactlyOnceWith(closeCredential, [
+      'tab',
+      'close',
+      'actual-agent',
+      '--allow-busy',
+      '--worktree',
+      'keep',
+    ])
+    expect(calls.nativeAgent).toHaveBeenLastCalledWith(context, 'actual-agent')
     expect(calls.cancelWatch).toHaveBeenCalledTimes(1)
     expect(existsSync(files().pidFile)).toBe(false)
     expect(existsSync(files().releaseFile)).toBe(false)
@@ -740,9 +751,13 @@ describe('readAmpExecutorCatalog', () => {
 
   it('preserves an approval failure and closes the exact Worker agent before deleting private receipts', async () => {
     const cause = new Error('The actual native approval operation failed.')
-    const { context, workerClose, files } = catalogFixture({ permission: 'ask', approvalFailure: cause })
+    const { context, files } = catalogFixture({ permission: 'ask', approvalFailure: cause })
     await expect(readAmpExecutorCatalog(context, {}, calls.catalog)).rejects.toBe(cause)
-    expect(workerClose).toHaveBeenCalledTimes(1)
+    expect(runCLI).toHaveBeenCalledTimes(1)
+    expect(calls.nativeAgent).toHaveBeenLastCalledWith(context, 'actual-agent')
+    const completionRead = calls.nativeAgent.mock.invocationCallOrder.at(-1)!
+    expect(completionRead).toBeGreaterThan(vi.mocked(runCLI).mock.invocationCallOrder[0]!)
+    expect(completionRead).toBeLessThan(calls.cancelWatch.mock.invocationCallOrder[0]!)
     expect(calls.catalog).not.toHaveBeenCalled()
     expect(calls.cancelWatch).toHaveBeenCalledTimes(1)
     expect(existsSync(files().pidFile)).toBe(false)

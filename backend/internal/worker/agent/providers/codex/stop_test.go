@@ -36,8 +36,6 @@ func (client codexCommandTestClient) TerminateCommandProcess(threadID, processID
 	return client.terminate(threadID, processID)
 }
 
-type codexStopWriter func([]byte) (int, error)
-
 func TestCodexCommandStopCombinesRefusalAndRemainingProcess(t *testing.T) {
 	t.Parallel()
 	listCalls := 0
@@ -57,8 +55,6 @@ func TestCodexCommandStopCombinesRefusalAndRemainingProcess(t *testing.T) {
 	require.ErrorContains(t, err, `native command process "2" remains active`)
 	assert.Equal(t, 1, listCalls)
 }
-
-func (write codexStopWriter) Write(raw []byte) (int, error) { return write(raw) }
 
 type capturedCodexStopRequest struct {
 	ID     int64           `json:"id"`
@@ -123,7 +119,7 @@ func newCommandStopAgent(t *testing.T, reply func(capturedCodexStopRequest) agen
 	var a *Agent
 	var mu sync.Mutex
 	var requests []capturedCodexStopRequest
-	writer := codexStopWriter(func(raw []byte) (int, error) {
+	writer := agenttest.WriterFunc(func(raw []byte) (int, error) {
 		var request capturedCodexStopRequest
 		if err := json.Unmarshal(raw, &request); err != nil {
 			return 0, err

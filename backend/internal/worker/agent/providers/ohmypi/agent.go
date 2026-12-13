@@ -109,6 +109,8 @@ type Agent struct {
 
 	// turn is the turn state that SetTurnState publishes. See output.go.
 	turn turnState
+	// turnGeneration advances when a new turn opens. A run can continue an open turn.
+	turnGeneration uint64
 
 	replyPrompts     map[string]*ompReplyPrompt
 	replyAwaiting    *ompReplyPrompt
@@ -224,35 +226,66 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 // Its fresh admission proves which run owns replies and controls. Slash
 // commands can expand into native work and use the native follow-up path.
 func (a *Agent) sendInput(expected *string, content string, attachments []*leapmuxv1.Attachment, steerReq *agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	a.sessionMu.Lock()
-	defer a.sessionMu.Unlock()
-
 	var receipt agent.NativeInputReceipt
 	steer := steerReq != nil
+	a.sessionMu.Lock()
 	a.Mu.Lock()
 	sessionID := a.sessionIdentityLocked()
 	if err := providerkit.CheckInputSession(expected, sessionID); err != nil {
 		a.Mu.Unlock()
+		a.sessionMu.Unlock()
 		return receipt, err
 	}
 	if a.StoppedLocked() {
 		a.Mu.Unlock()
+		a.sessionMu.Unlock()
 		return receipt, fmt.Errorf("agent is stopped")
 	}
 	state := a.activityStateLocked()
-	bridgeReady := a.steerBridgeReady
+	turnGeneration := a.turnGeneration
 	a.Mu.Unlock()
-	if steer && !state.Active {
-		return receipt, agent.ErrNoActiveTurn
-	}
-	if state.Active && (!steer || !state.Steerable) {
-		return receipt, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: state.Steerable}
+	a.sessionMu.Unlock()
+	if err := ompInputActivityError(state, steer); err != nil {
+		return receipt, err
 	}
 
+	plan, err := a.planOMPInput(content, attachments)
+	if err != nil {
+		return receipt, err
+	}
+	payload := promptPayload(plan.Content, plan.Attachments)
+	if err := plan.Write(); err != nil {
+		return receipt, err
+	}
+
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	a.Mu.Lock()
+	currentSessionID := a.sessionIdentityLocked()
+	switch {
+	case a.StoppedLocked():
+		err = fmt.Errorf("agent is stopped")
+	case steer && (!a.turn.active || turnGeneration != a.turnGeneration || currentSessionID != sessionID):
+		err = agent.ErrNoActiveTurn
+	case sessionID != "" && currentSessionID != sessionID:
+		err = agent.ErrInputSessionChanged
+	case expected != nil && providerkit.CheckInputSession(expected, currentSessionID) != nil:
+		err = providerkit.CheckInputSession(expected, currentSessionID)
+	default:
+		err = ompInputActivityError(a.activityStateLocked(), steer)
+		if err == nil && turnGeneration != a.turnGeneration {
+			err = agent.ErrAgentBusy
+		}
+	}
+	sessionID = currentSessionID
+	bridgeReady := a.steerBridgeReady
+	a.Mu.Unlock()
+	if err != nil {
+		return receipt, err
+	}
 	isPrompt := sessionID != "" && !strings.HasPrefix(strings.TrimSpace(content), "/")
 	trackReply := !steer && isPrompt
 	identifySteer := steer && isPrompt && bridgeReady && steerReq.InputID != "" && steerReq.AttemptID != ""
-	payload := promptPayload(content, attachments)
 	if identifySteer {
 		return a.sendIdentifiedSteerLocked(sessionID, *steerReq, payload)
 	}
@@ -260,6 +293,16 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		return a.sendLegacySteerLocked(payload)
 	}
 	return a.sendPromptLocked(sessionID, trackReply, payload)
+}
+
+func ompInputActivityError(state agent.TurnState, steer bool) error {
+	if steer && !state.Active {
+		return agent.ErrNoActiveTurn
+	}
+	if state.Active && (!steer || !state.Steerable) {
+		return &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: state.Steerable}
+	}
+	return nil
 }
 
 type ompAckStatus uint8
@@ -519,16 +562,23 @@ func promptInvokesAgent(data json.RawMessage) bool {
 	return *result.AgentInvoked
 }
 
-// promptPayload builds the `message` and `images` of a prompt.
-//
-// omp's prompt carries text and images. A text attachment is inlined into the
-// message; ValidateAttachment refuses a PDF and a binary file before they reach
-// this, because omp has no field for them.
-func promptPayload(content string, attachments []*leapmuxv1.Attachment) map[string]any {
+func (a *Agent) planOMPInput(content string, attachments []*leapmuxv1.Attachment) (providerkit.PDFInput, error) {
+	plan, err := providerkit.PlanPDFInput(a.workingDir, content, attachments)
+	if err != nil {
+		return providerkit.PDFInput{}, err
+	}
+	if err := plan.ValidateRemaining(ompProvider{}.ValidateAttachment); err != nil {
+		return providerkit.PDFInput{}, err
+	}
+	return plan, nil
+}
+
+// promptPayload builds the native message and images after PDF preparation.
+func promptPayload(content string, classified []agent.ClassifiedAttachment) map[string]any {
 	var message strings.Builder
 	message.WriteString(content)
 	images := make([]map[string]any, 0)
-	for _, attachment := range agent.ClassifyAttachments(attachments) {
+	for _, attachment := range classified {
 		switch attachment.Kind {
 		case contracts.AttachmentMediaKindText:
 			if message.Len() > 0 {
@@ -542,7 +592,7 @@ func promptPayload(content string, attachments []*leapmuxv1.Attachment) map[stri
 				"mimeType": attachment.MIMEType,
 			})
 		case contracts.AttachmentMediaKindPdf, contracts.AttachmentMediaKindBinary, contracts.AttachmentMediaKindAudio:
-			// ValidateAttachment refused these before the queue accepted them.
+			// PDF paths already appear in the message. Native validation excludes other unsupported files.
 		}
 	}
 	payload := map[string]any{"message": message.String()}

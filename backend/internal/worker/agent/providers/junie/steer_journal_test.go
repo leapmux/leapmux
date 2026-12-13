@@ -1,6 +1,7 @@
 package junie
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -15,6 +16,20 @@ func TestJunieSteerAdmissionUsesOneFreshJournalRecord(t *testing.T) {
 	const baseline = `{"kind":"TaskStartedEvent","taskId":"task-261123-060030-ah1k"}` + "\n"
 	const first = `{"kind":"UserPromptEvent","requestId":"first","prompt":"Check the new shipment.","customAttachments":[{"kind":"RealtimeFollowUpAttachment"}]}` + "\n"
 	second := strings.Replace(first, `"first"`, `"second"`, 1)
+	t.Run("distinguishes equal user text with different uploads", func(t *testing.T) {
+		t.Parallel()
+		const prefix = "Read.\n\nAttached PDF files. Read the files with your tools if needed.\n"
+		input := junieSteerInput{receipt: agent.NativeInputReceipt{InputID: "new"}, text: prefix + `{"name":"paper.pdf","path":"/repo/.leapmux/uploads/pdfs/abcdefgh12345/001.pdf"}`}
+		line, err := json.Marshal(input.text)
+		require.NoError(t, err)
+		journal := baseline + strings.Replace(first, `"Check the new shipment."`, string(line), 1)
+		cursor := sessionstore.NewJournalCursor([]byte(baseline))
+		matched, ok := readJunieSteerAdmissions(cursor, []byte(journal), []junieSteerInput{input})
+		require.True(t, ok)
+		assert.Equal(t, input.receipt, matched["first"])
+		_, ok = readJunieSteerAdmissions(cursor, []byte(strings.Replace(journal, "abcdefgh12345", "abcdefgh12346", 1)), []junieSteerInput{input})
+		assert.False(t, ok)
+	})
 	withFirst := baseline + first
 	withBoth := withFirst + second
 	inputs := []junieSteerInput{

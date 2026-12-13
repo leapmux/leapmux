@@ -67,26 +67,37 @@ var _ agent.SteerPreparer = (*Agent)(nil)
 // the whisper carries no turn to land in and Dirac buffers only the whispers
 // that arrive while a session has a pending prompt.
 //
-// The whisper carries text alone. Each image goes to a file under
-// .leapmux/tmp, and the text states its path (providerkit.PlanSteerImages).
+// The whisper carries text alone. The Worker saves images and PDFs under
+// .leapmux/uploads and puts their paths in the whisper.
 // The queue keeps an input with any other attachment for the next turn.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	images, others, err := providerkit.PlanSteerImages(a.WorkingDir(), agent.ClassifyAttachments(request.Attachments))
+	wd := a.WorkingDir()
+	plan, err := providerkit.PlanPDFInput(wd, request.Content, request.Attachments)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	if err := plan.ValidateRemaining(diracProvider{}.ValidateAttachment); err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	images, others, err := providerkit.PlanSteerImages(wd, plan.Attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
 	if err := providerkit.TextOnlySteer("Dirac", others); err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	content := images.Text(request.Content)
+	content := images.Text(plan.Content)
 	if content == "" {
 		return agent.NativeInputReceipt{}, nil
 	}
-	if err := images.Write(); err != nil {
-		return agent.NativeInputReceipt{}, err
+	prepare := func() error {
+		if err := images.Write(); err != nil {
+			return err
+		}
+		return plan.Write()
 	}
 	var tracked *diracPendingSteer
-	err = a.WithActivePromptSession(func(sessionID string) error {
+	err = a.WithActivePromptSession(prepare, func(sessionID string) error {
 		params, err := json.Marshal(map[string]any{
 			"sessionId": sessionID,
 			"text":      content,

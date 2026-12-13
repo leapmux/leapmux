@@ -109,11 +109,12 @@ function museSettings(options: MuseEnvironmentOptions): Record<string, unknown> 
   }
 }
 
-/** The private wrapper disables the shell sandbox for a native test host. */
+/** The private wrapper disables the shell sandbox unless the scenario requires native sandbox enforcement. */
 function museWrapperSource(binary: string): string {
   return `import { spawn } from 'node:child_process';
 const args = process.argv.slice(2);
-if (args.includes('serve')) args.push('--disable-sandbox');
+if (args.includes('serve') && process.env.LEAPMUX_E2E_MUSE_SANDBOX !== '1') args.push('--disable-sandbox');
+delete process.env.LEAPMUX_E2E_MUSE_SANDBOX;
 // A Windows launcher is a .cmd file, which node refuses to spawn without a shell.
 const isCmdLauncher = process.platform === 'win32' && ${JSON.stringify(binary)}.toLowerCase().endsWith('.cmd');
 const child = spawn(${JSON.stringify(binary)}, args, { stdio: 'inherit', env: process.env, shell: isCmdLauncher });

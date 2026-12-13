@@ -91,13 +91,21 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	}
 	a.steerDispatchMu.Lock()
 	defer a.steerDispatchMu.Unlock()
-	err := a.WithSessionID(func(sessionID string) error {
-		if !a.PromptActive() {
-			return agent.ErrNoActiveTurn
+	var (
+		plan   providerkit.PDFInput
+		blocks []map[string]any
+	)
+	err := a.WithActivePromptSession(func() error {
+		var err error
+		plan, blocks, err = a.PlanPDFPromptBlocks(request.Content, request.Attachments, (junieProvider{}).ValidateAttachment)
+		if err != nil {
+			return err
 		}
+		return plan.Write()
+	}, func(sessionID string) error {
 		params, err := json.Marshal(map[string]any{
 			"sessionId": sessionID,
-			"prompt":    acp.BuildPromptBlocks(request.Content, agent.ClassifyAttachments(request.Attachments)),
+			"prompt":    blocks,
 		})
 		if err != nil {
 			return fmt.Errorf("encode the Junie steer: %w", err)
@@ -132,7 +140,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 				return
 			}
 			candidate := agent.NativeInputReceipt{SessionID: sessionID, InputID: id.Generate()}
-			if a.steerReplies.admit(junieSteerInput{receipt: candidate, text: request.Content}, cursor) {
+			if a.steerReplies.admit(junieSteerInput{receipt: candidate, text: plan.Content}, cursor) {
 				receipt = candidate
 			}
 		})

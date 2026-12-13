@@ -25,7 +25,7 @@ type kiroSteerReply struct {
 // SteerInput sends text into the running turn. Kiro queues it and injects it
 // before its next model call. If that turn ended, the Worker keeps the input
 // for the next prompt. Kiro accepts text alone through this route, so each
-// image goes to a file under .leapmux/tmp, and the text states its path
+// image goes to a file under .leapmux/uploads/steer-images, and the text states its path
 // (providerkit.PlanSteerImages). Any other attachment goes in the next turn.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
 	images, others, err := providerkit.PlanSteerImages(a.WorkingDir(), agent.ClassifyAttachments(request.Attachments))
@@ -35,17 +35,14 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if err := providerkit.TextOnlySteer("Kiro", others); err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	if err := images.Write(); err != nil {
-		return agent.NativeInputReceipt{}, err
-	}
 	message := images.Text(request.Content)
-	err = a.WithSessionID(func(sessionID string) error {
-		if !a.PromptActive() {
-			return agent.ErrNoActiveTurn
-		}
+	prepare := func() error {
 		if request.InputID == "" {
 			return errors.New("a Kiro steer requires an input ID")
 		}
+		return images.Write()
+	}
+	err = a.WithActivePromptSession(prepare, func(sessionID string) error {
 		params, err := json.Marshal(map[string]string{"sessionId": sessionID, "message": message})
 		if err != nil {
 			return fmt.Errorf("marshal the Kiro steer: %w", err)

@@ -1,15 +1,23 @@
-import { expect } from '@playwright/test'
-import { expectRefusedAttachmentsAbsent } from '../helpers/attachmentModelProbe'
-import { expectAttachmentOutcome } from '../helpers/attachments'
+import type { PDFPathRoute } from '../helpers/pdfPathScenario'
+import { exercisePDFPathRoute, openPDFWorkspace, pdfRouteTitle } from '../helpers/pdfPathScenario'
 import { lettaTest } from '../letta-fixtures'
+import { LETTA_TITLE_RULE } from './housekeeping'
+import { nativeContext } from './scenarios'
 
-lettaTest('refuses a pdf attachment before it reaches the actual native model', async ({ native, page, modelScript }) => {
-  const before = (await modelScript.status()).requests.length
-  const rejected = await expectAttachmentOutcome(page, 'pdf', { supported: false })
-  expect((await modelScript.status()).requests.length).toBe(before)
-  const clean = await expectRefusedAttachmentsAbsent(native, [rejected])
-  // The shared check reads the file name in the user content only. No part of the clean request names a PDF.
-  expect(JSON.stringify(clean.body), 'the clean Letta request names no PDF file').not.toContain('.pdf')
-  await page.reload()
-  await expectAttachmentOutcome(page, 'pdf', { supported: false })
-})
+for (const route of ['ordinary', 'nested', 'queue'] satisfies PDFPathRoute[]) {
+  lettaTest(pdfRouteTitle(route), async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
+    const context = await nativeContext({
+      page,
+      modelScript,
+      leapmuxServer,
+      workspaceId: authenticatedEmptyWorkspace.workspaceId,
+    })
+    const directory = await openPDFWorkspace(context, route === 'nested')
+    await exercisePDFPathRoute(context, route, {
+      directory,
+      owner: request => request.rule === LETTA_TITLE_RULE.name
+        ? 'housekeeping'
+        : 'target',
+    })
+  })
+}

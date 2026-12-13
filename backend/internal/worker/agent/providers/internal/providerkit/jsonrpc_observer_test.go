@@ -15,10 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type observerRequestWriter func([]byte) (int, error)
-
-func (write observerRequestWriter) Write(data []byte) (int, error) { return write(data) }
-
 func newObserverTestProcess(t *testing.T, writer io.Writer) *JSONRPCProcess {
 	t.Helper()
 	done := make(chan struct{})
@@ -43,7 +39,7 @@ func TestJSONRPCObservesDecodedRepliesBeforeTheReaderContinues(t *testing.T) {
 			var observedResult json.RawMessage
 			var observedError error
 			var connection *JSONRPCProcess
-			connection = newObserverTestProcess(t, observerRequestWriter(func(data []byte) (int, error) {
+			connection = newObserverTestProcess(t, agenttest.WriterFunc(func(data []byte) (int, error) {
 				var request jsonrpcMessage
 				if err := json.Unmarshal(data, &request); err != nil {
 					return 0, err
@@ -74,7 +70,7 @@ func TestJSONRPCObservesDecodedRepliesBeforeTheReaderContinues(t *testing.T) {
 func TestJSONRPCWriteFailureDoesNotObserveAReply(t *testing.T) {
 	t.Parallel()
 	cause := errors.New("the pipe closed")
-	connection := newObserverTestProcess(t, observerRequestWriter(func([]byte) (int, error) { return 0, cause }))
+	connection := newObserverTestProcess(t, agenttest.WriterFunc(func([]byte) (int, error) { return 0, cause }))
 	var observed atomic.Int32
 	_, err := connection.SendRequestObserved("test", nil, time.Minute, func(json.RawMessage, error) { observed.Add(1) })
 	require.ErrorIs(t, err, cause)
@@ -85,7 +81,7 @@ func TestJSONRPCWriteFailureDoesNotObserveAReply(t *testing.T) {
 func TestJSONRPCCancellationRemovesTheReplyObserver(t *testing.T) {
 	t.Parallel()
 	written := make(chan struct{}, 1)
-	connection := newObserverTestProcess(t, observerRequestWriter(func(data []byte) (int, error) { written <- struct{}{}; return len(data), nil }))
+	connection := newObserverTestProcess(t, agenttest.WriterFunc(func(data []byte) (int, error) { written <- struct{}{}; return len(data), nil }))
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	connection.ctx = ctx
@@ -130,7 +126,7 @@ func TestJSONRPCTimeoutRemovesTheReplyObserver(t *testing.T) {
 func TestQueuedJSONRPCNotificationHasTheNormalWireFrame(t *testing.T) {
 	t.Parallel()
 	frames := make(chan string, 2)
-	connection := newObserverTestProcess(t, observerRequestWriter(func(data []byte) (int, error) {
+	connection := newObserverTestProcess(t, agenttest.WriterFunc(func(data []byte) (int, error) {
 		frames <- string(data)
 		return len(data), nil
 	}))

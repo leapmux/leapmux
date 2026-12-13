@@ -927,7 +927,7 @@ func TestZCodeRecoveryWatcher_AFailedMessageReadKeepsTheOwnerActive(t *testing.T
 	owner := a.turns["turn"]
 	state := owner.recovery
 	a.Mu.Unlock()
-	a.SetStdinForTest(agenttest.NopStdin(zcodeInputWriter(func(raw []byte) (int, error) {
+	a.SetStdinForTest(agenttest.NopStdin(agenttest.WriterFunc(func(raw []byte) (int, error) {
 		var request zcodeSentRequest
 		if err := json.Unmarshal(raw, &request); err != nil {
 			return 0, err
@@ -2354,7 +2354,7 @@ func zcodeCanonicalReplayFixtureWithClock(t *testing.T, clock quartz.Clock, emit
 			return nil
 		}
 	}
-	a.SetStdinForTest(agenttest.NopStdin(zcodeInputWriter(func(raw []byte) (int, error) {
+	a.SetStdinForTest(agenttest.NopStdin(agenttest.WriterFunc(func(raw []byte) (int, error) {
 		if _, err := stdin.Write(raw); err != nil {
 			return 0, err
 		}
@@ -2658,7 +2658,7 @@ func TestZCodeNativeEnd_AnOwnerFirstSeenInReplayRestoresCanonicalReasoning(t *te
 	a.dispatchMu.Lock()
 	a.replay.highWatermark = 4
 	a.dispatchMu.Unlock()
-	a.SetStdinForTest(agenttest.NopStdin(zcodeInputWriter(func(raw []byte) (int, error) {
+	a.SetStdinForTest(agenttest.NopStdin(agenttest.WriterFunc(func(raw []byte) (int, error) {
 		if _, err := stdin.Write(raw); err != nil {
 			return 0, err
 		}

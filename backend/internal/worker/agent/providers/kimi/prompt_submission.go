@@ -2,6 +2,7 @@ package kimi
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -20,9 +21,10 @@ type kimiPromptSubmission struct {
 	readyCapture            agent.CapturedTranscript
 }
 
-func (a *Agent) reservePromptSubmission(sessionID, receiver string) (*kimiPromptSubmission, error) {
-	a.dispatchMu.Lock()
-	defer a.finishDispatch()
+func (a *Agent) reservePromptSubmissionLocked(sessionID, receiver string) (*kimiPromptSubmission, error) {
+	if err := kimiCheckID("session", sessionID); err != nil {
+		return nil, err
+	}
 	submission, err := a.registerPromptSubmissionLocked(sessionID, receiver)
 	if err == nil {
 		submission.replySink = a.sink
@@ -36,16 +38,25 @@ func (submission *kimiPromptSubmission) receipt() agent.NativeInputReceipt {
 
 func (a *Agent) hasObservedPrompt(submission *kimiPromptSubmission) bool {
 	a.dispatchMu.Lock()
-	defer a.dispatchMu.Unlock()
+	defer a.finishDispatch()
+	return submission.wasConsumed()
+}
+
+// The caller holds dispatchMu.
+func (submission *kimiPromptSubmission) wasConsumed() bool {
 	return submission.observed && !submission.conflictingConsumption
 }
 
 func (a *Agent) registerPromptSubmissionLocked(sessionID, receiver string) (*kimiPromptSubmission, error) {
 	a.Mu.Lock()
-	current := a.sessionID == sessionID && !a.StoppedLocked()
+	stopped := a.StoppedLocked()
+	currentSession := a.sessionID
 	a.Mu.Unlock()
-	if !current {
-		return nil, errors.New("the Kimi Code session changed before prompt submission")
+	if stopped {
+		return nil, errors.New("agent is stopped")
+	}
+	if currentSession != sessionID {
+		return nil, fmt.Errorf("%w: the Kimi Code session changed before prompt submission", agent.ErrInputSessionChanged)
 	}
 	submission := &kimiPromptSubmission{id: id.Generate(), sessionID: sessionID, receiver: receiver}
 	if a.promptSubmissions == nil {
@@ -59,7 +70,7 @@ func (a *Agent) registerPromptSubmissionLocked(sessionID, receiver string) (*kim
 func (a *Agent) finishPromptSubmission(submission *kimiPromptSubmission, err error) bool {
 	a.dispatchMu.Lock()
 	defer a.finishDispatch()
-	consumed := submission.observed && !submission.conflictingConsumption
+	consumed := submission.wasConsumed()
 	if errors.Is(err, agent.ErrDeliveryUncertain) {
 		return consumed
 	}

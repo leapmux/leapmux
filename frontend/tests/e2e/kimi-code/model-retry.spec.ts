@@ -1,6 +1,6 @@
 import { kimiTest } from '../kimi-fixtures'
 import { exerciseKimiModelRetry } from './scenarios'
 
-kimiTest('keeps the failed attempt and the retried answer apart, live and after a reload', async ({ native }) => {
+kimiTest('shows the resolved retry without the withdrawn partial answer, live and after a reload', async ({ native }) => {
   await exerciseKimiModelRetry(native)
 })

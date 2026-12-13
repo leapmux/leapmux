@@ -1,7 +1,9 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
+import { Buffer } from 'node:buffer'
 import { describe, expect, it } from 'vitest'
 import { ampInferenceOf } from '../helpers/ampSurface'
-import { ampToolResult } from './toolResult'
+import { expectPDFBytes } from '../helpers/pdfPathProof'
+import { ampToolResult, readAmpPDFToolResult } from './toolResult'
 
 function request(run: unknown): MockModelRequestRecord {
   return {
@@ -111,5 +113,52 @@ describe('ampToolResult', () => {
     expect(() => ampToolResult(request({
       result: { output: 'Native output.', exitCode },
     }), 'native-call')).toThrow('invalid native exit code')
+  })
+})
+
+describe('readAmpPDFToolResult', () => {
+  it('verifies Amp shell output only after the exact executor run finishes', () => {
+    const callId = 'read'
+    const read = {
+      callId,
+      delimiter: 'PDFnonce!',
+      bytes: Buffer.from([0, 255, 1, 128]),
+    }
+    const output = 'PDFnonce!AP8BgA==PDFnonce!'
+    const ampRequest = (content: unknown): MockModelRequestRecord => ({
+      protocol: 'anthropic-messages',
+      path: '/v1/messages',
+      body: {
+        messages: [
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: callId,
+                content: JSON.stringify(content),
+              },
+            ],
+          },
+        ],
+      },
+    })
+    const result = { output: `${output}\n`, exitCode: 0 }
+    const outcome = readAmpPDFToolResult(ampRequest({ status: 'done', result }), callId)
+    expect(expectPDFBytes(read, { callId, ...outcome })).toEqual(read.bytes)
+    for (const receipt of [
+      { status: 'pending', result },
+      {
+        status: 'done',
+        result: { output, exitCode: 1 },
+      },
+      {
+        status: 'done',
+        result: { output },
+      },
+      { status: 'done', error: result },
+    ]) {
+      expect(() => readAmpPDFToolResult(ampRequest(receipt), callId)).toThrow('must finish with exit code zero')
+    }
   })
 })

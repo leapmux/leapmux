@@ -13,6 +13,7 @@ import { createTestDirectory } from '../helpers/runDirectory'
 import { getGlobalState } from '../helpers/server'
 import { uniqueMarker } from '../helpers/shellArguments'
 import { chooseSettingsOption, expectSettingsOptionChosen, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { nativeContext } from './scenarios'
 
 /** Open overrides that remove any pinned effort, so the agent opens as one that nobody chose an effort for. */
 const UNSET_EFFORT = {
@@ -79,7 +80,13 @@ codewhaleTest('keeps the chosen effort after a model switch and a reload', async
 
 // An agent that nobody chose an effort for states none, so the runtime runs the `reasoning_effort` of its
 // configuration. The runtime reports no level, so the chip states that the configuration decides.
-codewhaleTest('runs the configured level for a new agent with no effort', async ({ native }) => {
+codewhaleTest('runs the configured level for a new agent with no effort', async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
+  const native = await nativeContext({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedEmptyWorkspace.workspaceId,
+  })
   await withConfiguredEffortWorker(native, async (context) => {
     await openNativeAgent(context, { overrides: UNSET_EFFORT })
     await waitForNativeSettingsHydrated(context.page)
@@ -92,9 +99,14 @@ codewhaleTest('runs the configured level for a new agent with no effort', async 
 
 // Auto sends Codewhale's own `auto` tier with each turn, which overrides the configuration, live. The effort belongs to
 // LeapMux, so Auto stays after a model switch and a reload, and each turn states it again.
-codewhaleTest('applies Auto live as Codewhale\'s automatic tier and keeps it after a model switch and a reload', async ({ native }) => {
+codewhaleTest('applies Auto live as Codewhale\'s automatic tier and keeps it after a model switch and a reload', async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
+  const native = await nativeContext({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedEmptyWorkspace.workspaceId,
+  })
   await withConfiguredEffortWorker(native, async (context) => {
-    const { page } = context
     await openNativeAgent(context, { overrides: UNSET_EFFORT })
     await waitForNativeSettingsHydrated(page)
     const before = await waitForNativeOptionApplied(context, 'effort', '')

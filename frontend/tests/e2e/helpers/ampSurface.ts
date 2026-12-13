@@ -13,7 +13,7 @@
  *   The CLI silently rejects other IDs, and the turn never ends.
  * - The CLI opens a thread-client socket and an executor socket.
  *   The service sends thread notifications to both sockets.
- *   Only the socket that sends executor_connect receives tool leases.
+ *   Only a registered executor socket receives tool leases.
  * - The executor identifier for shell_command is async_shell_command.
  *   Other local tools retain their model identifiers.
  */
@@ -535,18 +535,37 @@ export function createAmpSurface(options: AmpSurfaceOptions): AmpSurface {
       if (message.id !== undefined)
         member.connection.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }))
     }
+    const readEnvironment = (environment: unknown) => {
+      const trees = isObject(environment) && Array.isArray(environment.trees)
+        ? environment.trees
+        : []
+      const first = trees.find(isObject)
+      if (first && typeof first.uri === 'string')
+        thread.tree = first.uri
+    }
     switch (message.method) {
-      case 'executor_connect':
+      case 'executor_bootstrap':
+      case 'executor_connect': {
+        const bootstrap = message.method === 'executor_bootstrap'
+        const connect = bootstrap && isObject(params.connect)
+          ? params.connect
+          : params
+        if (bootstrap) {
+          readEnvironment(params.environment)
+          if (isObject(params.guidance))
+            options.checkGuidanceFiles(inferenceOf(thread), guidanceFilesOf(params.guidance))
+        }
         member.executor = true
         reply({ ok: true })
         notify(thread, 'executor_connected', {
-          executorId: params.clientId,
+          executorId: connect.clientId,
           registeredToolCount: 0,
           guidanceInventory: [],
           resumeBootstrap: false,
           executorSystemInfo: true,
         })
         return
+      }
       case 'executor_guidance_snapshot':
         // The executor reads the guidance files of each directory from its working directory up to the root of the
         // file system, and it sends each one that it found.
@@ -554,15 +573,7 @@ export function createAmpSurface(options: AmpSurfaceOptions): AmpSurface {
         options.checkGuidanceFiles(inferenceOf(thread), guidanceFilesOf(params))
         return
       case 'executor_environment_snapshot': {
-        const environment = isObject(params.environment)
-          ? params.environment
-          : {}
-        const trees = Array.isArray(environment.trees)
-          ? environment.trees
-          : []
-        const first = trees.find(isObject)
-        if (first && typeof first.uri === 'string')
-          thread.tree = first.uri
+        readEnvironment(params.environment)
         reply({ ok: true })
         return
       }

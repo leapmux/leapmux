@@ -1,7 +1,7 @@
 import type { NativeMessageSnapshot } from '../helpers/nativeMessages'
 import { createHash } from 'node:crypto'
 import { kimiConversationRow } from '../../../src/components/chat/providers/kimi/conversation'
-import { KIMI_OUTPUT_FILE_HEADER, KIMI_OUTPUT_FILE_LIMIT, KIMI_OUTPUT_FILE_POINTER } from '../../../src/components/chat/providers/kimi/protocol'
+import { KIMI_OUTPUT_FILE_HEADER, KIMI_OUTPUT_FILE_LIMIT, KIMI_OUTPUT_FILE_POINTER, KIMI_WALL_TIME_HEADER } from '../../../src/components/chat/providers/kimi/protocol'
 import { KIMI_CONVERSATION_ITEM_KIND, KIMI_CONVERSATION_OUTCOME, KIMI_CONVERSATION_RECORD_KIND, KIMI_CONVERSATION_RECORD_ROLE, KIMI_CONVERSATION_STATUS, KIMI_TOOL } from '../../../src/generated/contracts/kimi-protocol'
 import { isObject, pickString } from '../../../src/lib/jsonPick'
 import { isFilesystemPath } from '../../../src/lib/paths'
@@ -50,7 +50,7 @@ export function kimiNativeOutputPointer(text: string, callId: string, expectedTo
       throw new Error('The native Kimi output path projection requires one text block.')
     text = content[0].text
   }
-  text = text.replace(/^Wall time: \d+\.\d{3} seconds\n/u, '')
+  text = text.replace(KIMI_WALL_TIME_HEADER, '')
   text = text.replace(/^<system>ERROR: Tool execution failed\.<\/system>\n/u, '')
   if (!callId || !expectedToolName)
     throw new Error('The native Kimi result has no complete output-file pointer.')

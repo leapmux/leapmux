@@ -54,13 +54,12 @@ describe('kimi plugin', () => {
       .toStrictEqual({ trigger: 'auto', pre: 9, post: 1 })
   })
 
-  // The worker's `ValidateAttachment` states the same rule: text and images, no PDF
-  // and no binary file.
-  it('advertises text and image attachments only', () => {
+  // The Worker delivers PDFs through paths and refuses other binaries.
+  it('advertises text, image and PDF attachments', () => {
     expect(plugin.configuration?.attachments).toStrictEqual({
       text: true,
       image: true,
-      pdf: false,
+      pdf: true,
       audio: false,
       binary: false,
     })

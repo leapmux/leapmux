@@ -63,7 +63,7 @@ func TestKimiChildInterruptDoesNotGuessACoordinatorOrChangeNativeOutcomes(t *tes
 				return command.Type == kimiFrameTaskStop
 			}), "an unsupported interrupt must not stop a coordinator task")
 			rig.fake.mu.Unlock()
-			assert.Empty(t, rig.fake.requestsTo(kimiSessionPath(rig.sessionID(), kimiActionAbort)))
+			assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), kimiActionCancel)))
 		})
 	}
 }

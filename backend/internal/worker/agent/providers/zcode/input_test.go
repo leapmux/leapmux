@@ -27,11 +27,6 @@ func (w zcodeInputStdin) Write(raw []byte) (int, error) {
 
 func (zcodeInputStdin) Close() error { return nil }
 
-// zcodeInputWriter lets a test deliver native events before a send's write returns.
-type zcodeInputWriter func([]byte) (int, error)
-
-func (write zcodeInputWriter) Write(raw []byte) (int, error) { return write(raw) }
-
 func TestZCodeSendInput_PreservesNativeEventsBeforeTheSenderResumes(t *testing.T) {
 	t.Parallel()
 	for _, receiptFirst := range []bool{false, true} {
@@ -41,7 +36,7 @@ func TestZCodeSendInput_PreservesNativeEventsBeforeTheSenderResumes(t *testing.T
 				sink := &agenttest.Sink{}
 				a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
 				wireInputID := make(chan string, 1)
-				a.SetStdinForTest(agenttest.NopStdin(zcodeInputWriter(func(raw []byte) (int, error) {
+				a.SetStdinForTest(agenttest.NopStdin(agenttest.WriterFunc(func(raw []byte) (int, error) {
 					var request zcodeSentRequest
 					require.NoError(t, json.Unmarshal(raw, &request))
 					if request.Method != MethodSessionSend {

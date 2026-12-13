@@ -142,7 +142,7 @@ func TestGrokNotificationTable(t *testing.T) {
 		// prompt-complete twin of turn_completed.
 		"_x.ai/mcp_initialized", "_x.ai/session/setup",
 		"_x.ai/session/prompt_complete", "_x.ai/sessions/changed",
-		"_x.ai/session/interjection",
+		"_x.ai/session/interjection", "_x.ai/models/update",
 		"_x.ai/session/close", "_x.ai/session/load", "_x.ai/session/update", "_x.ai/session/upsert",
 	} {
 		t.Run(method, func(t *testing.T) {
@@ -156,6 +156,11 @@ func TestGrokNotificationTable(t *testing.T) {
 	}
 
 	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.HandleOutput(frame(t, map[string]any{"method": "_x.ai/models/update", "params": map[string]any{
+		"currentModelId": "one", "availableModels": []any{map[string]any{"modelId": "one"}},
+	}}))
+	assert.Empty(t, sink.Messages())
+	assert.False(t, a.handleExtraMethod(parsedLine(t, frame(t, map[string]any{"id": 10, "method": "_x.ai/models/update"}))))
 	unknown := frame(t, map[string]any{
 		"method": "_x.ai/future_method", "params": map[string]any{"sessionId": grokTestSession, "payload": true},
 	})

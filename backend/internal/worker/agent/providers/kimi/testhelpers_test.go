@@ -574,6 +574,16 @@ func (f *fakeKap) defaultReply(request fakeKapRequest) any {
 			state["thinking"] = session.Thinking
 		}
 		return map[string]any{"agent": state}
+	case request.Method == http.MethodPost && rest == "prompts:steer":
+		var body struct {
+			PromptIDs []string `json:"prompt_ids"`
+		}
+		if json.Unmarshal(request.Body, &body) != nil || len(body.PromptIDs) != 1 {
+			return nil
+		}
+		return map[string]any{"steered": true, "prompt_ids": body.PromptIDs}
+	case request.Method == http.MethodPost && strings.HasPrefix(rest, "prompts/") && strings.HasSuffix(rest, ":abort"):
+		return map[string]bool{"aborted": true}
 	case request.Method == http.MethodPost && rest == "prompts":
 		f.nextPrompt++
 		status := "running"

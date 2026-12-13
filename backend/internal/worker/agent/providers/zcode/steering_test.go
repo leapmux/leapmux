@@ -477,7 +477,7 @@ func TestZCodeSteerInputAttachments(t *testing.T) {
 }
 
 // zcodeSteerImagePath returns the one image path that a steer text states, and
-// checks that it lies under .leapmux/tmp of workingDir.
+// checks that it lies under .leapmux/uploads/steer-images of workingDir.
 func zcodeSteerImagePath(t *testing.T, text, workingDir string) string {
 	t.Helper()
 	_, list, ok := strings.Cut(text, "\n- ")

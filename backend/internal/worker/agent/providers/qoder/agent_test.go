@@ -137,7 +137,7 @@ func testPNGAttachment() *leapmuxv1.Attachment {
 }
 
 func testPDFAttachment() *leapmuxv1.Attachment {
-	return &leapmuxv1.Attachment{Filename: "paper.pdf", MimeType: "application/pdf", Data: []byte("%PDF-1.7")}
+	return agenttest.PDFAttachment()
 }
 
 // userContentOrderCase is one prompt and the exact stream-json user frame
@@ -250,8 +250,8 @@ func TestSendInputRejectsAnUnsupportedAttachmentBeforeTheTurnStarts(t *testing.T
 	stdin := &agenttest.Stdin{}
 	a.SetStdinForTest(stdin)
 
-	err := agenttest.SendInput(a, "Read both.", []*leapmuxv1.Attachment{testPNGAttachment(), testPDFAttachment()})
-	require.ErrorContains(t, err, "paper.pdf")
+	err := agenttest.SendInput(a, "Read both.", []*leapmuxv1.Attachment{testPNGAttachment(), agenttest.BinaryAttachment()})
+	require.ErrorContains(t, err, "archive.bin")
 	assert.Empty(t, stdin.String(), "a rejected prompt must write no partial frame")
 	a.mu.Lock()
 	active := a.active
@@ -272,8 +272,8 @@ func TestSteerInputRejectsAnUnsupportedAttachment(t *testing.T) {
 	a.active = true
 	a.mu.Unlock()
 
-	err := agenttest.SteerInput(a, agent.SteerRequest{Content: "Read both.", Attachments: []*leapmuxv1.Attachment{testPNGAttachment(), testPDFAttachment()}})
-	require.ErrorContains(t, err, "paper.pdf", "a steer must not drop an attachment that Qoder cannot read")
+	err := agenttest.SteerInput(a, agent.SteerRequest{Content: "Read both.", Attachments: []*leapmuxv1.Attachment{testPNGAttachment(), agenttest.BinaryAttachment()}})
+	require.ErrorContains(t, err, "archive.bin", "a steer must not drop an attachment that Qoder cannot read")
 	assert.Empty(t, stdin.String(), "a rejected steer must write no partial frame")
 	a.mu.Lock()
 	active := a.active
@@ -292,10 +292,110 @@ func TestSteerInputWithoutATurnWritesNothing(t *testing.T) {
 	assert.Empty(t, stdin.String())
 }
 
-func TestProviderRejectsPDFAndBinaryAttachments(t *testing.T) {
+func TestPDFFilePolicy(t *testing.T) {
 	t.Parallel()
+	agenttest.CheckPDFPolicy(t, qoderProvider{}.ValidateAttachment)
 	for _, kind := range []contracts.AttachmentMediaKind{contracts.AttachmentMediaKindPdf, contracts.AttachmentMediaKindBinary} {
 		err := qoderProvider{}.ValidateAttachment(agent.ClassifiedAttachment{Filename: "file", Kind: kind})
 		require.Error(t, err, "Qoder's stream user frame cannot carry %s bytes", kind)
+	}
+}
+
+type qoderPDFStdin struct {
+	*agenttest.Stdin
+	dir      string
+	observed chan error
+}
+
+func (s *qoderPDFStdin) Write(data []byte) (int, error) {
+	select {
+	case s.observed <- checkQoderPDFFrame(s.dir, data):
+	default:
+		// sentUserFrame checks the complete write count after delivery.
+	}
+	return s.Stdin.Write(data)
+}
+
+func checkQoderPDFFrame(dir string, data []byte) error {
+	var frame UserInputMessage
+	if err := json.Unmarshal(data, &frame); err != nil {
+		return err
+	}
+	switch content := frame.Message.Content.(type) {
+	case string:
+		return agenttest.CheckPDFPrompt(dir, content)
+	case []any:
+		if len(content) != 0 {
+			block, _ := content[len(content)-1].(map[string]any)
+			text, _ := block["text"].(string)
+			return agenttest.CheckPDFPrompt(dir, text)
+		}
+	}
+	return fmt.Errorf("Qoder received no prompt text")
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	for _, steer := range []bool{false, true} {
+		for _, mixed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("steer=%t/mixed=%t", steer, mixed), func(t *testing.T) {
+				t.Parallel()
+				a, sink, stdin := newGoalAgent(t)
+				a.opts.WorkingDir = t.TempDir()
+				observed := make(chan error, 1)
+				a.SetStdinForTest(&qoderPDFStdin{Stdin: stdin, dir: a.opts.WorkingDir, observed: observed})
+				a.setTurnActive(steer)
+				before := sink.TurnStates()
+				checkRefusal := func(receipt agent.NativeInputReceipt) {
+					t.Helper()
+					require.Empty(t, receipt)
+					require.Empty(t, stdin.String())
+					require.Empty(t, observed)
+					require.Nil(t, a.inputReply)
+					require.Empty(t, a.queuedSteers)
+					require.Equal(t, steer, a.active)
+					require.Equal(t, before, sink.TurnStates())
+					require.Empty(t, sink.NativeReplyRetirements())
+					require.Empty(t, sink.SteerResolutions())
+				}
+				receipt, err := a.SendInputForSession("old", "", []*leapmuxv1.Attachment{testPDFAttachment()})
+				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				checkRefusal(receipt)
+				agenttest.PDFDispatch(t, a.opts.WorkingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+					if text != "" {
+						files = append(files, testPNGAttachment())
+					}
+					var receipt agent.NativeInputReceipt
+					var err error
+					if steer {
+						receipt, err = a.SteerInput(agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
+					} else {
+						receipt, err = a.SendInputForSession(a.nativeSessionID(), text, files)
+					}
+					if err != nil {
+						checkRefusal(receipt)
+					}
+					return err
+				})
+				var frame UserInputMessage
+				require.NoError(t, json.Unmarshal([]byte(sentUserFrame(t, stdin)), &frame))
+				require.Len(t, observed, 1)
+				require.NoError(t, <-observed)
+				require.NotEmpty(t, frame.UUID)
+				if steer {
+					require.Len(t, a.queuedSteers, 1)
+					require.Contains(t, a.queuedSteers, frame.UUID)
+				}
+				if mixed {
+					blocks := frame.Message.Content.([]any)
+					require.Len(t, blocks, 3)
+					assert.Contains(t, blocks[0].(map[string]any)["text"], "KEEP_TEXT")
+					assert.Equal(t, "image", blocks[1].(map[string]any)["type"])
+					assert.Equal(t, "text", blocks[2].(map[string]any)["type"])
+				} else {
+					assert.IsType(t, "", frame.Message.Content)
+				}
+			})
+		}
 	}
 }

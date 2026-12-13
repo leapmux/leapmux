@@ -14,8 +14,9 @@ export function classifyMuseMessage(input: ClassificationInput): MessageCategory
   const payload = input.parentObject
   if (museViewProjectionUnavailable(payload, input.supplementalContent))
     return { kind: 'hidden' }
+  const notification = notificationClassifierFor(input.agentProvider, museNotificationEntry)
   if (input.wrapper)
-    return notificationClassifierFor(input.agentProvider, museNotificationEntry)(input.wrapper.messages, 'hidden')
+    return notification(input.wrapper.messages, 'hidden')
   if (!payload)
     return { kind: 'unknown' }
   if (museNativeParentInput(payload, input.supplementalContent, input.agentSessionId) !== undefined)
@@ -28,14 +29,9 @@ export function classifyMuseMessage(input: ClassificationInput): MessageCategory
   if (payload.method === MUSE_METHOD.TurnCompleted)
     return { kind: 'result_divider' }
   if (payload.method === MUSE_METHOD.TodoListChanged)
-    return notificationClassifierFor(input.agentProvider, museNotificationEntry)([payload], 'hidden')
+    return notification([payload], 'hidden')
   const item = museItem(payload)
-  if (!item) {
-    return museNotificationEntry(payload).length
-      ? notificationClassifierFor(input.agentProvider, museNotificationEntry)([payload])
-      : { kind: 'unknown' }
-  }
-  switch (item.kind) {
+  switch (item?.kind) {
     case MUSE_ITEM_KIND.AgentMessage:
       return museItemText(item)
         ? { kind: 'assistant_text' }
@@ -56,11 +52,15 @@ export function classifyMuseMessage(input: ClassificationInput): MessageCategory
         ? { kind: 'tool_result' }
         : { kind: 'unknown' }
     case MUSE_ITEM_KIND.Compaction:
-      return notificationClassifierFor(input.agentProvider, museNotificationEntry)([payload], 'hidden')
+      return notification([payload], 'hidden')
     case MUSE_ITEM_KIND.HookRun:
-      return notificationClassifierFor(input.agentProvider, museNotificationEntry)([payload])
-    default:
-      return { kind: 'unknown' }
+      return notification([payload])
+    default: {
+      const entries = museNotificationEntry(payload)
+      return entries.length
+        ? { kind: 'notification', entries }
+        : { kind: 'unknown' }
+    }
   }
 }
 

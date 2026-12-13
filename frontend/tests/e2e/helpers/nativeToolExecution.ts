@@ -65,15 +65,19 @@ export interface NativeApprovalOptions {
   /**
    * The Allow button. The default is the first visible Allow button of the page: `clickNativeToolApproval` checks and
    * clicks one button in one browser operation, so the loop reads one button. A page that shows more than one agent
-   * passes a locator that is scoped to the agent.
+   * passes a locator scoped to the agent. A resolver may return no locator while the owner is still opening.
    */
-  allow?: Locator
+  allow?: Locator | (() => Promise<Locator | undefined>)
+  /** Fail if the operation completes without a click on the selected Allow button. */
+  requireApproval?: boolean
   /**
    * Decide before each click whether the request on the page is the one to allow. It receives the count of approvals
    * so far. False waits and reads again, and a thrown error fails the wait. A provider proves its own facts here, such
    * as the native session and the request frame. The default allows each request.
    */
   ready?: (approvals: number) => Promise<boolean>
+  /** Decide synchronously whether to click after the Allow locator resolves. */
+  canClick?: () => boolean
 }
 
 /**
@@ -92,7 +96,12 @@ export async function approveNativeToolsUntil(page: Page, completed: (approvals:
         clickIfReady: async () => {
           if (options.ready && !await options.ready(approvals))
             return false
-          const clicked = await allow.evaluateAll(clickNativeToolApproval, approvals < NATIVE_APPROVAL_LIMIT)
+          const button = typeof allow === 'function'
+            ? await allow()
+            : allow
+          if (!button || options.canClick?.() === false)
+            return false
+          const clicked = await button.evaluateAll(clickNativeToolApproval, approvals < NATIVE_APPROVAL_LIMIT)
           if (clicked)
             approvals++
           return clicked
@@ -100,11 +109,13 @@ export async function approveNativeToolsUntil(page: Page, completed: (approvals:
       })
     }).not.toBe('waiting')
   }
+  if (options.requireApproval)
+    expect(approvals, 'the scripted tool required a native approval').toBeGreaterThan(0)
 }
 
 /** Allow only actual native tool approval requests until the script completes. */
-export async function waitForNativeToolSteps(context: NativeScenarioContext, target: number, options: { beforeIdle?: () => Promise<void> } = {}): Promise<void> {
-  await approveNativeToolsUntil(context.page, async () => (await context.modelScript.status()).nextStep >= target)
+export async function waitForNativeToolSteps(context: NativeScenarioContext, target: number, options: { beforeIdle?: () => Promise<void>, approval?: NativeApprovalOptions } = {}): Promise<void> {
+  await approveNativeToolsUntil(context.page, async () => (await context.modelScript.status()).nextStep >= target, options.approval)
   await context.modelScript.waitForSteps(target)
   await options.beforeIdle?.()
   await waitForAgentIdle(context.page)
@@ -140,6 +151,8 @@ export interface NativeToolStepsTurn {
   send?: (page: Page, text: string) => Promise<void>
   /** How the turn treats a native permission request. The default is `allow`. */
   permissions?: NativeToolPermissions
+  /** Scope the Allow button or require an approval when the turn uses `allow`. */
+  approval?: NativeApprovalOptions
 }
 
 /** One native turn: a model step that calls tools, then a model step that answers. */
@@ -185,7 +198,9 @@ export async function runNativeToolSteps(context: NativeScenarioContext, turn: N
   await (turn.send ?? sendMessage)(context.page, context.modelScript.prompt(turn.prompt))
   const target = start + turn.steps.length + 1
   if ((turn.permissions ?? 'allow') === 'allow') {
-    await waitForNativeToolSteps(context, target)
+    await waitForNativeToolSteps(context, target, turn.approval
+      ? { approval: turn.approval }
+      : {})
     return start
   }
   await context.modelScript.waitForSteps(target)

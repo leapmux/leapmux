@@ -21,7 +21,9 @@ import {
 import { WorkerPrivateService } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { WorkerTabService } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
 import { ListTabsResponseSchema } from '../../../src/generated/proto/leapmux/v1/workspace_pb'
+import { isObject, pickString } from '../../../src/lib/jsonPick'
 import { API_POLL_INTERVAL_MS, callHub, getTestChannel } from './api'
+import { mintCLITokenForAdmin, runCLI } from './cli'
 import { nativeAgentById } from './nativeScenario'
 import { retryUntilPass } from './retryUntilPass'
 import { waitTimeoutBeforeTestDeadline } from './testDeadline'
@@ -169,10 +171,8 @@ export function closeAgentViaAPI(
 }
 
 /**
- * Close one agent through its Worker, and wait until the Worker's `ListAgents`
- * omits it. The Worker lists only rows that are not closed, so the omission
- * shows that it recorded the completed close. A close that the Worker refuses
- * throws with the Worker's message and detail.
+ * Retire the tab at the Hub and wait for the Worker to finish closing the agent.
+ * The Worker refuses a direct CloseTab while the Hub still lists the live tab.
  */
 export async function closeNativeAgentAndWait(
   context: Pick<ManagedNativeScenarioContext, 'leapmuxServer'>,
@@ -180,13 +180,24 @@ export async function closeNativeAgentAndWait(
 ): Promise<void> {
   if (!agentId)
     throw new Error('The native agent close requires an agent ID.')
-  const server = context.leapmuxServer
-  const closed = await closeAgentViaAPI(server.hubUrl, server.adminToken, server.workerId, agentId)
-  if (closed.failureMessage || closed.failureDetail) {
-    const detail = closed.failureDetail
-      ? ` (${closed.failureDetail})`
-      : ''
-    throw new Error(`The Worker refused to close agent ${agentId}: ${closed.failureMessage || 'no message'}${detail}`)
+  const cli = await mintCLITokenForAdmin(context.leapmuxServer)
+  const closed = await runCLI(cli, [
+    'tab',
+    'close',
+    agentId,
+    '--allow-busy',
+    '--worktree',
+    'keep',
+  ])
+  if (!isObject(closed) || closed.id !== agentId || closed.tombstoned !== true)
+    throw new Error(`The Hub did not confirm retirement of agent ${agentId}.`)
+  const failure = pickString(closed, 'worker_close_error') || pickString(closed, 'worker_close_failure')
+  const detail = pickString(closed, 'worker_close_failure_detail')
+  if (failure || detail) {
+    const reason = detail
+      ? `${failure || 'no message'} (${detail})`
+      : failure
+    throw new Error(`The Worker refused to close agent ${agentId}: ${reason}`)
   }
   await waitForWorkerAgentsClosed(context, [agentId])
 }

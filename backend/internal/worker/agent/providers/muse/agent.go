@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,27 +20,28 @@ import (
 // Agent owns one native host and the root and child sessions that the host serves.
 type Agent struct {
 	*connection
-	sink                   agent.ProviderServices
-	opts                   agent.Options
-	sendMu                 sync.Mutex
-	dispatcher             *outputDispatcher
-	stateMu                sync.Mutex
-	controlMu              sync.Mutex
-	controlQueue           []*controlRecord
-	controlDraining        bool
-	approvalWork           providerkit.CoalescingWork
-	viewWork               providerkit.CoalescingWork
-	logRecoveryWork        providerkit.CoalescingWork
-	subscriptionWork       providerkit.CoalescingWork
-	sessionID              string
-	settings               optionmap.Map
-	effortChoice           string // The effort that someone chose, or "" when nobody chose one (settingsViewLocked). stateMu guards it.
-	models                 []*agent.ModelInfo
-	sessions               map[string]*sessionState
-	steerLedger            providerkit.IdentifiedSteerLedger
-	inFlightSteers         map[museSteerKey]*museInFlightSteer // stateMu protects in-flight steer echo tracking.
-	uncertainInput         *museUncertainInput                 // sendMu protects the pending native command identity.
-	uncertainChildCommands map[string]museUncertainInput       // sendMu protects child command identities.
+	sink                     agent.ProviderServices
+	opts                     agent.Options
+	sendMu                   sync.Mutex
+	dispatcher               *outputDispatcher
+	stateMu                  sync.Mutex
+	controlMu                sync.Mutex
+	controlQueue             []*controlRecord
+	controlDraining          bool
+	approvalWork             providerkit.CoalescingWork
+	viewWork                 providerkit.CoalescingWork
+	logRecoveryWork          providerkit.CoalescingWork
+	subscriptionWork         providerkit.CoalescingWork
+	sessionID                string
+	settings                 optionmap.Map
+	effortChoice             string // The effort that someone chose, or "" when nobody chose one (settingsViewLocked). stateMu guards it.
+	models                   []*agent.ModelInfo
+	sessions                 map[string]*sessionState
+	steerLedger              providerkit.IdentifiedSteerLedger
+	inFlightSteers           map[museSteerKey]*museInFlightSteer // stateMu protects in-flight steer echo tracking.
+	uncertainInput           *museUncertainInput                 // sendMu protects the pending native command identity.
+	uncertainChildCommands   map[string]museUncertainInput       // sendMu protects child input retries.
+	uncertainChildInterrupts map[string]museUncertainInput       // A stop cannot discard an unresolved input.
 }
 
 type museSteerKey struct {
@@ -53,9 +55,10 @@ type museInFlightSteer struct {
 }
 
 type museUncertainInput struct {
-	sessionID string
-	digest    string
-	commandID string
+	pdfContent string
+	sessionID  string
+	digest     string
+	commandID  string
 }
 
 // A native completion can precede transcript projection. The observed state
@@ -192,9 +195,9 @@ var (
 	_ agent.ContextCompactor = (*Agent)(nil)
 )
 
-func inputParts(text string, attachments []*leapmuxv1.Attachment) ([]inputPart, error) {
+func inputParts(text string, classified []agent.ClassifiedAttachment) ([]inputPart, error) {
 	parts := []inputPart{{Type: "text", Text: &text}}
-	for _, attachment := range agent.ClassifyAttachments(attachments) {
+	for _, attachment := range classified {
 		if err := (museProvider{}).ValidateAttachment(attachment); err != nil {
 			return nil, err
 		}
@@ -240,9 +243,75 @@ func (*Agent) SteerRowAtEcho() bool { return true }
 // SteerSurvivesTurnEnd keeps an admitted input pending until Muse reports the turn that reads it.
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 
+// museInputIdentity hashes the ordered pre-expansion input into a stable retry
+// identity without allocating a base64 copy of attachment bytes. PDF paths are
+// random per dispatch, so hashing original inputs lets retries reuse the same
+// command UUID and saved PDF paths.
+func museInputIdentity(target []string, text string, attachments []*leapmuxv1.Attachment) string {
+	h := sha256.New()
+	var lenBuf [8]byte
+	writeLen := func(n int) {
+		binary.BigEndian.PutUint64(lenBuf[:], uint64(n))
+		_, _ = h.Write(lenBuf[:])
+	}
+	writeStr := func(s string) {
+		writeLen(len(s))
+		_, _ = h.Write([]byte(s))
+	}
+	writeLen(len(target))
+	for _, part := range target {
+		writeStr(part)
+	}
+	writeStr(text)
+	writeLen(len(attachments))
+	for _, att := range attachments {
+		if att == nil {
+			_, _ = h.Write([]byte{0})
+			continue
+		}
+		_, _ = h.Write([]byte{1})
+		writeStr(att.Filename)
+		writeStr(att.MimeType)
+		writeLen(len(att.Data))
+		_, _ = h.Write(att.Data)
+	}
+	return fmt.Sprintf("in:%x", h.Sum(nil))
+}
+
+// planMuseInput prepares PDF paths and reuses a prior uncertain PDF prompt when
+// the pre-expansion input matches, writing no new files on retry.
+func (a *Agent) planMuseInput(prior *museUncertainInput, target []string, text string, attachments []*leapmuxv1.Attachment) (providerkit.PDFInput, string, bool, error) {
+	var digest string
+	if prior != nil {
+		digest = museInputIdentity(target, text, attachments)
+		if prior.digest == digest && prior.pdfContent != "" {
+			var residual []agent.ClassifiedAttachment
+			for _, att := range agent.ClassifyAttachments(attachments) {
+				if att.Kind != contracts.AttachmentMediaKindPdf {
+					residual = append(residual, att)
+				}
+			}
+			return providerkit.PDFInput{Content: prior.pdfContent, Attachments: residual}, digest, true, nil
+		}
+	}
+	plan, err := providerkit.PlanPDFInput(a.opts.WorkingDir, text, attachments)
+	if err != nil {
+		return providerkit.PDFInput{}, "", false, err
+	}
+	return plan, digest, plan.HasPDFs(), nil
+}
+
 func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv1.Attachment, steerRequest *agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	a.sendMu.Lock()
-	defer a.sendMu.Unlock()
+	steer := steerRequest != nil
+	var priorCopy *museUncertainInput
+	if !steer {
+		a.sendMu.Lock()
+		if a.uncertainInput != nil {
+			cp := *a.uncertainInput
+			priorCopy = &cp
+		}
+		a.sendMu.Unlock()
+	}
 	a.stateMu.Lock()
 	id := a.sessionID
 	state := a.sessions[id]
@@ -257,54 +326,86 @@ func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv
 	if a.IsStopped() {
 		return agent.NativeInputReceipt{}, fmt.Errorf("the Muse agent is stopped")
 	}
-	steer := steerRequest != nil
 	if steer && turn == "" {
 		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 	}
 	if !steer && turn != "" {
 		return agent.NativeInputReceipt{}, agent.ErrAgentBusy
 	}
-	parts, err := inputParts(text, attachments)
+	method := methodTurnStart
+	if steer {
+		method = methodTurnSteer
+	}
+	target := []string{method, id, turn}
+	plan, digest, hasPDFContent, err := a.planMuseInput(priorCopy, target, text, attachments)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	parts, err := inputParts(plan.Content, plan.Attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
 	params := map[string]any{"sessionId": id, "input": parts}
-	method := methodTurnStart
 	if steer {
-		method = methodTurnSteer
 		params["expectedTurnId"] = turn
 	}
-	encoded, err := json.Marshal(params)
-	if err != nil {
-		return agent.NativeInputReceipt{}, fmt.Errorf("encode the Muse input: %w", err)
+	var pdfContent string
+	if hasPDFContent {
+		pdfContent = plan.Content
 	}
-	digest := fmt.Sprintf("%x", sha256.Sum256(encoded))
 	payload, commandID, err := commandParams(params)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	if prior := a.uncertainInput; !steer && prior != nil && prior.sessionID == id && prior.digest == digest {
-		commandID = prior.commandID
+	if err := plan.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	a.sendMu.Lock()
+	defer a.sendMu.Unlock()
+	if a.IsStopped() {
+		return agent.NativeInputReceipt{}, fmt.Errorf("the Muse agent is stopped")
 	}
 	var steerTicket providerkit.SteerTicket
 	var steerKey museSteerKey
-	// A control response already has a transcript row, so it supplies no dispatch attempt.
-	if steer && steerRequest.AttemptID != "" {
-		a.stateMu.Lock()
-		if !a.currentSessionState(id, state) || state.turnID != turn {
+	a.stateMu.Lock()
+	current := a.sessionID == id && (state == nil && a.sessions[id] == nil || state != nil && a.currentSessionState(id, state))
+	moved := state != nil && state.turnID != turn
+	if steer {
+		if !current || moved {
 			a.stateMu.Unlock()
 			return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 		}
-		steerTicket = a.steerLedger.Add(agent.SteerResolution{
-			InputID: steerRequest.InputID, AttemptID: steerRequest.AttemptID,
-			Receipt: agent.NativeInputReceipt{SessionID: id, InputID: commandID},
-		})
-		steerKey = museSteerKey{sessionID: id, commandID: commandID}
-		if a.inFlightSteers == nil {
-			a.inFlightSteers = make(map[museSteerKey]*museInFlightSteer)
+		// A control response already has a transcript row, so it supplies no dispatch attempt.
+		if steerRequest.AttemptID != "" {
+			steerTicket = a.steerLedger.Add(agent.SteerResolution{
+				InputID: steerRequest.InputID, AttemptID: steerRequest.AttemptID,
+				Receipt: agent.NativeInputReceipt{SessionID: id, InputID: commandID},
+			})
+			steerKey = museSteerKey{sessionID: id, commandID: commandID}
+			if a.inFlightSteers == nil {
+				a.inFlightSteers = make(map[museSteerKey]*museInFlightSteer)
+			}
+			a.inFlightSteers[steerKey] = &museInFlightSteer{ticket: steerTicket}
 		}
-		a.inFlightSteers[steerKey] = &museInFlightSteer{ticket: steerTicket}
 		a.stateMu.Unlock()
+	} else {
+		a.stateMu.Unlock()
+		if !current {
+			return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+		}
+		if moved {
+			return agent.NativeInputReceipt{}, agent.ErrAgentBusy
+		}
+	}
+	if !steer {
+		if prior := a.uncertainInput; prior != nil && prior.sessionID == id {
+			if digest == "" {
+				digest = museInputIdentity(target, text, attachments)
+			}
+			if prior.digest == digest {
+				commandID = prior.commandID
+			}
+		}
 	}
 	a.uncertainInput = nil
 	rawResult, err := a.commandWithID(method, payload, commandID, a.APITimeout(), func(raw json.RawMessage, err error) {
@@ -346,7 +447,10 @@ func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv
 		}
 		err = providerkit.ClassifyJSONRPCDeliveryError(method, err)
 		if !steer && errors.Is(err, agent.ErrDeliveryUncertain) {
-			a.uncertainInput = &museUncertainInput{sessionID: id, digest: digest, commandID: commandID}
+			if digest == "" {
+				digest = museInputIdentity(target, text, attachments)
+			}
+			a.uncertainInput = &museUncertainInput{sessionID: id, digest: digest, commandID: commandID, pdfContent: pdfContent}
 		}
 		return agent.NativeInputReceipt{}, err
 	}
