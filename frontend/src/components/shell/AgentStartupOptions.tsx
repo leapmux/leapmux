@@ -45,7 +45,7 @@ export function AgentStartupOptions(props: {
               </DropdownMenu>
             )}
           >
-            {options => <PillGroup label={group.label} options={options()} selectedKey={selected()[group.id] ?? group.defaultValue} onSelect={value => props.onChange(group.id, value)} disabled={props.disabled === true} />}
+            {options => <PillGroup label={group.label} options={options()} selectedKey={selected()[group.id] ?? group.defaultValue} onSelect={value => props.onChange(group.id, value)} disabled={props.disabled === true} small />}
           </Show>
         </LabeledField>
       )}

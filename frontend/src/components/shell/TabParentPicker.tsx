@@ -250,6 +250,7 @@ export const TabParentPicker: Component<{
             options={placementOptions}
             selectedKey={props.draft.placement()}
             disabled={props.disabled ?? false}
+            small
             onSelect={props.draft.setPlacement}
           />
         </div>
