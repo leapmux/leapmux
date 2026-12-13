@@ -323,6 +323,7 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
         isWorktree={pathInfo.info().isWorktreeRoot}
         name={pathInfo.info().currentBranch}
         directory={props.gitToplevel}
+        truncatePath
         {...(worker.getHomeDir() !== undefined
           ? {
               homeDir: worker.getHomeDir(),

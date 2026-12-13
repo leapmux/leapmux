@@ -7,10 +7,11 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import GitBranch from 'lucide-solid/icons/git-branch'
 import { batch, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, Show, Switch, untrack } from 'solid-js'
 import { workerGit } from '~/api/workerRpc'
-import { labelRow, pathPreview } from '~/components/common/Dialog.css'
+import { labelRow, pathPreview, pathPreviewCode, pathPreviewLabel } from '~/components/common/Dialog.css'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { LabeledField } from '~/components/common/LabeledField'
+import { PathTail } from '~/components/common/PathTail'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
 import { RefreshButton } from '~/components/common/RefreshButton'
@@ -658,9 +659,14 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
           {renderBranchNameAndBase()}
           <Show when={worktreePath()}>
             <div class={pathPreview}>
-              Worktree path:
-              {' '}
-              <Tooltip text={worktreePath()}><code>{tildify(worktreePath(), props.homeDir)}</code></Tooltip>
+              <span class={pathPreviewLabel}>Worktree path:</span>
+              <PathTail
+                path={tildify(worktreePath(), props.homeDir)}
+                class={pathPreviewCode}
+                mutedPrefix
+                strongName
+                tooltip={worktreePath()}
+              />
             </div>
           </Show>
         </div>

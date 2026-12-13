@@ -41,11 +41,20 @@ export const repoSection = style({
 })
 
 export const repoPath = style({
+  display: 'flex',
+  alignItems: 'baseline',
+  gap: 'var(--space-1)',
+  minWidth: 0,
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-8)',
-  color: 'var(--muted-foreground)',
-  overflowWrap: 'anywhere',
+  color: 'var(--foreground)',
   lineHeight: 1.4,
+})
+
+export const repoWorker = style({
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
+  color: 'var(--muted-foreground)',
 })
 
 export const pinToggle = style({

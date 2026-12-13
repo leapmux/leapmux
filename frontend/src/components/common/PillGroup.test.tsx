@@ -773,4 +773,32 @@ describe('pill group clipped option', () => {
     ))
     expect(screen.getByRole('radiogroup', { name: 'Mode' })).toHaveClass(styles.pillGroupSubtle)
   })
+
+  it('renders both icon and visible label when showLabel is true without redundant aria-label', () => {
+    render(() => (
+      <PillGroup
+        label="Tab type"
+        options={[
+          {
+            key: 'a',
+            label: 'Agent',
+            icon: Minus,
+            showLabel: true,
+          },
+          {
+            key: 'b',
+            label: 'Terminal',
+            icon: Minus,
+            showLabel: true,
+          },
+        ]}
+        selectedKey="a"
+        onSelect={vi.fn()}
+      />
+    ))
+    const agent = screen.getByRole('radio', { name: 'Agent' })
+    expect(agent).toHaveTextContent('Agent')
+    expect(agent.querySelector('svg')).not.toBeNull()
+    expect(agent).not.toHaveAttribute('aria-label')
+  })
 })

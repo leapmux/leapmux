@@ -6,11 +6,13 @@ export interface PillOptionSpec<K> {
   key: K
   label: string
   /**
-   * Show this icon when the option has insufficient space for its text.
-   * The label remains its accessible name and tooltip text.
-   * Screen readers and accessible-name queries can still identify the option.
+   * Icon shown for this option. By default setting `icon` renders an icon-only
+   * pill (with `label` as its accessible name and tooltip); set `showLabel` to
+   * render both the icon and the label side by side.
    */
   icon?: LucideIcon
+  /** Render `label` beside `icon` instead of replacing it with an icon-only pill. */
+  showLabel?: boolean
   /** A non-empty reason that makes this option unavailable. */
   disabledReason?: string
 }

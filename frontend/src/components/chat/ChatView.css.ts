@@ -411,6 +411,7 @@ export const infoRow = style({
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-2)',
+  minWidth: 0,
 })
 
 export const infoLabel = style({
@@ -418,6 +419,7 @@ export const infoLabel = style({
   fontWeight: 'var(--font-bold)',
   color: 'var(--muted-foreground)',
   whiteSpace: 'nowrap',
+  flexShrink: 0,
 })
 
 export const infoValue = style({
@@ -425,6 +427,19 @@ export const infoValue = style({
   color: 'var(--foreground)',
   fontFamily: 'var(--font-mono)',
   wordBreak: 'break-all',
+})
+
+export const infoPathValue = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--foreground)',
+  fontFamily: 'var(--font-mono)',
+  flex: '0 1 auto',
+  minWidth: 0,
+})
+
+export const infoAheadBehind = style({
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
 })
 
 export const infoValueText = style({

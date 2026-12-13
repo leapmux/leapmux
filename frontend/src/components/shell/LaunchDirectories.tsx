@@ -606,7 +606,7 @@ export const LaunchDirectories: Component<{
               <div class={css.folderRow}>
                 <div class={css.folderIdentity}>
                   <Icon icon={Folder} size="sm" class={css.folderIcon} />
-                  <span class={css.path}>{form().workingDir}</span>
+                  <PathTail path={form().workingDir} class={css.path} mutedPrefix strongName tooltip />
                 </div>
                 <div class={css.folderActions}>
                   <button type="button" class={`outline ${css.compactActionButton}`} disabled={!!additionalDirs().length} onClick={() => change('remove', -1)}>

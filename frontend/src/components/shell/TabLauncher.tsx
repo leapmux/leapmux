@@ -97,9 +97,13 @@ export const TabLauncher: Component<{
   const showCompactHeader = createMemo(() => tileSize().width >= 180 && tileSize().height >= 110)
   const compactModePills = createMemo(() => tileSize().width > 0 && tileSize().width <= 460)
   const modePillOptions = createMemo(() => {
-    if (!compactModePills())
-      return modes
-    const mapped = modes.map(choice => ({ ...choice, icon: LAUNCH_MODE_ICONS[choice.key] }))
+    const mapped = modes.map(choice => ({
+      ...choice,
+      icon: LAUNCH_MODE_ICONS[choice.key],
+      ...(!compactModePills()
+        ? { showLabel: true }
+        : {}),
+    }))
     return isPillOptions(mapped)
       ? mapped
       : modes

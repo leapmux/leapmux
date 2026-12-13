@@ -6,8 +6,10 @@ import Copy from 'lucide-solid/icons/copy'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { Icon } from '~/components/common/Icon'
+import { PathTail } from '~/components/common/PathTail'
 import { Tooltip } from '~/components/common/Tooltip'
 import { workingTreeBranchRowLabel, WorkingTreeIcon } from '~/components/common/WorkingTree'
+import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import { basename, tildify } from '~/lib/paths'
 import { formatCountdown, formatResetTimestamp, getResetsAt, pickUrgentRateLimit, rateLimitPopoverLabel, rateLimitSummaryParts } from '~/lib/rateLimitUtils'
@@ -215,18 +217,22 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
                 gap and read as a third item. */}
             <span class={`${styles.infoValue} ${styles.infoValueWithIcon}`}>
               <WorkingTreeIcon isWorktree={isWorktree()} size="xs" />
-              {name}
-              {(() => {
-                const git = gitView()
-                const parts: string[] = []
-                if (git?.ahead)
-                  parts.push(`+${git.ahead}`)
-                if (git?.behind)
-                  parts.push(`-${git.behind}`)
-                return parts.length > 0
-                  ? ` [${parts.join(' ')}]`
-                  : ''
-              })()}
+              <PathTail path={name} class={styles.infoPathValue} tooltip />
+              <Show
+                when={(() => {
+                  const git = gitView()
+                  const parts: string[] = []
+                  if (git?.ahead)
+                    parts.push(`+${git.ahead}`)
+                  if (git?.behind)
+                    parts.push(`-${git.behind}`)
+                  return parts.length > 0
+                    ? `[${parts.join(' ')}]`
+                    : ''
+                })()}
+              >
+                {aheadBehind => <span class={styles.infoAheadBehind}>{aheadBehind()}</span>}
+              </Show>
             </span>
             <CopyButton
               getText={() => name}
@@ -237,28 +243,25 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
       </Show>
       {(() => {
         const git = gitView()
-        const flags: string[] = []
+        const stats = git?.diffStats
+        const hasStats = Boolean(stats && (stats.added > 0 || stats.deleted > 0 || stats.untracked > 0))
+        const badges: string[] = []
         if (git?.conflicted)
-          flags.push('Conflicted')
+          badges.push('Conflicted')
         if (git?.stashed)
-          flags.push('Stashed')
-        if (git?.modified)
-          flags.push('Modified')
-        if (git?.added)
-          flags.push('Added')
-        if (git?.deleted)
-          flags.push('Deleted')
-        if (git?.renamed)
-          flags.push('Renamed')
-        if (git?.typeChanged)
-          flags.push('Type-changed')
-        if (git?.untracked)
-          flags.push('Untracked')
+          badges.push('Stashed')
         return (
-          <Show when={flags.length > 0}>
-            <div class={styles.infoRow}>
+          <Show when={hasStats || badges.length > 0}>
+            <div class={styles.infoRow} data-testid="info-row-status">
               <span class={styles.infoLabel}>Status</span>
-              <span class={styles.infoValueText}>{flags.join(', ')}</span>
+              <span class={`${styles.infoValueText} ${styles.infoValueWithIcon}`}>
+                <Show when={hasStats && stats}>
+                  {s => <DiffStatsBadge stats={s()} />}
+                </Show>
+                <Show when={badges.length > 0}>
+                  <span>{badges.join(', ')}</span>
+                </Show>
+              </span>
             </div>
           </Show>
         )
@@ -272,7 +275,13 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
                 the `[+]` menu shows both one click apart -- so the two words
                 must differ. */}
             <span class={styles.infoLabel}>Working dir</span>
-            <span class={styles.infoValue}>{tildify(workingDir, homeDir())}</span>
+            <PathTail
+              path={tildify(workingDir, homeDir())}
+              class={styles.infoPathValue}
+              mutedPrefix
+              strongName
+              tooltip={workingDir}
+            />
             <CopyButton
               getText={() => workingDir}
               title="Copy directory path"
@@ -284,9 +293,13 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
         {planFilePath => (
           <div class={styles.infoRow} data-testid="info-row-plan-file">
             <span class={styles.infoLabel}>Plan File</span>
-            <span class={styles.infoValue}>
-              {tildify(planFilePath, homeDir())}
-            </span>
+            <PathTail
+              path={tildify(planFilePath, homeDir())}
+              class={styles.infoPathValue}
+              mutedPrefix
+              strongName
+              tooltip={planFilePath}
+            />
             <CopyButton
               getText={() => planFilePath}
               title="Copy plan file path"

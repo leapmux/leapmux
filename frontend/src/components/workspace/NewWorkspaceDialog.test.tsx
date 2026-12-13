@@ -76,7 +76,7 @@ describe('NewWorkspaceDialog', () => {
     }
     const workerName = vi.spyOn(workerInfoStore, 'getName').mockReturnValue('Studio Mac')
     renderDialog({ startPoint, targetSectionId: 'custom', sectionName: 'Review' })
-    expect(screen.getByText('/src/api on Studio Mac')).toBeVisible()
+    expect(screen.getByTestId('new-workspace-repo-path')).toHaveTextContent('/src/api on Studio Mac')
     workerName.mockRestore()
     const checkbox = screen.getByRole('checkbox', { name: 'Pin this checkout' })
     expect(checkbox).not.toBeChecked()

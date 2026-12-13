@@ -3,6 +3,7 @@ import type { WorkspaceCreationInput } from '~/components/shell/useWorkspaceCrea
 import { createSignal, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
+import { PathTail } from '~/components/common/PathTail'
 import { TitleInput } from '~/components/shell/TitleInput'
 import { createTitleState } from '~/hooks/createTitleState'
 import { generateSlug } from '~/lib/wordSlugs'
@@ -69,12 +70,14 @@ export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) =>
             <Show when={props.startPoint.kind === 'repo' && props.startPoint} keyed>
               {repo => (
                 <div class={styles.repoSection}>
-                  <div class={styles.repoPath}>
-                    {repo.gitToplevel}
+                  <div class={styles.repoPath} data-testid="new-workspace-repo-path">
+                    <PathTail path={repo.gitToplevel} mutedPrefix strongName tooltip />
                     {' '}
-                    on
-                    {' '}
-                    {workerInfoStore.getName(repo.workerId) || repo.workerId}
+                    <span class={styles.repoWorker}>
+                      on
+                      {' '}
+                      {workerInfoStore.getName(repo.workerId) || repo.workerId}
+                    </span>
                   </div>
                   <label class={styles.pinToggle}>
                     <input class={styles.pinCheckbox} type="checkbox" checked={pin()} onChange={event => setPin(event.currentTarget.checked)} />

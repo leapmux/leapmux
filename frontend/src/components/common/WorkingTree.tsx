@@ -6,6 +6,7 @@ import type { DiffStats } from '~/stores/repoGit'
 import GitBranch from 'lucide-solid/icons/git-branch'
 import { Show, splitProps } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
+import { PathTail } from '~/components/common/PathTail'
 import { SvgIconFrame } from '~/components/common/SvgIconFrame'
 import { Tooltip } from '~/components/common/Tooltip'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
@@ -213,7 +214,14 @@ export interface WorkingTreeInfo extends WorkingTreeKind {
   stats?: DiffStats | null
 }
 
-export type WorkingTreeRowsProps = WorkingTreeInfo
+export interface WorkingTreeRowsProps extends WorkingTreeInfo {
+  /**
+   * Render the directory row with prefix-first `<PathTail>` truncation and a
+   * full-path `<Tooltip>`. Enable in dialog bodies; omit inside
+   * `WorkingTreeTooltip` where nested tooltips are unreachable.
+   */
+  truncatePath?: boolean | undefined
+}
 
 /**
  * The labelled rows that state which kind of checkout this is, which branch it
@@ -241,15 +249,39 @@ export const WorkingTreeRows: Component<WorkingTreeRowsProps> = props => (
           is where a reader learns which glyph the row it hovered uses. It
           needs no `label`, because the column beside it prints the noun. */}
       <WorkingTreeIcon isWorktree={props.isWorktree} size="xs" />
-      <span class={styles.nameValue} data-testid="working-tree-name">{props.name}</span>
+      <Show
+        when={props.truncatePath}
+        fallback={<span class={styles.nameValue} data-testid="working-tree-name">{props.name}</span>}
+      >
+        <PathTail
+          path={props.name}
+          class={styles.nameValue}
+          tooltip
+          data-testid="working-tree-name"
+        />
+      </Show>
       <Show when={props.stats}>
         {s => <DiffStatsBadge stats={s()} />}
       </Show>
     </span>
     <span class={styles.label}>Directory</span>
-    <span class={styles.pathValue} data-testid="working-tree-directory">
-      {tildify(props.directory, props.homeDir, props.flavor)}
-    </span>
+    <Show
+      when={props.truncatePath}
+      fallback={(
+        <span class={styles.pathValue} data-testid="working-tree-directory">
+          {tildify(props.directory, props.homeDir, props.flavor)}
+        </span>
+      )}
+    >
+      <PathTail
+        path={tildify(props.directory, props.homeDir, props.flavor)}
+        class={styles.pathValue}
+        mutedPrefix
+        strongName
+        tooltip={props.directory}
+        data-testid="working-tree-directory"
+      />
+    </Show>
     <Show when={props.worker}>
       {name => (
         <>
