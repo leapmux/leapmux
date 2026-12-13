@@ -70,8 +70,8 @@ func cursorChatsDirFor(workingDir string) string {
 
 // cursorStoredSessions is Cursor's Provider.ListStoredSessions.
 func cursorStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
-	if workingDir == "" {
+	workingDir := q.WorkingDir
+	if strings.TrimSpace(workingDir) == "" {
 		return nil, nil
 	}
 	home := cursorHome(q)

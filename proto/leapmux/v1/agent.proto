@@ -280,7 +280,7 @@ message AgentForkSource {
 message OpenAgentRequest {
   // The channel identifies the Worker. Creation carries public placement intent;
   // the Worker persists the resource and asks the Hub to publish its tab.
-  string working_dir = 1;       // Working directory on the worker (required)
+  string working_dir = 1;       // Omit for Scratch or the Worker default.
 
   // Agent configuration.
   AgentProvider agent_provider = 2; // Coding agent provider (default: CLAUDE_CODE)
@@ -331,6 +331,9 @@ message OpenAgentRequest {
   // ordinary launch options if the preset is unavailable or conflicts with an
   // explicit option. Mutually exclusive with permission_preset.
   PermissionPresetKind preferred_permission_preset = 13;
+  bool scratch = 14;
+  repeated string additional_dirs = 15;
+  string checkout_pin_id = 16;
 }
 
 message OpenAgentResponse {
@@ -529,6 +532,8 @@ message AgentInfo {
   // prompts on virtual child agents and post-turn background-task prompts even
   // when activity_state is not AGENT_ACTIVITY_STATE_WAITING_FOR_USER.
   int32 pending_control_requests = 32;
+  string scratch_id = 33;
+  repeated string additional_dirs = 34;
 }
 
 // AgentStartupPrompt describes a one-time user confirmation that a provider
@@ -1700,6 +1705,10 @@ message AvailableAgentProvider {
   // Preset kinds registered by the provider. Native session policy can narrow
   // which values the provider can select at startup.
   repeated PermissionPresetKind permission_presets = 2;
+  bool supports_additional_dirs = 3;
+  bool checks_additional_dirs_at_start = 4;
+  bool supports_additional_dirs_on_resume = 5;
+  bool supports_additional_dirs_on_fork = 6;
 }
 
 // ListAgentSessions offers the sessions a user can resume in one working

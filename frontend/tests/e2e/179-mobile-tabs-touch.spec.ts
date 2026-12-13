@@ -7,7 +7,7 @@ import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { activeXterm } from './helpers/terminal'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchSwipe, touchTap } from './helpers/touch'
-import { appMenuTrigger, chatScrollContainer, composerEditor, openAppAs, stableBox, workspaceRow } from './helpers/ui'
+import { appMenuTrigger, chatScrollContainer, composerEditor, openAppAs, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
 
 /**
  * The mobile tab UI and the touch drag model.
@@ -121,6 +121,37 @@ test.describe('mobile tab sheet (phone)', () => {
     await rows.filter({ hasText: 'Alpha' }).tap()
     await expect(chip).toHaveAttribute('aria-expanded', 'false')
     await expect(chip).toContainText('Alpha')
+  })
+
+  test('keeps the workspace title dialog and a local launcher draft reachable on a narrow phone', async ({ page, leapmuxServer }) => {
+    await page.setViewportSize({ width: 320, height: 520 })
+    await openAppAs(page, leapmuxServer.adminToken)
+    await page.getByRole('button', { name: 'Toggle workspaces' }).tap()
+    await page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first().tap()
+    await page.locator('[data-testid="sidebar-new-workspace"]:visible').first().tap()
+
+    const modal = page.getByRole('dialog', { name: 'New workspace' })
+    const title = modal.getByRole('textbox', { name: 'Title' })
+    await expect(title).toBeFocused()
+    await title.fill('Mobile inline launch')
+    const create = modal.getByRole('button', { name: 'Create', exact: true })
+    await create.scrollIntoViewIfNeeded()
+    await expect(create).toBeInViewport()
+    await create.tap()
+    await expect(modal).toBeHidden()
+    await expect(page.getByTestId('tab')).toHaveCount(0)
+
+    const launcher = visibleLauncher(page)
+    const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
+    await prompt.fill('Keep this launch local')
+    const chip = page.getByTestId('tab-chip')
+    await chip.tap()
+    await expect(chip).toHaveAttribute('aria-expanded', 'true')
+    const draft = page.getByTestId('tab-sheet').getByRole('tab', { name: 'New tab', selected: true })
+    await expect(draft).toBeInViewport()
+    await draft.tap()
+    await expect(prompt).toHaveText('Keep this launch local')
+    await expect(page.getByTestId('tab')).toHaveCount(0)
   })
 
   test('touch drag from a sheet grip reorders; a press on the row body does not', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
@@ -244,7 +275,7 @@ test.describe('mobile drawers (phone)', () => {
     const geometry = await row.evaluate((rowEl, workspaceId) => {
       const chevron = rowEl.querySelector(`[data-testid="workspace-chevron-${workspaceId}"]`)
       const grip = rowEl.querySelector('[data-testid="workspace-drag-handle"]')
-      if (!(chevron instanceof SVGElement) || !(grip instanceof HTMLElement))
+      if (!(chevron instanceof HTMLButtonElement) || !(grip instanceof HTMLElement))
         return null
 
       const follows = (first: Node, second: Node) =>

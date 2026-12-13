@@ -9,6 +9,10 @@ Every LeapMux setup runs the same three components — **Frontend**, **Hub**, an
 
 ## Choose your topology
 
+{{< tip-of-the-day >}}
+Want live layout sync across devices in Solo mode? Set a `solo` password and enable Network access in Preferences.
+{{< /tip-of-the-day >}}
+
 Start with this decision tree to pick the deployment mode that fits your setup today. You can move from Solo to a Distributed Hub later without relearning the app.
 
 ```mermaid
@@ -72,6 +76,10 @@ Every Worker runs the same execution engine, but Workers differ in how they star
 | **Ephemeral CLI Worker** | Remote SSH host (`leapmux ... --ssh` without a Hub) | Temporary in-process local Hub | Always off | Removed automatically when the CLI command exits |
 
 ## Two ways to attach a remote machine
+
+{{< tip-of-the-day >}}
+Mix tabs from multiple machines in one workspace — tile local, SSH, and standalone Workers side by side.
+{{< /tip-of-the-day >}}
 
 LeapMux supports two remote-execution patterns — pick the one that fits your network:
 

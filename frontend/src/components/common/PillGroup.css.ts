@@ -1,5 +1,5 @@
-import { style } from '@vanilla-extract/css'
-import { compactControlProperties } from './CompactControl.css'
+import { globalStyle, style } from '@vanilla-extract/css'
+import { compactControlHeight, compactControlProperties } from './CompactControl.css'
 
 /** One content-sized control with one outer border. */
 export const pillGroup = style({
@@ -19,6 +19,9 @@ export const pillGroup = style({
 export const pillGroupDisabled = style({
   opacity: 0.55,
 })
+
+/** Quiet neutral selection tone for secondary utility chrome (e.g. launcher footer). */
+export const pillGroupSubtle = style({})
 
 /** Metrics that the real buttons and their visual copies share. */
 const pillOptionLayout = style({
@@ -46,6 +49,12 @@ const pillOptionLayout = style({
 
 /** Compact metrics for both the real radios and their visual copies. */
 export const pillOptionSmall = style(compactControlProperties)
+
+/** Compact icon-only pill metrics matching `compactControlHeight` minus the group's 2px border. */
+export const pillOptionSmallIcon = style({
+  padding: 'var(--space-1) var(--space-2)',
+  minHeight: `calc(${compactControlHeight} - 2px)`,
+})
 
 /** Shape and behavior for each real radio. */
 export const pillOption = style([
@@ -209,4 +218,36 @@ export const selectionWindowMoves = style({
       transitionProperty: 'none',
     },
   },
+})
+
+globalStyle(`${pillGroupSubtle} ${pillOption}:hover:not(:disabled):not([aria-disabled="true"]):not([aria-checked="true"])`, {
+  backgroundColor: 'var(--faint)',
+  color: 'var(--foreground)',
+})
+
+globalStyle(`${pillGroupSubtle} ${selectionFill}`, {
+  backgroundColor: 'var(--accent)',
+})
+
+globalStyle(`${pillGroupSubtle} ${selectionLabels}`, {
+  color: 'var(--accent-foreground)',
+})
+
+globalStyle(`${pillGroupSubtle} ${pillOptionActive}`, {
+  backgroundColor: 'var(--accent)',
+  color: 'var(--accent-foreground)',
+})
+
+globalStyle(`${pillGroupSubtle} ${pillOptionActive}:hover:not(:disabled):not([aria-disabled="true"])`, {
+  backgroundColor: 'var(--accent)',
+  color: 'var(--accent-foreground)',
+})
+
+globalStyle(`${pillGroupSubtle} ${pillOptionSelectedTarget}`, {
+  boxShadow: 'none',
+})
+
+globalStyle(`${pillGroupSubtle} ${pillOptionSelectedTarget}:focus-visible`, {
+  boxShadow: 'none',
+  outlineColor: 'var(--ring)',
 })

@@ -56,7 +56,6 @@ const STATIC_PASSTHROUGHS = new Set([
   'onConfirmDelete',
   'onConfirmArchive',
   'onConfirmEmptyArchive',
-  'onPostArchiveWorkspace',
   // One bundle now, not three parallel fields. See `SectionActions`.
   'sectionActions',
   'getCurrentTabContext',
@@ -113,9 +112,9 @@ function trackedOpts() {
     onConfirmDelete: noop,
     onConfirmArchive: noop,
     onConfirmEmptyArchive: noop,
-    onPostArchiveWorkspace: noop,
     sectionActions: { onNew: noop, onRename: noop, onDelete: noop },
     getCurrentTabContext: tabContext,
+    getFilesTerminalTarget: () => ({ workerId: 'w-1', workingDir: '/repo' }),
     get fileTreePath() {
       reads.push('fileTreePath')
       return '/repo'
@@ -351,6 +350,34 @@ describe('buildCommonSidebarProps', () => {
     archived = true
     expect(props.allowFileMention).toBe(false)
     expect(props.onOpenTerminal).toBeUndefined()
+  })
+
+  it('passes the inspected Worker and checkout when both Workers have the same path', () => {
+    const handleOpenTerminal = vi.fn()
+    const inspected = {
+      workerId: 'inspected-worker',
+      workingDir: '/shared/checkout',
+      checkoutPinId: 'inspected-pin',
+    }
+    const opts = {
+      ...trackedOpts().opts,
+      getCurrentTabContext: () => ({
+        workerId: inspected.workerId,
+        workingDir: inspected.workingDir,
+        gitToplevel: '',
+        homeDir: '',
+      }),
+      getFilesTerminalTarget: () => inspected,
+      termOps: { handleOpenTerminal },
+    } as unknown as SidebarElementsOpts
+
+    buildCommonSidebarProps(opts).onOpenTerminal?.('/shared/checkout/nested')
+
+    expect(handleOpenTerminal).toHaveBeenCalledExactlyOnceWith('/shared/checkout/nested', {
+      workerId: 'inspected-worker',
+      workingDir: '/shared/checkout',
+      checkoutPinId: 'inspected-pin',
+    })
   })
 
   it('hands back a stable handler reference across reads', () => {

@@ -108,6 +108,8 @@ func (e layoutWatchEvent) TextLine() string {
 		return fmt.Sprintf("workspace_created %s %q", cli.ShortID(ev.Created.GetWorkspaceId()), ev.Created.GetTitle())
 	case *leapmuxv1.WatchUserEvent_Renamed:
 		return fmt.Sprintf("workspace_renamed %s %q", cli.ShortID(ev.Renamed.GetWorkspaceId()), ev.Renamed.GetTitle())
+	case *leapmuxv1.WatchUserEvent_WorkspaceArchiveChanged:
+		return fmt.Sprintf("workspace_archive_changed %s", cli.ShortID(ev.WorkspaceArchiveChanged.GetWorkspaceId()))
 	case *leapmuxv1.WatchUserEvent_Deleted:
 		return fmt.Sprintf("workspace_deleted %s", cli.ShortID(ev.Deleted.GetWorkspaceId()))
 	case *leapmuxv1.WatchUserEvent_Presence:
@@ -201,7 +203,7 @@ func layoutWatchTextFromMap(data map[string]any) string {
 		return "batch_end"
 	case "workspace_created", "workspace_renamed":
 		return fmt.Sprintf("%s %s %q", kind, cli.ShortID(mapStringField(data, "workspace_id")), mapStringField(data, "title"))
-	case "workspace_deleted":
+	case "workspace_deleted", "workspace_archive_changed":
 		return fmt.Sprintf("%s %s", kind, cli.ShortID(mapStringField(data, "workspace_id")))
 	case "presence":
 		return fmt.Sprintf("presence workspace=%s client=%s", cli.ShortID(mapStringField(data, "workspace_id")), cli.ShortID(mapStringField(data, "active_client_id")))
@@ -287,6 +289,8 @@ func eventToJSON(evt *leapmuxv1.WatchUserEvent) map[string]any {
 			"title":        e.Created.GetTitle(),
 			"root_node_id": e.Created.GetRootNodeId(),
 		}
+	case *leapmuxv1.WatchUserEvent_WorkspaceArchiveChanged:
+		return map[string]any{"kind": "workspace_archive_changed", "workspace_id": e.WorkspaceArchiveChanged.GetWorkspaceId()}
 	case *leapmuxv1.WatchUserEvent_Deleted:
 		return map[string]any{
 			"kind":         "workspace_deleted",
@@ -367,6 +371,10 @@ func opKindName(op *leapmuxv1.CrdtOp) string {
 		return "set_floating_window_register"
 	case *leapmuxv1.CrdtOp_TombstoneFloatingWindow:
 		return "tombstone_floating_window"
+	case *leapmuxv1.CrdtOp_AddCheckoutPin:
+		return "add_checkout_pin"
+	case *leapmuxv1.CrdtOp_RemoveCheckoutPin:
+		return "remove_checkout_pin"
 	case *leapmuxv1.CrdtOp_CreateWorkspace:
 		return "create_workspace"
 	case *leapmuxv1.CrdtOp_TombstoneWorkspace:

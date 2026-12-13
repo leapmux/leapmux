@@ -11,22 +11,25 @@ For tiling and tab management, see [Tabs & Layout](/docs/using/tabs-and-layout/)
 
 ## Opening a browser tab
 
-- **Tab bar `+` menu:** Under **Browser**, choose **Browser**. The branch and repository menus in the left sidebar have the same item, which opens the tab in that checkout.
-- **Empty tile:** Click **Open a new browser tab**.
+{{< tip-of-the-day >}}
+Type a port like `5173` in a browser tab’s address field and press `Enter` to open that Worker’s dev server.
+{{< /tip-of-the-day >}}
 
-The tab bar and the empty tile open the browser tab on the Worker and in the working directory of the active tab. When no tab is active, the most recently used tab of the workspace decides both. An empty workspace uses the first online Worker and opens the tab without a working directory. Bring a Worker online if none is available.
+Choose **Browser** in the focused empty tile or click **+** on the tab bar and choose **Browser**. To start from a specific checkout, use its sidebar menu.
 
-When your account has more than one Worker online, the **Browser** item opens the **New browser tab** dialog first:
+{{< screenshot src="launcher-browser" alt="Browser launcher with Local selected for both Worker fields and a URL" caption="Local runs the browser and makes the network connections in this example. Localhost points to the network Worker." >}}
 
-- **Run the browser on:** The Worker whose browser renders the page. It starts at the Worker of the active tab.
+Check these settings even if you have only one online Worker.
+
+- **Run the browser on:** The Worker whose browser renders the page. It starts with the active tab's Worker when there is one. Choose another online Worker with browser support if the current Worker cannot host the tab.
 - **Reach the network of:** The Worker that the page's connections leave from (see [Use another Worker's network](#use-another-workers-network)). It follows **Run the browser on** until you choose another Worker.
 - **URL:** The page to open. An empty field opens a blank page.
 
-A browser tab that you open starts under your control, at a blank page unless the dialog gives a URL. An agent with browser access can inspect it by tab ID. Click **Hand back** when agents should drive it.
+Click **Open** to start the browser under your control. Editing a URL sends no navigation request. Changing the host can clear the previous Worker's folder. An agent with browser access can inspect the tab by ID. Click **Hand back** when agents should drive it.
 
 The blank page lists dev servers on the [network Worker](#use-another-workers-network), which defaults to the Worker running the browser. Click a server to open it. The list shows listening ports above 1023 and identifies the agent or terminal serving each port when it can. To list servers from an agent or terminal on another Worker, run `leapmux browser devservers --worker <network-worker>`.
 
-The **Browser** item is disabled on a Worker that cannot run a browser, and on a Worker that turns browser tabs off with `--browser-enabled=false`. Hover the item to read the reason. See [When a Worker cannot run a browser](#when-a-worker-cannot-run-a-browser) for the remedy.
+The **Browser** item is available when an online Worker can host the tab. A Worker that turns browser tabs off with `--browser-enabled=false` can still be selected for network access. When no online Worker can host the tab, hover the disabled menu item to read the reason. See [When a Worker cannot run a browser](#when-a-worker-cannot-run-a-browser) for the remedy.
 
 ### The address field
 
@@ -42,6 +45,10 @@ Type a URL, a host, or a port into the address field, and press `Enter`:
 A local host is `localhost`, a name that ends in `.localhost`, an IP address, or a name with no dot. The Worker opens only `http` and `https` URLs and `about:blank`. It refuses `file:`, `javascript:`, `data:`, `chrome:`, and every other scheme.
 
 ### The toolbar
+
+{{< tip-of-the-day >}}
+Use a browser tab’s `⋯` menu to save full-page screenshots, responsive viewport reports, or diagnostic reports.
+{{< /tip-of-the-day >}}
 
 - **Back**, **Forward**, and **Reload** act on the active page. **Reload** becomes **Stop** while the page loads.
 - **Open in window** (`⧉`) shows the active page in a window on the display of the Worker's computer, and **Hide window** hides that window again (see [Open in a window](#open-in-a-window)). The button shows only when the Worker's browser has windows.
@@ -67,6 +74,10 @@ While an agent controls the tab, the page takes no input from you. A JavaScript 
 
 ## How browser tabs work
 
+{{< tip-of-the-day >}}
+Each Browser tab has isolated cookies and keeps running on its Worker while you switch tabs, switch workspaces, or close the window.
+{{< /tip-of-the-day >}}
+
 - **One browser per Worker:** Each tab has its own context with separate cookies and site storage. Cookies and sign-ins last while that context runs.
 - **Pages:** A browser tab holds one or more pages, with the ids `p1`, `p2`, and so on. The tab shows its active page. Page IDs belong to the live session. Run `leapmux browser page list` again after a Worker restart.
 - **Live view:** The Worker streams the active page to every client that shows the tab. A client receives the stream only while the tab is on screen.
@@ -74,6 +85,10 @@ While an agent controls the tab, the page takes no input from you. A JavaScript 
 - **Label:** The tab shows the page title, else the host of the page URL, else **Browser**. You cannot rename a browser tab.
 
 ## How agents use a browser tab
+
+{{< tip-of-the-day >}}
+Agents can save tokens on large browser pages with `leapmux browser find <text>` or batch steps via `run`.
+{{< /tip-of-the-day >}}
 
 An agent drives a browser from its own tab with `leapmux browser` (alias `br`). A script in a terminal tab can do the same. The CLI needs no setup inside a tab (see [CLI Guide — Inside a managed tab](/docs/using/cli-guide/#inside-a-managed-tab)). Agents learn the commands from `leapmux guide browser` and from the `leapmux` skill (see [Agent Skills](/docs/using/agent-skills/)).
 
@@ -118,6 +133,10 @@ For every exit code, see [CLI Guide — Output, exit codes, and safety guards](/
 
 ## Taking control and handing back
 
+{{< tip-of-the-day >}}
+Clicking a browser page never interrupts an agent; click Take control to act, then Hand back when ready.
+{{< /tip-of-the-day >}}
+
 A banner under the toolbar shows who controls the tab:
 
 | Banner | Who acts | Button |
@@ -136,6 +155,10 @@ A banner under the toolbar shows who controls the tab:
 - **Archived workspace:** Both buttons are disabled. Unarchive the workspace to use the browser.
 
 ## Ask about an element
+
+{{< tip-of-the-day >}}
+Press [[cmd:browser.selectElement]] in a browser tab to pick a UI element and send its crop and source line to an agent.
+{{< /tip-of-the-day >}}
 
 Point at an element on the page and send it to an agent with a question or change request. The agent receives the element and, when available, its source location and an image.
 
@@ -180,11 +203,19 @@ Production builds usually omit framework source information. Explicit `data-sour
 
 ## Sign in during a handoff
 
+{{< tip-of-the-day >}}
+An agent can pause for login with `leapmux browser handoff "<message>" --wait` until you click Hand back.
+{{< /tip-of-the-day >}}
+
 An agent can ask you to sign in with `leapmux browser handoff "<message>"`. The tab switches to your control and shows the agent's request. Sign in, then click **Hand back**. With `--wait`, the agent's command waits until you hand back or its `--timeout` expires.
 
 Page inspection works under either controller. Snapshots mask password values, and the network inspector redacts credential headers.
 
 ## Activity, recordings, and downloads
+
+{{< tip-of-the-day >}}
+Inspect agent browser actions in Activity, record sessions, or save downloads directly to Artifacts.
+{{< /tip-of-the-day >}}
 
 The toolbar keeps a record of what agents did in the tab:
 
@@ -196,9 +227,17 @@ When a page asks for files, such as through an `<input type="file">`, the tab op
 
 ### Offline artifact preview
 
+{{< tip-of-the-day >}}
+Open HTML artifacts from a blank Browser tab and use Select element offline to send exact feedback to an agent.
+{{< /tip-of-the-day >}}
+
 HTML and SVG artifacts can open in a **hermetic offline browser tab** from an artifact tab (**Open in offline Browser tab**) or from the **HTML artifacts in this workspace** section on a blank browser tab. An offline preview tab displays an **Offline preview** badge in the control banner, renders full Chromium features such as `<canvas>` and WebGL, supports **Select element** (`⌖`) for visual feedback, and blocks every external, LAN, and loopback network connection inside its egress proxy.
 
 ## Open a page in your system browser
+
+{{< tip-of-the-day >}}
+In LeapMux Desktop, use More → Open in system browser to view a remote Worker’s local server through a tunnel.
+{{< /tip-of-the-day >}}
 
 In LeapMux Desktop, **More** (`⋯`) → **Open in system browser** opens the active page in your default browser. The web app has no such item, because there `localhost` would mean your own device, not the Worker.
 
@@ -213,6 +252,10 @@ In LeapMux Desktop, **More** (`⋯`) → **Open in system browser** opens the ac
   The opened URL keeps the scheme, path, query, and fragment. Desktop may change the port or use a different loopback address if the original address cannot bind. The tunnel stays in the Workers section of the left sidebar until you delete it.
 
 ## Open in a window
+
+{{< tip-of-the-day >}}
+On macOS, click Open in window to view the active browser page in its own window while an agent works.
+{{< /tip-of-the-day >}}
 
 On macOS, a Worker on your computer can show the tab's active page in a window of its own, beside your other windows. Use the window to watch an agent work at full size. The tab in LeapMux keeps its live view of the same page.
 
@@ -233,6 +276,10 @@ Which Workers have windows:
 
 ## Raw CDP
 
+{{< tip-of-the-day >}}
+Run `leapmux browser cdp` while agents control a tab to connect Playwright or another CDP test runner.
+{{< /tip-of-the-day >}}
+
 An agent's own test runner, such as Playwright, can drive the page through the Chrome DevTools Protocol (CDP). While agents control the tab, run `leapmux browser cdp` with browser write access. The command prints a WebSocket URL for a CDP client on the Worker's machine. The URL admits new clients for one hour. Keep it out of logs and files because it contains the endpoint credential.
 
 The client reaches the tab's browser context and pages. The Worker applies its CDP method and URL restrictions, and the page's connections use the tab's [network Worker](#the-pages-traffic-leaves-from-the-worker).
@@ -241,6 +288,10 @@ The client reaches the tab's browser context and pages. The Worker applies its C
 - **The end:** The endpoint closes and disconnects its clients when you take control, archive the workspace, or close the tab. After you hand back, the agent runs `leapmux browser cdp` again for a new URL. When the browser stops by itself, the clients disconnect but the endpoint stays, so a client that connects again finds the reopened pages.
 
 ## Lifecycle and limits
+
+{{< tip-of-the-day >}}
+Idle Worker browsers stop after 15 minutes and reopen only the active page’s URL on next use, clearing unsaved logins.
+{{< /tip-of-the-day >}}
 
 - **Start:** The Worker starts its browser at the first use: a client that shows a browser tab, or a `leapmux browser` command. While the browser starts, the tab shows **Starting the browser…**.
 - **Idle stop:** A browser tab is in use while a client shows it or a command runs in it. When no browser tab of a Worker is in use for 15 minutes, the Worker stops its browser. Each browser tab of that Worker then becomes suspended. Change the time with `--browser-idle-timeout`.
@@ -269,6 +320,10 @@ When a Worker already runs its maximum of browser tabs, or a tab already holds 1
 
 ## The page's traffic leaves from the Worker
 
+{{< tip-of-the-day >}}
+Browser tab traffic originates on the Worker, so `localhost` reaches the Worker’s dev servers without tunnels.
+{{< /tip-of-the-day >}}
+
 Every connection of the page starts on the Worker, not on your device. The page therefore reaches what the Worker reaches:
 
 - `localhost` is the Worker. An agent's dev server on the Worker loads at `http://localhost:<port>`. On a remote Worker, a server on your own computer is not at `localhost`.
@@ -286,9 +341,13 @@ The Worker also stops the requests that the pinned browser makes to Google on it
 
 ## Use another Worker's network
 
+{{< tip-of-the-day >}}
+In the Browser launcher, set Run the browser on to your machine and Reach the network of to a remote Worker to reach its `localhost`.
+{{< /tip-of-the-day >}}
+
 A browser tab can run its browser on one Worker and send every connection of its pages from another Worker of yours, its **network Worker**. For example, run the browser on Desktop's local Worker, and reach a dev server on a remote build machine at `localhost`.
 
-- **Open:** In the **New browser tab** dialog, choose the network Worker in **Reach the network of**. The dialog then states that the URL resolves on that Worker, so `localhost` is that Worker's machine. An agent or a script opens such a tab with `leapmux browser open --network <worker> <url>`, which always opens a new browser tab.
+- **Open:** In the **Browser** launcher, choose the network Worker in **Reach the network of**. The launcher shows that the URL resolves on that Worker, so `localhost` is that Worker's machine. An agent or a script opens such a tab with `leapmux browser open --network <worker> <url>`, which always opens a new browser tab.
 - **The checks:** The network Worker resolves each name, and applies the checks of [The page's traffic leaves from the Worker](#the-pages-traffic-leaves-from-the-worker) to each destination. A site is your app when its address is on the network Worker's machine.
 - **An offline network Worker:** While the network Worker is offline or unreachable, the tab's pages cannot load, and the tab states **The network Worker `<name>` is offline or unreachable.** After the Worker returns, the tab's next connection reaches it again.
 - **For the tab's lifetime:** A tab keeps its network Worker until it closes.

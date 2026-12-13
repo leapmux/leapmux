@@ -19,11 +19,29 @@ import (
 // StartFunc starts one agent of a provider.
 type StartFunc func(ctx context.Context, opts Options, sink ProviderServices) (Agent, error)
 
+// DirectorySupport reports the operations that can carry additional roots.
+// CheckAtStart requires verification by the running provider.
+type DirectorySupport struct {
+	Fresh, Resume, Fork, CheckAtStart bool
+}
+
+// Validate rejects unsupported grants before publication and again on process restart.
+func (s DirectorySupport) Validate(kind SessionInitKind, dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	if (kind == SessionInitFresh && s.Fresh) || (kind == SessionInitResume && s.Resume) || (kind == SessionInitFork && s.Fork) {
+		return nil
+	}
+	return errors.New("the selected provider does not support additional directories for this launch")
+}
+
 // Registration is everything the worker knows about one provider before any of
 // its agents runs: how to find and start its program, its wire-format plugin, its
 // static catalog, and its option policy. Each provider states one Registration,
 // and NewRegistry collects them; nothing mutates a Registration after that.
 type Registration struct {
+	Directories DirectorySupport
 	// ShutdownGrace permits the native relay to drain before forced process cleanup.
 	// Zero selects the common process grace.
 	ShutdownGrace time.Duration

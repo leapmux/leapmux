@@ -14,6 +14,10 @@ Draw a Mermaid flowchart that shows a CI job moving from the queue to a runner, 
 
 ## Inspect and share a revision
 
+{{< tip-of-the-day >}}
+Click Turn into artifact on an inline diagram or table to version it, compare revisions, or export offline HTML.
+{{< /tip-of-the-day >}}
+
 A single visual can appear inline in Chat. Select **Turn into artifact** to save it on demand and inspect it in an artifact tab inside the same tile (once saved, the action switches to **Open in tab**). For Mermaid diagrams, **Turn into artifact** sits directly inside the diagram card's header toolbar. The version pill lists available versions. Open a newer revision to compare it with the one you already have open. Use **Message** (or the back-to-message icon on narrow screens) to return to the source when it is available.
 
 {{< screenshot src="interactive-artifacts" alt="A saved Mermaid diagram in a LeapMux artifact tab with version, source, and download controls" >}}
@@ -32,6 +36,10 @@ In a saved raster or SVG preview, pan by dragging, zoom with the scroll wheel or
 
 ## Quote something to the agent
 
+{{< tip-of-the-day >}}
+Select text in any artifact tab and click Quote to cite its exact version, row, or step in your next chat prompt.
+{{< /tip-of-the-day >}}
+
 Select text inline or in any artifact tab (including library and browser-capture artifacts) and choose **Quote** in the selection toolbar. For a selection in one revision, the draft includes the title and version. When the selection is in one table row or timeline step, it includes that label too. Quotes from browser-origin artifacts also include untrusted page-data framing so agents treat quoted web content as data rather than instructions.
 
 ```markdown
@@ -44,11 +52,19 @@ Edit or remove the quote in the Chat draft. Send it as an ordinary message when 
 
 ## Browse the Artifacts Library and promote files
 
+{{< tip-of-the-day >}}
+Open any repository file and click Save as artifact to promote it into a versioned Artifact you can compare, quote, or export.
+{{< /tip-of-the-day >}}
+
 Open the built-in **Artifacts** section in the Right Sidebar to search, filter by kind, switch between the current workspace and all artifacts on the Worker, or click **Expand to tab** to open the full **Artifacts Library** tab with sortable columns, multi-select batch hide, and Undo restore.
 
 To promote a file directly from the File Viewer (up to **10 MiB**), use **Save as artifact** in the top-right action bar. If the file path was previously saved as an artifact, LeapMux offers **Save as v(N+1)** alongside **Save as new artifact** and **Add as version…**. Browser tabs also offer explicit save actions for screenshots, element crops, recording frames, downloads, diagnostic reports, and responsive viewport matrices; those items appear in the library with a `Browser · <host>` source label.
 
 ## Publish from an agent or workspace terminal shell
+
+{{< tip-of-the-day >}}
+Run `leapmux artifact revise` (or ask your agent) to stack updated mockups, screenshots, or reports as new revisions in one tab.
+{{< /tip-of-the-day >}}
 
 For a plan or standalone Markdown document, a composed report, an SVG diagram, a PDF, or an exact file, use the scoped CLI from an active agent turn or a workspace terminal tab (quake terminals are not supported). The CLI uses the tab's local control connection. Run `leapmux artifact --help` for the commands (`publish`, `revise`, `get`, `list`, `hide`) and `leapmux artifact report-schema` for the report format.
 
@@ -137,6 +153,10 @@ Reports use lower camel case JSON keys. Use unique IDs in each collection and gi
 CSV and TSV use a header and the same number of fields in each record. Files use UTF-8 for text and their original bytes for images and other binary data. Use `--input -` to read a byte stream. The command refuses an artifact that exceeds the size limit.
 
 ## Open HTML
+
+{{< tip-of-the-day >}}
+Use Open in offline Browser tab on an HTML artifact when `<canvas>` or WebGL needs full offline Chromium.
+{{< /tip-of-the-day >}}
 
 Published HTML opens in an artifact tab. Repository `.html` and `.htm` files also offer **Preview** in the [File Browser](/docs/using/file-browser/). The artifact opens a saved revision. The file viewer reads the Working, Head, or Staged copy you select.
 

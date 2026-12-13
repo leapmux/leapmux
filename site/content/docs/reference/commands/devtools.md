@@ -86,6 +86,10 @@ leapmux setup status --all-workers
 
 ## `leapmux completion`
 
+{{< tip-of-the-day >}}
+Enable Terminal in Preferences → Developer tools (or run `leapmux completion <shell>`) to autocomplete commands and live tab IDs.
+{{< /tip-of-the-day >}}
+
 Print the completion script for Bash, zsh, fish, PowerShell, Elvish, or Nushell. It completes commands, flags, and the IDs of your tabs, agents, workspaces, and Workers.
 
 _Does not support `-q` / `--quiet`._

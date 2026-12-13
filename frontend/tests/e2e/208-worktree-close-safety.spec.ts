@@ -1,19 +1,21 @@
 import type { Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { TabType } from '../../src/generated/proto/leapmux/v1/common_pb'
+import { WorkerGitService } from '../../src/generated/proto/leapmux/v1/git_pb'
 import { TabInsertion } from '../../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerPrivateService } from '../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { fileTabPayload } from '../../src/lib/tabPayload'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, getTestChannel, openAgentViaAPI } from './helpers/api'
 import { getUserEventsSubscription } from './helpers/crdt'
-import { deleteWorkspaceViaUI, loginViaToken, openWorkspace, tabById } from './helpers/ui'
-import { inspectLastTabCloseViaAPI, waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
+import { retryUntilPass } from './helpers/retryUntilPass'
+import { branchGroupRow, clickBranchMenuItem, deleteWorkspaceViaUI, loginViaToken, openWorkspace, setWorkingDir, tabById, visibleLauncher } from './helpers/ui'
+import { inspectLastTabCloseViaAPI, listTerminalsViaAPI, waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
-import { addWorktree, branchExists, commitFile, createGitRepo, waitForPathDeleted } from './helpers/worktree'
+import { addWorktree, branchExists, commitFile, createGitRepo, createGitRepoWithRemote, waitForPathDeleted } from './helpers/worktree'
 
 function checkout(dataDir: string, name: string) {
   const repo = createGitRepo(dataDir, `${name}-repo`)
@@ -176,6 +178,87 @@ test.describe('worktree close safety', () => {
     expect(existsSync(repo)).toBe(true)
     expect(branchExists(repo, 'ordinary-branch')).toBe(true)
     expect(readFileSync(join(repo, 'README.md'), 'utf8')).toBe('# Test\n')
+  })
+
+  test('launches from pinned main and linked checkouts and retains a missing pin after reviewed deletion', async ({ page, leapmuxServer }) => {
+    const { hubUrl, adminToken: cookie, workerId, dataDir } = leapmuxServer
+    const repoDir = realpathSync(createGitRepoWithRemote(dataDir, 'pinned-main-safety').repoDir)
+    const branch = 'pinned-linked-branch'
+    const worktree = addWorktree(repoDir, dataDir, 'pinned-linked-safety', branch)
+    commitFile(worktree, 'changed.txt', 'Linked checkout contents\n', 'Change the linked checkout')
+    const { workspaceId, agentIds } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Pinned checkout safety', { workingDir: worktree })
+    const mainAgentId = await openAgentViaAPI(leapmuxServer, workspaceId, repoDir)
+    await waitForAgentStartupViaAPI(hubUrl, cookie, workerId, workspaceId, 2)
+    await loginViaToken(page, cookie)
+    await openWorkspace(page, workspaceId)
+
+    const groups = page.getByTestId('tab-tree-branch-group').filter({ visible: true })
+    const mainRow = groups.filter({
+      has: page.getByText('pinned-main-safety-bare / main', { exact: true }),
+    })
+    const linkedRow = groups.filter({
+      has: page.getByText(`pinned-main-safety-bare / ${branch}`, { exact: true }),
+    })
+    await clickBranchMenuItem(page, mainRow, 'Pin checkout')
+    await expect(mainRow.getByLabel('Pinned')).toBeVisible()
+    await clickClose(page, mainAgentId)
+    await expect(tabById(page, mainAgentId)).toHaveCount(0)
+    await clickClose(page, agentIds[0]!)
+    const keep = closeDialog(page)
+    await keep.getByRole('checkbox', { name: 'Pin checkout in this workspace' }).check()
+    await keep.getByRole('button', { name: 'Close anyway' }).click()
+    await keep.getByRole('button', { name: 'Confirm?' }).click()
+    await expect(keep).toBeHidden()
+    await waitForWorkerAgentsClosed({ leapmuxServer }, [...agentIds, mainAgentId])
+    await expect(linkedRow.getByLabel('Pinned')).toBeVisible()
+    expect(readFileSync(join(worktree, 'changed.txt'), 'utf8')).toBe('Linked checkout contents\n')
+
+    const channel = await getTestChannel(hubUrl, cookie)
+    for (const [row, path, selectFolder] of [
+      [mainRow, repoDir, false],
+      [linkedRow, worktree, true],
+    ] as const) {
+      await clickBranchMenuItem(page, row, 'New tab here')
+      const launcher = visibleLauncher(page)
+      await expect(launcher.getByTestId('primary-directory')).toHaveText(path)
+      await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
+      if (selectFolder)
+        await setWorkingDir(page, path)
+      await expect(launcher.getByRole('radio', { name: 'Use current state' })).toBeChecked()
+      await launcher.getByTestId('launch-terminal').click()
+      const terminals = () => listTerminalsViaAPI(hubUrl, cookie, workerId, workspaceId)
+      const tabId = await retryUntilPass(async () => {
+        const rows = await terminals()
+        expect(rows).toHaveLength(1)
+        return rows[0]!.id
+      })
+      const inspected = await channel.callWorker(workerId, WorkerGitService.method.inspectLastTabClose, {
+        tab: { tabType: TabType.TERMINAL, tabId },
+      })
+      expect(inspected.workingDir).toBe(path)
+      await clickClose(page, tabId)
+      if (selectFolder) {
+        await keep.getByRole('button', { name: 'Close anyway' }).click()
+        await keep.getByRole('button', { name: 'Confirm?' }).click()
+      }
+      await expect(tabById(page, tabId)).toHaveCount(0)
+      await retryUntilPass(async () => expect(await terminals()).toHaveLength(0))
+    }
+
+    await clickBranchMenuItem(page, linkedRow, 'Delete worktree...')
+    const deleteDialog = page.getByRole('dialog', { name: 'Delete worktree' })
+    await expect(deleteDialog.getByText('Open a tab in this checkout to push changes.')).toBeVisible()
+    await expect(deleteDialog.getByRole('button', { name: 'Push', exact: true })).toHaveCount(0)
+    await deleteDialog.getByRole('button', { name: 'Delete worktree', exact: true }).click()
+    await deleteDialog.getByRole('button', { name: 'Confirm?' }).click()
+    await waitForPathDeleted(worktree)
+    await expect(linkedRow).toHaveCount(0)
+    const missing = page.getByTestId('tab-tree-unavailable-pin').filter({ visible: true })
+    await expect(missing).toContainText('Missing')
+    await expect(missing.getByLabel('Pinned')).toBeVisible()
+    await expect(branchGroupRow(page)).toContainText('main')
+    expect(existsSync(repoDir)).toBe(true)
+    expect(branchExists(repoDir, branch)).toBe(false)
   })
 
   test('preserves Git artifacts after workspace deletion completes Worker teardown', async ({ page, leapmuxServer }) => {

@@ -334,7 +334,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
         </Show>
       </LabeledField>
 
-      {/* Portal both dialogs out of WorkerDialogShell's <form>/<dialog> so
+      {/* Portal both dialogs outside the surrounding form so
           submitting SshHostDialog never bubbles into or nests inside the outer form. */}
       <Show when={showSshDialog()}>
         <Portal>

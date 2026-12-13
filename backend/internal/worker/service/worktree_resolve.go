@@ -209,7 +209,10 @@ func (svc *Service) readOpenCallingTabWorkingDir(ctx context.Context, tabType le
 func (svc *Service) openGitWorkingDir(raw string, setup *leapmuxv1.GitSetup, caller channel.Caller) (string, error) {
 	selector := setup.GetUseWorktree()
 	if selector == nil {
-		return normalizeWorkingDir(raw, svc.HomeDir, svc.HomeDir)
+		if raw == "" {
+			raw = svc.HomeDir
+		}
+		return validate.ResolveLiteralPath(raw, svc.HomeDir)
 	}
 	if _, byBranch := selector.GetSelector().(*leapmuxv1.GitWorktreeSelector_Branch); byBranch {
 		if !caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ) {

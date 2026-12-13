@@ -970,10 +970,6 @@ func TestOrphanReconciler_OnConvergedReportsOnlyAConvergedPass(t *testing.T) {
 
 // TestOrphanReconciler_NoOnConvergedHookIsFine pins that the hook stays optional
 // -- every existing caller and test constructs the reconciler without one.
-//
-// It drives Run, not reconcileOnce: the nil check lives in the finishPass
-// closure inside Run, which reconcileOnce never reaches, so a test that took the
-// shorter route would pass with the check deleted.
 func TestOrphanReconciler_NoOnConvergedHookIsFine(t *testing.T) {
 	t.Parallel()
 
@@ -997,4 +993,110 @@ func TestOrphanReconciler_NoOnConvergedHookIsFine(t *testing.T) {
 
 	cancel()
 	rec.Stop(nil)
+}
+
+func TestOrphanReconcilerReportsTabConvergenceAndRetriesFailedPinSweep(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
+	defer cancel()
+	pinRetry := make(chan struct{})
+	reported := make(chan struct{}, 1)
+	firstAttempt := true
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{
+		Interval: time.Hour,
+		ReconcileCheckoutPins: func(ctx context.Context) error {
+			if firstAttempt {
+				firstAttempt = false
+				return errors.New("pin retirement proof failed")
+			}
+			close(pinRetry)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		OnConverged: func() {
+			select {
+			case reported <- struct{}{}:
+			default:
+			}
+		},
+	}, ignoreHarnessArchiveState)
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
+		UserID: "user-1", TabID: "ghost", Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
+	}))
+	setFake("user-1", nil, nil)
+
+	go rec.Run(ctx)
+	defer func() {
+		cancel()
+		rec.Stop(nil)
+	}()
+	select {
+	case <-pinRetry:
+	case <-ctx.Done():
+		t.Fatal("the failed pin sweep was not retried")
+	}
+	rows, err := q.ListAllWorkerTabPayloads(ctx)
+	require.NoError(t, err)
+	require.Empty(t, rows)
+	require.Len(t, reported, 1, "the tab convergence callback must run even when pin proof fails")
+}
+
+func TestOrphanReconcilerSweepsPinsWithoutLocalTabs(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"idle worker", "nil tab list", "failed proof", "wrong owner", "unexpected pin"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			ctx := t.Context()
+			dir := t.TempDir()
+			owner := svc.RegisteredBy().String()
+			retire := storeTestCheckoutPin(t, svc, owner, dir)
+			keep := storeTestCheckoutPin(t, svc, owner, dir)
+			foreign := storeTestCheckoutPin(t, svc, "user-2", dir)
+			calls := 0
+			svc.CheckPinRetirement = func(_ context.Context, ids []string) (*leapmuxv1.CheckPinRetirementResponse, error) {
+				calls++
+				require.ElementsMatch(t, []string{retire, keep}, ids)
+				switch scenario {
+				case "failed proof":
+					return nil, errors.New("Hub unreachable")
+				case "wrong owner":
+					return &leapmuxv1.CheckPinRetirementResponse{OwnerUserId: "user-2", RetiredPinIds: []string{retire}}, nil
+				case "unexpected pin":
+					return &leapmuxv1.CheckPinRetirementResponse{OwnerUserId: owner, RetiredPinIds: []string{foreign}}, nil
+				default:
+					return &leapmuxv1.CheckPinRetirementResponse{OwnerUserId: owner, RetiredPinIds: []string{retire}}, nil
+				}
+			}
+			list := func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
+				t.Fatal("the tab list must not be read on a Worker without tabs")
+				return nil, nil
+			}
+			if scenario == "nil tab list" {
+				list = nil
+			}
+			r := NewOrphanReconciler(svc.Queries, list, OrphanReconcilerOptions{
+				ReconcileCheckoutPins:  svc.ReconcileCheckoutPins,
+				BeginTabReconciliation: svc.BeginTabReconciliation,
+				ResumeAgents:           ignoreAgentResume,
+			})
+			hasLocal, known := r.hasAnyLocalRows(ctx)
+			require.True(t, known)
+			require.False(t, hasLocal)
+			converged := scenario == "idle worker" || scenario == "nil tab list"
+			require.Equal(t, converged, r.reconcileOnce(ctx))
+			require.Equal(t, 1, calls)
+			ids, err := svc.Queries.ListPinCandidates(ctx, db.ListPinCandidatesParams{OwnerUserID: owner, PageSize: 10})
+			require.NoError(t, err)
+			if converged {
+				require.Equal(t, []string{keep}, ids)
+			} else {
+				require.ElementsMatch(t, []string{retire, keep}, ids)
+			}
+			ids, err = svc.Queries.ListPinCandidates(ctx, db.ListPinCandidatesParams{OwnerUserID: "user-2", PageSize: 10})
+			require.NoError(t, err)
+			require.Equal(t, []string{foreign}, ids)
+			require.DirExists(t, dir)
+		})
+	}
 }

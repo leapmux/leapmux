@@ -23,13 +23,21 @@ The Hub never runs `ssh` and never stores SSH host records or SSH credentials. O
 
 ## Connect an SSH host in the UI
 
+{{< tip-of-the-day >}}
+Run Test connection in Connect SSH host to check remote OS, architecture, and installed agents before connecting.
+{{< /tip-of-the-day >}}
+
 In **Desktop Solo** or `leapmux up`, your bundled local Worker is already online and ready to run OpenSSH. If you are on a remote Hub with no online SSH-capable Worker yet, see [If no SSH gateway is online](#if-no-ssh-gateway-is-online) below.
 
 {{% steps %}}
 
 ### Open Connect SSH host
 
-Open the **Workers** section in the left sidebar and click the terminal (`>_`) icon (**Connect SSH host**). You can also open **Register worker** and click **Connect over SSH instead...** (available when an SSH gateway Worker is online or in LeapMux Desktop Distributed mode), or choose **+ Connect SSH host...** at the bottom of any **Worker** selector in **New workspace**, **New agent**, or **New terminal**.
+{{< tip-of-the-day >}}
+Click the Workers `>_` icon or choose + Connect SSH host… in an Agent or Terminal launcher to connect a remote host.
+{{< /tip-of-the-day >}}
+
+Open the **Workers** section in the left sidebar and click the terminal (`>_`) icon (**Connect SSH host**). You can also open **Register worker** and click **Connect over SSH instead...** (available when an SSH gateway Worker is online or in LeapMux Desktop Distributed mode), or choose **+ Connect SSH host...** at the bottom of any **Worker** selector in the **Agent** or **Terminal** launcher.
 
 ### Pick a gateway Worker and host
 
@@ -59,20 +67,24 @@ Once connected, the host appears in the **Workers** sidebar with a green status 
 
 When multiple gateways exist, LeapMux disambiguates SSH hosts with `via <gateway>` in the sidebar and on offline **SAVED SSH HOSTS** in the **Worker** selector, and shows `Gateway: <name>` in the row's context menu.
 
-{{< screenshot src="worker-selector-ssh" alt="LeapMux Worker selector dropdown in New workspace listing online Workers including ml-train with an SSH badge, offline SAVED SSH HOSTS with an inline Connect button, and + Connect SSH host... at the bottom" caption="Pick a connected SSH Worker in New workspace, New agent, or New terminal, or connect an offline saved SSH host inline." >}}
+{{< screenshot src="worker-selector-ssh" alt="Worker menu in the launcher with connected and saved SSH hosts" caption="Select an online Worker or connect a saved SSH host in the launcher." >}}
 
-Select the connected SSH Worker in **New workspace**, **New agent**, or **New terminal** — or click **Connect** beside an offline entry under **SAVED SSH HOSTS** to wake and select it inline.
+Create a workspace first. In **Agent** or **Terminal**, choose the connected SSH Worker. For an offline host, select **Connect** under **Saved SSH hosts**. Review the folder on that Worker before launching.
 
 {{% /steps %}}
 
 ## If no SSH gateway is online
+
+{{< tip-of-the-day >}}
+Using the web app with no SSH-capable Worker online? Run `leapmux ssh bridge <host>` on your computer to relay an SSH Worker.
+{{< /tip-of-the-day >}}
 
 A web browser cannot spawn local `ssh` processes, and the Hub never runs OpenSSH. Where `ssh` runs depends on your setup:
 
 | Setup | Where `ssh` runs | How to start |
 | --- | --- | --- |
 | **Desktop Solo or `leapmux up`** | Bundled local Worker on your workstation | Ready out of the box — open **Workers → Connect SSH host**. |
-| **LeapMux Desktop → Remote Hub** | Opt-in local Worker on your workstation | Click **Run local Worker on this device** inside **Connect SSH host**, **New workspace**, **New agent**, or **New terminal** (or **Use this computer instead? → Run local Worker** in **Register worker**, or toggle it in **Preferences → Desktop**). Once connected, **Connect SSH host** transitions straight into the form. |
+| **LeapMux Desktop → Remote Hub** | Opt-in local Worker on your workstation | Click **Run local Worker on this device** inside **Connect SSH host**, the **Agent** or **Terminal** launcher (or **Use this computer instead? → Run local Worker** in **Register worker**, or toggle it in **Preferences → Desktop**). Once connected, **Connect SSH host** transitions straight into the form. |
 | **Web browser → Remote Hub** | An online standalone Worker with `--ssh-enabled=true`, or a foreground `leapmux ssh bridge` on your workstation | Click **Register a worker...** in **Connect SSH host** and install a standalone Worker on a machine that holds your SSH keys (click **Continue to SSH** once it connects), or expand **Or bridge a single host from the CLI** to copy `leapmux auth login --hub <url>` and `leapmux ssh bridge <host>`. |
 
 {{< screenshot src="ssh-setup-desktop" alt="LeapMux Connect SSH host dialog in Desktop Distributed mode with zero online Workers, showing the Run local Worker on this device card, consent text, Register another machine button, and Desktop settings button" caption="In LeapMux Desktop Distributed mode with no online gateway Worker, enable the local Worker inline without leaving Connect SSH host." >}}
@@ -102,6 +114,10 @@ Do not confuse an **SSH bridge** with a **Worker TCP tunnel**:
 - A **Worker TCP tunnel** (`leapmux tunnel forward`, `leapmux tunnel connect`, or LeapMux Desktop **Add tunnel...**) forwards your own TCP services (such as PostgreSQL, Jupyter, or a dev server) inside an already connected Worker's encrypted channel. See [CLI Guide — Worker connections, key pins, and tunnels](/docs/using/cli-guide/#worker-connections-key-pins-and-tunnels).
 
 ## Disconnect, reconnect, and remove
+
+{{< tip-of-the-day >}}
+Disconnect SSH keeps remote agents running; Remove SSH host stops them too unless you uncheck Deregister linked LeapMux Worker.
+{{< /tip-of-the-day >}}
 
 The remote Worker runs as a detached daemon under `~/.local/share/leapmux/ssh-worker/hubs/<host-key>/` (isolated per account and SSH host record). Each connected SSH host counts as a registered Worker toward `limits.max_workers_per_user`.
 
@@ -154,6 +170,10 @@ If you lose the connection before you see the result, check the **Workers** list
 
 ## Advanced options
 
+{{< tip-of-the-day >}}
+Check Auto-connect when LeapMux starts under Connect SSH host → Advanced options (or pass `--auto-connect`) to reconnect on startup.
+{{< /tip-of-the-day >}}
+
 Expand **Advanced options** in **Connect SSH host** to customize the OpenSSH connection and bootstrap settings:
 
 | UI field | CLI flag | Default | Effect |
@@ -198,6 +218,10 @@ During `connect`, LeapMux probes the remote host over OpenSSH (`uname -s`, `unam
 SSH-bootstrapped remote Workers always start with `--ssh-enabled=false` on the command line so they never act as recursive SSH gateways. For operator release-mirror overrides (`LEAPMUX_RELEASES_URL`, `LEAPMUX_CHANNEL`, `LEAPMUX_SSH_WORKER_BINARY`) and gateway `--ssh-enabled` policy, see [Managing Workers — SSH-hosted Workers](/docs/admin/managing-workers/#ssh-hosted-workers).
 
 ## Manage SSH hosts from the CLI
+
+{{< tip-of-the-day >}}
+Discover `~/.ssh/config` hosts with `leapmux ssh config list`, or pass `--ssh <target>` to any `leapmux` command to run remotely.
+{{< /tip-of-the-day >}}
 
 `leapmux ssh` routes commands over E2EE to your online SSH gateway Worker automatically when exactly one gateway (or exactly one auto-registered local gateway) is online. Pass `--via-worker <worker>` to pick a specific gateway when multiple gateways are online, or use `leapmux ssh bridge <host>` when no gateway Worker is online on a remote Hub:
 

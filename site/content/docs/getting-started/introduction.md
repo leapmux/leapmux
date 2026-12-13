@@ -26,6 +26,10 @@ Use LeapMux when you want to:
 
 ## Choose your path
 
+{{< tip-of-the-day >}}
+Attach reachable Linux or Apple Silicon hosts over SSH with no remote install, or run standalone Workers behind NAT with zero inbound ports.
+{{< /tip-of-the-day >}}
+
 - **Solo on one machine (or reachable SSH machines):** Install the desktop app or standalone binary in [Installation](/docs/getting-started/installation/), run your first parallel session in [Quick Start](/docs/getting-started/quick-start/), and add reachable Linux or Apple Silicon macOS boxes via [SSH Hosts](/docs/using/ssh-hosts/).
 - **Remote devboxes behind NAT (no inbound SSH):** Compare topologies in [Concepts & Topologies](/docs/getting-started/concepts/), then follow [Connect a Remote Devbox Behind NAT](/docs/recipes/remote-devbox/).
 - **Coming from `tmux` or another agent tool:** Map your existing habits in [Migrating to LeapMux](/docs/recipes/migrating/).

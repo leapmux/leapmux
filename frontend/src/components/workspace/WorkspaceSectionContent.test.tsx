@@ -1,15 +1,26 @@
 import type { JSX } from 'solid-js'
+import type { LayoutBatchOutcome } from '~/lib/crdt/bridge'
+import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { render, screen, within } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createSignal, onCleanup, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { sessionStorageClearForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { onStorageAccountChange, sessionStorageClearForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { deferred, settle } from '~/test-support/async'
+import { withTestBridge } from '~/test-support/crdtBridge'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
 import { WorkspaceSectionContent } from './WorkspaceSectionContent'
+
+const showWarnToast = vi.hoisted(() => vi.fn())
+vi.mock('~/components/common/Toast', async importOriginal => ({
+  ...await importOriginal<typeof import('~/components/common/Toast')>(),
+  showWarnToast,
+}))
 
 vi.mock('@thisbeyond/solid-dnd', () => ({
   createDroppable: () => Object.assign((_el: HTMLElement) => {}, {
@@ -38,10 +49,13 @@ vi.mock('./WorkspaceTabTree', () => ({
 function noop() {}
 
 interface RenderOptions {
+  pins?: CheckoutPinsStore
+  isWorkspaceLoading?: () => boolean
   onSelect?: (workspaceId: string) => void
   renamingWorkspaceId?: string | null
   workspaceIds?: readonly string[]
   activeWorkspaceId?: () => string | null
+  replaceOnAccountChange?: boolean
   getTabsForWorkspace?: (workspaceId: string) => Tab[]
 }
 
@@ -56,7 +70,7 @@ function renderContent(options: RenderOptions = {}) {
   const activeWorkspaceId = options.activeWorkspaceId ?? (() => null)
   const getTabsForWorkspace = options.getTabsForWorkspace ?? (() => [])
 
-  render(() => (
+  const content = () => (
     <WorkspaceSectionContent
       workspaces={workspaces}
       sectionId="section-1"
@@ -75,7 +89,7 @@ function renderContent(options: RenderOptions = {}) {
       onRenameInput={noop}
       onRenameCommit={noop}
       onRenameCancel={noop}
-      isWorkspaceLoading={() => false}
+      isWorkspaceLoading={options.isWorkspaceLoading ?? (() => false)}
       getTabsForWorkspace={getTabsForWorkspace}
       getActiveTabKeyForWorkspace={() => null}
       getTileOrderForWorkspace={() => []}
@@ -84,12 +98,132 @@ function renderContent(options: RenderOptions = {}) {
       isWorkerStreamOnline={() => true}
       repoGitStore={createRepoGitStore()}
     />
-  ))
+  )
+  render(() => {
+    if (!options.pins)
+      return content()
+    const pins = options.pins
+    if (!options.replaceOnAccountChange)
+      return <CheckoutPinsContext.Provider value={pins}>{content()}</CheckoutPinsContext.Provider>
+    const [originalAccount, setOriginalAccount] = createSignal(true)
+    onCleanup(onStorageAccountChange(() => {
+      pins.clearAccount()
+      setOriginalAccount(false)
+    }))
+    return (
+      <CheckoutPinsContext.Provider value={pins}>
+        <Show when={originalAccount()} fallback={<button type="button">Next account</button>}>
+          {content()}
+        </Show>
+      </CheckoutPinsContext.Provider>
+    )
+  })
 }
 
 describe('WorkspaceSectionContent', () => {
-  it('keeps the chevron at the indent edge and puts the drag grip after the title', () => {
+  it('binds an unresolved edit to its workspace and its exact batch', () => withTestBridge(() => {
+    const retryPinEdit = vi.fn(async () => ({ kind: 'committed' as const }))
+    const pins = createCheckoutPinsStore({
+      online: () => false,
+      visible: () => true,
+      repoGit: createRepoGitStore(),
+      retryPinEdit,
+      retryablePinEdits: () => [
+        { workspaceId: 'ws-1', batchId: 'retained' },
+        { workspaceId: 'ws-2', batchId: 'sibling' },
+      ],
+    })
+    const onSelect = vi.fn()
+    renderContent({ pins, onSelect })
+    screen.getByRole('button', { name: 'Retry pin change' }).click()
+    expect(retryPinEdit).toHaveBeenCalledExactlyOnceWith('retained')
+    expect(onSelect).not.toHaveBeenCalled()
+  }))
+
+  it('reports a current pin retry failure but drops the last account’s warning', () => withTestBridge(async () => {
+    setStorageAccountForTests('retry-owner')
+    showWarnToast.mockClear()
+    const previousAccount = deferred<LayoutBatchOutcome>()
+    const retryPinEdit = vi.fn<(id: string) => Promise<LayoutBatchOutcome>>()
+      .mockResolvedValueOnce({ kind: 'unknown' })
+      .mockReturnValueOnce(previousAccount.promise)
+    const pins = createCheckoutPinsStore({
+      online: () => false,
+      visible: () => true,
+      repoGit: createRepoGitStore(),
+      retryPinEdit,
+      retryablePinEdits: () => [
+        { workspaceId: 'ws-1', batchId: 'retained' },
+      ],
+    })
+    renderContent({ pins, replaceOnAccountChange: true })
+    const retry = screen.getByRole('button', { name: 'Retry pin change' })
+    retry.click()
+    await settle()
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('The Hub did not confirm this pin change.')
+    showWarnToast.mockClear()
+
+    retry.click()
+    setStorageAccountForTests('retry-successor')
+    expect(retry).not.toBeInTheDocument()
+    const nextAccount = screen.getByRole('button', { name: 'Next account' })
+    nextAccount.focus()
+    previousAccount.resolve({ kind: 'unknown' })
+    await settle()
+    expect(showWarnToast).not.toHaveBeenCalled()
+    expect(nextAccount).toHaveFocus()
+  }))
+
+  it('updates disclosure and the title from loading to empty to pin-only', () => {
+    const [loaded, setLoaded] = createSignal(false)
+    const [pin, setPin] = createSignal(false)
+    const pins = {
+      known: loaded,
+      pendingAddition: () => false,
+      retryablePinEdits: () => [],
+      forWorkspace: () => pin()
+        ? [
+            {
+              workerId: 'worker',
+              pinId: 'pin',
+              path: '/checkout',
+              state: 'ready',
+            },
+          ]
+        : [],
+    } as unknown as CheckoutPinsStore
+    const workspaceId = 'pin-disclosure'
+    renderContent({
+      pins,
+      isWorkspaceLoading: () => !loaded(),
+      workspaceIds: [workspaceId],
+    })
+    expect(screen.queryByText('Empty', { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByTestId(`workspace-chevron-${workspaceId}`)).not.toBeInTheDocument()
+    setLoaded(true)
+    expect(screen.getByText('Empty', { exact: true })).toBeInTheDocument()
+    setPin(true)
+    expect(screen.getByText('No tabs', { exact: true })).toBeInTheDocument()
+    expect(screen.getByTestId(`workspace-chevron-${workspaceId}`)).toHaveAttribute('aria-expanded', 'false')
+    const title = screen.getByTestId('workspace-title').closest('button')!
+    title.focus()
+    title.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
+    expect(screen.getByTestId(`workspace-chevron-${workspaceId}`)).toHaveAttribute('aria-expanded', 'true')
+    expect(title).toHaveFocus()
+  })
+
+  it('reserves an empty disclosure column without a false control', () => {
     renderContent()
+    expect(screen.queryByTestId('workspace-chevron-ws-1')).toBeNull()
+    expect(screen.getByTestId('workspace-title').closest('button')).not.toBeNull()
+  })
+
+  it('keeps the chevron at the indent edge and puts the drag grip after the title', () => {
+    renderContent({
+      getTabsForWorkspace: id => [
+        agentTab('a', id),
+      ],
+    })
 
     const row = screen.getByTestId('workspace-item-ws-1')
     const chevron = within(row).getByTestId('workspace-chevron-ws-1')
@@ -98,6 +232,25 @@ describe('WorkspaceSectionContent', () => {
 
     expect(chevron.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
     expect(title.compareDocumentPosition(grip) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+  })
+
+  it('toggles disclosure with Space on a title without selecting the workspace', () => {
+    const onSelect = vi.fn()
+    renderContent({
+      onSelect,
+      getTabsForWorkspace: id => [
+        agentTab('agent', id),
+      ],
+    })
+    const label = screen.getByTestId('workspace-title').closest('button')!
+    const toggle = screen.getByTestId('workspace-chevron-ws-1')
+    for (const state of ['true', 'false']) {
+      const key = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+      label.dispatchEvent(key)
+      expect(key.defaultPrevented).toBe(true)
+      expect(toggle).toHaveAttribute('aria-expanded', state)
+    }
+    expect(onSelect).not.toHaveBeenCalled()
   })
 
   it('selects the workspace through a click on its title, which carries the title test id', () => {
@@ -111,7 +264,12 @@ describe('WorkspaceSectionContent', () => {
   })
 
   it('keeps the drag grip after the rename input', () => {
-    renderContent({ renamingWorkspaceId: 'ws-1' })
+    renderContent({
+      renamingWorkspaceId: 'ws-1',
+      getTabsForWorkspace: id => [
+        agentTab('a', id),
+      ],
+    })
 
     const row = screen.getByTestId('workspace-item-ws-1')
     const chevron = within(row).getByTestId('workspace-chevron-ws-1')

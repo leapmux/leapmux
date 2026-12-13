@@ -142,6 +142,8 @@ interface OpenStreamOpts {
    * would otherwise stay on screen.
    */
   onSubscribed?: () => void
+  /** An open stream ended or failed. Fires before the next reconnect attempt. */
+  onDisconnected?: () => void
 }
 
 /**
@@ -337,6 +339,14 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts) {
       }
       wakeStream = null
       currentClose = null
+      if (!stopped && openedAt !== undefined) {
+        try {
+          opts.onDisconnected?.()
+        }
+        catch (err) {
+          log.warn('the disconnect callback threw', { workerId: opts.workerId, err })
+        }
+      }
       if (stopped || channelManager.fatalCloseInfo())
         return
       if (streamProvedHealthy(openedAt))

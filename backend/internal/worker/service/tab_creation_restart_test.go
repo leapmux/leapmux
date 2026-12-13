@@ -38,6 +38,7 @@ type recoveryPublicationHub struct {
 	store       store.Store
 	journal     crdt.Journal
 	manager     *crdt.Manager
+	registry    *crdt.Registry
 	owner       userid.UserID
 	workerID    string
 	workspaceID string
@@ -56,7 +57,7 @@ func newRecoveryPublicationHub(t *testing.T) *recoveryPublicationHub {
 			return nil, err
 		}
 		return manager, nil
-	}, nil, crdt.WithManagerIdleTTL(0))
+	}, nil, crdt.WithManagerIdleTTL(0), crdt.WithLifecycleOutbox(hubservice.NewLifecycleOutboxReader(st)))
 	t.Cleanup(func() { registry.Shutdown(30 * time.Second) })
 	manager, err := registry.Get(t.Context(), owner.ID)
 	require.NoError(t, err)
@@ -67,7 +68,7 @@ func newRecoveryPublicationHub(t *testing.T) *recoveryPublicationHub {
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.NotNil(t, results[0].GetCommitted())
-	return &recoveryPublicationHub{store: st, journal: journal, manager: manager, owner: userid.MustNew(owner.ID), workerID: worker.ID, workspaceID: workspace}
+	return &recoveryPublicationHub{store: st, journal: journal, manager: manager, registry: registry, owner: userid.MustNew(owner.ID), workerID: worker.ID, workspaceID: workspace}
 }
 
 func (h *recoveryPublicationHub) intent(id string) *leapmuxv1.TabCreation {
@@ -82,6 +83,9 @@ func (h *recoveryPublicationHub) config(database *sql.DB, directory string) Conf
 		},
 		ResolveTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
 			return h.manager.ResolveTabPublication(ctx, h.workerID, request)
+		},
+		CheckTabRetirement: func(ctx context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+			return h.manager.CheckTabRetirement(ctx, h.workerID, tabs)
 		},
 		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
 			return h.manager.CancelTabPublication(ctx, h.workerID, request, mode)

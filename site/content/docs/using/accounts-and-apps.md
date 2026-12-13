@@ -9,6 +9,10 @@ Every LeapMux account owns its workspaces, agents, and terminals privately — t
 
 ## Account and authentication behavior by run mode
 
+{{< tip-of-the-day >}}
+In solo mode, set a `solo` password under Preferences → Account → Password before enabling Network access.
+{{< /tip-of-the-day >}}
+
 | Run mode | Accounts | Sign-in required? | Email verification & recovery | Connected Apps & OAuth scopes |
 | --- | --- | --- | --- | --- |
 | **`solo` (local IPC)** | Single built-in `solo` account | No (local socket only) | Disabled | Supported; scoped app tokens are enforced |
@@ -20,6 +24,10 @@ Every LeapMux account owns its workspaces, agents, and terminals privately — t
 In **solo mode**, profile name, email, and OAuth provider actions are disabled; **Preferences → Account → Password** is kept so you can set or update the `solo` password when enabling network access. For Hub administrator setup — initial `/setup`, enabling open sign-up, configuring SMTP or OAuth/OIDC providers, and admin password resets — see [Configuration Guide](/docs/admin/configuration/), [Configuration Reference](/docs/admin/configuration-reference/#instance-settings-database), [Security & Authentication](/docs/admin/security-and-auth/), [Admin CLI](/docs/admin/admin-cli/), and [Recovery](/docs/admin/recover/).
 
 ## Signing up and signing in
+
+{{< tip-of-the-day >}}
+Changing your account password automatically signs out all your other browsers and revokes active API tokens.
+{{< /tip-of-the-day >}}
 
 {{< screenshot src="login-page" alt="LeapMux sign-in screen showing Username input, Password and Passkey method selector, Password field, and Sign in button" caption="Sign in with a password, a passkey, or an administrator-configured OAuth/OIDC provider." >}}
 
@@ -37,6 +45,10 @@ When the Hub has SMTP configured, new non-admin accounts receive a 6-character v
 Sessions stay active for **7 days of inactivity** by default (sliding forward with each action; Hub administrators can adjust the duration). Use **Log out** in the user menu to end your session (hidden in local-IPC solo mode). Changing your password automatically signs out all of your *other* browser sessions and revokes your API and delegation tokens so compromised sessions lose access immediately.
 
 ## Passkeys and account recovery
+
+{{< tip-of-the-day >}}
+Register backup passkeys on multiple devices, and keep a verified email so Can’t sign in? can recover access.
+{{< /tip-of-the-day >}}
 
 ### Passkeys
 
@@ -67,6 +79,10 @@ Sensitive account changes (email, password, passkeys, unlinking providers, and e
 {{< /callout >}}
 
 ## Connected Apps
+
+{{< tip-of-the-day >}}
+Cut off a lost device in Preferences → Apps (`leapmux auth credentials`) immediately: Revoke ends one machine and Disconnect ends all.
+{{< /tip-of-the-day >}}
 
 External tools — including `leapmux auth login`, LeapMux Desktop, CI scripts, and custom integrations — access your account via scoped OAuth 2.1 credentials rather than your password. Even in **solo mode**, LeapMux enforces every granted scope on callers presenting an app credential.
 

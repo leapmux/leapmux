@@ -85,9 +85,9 @@ type kimiSessionState struct {
 
 // kimiStoredSessions is Kimi Code's Provider.ListStoredSessions.
 func kimiStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
+	workingDir := q.WorkingDir
 	root := kimiDataRoot(q)
-	if workingDir == "" || root == "" {
+	if strings.TrimSpace(workingDir) == "" || root == "" {
 		return nil, nil
 	}
 	dir := filepath.Join(root, "sessions", kimiWorkDirKey(workingDir))

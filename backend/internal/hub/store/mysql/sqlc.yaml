@@ -165,6 +165,10 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/internal/hub/keystore"
               type: "Ciphertext"
+          - column: "workspace_creation_requests.original_title"
+            go_type:
+              import: "github.com/leapmux/leapmux/internal/hub/keystore"
+              type: "Ciphertext"
           - column: "workspace_sections.name"
             go_type:
               import: "github.com/leapmux/leapmux/internal/hub/keystore"

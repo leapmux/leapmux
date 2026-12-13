@@ -25,6 +25,10 @@ This matrix is generated directly from LeapMux's automated end-to-end (E2E) capa
 
 ## Detected CLI executables
 
+{{< tip-of-the-day >}}
+Missing a provider in the Agent launcher? Check that its CLI resolves on the Worker’s login-shell `PATH` or as a shell profile function.
+{{< /tip-of-the-day >}}
+
 Each Worker probes `PATH` (and login-shell profiles when `--use-login-shell` is enabled) for these executable names. If a provider does not appear in the picker, confirm that the listed command resolves on that Worker.
 
 {{< agent-commands >}}

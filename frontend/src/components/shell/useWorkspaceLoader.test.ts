@@ -255,6 +255,63 @@ describe('useWorkspaceLoader', () => {
     expect(workspaceStore.state.workspaces.map(w => w.id)).toEqual(['new'])
   })
 
+  it('retains the latest section failure until a successful retry', async () => {
+    const old = deferred<{ sections: never[], items: never[] }>()
+    mockListSections.mockReturnValueOnce(old.promise).mockRejectedValueOnce(new Error('offline'))
+    const { loader, sectionStore, dispose } = mount()
+    await loader.loadSections()
+    old.resolve({ sections: [], items: [] })
+    await settle()
+    expect(sectionStore.state.error).toContain('offline')
+    await loader.loadSections()
+    expect(sectionStore.state.error).toBeNull()
+    dispose()
+  })
+
+  it.each(['archived', 'failed'])('waits for the refresh that supersedes an archive read when it ends %s', async (result) => {
+    const { sectionStore, loader, dispose } = mount()
+    try {
+      await settle()
+      const old = deferred<{ sections: never[], items: never[] }>()
+      const latest = deferred<{ sections: never[], items: { workspaceId: string, sectionId: string }[] }>()
+      mockListSections.mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise)
+      const observe = vi.fn(() => ({
+        loading: sectionStore.state.loading,
+        error: sectionStore.state.error,
+        section: sectionStore.getSectionForWorkspace('ws'),
+      }))
+      const archive = loader.loadSections().then(observe)
+      const event = loader.loadSections()
+      old.resolve({ sections: [], items: [] })
+      await settle()
+      expect(observe).not.toHaveBeenCalled()
+      if (result === 'failed') {
+        latest.reject(new Error('offline'))
+      }
+      else {
+        latest.resolve({
+          sections: [],
+          items: [
+            { workspaceId: 'ws', sectionId: 'archive' },
+          ],
+        })
+      }
+      await event
+      expect(await archive).toEqual({
+        loading: false,
+        error: result === 'failed'
+          ? 'offline'
+          : null,
+        section: result === 'failed'
+          ? undefined
+          : 'archive',
+      })
+    }
+    finally {
+      dispose()
+    }
+  })
+
   it('keeps the newer section list when an older load answers last', async () => {
     const first = deferred<{ sections: never[], items: never[] }>()
     const second = deferred<{ sections: never[], items: never[] }>()

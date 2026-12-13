@@ -12,6 +12,7 @@ import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { workingTreeDeleteLabel } from '~/components/common/WorkingTree'
 import { TabBusyDetails } from '~/components/shell/TabBusyDetails'
 import { busyGroupList } from '~/components/shell/TabBusyDetails.css'
+import { statusBanner } from '~/components/shell/TabLauncher.css'
 import { WorkerDialogShell } from '~/components/shell/WorkerDialogShell'
 import { BranchSelect, createCheckoutSelection, partitionBranches, remoteCheckoutChoices } from '~/components/workspace/BranchSelect'
 import { resolveStampedBranch } from '~/components/workspace/branchStamp'
@@ -46,6 +47,7 @@ type ActivityCheck
     | { status: 'failed', tabs: BusyTab[], message: string }
 
 interface DeleteBranchDialogProps {
+  checkoutPinId?: string | undefined
   workerId: string
   /**
    * `git rev-parse --show-toplevel` of the branch group's working dir.
@@ -61,6 +63,8 @@ interface DeleteBranchDialogProps {
   isWorktree: boolean
   /** Snapshot of tabs in the branch group at dialog-open time. */
   tabs: Tab[]
+  liveTab?: (tab: Tab) => Tab | undefined
+  checkoutForTab?: (tab: Tab) => string
   /** The reviewed tab subtrees that a worktree close will retire. */
   affectedTabs?: readonly Tab[] | undefined
   closeWorktreeTabsKeeping: () => Promise<boolean>
@@ -114,6 +118,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // branch list together. Push refreshes that review through the same RPC.
   /* eslint-disable solid/reactivity -- dialog is locked to (workerId, gitToplevel) for its lifetime */
   const inspect = useDeleteBranchInspect({
+    checkoutPinId: props.checkoutPinId,
     workerId: props.workerId,
     gitToplevel: props.gitToplevel,
     onError: (err) => {
@@ -200,16 +205,22 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // DeleteBranchDialogProps contract, so a one-shot read is correct.
   // eslint-disable-next-line solid/reactivity
   const tabCounts = countAffectedTabs(props.affectedTabs ?? props.tabs)
-  // The dir the group shares, taken from any tab in it. `workingDir` is
-  // client-side metadata on the joined tab, so this needs no worker row -- which
-  // is what retires the old anchor-tab dance: an anchor's worker-side row could
-  // be absent (a FILE tab's lives in `worker_tab_payloads`, which a peer's close
-  // hard-deletes) and the push failed with "tab payload not found" even though a
-  // healthy sibling sat next to it. Every tab in a branch group shares the dir
-  // by construction, so there is nothing to prefer between them.
-  // Pin once — same one-shot rationale as tabCounts.
-  // eslint-disable-next-line solid/reactivity
-  const pushWorkingDir = props.tabs.find(t => t.workingDir)?.workingDir ?? ''
+  // A pinned path supplies no Push authority. Read the current owner at click time too.
+  const pushWorkingDir = () => {
+    for (const snapshot of props.tabs) {
+      const tab = props.liveTab
+        ? props.liveTab(snapshot)
+        : snapshot
+      if (!tab || tab.workerId !== props.workerId || tab.workspaceId !== snapshot.workspaceId || !tab.workingDir)
+        continue
+      const checkout = props.checkoutForTab
+        ? props.checkoutForTab(tab)
+        : tab.gitToplevel || tab.workingDir
+      if (checkout === props.gitToplevel)
+        return tab.workingDir
+    }
+    return ''
+  }
 
   const branchBlockedReason = createMemo(() => {
     const i = info()
@@ -389,6 +400,9 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       try {
         result = await workerGit.deleteBranch(props.workerId, {
           operationId,
+          ...(props.checkoutPinId
+            ? { checkoutPinId: props.checkoutPinId }
+            : {}),
           path: props.gitToplevel,
           branchToDelete: i.branchName,
           reviewedTip: i.reviewedTip,
@@ -463,24 +477,22 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
           <button type="button" class="outline" disabled={operationPending()} onClick={() => props.onClose()}>
             Cancel
           </button>
-          {/* The `pushWorkingDir` gate covers the edge where no tab in the
-              group has a dir yet — a branch row with nothing to push from. */}
-          <Show when={hasPushableWork(info()?.gitState) && pushWorkingDir}>
+          <Show when={hasPushableWork(info()?.gitState) && pushWorkingDir()}>
             <PushBranchButton
               workerId={props.workerId}
               workingDir={pushWorkingDir}
               gitState={info()?.gitState}
               onPushed={refreshAfterPush}
               onPendingChange={setPushPending}
-              disabled={pending() || branchReviewExpired()}
+              disabled={pending() || branchReviewExpired() || !pushWorkingDir()}
             />
           </Show>
           {/* The escape hatch for a refused or force-required removal, and the
               counterpart of the last-tab dialog's "Close anyway": the tabs are
               still closable even if the user keeps the worktree on disk. */}
-          <Show when={removalBlockedReason() || requiresForce()}>
+          <Show when={(removalBlockedReason() || requiresForce()) && props.tabs.length > 0}>
             <ConfirmButton
-              data-variant="danger"
+              class="outline"
               disabled={!canCloseWorktreeTabs()}
               onClick={handleCloseTabsKeepingWorktree}
             >
@@ -624,6 +636,11 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                   {hint()}
                 </div>
               )}
+            </Show>
+            <Show when={hasPushableWork(i().gitState) && !pushWorkingDir()}>
+              <p class={statusBanner}>
+                Open a tab in this checkout to push changes.
+              </p>
             </Show>
             {/* A push-then-refresh keeps `info()` non-null but kicks the
                 inspect RPC again. Without this indicator the dialog

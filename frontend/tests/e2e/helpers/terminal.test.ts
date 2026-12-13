@@ -97,12 +97,17 @@ describe('waitForTerminalReady', () => {
   it('types the marker again until the shell echoes it whole, and never types the marker itself', async () => {
     const typed: string[] = []
     let output = '$ '
+    const type = vi.fn(async (command: string) => {
+      typed.push(command)
+    })
+    const insertText = vi.fn(async (command: string) => {
+      typed.push(command)
+    })
     const terminalPage = {
       evaluate: async <R>(body: () => R) => body(),
       keyboard: {
-        type: async (command: string) => {
-          typed.push(command)
-        },
+        type,
+        insertText,
         press: async (key: string) => {
           const command = typed.at(-1)
           if (key !== 'Enter' || command === undefined)
@@ -122,6 +127,10 @@ describe('waitForTerminalReady', () => {
 
     await waitForTerminalReady(terminalPage)
 
+    // No prefix loss between the two quotes may leave the shell waiting
+    // for a closing quote on every subsequent line.
+    expect(type).not.toHaveBeenCalled()
+    expect(insertText).toHaveBeenCalledTimes(2)
     expect(typed).toHaveLength(2)
     const marker = typed[1]!.slice('echo '.length).replace('""', '')
     expect(marker).toMatch(/^RDY[0-9A-Z]+$/)

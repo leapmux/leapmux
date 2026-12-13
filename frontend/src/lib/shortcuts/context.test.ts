@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { deleteContext, evaluateWhen, getContext, registerLazyContext, resetContext, resetParseCache, setContext, unregisterLazyContext } from './context'
+import { canSatisfyWhen, deleteContext, evaluateWhen, getContext, registerLazyContext, resetContext, resetParseCache, setContext, unregisterLazyContext } from './context'
 
 afterEach(() => {
   resetContext()
@@ -300,5 +300,22 @@ describe('evaluateWhen', () => {
         : undefined)
       expect(evaluateWhen('x', getter)).toBe(true)
     })
+  })
+})
+
+describe('canSatisfyWhen', () => {
+  it('treats unspecified keys as satisfiable while enforcing fixed environment keys', () => {
+    expect(canSatisfyWhen(undefined, { platform: 'linux', isDesktop: false })).toBe(true)
+    expect(canSatisfyWhen('terminalFocused && platform == "mac"', { platform: 'mac', isDesktop: false })).toBe(true)
+    expect(canSatisfyWhen('terminalFocused && platform == "mac"', { platform: 'linux', isDesktop: false })).toBe(false)
+    expect(canSatisfyWhen('!dialogOpen && isDesktop', { platform: 'mac', isDesktop: true })).toBe(true)
+    expect(canSatisfyWhen('!dialogOpen && isDesktop', { platform: 'mac', isDesktop: false })).toBe(false)
+    expect(canSatisfyWhen('!isDesktop', { platform: 'mac', isDesktop: true })).toBe(false)
+    expect(canSatisfyWhen('!isDesktop', { platform: 'mac', isDesktop: false })).toBe(true)
+    expect(canSatisfyWhen('platform != "mac"', { platform: 'mac' })).toBe(false)
+    expect(canSatisfyWhen('platform != "mac"', { platform: 'windows' })).toBe(true)
+    expect(canSatisfyWhen('isDesktop || browserPaneFocused', { isDesktop: false })).toBe(true)
+    expect(canSatisfyWhen('isDesktop || platform == "mac"', { isDesktop: false, platform: 'linux' })).toBe(false)
+    expect(canSatisfyWhen('isDesktop || platform == "mac"', { isDesktop: false, platform: 'mac' })).toBe(true)
   })
 })

@@ -326,6 +326,10 @@ func OpTarget(op *leapmuxv1.CrdtOp) EntityRef {
 		return EntityRef{Kind: EntityKindFloatingWindow, WindowID: body.SetFloatingWindowRegister.GetWindowId()}
 	case *leapmuxv1.CrdtOp_TombstoneFloatingWindow:
 		return EntityRef{Kind: EntityKindFloatingWindow, WindowID: body.TombstoneFloatingWindow.GetWindowId()}
+	case *leapmuxv1.CrdtOp_AddCheckoutPin:
+		return EntityRef{Kind: EntityKindWorkspaceRoot, WorkspaceID: body.AddCheckoutPin.GetWorkspaceId()}
+	case *leapmuxv1.CrdtOp_RemoveCheckoutPin:
+		return EntityRef{Kind: EntityKindWorkspaceRoot, WorkspaceID: body.RemoveCheckoutPin.GetWorkspaceId()}
 	case *leapmuxv1.CrdtOp_CreateWorkspace:
 		return EntityRef{Kind: EntityKindWorkspaceRoot, WorkspaceID: body.CreateWorkspace.GetWorkspaceId()}
 	case *leapmuxv1.CrdtOp_TombstoneWorkspace:

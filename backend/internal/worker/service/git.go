@@ -704,11 +704,19 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// subprocesses on channel teardown.
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
+		pin, pinErr := svc.verifyPinnedGit(ctx, caller.UserID, r.GetCheckoutPinId(), dirPath)
+		if pinErr != nil {
+			sendFailedPrecondition(sender, pinErr.Error())
+			return
+		}
 		var resp *leapmuxv1.InspectBranchDeletionResponse
 		if r.GetPrepareWorktreeRemoval() {
-			resp, err = svc.inspectReviewedBranchDeletion(ctx, caller, dirPath)
+			resp, err = svc.inspectReviewedBranchDeletion(ctx, caller, dirPath, pin)
 		} else {
 			resp, err = svc.inspectBranchDeletion(ctx, dirPath)
+			if err == nil {
+				err = pin.verify(ctx)
+			}
 		}
 		if errors.Is(err, errDetachedBranchDeletion) {
 			sendFailedPrecondition(sender, "HEAD is detached. Check out a branch before deleting it.")
@@ -748,12 +756,12 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 					return
 				}
 			}
-			tabs, err := svc.inspectWorktreeLiveTabs(ctx, caller.UserID, dirPath)
+			review, err := svc.inspectWorktreeLiveTabs(ctx, caller.UserID, dirPath)
 			if err != nil {
 				sendInternalError(sender, err.Error())
 				return
 			}
-			sendProtoResponse(sender, &leapmuxv1.InspectWorktreeRemovalResponse{LiveTabs: tabs})
+			sendProtoResponse(sender, review)
 			return
 		}
 		if selectionID := r.GetRemovalSelectionId(); selectionID != "" {
@@ -801,7 +809,15 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// InspectBranchDeletion above.
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
+		pin, pinErr := svc.verifyPinnedGit(ctx, caller.UserID, r.GetCheckoutPinId(), dirPath)
+		if pinErr != nil {
+			sendFailedPrecondition(sender, pinErr.Error())
+			return
+		}
 		resp, err := svc.inspectBranchChange(ctx, dirPath)
+		if err == nil {
+			err = pin.verify(ctx)
+		}
 		if err != nil {
 			slog.Error("inspect branch change failed", "path", dirPath, "error", err)
 			sendInternalError(sender, err.Error())
@@ -835,6 +851,9 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// `worktree add` from a starting agent in the same repository would
 			// otherwise make one of the two fail on index.lock.
 			return svc.withRepoIndexLockForDir(ctx, dirPath, func(_ *gitPathInfo) error {
+				if _, err := svc.verifyPinnedGit(ctx, caller.UserID, r.GetCheckoutPinId(), dirPath); err != nil {
+					return err
+				}
 				return checkoutBranchInDir(ctx, dirPath, r.GetBranch())
 			})
 		})
@@ -864,6 +883,9 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// ran `add -A`/`commit`) surfaced a raw "Unable to create
 			// '.git/index.lock': File exists." as "Failed to create branch".
 			return svc.withRepoIndexLockForDir(ctx, dirPath, func(_ *gitPathInfo) error {
+				if _, err := svc.verifyPinnedGit(ctx, caller.UserID, r.GetCheckoutPinId(), dirPath); err != nil {
+					return err
+				}
 				return createBranchInDir(ctx, dirPath, r.GetNewBranch(), r.GetBaseBranch())
 			})
 		})

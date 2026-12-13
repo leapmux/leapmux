@@ -1,3 +1,4 @@
+import type { Launcher } from './useLauncher'
 import type { MobileOverlay } from '~/components/shell/MobileLayout'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
@@ -17,6 +18,7 @@ import { localStorageClearForTests } from '~/lib/browserStorage'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -175,6 +177,7 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   tabList: 'tabList',
   tabListDropTarget: 'tabListDropTarget',
   tab: 'tab',
+  selectTab: 'selectTab',
   tabDragging: 'tabDragging',
   tabIcon: 'tabIcon',
   tabText: 'tabText',
@@ -196,9 +199,12 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   sheetHeader: 'sheetHeader',
   sheetTitle: 'sheetTitle',
   sheetList: 'sheetList',
+  sheetContent: 'sheetContent',
   sheetRow: 'sheetRow',
   sheetRowLabel: 'sheetRowLabel',
   sheetEmpty: 'sheetEmpty',
+  sheetGripSpacer: 'sheetGripSpacer',
+  draftTabIcon: 'draftTabIcon',
 }))
 
 function noop() {}
@@ -316,6 +322,23 @@ describe('tabBar archived prop', () => {
     await fireEvent.click(nthOf(screen.getAllByTestId(`menu-new-agent-${AgentProvider.CODEX}`), 0))
 
     expect(onNewAgent).toHaveBeenCalledWith(AgentProvider.CODEX)
+  })
+
+  it('gives both available and loading quick providers their action names', () => {
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          newTab={{
+            ...defaultProps.newTab,
+            availableProviders: [AgentProvider.CLAUDE_CODE, AgentProvider.CODEX],
+            newAgentLoadingProvider: AgentProvider.CLAUDE_CODE,
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    expect(screen.getByTestId(`new-agent-button-${AgentProvider.CLAUDE_CODE}`)).toHaveAccessibleName('New Claude Code agent')
+    expect(screen.getByTestId(`new-agent-button-${AgentProvider.CODEX}`)).toHaveAccessibleName('New Codex agent')
   })
 
   it('lists the worker\'s shells in the more-menu and opens the clicked one', async () => {
@@ -967,8 +990,8 @@ describe('tabBar mobile variant', () => {
 
     const rows = screen.getAllByTestId('tab-sheet-row')
     expect(rows).toHaveLength(2)
-    expect(rows[0]).toHaveAttribute('aria-selected', 'true')
-    expect(rows[1]).toHaveAttribute('aria-selected', 'false')
+    expect(rows[0]?.querySelector('[role=tab]')).toHaveAttribute('aria-selected', 'true')
+    expect(rows[1]?.querySelector('[role=tab]')).toHaveAttribute('aria-selected', 'false')
     expect(rows[1]).toHaveTextContent('Terminal Liam')
     // The rows sit in a tablist, and the panel is exposed while open.
     expect(screen.getByTestId('tab-sheet-list')).toHaveAttribute('role', 'tablist')
@@ -1067,7 +1090,8 @@ describe('tabBar mobile variant', () => {
       'Menu',
       'Toggle workspaces',
       'tab-chip',
-      'collapsed-new-tab-button',
+      'New tab',
+      'More tab options',
       'Toggle files',
     ])
     expect(screen.queryByTestId('tab-bar-spacer')).toBeNull()
@@ -1077,7 +1101,8 @@ describe('tabBar mobile variant', () => {
     expect(barChromeLabels()).toEqual([
       'Menu',
       'Toggle workspaces',
-      'collapsed-new-tab-button',
+      'New tab',
+      'More tab options',
       'Toggle files',
     ])
     expect(screen.getByTestId('tab-bar-spacer')).toBeInTheDocument()
@@ -1254,7 +1279,7 @@ describe('tabBar mobile variant', () => {
         />
       </PreferencesProvider>
     ))
-    const close = within(screen.getByRole('tab', { name: /Saved report/ })).getByRole('button', { name: 'Close tab' })
+    const close = within(screen.getByRole('tab', { name: /Saved report/ }).parentElement!).getByRole('button', { name: 'Close tab' })
     close.focus()
     fireEvent.click(close, { detail })
     await waitFor(() => expect(screen.getByRole('tab', { name: /Agent Olivia/ })).toHaveFocus())
@@ -1274,7 +1299,7 @@ describe('tabBar mobile variant', () => {
         />
       </PreferencesProvider>
     ))
-    const close = within(screen.getByRole('tab', { name: /Saved report/ })).getByRole('button', { name: 'Close tab' })
+    const close = within(screen.getByRole('tab', { name: /Saved report/ }).parentElement!).getByRole('button', { name: 'Close tab' })
     const other = screen.getByRole('button', { name: 'Other action' })
     close.focus()
     fireEvent.click(close, { detail: 1 })
@@ -1560,4 +1585,170 @@ describe('tabBar click after drag', () => {
     expect(onSelect, 'the suppression lasts exactly one click').toHaveBeenCalledOnce()
     expect(onSelect.mock.calls[0]?.[0].id).toBe('a1')
   })
+})
+
+it('roves over local and real items without activating or making the draft draggable', () => {
+  const drafts = createDraftTabStore()
+  const tabs = [
+    makeTab(TabType.AGENT, 'a'),
+    makeTab(TabType.TERMINAL, 'b'),
+  ]
+  const draft = drafts.openDraft({ tileId: 'tile-1', workspaceId: 'ws' }, tabs, 'a')
+  const close = vi.fn()
+  const onSelect = vi.fn()
+  const openDraft = vi.fn()
+  const openBrowser = vi.fn()
+  const launcher = { drafts, close } as unknown as Launcher
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={tabs}
+        activeTabKey={`${TabType.AGENT}:a`}
+        launcher={launcher}
+        onSelect={onSelect}
+        newTab={{ ...defaultProps.newTab, onNewAgentAdvanced: openDraft, onNewBrowser: openBrowser }}
+      />
+    </PreferencesProvider>
+  ))
+  const rows = screen.getAllByRole('tab')
+  expect(rows).toHaveLength(3)
+  expect(rows.map(row => row.tabIndex)).toEqual([-1, 0, -1])
+  expect(rows[1]).toHaveTextContent('New tab')
+  expect(screen.getByTestId('draft-tab').querySelector('[data-testid="tab-drag-handle"]')).toBeNull()
+  fireEvent.keyDown(rows[1]!, { key: 'ArrowRight' })
+  expect(rows[2]).toHaveFocus()
+  expect(onSelect).not.toHaveBeenCalled()
+  fireEvent.keyDown(rows[2]!, { key: 'Home' })
+  expect(rows[0]).toHaveFocus()
+  fireEvent.click(rows[0]!)
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(tabs[0])
+  fireEvent.click(rows[1]!)
+  expect(drafts.selected('tile-1')?.id).toBe(draft.id)
+  fireEvent.keyDown(rows[1]!, { key: 'Delete' })
+  expect(close).toHaveBeenCalledExactlyOnceWith(draft, expect.any(Function))
+  fireEvent.click(screen.getAllByTestId('new-tab-button')[0]!)
+  expect(openDraft).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getAllByRole('menuitem', { name: /^Browser/ })[0]!)
+  expect(openBrowser).toHaveBeenCalledOnce()
+})
+
+it('keeps focus inside the open mobile sheet after deleting its selected local draft', async () => {
+  const drafts = createDraftTabStore()
+  const tabs = [
+    makeTab(TabType.AGENT, 'a', 'Agent A'),
+    makeTab(TabType.TERMINAL, 'b', 'Terminal B'),
+  ]
+  const draft = drafts.openDraft({ tileId: 'tile-1', workspaceId: 'ws-1' }, tabs, 'a')
+  const [active, setActive] = createSignal(tabKey(tabs[0]!))
+  const close = vi.fn((d: typeof draft, onClosed?: () => void) => {
+    drafts.closeDraft(d.id, tabs, tab => setActive(tabKey(tab)))
+    onClosed?.()
+  })
+  const workerClose = vi.fn()
+  const mobile = createMobileOverlayState()
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={tabs}
+        activeTabKey={active()}
+        launcher={{ drafts, close } as unknown as Launcher}
+        onClose={workerClose}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  fireEvent.click(screen.getByTestId('tab-chip'))
+  const sheet = within(screen.getByTestId('tab-sheet'))
+  expect(sheet.getByTestId('tab-sheet-title')).toHaveTextContent('3 Tabs')
+  const row = sheet.getByRole('tab', { name: 'New tab' })
+  await waitFor(() => expect(row).toHaveFocus())
+  fireEvent.keyDown(row, { key: 'Delete' })
+  await waitFor(() => expect(sheet.getByRole('tab', { name: 'Terminal B' })).toHaveFocus())
+  expect(close.mock.calls[0]?.[0]).toBe(draft)
+  expect(workerClose).not.toHaveBeenCalled()
+  expect(mobile.overlay()).toBe('sheet')
+})
+
+it('offers frozen recovery in the mobile sheet with a hidden pending Browser launch', async () => {
+  const drafts = createDraftTabStore()
+  const draft = drafts.openDraft({
+    tileId: 'tile-1',
+    workspaceId: 'ws-1',
+    mode: 'browser',
+    workerId: 'host',
+  })
+  drafts.edit(draft.id, { url: 'http://example.test/', networkWorkerId: 'route' })
+  const retry = vi.fn(async () => false)
+  drafts.originFor(draft).onPrepared('published', TabType.BROWSER, 'host', retry)
+  drafts.fail(draft.id, 'Connection lost', false)
+  drafts.closeDraft(draft.id)
+  const mobile = createMobileOverlayState()
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        launcher={{
+          drafts,
+          workspaceBlock: () => undefined,
+          workspaceLabel: (id: string) => id,
+        } as unknown as Launcher}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  fireEvent.click(screen.getByTestId('tab-chip'))
+  const sheet = within(screen.getByTestId('tab-sheet'))
+  expect(sheet.getByTestId('tab-sheet-title')).toHaveTextContent('0 Tabs')
+  expect(sheet.getByText('Pending launches (1)')).toBeVisible()
+  expect(sheet.getByText('http://example.test/')).toBeVisible()
+  expect(sheet.getByText(/Host Worker: host/)).toBeVisible()
+  expect(sheet.getByText(/Network Worker: route/)).toBeVisible()
+  expect(sheet.queryByText('Scratch')).toBeNull()
+  fireEvent.click(sheet.getByRole('button', { name: 'Retry same launch' }))
+  expect(retry).toHaveBeenCalledOnce()
+})
+
+it('restores a surviving mobile control when closing the final draft dismisses the sheet', async () => {
+  const drafts = createDraftTabStore()
+  drafts.openDraft({ tileId: 'tile-1', workspaceId: 'ws-1' })
+  const mobile = createMobileOverlayState()
+  const close = (draft: Parameters<Launcher['close']>[0], onClosed?: () => void) => {
+    drafts.closeDraft(draft.id)
+    onClosed?.()
+  }
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        launcher={{ drafts, close } as unknown as Launcher}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  const trigger = screen.getByTestId('tab-chip')
+  trigger.focus()
+  fireEvent.click(trigger)
+  const row = within(screen.getByTestId('tab-sheet')).getByRole('tab', { name: 'New tab' })
+  await waitFor(() => expect(row).toHaveFocus())
+  fireEvent.keyDown(row, { key: 'Delete' })
+  await waitFor(() => expect(screen.getByTestId('new-tab-button')).toHaveFocus())
+  expect(mobile.overlay()).not.toBe('sheet')
+  expect(trigger.isConnected).toBe(false)
 })

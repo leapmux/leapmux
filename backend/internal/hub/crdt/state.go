@@ -85,6 +85,19 @@ func PruneTombstonesAtOrBelow(state *leapmuxv1.UserCrdtState, watermark *leapmux
 			pruned++
 		}
 	}
+	for wsID, ws := range state.GetWorkspaces() {
+		var copyWS *leapmuxv1.WorkspaceContentsRecord
+		for pinID, pin := range ws.GetPins() {
+			if removed := pin.GetRemovedAt(); !HLCIsZero(removed) && HLCCmp(removed, watermark) <= 0 {
+				if copyWS == nil {
+					copyWS = proto.CloneOf(ws)
+					state.Workspaces[wsID] = copyWS
+				}
+				delete(copyWS.Pins, pinID)
+				pruned++
+			}
+		}
+	}
 	return pruned
 }
 
@@ -151,6 +164,22 @@ func Apply(state *leapmuxv1.UserCrdtState, op *leapmuxv1.CrdtOp) {
 		applySetFloatingWindowRegister(state, body.SetFloatingWindowRegister, canon)
 	case *leapmuxv1.CrdtOp_TombstoneFloatingWindow:
 		applyTombstoneFloatingWindow(state, body.TombstoneFloatingWindow, canon)
+	case *leapmuxv1.CrdtOp_AddCheckoutPin:
+		add := body.AddCheckoutPin
+		ws := state.Workspaces[add.GetWorkspaceId()]
+		if ws == nil || ws.Pins[add.GetPinId()] != nil {
+			return
+		}
+		if ws.Pins == nil {
+			ws.Pins = make(map[string]*leapmuxv1.CheckoutPin)
+		}
+		ws.Pins[add.GetPinId()] = &leapmuxv1.CheckoutPin{WorkerId: add.GetWorkerId(), AddedAt: HLCClone(canon)}
+	case *leapmuxv1.CrdtOp_RemoveCheckoutPin:
+		remove := body.RemoveCheckoutPin
+		pin := state.Workspaces[remove.GetWorkspaceId()].GetPins()[remove.GetPinId()]
+		if pin != nil && HLCCmp(canon, pin.RemovedAt) > 0 {
+			pin.RemovedAt = HLCClone(canon)
+		}
 	case *leapmuxv1.CrdtOp_CreateWorkspace:
 		applyCreateWorkspace(state, body.CreateWorkspace)
 	case *leapmuxv1.CrdtOp_TombstoneWorkspace:
@@ -662,9 +691,8 @@ func CloneStateForBatch(pre *leapmuxv1.UserCrdtState, batch []*leapmuxv1.CrdtOp)
 		}
 		for id := range touched.workspaces {
 			if ws, ok := out.Workspaces[id]; ok {
-				// WorkspaceContentsRecord is a thin struct (no LWW
-				// envelopes), proto.Clone is overkill but works.
-				out.Workspaces[id] = proto.Clone(ws).(*leapmuxv1.WorkspaceContentsRecord)
+				// Pin updates mutate nested records in the working copy.
+				out.Workspaces[id] = proto.CloneOf(ws)
 			}
 		}
 	}

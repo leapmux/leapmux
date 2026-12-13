@@ -1,7 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { hideNativeScrollbar } from '~/styles/scrollbar'
 import { clippedText } from '~/styles/shared.css'
-import { headerHeightPx, motion } from '~/styles/tokens'
+import { bodyContentHeight, headerHeightPx, motion } from '~/styles/tokens'
 
 export const tooltipTrigger = style({
   display: 'inline-flex',
@@ -58,7 +58,7 @@ export const tab = style({
     },
   },
   'selectors': {
-    '&[aria-selected="true"]': {
+    '&[data-selected="true"]': {
       color: 'var(--foreground)',
       borderBottomColor: 'var(--primary)',
     },
@@ -399,6 +399,12 @@ export const sheetPanelClip = style({
   left: 0,
   right: 0,
   zIndex: 102,
+  display: 'flex',
+  flexDirection: 'column',
+  // The percentage is the bar's height, which also sets the sheet's top.
+  // The body already reserves the top inset in its keyboard-aware height.
+  maxHeight: `calc(${bodyContentHeight} - 100% - env(safe-area-inset-bottom, 0px))`,
+  boxSizing: 'border-box',
   overflow: 'hidden',
   pointerEvents: 'none',
   paddingBottom: 'var(--space-4)',
@@ -407,7 +413,10 @@ export const sheetPanelClip = style({
 export const sheetPanel = style({
   'display': 'flex',
   'flexDirection': 'column',
+  'minHeight': 0,
   'maxHeight': '65dvh',
+  'paddingLeft': 'env(safe-area-inset-left, 0px)',
+  'paddingRight': 'env(safe-area-inset-right, 0px)',
   'backgroundColor': 'var(--card)',
   'borderTop': '1px solid var(--border)',
   'borderBottomLeftRadius': 'var(--radius-large)',
@@ -442,7 +451,7 @@ export const sheetTitle = style({
   color: 'var(--muted-foreground)',
 })
 
-export const sheetList = style({
+export const sheetContent = style({
   minHeight: 0,
   overflowY: 'auto',
   overscrollBehavior: 'contain',
@@ -450,6 +459,9 @@ export const sheetList = style({
   // Swipe = native vertical scroll. The drag grips opt out with their own
   // `touch-action: none`, which is what keeps scroll and drag from racing.
   touchAction: 'pan-y',
+})
+
+export const sheetList = style({
   // `role="tablist"` pulls in Oat's global pill styling (inline-flex, gap,
   // muted background, rounded corners) — this list is a plain full-bleed
   // column, so every one of those is overridden here.
@@ -482,7 +494,7 @@ export const sheetRow = style({
   fontSize: 'var(--text-7)',
   cursor: 'pointer',
   selectors: {
-    '&[aria-selected="true"]': {
+    '&[data-selected="true"]': {
       color: 'var(--foreground)',
       backgroundColor: 'var(--secondary)',
     },
@@ -517,4 +529,31 @@ export const sheetEmpty = style({
   padding: 'var(--space-4)',
   color: 'var(--muted-foreground)',
   textAlign: 'center',
+})
+
+export const selectTab = style({
+  'all': 'unset',
+  'display': 'inline-flex',
+  'flex': '1 1 auto',
+  'alignItems': 'center',
+  'gap': 'inherit',
+  'minWidth': 0,
+  'cursor': 'pointer',
+  ':focus-visible': { outline: '2px solid var(--ring)', outlineOffset: '-2px' },
+})
+
+/** Matches DragHandle's 24px slot so non-draggable draft rows align with real tabs in TabSheet. */
+export const sheetGripSpacer = style({
+  width: '24px',
+  flexShrink: 0,
+})
+
+export const draftTabIcon = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+  width: '16px',
+  height: '16px',
+  color: 'var(--muted-foreground)',
 })

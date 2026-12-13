@@ -1,9 +1,10 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
+import { openAgentViaAPI } from './helpers/api'
 import { boxCenter, dragSidebarLeafTo } from './helpers/drag'
 import { tabbarLabels } from './helpers/tabLabels'
-import { agentTabs, expandWorkspaceRow, expectAgentTabCount, sidebarLeafIds, sidebarLeafLabels, sidebarLeaves, waitForLayoutSave, waitForWorkspaceReady, workspaceRow } from './helpers/ui'
-import { createWorkspaceWithAgentsViaAPI, showWorkspaceWithAgents } from './helpers/workspace'
+import { agentTabs, createAndReopenEmptyWorkspace, expandWorkspaceRow, expectAgentTabCount, openAppAs, sidebarLeafIds, sidebarLeafLabels, sidebarLeaves, waitForLayoutSave, waitForWorkspaceReady, workspaceRow } from './helpers/ui'
+import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
 /**
  * Regression: dragging a tab from a non-active workspace's expanded
@@ -54,9 +55,9 @@ test.describe('Cross-workspace sidebar drag preserves title and icon', () => {
 
     // Show wsB, the destination. In the original report, the target
     // workspace was active at the time of the drag.
-    const { workspaceId: wsB } = await showWorkspaceWithAgents(page, leapmuxServer, 'Drag Target', {
-      agentTitles: [wsBTitle],
-    })
+    await openAppAs(page, leapmuxServer.adminToken)
+    const wsB = await createAndReopenEmptyWorkspace(page, 'Drag Target')
+    await openAgentViaAPI(leapmuxServer, wsB, undefined, { title: wsBTitle })
     await agentTabs(page).first().waitFor()
     // Poll: the title is worker-side metadata, fetched asynchronously after
     // the tab itself renders from the CRDT projection. A one-shot read races
@@ -128,9 +129,9 @@ test.describe('Cross-workspace sidebar drag preserves title and icon', () => {
     await expect.poll(() => sidebarLeafIds(page, wsB)).toContain(wsAAgentId)
     // wsAAgentId must not appear back under wsA's sidebar section
     // after refresh — the move op committed to the hub, so the CRDT
-    // projection that the reload builds no longer places it under wsA. The
-    // reload restores wsA as expanded, so a bare chevron click would collapse it.
-    await expandWorkspaceRow(page, wsA)
+    // projection that the reload builds no longer places it under wsA.
+    // A confirmed empty workspace has no disclosure to expand.
+    await expect(workspaceRow(page, wsA).getByText('Empty', { exact: true })).toBeVisible()
     expect(await sidebarLeafIds(page, wsA)).toEqual([])
   })
 })

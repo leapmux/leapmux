@@ -26,11 +26,26 @@ export function createSectionStore() {
     loaded: false,
   })
 
+  let account = 0
+  let itemsRevision = 0
+
   return {
     state,
 
+    captureSectionAccount() {
+      const captured = account
+      return () => captured === account
+    },
+
+    captureItemsRevision() {
+      const captured = itemsRevision
+      return () => captured === itemsRevision
+    },
+
     /** Clear account-owned data before loading another account. */
     reset() {
+      account++
+      itemsRevision++
       setState({
         sections: [],
         items: [],
@@ -45,6 +60,7 @@ export function createSectionStore() {
     },
 
     setItems(items: SectionItem[]) {
+      itemsRevision++
       setState('items', items)
     },
 
@@ -52,7 +68,7 @@ export function createSectionStore() {
       setState('loading', loading)
     },
 
-    /** Marks that a load attempt has completed; never goes back to false. */
+    /** Marks that a load attempt has completed; reset clears it for the next account. */
     markLoaded() {
       setState('loaded', true)
     },

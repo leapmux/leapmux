@@ -35,10 +35,11 @@ var junieLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Agent
 // The effort axis uses the well-known `effort` ID.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_JUNIE,
-		Plugin:   junieProvider{},
-		Start:    Start,
-		Locator:  junieLocator,
+		Directories: agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true},
+		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_JUNIE,
+		Plugin:      junieProvider{},
+		Start:       Start,
+		Locator:     junieLocator,
 		// Models come from Junie's custom-model profiles and its account.
 		// The session reports the catalog through the `model` config option with decorated wire IDs.
 		// NormalizeModelID converts each decorated wire ID to its profile ID.

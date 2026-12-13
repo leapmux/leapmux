@@ -353,20 +353,21 @@ func hasSessionCapability(raw json.RawMessage) bool {
 }
 
 // readSessionCapabilities reports whether an initialize response advertises
-// session/close and session/fork under `agentCapabilities.sessionCapabilities`.
-// Each capability is an object, so an absent member, `null`, and `false` all mean no.
-func readSessionCapabilities(initializeResponse []byte) (closeSupported, forkSupported bool) {
+// session close, fork and additional directories. Only an object explicitly
+// advertises support for additional directories.
+func readSessionCapabilities(initializeResponse []byte) (closeSupported, forkSupported, additionalDirectories bool) {
 	var response struct {
 		AgentCapabilities struct {
 			SessionCapabilities struct {
-				Close json.RawMessage `json:"close"`
-				Fork  json.RawMessage `json:"fork"`
+				AdditionalDirectories json.RawMessage `json:"additionalDirectories"`
+				Close                 json.RawMessage `json:"close"`
+				Fork                  json.RawMessage `json:"fork"`
 			} `json:"sessionCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 	if json.Unmarshal(initializeResponse, &response) != nil {
-		return false, false
+		return false, false, false
 	}
 	caps := response.AgentCapabilities.SessionCapabilities
-	return hasSessionCapability(caps.Close), hasSessionCapability(caps.Fork)
+	return hasSessionCapability(caps.Close), hasSessionCapability(caps.Fork), len(caps.AdditionalDirectories) > 0 && caps.AdditionalDirectories[0] == '{'
 }

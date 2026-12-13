@@ -368,7 +368,7 @@ func TestPlanExecutionRestart_MintsAControlSocket(t *testing.T) {
 	rec.install(svc)
 	seedOpenAgent(t, svc, "agent-1", true)
 
-	require.NoError(t, svc.initiatePlanExecutionRestart("agent-1", "acceptEdits", requireAgentRow(t, svc, "agent-1")))
+	require.NoError(t, svc.initiatePlanExecutionRestart(requireAgentRow(t, svc, "agent-1").ID, "acceptEdits"))
 
 	assert.Contains(t, rec.envFor("agent-1"), "LEAPMUX_CONTROL_TOKEN=token-1")
 }
@@ -386,7 +386,7 @@ func TestPlanExecutionRestart_MissingIdentityRefusesTheSpawn(t *testing.T) {
 	rec.install(svc)
 	seedOpenAgent(t, svc, "agent-1", true)
 
-	require.Error(t, svc.initiatePlanExecutionRestart("agent-1", "acceptEdits", requireAgentRow(t, svc, "agent-1")))
+	require.Error(t, svc.initiatePlanExecutionRestart(requireAgentRow(t, svc, "agent-1").ID, "acceptEdits"))
 
 	assert.Empty(t, rec.ids(), "no process may start when its control socket cannot be scoped to a user")
 	assert.Empty(t, requireAgentRow(t, svc, "agent-1").AgentSessionID,

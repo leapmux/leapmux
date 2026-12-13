@@ -6,19 +6,7 @@ import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
-import {
-  assistantBubbles,
-  directoryGroupRow,
-  expandWorkspaceRow,
-  loginViaToken,
-  needsAttentionRows,
-  needsAttentionSectionHeader,
-  openWorkspace,
-  sidebarSectionHeader,
-  viewersGroupRow,
-  workspaceChildren,
-  workspaceRow,
-} from './helpers/ui'
+import { assistantBubbles, directoryGroupRow, expandWorkspaceRow, loginViaToken, needsAttentionRows, needsAttentionSectionHeader, openWorkspace, selectedTabRow, sidebarSectionHeader, viewersGroupRow, workspaceChildren, workspaceRow } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
 test.describe('unified flat places and needs attention section', () => {
@@ -85,7 +73,7 @@ test.describe('unified flat places and needs attention section', () => {
     })
     const summaryBubble = assistantBubbles(page).filter({ hasText: 'Here is the summary' })
     await summaryBubble.getByRole('button', { name: 'Turn into artifact' }).click()
-    const artifactTab = page.getByRole('tab', { name: 'CSV table Close tab', selected: true, exact: true })
+    const artifactTab = selectedTabRow(page, 'CSV table')
     await expect(artifactTab).toBeVisible()
     const artifactTabId = (await artifactTab.getAttribute('data-tab-id'))!
     expect(artifactTabId).toBeTruthy()

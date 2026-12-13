@@ -36,6 +36,10 @@ leapmux skill install leapmux leapmux-delegate
 
 ## Prompt your coordinator agent
 
+{{< tip-of-the-day >}}
+Install Agent Skills and type `/leapmux-delegate` to split a task across parallel agents in isolated worktrees with auto-steering.
+{{< /tip-of-the-day >}}
+
 If you installed `leapmux-delegate`, open one coordinator agent in your repository and invoke `/leapmux-delegate`:
 
 ```text
@@ -51,6 +55,10 @@ The skill starts or reuses the coordinator's request watcher before opening the 
 {{< screenshot src="coding-agent-chat" alt="LeapMux coding agent chat streaming inline Edit diffs and permission prompts across Claude Code, Antigravity, and Codex tabs" caption="Each parallel agent streams tool calls, inline diffs, and permission prompts in its own tab and worktree." >}}
 
 ## Run the same workflow from the CLI
+
+{{< tip-of-the-day >}}
+Wait on parallel agents without polling: run `leapmux agent wait children --any` to wake as soon as the first child settles.
+{{< /tip-of-the-day >}}
 
 You can also drive all three agents from a shell or script inside your repository root. First create `$LEAPMUX_DIR/tmp/` and write each assignment to a file so multiline briefs never break shell quoting. LeapMux sets `LEAPMUX_DIR` in each agent and terminal that it starts, and adds the `.leapmux` categories, `tmp` among them, to `.git/info/exclude`:
 
@@ -106,6 +114,10 @@ leapmux agent approve "$BLOCKED_AGENT" "$REQUEST"
 ```
 
 ## Inspect diffs and merge the results
+
+{{< tip-of-the-day >}}
+Close CLI agent tabs with `--worktree discard` after merging, or `--worktree keep` so removing the last tab never deletes your branch.
+{{< /tip-of-the-day >}}
 
 Never merge based on an agent's summary alone. Review each worktree's changes in the right-hand **Files** sidebar or from the command line:
 

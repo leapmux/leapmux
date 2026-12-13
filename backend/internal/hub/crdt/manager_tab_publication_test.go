@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -132,6 +133,144 @@ func TestPublishTab_ResolvesInsertionAndSerializesConcurrentCalls(t *testing.T) 
 	assert.Greater(t, middle.GetPublished().GetPosition(), first.GetPublished().GetPosition())
 	assert.Less(t, middle.GetPublished().GetPosition(), last.GetPublished().GetPosition())
 	assert.Len(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), 3)
+	insert := func(tab, anchor string, where leapmuxv1.TabInsertion) *leapmuxv1.PublishTabResponse {
+		req := publicationRequest(tab)
+		req.Creation.Placement.RelativeTabId = anchor
+		req.Creation.Placement.Insertion = where
+		reply, err := manager.PublishTab(t.Context(), "worker", req, nil)
+		require.NoError(t, err)
+		return reply
+	}
+	require.NotNil(t, insert("missing", "unknown", leapmuxv1.TabInsertion_TAB_INSERTION_AFTER).GetRejected())
+	require.NotNil(t, insert("second", "first", leapmuxv1.TabInsertion_TAB_INSERTION_AFTER).GetPublished())
+	require.NotNil(t, insert("third", "middle", leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE).GetPublished())
+	tabs := manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
+	require.Len(t, tabs, 5)
+	for _, pair := range [][2]string{{"first", "second"}, {"second", "third"}, {"third", "middle"}, {"middle", "last"}} {
+		assert.Less(t, tabs[pair[0]].GetPosition().GetValue(), tabs[pair[1]].GetPosition().GetValue())
+	}
+}
+
+type heldPublicationAuth struct {
+	allowAll
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (a heldPublicationAuth) CanUseWorker(ctx context.Context, workerID, _ string) (bool, error) {
+	if workerID != "second-worker" {
+		return true, nil
+	}
+	select {
+	case <-a.reached:
+	default:
+		close(a.reached)
+	}
+	select {
+	case <-a.release:
+		return true, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func TestPublishTab_CompetingAfterRequestsUseCommitOrder(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		auth := heldPublicationAuth{reached: make(chan struct{}), release: make(chan struct{})}
+		releaseSecond := sync.OnceFunc(func() { close(auth.release) })
+		defer releaseSecond()
+		manager, _, _ := runManager(t, "user-1", auth, 1000)
+		seedRootInternal(t, manager, "ws", "root")
+
+		for _, tabID := range []string{"anchor", "last"} {
+			response, err := manager.PublishTab(t.Context(), "worker", publicationRequest(tabID), nil)
+			require.NoError(t, err)
+			require.NotNil(t, response.GetPublished())
+		}
+
+		type publicationResult struct {
+			response *leapmuxv1.PublishTabResponse
+			err      error
+		}
+		firstLaunchStarted := make(chan struct{})
+		firstWorkerReady := make(chan struct{})
+		firstResult := make(chan publicationResult, 1)
+		secondResult := make(chan publicationResult, 1)
+		afterAnchor := func(tabID string) *leapmuxv1.TabPublication {
+			request := publicationRequest(tabID)
+			request.Creation.Placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_AFTER
+			request.Creation.Placement.RelativeTabId = "anchor"
+			return request
+		}
+		firstRequest := afterAnchor("first-launched")
+		secondRequest := afterAnchor("second-launched")
+		go func() {
+			// The first Worker receives its launch intent before the second,
+			// but prepares its resource more slowly.
+			close(firstLaunchStarted)
+			select {
+			case <-firstWorkerReady:
+			case <-t.Context().Done():
+				return
+			}
+			response, err := manager.PublishTab(t.Context(), "worker", firstRequest, nil)
+			firstResult <- publicationResult{response: response, err: err}
+		}()
+		<-firstLaunchStarted
+		go func() {
+			response, err := manager.PublishTab(t.Context(), "second-worker", secondRequest, nil)
+			secondResult <- publicationResult{response: response, err: err}
+		}()
+		select {
+		case <-auth.reached:
+		case result := <-secondResult:
+			t.Fatalf("second launch returned before validation: %v", result)
+		}
+
+		// The second publication has resolved its position and is in validation.
+		// Queue the first publication while the second remains uncommitted.
+		close(firstWorkerReady)
+		synctest.Wait()
+		assert.Len(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), 2)
+		select {
+		case result := <-firstResult:
+			t.Fatalf("first launch returned before the second could commit: %v", result)
+		default:
+		}
+		releaseSecond()
+
+		first, second := <-firstResult, <-secondResult
+		require.NoError(t, first.err)
+		require.NoError(t, second.err)
+		tabs := manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
+		require.Len(t, tabs, 4)
+		previousPosition := ""
+		for _, tabID := range []string{"anchor", "first-launched", "second-launched", "last"} {
+			require.Contains(t, tabs, tabID)
+			position := tabs[tabID].GetPosition().GetValue()
+			require.Greater(t, position, previousPosition, "position for %s", tabID)
+			previousPosition = position
+		}
+		for _, launch := range []struct {
+			request  *leapmuxv1.TabPublication
+			reply    *leapmuxv1.PublishTabResponse
+			workerID string
+		}{
+			{firstRequest, first.response, "worker"},
+			{secondRequest, second.response, "second-worker"},
+		} {
+			published := launch.reply.GetPublished()
+			tabID := launch.request.GetCreation().GetTabId()
+			require.NotNil(t, published)
+			assert.Equal(t, tabID, published.GetTab().GetTabId())
+			assert.Equal(t, "root", published.GetTileId())
+			assert.Equal(t, tabs[tabID].GetPosition().GetValue(), published.GetPosition())
+			replay, err := manager.PublishTab(t.Context(), launch.workerID, launch.request, nil)
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(launch.reply, replay), "replay for %s", tabID)
+		}
+	})
 }
 
 func TestPublishTab_FirstLeafUsesVisibleGridOrder(t *testing.T) {

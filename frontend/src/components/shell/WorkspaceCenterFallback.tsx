@@ -1,72 +1,76 @@
 import type { Component } from 'solid-js'
-import Plus from 'lucide-solid/icons/plus'
-import { Show } from 'solid-js'
-import { Icon } from '~/components/common/Icon'
+import type { Launcher } from './useLauncher'
+import type { LayoutRetry } from './useWorkspaceCreation'
+import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { createRepoGitStore } from '~/stores/repoGit.store'
+import type { TabView } from '~/stores/tabView'
+import { createMemo, Show } from 'solid-js'
 import { StartupErrorBody } from '~/components/common/StartupPanel'
-import { ThemeChooser } from '~/components/common/ThemeChooser'
-import { useThemeChooser } from '~/components/common/useThemeChooser'
-import { getShortcutHintsText } from '~/lib/shortcuts/display'
-import { themeStore } from '~/lib/themeStore'
 import * as styles from './AppShell.css'
+import { TabLauncher } from './TabLauncher'
 
 interface WorkspaceCenterFallbackProps {
   /** True when no workspace is selected. */
   noWorkspace: boolean
   /** The watchdog fired and the bootstrap still has not delivered a workspace. */
   bootstrapTimedOut: boolean
-  onNewWorkspace: () => void
+  layoutRetry?: LayoutRetry | undefined
+  launcher: Launcher
+  view: TabView
+  repoGitStore: ReturnType<typeof createRepoGitStore>
+  activity: (id: string) => AgentActivityState | undefined
 }
 
 /**
- * What the center panel shows when there is no workspace to tile: the
- * no-workspace empty state (a create-workspace affordance), or — for a
- * workspace whose state never arrived — the bootstrap watchdog's report.
- * With neither flag set nothing renders: silence is only right while the
- * workspace can still arrive.
- *
- * Extracted from DesktopLayout's fallback arm so the mobile shell can
- * render the identical states instead of a blank panel.
+ * Both layouts show the same welcome launcher and bootstrap failures. Only
+ * this window has the receipt for a creation it just confirmed.
  */
 export const WorkspaceCenterFallback: Component<WorkspaceCenterFallbackProps> = (props) => {
-  const themeBinding = useThemeChooser()
+  const welcomeDraft = createMemo(() => (props.noWorkspace
+    ? props.launcher.welcomeDraft()
+    : undefined))
   return (
     <Show
       when={props.noWorkspace}
       fallback={(
-        <Show when={props.bootstrapTimedOut}>
-          <div class={styles.emptyTileActions} data-testid="workspace-bootstrap-failed">
-            <StartupErrorBody
-              title="Couldn't load this workspace"
-              error="The workspace's state never arrived. Check your connection to the hub, then reload."
-            />
-            <button class="outline" onClick={() => window.location.reload()}>
-              <span class={styles.emptyTileActionContent}><span>Reload</span></span>
-            </button>
+        <Show when={props.layoutRetry || props.bootstrapTimedOut}>
+          <div class={styles.emptyTileActions}>
+            <Show when={props.bootstrapTimedOut}>
+              <div data-testid="workspace-bootstrap-failed">
+                <StartupErrorBody
+                  title="Couldn't load this workspace"
+                  error="The workspace's state never arrived. Check your connection to the Hub, then retry or reload."
+                />
+                <button class="outline" onClick={() => window.location.reload()}>
+                  <span class={styles.emptyTileActionContent}><span>Reload</span></span>
+                </button>
+              </div>
+            </Show>
+            <Show when={props.layoutRetry}>
+              {retry => (
+                <>
+                  <Show when={!props.bootstrapTimedOut}><span role="status">Workspace created. Waiting for its layout.</span></Show>
+                  <Show when={retry().error()}>{message => <span role="alert">{message()}</span>}</Show>
+                  <button class="outline" disabled={retry().busy()} onClick={() => void retry().run()}>Retry load</button>
+                </>
+              )}
+            </Show>
           </div>
         </Show>
       )}
     >
-      <div class={styles.emptyTileActions} data-testid="no-workspace-empty-state">
-        <button
-          class="outline"
-          data-testid="create-workspace-button"
-          onClick={() => props.onNewWorkspace()}
-        >
-          <Icon icon={Plus} size="sm" />
-          <span class={styles.emptyTileActionContent}>
-            <span>Create a new workspace...</span>
-            <Show when={getShortcutHintsText('app.newWorkspaceDialog')}>
-              {shortcut => <span class={styles.emptyTileActionShortcut}>{shortcut()}</span>}
-            </Show>
-          </span>
-        </button>
-        {/*
-          A user with no workspace yet is looking at their first screen of the
-          app, so the theme is offered here as well as in Preferences. Not
-          restricted to solo mode: this fallback is mode-agnostic by design, and a
-          hub or web user's first impression is the same screen.
-        */}
-        <ThemeChooser value={themeBinding.value()} onChange={themeBinding.onChange} align="center" systemMode={themeStore.systemMode()} />
+      <div class={styles.noWorkspaceLauncher} data-testid="no-workspace-empty-state">
+        <Show when={welcomeDraft()} keyed>
+          {draft => (
+            <TabLauncher
+              draft={draft}
+              launcher={props.launcher}
+              view={props.view}
+              repoGitStore={props.repoGitStore}
+              activity={props.activity}
+            />
+          )}
+        </Show>
       </div>
     </Show>
   )

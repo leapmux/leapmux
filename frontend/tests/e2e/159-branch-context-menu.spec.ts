@@ -30,9 +30,9 @@ import {
   expectAgentTabCount,
   loginViaToken,
   menuOptionTexts,
+  openAgentLauncher,
   openBranchMenu,
-  openNewAgentDialog,
-  openNewTerminalDialog,
+  openTerminalLauncher,
   openWorkspace,
   pickMenuOption,
   sendMessage,
@@ -56,8 +56,10 @@ import { branchExists, commitFile, createGitRepo, createGitRepoWithRemote, creat
  * worktree dialog pass a test written for a branch.
  */
 async function confirmDelete(page: Page, kind: 'branch' | 'worktree') {
-  await page.getByRole('button', { name: `Delete ${kind}` }).click()
-  await page.getByRole('button', { name: 'Confirm?' }).click()
+  const label = `Delete ${kind}`
+  const dialog = page.getByRole('dialog', { name: label, exact: true })
+  await dialog.getByRole('button', { name: label, exact: true }).click()
+  await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
 }
 
 async function openPrimaryBranchDialog(page: Page, server: AgentServer, workingDir: string, item: string) {
@@ -163,11 +165,20 @@ test.describe('Branch context menu', () => {
     await withCleanup(async () => {
       await loginViaToken(page, adminToken)
       await openWorkspace(page, workspaceId)
-      await openNewAgentDialog(page)
-      const dialog = page.getByRole('dialog')
+      const dialog = await openAgentLauncher(page)
+      await dialog.getByTestId('choose-primary').click()
+      const candidate = dialog.getByPlaceholder('Enter path...')
+      await candidate.fill(repo)
+      await candidate.press('Enter')
+      await expect(dialog.getByRole('button', { name: 'Use folder' })).toBeEnabled()
       await pickMenuOption(dialog, 'worker-select-menu', worker.workerId)
+      const confirmation = page.getByRole('dialog', { name: 'Confirm draft change' })
+      if (await confirmation.isVisible())
+        await confirmation.getByRole('button', { name: 'Continue' }).click()
       const picker = dialog.getByTestId('agent-provider-selector-trigger')
       const options = dialog.locator('menu[popover]:visible [data-testid^="agent-provider-option-"]')
+      await expect(candidate).toHaveValue('')
+      await expect(dialog.getByRole('button', { name: 'Use folder' })).toBeDisabled()
       await expect(picker).toHaveText('Codex')
       await picker.click()
       await expect(options).toHaveCount(1)
@@ -179,15 +190,18 @@ test.describe('Branch context menu', () => {
       await expect(refresh).toBeEnabled()
       await picker.click()
       await expect(options).toHaveCount(refreshedCommands.length)
-      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await confirmation.getByRole('button', { name: 'Continue' }).click()
 
       const otherRepo = createGitRepo(dataDir, 'provider-menu-other-repo')
-      await openNewTerminalDialog(page)
+      await openTerminalLauncher(page)
       await pickMenuOption(dialog, 'worker-select-menu', worker.workerId)
+      if (await confirmation.isVisible())
+        await confirmation.getByRole('button', { name: 'Continue' }).click()
       await setWorkingDir(page, otherRepo)
       await pickMenuOption(dialog, 'shell-select-menu', '/bin/sh')
       const beforeTerminal = scanCount()
-      await dialog.getByRole('button', { name: 'Create' }).click()
+      await dialog.getByTestId('launch-terminal').click()
       await expect(terminalTabs(page)).toHaveCount(1)
       await expect.poll(scanCount).toBeGreaterThan(beforeTerminal)
       // The active tab keeps observing this worker. A private branch cache
@@ -278,15 +292,17 @@ test.describe('Branch context menu', () => {
     await withCleanup(async () => {
       await loginViaToken(page, adminToken)
       await openWorkspace(page, workspaceId)
-      await openNewAgentDialog(page)
-      const dialog = page.getByRole('dialog')
+      const dialog = await openAgentLauncher(page)
       await pickMenuOption(dialog, 'worker-select-menu', worker.workerId)
+      const confirmation = page.getByRole('dialog', { name: 'Confirm draft change' })
+      if (await confirmation.isVisible())
+        await confirmation.getByRole('button', { name: 'Continue' }).click()
       const picker = dialog.getByTestId('agent-provider-selector-trigger')
       await expect(picker).toHaveText('Claude Code')
       await picker.click()
       await page.locator('menu[popover]:visible').getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
       await setWorkingDir(page, repo)
-      await dialog.getByRole('button', { name: 'Create' }).click()
+      await dialog.getByTestId('launch-agent').click()
       await waitForAgentStartupViaAPI(hubUrl, adminToken, worker.workerId, workspaceId)
       await waitForAgentStarted(page)
       const reply = 'Claude replied through the Worker profile.'
@@ -401,7 +417,7 @@ test.describe('Branch context menu', () => {
     // The menu is there while the workspace is live, so its absence below is
     // the archive doing it rather than the row never having had one.
     await expect(row).toContainText('archived-branch')
-    await expect(row.locator('[aria-expanded]')).toHaveCount(1)
+    await expect(row.locator('[data-dropdown-trigger]')).toHaveCount(1)
 
     // The helper picks the WORKSPACE row's Archive item by its exact name and
     // waits for the archived section.
@@ -411,7 +427,7 @@ test.describe('Branch context menu', () => {
     // badge — but its kebab is gone, and with it every item.
     await expect(row).toBeVisible()
     await expect(row).toContainText('archived-branch')
-    await expect(row.locator('[aria-expanded]')).toHaveCount(0)
+    await expect(row.locator('[data-dropdown-trigger]')).toHaveCount(0)
   })
 
   test('rejects a shadowed remote selection in the picker and CLI while accepting an explicit short name', async ({ page, leapmuxServer }) => {
@@ -727,9 +743,8 @@ test.describe('Branch context menu', () => {
   }) => {
     const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
     const repoDir = createGitRepo(dataDir, 'branch-prefill-repo')
-    const realRepoDir = realpathSync(repoDir)
 
-    const { workspaceId } = await createWorkspaceWithWorktreeViaAPI(
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
       hubUrl,
       adminToken,
       workerId,
@@ -743,14 +758,10 @@ test.describe('Branch context menu', () => {
 
     await clickBranchMenuItem(page, branchGroupRow(page), 'New agent...')
 
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('heading', { name: 'New Agent' })).toBeVisible()
-    // The repository the branch row stated. `NewAgentDialog` remaps a worktree
-    // root to the canonical repo root for its git options, exactly as it does
-    // from the tab bar (see 072), so this is the repo root either way.
-    await expect(dialog.getByPlaceholder('Enter path...')).toHaveValue(realRepoDir)
-
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
+    await expect(dialog.locator('[data-testid="launcher-editor"] .ProseMirror')).toBeVisible()
+    await expect(dialog.getByTestId('primary-directory')).toHaveText(realpathSync(worktreeDir))
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   })
 
   test('removes the worktree checkout and its branch', async ({

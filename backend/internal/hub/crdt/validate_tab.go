@@ -136,15 +136,10 @@ func batchHasStructuralOp(batch []*leapmuxv1.CrdtOp) bool {
 // is the defense-in-depth catch for trustless / future writers.
 func validateWorkerRefs(ctx context.Context, batch []*leapmuxv1.CrdtOp, principalID string, auth AuthChecker) (leapmuxv1.BatchRejectionReason, string, error) {
 	for _, op := range batch {
-		body, ok := op.GetBody().(*leapmuxv1.CrdtOp_SetTabRegister)
-		if !ok {
-			continue
+		workerID := op.GetAddCheckoutPin().GetWorkerId()
+		if register := op.GetSetTabRegister(); register != nil {
+			workerID = register.GetWorkerId()
 		}
-		field, ok := body.SetTabRegister.GetField().(*leapmuxv1.SetTabRegisterOp_WorkerId)
-		if !ok {
-			continue
-		}
-		workerID := field.WorkerId
 		if workerID == "" {
 			continue
 		}

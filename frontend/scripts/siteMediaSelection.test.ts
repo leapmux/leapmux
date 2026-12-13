@@ -21,6 +21,16 @@ describe('normalizeMediaTarget', () => {
 })
 
 describe('parseMediaSelection', () => {
+  it.each(['launcher-browser', 'checkout-pins', 'agent-directories'])('selects only the %s screenshot in the dialogs group', (name) => {
+    const plan = parseMediaSelection([name])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      throw new Error('A screenshot target must select a run.')
+    expect([...plan.screenshots]).toEqual([name])
+    expect([...plan.groups]).toEqual(['dialogs'])
+    expect(plan.clips).toEqual([])
+  })
+
   it('selects every screenshot and clip when invoked without arguments', () => {
     const plan = parseMediaSelection([])
     expect(plan.mode).toBe('run')

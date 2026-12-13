@@ -1,0 +1,435 @@
+import type { Request } from '@playwright/test'
+import { Buffer } from 'node:buffer'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { create, fromBinary, fromJsonString, toBinary, toJsonString } from '@bufbuild/protobuf'
+import { expect } from '@playwright/test'
+import { procedureOf } from '~/lib/rpcProcedure'
+import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { BatchRejectionReason, BatchResultSchema, SubmitOpsRequestSchema, SubmitOpsResponseSchema, UserCRDT } from '../../src/generated/proto/leapmux/v1/user_ops_pb'
+import { deferred } from '../../src/test-support/async'
+import { test } from './fixtures'
+import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, loginViaAPI, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './helpers/api'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { holdWorkerReplies } from './helpers/holdWorkerReplies'
+import { openLocalDraft } from './helpers/localDraft'
+import { withExtraClients } from './helpers/multiClient'
+import { createTestDirectory } from './helpers/runDirectory'
+import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspaceViaUI, expandSidebarSection, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, queuePauseButton, sendMessage, sidebarSectionHeader, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
+import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
+
+const submitOpsPath = procedureOf(UserCRDT.method.submitOps)
+
+test('keeps two local drafts independent of a paused real agent', async ({ page, browser, authenticatedWorkspace, leapmuxServer }) => {
+  const { workspaceId, agentId } = authenticatedWorkspace
+  const { hubUrl, adminToken, workerId } = leapmuxServer
+  await withExtraClients(browser, leapmuxServer, 1, async ([peer]) => {
+    await loginViaToken(peer, adminToken)
+    await openWorkspace(peer, workspaceId)
+    await queuePauseButton(page).click()
+    await expect(queuePauseButton(page)).toHaveText('Resume Queue')
+    await sendMessage(page, 'Keep this input paused')
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const readQueue = () => runCLI(cli, ['agent', 'queue', 'list', agentId]) as Promise<{ paused: boolean, items: { text: string }[] }>
+    const readTabs = () => callHub<{ state?: { tabs?: unknown } }>(hubUrl, 'UserCRDT/GetMaterialized', {}, { cookie: adminToken, operation: 'read confirmed tabs' })
+    const before = await readTabs()
+    const queued = await readQueue()
+    expect(queued.paused).toBe(true)
+    expect(queued.items).toMatchObject([
+      { text: 'Keep this input paused' },
+    ])
+    const writes: Request[] = []
+    const recordWrite = (request: Request) => {
+      if (new URL(request.url()).pathname === submitOpsPath)
+        writes.push(request)
+    }
+    page.on('request', recordWrite)
+    await page.locator('[data-testid="new-tab-button"]:visible').click()
+    const prompt = visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')
+    await prompt.fill('first private draft')
+    await page.keyboard.press(`${PLATFORM_MOD}+1`)
+    await expect(page.getByTestId('tab')).toHaveAttribute('data-tab-id', agentId)
+    await expect(visibleLauncher(page)).toHaveCount(0)
+    await page.locator('[data-testid="new-tab-button"]:visible').click()
+    await prompt.fill('second private draft')
+    await expect(page.getByTestId('draft-tab')).toHaveCount(2)
+    await expect(peer.getByTestId('draft-tab')).toHaveCount(0)
+    await expect(peer.getByText('first private draft')).toHaveCount(0)
+    await page.getByTestId('draft-tab').getByRole('tab', { selected: false }).click()
+    await expect(prompt).toHaveText('first private draft')
+    const draftTab = page.getByRole('tab', { name: 'New tab', selected: true })
+    await draftTab.focus()
+    await page.keyboard.press(`${PLATFORM_MOD}+Enter`)
+    await expect(draftTab).toBeFocused()
+    await page.keyboard.press(`${PLATFORM_MOD}+BracketLeft`)
+    await expect(prompt).toHaveText('second private draft')
+    await page.keyboard.press(`${PLATFORM_MOD}+BracketRight`)
+    await expect(prompt).toHaveText('first private draft')
+    await page.keyboard.press(`${PLATFORM_MOD}+w`)
+    const dialog = page.getByRole('dialog', { name: 'Confirm draft change' })
+    await dialog.getByRole('button', { name: 'Continue' }).click()
+    await expect(prompt).toHaveText('second private draft')
+    await expect(page.getByTestId('draft-tab')).toHaveCount(1)
+    expect((await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).map(agent => agent.id)).toEqual([agentId])
+    expect(await listTerminalsViaAPI(hubUrl, adminToken, workerId, workspaceId)).toHaveLength(0)
+    expect(await readQueue()).toMatchObject({ paused: true, items: queued.items })
+    expect((await readTabs()).state?.tabs).toEqual(before.state?.tabs)
+    await expect(peer.getByTestId('tab')).toHaveAttribute('data-tab-id', agentId)
+    expect(writes).toHaveLength(0)
+    page.off('request', recordWrite)
+  })
+})
+
+test('associates two local drafts and inactive terminal panels in the mobile sheet', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  for (const title of ['First shell', 'Second shell']) {
+    await runCLI(cli, [
+      'terminal',
+      'open',
+      '--workspace',
+      authenticatedWorkspace.workspaceId,
+      '--worker',
+      leapmuxServer.workerId,
+      '--title',
+      title,
+    ])
+  }
+  await expect(page.getByTestId('tab')).toHaveCount(3)
+  await openLocalDraft(page, 'First local form')
+  await openLocalDraft(page, 'Second local form')
+  const viewport = page.viewportSize()
+  if (!viewport)
+    throw new Error('The browser does not have a configured viewport.')
+  try {
+    await page.setViewportSize({ width: 410, height: 850 })
+    await page.getByTestId('tab-chip').click()
+    const sheet = page.getByRole('dialog', { name: 'Switch tab' })
+    await expect(sheet.getByTestId('tab-sheet-title')).toHaveText('5 Tabs')
+    await expect(sheet.getByRole('tab')).toHaveCount(5)
+    const inspected = [
+      sheet.getByRole('tab', { name: 'New tab', selected: true }),
+      sheet.getByRole('tab', { name: 'New tab', selected: false }),
+      sheet.getByRole('tab', { name: 'First shell' }),
+      sheet.getByRole('tab', { name: 'Second shell' }),
+    ]
+    for (const [index, row] of inspected.entries()) {
+      const id = await row.getAttribute('aria-controls')
+      expect(id).toBeTruthy()
+      const panel = page.locator(`[role="tabpanel"][id="${id}"]`)
+      await expect(panel).toHaveCount(1)
+      if (index === 0)
+        await expect(panel).toBeVisible()
+      else
+        await expect(panel).toBeHidden()
+    }
+  }
+  finally {
+    await page.setViewportSize(viewport)
+  }
+})
+
+test('preserves text while a peer archives and unarchives an empty workspace', async ({ page, browser, authenticatedEmptyWorkspace, leapmuxServer }) => {
+  const { workspaceId } = authenticatedEmptyWorkspace
+  const launcher = visibleLauncher(page)
+  const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
+  await waitForWorker(page)
+  await prompt.fill('Keep text through archive')
+  await launcher.getByRole('button', { name: 'Scratch', exact: true }).click()
+  const send = launcher.getByTestId('launch-agent')
+  await expect(send).toBeEnabled()
+  await withExtraClients(browser, leapmuxServer, 1, async ([peer]) => {
+    await loginViaToken(peer, leapmuxServer.adminToken)
+    await openWorkspace(peer, workspaceId)
+    await archiveWorkspaceViaUI(peer, workspaceId)
+    await expect(send).toBeDisabled()
+    await expect(prompt).toHaveText('Keep text through archive')
+    await expandSidebarSection(sidebarSectionHeader(peer, 'workspaces_archived'))
+    await clickWorkspaceMenuItem(peer, workspaceId, 'Unarchive')
+    await expect(send).toBeEnabled()
+    await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
+    await expect(page.getByTestId('tab')).toHaveCount(0)
+    await expect(prompt).toHaveText('Keep text through archive')
+  })
+})
+
+test('joins an early publication and retries the lost reply with one initial input', async ({ browser, page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+  const { workspaceId } = authenticatedEmptyWorkspace
+  const { adminToken, hubUrl, workerId } = leapmuxServer
+  await withExtraClients(browser, leapmuxServer, 1, async ([owner]) => {
+    const replies = await holdWorkerReplies(owner)
+    await loginViaToken(owner, adminToken)
+    await openWorkspace(owner, workspaceId)
+    await waitForWorker(owner)
+    const panel = visibleLauncher(owner)
+    await panel.getByTestId('agent-provider-selector-trigger').click()
+    await owner.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
+    await panel.getByRole('button', { name: 'Scratch', exact: true }).click()
+    await modelScript.queue({ text: 'One launch received.' })
+    const prompt = panel.locator('[data-testid="launcher-editor"] .ProseMirror')
+    await prompt.fill(modelScript.prompt('Only one initial input.'))
+    const send = panel.getByTestId('launch-agent')
+    await expect(send).toBeEnabled()
+    replies.hold()
+    try {
+      await send.click()
+      await expect.poll(replies.count).toBeGreaterThan(0)
+      await expect(page.getByTestId('tab')).toHaveCount(1)
+      await expect(owner.getByTestId('tab')).toHaveCount(1)
+      await expect(owner.getByTestId('draft-tab')).toHaveCount(0)
+      const original = await page.getByTestId('tab').getAttribute('data-tab-id')
+      await expect(tabById(owner, original!)).toHaveAttribute('aria-selected', 'true')
+      await expect(owner.locator(`[id="panel-${original}"]`)).toBeVisible()
+      await expect(panel).toHaveCount(0)
+      await replies.disconnect()
+      await owner.locator('[data-testid="new-tab-button"]:visible').first().click()
+      const retry = panel.getByRole('button', { name: 'Retry same launch' })
+      await expect(retry).toBeEnabled()
+      await retry.press('Enter')
+      await expect(panel.getByRole('region', { name: 'Pending launches' })).toHaveCount(0)
+      await tabById(owner, original!).click()
+      await expect(panel).toHaveCount(0)
+      await modelScript.waitForSteps(1)
+      await expect(page.getByText('One launch received.', { exact: true }).first()).toBeVisible()
+      expect((await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).map(a => a.id)).toEqual([original])
+      await expect(userBubbles(page).filter({ hasText: 'Only one initial input.' })).toHaveCount(1)
+    }
+    finally { replies.release() }
+  })
+})
+
+test('does not restore edited text or a delayed launch after the account changes', async ({ page, authenticatedWorkspace, browser, leapmuxServer }) => {
+  const { workspaceId } = authenticatedWorkspace
+  await withExtraClients(browser, leapmuxServer, 1, async ([owner]) => {
+    const replies = await holdWorkerReplies(owner)
+    const session = await loginViaAPI(leapmuxServer.hubUrl, TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD)
+    await loginViaToken(owner, session)
+    await openWorkspace(owner, workspaceId)
+    await waitForActiveTabContext(owner)
+    const plus = owner.locator('[data-testid="new-tab-button"]:visible')
+    await plus.click()
+    const panel = visibleLauncher(owner)
+    const text = 'Private draft from the first account'
+    await panel.locator('[data-testid="launcher-editor"] .ProseMirror').fill(text)
+    await owner.keyboard.press(`${PLATFORM_MOD}+1`)
+    await plus.click()
+    await waitForWorker(owner)
+    const path = await panel.getByTestId('primary-directory').textContent() ?? ''
+    expect(path).toBeTruthy()
+    const send = panel.getByTestId('launch-agent')
+    await expect(send).toBeEnabled()
+    replies.hold()
+    try {
+      await send.click()
+      await expect.poll(replies.count).toBeGreaterThan(0)
+      await expect(page.getByTestId('tab')).toHaveCount(2)
+      const documentStart = await owner.evaluate(() => performance.timeOrigin)
+      await logoutViaUI(owner)
+      await submitLoginForm(owner, 'newuser', 'password123')
+      await expect(appMenuTrigger(owner)).toBeVisible()
+      await createEmptyWorkspaceViaUI(owner)
+      expect(await owner.evaluate(() => performance.timeOrigin)).toBe(documentStart)
+      const current = await activeWorkspaceId(owner)
+      try {
+        replies.release()
+        await expect(panel.getByTestId('worker-setup-panel')).toBeVisible()
+        await expect(panel.locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('')
+        await expect(owner.getByText(text)).toHaveCount(0)
+        await expect(owner.getByText(path, { exact: true })).toHaveCount(0)
+        await expect(owner.getByRole('region', { name: 'Pending launches' })).toHaveCount(0)
+        await expect(owner.getByTestId('draft-tab')).toHaveCount(0)
+        expect(await activeWorkspaceId(owner)).toBe(current)
+      }
+      finally { await deleteWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.newuserToken, current) }
+    }
+    finally { replies.release() }
+  })
+})
+
+test('keeps only copyable text after a peer deletes the draft workspace', async ({ page, leapmuxServer, authenticatedEmptyWorkspace }) => {
+  const { workspaceId: other } = authenticatedEmptyWorkspace
+  const { hubUrl, adminToken } = leapmuxServer
+  const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Draft to delete')
+  await workspaceRow(page, workspaceId).getByTestId('workspace-title').click()
+  await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
+  try {
+    await expect(workspaceRow(page, other)).toBeVisible()
+    const panel = visibleLauncher(page)
+    await panel.locator('[data-testid="launcher-editor"] .ProseMirror').fill('Copy before discard')
+    await deleteWorkspaceViaAPI(hubUrl, adminToken, workspaceId)
+    await expect(workspaceRow(page, other)).toHaveAttribute('data-active', 'true')
+    const recovery = page.getByRole('region', { name: 'Recovered drafts' })
+    await expect(recovery.getByLabel('Recovered draft')).toHaveValue('Copy before discard')
+    await expect(panel.locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('')
+    await recovery.getByRole('button', { name: 'Discard', exact: true }).click()
+    await expect(recovery).toHaveCount(0)
+    await expect(page.getByTestId('tab')).toHaveCount(0)
+  }
+  finally {
+    if (await workspaceRow(page, workspaceId).count())
+      await deleteWorkspaceViaAPI(hubUrl, adminToken, workspaceId)
+  }
+})
+
+test('offers Copy text and Discard after deleting the last workspace', async ({ page, authenticatedEmptyWorkspace }) => {
+  const { workspaceId } = authenticatedEmptyWorkspace
+  const text = 'Recover this draft without creating a workspace'
+  await visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror').fill(text)
+
+  await clickWorkspaceMenuItem(page, workspaceId, 'Delete')
+  const dialog = page.getByRole('dialog', { name: 'Delete Workspace' })
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Confirm?' }).click()
+
+  await expect(page.getByTestId('no-workspace-empty-state')).toBeVisible()
+  const recovered = page.getByRole('textbox', { name: 'Recovered draft', exact: true })
+  await expect(recovered).toHaveValue(text)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.getByRole('button', { name: 'Copy text' }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text)
+  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(recovered).toHaveCount(0)
+  await expect(page.getByTestId('no-workspace-empty-state')).toBeVisible()
+})
+
+test('restores keyboard focus to the File tab after closing the launcher', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
+  const { workspaceId } = authenticatedEmptyWorkspace
+  const directory = createTestDirectory('leapmux-draft-focus-')
+  const path = join(directory, 'next-tab.txt')
+  writeFileSync(path, 'This File tab has no composer.')
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const file = await runCLI(cli, [
+    'file',
+    'open',
+    path,
+    '--workspace',
+    workspaceId,
+    '--worker',
+    leapmuxServer.workerId,
+    '--dir',
+    directory,
+  ]) as { id: string }
+  const fileTab = tabById(page, file.id).getByRole('tab')
+  await fileTab.click()
+
+  const newTab = page.getByRole('button', { name: 'New tab', exact: true })
+  await newTab.click()
+  const launcher = visibleLauncher(page)
+  await launcher.getByRole('button', { name: 'Close', exact: true }).press('Enter')
+  await expect(fileTab).toBeFocused()
+
+  await newTab.click()
+  const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
+  await prompt.fill('An edited draft')
+  await prompt.press('Escape')
+  const dialog = page.getByRole('dialog', { name: 'Confirm draft change' })
+  await dialog.getByRole('button', { name: 'Continue' }).press('Enter')
+  await expect(fileTab).toBeFocused()
+})
+
+test('keeps separate edits through split, promotion, grid replacement and floating window disposal', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const { workspaceId } = authenticatedWorkspace
+  const first = 'On the original leaf'
+  const second = 'In a floating window'
+  await waitForActiveTabContext(page)
+  await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+  const prompt = page.locator('[data-testid="launcher-editor"] .ProseMirror')
+  await prompt.fill(first)
+  await page.getByTestId('split-horizontal').first().click()
+  await expect(tiles(page)).toHaveCount(2)
+  await expect(tiles(page).first().locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
+  await tiles(page).nth(1).getByTestId('close-tile').click()
+  await expect(tiles(page)).toHaveCount(1)
+  await expect(prompt).toHaveText(first)
+  await page.getByTestId('make-grid').first().click()
+  await page.getByTestId('grid-size-cell-1-1').click()
+  await expect(tiles(page)).toHaveCount(4)
+  await expect(tiles(page).first().locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
+  await page.getByTestId('close-grid').click()
+  await page.getByRole('button', { name: 'Move drafts to surviving tile' }).click()
+  await page.getByRole('dialog', { name: 'Close tabs' }).getByRole('button', { name: 'Move tabs' }).click()
+  await expect(tiles(page)).toHaveCount(1)
+  await expect(tiles(page).first().locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
+  await expect(tiles(page).first().getByTestId('tab')).toHaveAttribute('data-tab-id', authenticatedWorkspace.agentId)
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  await runCLI(cli, [
+    'window',
+    'create',
+    workspaceId,
+    '--width',
+    '0.65',
+    '--height',
+    '0.8',
+  ])
+  const frame = page.getByTestId('floating-window')
+  await frame.getByRole('button', { name: 'New tab', exact: true }).click()
+  await frame.locator('[data-testid="launcher-editor"] .ProseMirror').fill(second)
+  await frame.getByTestId('floating-window-close').click()
+  await page.getByRole('dialog', { name: 'Edited drafts in this layout' }).getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(frame.locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(second)
+  await frame.getByTestId('floating-window-close').click()
+  await page.getByRole('button', { name: 'Move drafts to surviving tile' }).click()
+  await expect(frame).toHaveCount(0)
+  const rows = page.getByTestId('draft-tab')
+  await expect(rows).toHaveCount(2)
+  const values: string[] = []
+  for (const row of await rows.all()) {
+    await row.getByRole('tab').click()
+    const tile = tiles(page).filter({ has: row })
+    values.push(((await tile.locator('[data-testid="launcher-editor"] .ProseMirror').textContent()) ?? '').trim())
+  }
+  expect(new Set(values)).toEqual(new Set([first, second]))
+  expect((await listAgentsViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)).map(a => a.id)).toEqual([authenticatedWorkspace.agentId])
+})
+
+test('restores a draft and its selection when the Hub rejects a speculative split', async ({ page, authenticatedWorkspace }) => {
+  const { agentId } = authenticatedWorkspace
+  const originalTileId = await tiles(page).first().getAttribute('data-tile-id')
+  const text = 'Preserve the original tile and selection'
+  const local = await openLocalDraft(page, text)
+  const blocked = deferred<void>()
+  const release = deferred<void>()
+  await page.route(url => url.pathname === submitOpsPath, async (route) => {
+    const request = route.request()
+    const body = request.postDataBuffer()
+    if (!body)
+      throw new Error('The split request has no batch body.')
+    const contentType = request.headers()['content-type'] ?? 'application/proto'
+    const json = contentType.includes('json')
+    const message = json
+      ? fromJsonString(SubmitOpsRequestSchema, body.toString('utf8'))
+      : fromBinary(SubmitOpsRequestSchema, body)
+    blocked.resolve()
+    await release.promise
+    const response = create(SubmitOpsResponseSchema, {
+      results: message.batches.map(batch => create(BatchResultSchema, {
+        batchId: batch.batchId,
+        outcome: {
+          case: 'rejected',
+          value: { reason: BatchRejectionReason.BATCH_REJECTION_FORBIDDEN_WORKSPACE },
+        },
+      })),
+    })
+    await route.fulfill({
+      status: 200,
+      contentType,
+      body: json
+        ? toJsonString(SubmitOpsResponseSchema, response)
+        : Buffer.from(toBinary(SubmitOpsResponseSchema, response)),
+    })
+  }, { times: 1 })
+  try {
+    await page.getByTestId('split-horizontal').click()
+    await blocked.promise
+    await expect(tiles(page)).toHaveCount(2)
+    await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(text)
+    release.resolve()
+    await expect(tiles(page)).toHaveCount(1)
+    await expect(tiles(page).first()).toHaveAttribute('data-tile-id', originalTileId!)
+    await expect(local.getByRole('tab')).toHaveAttribute('aria-selected', 'true')
+    await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(text)
+    await expect(tabById(page, agentId)).toBeVisible()
+  }
+  finally {
+    release.resolve()
+  }
+})

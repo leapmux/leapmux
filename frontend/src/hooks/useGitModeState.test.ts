@@ -401,8 +401,8 @@ describe('setupForUseWorktree', () => {
 })
 
 describe('toGitSetup projects every active mode onto one setup case', () => {
-  // toGitSetup is what consumers actually call (NewAgentDialog,
-  // NewTerminalDialog, NewWorkspaceDialog). Asserting on the concrete
+  // toGitSetup is what consumers actually call (AgentLaunchFields,
+  // TerminalLaunchFields, NewWorkspaceDialog). Asserting on the concrete
   // payload — not on equality with the helper invocation we'd otherwise
   // compare to — catches a refactor that swaps in the wrong helper.
   it('selects checkout_branch for the switchBranch mode', () => {

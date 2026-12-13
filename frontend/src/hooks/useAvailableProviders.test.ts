@@ -73,7 +73,10 @@ describe('useAvailableProviders', () => {
         expect(listAvailableProviders).toHaveBeenCalledTimes(1)
 
         setWorkerId('B')
-        second.resolve(availableProvidersResponse([AgentProvider.CODEX]))
+        const reply = availableProvidersResponse([AgentProvider.CODEX])
+        reply.providers[0]!.supportsAdditionalDirs = true
+        reply.providers[0]!.checksAdditionalDirsAtStart = true
+        second.resolve(reply)
         await flush()
         expect(dialog.providers()).toEqual([AgentProvider.CODEX])
         expect(menu.providers()).toBeUndefined()
@@ -82,6 +85,7 @@ describe('useAvailableProviders', () => {
         await flush()
         expect(dialog.providers()).toEqual([AgentProvider.CODEX])
         expect(menu.providers()).toEqual([AgentProvider.CLAUDE_CODE])
+        expect(dialog.records()?.[0]).toMatchObject({ provider: AgentProvider.CODEX, supportsAdditionalDirs: true, checksAdditionalDirsAtStart: true })
 
         setWorkerId('A')
         expect(dialog.providers()).toEqual([AgentProvider.CLAUDE_CODE])

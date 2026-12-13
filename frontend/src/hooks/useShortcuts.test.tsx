@@ -1,4 +1,5 @@
 import type { UseShortcutsProps } from './useShortcuts'
+import type { Launcher } from '~/components/shell/useLauncher'
 import type { FocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import type { BaseTab, Tab } from '~/stores/tab.types'
 import { cleanup, render, screen } from '@solidjs/testing-library'
@@ -6,8 +7,10 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/shortcuts/context'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { BROWSER_PANE_ATTRIBUTE, registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
+import { tabKey } from '~/stores/tab.helpers'
 import { deferred } from '~/test-support/async'
 import { editorApp, fileManagerApp } from '~/test-support/externalAppFixtures'
 import { useShortcuts } from './useShortcuts'
@@ -122,16 +125,8 @@ function makeProps() {
     termOps: {
       handleOpenTerminal: vi.fn(),
     },
-    newAgentDialog: {
-      open: vi.fn(),
-      close: vi.fn(),
-      value: () => null,
-    },
-    newTerminalDialog: {
-      open: vi.fn(),
-      close: vi.fn(),
-      value: () => null,
-    },
+    openAgentDraft: vi.fn(),
+    openTerminalDraft: vi.fn(),
     newWorkspaceDialog: {
       open: vi.fn(),
       close: vi.fn(),
@@ -320,30 +315,51 @@ describe('useShortcuts', () => {
       return props
     }
 
-    it('redirects newAgent and newAgentDialog to the new-workspace dialog', () => {
+    it('redirects newAgent and configureAgentTab to the new-workspace dialog', () => {
       const props = makeNoWorkspaceProps()
 
       renderShortcuts(props)
 
       executeCommand('app.newAgent')
-      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({})
+      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({ mode: 'agent' })
       expect(props.agentOps.handleOpenAgent).not.toHaveBeenCalled()
 
-      executeCommand('app.newAgentDialog')
+      executeCommand('app.configureAgentTab')
       expect(props.newWorkspaceDialog.open).toHaveBeenCalledTimes(2)
-      expect(props.newAgentDialog.open).not.toHaveBeenCalled()
+      expect(props.openAgentDraft).not.toHaveBeenCalled()
     })
 
-    it('makes newTerminal and newTerminalDialog a no-op', () => {
+    it('retains terminal mode through workspace creation', () => {
       const props = makeNoWorkspaceProps()
 
       renderShortcuts(props)
 
       executeCommand('app.newTerminal')
-      executeCommand('app.newTerminalDialog')
+      executeCommand('app.configureTerminalTab')
 
       expect(props.termOps.handleOpenTerminal).not.toHaveBeenCalled()
-      expect(props.newTerminalDialog.open).not.toHaveBeenCalled()
+      expect(props.openTerminalDraft).not.toHaveBeenCalled()
+      expect(props.newWorkspaceDialog.open).toHaveBeenCalledTimes(2)
+      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({ mode: 'terminal' })
+    })
+
+    it('switches the welcome launcher mode when a launcher is attached', () => {
+      const welcome = { id: 'welcome-draft' }
+      const changeMode = vi.fn()
+      const props: UseShortcutsProps = {
+        ...makeNoWorkspaceProps(),
+        launcher: {
+          welcomeDraft: vi.fn(() => welcome),
+          changeMode,
+        } as never,
+      }
+
+      renderShortcuts(props)
+
+      executeCommand('app.newTerminal')
+      executeCommand('app.newAgent')
+      expect(changeMode).toHaveBeenNthCalledWith(1, welcome, 'terminal')
+      expect(changeMode).toHaveBeenNthCalledWith(2, welcome, 'agent')
       expect(props.newWorkspaceDialog.open).not.toHaveBeenCalled()
     })
   })
@@ -607,6 +623,72 @@ describe('useShortcuts', () => {
       const result = getCommand('chat.advanceInputQueue')!.handler()
       expect(advance).toHaveBeenCalledOnce()
       expect(result).toBe(pending)
+    })
+
+    it('routes mode, number 9, cycling and close shortcuts without acting on the agent under a draft', () => {
+      const props = makeProps()
+      const drafts = createDraftTabStore()
+      const tabs = Array.from({ length: 8 }, (_, index) => makeTab(TabType.AGENT, { id: `agent-${index}`, tileId: 'tile' }))
+      const real = tabs[7]!
+      let active = real
+      const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile' }, tabs, real.id)
+      drafts.selectReal('tile')
+      props.layoutStore.focusedTileId = () => 'tile'
+      props.view.forTile = () => tabs
+      props.selection.activeKeyForTile = () => tabKey(active)
+      props.tabOps.handleTabSelect.mockImplementation((tab: Tab) => {
+        active = tab
+        drafts.selectReal('tile')
+      })
+      props.resolveFocusedTab = () => {
+        const item = drafts.displayedItem('tile', active, tabs)
+        return item?.kind === 'crdt'
+          ? item.tab
+          : null
+      }
+      const close = vi.fn(() => drafts.closeDraft(draft.id, tabs))
+      const changeMode: Launcher['changeMode'] = (selected, mode) => drafts.update(selected.id, { mode })
+      renderShortcuts({
+        ...props,
+        launcher: { drafts, close, changeMode } as unknown as Launcher,
+      })
+      const press = (key: string, code: string, options: KeyboardEventInit) => {
+        window.dispatchEvent(new KeyboardEvent('keydown', {
+          key,
+          code,
+          cancelable: true,
+          ...options,
+        }))
+      }
+      const mod = navigator.platform.includes('Mac')
+        ? { metaKey: true }
+        : { ctrlKey: true }
+      press('9', 'Digit9', { altKey: true, isComposing: true })
+      expect(drafts.selected('tile')).toBeUndefined()
+      press('9', 'Digit9', { altKey: true })
+      expect(drafts.selected('tile')?.id).toBe(draft.id)
+      press('t', 'KeyT', mod)
+      expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'terminal' })
+      press('n', 'KeyN', mod)
+      expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'agent' })
+      press('T', 'KeyT', { ...mod, shiftKey: true })
+      expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'terminal' })
+      press('N', 'KeyN', { ...mod, shiftKey: true })
+      expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'agent' })
+      expect(props.agentOps.handleOpenAgent).not.toHaveBeenCalled()
+      expect(props.termOps.handleOpenTerminal).not.toHaveBeenCalled()
+      expect(props.openAgentDraft).not.toHaveBeenCalled()
+      expect(props.openTerminalDraft).not.toHaveBeenCalled()
+      press('Enter', 'Enter', mod)
+      expect(props.advanceFocusedInputQueue).not.toHaveBeenCalled()
+      press('[', 'BracketLeft', mod)
+      expect(props.tabOps.handleTabSelect).toHaveBeenCalledExactlyOnceWith(real)
+      press(']', 'BracketRight', mod)
+      expect(drafts.selected('tile')?.id).toBe(draft.id)
+      press('w', 'KeyW', mod)
+      expect(close.mock.calls).toHaveLength(1)
+      expect(props.tabOps.handleTabClose).not.toHaveBeenCalled()
+      expect(props.advanceFocusedInputQueue).not.toHaveBeenCalled()
     })
 
     it('does nothing when no tab is focused', () => {
@@ -996,5 +1078,24 @@ describe('useShortcuts', () => {
     expect(getCommand('app.nextAttentionTab')?.title).toBe('Jump to Next Tab Needing Attention')
     void executeCommand('app.nextAttentionTab')
     expect(onNextAttentionTab).toHaveBeenCalledTimes(1)
+  })
+
+  it('evaluates dialogOpen synchronously when a dialog opens and closes', () => {
+    const props = makeProps()
+    render(() => {
+      useShortcuts(props)
+      return null
+    })
+
+    expect(getContext('dialogOpen')).toBe(false)
+
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+    expect(getContext('dialogOpen')).toBe(true)
+
+    dialog.removeAttribute('open')
+    expect(getContext('dialogOpen')).toBe(false)
+    dialog.remove()
   })
 })

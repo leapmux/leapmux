@@ -14,6 +14,7 @@ const log = createLogger('handleBranchChanged')
  *      (generation guard + non-repo / pin handling shared with turn-end refresh).
  */
 export interface BranchChangedDeps {
+  pins?: { refreshWorker: (workerId: string) => void }
   repoGitStore: ReturnType<typeof createRepoGitStore>
 }
 
@@ -25,6 +26,7 @@ export function handleBranchChanged(
   if (!repo.workerId || !repo.gitToplevel)
     return
 
+  deps.pins?.refreshWorker(repo.workerId)
   stampBranchOnRepo(deps.repoGitStore, repo, newBranch)
 
   void deps.repoGitStore.refresh(repo.workerId, repo.gitToplevel, {

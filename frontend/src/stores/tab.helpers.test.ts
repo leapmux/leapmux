@@ -202,6 +202,29 @@ describe('tabDisplayLabel', () => {
   })
 })
 
+describe('agent directory metadata', () => {
+  it('round-trips ordered directories and explicit empty fields', () => {
+    for (const roots of [
+      {
+        additionalDirs: ['/d e ', '/자료'],
+        scratchId: '',
+      },
+      { additionalDirs: [], scratchId: 'scratch' },
+      { additionalDirs: [], scratchId: '' },
+    ]) {
+      const info = create(AgentInfoSchema, { id: 'a', workingDir: '/app', ...roots })
+      const fields = protoToAgentTabFields(createRepoGitStore(), 'w', info)
+      expect(fields).toMatchObject(roots)
+      expect(agentTabToInfo({
+        id: 'a',
+        workspaceId: 'ws',
+        type: TabType.AGENT,
+        ...fields,
+      })).toMatchObject(roots)
+    }
+  })
+})
+
 describe('protoToAgentTabFields git status', () => {
   const agent = (gs: GitRepoStatus | undefined) =>
     create(AgentInfoSchema, {

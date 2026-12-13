@@ -2,9 +2,11 @@ import type { Accessor, Component, JSX } from 'solid-js'
 import type { GitBranchEntry } from '~/generated/proto/leapmux/v1/git_pb'
 import type { GitModeIntent } from '~/hooks/useGitModeState'
 import type { GitPathInfo } from '~/hooks/useGitPathInfo'
-import { batch, createEffect, createMemo, createSignal, on, Show, untrack } from 'solid-js'
+import GitBranch from 'lucide-solid/icons/git-branch'
+import { batch, createEffect, createMemo, createSignal, For, Match, on, Show, Switch, untrack } from 'solid-js'
 import { workerGit } from '~/api/workerRpc'
 import { labelRow, pathPreview, radioGroup, radioRow, radioSubContent } from '~/components/common/Dialog.css'
+import { Icon } from '~/components/common/Icon'
 import { LabeledField } from '~/components/common/LabeledField'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -17,6 +19,7 @@ import { detectFlavor, join, parentDirectory, tildify } from '~/lib/paths'
 import { validateBranchName } from '~/lib/validate'
 import { generateSlug } from '~/lib/wordSlugs'
 import { warningText } from '~/styles/shared.css'
+import * as compactStyles from './GitOptions.css'
 
 const log = createLogger('GitOptions')
 
@@ -79,6 +82,8 @@ interface GitOptionsProps {
    * active. The parent is expected to re-issue its bundle RPC.
    */
   onRefreshBranches?: () => void
+  /** Render the mode radios as a compact wrapping chip bar inside a flat card (used in the inline launcher). */
+  compact?: boolean
 }
 
 const DEFAULT_GIT_MODES: readonly GitMode[] = [
@@ -545,74 +550,164 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   )
 
   return (
-    <div class="vstack gap-2">
-      <div class={labelRow}>Git options</div>
-      <div class={radioGroup}>
-        <ModeRadio mode={GitMode.Current}>
-          <Show when={props.gitInfo.info().currentBranch}>
-            <div class={radioSubContent}>
-              <div class={pathPreview}>
+    <Show
+      when={!props.compact}
+      fallback={(
+        <section class={compactStyles.compactCard} aria-label="Git options">
+          <div class={compactStyles.compactHeader}>
+            <span class={compactStyles.compactTitle}>
+              <Icon icon={GitBranch} size="xs" />
+              Git options
+            </span>
+            <Show when={props.gitInfo.info().currentBranch}>
+              <span class={compactStyles.branchMeta}>
                 {props.gitInfo.info().attachedBranch
                   ? 'Currently on branch: '
                   : 'Detached HEAD: '}
                 {props.gitInfo.info().currentBranch}
+              </span>
+            </Show>
+          </div>
+          <div class={compactStyles.chipRow}>
+            <For each={enabledModeList()}>
+              {mode => (
+                <label
+                  class={compactStyles.modeChip}
+                  data-selected={activeMode() === mode
+                    ? 'true'
+                    : 'false'}
+                >
+                  <input
+                    class={compactStyles.modeChipRadio}
+                    type="radio"
+                    name="git-mode"
+                    checked={activeMode() === mode}
+                    onChange={() => setRawMode(mode)}
+                  />
+                  {GIT_MODE_LABELS[mode]}
+                </label>
+              )}
+            </For>
+          </div>
+          <Switch>
+            <Match when={activeMode() === GitMode.SwitchBranch}>
+              <div class={compactStyles.compactSubContent}>
+                {renderDirtyWarning(GitMode.SwitchBranch)}
+                {renderBranchSelect({
+                  value: checkoutSelection.value(),
+                  onChange: checkoutSelection.select,
+                  showCurrent: true,
+                })}
+                <Show when={checkoutBranchNoopNotice()}>
+                  <div class={warningText}>{checkoutBranchNoopNotice()}</div>
+                </Show>
               </div>
+            </Match>
+            <Match when={activeMode() === GitMode.CreateBranch}>
+              <div class={compactStyles.compactSubContent}>
+                {renderDirtyWarning(GitMode.CreateBranch)}
+                {renderBranchNameAndBase()}
+              </div>
+            </Match>
+            <Match when={activeMode() === GitMode.CreateWorktree}>
+              <div class={compactStyles.compactSubContent}>
+                {renderDirtyWarning(GitMode.CreateWorktree)}
+                {renderBranchNameAndBase()}
+                <Show when={worktreePath()}>
+                  <div class={pathPreview}>
+                    Worktree path:
+                    {' '}
+                    <Tooltip text={worktreePath()}><code>{tildify(worktreePath(), props.homeDir)}</code></Tooltip>
+                  </div>
+                </Show>
+              </div>
+            </Match>
+            <Match when={activeMode() === GitMode.UseWorktree}>
+              <div class={compactStyles.compactSubContent}>
+                <WorktreeSelect
+                  value={selectedWorktreePath()}
+                  onChange={setSelectedWorktreePath}
+                  worktrees={worktrees()}
+                  loading={worktreesLoading()}
+                  {...(props.homeDir !== undefined
+                    ? { homeDir: props.homeDir }
+                    : {})}
+                />
+              </div>
+            </Match>
+          </Switch>
+        </section>
+      )}
+    >
+      <div class="vstack gap-2">
+        <div class={labelRow}>Git options</div>
+        <div class={radioGroup}>
+          <ModeRadio mode={GitMode.Current}>
+            <Show when={props.gitInfo.info().currentBranch}>
+              <div class={radioSubContent}>
+                <div class={pathPreview}>
+                  {props.gitInfo.info().attachedBranch
+                    ? 'Currently on branch: '
+                    : 'Detached HEAD: '}
+                  {props.gitInfo.info().currentBranch}
+                </div>
+              </div>
+            </Show>
+          </ModeRadio>
+
+          <ModeRadio mode={GitMode.SwitchBranch}>
+            <div class={radioSubContent}>
+              {renderDirtyWarning(GitMode.SwitchBranch)}
+              {renderBranchSelect({
+                value: checkoutSelection.value(),
+                onChange: checkoutSelection.select,
+                // Label the current branch with `(current)` so the user
+                // can see which one is the no-op pick — paired with the
+                // checkoutBranchNoopNotice + disabled Apply below.
+                showCurrent: true,
+              })}
+              <Show when={checkoutBranchNoopNotice()}>
+                <div class={warningText}>{checkoutBranchNoopNotice()}</div>
+              </Show>
             </div>
-          </Show>
-        </ModeRadio>
+          </ModeRadio>
 
-        <ModeRadio mode={GitMode.SwitchBranch}>
-          <div class={radioSubContent}>
-            {renderDirtyWarning(GitMode.SwitchBranch)}
-            {renderBranchSelect({
-              value: checkoutSelection.value(),
-              onChange: checkoutSelection.select,
-              // Label the current branch with `(current)` so the user
-              // can see which one is the no-op pick — paired with the
-              // checkoutBranchNoopNotice + disabled Apply below.
-              showCurrent: true,
-            })}
-            <Show when={checkoutBranchNoopNotice()}>
-              <div class={warningText}>{checkoutBranchNoopNotice()}</div>
-            </Show>
-          </div>
-        </ModeRadio>
+          <ModeRadio mode={GitMode.CreateBranch}>
+            <div class={radioSubContent}>
+              {renderDirtyWarning(GitMode.CreateBranch)}
+              {renderBranchNameAndBase()}
+            </div>
+          </ModeRadio>
 
-        <ModeRadio mode={GitMode.CreateBranch}>
-          <div class={radioSubContent}>
-            {renderDirtyWarning(GitMode.CreateBranch)}
-            {renderBranchNameAndBase()}
-          </div>
-        </ModeRadio>
+          <ModeRadio mode={GitMode.CreateWorktree}>
+            <div class={radioSubContent}>
+              {renderDirtyWarning(GitMode.CreateWorktree)}
+              {renderBranchNameAndBase()}
+              <Show when={worktreePath()}>
+                <div class={pathPreview}>
+                  Worktree path:
+                  {' '}
+                  <Tooltip text={worktreePath()}><code>{tildify(worktreePath(), props.homeDir)}</code></Tooltip>
+                </div>
+              </Show>
+            </div>
+          </ModeRadio>
 
-        <ModeRadio mode={GitMode.CreateWorktree}>
-          <div class={radioSubContent}>
-            {renderDirtyWarning(GitMode.CreateWorktree)}
-            {renderBranchNameAndBase()}
-            <Show when={worktreePath()}>
-              <div class={pathPreview}>
-                Worktree path:
-                {' '}
-                <Tooltip text={worktreePath()}><code>{tildify(worktreePath(), props.homeDir)}</code></Tooltip>
-              </div>
-            </Show>
-          </div>
-        </ModeRadio>
-
-        <ModeRadio mode={GitMode.UseWorktree}>
-          <div class={radioSubContent}>
-            <WorktreeSelect
-              value={selectedWorktreePath()}
-              onChange={setSelectedWorktreePath}
-              worktrees={worktrees()}
-              loading={worktreesLoading()}
-              {...(props.homeDir !== undefined
-                ? { homeDir: props.homeDir }
-                : {})}
-            />
-          </div>
-        </ModeRadio>
+          <ModeRadio mode={GitMode.UseWorktree}>
+            <div class={radioSubContent}>
+              <WorktreeSelect
+                value={selectedWorktreePath()}
+                onChange={setSelectedWorktreePath}
+                worktrees={worktrees()}
+                loading={worktreesLoading()}
+                {...(props.homeDir !== undefined
+                  ? { homeDir: props.homeDir }
+                  : {})}
+              />
+            </div>
+          </ModeRadio>
+        </div>
       </div>
-    </div>
+    </Show>
   )
 }

@@ -145,6 +145,8 @@ export interface EditorSetupOptions {
    * lands in an unnamed editable region and the instruction is never read.
    */
   ariaLabelledBy?: string
+  /** Accessible name placed directly on the contenteditable when no external label element exists. */
+  ariaLabel?: string
   /**
    * Reports the document (called on every document change): its markdown, and
    * -- through the same call -- whether it holds anything. One callback,
@@ -270,6 +272,9 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
           // announces the region the caret lands in, which is this one.
           ...(opts.ariaLabelledBy
             ? { 'aria-labelledby': opts.ariaLabelledBy }
+            : {}),
+          ...(opts.ariaLabel
+            ? { 'aria-label': opts.ariaLabel, 'role': 'textbox', 'aria-multiline': 'true' }
             : {}),
         },
       }))

@@ -61,7 +61,7 @@ interface WorkerGitOptionsSectionProps {
 
 /**
  * Standard worker-scoped `<GitOptionsLoader><GitOptions /></GitOptionsLoader>`
- * block shared by `NewAgentDialog`, `NewTerminalDialog`, and `NewWorkspaceDialog`.
+ * block shared by the Agent and Terminal launch fields.
  */
 export function WorkerGitOptionsSection(props: WorkerGitOptionsSectionProps): JSX.Element {
   return (
@@ -69,6 +69,7 @@ export function WorkerGitOptionsSection(props: WorkerGitOptionsSectionProps): JS
       <GitOptionsLoader gitInfo={props.pathInfo}>
         {() => (
           <GitOptions
+            compact
             workerId={props.worker.workerId()}
             selectedPath={props.worker.workingDir()}
             homeDir={props.worker.getHomeDir()}

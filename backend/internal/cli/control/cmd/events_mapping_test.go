@@ -205,7 +205,7 @@ func TestEventMapping_EveryTerminalEventHasADecision(t *testing.T) {
 func TestEventMapping_EveryHubFrameHasADecision(t *testing.T) {
 	printsAlone := map[string]string{
 		"initial": "", "batch": "", "entity_materialized": "", "entity_removed": "", "batch_end": "",
-		"presence": "", "delta": "", "workers_changed": "", "layout_events": "",
+		"presence": "", "delta": "", "workers_changed": "", "workspace_archive_changed": "", "layout_events": "",
 		"created": kindWorkspaceCreated, "renamed": kindWorkspaceRenamed, "deleted": kindWorkspaceDeleted,
 	}
 	assert.ElementsMatch(t, oneofFields(&leapmuxv1.WatchUserEvent{}, "event"), slices.Collect(maps.Keys(printsAlone)),
@@ -218,6 +218,8 @@ func TestEventMapping_EveryHubFrameHasADecision(t *testing.T) {
 	require.NoError(t, d.onHubEvent(workspaceDeletedEvent("ws-2")))
 	require.NoError(t, d.onHubEvent(&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Presence{Presence: &leapmuxv1.PresenceUpdate{WorkspaceId: "ws-1"}}}))
 	require.NoError(t, d.onHubEvent(workersChangedEvent()))
+	// The archive notification tells section consumers to refresh. It carries no transition.
+	require.NoError(t, d.onHubEvent(&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_WorkspaceArchiveChanged{WorkspaceArchiveChanged: &leapmuxv1.WorkspaceArchiveChanged{WorkspaceId: "ws-1"}}}))
 	got := d.events(t)
 	require.Equal(t, []string{kindWorkspaceCreated, kindWorkspaceRenamed, kindWorkspaceDeleted}, kindsOf(got))
 	assert.Equal(t, "Backend", got[0].Title)

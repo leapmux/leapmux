@@ -32,18 +32,17 @@ func (svc *Service) optionsWithPermissionPreference(provider leapmuxv1.AgentProv
 // baseline stays on the row throughout startup, so a refusal can use it even
 // after a Worker restart. The Manager confirms the complete preset before it
 // registers the provider and makes it available to the input queue.
-func (svc *Service) startAgentWithPermissionPreference(ctx context.Context, initial, baseline agent.Options, sink agent.ProviderServices) (map[string]string, *leapmuxv1.PermissionPreset, agent.SessionInit, error) {
+func (svc *Service) startAgentWithPermissionPreference(ctx context.Context, initial, baseline agent.Options, sink agent.ProviderServices, launch agentLauncher) (map[string]string, *leapmuxv1.PermissionPreset, agent.SessionInit, error) {
 	preset := baseline.PreferredPermissionPreset
 	baseline.PreferredPermissionPreset = nil
 	// Some providers already request Smart by default. Their ordinary startup
 	// can resolve the same selection without a second launch.
 	if preset == nil || !samePermissionPresetAxes(preset, initial.Options, baseline.Options) ||
 		agent.PermissionPresetMatches(preset.GetOptions(), baseline.Get) {
-		confirmed, err := svc.startAgent(ctx, baseline, sink)
+		confirmed, err := svc.startAgentWithTurnReset(ctx, baseline, sink, launch)
 		return confirmed, nil, baseline.Session, err
 	}
 
-	launch := svc.agentLauncher()
 	attempted := false
 	confirmed, err := svc.startAgentWithTurnReset(ctx, baseline, sink, func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 		// An explicit pending selection can arrive after the startup phase read
@@ -95,7 +94,7 @@ func (svc *Service) startAgentWithPermissionPreference(ctx context.Context, init
 	if err != nil {
 		return nil, nil, baseline.Session, err
 	}
-	confirmed, err = svc.startAgent(ctx, baseline, sink)
+	confirmed, err = svc.startAgentWithTurnReset(ctx, baseline, sink, launch)
 	return confirmed, nil, baseline.Session, err
 }
 

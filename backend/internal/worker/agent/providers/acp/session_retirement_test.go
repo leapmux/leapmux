@@ -593,7 +593,8 @@ func TestACPAdvertisesSessionClose(t *testing.T) {
 		`{}`:                       false,
 		`not json`:                 false,
 	} {
-		gotClose, _ := readSessionCapabilities([]byte(response))
+		gotClose, _, dirs := readSessionCapabilities([]byte(response))
+		assert.False(t, dirs)
 		assert.Equal(t, want, gotClose, response)
 	}
 }

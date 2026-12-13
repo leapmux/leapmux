@@ -86,6 +86,10 @@ Agent chats, pseudo-terminal (PTY) shells, and the right-hand **Files** diff vie
 
 ### Reach a web UI or database on the devbox
 
+{{< tip-of-the-day >}}
+Right-click a Worker in Desktop for port-forward or SOCKS5 tunnels, or run `leapmux tunnel forward` locally.
+{{< /tip-of-the-day >}}
+
 Need to open a dev server, Jupyter notebook, or PostgreSQL port running on `gpu-box`? Forward it over the existing encrypted Worker channel without configuring Secure Shell (SSH) tunnels:
 
 ```sh

@@ -44,7 +44,7 @@ func TestCodexYieldedOutputSurvivesEveryMainLifecycleExit(t *testing.T) {
 			t.Parallel()
 			a, sink, _ := newCodexAgentForRPC(t, func(method string) agenttest.RPCReply {
 				if method == "thread/start" {
-					return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread"},"model":"gpt-5.4"}`)}
+					return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}
 				}
 				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 			})

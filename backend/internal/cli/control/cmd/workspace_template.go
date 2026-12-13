@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -38,7 +40,11 @@ func newWorkspaceExportCommand() *cobra.Command {
 		QuietUnsupported: true,
 		Long: `Export a workspace's main tile tree, floating windows, and live tab definitions
 (agents with provider/model/options/working_dir, terminals, and file viewers)
-into a declarative YAML or JSON template that "workspace apply" can reproduce.`,
+into a declarative YAML or JSON template that "workspace apply" can reproduce.
+
+A Scratch tab exports the intent to create a fresh folder. The private
+Scratch ID, path and files stay on the Worker. Templates omit workspace
+pins and local drafts.`,
 		Examples: []cli.Example{
 			{Command: "leapmux workspace export self > workspace.yaml"},
 			{Command: "leapmux workspace export 9f3kQ2aB --output team-dev.yaml"},
@@ -64,11 +70,20 @@ written by hand). Reads YAML or JSON from <file> ("-" reads stdin).
 
 Creates a new workspace unless --workspace targets an existing one, applies the
 main tile layout and any floating windows, and opens each declared agent,
-terminal, and file tab in its mapped tile.`,
+terminal, and file tab in its mapped tile.
+
+For agent tabs only, choose scratch or working_dir. Each application of
+scratch creates a different retained folder. An ordered additional_dirs
+list requires working_dir. Use distinct, nonblank paths on the selected
+Worker. A Worker override changes where the paths must exist. A later
+launch failure can leave the workspace and earlier tabs in place. Inspect
+the partial result before applying the template again.`,
 		Examples: []cli.Example{
 			{Command: "leapmux workspace apply workspace.yaml"},
 			{Command: `leapmux workspace apply workspace.yaml --title "Feature Sprint" --worker name:build-box`},
 			{Command: "leapmux workspace apply workspace.yaml --dry-run"},
+			{Comment: "Apply a YAML template with a new Scratch folder.", Command: `printf '%s\n' 'tabs: [{type: agent, scratch: true}]' | leapmux workspace apply -`},
+			{Comment: "Apply a JSON template with two project folders.", Command: `printf '%s\n' '{"tabs":[{"type":"agent","provider":"claude","working_dir":"/src/api","additional_dirs":["/src/ui"]}]}' | leapmux workspace apply -`},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("workspace", "", "apply the template onto this existing workspace instead of creating a new one")
@@ -85,7 +100,7 @@ type workspaceTemplate struct {
 	Title           string                   `json:"title" yaml:"title"`
 	Tree            *templateLayoutNode      `json:"tree" yaml:"tree"`
 	FloatingWindows []templateFloatingWindow `json:"floating_windows,omitempty" yaml:"floating_windows,omitempty"`
-	Tabs            []templateTab            `json:"tabs,omitempty" yaml:"tabs,omitempty"`
+	Tabs            templateTabs             `json:"tabs,omitempty" yaml:"tabs,omitempty"`
 
 	// style selects RenderText serialization ("yaml" or "json"); omitted from wire output.
 	style      string
@@ -123,25 +138,28 @@ func (fw templateFloatingWindow) effectiveOpacity() float64 {
 }
 
 type templateTab struct {
-	TileRef        string            `json:"tile_ref,omitempty" yaml:"tile_ref,omitempty"`
-	Type           string            `json:"type" yaml:"type"`
-	Title          string            `json:"title,omitempty" yaml:"title,omitempty"`
-	WorkerID       string            `json:"worker_id,omitempty" yaml:"worker_id,omitempty"`
-	WorkingDir     string            `json:"working_dir,omitempty" yaml:"working_dir,omitempty"`
-	Provider       string            `json:"provider,omitempty" yaml:"provider,omitempty"`
-	Model          string            `json:"model,omitempty" yaml:"model,omitempty"`
-	Effort         string            `json:"effort,omitempty" yaml:"effort,omitempty"`
-	PermissionMode string            `json:"permission_mode,omitempty" yaml:"permission_mode,omitempty"`
-	Options        map[string]string `json:"options,omitempty" yaml:"options,omitempty"`
-	InitialMessage string            `json:"initial_message,omitempty" yaml:"initial_message,omitempty"`
-	Shell          string            `json:"shell,omitempty" yaml:"shell,omitempty"`
-	InitialCommand string            `json:"initial_command,omitempty" yaml:"initial_command,omitempty"`
-	Worktree       string            `json:"worktree,omitempty" yaml:"worktree,omitempty"`
-	BaseBranch     string            `json:"base_branch,omitempty" yaml:"base_branch,omitempty"`
-	Path           string            `json:"path,omitempty" yaml:"path,omitempty"`
-	DisplayMode    string            `json:"display_mode,omitempty" yaml:"display_mode,omitempty"`
-	ViewMode       string            `json:"view_mode,omitempty" yaml:"view_mode,omitempty"`
-	DiffBase       string            `json:"diff_base,omitempty" yaml:"diff_base,omitempty"`
+	TileRef          string   `json:"tile_ref,omitempty" yaml:"tile_ref,omitempty"`
+	Type             string   `json:"type" yaml:"type"`
+	Title            string   `json:"title,omitempty" yaml:"title,omitempty"`
+	WorkerID         string   `json:"worker_id,omitempty" yaml:"worker_id,omitempty"`
+	WorkingDir       string   `json:"working_dir,omitempty" yaml:"working_dir,omitempty"`
+	Scratch          bool     `json:"scratch,omitempty" yaml:"scratch,omitempty"`
+	AdditionalDirs   []string `json:"additional_dirs,omitempty" yaml:"additional_dirs,omitempty"`
+	resolvedProvider leapmuxv1.AgentProvider
+	Provider         string            `json:"provider,omitempty" yaml:"provider,omitempty"`
+	Model            string            `json:"model,omitempty" yaml:"model,omitempty"`
+	Effort           string            `json:"effort,omitempty" yaml:"effort,omitempty"`
+	PermissionMode   string            `json:"permission_mode,omitempty" yaml:"permission_mode,omitempty"`
+	Options          map[string]string `json:"options,omitempty" yaml:"options,omitempty"`
+	InitialMessage   string            `json:"initial_message,omitempty" yaml:"initial_message,omitempty"`
+	Shell            string            `json:"shell,omitempty" yaml:"shell,omitempty"`
+	InitialCommand   string            `json:"initial_command,omitempty" yaml:"initial_command,omitempty"`
+	Worktree         string            `json:"worktree,omitempty" yaml:"worktree,omitempty"`
+	BaseBranch       string            `json:"base_branch,omitempty" yaml:"base_branch,omitempty"`
+	Path             string            `json:"path,omitempty" yaml:"path,omitempty"`
+	DisplayMode      string            `json:"display_mode,omitempty" yaml:"display_mode,omitempty"`
+	ViewMode         string            `json:"view_mode,omitempty" yaml:"view_mode,omitempty"`
+	DiffBase         string            `json:"diff_base,omitempty" yaml:"diff_base,omitempty"`
 
 	presentation *leapmuxv1.TabPresentation
 }
@@ -321,7 +339,11 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 				} else {
 					tabDef.Provider = agentProviderName(det.Agent.GetAgentProvider())
 				}
-				tabDef.WorkingDir = det.Agent.GetWorkingDir()
+				tabDef.Scratch = det.Agent.GetScratchId() != ""
+				if !tabDef.Scratch {
+					tabDef.WorkingDir = det.Agent.GetWorkingDir()
+					tabDef.AdditionalDirs = slices.Clone(det.Agent.GetAdditionalDirs())
+				}
 				opts := clonedAgentOptions(det.Agent.GetOptionGroups())
 				tabDef.Model = opts[optionids.Model]
 				tabDef.Effort = opts[optionids.Effort]
@@ -451,6 +473,70 @@ func (n *templateLayoutNode) toLayoutNode() *layoutNode {
 		out.Children = append(out.Children, ch.toLayoutNode())
 	}
 	return out
+}
+
+type templateTabs []templateTab
+
+func (tabs *templateTabs) UnmarshalYAML(sequence *yaml.Node) error {
+	if sequence.Kind != yaml.SequenceNode {
+		return cli.Usagef("tabs requires an array")
+	}
+	decoded := make(templateTabs, len(sequence.Content))
+	for i, node := range sequence.Content {
+		var raw map[string]any
+		if err := node.Load(&raw, yaml.WithV3Defaults()); err != nil {
+			return fmt.Errorf("decode tabs[%d]: %w", i, err)
+		}
+		if raw == nil {
+			return cli.Usagef("tabs[%d] requires a tab object", i)
+		}
+		if err := node.Load(&decoded[i], yaml.WithV3Defaults(), yaml.WithKnownFields()); err != nil {
+			return fmt.Errorf("decode tabs[%d]: %w", i, err)
+		}
+		if err := decoded[i].validateDirectories(raw); err != nil {
+			return cli.Usagef("tabs[%d]: %s", i, cli.FromError(err).Message)
+		}
+	}
+	*tabs = decoded
+	return nil
+}
+
+// YAML can coerce a number to a string and null to an omitted value.
+// Inspect the original scalar types before accepting any directory grant.
+func (tab templateTab) validateDirectories(raw map[string]any) error {
+	_, hasScratch := raw["scratch"]
+	_, hasExtras := raw["additional_dirs"]
+	if (hasScratch || hasExtras) && !strings.EqualFold(strings.TrimSpace(tab.Type), "agent") {
+		return cli.Usagef("only agent tabs accept scratch or additional_dirs")
+	}
+	if _, ok := raw["working_dir"]; ok {
+		if _, ok := raw["working_dir"].(string); !ok || strings.TrimSpace(tab.WorkingDir) == "" {
+			return cli.Usagef("working_dir requires a nonempty string")
+		}
+	}
+	if hasScratch {
+		if _, ok := raw["scratch"].(bool); !ok {
+			return cli.Usagef("scratch requires a boolean")
+		}
+		if tab.Scratch && (tab.WorkingDir != "" || hasExtras || tab.Worktree != "" || tab.BaseBranch != "") {
+			return cli.Usagef("scratch cannot be combined with a directory or Git setup")
+		}
+	}
+	if hasExtras {
+		dirs, ok := raw["additional_dirs"].([]any)
+		if !ok {
+			return cli.Usagef("additional_dirs requires an array of strings")
+		}
+		for _, dir := range dirs {
+			if _, ok := dir.(string); !ok {
+				return cli.Usagef("each additional directory must be a string")
+			}
+		}
+		if tab.WorkingDir == "" {
+			return cli.Usagef("additional_dirs requires working_dir")
+		}
+	}
+	return validateDirectoryList(tab.WorkingDir, tab.AdditionalDirs)
 }
 
 func parseWorkspaceTemplate(data []byte) (*workspaceTemplate, error) {
@@ -592,6 +678,76 @@ func workspaceApplyPartialError(wsID string, openedCount, totalTabs, tabIdx int,
 	return out.WithHint(`inspect workspace with "leapmux tab list --workspace %s"`, wsID)
 }
 
+// preflightWorkspaceTemplateDirectories checks each extra-root grant on the
+// Worker that will receive it, before workspace apply changes the layout.
+func preflightWorkspaceTemplateDirectories(s *session, tabs templateTabs, workerIDs []string) error {
+	type workerDirectories struct {
+		channel   *persistentWorkerChannel
+		providers []*leapmuxv1.AvailableAgentProvider
+	}
+	workers := map[string]workerDirectories{}
+	defer func() {
+		for _, worker := range workers {
+			worker.channel.Close()
+		}
+	}()
+	for i := range tabs {
+		tab := &tabs[i]
+		if len(tab.AdditionalDirs) == 0 {
+			continue
+		}
+		workerID := workerIDs[i]
+		worker, ok := workers[workerID]
+		if !ok {
+			worker.channel = newPersistentWorkerChannel(s.c, workerID)
+			var resp leapmuxv1.ListAvailableProvidersResponse
+			if err := worker.channel.Call(s.ctx, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure,
+				&leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
+				worker.channel.Close()
+				return err
+			}
+			worker.providers = resp.GetProviders()
+			workers[workerID] = worker
+		}
+		provider, err := parseProviderFlag(tab.Provider)
+		if err != nil {
+			return err
+		}
+		tab.resolvedProvider, err = directoryProvider(worker.providers, provider, false, false)
+		if err != nil {
+			return cli.Usagef("tabs[%d]: %s", i, cli.FromError(err).Message)
+		}
+		seen := make(map[string]bool, 1+len(tab.AdditionalDirs))
+		for directoryIndex, path := range slices.Concat([]string{tab.WorkingDir}, tab.AdditionalDirs) {
+			if path != strings.TrimLeftFunc(path, unicode.IsSpace) || !utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+				return cli.Usagef("tabs[%d]: directory %q contains an invalid character", i, path)
+			}
+			if directoryIndex != 0 && (path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`)) {
+				return cli.Usagef("tabs[%d]: additional directory %q requires an absolute path", i, path)
+			}
+			var stat leapmuxv1.StatFileResponse
+			// StatFile trims outer whitespace before it cleans the path. The
+			// trailing separator preserves directory names ending in spaces.
+			if err := worker.channel.Call(s.ctx, leapmuxv1connect.WorkerFileServiceStatFileProcedure,
+				&leapmuxv1.StatFileRequest{Path: path + "/"}, &stat); err != nil {
+				return cli.Wrap(cli.FromError(err).Code, err, fmt.Sprintf("tabs[%d]: verify directory %q on Worker %s", i, path, workerID))
+			}
+			if !stat.GetInfo().GetIsDir() {
+				return cli.Usagef("tabs[%d]: %q is not a directory", i, path)
+			}
+			canonical := stat.GetCanonicalPath()
+			if canonical == "" {
+				return cli.Newf(cli.CodeInternal, "Worker %s did not return a canonical path for %q", workerID, path)
+			}
+			if seen[canonical] {
+				return cli.Usagef("tabs[%d]: choose each directory only once (%q)", i, path)
+			}
+			seen[canonical] = true
+		}
+	}
+	return nil
+}
+
 func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 	data, err := readFileOrStdin(inv.Stdin, inv.Arg("file"), "template file")
 	if err != nil {
@@ -668,6 +824,9 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 		}
 	}
 
+	if err := preflightWorkspaceTemplateDirectories(s, tmpl.Tabs, resolvedTabWorkers); err != nil {
+		return nil, err
+	}
 	var wsID string
 	created := false
 	if inv.Changed("workspace") {
@@ -828,7 +987,9 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 					case "agent":
 						var provider leapmuxv1.AgentProvider
 						var perr error
-						if strings.TrimSpace(tab.Provider) == "" {
+						if tab.resolvedProvider != 0 {
+							provider = tab.resolvedProvider
+						} else if strings.TrimSpace(tab.Provider) == "" {
 							if !defaultProviderLoaded {
 								defaultProvider, perr = resolveProvider(gctx, "", w.Call)
 								if perr != nil {
@@ -855,9 +1016,10 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 							initMsg = &m
 						}
 						res, perr := openAgentAndAddTab(gctx, s.c, w, openAgentArgs{
-							WorkspaceID:    wsID,
-							WorkerID:       workerID,
-							TileID:         tileID,
+							WorkspaceID: wsID,
+							WorkerID:    workerID,
+							TileID:      tileID,
+							Scratch:     tab.Scratch, AdditionalDirs: tab.AdditionalDirs,
 							Provider:       provider,
 							Title:          tab.Title,
 							Options:        opts,
@@ -866,6 +1028,9 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 							GitSetup:       gitSetup,
 							Position:       positionSpec{kind: positionLast},
 						})
+						if perr == nil && len(tab.AdditionalDirs) > 0 {
+							perr = awaitAgentDirectoryStartup(gctx, w, res.Agent.GetId())
+						}
 						if perr != nil {
 							failedIdx = item.index
 							return perr

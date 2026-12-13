@@ -45,7 +45,7 @@ export { clearDraft }
  * two props can change the id and forget the marker, and the symptom is Cmd+J
  * inside a dialog sending a chat message.
  */
-export type MarkdownEditorSurface = 'chat' | 'goal'
+export type MarkdownEditorSurface = 'chat' | 'goal' | 'launcher'
 
 /**
  * Every surface's markers.
@@ -67,6 +67,7 @@ const SURFACE_MARKERS: Record<MarkdownEditorSurface, {
 }> = {
   chat: { testIdPrefix: 'composer', chatInput: true },
   goal: { testIdPrefix: 'goal', chatInput: false },
+  launcher: { testIdPrefix: 'launcher', chatInput: false },
 }
 
 /**
@@ -121,12 +122,14 @@ export interface MarkdownEditorAttachments {
   onDrop?: (dataTransfer: DataTransfer) => void
 }
 
+export type EditorFocusRequest = (isCurrent?: () => boolean) => void
+
 /** Imperative escape hatches for the editor (refs and the ready callback). */
 export interface MarkdownEditorImperative {
   /** Persist only when the editor holds this key; update metadata after reading its document. */
   persistDraftRef?: (persist: (key: string, updateMetadata?: () => void) => boolean) => void
   sendRef?: (send: () => void | Promise<void>) => void
-  focusRef?: (focus: () => void) => void
+  focusRef?: (focus: EditorFocusRequest) => void
   contentRef?: (get: () => string, set: (text: string) => boolean) => void
   insertRef?: (insert: (text: string) => void) => void
   /** Called once the editor is fully initialized with draft content. */
@@ -195,6 +198,8 @@ interface MarkdownEditorProps {
    * ProseMirror element, which is the one the caret enters.
    */
   ariaLabelledBy?: string
+  /** Direct accessible name on the ProseMirror element when no external label element exists. */
+  ariaLabel?: string
   /**
    * The text the editor OPENS with.
    *
@@ -220,6 +225,12 @@ interface MarkdownEditorProps {
    * user types.
    */
   onMarkdownChange?: (markdown: string) => void
+  /**
+   * Synchronous notification on every committed ProseMirror document change.
+   * Unlike `onMarkdownChange`, this does not wait for Milkdown's 200ms listener
+   * debounce, so a host can read the live document immediately when needed.
+   */
+  onDocChange?: () => void
   banner?: JSX.Element
   /**
    * The action row for the box, and the layout it needs.
@@ -281,6 +292,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   /** Set when the asynchronous build failed -- see the `catch` on `onMount`. */
   const [buildFailed, setBuildFailed] = createSignal(false)
   const [draftLoading, setDraftLoading] = createSignal(false)
+  let focusAfterDraftSwap: (() => void) | undefined
   const editorDisabled = () => props.disabled === true || props.hideInput === true || draftLoading()
   // Owns the generation token that drops a read a newer swap superseded. See
   // `createDraftSwapper` for why the token lives there and not here. Declared
@@ -373,6 +385,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   let allowEmptySendRef = false
   let onContentChangeRef: MarkdownEditorProps['onContentChange']
   let onMarkdownChangeRef: MarkdownEditorProps['onMarkdownChange']
+  let onDocChangeRef: MarkdownEditorProps['onDocChange']
 
   /**
    * Reports the document to the host: its markdown, and whether it holds
@@ -603,6 +616,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     allowEmptySendRef = props.allowEmptySend ?? false
     onContentChangeRef = props.onContentChange
     onMarkdownChangeRef = props.onMarkdownChange
+    onDocChangeRef = props.onDocChange
   })
 
   // Force ProseMirror to re-render decorations when disabled or placeholder changes.
@@ -697,6 +711,9 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       ...(props.ariaLabelledBy === undefined
         ? {}
         : { ariaLabelledBy: props.ariaLabelledBy }),
+      ...(props.ariaLabel === undefined
+        ? {}
+        : { ariaLabel: props.ariaLabel }),
       pluginRefs: {
         getDisabled: () => disabledRef,
         getEnterMode: () => enterModeRef,
@@ -719,7 +736,10 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         getLinkRange: linkRange,
       },
       onDocument: emitDocument,
-      onDocTransaction: layout.setDocStats,
+      onDocTransaction: (stats) => {
+        layout.setDocStats(stats)
+        onDocChangeRef?.()
+      },
       // The key of the document on screen, which `prevDraftKey` states and the
       // key props do not: see `EditorSetupOptions.getDocumentDraftKey`.
       getDocumentDraftKey: () => prevDraftKey ?? undefined,
@@ -860,10 +880,21 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       ...(props.imperative?.sendRef === undefined
         ? {}
         : { sendRef: props.imperative.sendRef }),
-      focusRef: focus => props.imperative?.focusRef?.(() => {
-        if (!disabledRef)
-          focus()
-      }),
+      focusRef: focus => props.imperative?.focusRef?.((isCurrent = () => true) => untrack(() => {
+        if (!draftLoading()) {
+          if (!editorDisabled() && isCurrent())
+            focus()
+          return
+        }
+        const focusedAtRequest = document.activeElement
+        const draftAtRequest = getDraftKey()
+        focusAfterDraftSwap = () => untrack(() => {
+          if (!disposed && draftAtRequest === getDraftKey() && document.activeElement === focusedAtRequest
+            && !editorDisabled() && props.suppressAutoFocus?.() !== true && isCurrent()) {
+            focus()
+          }
+        })
+      })),
       ...(props.imperative?.contentRef === undefined
         ? {}
         : { contentRef: props.imperative.contentRef }),
@@ -995,6 +1026,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       }
       if (!editorInstance)
         return
+      focusAfterDraftSwap = undefined
       setDraftLoading(true)
       props.onDocumentDraftReady?.(null)
 
@@ -1067,9 +1099,14 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         // it was, when the draft load was synchronous.
         notifyDraftKeyChanged?.(newDraftKey)
         notifyDocumentDraftReady?.(newDraftKey)
+        const requestedFocus = focusAfterDraftSwap
+        focusAfterDraftSwap = undefined
+        if (requestedFocus)
+          queueMicrotask(requestedFocus)
       }).catch((error: unknown) => {
         if (disposed || getDraftKey() !== newDraftKey)
           return
+        focusAfterDraftSwap = undefined
         console.error('The editor failed to load its draft.', error)
         setBuildFailed(true)
       })
@@ -1144,6 +1181,12 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       // left column for it, and a box without one starts its text 40px in for
       // no reason -- see `--editor-left-pad` in the stylesheet.
       data-plus={hasPlus()
+        ? ''
+        : undefined}
+      // Whether either bottom-row slot (`[+]` or `actions`) exists. A host
+      // without either (SetGoalDialog, TabLauncher) needs no bottom separator
+      // or reserved button strip when its text expands past one line.
+      data-footer={hasPlus() || props.actions
         ? ''
         : undefined}
       style={{

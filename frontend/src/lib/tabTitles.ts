@@ -3,14 +3,14 @@ import { AGENT_TITLE_PREFIX, TAB_NAMES, TERMINAL_TITLE_PREFIX } from '~/generate
 /**
  * Auto-generated tab titles, drawn from the pool the WORKER uses for a tab.
  *
- * Both sides generate from contracts/tab-names.json, so the title the New
- * Agent / New Terminal dialog pre-fills and the title the worker falls back to
+ * Both sides generate from contracts/tab-names.json, so the title the
+ * Agent or Terminal launcher suggests and the title the worker falls back to
  * for a caller that sends none come from one list. The worker still owns the
  * fallback -- the CLI and the quick-open buttons send no title -- so this
  * module adds a second CALLER of the pool, not a second pool.
  *
  * The `<prefix> <name>` shape is READABILITY only. Nothing reads a title back
- * to decide what it means: a dialog reports whether the user kept this
+ * to decide what it means: the launcher reports whether the user kept this
  * suggestion (`createTitleState.isPristine`, sent as
  * `OpenAgentRequest.title_auto_generated`), and the worker records that answer
  * on the row. Plan-mode auto-rename reads the record, so a title the user

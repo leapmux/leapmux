@@ -299,8 +299,8 @@ describe('ChangeBranchDialog', () => {
     expect(apply.disabled).toBe(true)
   })
 
-  it('switch-branch: calls checkoutBranch with picked branch and closes', async () => {
-    const props = renderDialog()
+  it('switch-branch: calls checkoutBranch with picked branch and closes using the captured pin', async () => {
+    const props = renderDialog({ checkoutPinId: 'captured-pin' })
     await awaitFormReady()
     pickMenuValue('branch-select-menu', 'main')
 
@@ -311,6 +311,7 @@ describe('ChangeBranchDialog', () => {
     expect(vi.mocked(workerGit.checkoutBranch).mock.calls[0]?.[0]).toBe('w1')
     expect(vi.mocked(workerGit.checkoutBranch).mock.calls[0]?.[1]).toMatchObject({
       path: '/repo',
+      checkoutPinId: 'captured-pin',
       branch: 'refs/heads/main',
     })
     await waitFor(() => expect(props.onBranchChanged).toHaveBeenCalled())
@@ -377,8 +378,8 @@ describe('ChangeBranchDialog', () => {
     expect(props.onBranchChanged).toHaveBeenCalledWith('shiny-new')
   })
 
-  it('create-branch: calls createBranch with name and base', async () => {
-    const props = renderDialog()
+  it('create-branch: calls createBranch with name and base using the captured pin', async () => {
+    const props = renderDialog({ checkoutPinId: 'captured-pin' })
     await awaitFormReady()
 
     fireEvent.click(screen.getByText('Create new branch'))
@@ -393,6 +394,7 @@ describe('ChangeBranchDialog', () => {
       newBranch: 'shiny-new',
       baseBranch: 'refs/heads/feature',
       path: '/repo',
+      checkoutPinId: 'captured-pin',
     })
     await waitFor(() => expect(props.onBranchChanged).toHaveBeenCalled())
   })
@@ -448,7 +450,7 @@ describe('ChangeBranchDialog', () => {
     expect(screen.getByText('A branch with this name already exists')).toBeInTheDocument()
   })
 
-  it('worktree mode (agent): calls openAgent with a create_worktree setup', async () => {
+  it('worktree mode (agent): calls openAgent with a create_worktree setup using the captured pin', async () => {
     vi.mocked(workerAgent.openAgent).mockResolvedValue({
       $typeName: 'leapmux.v1.OpenAgentResponse',
       agent: {
@@ -458,7 +460,7 @@ describe('ChangeBranchDialog', () => {
       } as never,
     } as never)
 
-    const props = renderDialog()
+    const props = renderDialog({ checkoutPinId: 'captured-pin' })
     await awaitFormReady()
     fireEvent.click(screen.getByText('Create new worktree'))
     fireEvent.input(screen.getByPlaceholderText('feature-branch'), {
@@ -472,6 +474,7 @@ describe('ChangeBranchDialog', () => {
     expect(vi.mocked(workerAgent.openAgent).mock.calls[0]?.[0]).toBe('w1')
     expect(vi.mocked(workerAgent.openAgent).mock.calls[0]?.[1]).toMatchObject({
       workingDir: '/repo',
+      checkoutPinId: 'captured-pin',
     })
     // The whole setup, so the typed name and the base branch reach the wire,
     // not only the mode.

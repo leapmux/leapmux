@@ -1,12 +1,14 @@
 import type { Component } from 'solid-js'
-import type { AppShellDialogStates, ChangeBranchState, DeleteBranchState, EmptyArchiveConfirmPayload, ForkAgentState, KeyPinConfirmState, NewTabTarget, NewWorkspacePayload, OpenChildArtifactState, OpenChildFileState, SectionConfirmPayload, WorkspaceConfirmPayload } from './AppShellDialogs'
+import type { AppShellDialogStates, ChangeBranchState, DeleteBranchState, EmptyArchiveConfirmPayload, KeyPinConfirmState, NewTabTarget, NewWorkspacePayload, OpenChildArtifactState, OpenChildFileState, SectionConfirmPayload, WorkspaceConfirmPayload } from './AppShellDialogs'
 import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { SectionNamePayload } from './SectionNameDialog'
 import type { SectionActions } from './sectionUtils'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
+import type { AutoWorkspaceCreationRequest, WorkspacePinIntent } from './useWorkspaceCreation'
 import type { ArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
+import type { EditorFocusRequest } from '~/components/chat/markdownEditor/MarkdownEditor'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
@@ -23,7 +25,7 @@ import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
-import { batch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { isTauriApp, isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
@@ -35,16 +37,20 @@ import { createAgentComposerActionStateStore } from '~/components/chat/agentComp
 import { pluginFor } from '~/components/chat/providers/registry'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { BootSplash } from '~/components/common/BootSplash'
+import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { Dialog } from '~/components/common/Dialog'
-import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
+import { dismissNotificationToast, showInfoToast, showNotificationToast, showWarningNotificationToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
 import { buildAttentionQueue } from '~/components/workspace/attentionQueue'
+import { isWorkspaceExpanded, setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
+import { sectionFilterQuery, setSectionFilterQuery } from '~/components/workspace/workspaceListState'
+import { startPointDialogSetup } from '~/components/workspace/workspaceStartPoint'
 import { evictWorkspaceTreeCollapse } from '~/components/workspace/workspaceTabTreeCollapse'
 import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
@@ -69,9 +75,11 @@ import { assertNever } from '~/lib/assertNever'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
 import { getCRDTBridge } from '~/lib/crdt'
+import { generateId } from '~/lib/crdt/ops'
 import { canNotifyOnTabCompletion, tabParentEligibility } from '~/lib/crdt/tabHierarchy'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
+import { formatErrorMessage } from '~/lib/errors'
 import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createLogger } from '~/lib/logger'
@@ -84,8 +92,10 @@ import { sameKeys } from '~/lib/sameKeys'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { tabPayloadView } from '~/lib/tabPayload'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
+import { generateSlug } from '~/lib/wordSlugs'
 import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib/workerLiveness'
 import { isLocalWorker } from '~/lib/workerLocality'
+import { filterWorkspaces } from '~/lib/workspaceSort'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -93,11 +103,13 @@ import { browserStore } from '~/stores/browser.store'
 import { createChatStore } from '~/stores/chat.store'
 import { childTabBackgroundTasks, createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
 import { hasGoalSurface, shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
+import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createControlStore } from '~/stores/control.store'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { createLayoutStore, useLayoutFocusSweep } from '~/stores/layout.store'
 import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/quakeTerminal.store'
-import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
+import { focusedRepoKeyFromTab, gitStatusProbePath, repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
@@ -123,11 +135,13 @@ import { followActiveTabSelection } from './fileTreeSelection'
 import { FloatingWindowLayer } from './FloatingWindowLayer'
 import { GridPopoverHostProvider } from './GridPopoverHost'
 import { handleBranchChanged } from './handleBranchChanged'
+import { LauncherFullViewOverlay } from './LauncherFullViewOverlay'
 import { createLocalLinkActivator } from './localLinkActivation'
 import { createMobileOverlayState, MobileLayout } from './MobileLayout'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import { openSubagentTab } from './openSubagentTab'
 import { QuakeTerminalPanel } from './QuakeTerminalPanel'
+import { RecoveredDrafts } from './RecoveredDrafts'
 import { renameTab } from './renameTab'
 import { resolveActiveWorkspace } from './resolveActiveWorkspace'
 import { createTabSelectionRestorer } from './restoreTabSelection'
@@ -145,6 +159,7 @@ import { useCrdtRuntime } from './useCrdtRuntime'
 import { useCrossWorkspaceMove } from './useCrossWorkspaceMove'
 import { useFloatingWindowOps } from './useFloatingWindowOps'
 import { useFocusInvariant } from './useFocusInvariant'
+import { useLauncher } from './useLauncher'
 import { useTabCreation } from './useTabCreation'
 import { useTabHydrators } from './useTabHydrators'
 import { useTabOperations } from './useTabOperations'
@@ -153,6 +168,7 @@ import { useTerminalOperations } from './useTerminalOperations'
 import { useTileDragDrop } from './useTileDragDrop'
 import { useWorkerPrivateStreams } from './useWorkerPrivateStreams'
 import { useWorkerSection } from './useWorkerSection'
+import { isDefinitiveWorkspaceCreationError, useWorkspaceCreation } from './useWorkspaceCreation'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
 import { WorkspaceCenterFallback } from './WorkspaceCenterFallback'
 import { createWorkspaceSwitcher, pruneWorkspaceMru, readWorkspaceMru } from './workspaceSwitcher'
@@ -172,6 +188,8 @@ export const AppShell: Component = () => {
 
   const workspaceStore = createWorkspaceStore()
   const sectionStore = createSectionStore()
+  onCleanup(auth.onAccountEnd(sectionStore.reset))
+  onCleanup(sectionStore.reset)
 
   // Per-(workspace_id) active-client tracker fed by PresenceUpdate events off
   // the `/ws/userevents` WebSocket. Created here because the CRDT runtime feeds
@@ -203,8 +221,12 @@ export const AppShell: Component = () => {
   // effect. Terminal scrollback is NOT captured here: a workspace switch is
   // only one of the ways a terminal's view goes away, so the capture lives in
   // `disposeTerminalInstance`, the teardown chokepoint every path reaches.
+  let selectionIntent = 0
   const switchWorkspace = createWorkspaceSwitcher({
-    setActiveWorkspaceId: next => workspace.setActiveWorkspaceId(next),
+    setActiveWorkspaceId: (next) => {
+      selectionIntent++
+      workspace.setActiveWorkspaceId(next)
+    },
   })
 
   // Reset the active workspace synchronously right after `useWorkspaceLoader`
@@ -238,11 +260,14 @@ export const AppShell: Component = () => {
     projection,
     userEvents,
     effectiveClientId,
+    retryablePinEdits,
+    retryPinEdit,
     ownClientId,
   } = useCrdtRuntime({
     storageAccount: auth.storageAccount,
     onAccountEnd: auth.onAccountEnd,
     getWorkspaceId: () => workspace.activeWorkspaceId() ?? null,
+    canWriteWorkspace: isWorkspaceMutatableById,
     activeClient,
     // Created/renamed/deleted events on the user WS stream refresh the sidebar
     // without requiring a reconnect.
@@ -333,7 +358,21 @@ export const AppShell: Component = () => {
   // Which tab is selected, per workspace and per tile. Client-local and
   // deliberately unsynced; survives a workspace switch in memory and a reload
   // via useTabPersistence.
-  const selection = createTabSelectionStore(tabView, tabMetadata)
+  const drafts = createDraftTabStore()
+  onCleanup(auth.onAccountEnd(drafts.clearAccount))
+  onCleanup(onStorageAccountChange(drafts.clearAccount))
+  onCleanup(drafts.clearAccount)
+  createEffect(() => {
+    if (!drafts.hasEdits())
+      return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    onCleanup(() => window.removeEventListener('beforeunload', warn))
+  })
+  const selection = createTabSelectionStore(tabView, tabMetadata, drafts.selectReal)
   const landmarkLabels = createLandmarkLabelCache()
   const chatStore = createChatStore({ landmarkLabels })
   const agentInputQueueStore = createAgentInputQueueStore(agentId => tabView.getAgentTab(agentId) !== undefined)
@@ -344,16 +383,35 @@ export const AppShell: Component = () => {
   // store's own header.
   const agentActivityStore = createAgentActivityStore()
   const layoutStore = createLayoutStore({
+    drafts,
     getWorkspaceId: () => workspace.activeWorkspaceId(),
     projection,
   })
   const floatingWindowStore = createFloatingWindowStore({
+    mainLeaf: id => layoutStore.firstLeafIdFor(id),
+    drafts,
     getWorkspaceId: () => workspace.activeWorkspaceId(),
     projection,
   })
   useFocusInvariant({ layoutStore, floatingWindowStore })
   const repoGitStore = createRepoGitStore()
   const recoverBranchDeletion = createBranchDeletionRecovery(workerOnline.isOnline, (workerId, path) => repoGitStore.refresh(workerId, path))
+  onCleanup(auth.onAccountEnd(repoGitStore.clearAll))
+  onCleanup(onStorageAccountChange(repoGitStore.clearAll))
+  const pins = createCheckoutPinsStore({
+    repoGit: repoGitStore,
+    retryablePinEdits,
+    retryPinEdit,
+    online: workerId => workerOnlineState(workerSection.workers(), workerId) === true,
+    visible: id => isWorkspaceExpanded(id) || workspace.activeWorkspaceId() === id,
+    inspectable: id => isWorkspaceExpanded(id) && workspace.activeWorkspaceId() === id && isWorkspaceMutatableById(id),
+    selectWorkspace: (id) => {
+      if (workspace.activeWorkspaceId() !== id && isWorkspaceMutatableById(id))
+        handleSelectWorkspace(id)
+    },
+  })
+  onCleanup(auth.onAccountEnd(pins.clearAccount))
+  onCleanup(onStorageAccountChange(pins.clearAccount))
   const [fileTreePath, setFileTreePath] = createSignal('')
   // The watchdog gave up waiting for the bootstrap. Distinct from "not ready":
   // it only says the wait is over, never that the workspace arrived.
@@ -365,14 +423,10 @@ export const AppShell: Component = () => {
   // Dialog handles owned by AppShell. `lastTabConfirm` is owned by
   // useTabOperations (it drives the close flow) and joined into the
   // shared `dialogs` record below once tabOps exists.
-  const newAgentDialog = createDialogState<NewTabTarget>()
-  const newTerminalDialog = createDialogState<NewTabTarget>()
   const reparentDialog = createDialogState<Tab>()
-  const childTabDialog = createDialogState<Tab>()
   const openChildFileDialog = createDialogState<OpenChildFileState>()
   const openChildArtifactDialog = createDialogState<OpenChildArtifactState>()
   const archivedPreviewDialog = createDialogState<ArchivedPreviewState>()
-  const forkDialog = createDialogState<ForkAgentState>()
   const newWorkspaceDialog = createDialogState<NewWorkspacePayload>()
   const confirmDeleteWsDialog = createDialogState<WorkspaceConfirmPayload>()
   const confirmArchiveWsDialog = createDialogState<WorkspaceConfirmPayload>()
@@ -394,6 +448,7 @@ export const AppShell: Component = () => {
   // chip -- run the same actions from the same BranchRef, so the adapters are
   // defined once. A field added to either dialog state then reaches both.
   const openChangeBranchDialog = (ref: BranchRef, initialMode: ChangeBranchMode) => changeBranchDialog.open({
+    checkoutPinId: ref.checkoutPinId,
     workerId: ref.workerId,
     gitToplevel: ref.gitToplevel,
     workspaceId: ref.workspaceId,
@@ -402,6 +457,18 @@ export const AppShell: Component = () => {
     initialMode,
   })
 
+  createEffect(() => {
+    const changing = changeBranchDialog.value()?.checkoutPinId
+    const deleting = deleteBranchDialog.value()?.checkoutPinId
+    if (changing && !pins.ready(changing)) {
+      changeBranchDialog.close()
+      showWarnToast('This pinned checkout changed. Select the checkout again.')
+    }
+    if (deleting && !pins.ready(deleting)) {
+      deleteBranchDialog.close()
+      showWarnToast('This pinned checkout changed. Select the checkout again.')
+    }
+  })
   // Every untrusted anchor the app renders, wherever it lands. `document.body`
   // rather than a chat container, because a dialog and a tooltip portal out of
   // the tree that rendered them, and an anchor that escaped this listener would
@@ -486,10 +553,26 @@ export const AppShell: Component = () => {
     pingNow: heartbeat.pingNow,
   })
 
+  let focusInteractionRevision = 0
+  const recordFocusInteraction = () => {
+    focusInteractionRevision++
+  }
+  onMount(() => {
+    // An early publication can focus its own pane before the Worker replies.
+    // Only user input cancels activation in that interval.
+    document.addEventListener('keydown', recordFocusInteraction, true)
+    document.addEventListener('pointerdown', recordFocusInteraction, true)
+    onCleanup(() => {
+      document.removeEventListener('keydown', recordFocusInteraction, true)
+      document.removeEventListener('pointerdown', recordFocusInteraction, true)
+    })
+  })
+
   const creation = useTabCreation({
     userId: hubUserId,
     state: crdtState,
     activeWorkspaceId: () => workspace.activeWorkspaceId(),
+    interactionRevision: () => focusInteractionRevision + drafts.selectionRevision(),
     view: tabView,
     metadata: tabMetadata,
     selection,
@@ -516,6 +599,7 @@ export const AppShell: Component = () => {
   // gateway SSH host snapshots, and rename / register / revoke events.
   // See useWorkerPrivateStreams for the per-worker open/close logic.
   const privateStreams = useWorkerPrivateStreams({
+    pins,
     acceptsEarlyMetadata: creation.acceptsEarlyMetadata,
     state: crdtState,
     view: tabView,
@@ -687,11 +771,8 @@ export const AppShell: Component = () => {
   createEffect(() => {
     if (!isWorkspaceRoute())
       return
-    // Wait while NewWorkspaceDialog is open. CreateWorkspace can expose the
-    // new workspace before the Worker publishes its tab.
-    // The coordinator activates that workspace after canonical tab observation.
-    // Running fallback selection earlier could consume the one-shot restore
-    // before the agent tab exists and select a fallback tab.
+    // The lifecycle event can arrive before the create reply. Let the
+    // initiating dialog select the new workspace before fallback selection.
     if (newWorkspaceDialog.value())
       return
     if (!storageAligned())
@@ -829,11 +910,16 @@ export const AppShell: Component = () => {
     !!activeWorkspace() && isWorkspaceMutatable(isActiveWorkspaceArchived()),
   )
 
-  // Active tab derived state
-  const activeTab = createMemo(() => {
+  const displayedItem = createMemo(() => {
     const tileId = layoutStore.focusedTileId()
     return tileId
-      ? selection.activeTabForTile(tileId) ?? null
+      ? drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))
+      : undefined
+  })
+  const activeTab = createMemo(() => {
+    const item = displayedItem()
+    return item?.kind === 'crdt'
+      ? item.tab
       : null
   })
   const activeTabType = createMemo(() => activeTab()?.type ?? null)
@@ -842,7 +928,7 @@ export const AppShell: Component = () => {
   // working tree is ready. See isTabReadyForGitStatus for the startup checks.
   const activeTabReady = createMemo(() => {
     const tab = activeTab() ?? undefined
-    return isTabReadyForGitStatus(tab, agentTabToInfo(tab))
+    return !!tab && isTabReadyForGitStatus(tab, agentTabToInfo(tab))
   })
 
   // Get worker, working directory, and home directory from the currently active
@@ -895,7 +981,92 @@ export const AppShell: Component = () => {
       ? tabKey(tab)
       : ''
   })
-  const activeWorkingDir = createMemo(() => getCurrentTabContext().workingDir)
+  // Only Files and its diff filters use this choice. Launch and terminal
+  // commands keep reading the active tab's primary directory.
+  const fileRoot = createMemo(() => {
+    const tab = activeTab()
+    if (tab?.type !== TabType.AGENT)
+      return undefined
+    const root = tabMetadata.get(tab.id)?.inspectedRoot
+    return root && tab.additionalDirs?.includes(root)
+      ? root
+      : undefined
+  })
+  const inspectionDraft = () => {
+    const item = displayedItem()
+    return item?.kind === 'draft'
+      ? item.draft
+      : undefined
+  }
+  const fileRoots = createMemo(() => {
+    const initialTab = activeTab()
+    if (initialTab?.type !== TabType.AGENT || !initialTab.workingDir || !initialTab.additionalDirs?.length)
+      return undefined
+    const paths = [initialTab.workingDir, ...initialTab.additionalDirs]
+    return {
+      paths,
+      choose: (path: string) => {
+        if (activeTab()?.id === initialTab.id && paths.includes(path)) {
+          pins.stopInspecting()
+          tabMetadata.patch(initialTab.id, { inspectedRoot: path })
+        }
+      },
+    }
+  })
+  const filesSelectionIdentity = createMemo(() => {
+    const draft = inspectionDraft()
+    return draft
+      ? `draft:${draft.id}`
+      : activeTabIdentity()
+  })
+  createEffect(on([filesSelectionIdentity, auth.storageAccount], () => {
+    pins.stopInspecting()
+  }, { defer: true }))
+
+  const draftInspectionTarget = createMemo(() => {
+    const draft = inspectionDraft()
+    if (draft?.phase !== 'editing' || draft.review)
+      return undefined
+    const form = draft.forms[draft.mode]
+    if (!form.workerId || !form.workingDir || form.scratch || form.directoryChoice === 'suggested')
+      return undefined
+    if (form.checkoutPinId) {
+      if (!pins.ready(form.checkoutPinId))
+        return undefined
+      return pins.forWorkspace(draft.workspaceId).find(pin =>
+        pin.pinId === form.checkoutPinId && pin.workerId === form.workerId && pin.path === form.workingDir,
+      )
+    }
+    return {
+      workerId: form.workerId,
+      path: form.workingDir,
+      gitToplevel: '',
+      pinId: undefined,
+    }
+  })
+  const inspectedPin = createMemo(() => {
+    const pin = pins.inspected()
+    if (pin && (!inspectionDraft() || pin.pinId === draftInspectionTarget()?.pinId))
+      return pin
+    return undefined
+  })
+  const filesContext = createMemo<TabContext>(() => {
+    const location = inspectedPin() ?? draftInspectionTarget()
+    if (location) {
+      return {
+        workerId: location.workerId,
+        workingDir: location.path,
+        gitToplevel: location.gitToplevel ?? '',
+        homeDir: workerInfoStore.getHomeDir(location.workerId),
+      }
+    }
+    const ctx = getCurrentTabContext()
+    const choice = fileRoot()
+    if (choice && choice !== ctx.workingDir && fileRoots()?.paths.includes(choice))
+      return { ...ctx, workingDir: choice, gitToplevel: '' }
+    return ctx
+  })
+  const activeWorkingDir = createMemo(() => filesContext().workingDir)
   const getLocalActiveWorkingDir = () => {
     const { workingDir, workerId } = getCurrentTabContext()
     return workingDir && isLocalWorker(workerSection.workers(), workerId, localSolo(), distributedLocalWorkerId())
@@ -909,33 +1080,37 @@ export const AppShell: Component = () => {
       : ''
   })
   followActiveTabSelection({
-    activeTabKey: activeTabIdentity,
+    activeTabKey: filesSelectionIdentity,
     workingDir: activeWorkingDir,
     activeFilePath: activeTabFilePath,
     selection: fileTreePath,
     setSelection: setFileTreePath,
   })
 
-  /**
-   * Refresh git file status for the active tab's working tree.
-   *
-   * Two effects need exactly this — a turn ending, and the active tab's
-   * context changing — and each used to hand-write the same three steps 460
-   * lines apart. The gate is the subtle part: another agent's turn can fire
-   * while the active tab is still starting, so both must
-   * defer until `activeTabReady` (see its definition for why).
-   *
-   * A context change to a tab with no working tree leaves nothing to refresh;
-   * the focused-key effect clears `focusedState()` and readers show empty git UI
-   * without wiping other repos in the keyed store.
-   */
+  function filesRepoKey(ctx: TabContext) {
+    const pin = inspectedPin()
+    if (pin?.gitToplevel)
+      return repoKey(pin.workerId, pin.path)
+    const tab = pin || fileRoot() || inspectionDraft()
+      ? { workerId: ctx.workerId }
+      : activeTab() ?? {}
+    return focusedRepoKeyFromTab(tab, ctx, repoGitStore)
+  }
+
+  // Refresh the selected Files root after the active tab starts, its turn
+  // ends, or the user changes the inspection target.
   const refreshGitStatusForActiveTab = () => {
+    if (inspectedPin()) {
+      void pins.refreshInspection()
+      return
+    }
+    // Git status can run repository filters. Browsing a draft folder
+    // must wait for an explicit Files refresh or Inspect changes.
     if (!activeTabReady())
       return
-    const ctx = getCurrentTabContext()
-    const tab = activeTab() ?? {}
+    const ctx = filesContext()
     const path = gitStatusProbePath(ctx)
-    const key = focusedRepoKeyFromTab(tab, ctx, repoGitStore)
+    const key = filesRepoKey(ctx)
     if (ctx.workerId && path) {
       void repoGitStore.refresh(ctx.workerId, path, key !== undefined
         ? { repoKey: key }
@@ -953,11 +1128,7 @@ export const AppShell: Component = () => {
     },
   ))
 
-  createEffect(() => {
-    const tab = activeTab() ?? {}
-    const ctx = getCurrentTabContext()
-    repoGitStore.setFocusedKey(focusedRepoKeyFromTab(tab, ctx, repoGitStore))
-  })
+  createEffect(() => repoGitStore.setFocusedKey(filesRepoKey(filesContext())))
 
   const [leftSidebarVisible, setLeftSidebarVisible] = createSignal(true)
   const [rightSidebarVisible, setRightSidebarVisible] = createSignal(true)
@@ -971,6 +1142,65 @@ export const AppShell: Component = () => {
   const [directoryReveal, setDirectoryReveal] = createSignal<DirectoryRevealRequest | undefined>(undefined)
   let directoryRevealNonce = 0
   const expandSectionBySide = new Map<Sidebar, (sectionId: string) => void>()
+  const workspaceCreation = useWorkspaceCreation({
+    sectionStore,
+    loadWorkspaces,
+    loadSections,
+    selectionIntent: () => selectionIntent,
+    select: handleSelectWorkspace,
+  })
+  const pinRetryToasts = new Set<string>()
+  const pendingAutoWorkspaceRequests = new Map<string, AutoWorkspaceCreationRequest>()
+  const activeTileWaiters = new Set<() => void>()
+  let workspaceCreationGeneration = 0
+  function captureWorkspaceCreationLifetime() {
+    const generation = workspaceCreationGeneration
+    return () => generation === workspaceCreationGeneration
+  }
+  const resetWorkspaceCreation = () => {
+    workspaceCreationGeneration++
+    pendingAutoWorkspaceRequests.clear()
+    for (const cancel of activeTileWaiters)
+      cancel()
+    activeTileWaiters.clear()
+    for (const id of pinRetryToasts)
+      dismissNotificationToast(id)
+    pinRetryToasts.clear()
+    workspaceCreation.reset()
+    newWorkspaceDialog.close()
+  }
+  onCleanup(auth.onAccountEnd(resetWorkspaceCreation))
+  onCleanup(onStorageAccountChange(resetWorkspaceCreation))
+  onCleanup(resetWorkspaceCreation)
+
+  createEffect(() => {
+    const workspaceId = workspaceCreation.workspaceToReveal()
+    if (!workspaceId || sectionStore.state.loading || workspaceStore.state.loading || sectionStore.state.error || workspaceStore.state.error)
+      return
+    const row = workspaceStore.state.workspaces.find(w => w.id === workspaceId)
+    if (!row || workspace.activeWorkspaceId() !== workspaceId)
+      return
+    const sectionId = sectionStore.getSectionForWorkspace(row.id) ?? sectionStore.getInProgressSection()?.id
+    const section = sectionStore.state.sections.find(s => s.id === sectionId)
+    if (!section)
+      return
+    untrack(() => {
+      const current = captureWorkspaceCreationLifetime()
+      workspaceCreation.clearReveal()
+      expandSectionBySide.get(section.sidebar)?.(section.id)
+      setWorkspacesExpanded([row.id], true)
+      const query = sectionFilterQuery(section.id) ?? ''
+      if (!filterWorkspaces([row], query).length) {
+        showInfoToast('The section filter hides the new workspace.', {
+          label: 'Reveal',
+          run: () => {
+            if (current() && sectionFilterQuery(section.id) === query)
+              setSectionFilterQuery(section.id, '')
+          },
+        })
+      }
+    })
+  })
   const registerExpandSection = (side: Sidebar, fn: (sectionId: string) => void): (() => void) => {
     expandSectionBySide.set(side, fn)
     return () => {
@@ -978,11 +1208,14 @@ export const AppShell: Component = () => {
         expandSectionBySide.delete(side)
     }
   }
-  const focusEditorRef = createImperativeRef<() => void>()
+  const focusEditorRef = createImperativeRef<EditorFocusRequest>()
   const getScrollStateRef = createImperativeRef<() => SavedViewportScroll | undefined>()
   const forceScrollToBottomRef = createImperativeRef<() => void>()
   const [centerPanelHeight, setCenterPanelHeight] = createSignal(0)
   const agentComposerActionStates = createAgentComposerActionStateStore()
+
+  const isWorkerAvailableForLaunch = (workerId: string) =>
+    workerOnlineState(workerSection.workers(), workerId) === true && workerOnline.isOnline(workerId)
 
   const agentOps = useAgentOperations({
     creation,
@@ -999,7 +1232,8 @@ export const AppShell: Component = () => {
     isActiveWorkspaceMutatable,
     activeWorkspace,
     getCurrentTabContext,
-    newAgentDialog,
+    isWorkerAvailableForLaunch,
+    openAgentDraft,
     setNewAgentLoadingProvider,
     focusEditor,
     forceScrollToBottom: () => forceScrollToBottomRef()?.(),
@@ -1014,7 +1248,8 @@ export const AppShell: Component = () => {
     activeWorkspace,
     isActiveWorkspaceMutatable,
     getCurrentTabContext,
-    newTerminalDialog,
+    isWorkerAvailableForLaunch,
+    openTerminalDraft,
     setNewTerminalLoading,
     setNewShellLoading,
     isQuakeTerminal: terminalId => quakeStore.isQuakeTerminal(terminalId),
@@ -1044,6 +1279,10 @@ export const AppShell: Component = () => {
   // the handle into the shared `dialogs` record so AppShellDialogs sees
   // one flat dialog map.
   const tabOps = useTabOperations({
+    onCheckoutRemoved: pins.checkoutRemoved,
+    onScratchClosed,
+    openBrowserDraft,
+    pins,
     creation,
     busyProbe,
     view: tabView,
@@ -1067,7 +1306,6 @@ export const AppShell: Component = () => {
       archivedPreviewDialog.open(preview)
     },
     onFocusExistingTab: () => archivedPreviewDialog.close(),
-    onlineWorkerIds: () => workerSection.workers().filter(w => w.online).map(w => w.id),
   })
 
   /**
@@ -1094,15 +1332,13 @@ export const AppShell: Component = () => {
   // Callers invoke it after tabOps is initialized.
   // Checking both tab rename and an open chat outline keeps automatic composer
   // focus from stealing focus out of either surface.
-  function focusEditor(): void {
+  function focusEditor(isCurrent?: () => boolean): void {
     if (tabOps.isTabEditing() || isFocusedChatOutlineOpenRef?.())
       return
-    focusEditorRef()?.()
+    focusEditorRef()?.(isCurrent)
   }
   // Build the final dialog map now that tabOps owns its handle.
   const dialogs: AppShellDialogStates = {
-    newAgent: newAgentDialog,
-    newTerminal: newTerminalDialog,
     newWorkspace: newWorkspaceDialog,
     confirmDeleteWs: confirmDeleteWsDialog,
     confirmArchiveWs: confirmArchiveWsDialog,
@@ -1111,18 +1347,15 @@ export const AppShell: Component = () => {
     confirmDeleteSection: confirmDeleteSectionDialog,
     lastTabConfirm: tabOps.lastTabConfirmDialog,
     busyTabConfirm: tabOps.busyTabConfirmDialog,
-    newBrowserTab: tabOps.newBrowserTabDialog,
     keyPinConfirm: keyPinConfirmDialog,
     confirmLink: confirmLinkDialog,
     setGoal: setGoalDialog,
     changeBranch: changeBranchDialog,
     deleteBranch: deleteBranchDialog,
     reparentTab: reparentDialog,
-    newChildTab: childTabDialog,
     openChildFile: openChildFileDialog,
     openChildArtifact: openChildArtifactDialog,
     archivedPreview: archivedPreviewDialog,
-    forkAgent: forkDialog,
   }
   // Bind the closing-agent check now that tabOps is available.
   isAgentClosing = (agentId: string) =>
@@ -1159,6 +1392,218 @@ export const AppShell: Component = () => {
     && crdtState()?.userId === hubUserId(),
   )
 
+  function waitForProjectedTile(workspaceId: string, draftId: string, generation: number): Promise<{ workspaceId: string, tileId: string } | undefined> {
+    const existingTile = layoutStore.hasProjectedTreeFor(workspaceId)
+      ? layoutStore.firstLeafIdFor(workspaceId)
+      : undefined
+    if (existingTile)
+      return Promise.resolve({ workspaceId, tileId: existingTile })
+    const current = captureWorkspaceCreationLifetime()
+    return new Promise((resolve) => {
+      let settled = false
+      let dispose: (() => void) | undefined
+      const finish = (value?: { workspaceId: string, tileId: string }) => {
+        if (settled)
+          return
+        settled = true
+        activeTileWaiters.delete(finish)
+        dispose?.()
+        resolve(value)
+      }
+      activeTileWaiters.add(finish)
+      createRoot((d) => {
+        dispose = d
+        createEffect(() => {
+          if (!current() || drafts.generation() !== generation || !drafts.get(draftId)) {
+            finish(undefined)
+            return
+          }
+          if (layoutStore.hasProjectedTreeFor(workspaceId)) {
+            const tileId = layoutStore.firstLeafIdFor(workspaceId)
+            if (tileId)
+              finish({ workspaceId, tileId })
+          }
+        })
+      })
+    })
+  }
+
+  async function ensureWorkspaceForDraft(draftId: string): Promise<{ workspaceId: string, tileId: string } | undefined> {
+    const generation = drafts.generation()
+    let request = pendingAutoWorkspaceRequests.get(draftId)
+    if (!request) {
+      request = {
+        title: generateSlug(3, { format: 'title' }),
+        sectionId: sectionStore.getInProgressSection()?.id ?? '',
+        requestId: generateId(),
+      }
+      pendingAutoWorkspaceRequests.set(draftId, request)
+    }
+    let workspaceId: string | undefined
+    try {
+      workspaceId = await workspaceCreation.createWorkspaceForLaunch(request)
+    }
+    catch (err) {
+      if (isDefinitiveWorkspaceCreationError(err))
+        pendingAutoWorkspaceRequests.delete(draftId)
+      throw err
+    }
+    pendingAutoWorkspaceRequests.delete(draftId)
+    if (!workspaceId)
+      return undefined
+    return waitForProjectedTile(workspaceId, draftId, generation)
+  }
+
+  const launcher = useLauncher({
+    metadata: tabMetadata,
+    drafts,
+    pins,
+    view: tabView,
+    selection,
+    layout: layoutStore,
+    creation,
+    activeWorkspace: workspace.activeWorkspaceId,
+    workspaceLabel: id => workspaceStore.state.workspaces.find(row => row.id === id)?.title,
+    writable: isWorkspaceMutatableById,
+    ready: () => isBootstrapped() && sectionStore.state.loaded && !sectionStore.state.loading && !sectionStore.state.error && workspaceStore.state.loaded && !workspaceStore.state.loading && !workspaceStore.state.error,
+    retry: workspaceCreation.refresh,
+    selectWorkspace: handleSelectWorkspace,
+    selectTab: tabOps.handleTabSelect,
+    openChildFile: target => openChildFileDialog.open({
+      workspaceId: target.workspaceId,
+      workerId: target.workerId,
+      workingDir: target.workingDir,
+      path: '',
+      focusedTabId: target.parentTabId ?? undefined,
+      initialPlacement: target.parentTabId === null
+        ? 'top-level'
+        : 'child',
+      exactWorker: true,
+    }),
+    browser: tabOps.submitBrowserDraft,
+    ensureWorkspace: ensureWorkspaceForDraft,
+  })
+
+  const scratchNotice = 'scratch-retained'
+  const dismissScratch = () => dismissNotificationToast(scratchNotice)
+  onCleanup(auth.onAccountEnd(dismissScratch))
+  onCleanup(onStorageAccountChange(dismissScratch))
+  onCleanup(dismissScratch)
+  function onScratchClosed(workspaceId: string, workerId: string, path: string) {
+    const current = sectionStore.captureSectionAccount()
+    dismissScratch()
+    showNotificationToast({
+      id: scratchNotice,
+      title: 'Scratch files kept on the Worker',
+      body: path,
+      sourceTabTitle: undefined,
+      destination: {
+        label: 'View folders',
+        run: () => {
+          if (current() && isWorkspaceMutatableById(workspaceId)) {
+            launcher.open('agent', {
+              workspaceId,
+              workerId,
+              workingDir: '',
+              showInventory: true,
+            })
+          }
+        },
+      },
+    })
+  }
+
+  function openAgentDraft(target: NewTabTarget) {
+    launcher.open('agent', target)
+  }
+  function openTerminalDraft(target: NewTabTarget) {
+    launcher.open('terminal', target)
+  }
+  function openBrowserDraft(target: NewTabTarget) {
+    launcher.open('browser', target)
+  }
+
+  function pinNewWorkspaceCheckout({ workspaceId, workerId, checkout, draftId, mode }: WorkspacePinIntent) {
+    const accountCurrent = captureWorkspaceCreationLifetime()
+    const eligible = () => accountCurrent() && isWorkspaceMutatableById(workspaceId)
+    const toastId = `new-workspace-pin:${workspaceId}`
+    const retry = async () => {
+      if (!accountCurrent())
+        return
+      try {
+        if (!eligible())
+          throw new Error('This workspace must be available and unarchived to pin a checkout.')
+        if (!isWorkerAvailableForLaunch(workerId))
+          throw new Error('The Worker is unavailable. Reconnect it and retry.')
+        const result = await pins.preparePin(workspaceId, workerId, checkout, eligible)
+        if (!accountCurrent())
+          return
+        if (result.kind === 'cancelled')
+          throw new Error('The workspace changed before its checkout could be pinned.')
+        pinRetryToasts.delete(toastId)
+        if (result.kind === 'unknown') {
+          showWarnToast('Retry the pin change in the workspace.')
+        }
+        else {
+          const draft = drafts.get(draftId)
+          const form = draft?.forms[mode]
+          if (draft?.mode === mode && form?.workingDir === checkout && form.workerId === workerId && !form.checkoutPinId)
+            drafts.edit(draft.id, { checkoutPinId: result.pinId }, false)
+        }
+      }
+      catch (error) {
+        if (!accountCurrent())
+          return
+        pinRetryToasts.add(toastId)
+        showWarningNotificationToast({
+          id: toastId,
+          title: 'Workspace created. The checkout could not be pinned.',
+          body: formatErrorMessage(error, 'The pin request failed.'),
+          sourceTabTitle: undefined,
+          destination: {
+            label: 'Retry pin',
+            run: () => void retry(),
+          },
+        }, error)
+      }
+    }
+    void retry()
+  }
+
+  createEffect(() => {
+    if (!isBootstrapped())
+      return
+    const seed = workspaceCreation.seed()
+    const canOpenSeed = seed && workspace.activeWorkspaceId() === seed.workspaceId
+      && layoutStore.hasProjectedTreeFor(seed.workspaceId)
+      && workspaceStore.state.workspaces.some(w => w.id === seed.workspaceId)
+    const readyPins = [
+      ...workspaceCreation.pendingPins().keys(),
+    ].filter(workspaceId =>
+      layoutStore.hasProjectedTreeFor(workspaceId) && pins.known(workspaceId) && isWorkspaceMutatableById(workspaceId))
+    untrack(() => {
+      if (canOpenSeed) {
+        workspaceCreation.clearSeed()
+        const point = seed.startPoint
+        if (point.kind === 'repo' || point.workerId || seed.mode === 'terminal') {
+          const { workingDir, stickyKey } = startPointDialogSetup(point)
+          const draft = launcher.open(seed.mode, {
+            workspaceId: seed.workspaceId,
+            workerId: point.workerId ?? '',
+            workingDir: workingDir ?? '',
+            stickyKey,
+          })
+          if (draft)
+            workspaceCreation.attachPinDraft(seed.workspaceId, draft.id)
+        }
+      }
+      for (const workspaceId of readyPins) {
+        const pin = workspaceCreation.takePendingPin(workspaceId)
+        if (pin)
+          pinNewWorkspaceCheckout(pin)
+      }
+    })
+  })
   // Read back the per-client pointers a reload wiped, so the user lands on the
   // tab they left rather than watching the MRU fallback pick one and then jump.
   const tabSelectionRestorer = createTabSelectionRestorer({
@@ -1191,9 +1636,8 @@ export const AppShell: Component = () => {
    * RECORD can arrive without its tree (a split registration batch), and
    * `state.root` then falls back to a locally-minted placeholder leaf.
    * Painting that as real gives its action handlers a node the hub has
-   * never heard of. The "open a new agent / terminal" affordances create
-   * the worker resource BEFORE emitting the op, so the rejected batch
-   * leaves an orphaned agent behind with no tab to reach it by.
+   * never heard of. Wait for the projected leaf before preparing
+   * a placement that the Hub can validate.
    */
   const workspaceReady = createMemo(() => {
     const wsId = workspace.activeWorkspaceId()
@@ -1210,6 +1654,12 @@ export const AppShell: Component = () => {
   const centerReady = createMemo(() => !!activeWorkspace() && workspaceReady())
 
   const centerNoWorkspace = createMemo(() => !workspace.activeWorkspaceId())
+  const layoutRetry = createMemo(() => {
+    const seed = workspaceCreation.seed()
+    return seed && seed.workspaceId === workspace.activeWorkspaceId() && !workspaceReady()
+      ? seed.layoutRetry
+      : undefined
+  })
 
   /**
    * Hold BootSplash over the shell until lists and (when applicable) tabs are
@@ -1277,12 +1727,6 @@ export const AppShell: Component = () => {
     const timer = window.setTimeout(setBootSplashMounted, BOOT_SPLASH_ENTER_MS, false)
     onCleanup(() => clearTimeout(timer))
   })
-
-  const openNewWorkspaceDialog = () => {
-    newWorkspaceDialog.open({
-      targetSectionId: sectionStore.getInProgressSection()?.id ?? null,
-    })
-  }
 
   // Watchdog: never leave the shell silent forever on a bootstrap that never
   // arrives.
@@ -1359,6 +1803,32 @@ export const AppShell: Component = () => {
     },
     isBootstrapped,
   )
+  createEffect(() => {
+    if (!isBootstrapped())
+      return
+    const confirmed = getCRDTBridge()?.confirmedState?.()
+    const current = crdtState()
+    if (!confirmed || !current || confirmed.userId !== current.userId)
+      return
+    const workspaces = new Set(drafts.all().map(d => d.workspaceId))
+    for (const id of workspaces) {
+      if (!id)
+        continue
+      if (!confirmed.workspaces[id]) {
+        if (!current.workspaces[id])
+          untrack(() => drafts.deleteWorkspace(id))
+        continue
+      }
+      const main = layoutStore.tileOrderFor(id)
+      if (!main.length || !layoutStore.hasProjectedTreeFor(id))
+        continue
+      const leaves = [
+        ...main,
+        ...floatingWindowStore.getAllTileIdsFor(id),
+      ]
+      drafts.reconcileDrafts(id, leaves, tabId => current.tabs[tabId]?.tileId?.value)
+    }
+  })
   useLayoutFocusSweep(() => projection(), layoutStore, isBootstrapped)
 
   // Save tab and tile selection to IndexedDB for the next page load or restart.
@@ -1754,7 +2224,7 @@ export const AppShell: Component = () => {
   const atStartPoint = (at: WorkspaceStartAt, run: (target: NewTabTarget) => void) => {
     if (at.workspaceId && at.workspaceId !== workspace.activeWorkspaceId())
       handleSelectWorkspace(at.workspaceId)
-    run({ workerId: at.workerId, workingDir: at.workingDir })
+    run({ ...at })
   }
 
   /**
@@ -1763,9 +2233,9 @@ export const AppShell: Component = () => {
    * provider/shell launch plus dialog openers).
    */
   const workspaceStartActions: WorkspaceStartActions = {
-    onNewAgentAt: at => atStartPoint(at, target => newAgentDialog.open(target)),
+    onNewAgentAt: at => atStartPoint(at, openAgentDraft),
     onNewAgentWithProviderAt: (at, provider) => atStartPoint(at, target => void agentOps.handleOpenAgent(provider, target)),
-    onNewTerminalAt: at => atStartPoint(at, target => newTerminalDialog.open(target)),
+    onNewTerminalAt: at => atStartPoint(at, openTerminalDraft),
     onNewTerminalWithShellAt: (at, shell) => atStartPoint(at, target => void termOps.handleOpenTerminalWithShell(shell, target)),
     onNewBrowserAt: at => atStartPoint(at, target => tabOps.requestBrowserOpen(target)),
   }
@@ -1780,6 +2250,7 @@ export const AppShell: Component = () => {
     onDeleteBranch: (ref) => {
       const worktreeTabReview = tabOps.captureWorktreeTabReview(ref.tabs, undefined, !ref.isWorktree)
       deleteBranchDialog.open({
+        checkoutPinId: ref.checkoutPinId,
         workerId: ref.workerId,
         gitToplevel: ref.gitToplevel,
         isWorktree: ref.isWorktree,
@@ -1794,6 +2265,7 @@ export const AppShell: Component = () => {
   // arrive, so local, bulk (`emptyArchive`), and remote deletions follow the
   // same archive-aware MRU fallback policy.
   const handleDeleteWorkspace = (deletedId: string) => {
+    drafts.deleteWorkspace(deletedId)
     evictWorkspaceTreeCollapse(deletedId)
   }
 
@@ -1831,16 +2303,6 @@ export const AppShell: Component = () => {
     new Promise((resolve) => {
       confirmEmptyArchiveDialog.open({ count, resolve })
     })
-
-  // Clear transient control state for every agent in the archived workspace.
-  // Queued input is durable Worker state and remains visible while archived.
-  const handlePostArchiveWorkspace = (workspaceId: string) => {
-    for (const tab of tabView.forWorkspace(workspaceId)) {
-      if (tab.type !== TabType.AGENT)
-        continue
-      controlStore.clearAgent(tab.id)
-    }
-  }
 
   // Tile renderer (tab bars, tile content, editor panel)
   // One binding, shared by the tile renderer's quote/mention handlers and the
@@ -2002,8 +2464,19 @@ export const AppShell: Component = () => {
   const tabHierarchyActions = {
     onChooseParent: tab => reparentDialog.open(tab),
     onDetach: tab => void moveTabInSidebar(tab, ''),
-    onOpenChild: tab => childTabDialog.open(tab),
-    onFork: tab => forkDialog.open({ tab, focusedTabId: activeTab()?.id }),
+    onOpenChild: tab => launcher.open('agent', {
+      workspaceId: tab.workspaceId,
+      workerId: tab.workerId ?? '',
+      workingDir: tab.workingDir ?? '',
+      parentTabId: tab.id,
+    }),
+    onFork: tab => launcher.open('agent', {
+      workspaceId: tab.workspaceId,
+      workerId: tab.workerId ?? '',
+      workingDir: tab.workingDir ?? '',
+      forkId: tab.id,
+      parentTabId: activeTab()?.id ?? tab.id,
+    }),
   } satisfies TabItemOps
 
   const activeWorkspaceTabs = () => {
@@ -2100,8 +2573,9 @@ export const AppShell: Component = () => {
       newAgentLoadingProvider,
       newTerminalLoading,
       newShellLoading,
-      newAgentDialog,
-      newTerminalDialog,
+      openAgentDraft,
+      openTerminalDraft,
+      launcher,
       openBrowser: target => tabOps.requestBrowserOpen(target),
       onlineWorkerIds: () => workerSection.workers().filter(w => w.online).map(w => w.id),
     },
@@ -2187,8 +2661,9 @@ export const AppShell: Component = () => {
     tabOps,
     agentOps,
     termOps,
-    newAgentDialog,
-    newTerminalDialog,
+    openAgentDraft,
+    openTerminalDraft,
+    launcher,
     newWorkspaceDialog,
     hasActiveWorkspace: () => activeWorkspace() !== null,
     toggleFloatingTab: handleToggleFloatingTab,
@@ -2320,13 +2795,27 @@ export const AppShell: Component = () => {
     onConfirmDelete: handleConfirmDeleteWorkspace,
     onConfirmArchive: handleConfirmArchiveWorkspace,
     onConfirmEmptyArchive: handleConfirmEmptyArchive,
-    onPostArchiveWorkspace: handlePostArchiveWorkspace,
     sectionActions,
     workspaceStartActions,
-    getCurrentTabContext,
+    getCurrentTabContext: filesContext,
+    getFilesTerminalTarget: () => {
+      const pin = inspectedPin()
+      if (pin)
+        return { workerId: pin.workerId, workingDir: pin.path, checkoutPinId: pin.pinId }
+      const { workerId, workingDir } = getCurrentTabContext()
+      return workerId && workingDir
+        ? { workerId, workingDir }
+        : undefined
+    },
+    get fileRoots() {
+      return inspectedPin()
+        ? undefined
+        : fileRoots()
+    },
+    get inspectingDraft() { return !!inspectionDraft() },
     get fileTreePath() { return fileTreePath() },
     onFileSelect: setFileTreePath,
-    onFileOpen: tabOps.handleFileOpen,
+    onFileOpen: (path, source) => void tabOps.handleFileOpen(path, source, filesContext()),
     onFileOpenAsChild: (path, openSource) => chooseFileParent(path, getCurrentTabContext(), openSource),
     get isActiveWorkspaceArchived() { return isActiveWorkspaceArchived() },
     get showGoalsAndTodos() { return showGoalsAndTodos() },
@@ -2345,15 +2834,15 @@ export const AppShell: Component = () => {
     termOps,
     gitStatusStore: repoGitStore,
     get turnEndTrigger() { return turnEndTrigger() },
-    get activeTabReady() { return activeTabReady() },
+    get activeTabReady() { return activeTabReady() || !!inspectedPin() || !!draftInspectionTarget() },
     get activeFilePath() {
-      const active = selection.activeTabForWorkspace(workspace.activeWorkspaceId() ?? '')
+      const active = activeTab()
       return active?.type === TabType.FILE
         ? active.filePath
         : undefined
     },
     get hasActiveFileTab() {
-      const active = selection.activeTabForWorkspace(workspace.activeWorkspaceId() ?? '')
+      const active = activeTab()
       return active?.type === TabType.FILE
     },
     get workers() { return workerSection.workers() },
@@ -2410,7 +2899,7 @@ export const AppShell: Component = () => {
 
   // Refresh when the active Git context changes, including when the tab finishes starting.
   const gitStatusContextKey = createMemo(() => {
-    const ctx = getCurrentTabContext()
+    const ctx = filesContext()
     return `${ctx.workerId}\0${ctx.gitToplevel}\0${ctx.workingDir}\0${activeTabReady()}`
   })
   createEffect(on(gitStatusContextKey, refreshGitStatusForActiveTab))
@@ -2427,6 +2916,15 @@ export const AppShell: Component = () => {
 
   // One declaration for both shell layers: the desktop and mobile mounts differ
   // only in WHERE the panel hangs, never in what it is given.
+  const LauncherFullViewSlot = () => (
+    <LauncherFullViewOverlay
+      launcher={launcher}
+      view={tabView}
+      repoGitStore={repoGitStore}
+      activity={id => agentActivityStore.publishedStateIfKnown(id)}
+    />
+  )
+
   const QuakeTerminalPanelSlot = () => (
     <QuakeTerminalPanel
       quakeStore={quakeStore}
@@ -2475,7 +2973,11 @@ export const AppShell: Component = () => {
               <WorkspaceCenterFallback
                 noWorkspace={centerNoWorkspace()}
                 bootstrapTimedOut={bootstrapTimedOut()}
-                onNewWorkspace={openNewWorkspaceDialog}
+                layoutRetry={layoutRetry()}
+                launcher={launcher}
+                view={tabView}
+                repoGitStore={repoGitStore}
+                activity={id => agentActivityStore.publishedStateIfKnown(id)}
               />
             )
       }
@@ -2483,6 +2985,7 @@ export const AppShell: Component = () => {
         tileRenderer.focusedAgentId() && !isActiveWorkspaceArchived()
         && <tileRenderer.FocusedAgentEditorPanel containerHeight={0} />
       }
+      launcherFullView={<LauncherFullViewSlot />}
       quakePanel={<QuakeTerminalPanelSlot />}
     />
   )
@@ -2510,8 +3013,12 @@ export const AppShell: Component = () => {
           centerReady={centerReady()}
           centerNoWorkspace={centerNoWorkspace()}
           bootstrapTimedOut={bootstrapTimedOut()}
+          layoutRetry={layoutRetry()}
+          launcher={launcher}
+          view={tabView}
+          repoGitStore={repoGitStore}
+          activity={id => agentActivityStore.publishedStateIfKnown(id)}
           getInProgressSectionId={() => sectionStore.getInProgressSection()?.id ?? null}
-          onNewWorkspace={openNewWorkspaceDialog}
           setCenterPanelHeight={setCenterPanelHeight}
           renderTile={tileRenderer.renderTile}
           onRatioChange={(splitId, ratios) => layoutStore.updateRatios(splitId, ratios)}
@@ -2524,6 +3031,7 @@ export const AppShell: Component = () => {
             tileRenderer.focusedAgentId() && !isActiveWorkspaceArchived()
             && <tileRenderer.FocusedAgentEditorPanel containerHeight={centerPanelHeight()} />
           )}
+          launcherFullView={<LauncherFullViewSlot />}
           quakePanel={<QuakeTerminalPanelSlot />}
           floatingWindowLayer={(
             <FloatingWindowLayer
@@ -2546,12 +3054,7 @@ export const AppShell: Component = () => {
 
   const WorkspaceShellLayer = () => (
     <GridPopoverHostProvider>
-      <div style={{
-        position: 'relative',
-        height: '100%',
-        width: '100%',
-      }}
-      >
+      <div class={styles.workspaceShell}>
         {/* Both layouts sit in the same drag-provider sandwich: the section
               and tab drag contexts are layout-independent, so the stack lives
               here once instead of being re-declared and re-fed inside each
@@ -2585,11 +3088,14 @@ export const AppShell: Component = () => {
             renderDragOverlay={tileDrag.renderDragOverlay}
           >
             <div role="status" class={srOnly}>{tabLocationStatus()}</div>
-            <ContextSelectionComposer.Provider value={tileRenderer.resolveSelectionDestination}>
-              <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
-                <DesktopShellLayer />
-              </Show>
-            </ContextSelectionComposer.Provider>
+            <div class={styles.workspaceShellContent}>
+              <ContextSelectionComposer.Provider value={tileRenderer.resolveSelectionDestination}>
+                <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
+                  <DesktopShellLayer />
+                </Show>
+              </ContextSelectionComposer.Provider>
+            </div>
+            <RecoveredDrafts drafts={drafts} />
           </TabDragProvider>
         </SectionDragProvider>
       </div>
@@ -2597,13 +3103,14 @@ export const AppShell: Component = () => {
   )
 
   return (
-    <AvailableProvidersContext.Provider value={agentOps.providerStore}>
-      <WorkerRegistryProvider registry={workerSection.registry}>
-        <TunnelProvider store={workerSection.tunnelStore}>
-          <TabTunnelProvider actions={tabTunnelActions}>
-            <UntrustedLinkConfirmProvider value={confirmLink}>
-              <DesktopResetRecovery />
-              {/*
+    <CheckoutPinsContext.Provider value={pins}>
+      <AvailableProvidersContext.Provider value={agentOps.providerStore}>
+        <WorkerRegistryProvider registry={workerSection.registry}>
+          <TunnelProvider store={workerSection.tunnelStore}>
+            <TabTunnelProvider actions={tabTunnelActions}>
+              <UntrustedLinkConfirmProvider value={confirmLink}>
+                <DesktopResetRecovery />
+                {/*
           Workspace selection lives inside the shell. When there is no valid
           selection, `resolveActiveWorkspace` can adopt a saved or first loaded
           workspace. The center shows its own fallback when it has no workspace
@@ -2614,97 +3121,98 @@ export const AppShell: Component = () => {
           underneath (visibility:hidden) so list/CRDT work continues; it becomes
           visible the moment the fade starts.
         */}
-              <div class={styles.bootShellHost}>
-                <div
-                  class={styles.bootShellContent}
-                  data-ready={shellChromeVisible()
-                    ? ''
-                    : undefined}
-                  aria-hidden={shellChromeVisible()
-                    ? undefined
-                    : true}
-                >
-                  <WorkspaceShellLayer />
-                </div>
+                <div class={styles.bootShellHost}>
+                  <div
+                    class={styles.bootShellContent}
+                    data-ready={shellChromeVisible()
+                      ? ''
+                      : undefined}
+                    aria-hidden={shellChromeVisible()
+                      ? undefined
+                      : true}
+                  >
+                    <WorkspaceShellLayer />
+                  </div>
 
-                {/*
+                  {/*
             Dialogs sit outside the visibility-hidden shell chrome so a CLI path
             prompt (or any other dialog) that opens during the boot hold stays
             visible and usable on top of the splash.
           */}
-                <Show when={artifactLinkFailure()}>
-                  <Dialog title="Cannot open the artifact link" onClose={dismissArtifactLink}>
-                    <p>Check that the workspace and its Worker are available, then try again.</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setArtifactLinkFailure(false)
-                        if (workspaceStore.state.error !== null)
-                          void loadWorkspaces()
-                        if (sectionStore.state.error !== null)
-                          void loadSections()
-                        if (workerSection.registry.error() !== null)
-                          void workerSection.refetchWorkers()
-                        setArtifactLinkAttempt(attempt => attempt + 1)
-                      }}
+                  <Show when={artifactLinkFailure()}>
+                    <Dialog title="Cannot open the artifact link" onClose={dismissArtifactLink}>
+                      <p>Check that the workspace and its Worker are available, then try again.</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setArtifactLinkFailure(false)
+                          if (workspaceStore.state.error !== null)
+                            void loadWorkspaces()
+                          if (sectionStore.state.error !== null)
+                            void loadSections()
+                          if (workerSection.registry.error() !== null)
+                            void workerSection.refetchWorkers()
+                          setArtifactLinkAttempt(attempt => attempt + 1)
+                        }}
+                      >
+                        Retry
+                      </button>
+                    </Dialog>
+                  </Show>
+                  <tileRenderer.RecoveryDialog />
+                  <tileRenderer.StartupPromptDialog />
+
+                  <AppShellDialogs
+                    creation={creation}
+                    dialogs={dialogs}
+                    // The dialog states a refusal in its own slot, in the provider's words, so this
+                    // path lets the rejection through rather than reporting it here.
+                    onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
+                    busyProbe={busyProbe}
+                    loadSections={loadSections}
+                    onUncertainDeletion={recoverBranchDeletion}
+                    onBranchChanged={(repo, newBranch) => handleBranchChanged(
+                      { repoGitStore, pins },
+                      repo,
+                      newBranch,
+                    )}
+                    activeWorkspace={activeWorkspace}
+                    isWorkspaceMutatable={isWorkspaceMutatableById}
+                    getCurrentTabContext={getCurrentTabContext}
+                    tabOps={tabOps}
+                    layoutStore={layoutStore}
+                    sectionStore={sectionStore}
+                    workspaceCreation={workspaceCreation}
+                    repoGitStore={repoGitStore}
+                    tabView={tabView}
+                    onMoveTabParent={moveTabInSidebar}
+                    messageContext={tileRenderer.messageContext}
+                    onRevealArtifactOrigin={handleSidebarRevealArtifactOrigin}
+                    onActivateLocalLink={handleActivateLocalLink}
+                  />
+
+                  <Show when={launcher.confirmation()} keyed>
+                    {request => <ConfirmDialog title="Confirm draft change" confirmLabel="Continue" onConfirm={() => launcher.answer(true)} onCancel={() => launcher.answer(false)}>{request.message}</ConfirmDialog>}
+                  </Show>
+                  <workerSection.Dialogs />
+
+                  <Show when={bootSplashMounted()}>
+                    <div
+                      class={styles.bootSplashOverlay}
+                      data-exiting={shellReady()
+                        ? ''
+                        : undefined}
+                      aria-hidden={shellReady() || undefined}
                     >
-                      Retry
-                    </button>
-                  </Dialog>
-                </Show>
-                <tileRenderer.RecoveryDialog />
-                <tileRenderer.StartupPromptDialog />
-
-                <AppShellDialogs
-                  parentTabs={workspaceId => tabView.forWorkspace(workspaceId)}
-                  focusedTabId={() => activeTab()?.id}
-                  creation={creation}
-                  dialogs={dialogs}
-                  // The dialog states a refusal in its own slot, in the provider's words, so this
-                  // path lets the rejection through rather than reporting it here.
-                  onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
-                  busyProbe={busyProbe}
-                  loadSections={loadSections}
-                  onUncertainDeletion={recoverBranchDeletion}
-                  onBranchChanged={(repo, newBranch) => handleBranchChanged(
-                    { repoGitStore },
-                    repo,
-                    newBranch,
-                  )}
-                  activeWorkspace={activeWorkspace}
-                  isWorkspaceMutatable={isWorkspaceMutatableById}
-                  getCurrentTabContext={getCurrentTabContext}
-                  tabOps={tabOps}
-                  layoutStore={layoutStore}
-                  sectionStore={sectionStore}
-                  loadWorkspaces={loadWorkspaces}
-                  repoGitStore={repoGitStore}
-                  tabView={tabView}
-                  onMoveTabParent={moveTabInSidebar}
-                  agentActivityState={agentId => agentActivityStore.publishedStateIfKnown(agentId)}
-                  messageContext={tileRenderer.messageContext}
-                  onRevealArtifactOrigin={handleSidebarRevealArtifactOrigin}
-                  onActivateLocalLink={handleActivateLocalLink}
-                />
-
-                <workerSection.Dialogs />
-
-                <Show when={bootSplashMounted()}>
-                  <div
-                    class={styles.bootSplashOverlay}
-                    data-exiting={shellReady()
-                      ? ''
-                      : undefined}
-                    aria-hidden={shellReady() || undefined}
-                  >
-                    <BootSplash />
-                  </div>
-                </Show>
-              </div>
-            </UntrustedLinkConfirmProvider>
-          </TabTunnelProvider>
-        </TunnelProvider>
-      </WorkerRegistryProvider>
-    </AvailableProvidersContext.Provider>
+                      <BootSplash />
+                    </div>
+                  </Show>
+                </div>
+              </UntrustedLinkConfirmProvider>
+            </TabTunnelProvider>
+          </TunnelProvider>
+        </WorkerRegistryProvider>
+      </AvailableProvidersContext.Provider>
+    </CheckoutPinsContext.Provider>
   )
 }

@@ -4,14 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/leapmux/leapmux/util/pathutil"
+
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -22,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -140,7 +146,10 @@ func TestTabCreation_ReplaysASharedRequestOnceAndRejectsAnAlteredRequest(t *test
 		return fixturePublishTab(ctx, r)
 	}
 	workingDir := t.TempDir()
-	_, request := testProcessCreation(leapmuxv1.TabType_TAB_TYPE_AGENT, generated, workingDir)
+	request := &leapmuxv1.OpenAgentRequest{
+		Creation: creationIntent(generated), WorkingDir: workingDir,
+		AdditionalDirs: []string{pathutil.Canonicalize(t.TempDir()), pathutil.Canonicalize(t.TempDir())}, InitialMessage: new("Inspect both folders"),
+	}
 	first := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, request, first)
 	require.Empty(t, first.rejections())
@@ -171,11 +180,20 @@ func TestTabCreation_ReplaysASharedRequestOnceAndRejectsAnAlteredRequest(t *test
 	storedAgentIDs, err := svc.Queries.ListAllAgentIDs(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{generated}, storedAgentIDs, "the repeated dispatch stores no second agent")
-	altered := &leapmuxv1.OpenAgentRequest{Creation: creationIntent(generated), WorkingDir: t.TempDir()}
+	altered := proto.CloneOf(request)
+	altered.AdditionalDirs[0], altered.AdditionalDirs[1] = altered.AdditionalDirs[1], altered.AdditionalDirs[0]
 	alteredWriter := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, altered, alteredWriter)
-	require.Len(t, alteredWriter.rejections(), 1, "an altered request with the same ID fails")
-	assert.Contains(t, alteredWriter.rejections()[0].message, "different creation request")
+	rejection := requireRejection(t, alteredWriter, codes.FailedPrecondition)
+	assert.Contains(t, rejection.message, "different creation request")
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED, rejection.reason)
+	assert.EqualValues(t, 1, startupCount.Load())
+	assert.EqualValues(t, 1, publishCount.Load())
+	queue, err := svc.InputQueue.Snapshot(t.Context(), generated)
+	require.NoError(t, err)
+	require.Len(t, queue.Items, 1)
+	assert.Equal(t, request.GetInitialMessage(), queue.Items[0].TextPreview)
+	assert.Equal(t, request.AdditionalDirs, secondResult.GetAgent().GetAdditionalDirs())
 }
 
 func TestTabCreation_PreservesTerminalResizeAcrossPublication(t *testing.T) {
@@ -553,4 +571,73 @@ func TestRejectTabCreationRefusesABlankStoredOwner(t *testing.T) {
 		require.ErrorIs(t, err, errCreationOwnerMissing, kind.String())
 		require.Zero(t, changed, kind.String())
 	}
+}
+
+func TestTerminalCreationAdmissionRefusalIsDefinitive(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, writer := setupTestService(t)
+	dir := filepath.Join(t.TempDir(), "terminal")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	svc.worktreeLifecycle.beforeAdmissionFn = func() {
+		if err := os.Rename(dir, dir+"-old"); err != nil {
+			panic(err)
+		}
+	}
+	method, request := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "refused-terminal", dir)
+	dispatch(dispatcher, method, request, writer)
+	refused := requireRejection(t, writer, codes.FailedPrecondition)
+	require.Contains(t, refused.message, "directory changed during admission")
+	require.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED, refused.reason)
+	require.Zero(t, countTerminalRows(t, svc))
+}
+
+func TestTabCreationInterruptedWaiterPreservesUncertainResult(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	defer drainAllInFlight(svc)
+	ctx := testutil.WallClockContext(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	svc.PublishTab = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		close(entered)
+		select {
+		case <-release:
+			return fixturePublishTab(ctx, publication)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		return nil, errors.New("no provider process in this test")
+	}
+	method, request := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "interrupted-waiter", t.TempDir())
+	writer := newTestWriter()
+	waitCtx, cancelWait := context.WithCancel(ctx)
+	defer cancelWait()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatchWithContext(dispatcher, waitCtx, method, request, writer)
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("creation did not reach publication")
+	}
+	cancelWait()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("the canceled waiter did not return")
+	}
+	refused := requireRejection(t, writer, codes.FailedPrecondition)
+	require.Contains(t, refused.message, "retry the same request")
+	require.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED, refused.reason)
+
+	unblock()
+	retry := newTestWriter()
+	dispatchWithContext(dispatcher, ctx, method, request, retry)
+	requireNoRejection(t, retry)
+	require.Equal(t, 1, countAgentRows(t, svc))
 }

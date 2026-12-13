@@ -17,6 +17,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show, 
 import { FilterTabBar } from '~/components/common/FilterTabBar'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
+import { LoadingMenu } from '~/components/common/LoadingMenu'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { PREFIX_FILES_SHOW_HIDDEN, PREFIX_FILES_SORT_ORDER } from '~/lib/browserStorage'
 import { createPersistedSignal, persistedBoolean } from '~/lib/createPersistedSignal'
@@ -43,6 +44,7 @@ export interface FilesSectionHandle {
 }
 
 export interface FilesSectionProps {
+  roots?: { paths: string[], choose: (path: string) => void } | undefined
   workerId: string
   workingDir: string
   homeDir: string
@@ -321,6 +323,23 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
     // empty, so a spec must be able to wait for the real thing rather than for
     // a tree that is already on screen.
     <div class={styles.wrapper} data-working-dir={props.workingDir}>
+      <Show when={props.roots}>
+        {roots => (
+          <LoadingMenu
+            emptyLabel="No working folders"
+            ariaLabel="Inspect working folder"
+            data-testid="files-root"
+            value={props.workingDir}
+            options={roots().paths.map((path, index) => ({
+              value: path,
+              label: index === 0
+                ? `${path} · Primary`
+                : path,
+            }))}
+            onChange={path => roots().choose(path)}
+          />
+        )}
+      </Show>
       <Show when={gitErrorHint()}>
         <div class={`${warningText} ${styles.gitErrorHint}`} data-testid="files-git-error-hint">
           {gitErrorHint()}

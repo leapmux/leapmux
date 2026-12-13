@@ -115,7 +115,7 @@ export async function openResumeSubject(
 /**
  * Run the whole stored-session picker resume scenario for one provider, and prove these conditions:
  *
- * - The stored session of a closed subject agent reopens through the New Agent dialog's session picker, and the
+ * - The stored session of a closed subject agent reopens through the Agent launcher's session picker, and the
  *   Worker confirms the stored provider and native session for the reopened agent.
  * - The continued turn reached the native model holding the original exchange in order, through the conversation
  *   reader of the provider context.
@@ -167,6 +167,7 @@ export async function resumePickerScenario(
       throw new Error('The Worker has not stored the native session of the first turn.')
     return agent
   })
+  const sessionId = stored.agentSessionId
   const { answerRows: originalAnswerRows, userSequence } = await readOriginalConversationRows(context, subjectId, texts)
   // What the live transcript drew before the close is what the reopened one must
   // draw again, and what the live resumed answer must draw: an answer tool can
@@ -180,7 +181,7 @@ export async function resumePickerScenario(
   await reopenFromSessionPicker(page, {
     provider,
     workingDir: subjectDir,
-    sessionId: stored.resumeHandle || stored.agentSessionId,
+    sessionId: stored.resumeHandle || sessionId,
     ...(options.sessionList
       ? { list: options.sessionList }
       : {}),

@@ -109,6 +109,24 @@ describe('serializeHeader', () => {
 })
 
 describe('fullCheckpointDelta', () => {
+  it('round-trips both pins and replaces the dirty workspace independently', () => {
+    const source = state()
+    const ws = create(WorkspaceContentsRecordSchema, {
+      workspaceId: 'ws1',
+      rootNodeId: 'n1',
+      pins: {
+        first: { workerId: 'a', addedAt: HLC },
+        second: { workerId: 'b', addedAt: HLC },
+      },
+    })
+    source.workspaces.ws1 = ws
+    const restored = rebuild(source)
+    expect(restored.workspaces.ws1?.pins).toEqual(ws.pins)
+    delete ws.pins.first
+    applyChunk(restored, 'ws', 'ws1', serializeEntity(source, { kind: 'ws', entityId: 'ws1' })!)
+    expect(Object.keys(restored.workspaces.ws1!.pins)).toEqual(['second'])
+  })
+
   it('round-trips a state through header + chunks', () => {
     const source = state()
     expect(rebuild(source)).toEqual(source)

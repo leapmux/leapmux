@@ -11,11 +11,11 @@
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { browserCLI, browserElementText, browserEval, browserFrameSeq, browserPane, browserRef, browserTabs, clickPageElement, openBrowserPageViaUI, pageElementBoxOnScreen, pageFrameOnScreen, screenBoxCenter, waitForBrowserFrame } from './helpers/browserTabs'
+import { browserCLI, browserElementText, browserEval, browserFrameSeq, browserPane, browserRef, browserTabs, clickPageElement, openBrowserPageViaUI, openNewBrowserTabMenu, pageElementBoxOnScreen, pageFrameOnScreen, screenBoxCenter, waitForBrowserFrame, waitForNewBrowserPaneId } from './helpers/browserTabs'
 import { mintCLITokenForAdmin } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { createTestDirectory } from './helpers/runDirectory'
-import { tabById } from './helpers/ui'
+import { tabById, visibleLauncher } from './helpers/ui'
 
 /** The `data` of a `get value` of the browser CLI. */
 interface BrowserRead {
@@ -30,7 +30,25 @@ interface BrowserTabList {
 test.describe('a Browser tab that the user drives', () => {
   test('opens from the new-tab menu and from an empty tile', async ({ page, authenticatedWorkspace, testPages }) => {
     void authenticatedWorkspace
-    const first = await openBrowserPageViaUI(page, testPages.url('form.html'))
+    await openNewBrowserTabMenu(page)
+    const launcher = visibleLauncher(page)
+    const url = launcher.getByRole('textbox', { name: 'URL', exact: true })
+    const open = launcher.getByRole('button', { name: 'Open', exact: true })
+    await url.fill('65536')
+    await expect(url).toHaveAttribute('aria-invalid', 'true')
+    await expect(launcher.getByText('Enter a URL, a host name, or a port, such as 5173.')).toBeVisible()
+    await expect(open).toBeDisabled()
+    await url.press('Enter')
+    await expect(browserTabs(page)).toHaveCount(0)
+
+    await url.fill(testPages.url('form.html'))
+    await expect(url).toHaveAttribute('aria-invalid', 'false')
+    await expect(open).toBeEnabled()
+    await expect(browserTabs(page)).toHaveCount(0)
+    await open.click()
+    const first = await waitForNewBrowserPaneId(page, new Set())
+    await expect(browserTabs(page)).toHaveCount(1)
+    await waitForBrowserFrame(page, first, 0)
     await expect(tabById(page, first), 'the tab strip shows the page title').toContainText('Test form')
 
     await page.locator('[data-testid="split-horizontal"]').first().click()
@@ -45,7 +63,9 @@ test.describe('a Browser tab that the user drives', () => {
     const tile = page.locator(`[data-testid="tile"][data-tile-id="${cssAttributeValue(tileId)}"]`)
     // Only the focused tile shows its actions, so focus the new tile first.
     await tile.click()
-    await tile.getByTestId('empty-tile-open-browser').click()
+    await tile.getByRole('radio', { name: 'Browser' }).click()
+    await expect(browserTabs(page)).toHaveCount(1)
+    await tile.getByRole('button', { name: 'Open', exact: true }).click()
     await expect(browserTabs(page)).toHaveCount(2)
     const second = tile.getByTestId('browser-pane')
     await expect(second, 'the empty tile shows the new Browser tab').toBeVisible()

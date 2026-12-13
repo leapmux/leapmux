@@ -119,6 +119,7 @@ func codexPermissionPresets() agent.PermissionPresets {
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true, Fork: true},
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 		Plugin:        codexProvider{},
 		Start:         Start,

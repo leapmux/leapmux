@@ -60,7 +60,6 @@ function makeProps() {
     onDeleteWorkspace: vi.fn(),
     onConfirmDelete: vi.fn(),
     onConfirmArchive: vi.fn(),
-    onPostArchiveWorkspace: vi.fn(),
     isCollapsed: false,
     onExpand: vi.fn(),
     workerId: 'worker-1',

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/postgres/generated/db"
@@ -39,6 +40,95 @@ func (s *workspaceStore) Create(ctx context.Context, p store.CreateWorkspacePara
 		OwnerUserID: p.OwnerUserID.String(),
 		Title:       title,
 	}))
+}
+
+func (s *workspaceStore) SaveWorkspaceCreation(ctx context.Context, p store.WorkspaceCreationRequest) error {
+	owner, ok := userid.OwnerFilter(p.OwnerUserID)
+	if !ok || !s.conn.inTx() {
+		return store.ErrInvalidArgument
+	}
+	title, err := s.conn.ks.SealString(p.OriginalTitle, sqlutil.WorkspaceCreationTitleAAD(p.WorkspaceID))
+	if err != nil {
+		return err
+	}
+	if err := s.conn.q.ClaimWorkspaceCreation(ctx, gendb.ClaimWorkspaceCreationParams{OwnerUserID: owner, RequestID: p.RequestID}); err != nil {
+		return mapErr(err)
+	}
+	return mapErr(s.conn.q.SaveWorkspaceCreation(ctx, gendb.SaveWorkspaceCreationParams{
+		OwnerUserID: owner, RequestID: p.RequestID, WorkspaceID: p.WorkspaceID, SectionID: p.SectionID, OriginalTitle: title,
+	}))
+}
+
+func (s *workspaceStore) WorkspaceCreation(ctx context.Context, userID userid.UserID, requestID string) (*store.WorkspaceCreationRequest, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok {
+		return nil, store.ErrInvalidArgument
+	}
+	// Check the key first. A concurrent commit between a receipt miss and a key
+	// lookup would otherwise look like a purge.
+	claimed, err := s.conn.q.HasWorkspaceCreationKey(ctx, gendb.HasWorkspaceCreationKeyParams{OwnerUserID: owner, RequestID: requestID})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if !claimed {
+		return nil, store.ErrNotFound
+	}
+	result := &store.WorkspaceCreationRequest{OwnerUserID: userID, RequestID: requestID}
+	row, err := s.conn.q.WorkspaceCreation(ctx, gendb.WorkspaceCreationParams{OwnerUserID: owner, RequestID: requestID})
+	if err != nil {
+		err = mapErr(err)
+		if errors.Is(err, store.ErrNotFound) {
+			return result, nil
+		}
+		return nil, err
+	}
+	title, err := s.conn.ks.OpenString(row.OriginalTitle, sqlutil.WorkspaceCreationTitleAAD(row.WorkspaceID))
+	if err != nil {
+		return nil, err
+	}
+	result.WorkspaceID = row.WorkspaceID
+	result.SectionID = row.SectionID
+	result.OriginalTitle = title
+	return result, nil
+}
+
+func (s *workspaceStore) ReservePin(ctx context.Context, p store.PinReservation) error {
+	owner, ok := userid.OwnerFilter(p.OwnerUserID)
+	if !ok {
+		return store.ErrInvalidArgument
+	}
+	return mapErr(s.conn.q.ReservePin(ctx, gendb.ReservePinParams{
+		OwnerUserID: owner, WorkerID: p.WorkerID, PinID: p.PinID, ExpiresMs: p.ExpiresMS,
+	}))
+}
+
+func (s *workspaceStore) ConsumePin(ctx context.Context, p store.PinReservation) (bool, error) {
+	owner, ok := userid.OwnerFilter(p.OwnerUserID)
+	if !ok {
+		return false, store.ErrInvalidArgument
+	}
+	n, err := rowsAffected(s.conn.q.ConsumePin(ctx, gendb.ConsumePinParams{
+		OwnerUserID: owner, WorkerID: p.WorkerID, PinID: p.PinID, ExpiresMs: p.ExpiresMS,
+	}))
+	return n == 1, err
+}
+
+func (s *workspaceStore) LivePinReservations(ctx context.Context, userID userid.UserID, workerID string, pinIDs []string, cutoffMS int64) ([]string, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok {
+		return nil, store.ErrInvalidArgument
+	}
+	if len(pinIDs) == 0 {
+		return nil, nil
+	}
+	ids, err := s.conn.q.LivePinReservations(ctx, gendb.LivePinReservationsParams{
+		OwnerUserID: owner, WorkerID: workerID, PinIds: pinIDs, ExpiresMs: cutoffMS,
+	})
+	return ids, mapErr(err)
+}
+
+func (s *workspaceStore) ExpirePinReservations(ctx context.Context, cutoffMS int64) error {
+	return mapErr(s.conn.q.ExpirePinReservations(ctx, cutoffMS))
 }
 
 func (s *workspaceStore) GetByID(ctx context.Context, id string) (*store.Workspace, error) {

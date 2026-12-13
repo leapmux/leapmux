@@ -259,6 +259,33 @@ CREATE INDEX idx_workspaces_owner_live ON workspaces(owner_user_id) WHERE delete
 CREATE INDEX idx_workspaces_owner_user_id ON workspaces(owner_user_id);
 CREATE INDEX idx_workspaces_deleted_at ON workspaces(deleted_at) WHERE deleted_at IS NOT NULL;
 
+CREATE TABLE workspace_creation_keys (
+    owner_user_id TEXT COLLATE "C" NOT NULL,
+    request_id TEXT COLLATE "C" NOT NULL,
+    PRIMARY KEY (owner_user_id, request_id),
+    FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE workspace_creation_requests (
+    owner_user_id TEXT COLLATE "C" NOT NULL,
+    request_id TEXT COLLATE "C" NOT NULL,
+    workspace_id TEXT COLLATE "C" NOT NULL,
+    section_id TEXT COLLATE "C" NOT NULL,
+    original_title BYTEA NOT NULL,
+    PRIMARY KEY (owner_user_id, request_id),
+    FOREIGN KEY (owner_user_id, request_id) REFERENCES workspace_creation_keys(owner_user_id, request_id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, owner_user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+);
+
+CREATE TABLE checkout_pin_reservations (
+    pin_id TEXT COLLATE "C" PRIMARY KEY,
+    owner_user_id TEXT COLLATE "C" NOT NULL,
+    worker_id TEXT COLLATE "C" NOT NULL,
+    expires_ms BIGINT NOT NULL,
+    FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_pin_expiry ON checkout_pin_reservations(expires_ms);
+
 -- Workspace-to-section placements. Workspace access is owner-only, so a
 -- workspace has at most one placement, keyed by workspace_id. The two
 -- composite foreign keys make a placement whose user differs from the
@@ -736,6 +763,9 @@ DROP TABLE IF EXISTS layout_event_heads;
 DROP TABLE IF EXISTS user_op_batches;
 DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
+DROP TABLE IF EXISTS checkout_pin_reservations;
+DROP TABLE IF EXISTS workspace_creation_requests;
+DROP TABLE IF EXISTS workspace_creation_keys;
 DROP TABLE IF EXISTS workspaces;
 DROP TABLE IF EXISTS worker_registration_keys;
 DROP TABLE IF EXISTS workers;

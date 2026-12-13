@@ -19,6 +19,10 @@ For a topology decision tree and mode comparison, see [Concepts & Topologies](/d
 
 ## Desktop app
 
+{{< tip-of-the-day >}}
+Desktop app builds do not auto-update; download the new installer or run `brew upgrade` to upgrade.
+{{< /tip-of-the-day >}}
+
 **LeapMux Desktop** bundles the Frontend and an embedded local service. On first launch, choose **Solo** (a local Hub and Worker over inter-process communication (IPC)) or **Distributed** (connect to a remote Hub by URL).
 
 {{< screenshot src="launcher-view" alt="LeapMux Desktop launcher showing Solo and Distributed connection mode cards and a Connect button" caption="Choose Solo for a single-machine local workspace or Distributed to connect to a remote LeapMux Hub." >}}
@@ -66,6 +70,10 @@ The [Download page](/download/) links each installer of the newest release direc
 The desktop app does not auto-update. To upgrade, download the newer installer and install it over the existing version. An installation from Homebrew upgrades with `brew upgrade`.
 
 ## Standalone binary
+
+{{< tip-of-the-day >}}
+After upgrading the standalone binary, run `leapmux down` and `leapmux up` to restart the running service.
+{{< /tip-of-the-day >}}
 
 Each release publishes a **LeapMux Server** archive. The [Download page](/download/) links each one directly, and the [Releases page](https://github.com/leapmux/leapmux/releases) holds the same files. One binary serves every run mode (`solo`, `hub`, `worker`, `dev`) and every control command.
 

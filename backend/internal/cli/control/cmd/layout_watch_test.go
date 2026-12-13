@@ -41,6 +41,8 @@ func TestOpKindName_ClassifiesEveryCrdtOpBody(t *testing.T) {
 		// the serialized submit pipeline — broadcast to subscribers, so
 		// `layout watch` must label them, not "unknown".
 		{"CreateWorkspace", &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_CreateWorkspace{CreateWorkspace: &leapmuxv1.CreateWorkspaceOp{}}}, "create_workspace"},
+		{"AddCheckoutPin", &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_AddCheckoutPin{}}, "add_checkout_pin"},
+		{"RemoveCheckoutPin", &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_RemoveCheckoutPin{}}, "remove_checkout_pin"},
 		{"TombstoneWorkspace", &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_TombstoneWorkspace{TombstoneWorkspace: &leapmuxv1.TombstoneWorkspaceOp{}}}, "tombstone_workspace"},
 	}
 	for _, tc := range cases {
@@ -81,6 +83,7 @@ func TestEventToJSON_ClassifiesEveryWatchUserEventKind(t *testing.T) {
 		{"Renamed", &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Renamed{Renamed: &leapmuxv1.WorkspaceRenamed{}}}, "workspace_renamed"},
 		{"Created", &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Created{Created: &leapmuxv1.WorkspaceCreated{}}}, "workspace_created"},
 		{"Deleted", &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Deleted{Deleted: &leapmuxv1.WorkspaceDeleted{}}}, "workspace_deleted"},
+		{"WorkspaceArchiveChanged", &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_WorkspaceArchiveChanged{WorkspaceArchiveChanged: &leapmuxv1.WorkspaceArchiveChanged{WorkspaceId: "workspace"}}}, "workspace_archive_changed"},
 		{"WorkersChanged", &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_WorkersChanged{WorkersChanged: &leapmuxv1.WorkersChanged{}}}, "workers_changed"},
 	}
 	for _, tc := range cases {
@@ -267,6 +270,11 @@ func TestLayoutWatchEvent_TextLineAndTSV(t *testing.T) {
 			`workspace_created ws-12345 "Alpha"`,
 		},
 		{
+			"workspace archive changed",
+			&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_WorkspaceArchiveChanged{WorkspaceArchiveChanged: &leapmuxv1.WorkspaceArchiveChanged{WorkspaceId: "ws-1234567890"}}},
+			"workspace_archive_changed ws-12345",
+		},
+		{
 			"workspace deleted",
 			&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Deleted{Deleted: &leapmuxv1.WorkspaceDeleted{WorkspaceId: "ws-1234567890"}}},
 			"workspace_deleted ws-12345",
@@ -306,6 +314,23 @@ func TestLayoutWatchEvent_TextLineAndTSV(t *testing.T) {
 			assert.JSONEq(t, string(wantJSON), string(raw))
 		})
 	}
+}
+
+func TestLayoutWatchPreservesWorkspaceArchiveIdentity(t *testing.T) {
+	t.Parallel()
+
+	event := layoutWatchEvent{event: &leapmuxv1.WatchUserEvent{
+		Event: &leapmuxv1.WatchUserEvent_WorkspaceArchiveChanged{
+			WorkspaceArchiveChanged: &leapmuxv1.WorkspaceArchiveChanged{WorkspaceId: "ws-1234567890"},
+		},
+	}}
+	raw, err := json.Marshal(event)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"kind":"workspace_archive_changed","workspace_id":"ws-1234567890"}`, string(raw))
+
+	var stored map[string]any
+	require.NoError(t, json.Unmarshal(raw, &stored))
+	assert.Equal(t, "workspace_archive_changed ws-12345", (layoutWatchEvent{data: stored}).TextLine())
 }
 
 func TestLayoutWatch_ExplicitMissingWorkspaceFailsBeforeSubscribing(t *testing.T) {

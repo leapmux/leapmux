@@ -11,6 +11,10 @@ The center of every workspace is a tiling canvas. Divide it into **tiles** (rect
 
 ## Tabs
 
+{{< tip-of-the-day >}}
+Double-click empty space on any tab bar to open a new tab, or double-click any agent or terminal tab to rename it inline.
+{{< /tip-of-the-day >}}
+
 LeapMux supports six tab kinds:
 
 | Tab kind | What it holds | Learn more |
@@ -26,28 +30,41 @@ Each tile displays a **tab bar** along the top and shows one active tab at a tim
 
 ### Opening tabs
 
-New tabs open at the top level. In the New agent, New terminal, or Fork agent dialog, choose **Child tab** under **Placement**. Select an **agent** or **terminal** parent in the workspace (viewer tabs — files, images, and artifacts — can be children, never parents). The picker starts with the tab you were using when you opened the dialog. An agent or terminal tab's context menu also offers **New child tab…**.
+{{< tip-of-the-day >}}
+Nest a helper tab under an agent with Options → Child tab (or New child tab…), even on another Worker or branch.
+{{< /tip-of-the-day >}}
+
+Click **+** or double-click empty tab-bar space to open the launcher in this tile. Choose **Agent**, **Terminal** or **Browser**. The arrow beside **+** opens the menu. A provider or shell button can launch directly when the Worker and folder are known.
+
+In **Options**, choose **Child tab** and select a parent agent or terminal. The parent's **New child tab…** action also offers **File**. File, image, artifact and provider-native transcript tabs cannot be parents.
 
 A child can use a different Worker, repository, branch, worktree, or working directory. The workspace sidebar keeps the child nested under its parent and displays an interactive checkout or folder pill on the child row instead of creating a duplicate checkout group. The child keeps its own checkout and tile.
 
 In any active (non-archived) workspace, open tabs from the tile's tab bar or keyboard:
 
-- **Recent agent buttons** — up to two buttons for your most recently used providers appear directly in the tab bar. Press `⌘N` / `Ctrl+N` to open an agent in the active tab's directory (or open **New workspace** when no workspace is active).
-- **New terminal button** — opens a terminal at the active tab's working directory (or opens the dialog when none is in scope). Shortcut: `⌘T` / `Ctrl+T`.
-- **More options (`+`)** — opens a menu with these sections:
-  - **Agents:** every available provider, and **New agent...** (`⇧⌘N` / `Ctrl+Shift+N`).
-  - **Terminals:** **New terminal...** (`⇧⌘T` / `Ctrl+Shift+T`), and every detected shell, with the Worker's default marked **(default)**.
-  - **Browser:** **Browser**, which opens a [browser tab](/docs/using/browser/) on the active tab's Worker.
-  - **Advanced:** the toggles **Expand agent thoughts** and **Show hidden messages**.
-- **Empty tab-bar space** — double-click empty space in the tab bar to open the **New agent** dialog.
+The tab strip includes local drafts. Use the arrow keys, **Home** or **End** to move focus and **Enter** or **Space** to select. **Delete** closes the focused tab. You can also use the numbered tab shortcuts. A draft covers the existing tab without sending keystrokes to its agent, shell or browser.
 
-{{< screenshot src="tab-bar-more-menu" alt="LeapMux tab bar More options menu showing agent provider icons, New agent, New terminal, detected shells with default marker, Browser, and Advanced toggles" caption="The tab bar's + menu launches detected coding agents, shells, and a browser tab directly, or opens the full New agent and New terminal dialogs." >}}
+{{< screenshot src="tab-bar-more-menu" alt="Tab bar with the menu beside the New tab button open" caption="Open a provider or shell directly, or choose a mode to configure the next tab." >}}
 
-On narrow tiles, the tab bar collapses its controls into a single **`+`** button or a **`…`** overflow menu that also holds the tile's split, grid, and close actions.
+### Drafts and pending launches
+
+{{< tip-of-the-day >}}
+Lost a launch reply? Open Pending launches in the launcher and choose Retry same launch without repeating input.
+{{< /tip-of-the-day >}}
+
+Drafts belong to this window. They keep your choices when you switch tabs, workspaces or modes. Opening a tab can discard edits in its other modes, so review the confirmation first. Copy important text before reloading, closing the window or signing out.
+
+A split or grid keeps drafts with the original content. When closing a tile or floating window, move edited drafts to a surviving tile, discard them or cancel. If another device closes the tile, review the new destination before launching.
+
+A lost reply can leave a tab already running. Find **Pending launches** in the launcher and choose **Retry same launch** to check the original request without repeating its initial input. Closing a pending draft leaves this option available in the current window. If the tab appears with a startup error, use the recovery controls on that tab.
 
 Use **Open in tab** on a saved artifact in Chat to inspect that revision in the current tile. An HTML card offers **Source** and **Open interactive preview** for the same tab. Use **Back to message** in the artifact tab to return to its exact source when that message is still available.
 
 ### Switching, status, and renaming
+
+{{< tip-of-the-day >}}
+Default `Agent <Name>` tabs auto-rename from the plan title in plan mode, while names you type stay intact.
+{{< /tip-of-the-day >}}
 
 - **Switch by number:** `⌘1`–`⌘9` / `Ctrl+1`–`Ctrl+9` (or `⌥1`–`⌥9` / `Alt+1`–`Alt+9`) jumps to the Nth tab in the focused tile.
 - **Cycle tabs:** `⌘[` / `Ctrl+[` (or `⌘PageUp` / `Ctrl+PageUp`) and `⌘]` / `Ctrl+]` (or `⌘PageDown` / `Ctrl+PageDown`) wrap through tabs in the focused tile.
@@ -56,6 +73,10 @@ Use **Open in tab** on a saved artifact in Chat to inspect that revision in the 
 - **Renaming:** Double-click an **agent** or **terminal** tab to rename it inline (`Enter` commits, `Esc` cancels). File tabs, image tabs, browser tabs, and tabs inside an archived workspace cannot be renamed. An agent tab still using its auto-generated `Agent <Name>` title is renamed automatically from the plan title when the agent enters plan mode; any name you type manually is preserved.
 
 ### Closing tabs
+
+{{< tip-of-the-day >}}
+Middle-click any tab or press [[cmd:app.closeActiveTab]] to close it; closing a parent closes all of its descendant tabs.
+{{< /tip-of-the-day >}}
 
 Closing a parent closes all of its descendant tabs. The confirmation lists the tabs and running work. It gives each affected last checkout its own choice and selects **Keep worktree** by default. Detach any child subtree you want to keep before you close its parent.
 
@@ -78,6 +99,10 @@ Closing an artifact or image tab releases that view's reference after the close 
 
 ### Moving and reordering tabs
 
+{{< tip-of-the-day >}}
+Click a Needs attention item in the sidebar to jump to waiting prompts, errors, or finished turns, or Clear done.
+{{< /tip-of-the-day >}}
+
 Inside each workspace, the left sidebar groups every root tab under a uniform flat **Place** header: git checkouts (`<repo> / <branch>`), non-git folders (`~/dir`), standalone viewers (**Viewers**), and pending or offline tabs. Every checkout row carries both branch actions and the **Repository** menu directly; workspace-wide **Collapse all groups** and **Expand all groups** live in the workspace menu.
 
 Drag a sidebar tab onto an agent or terminal tab row in the same workspace to attach it. Drop a child tab onto any Place header or the workspace row to move it back to the top level without shifting the tree layout. The context menu offers the same actions, and standalone artifact tabs also offer **Jump to source agent** when their originating agent is still open. Moving tabs across workspaces clears any links whose endpoints move apart.
@@ -95,6 +120,10 @@ Drag any tab to reorganize it:
 Moving the active tab promotes another tab in the source tile. Dragging the last tab out of a single-tile floating window closes that empty window automatically.
 
 ## Tiling: splits and grids
+
+{{< tip-of-the-day >}}
+Press [[cmd:app.splitTileHorizontal]] to split horizontally, [[cmd:app.splitTileVertical]] vertically, or Make grid up to 20 × 20.
+{{< /tip-of-the-day >}}
 
 {{< video-clip src="tiling-floating-layout" alt="Animated walkthrough of splitting a single tile side by side, turning the right tile into a 2 by 2 grid, popping the agent tab out into a translucent floating window, and dragging it back into the grid" caption="Split a single tile side by side, turn the right tile into a 2×2 grid, pop the agent tab out into a draggable translucent floating window, and drag it right back into the grid." >}}
 
@@ -122,6 +151,10 @@ Click **Make grid** to pick dimensions up to **20 × 20** using either the inter
 
 ### Resizing and closing panes
 
+{{< tip-of-the-day >}}
+Drag any pane divider to resize tiles, and choose Move tabs when closing a tile or grid to rescue all its tabs.
+{{< /tip-of-the-day >}}
+
 Drag any divider between panes to resize them; panes cannot shrink below **5%** of their container.
 
 - Closing an empty tile or grid removes it immediately.
@@ -129,6 +162,10 @@ Drag any divider between panes to resize them; panes cannot shrink below **5%** 
 - A workspace always keeps at least one tile; the last remaining tile in the main layout cannot be closed.
 
 ## Floating windows
+
+{{< tip-of-the-day >}}
+Pop any tab into a floating window with [[cmd:app.toggleFloatingTab]] and scroll over its title bar to adjust opacity.
+{{< /tip-of-the-day >}}
 
 {{< screenshot src="floating-window" alt="LeapMux workspace with a semi-transparent floating terminal window hovering over tiled agent, diff viewer, and terminal panes" caption="Floating windows hover above the tiling canvas with adjustable transparency when you scroll on the title bar." >}}
 
@@ -143,11 +180,11 @@ Press `⇧⌘O` / `Ctrl+Shift+O` or click the pop-out button to lift the active 
 
 ## Empty tiles, sidebars, and mobile layout
 
-An empty focused tile shows these quick buttons, and you can also drag tabs directly into it:
+{{< tip-of-the-day >}}
+Toggle left and right sidebars with [[cmd:app.toggleLeftSidebar]] and [[cmd:app.toggleRightSidebar]], or drag their borders.
+{{< /tip-of-the-day >}}
 
-- **Open a new agent tab...** (`⌘N` / `Ctrl+N`)
-- **Open a new terminal tab...** (`⌘T` / `Ctrl+T`)
-- **Open a new browser tab**
+A focused empty tile in a writable workspace shows the launcher. Editing adds a local draft to the tab strip or phone tab sheet. Use **Full view** for a narrow split and **Return to tile** to keep the same target. You can also drag a real tab into the tile.
 
 When no workspace is open, the canvas shows **Create a new workspace...** (`⌥⌘N` / `Ctrl+Alt+N`).
 

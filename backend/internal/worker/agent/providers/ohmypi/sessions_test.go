@@ -68,10 +68,9 @@ func sessionQuery(workingDir, home string, vars map[string]string) agent.StoredS
 func TestReadsItsSessionStore(t *testing.T) {
 	t.Parallel()
 	agenttest.RequireReadsSessionStore(t, Registration().Plugin, func(t *testing.T, home, dir string) string {
-		// The literal directory name, not one this package computes: the test
-		// then also pins the encoding omp uses.
-		existingDir(t, dir)
-		return writeSession(t, filepath.Join(home, ".omp", "agent", "sessions", "-workspace-project"),
+		// The native bucket preserves spaces in the last path component.
+		bucket := "-workspace-" + filepath.Base(dir)
+		return writeSession(t, filepath.Join(home, ".omp", "agent", "sessions", bucket),
 			"01a0cf77", time.Now(), sessionHeader("01a0cf77", existingDir(t, dir)), userMessage("Fix the build."))
 	})
 }

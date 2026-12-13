@@ -16,6 +16,10 @@ This section lists every control command of `leapmux` with its arguments, flags,
 
 ## Common tasks
 
+{{< tip-of-the-day >}}
+Use `leapmux agent send <agent> "..." --wait --output-schema schema.json` to enforce structured JSON replies.
+{{< /tip-of-the-day >}}
+
 | Task | Command |
 |---|---|
 | Open an agent in a new worktree | `leapmux agent open --provider claude --worktree feat/name --base main` |

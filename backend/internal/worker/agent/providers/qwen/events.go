@@ -26,6 +26,7 @@ type qwenNotifyMethod struct {
 var qwenNotifyMethods = map[string]qwenNotifyMethod{
 	"qwen/notify/session/artifact-event":     {reason: "LeapMux does not display the native hook artifact catalog"},
 	"qwen/notify/session/generation/event":   {reason: "LeapMux does not start native generation requests"},
+	"qwen/notify/session/goal-changed":       {reason: "Qwen refreshes its session catalog. The goalState message supplies the goal."},
 	"qwen/notify/session/mcp-budget-event":   {reason: "LeapMux does not display native MCP budget telemetry"},
 	"qwen/notify/session/pr-binding":         {reason: "the native pull request binding does not change the transcript"},
 	"qwen/notify/session/sources-changed":    {reason: "the native source catalog does not change the transcript"},

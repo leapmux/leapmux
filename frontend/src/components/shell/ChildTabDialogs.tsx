@@ -1,6 +1,7 @@
 import type { Accessor, Component, JSX } from 'solid-js'
 import type { TabParentDraft } from './TabParentPicker'
 import type { TabCreationOrigin } from './useTabCreation'
+import type { TabPlacement } from '~/stores/draftTabs.store'
 import type { FileOpenSource, Tab } from '~/stores/tab.types'
 import { createMemo, createSignal, Show, untrack } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -11,7 +12,6 @@ import { WorkerSelector } from '~/components/shell/WorkerSelector'
 import { createWorkerDialogContext } from '~/hooks/createWorkerDialogContext'
 import { formatErrorMessage } from '~/lib/errors'
 import { flavorFromOs, isAbsolute, parentDirectory, resolvePath } from '~/lib/paths'
-import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
 
@@ -60,40 +60,11 @@ export const SetTabParentDialog: Component<{
   )
 }
 
-const kinds = [
-  { key: 'agent', label: 'Agent' },
-  { key: 'terminal', label: 'Terminal' },
-  { key: 'file', label: 'File' },
-] as const
-
-type NewChildKind = (typeof kinds)[number]['key']
-
 const fileViews = [
   { key: 'all', label: 'File contents' },
   { key: 'changed', label: 'Working-tree diff' },
   { key: 'staged', label: 'Staged diff' },
 ] as const satisfies readonly { key: FileOpenSource, label: string }[]
-
-export const NewChildTabDialog: Component<{
-  parent: Tab
-  onOpen: (kind: NewChildKind) => void
-  onCancel: () => void
-}> = (props) => {
-  const [kind, setKind] = createSignal<NewChildKind>('agent')
-  return (
-    <Dialog title="New child tab" onClose={props.onCancel}>
-      <p>
-        Parent tab ·
-        {tabDisplayLabel(props.parent)}
-      </p>
-      <PillGroup label="Tab type" options={kinds} selectedKey={kind()} onSelect={setKind} />
-      <footer class={actionsFooter}>
-        <button type="button" class="outline" onClick={() => props.onCancel()}>Cancel</button>
-        <button type="button" onClick={() => props.onOpen(kind())}>Continue</button>
-      </footer>
-    </Dialog>
-  )
-}
 
 type FileView = (typeof fileViews)[number]['key']
 export type PayloadOpenObserver = Pick<TabCreationOrigin, 'onParentInvalid' | 'onError' | 'onObserved' | 'viewIdentity' | 'parentTabId'>
@@ -101,6 +72,7 @@ export type PayloadOpenObserver = Pick<TabCreationOrigin, 'onParentInvalid' | 'o
 function createChildOpenDialog(options: {
   tabs: Accessor<readonly Tab[]>
   defaultParentId: Accessor<string | undefined>
+  initialPlacement?: TabPlacement | undefined
   unresolved: Accessor<boolean>
   canOpen?: Accessor<boolean>
   setError: (message: string) => void
@@ -109,7 +81,7 @@ function createChildOpenDialog(options: {
   onRetry?: ((observer: PayloadOpenObserver) => Promise<boolean> | undefined) | undefined
 }) {
   const draft = createTabParentDraft(() => ({
-    initialPlacement: 'child',
+    initialPlacement: options.initialPlacement ?? 'child',
     defaultParentId: options.defaultParentId(),
     tabs: options.tabs,
   }))
@@ -183,6 +155,8 @@ export const OpenChildFileDialog: Component<{
   workingDir: string
   tabs: () => readonly Tab[]
   defaultParentId?: string | undefined
+  initialPlacement?: TabPlacement | undefined
+  exactWorker?: boolean | undefined
   unresolved: () => boolean
   onOpen: (path: string, mode: FileOpenSource, workerId: string, workingDir: string, observer: PayloadOpenObserver) => Promise<boolean>
   onRetry: (observer: PayloadOpenObserver) => Promise<boolean>
@@ -191,6 +165,7 @@ export const OpenChildFileDialog: Component<{
   const [error, setError] = createSignal('')
   const worker = createWorkerDialogContext({
     preselectedWorkerId: untrack(() => props.workerId),
+    exact: untrack(() => props.exactWorker) ?? false,
     onError: setError,
   })
   const [path, setPath] = createSignal(untrack(() => props.path))
@@ -205,8 +180,9 @@ export const OpenChildFileDialog: Component<{
   const dialog = createChildOpenDialog({
     tabs: () => props.tabs(),
     defaultParentId: () => props.defaultParentId,
+    initialPlacement: props.initialPlacement,
     unresolved: () => props.unresolved(),
-    canOpen: () => Boolean(worker.workerId() && path().trim() && isAbsolute(file(), flavor())),
+    canOpen: () => worker.workers().some(candidate => candidate.id === worker.workerId()) && !!path().trim() && isAbsolute(file(), flavor()),
     setError,
     fallbackError: 'Cannot open the file.',
     onRetry: observer => props.onRetry(observer),

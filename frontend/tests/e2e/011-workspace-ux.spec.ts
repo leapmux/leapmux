@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
+import { deleteWorkspaceViaAPI, listWorkspacesViaAPI } from './helpers/api'
 import { dangerToasts } from './helpers/toast'
-import { deleteWorkspaceViaUI, openAppAs, openNewWorkspaceDialog, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, deleteWorkspaceViaUI, fillWorkspaceTitle, launcherPrompt, openAppAs, openNewWorkspaceDialog, reopenEmptyWorkspace, visibleLauncher, waitForWorker, workspaceRow } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
 test.describe('workspace navigation', () => {
@@ -15,22 +17,142 @@ test.describe('workspace navigation', () => {
     await openAppAs(page, leapmuxServer.adminToken)
     await openNewWorkspaceDialog(page)
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('heading', { name: 'New Workspace' })).toBeHidden()
+    await expect(page.getByRole('heading', { name: 'New workspace' })).toBeHidden()
+  })
+
+  test('shows the New tab launcher with footer links and switches mode via shortcuts when no workspace exists', async ({ page, leapmuxServer }) => {
+    const { hubUrl, newuserToken: cookie } = leapmuxServer
+    const title = `Workspace shortcut ${randomUUID()}`
+    const createRequests: string[] = []
+    const moves: string[] = []
+    page.on('request', (request) => {
+      if (request.url().endsWith('/leapmux.v1.WorkspaceService/CreateWorkspace'))
+        createRequests.push(request.url())
+      if (request.url().endsWith('/leapmux.v1.WorkspaceService/MoveWorkspace'))
+        moves.push(request.url())
+    })
+    await openAppAs(page, cookie)
+    const emptyState = page.getByTestId('no-workspace-empty-state')
+    const launcher = visibleLauncher(page)
+    await expect(emptyState).toBeVisible()
+    await expect(launcher).toBeVisible()
+    await expect(launcherPrompt(launcher)).toBeVisible()
+
+    // Terminal shortcut switches the welcome launcher to Terminal mode in place.
+    await page.keyboard.press('ControlOrMeta+t')
+    await expect(launcher.getByRole('radio', { name: 'Terminal', exact: true })).toBeChecked()
+    expect(createRequests).toEqual([])
+
+    // Tip of the Day sits above the footer and links to the exact documentation section in a new tab.
+    const tip = launcher.getByTestId('launcher-tip')
+    await expect(tip).toBeVisible()
+    const tipLink = tip.getByTestId('launcher-tip-link')
+    await expect(tipLink).toHaveAttribute('href', /^https:\/\/leapmux\.dev\/docs\/.+#.+/)
+    await expect(tipLink).toHaveAttribute('target', '_blank')
+    await expect(tipLink).toHaveAttribute('rel', 'noopener noreferrer')
+    // Wrapped lines stay aligned with the first line's text (hanging indent beside the icon).
+    const iconBox = await tip.locator('svg').first().boundingBox()
+    const bodyBox = await tip.locator('p').boundingBox()
+    expect(iconBox).not.toBeNull()
+    expect(bodyBox).not.toBeNull()
+    expect(iconBox!.x + iconBox!.width).toBeLessThanOrEqual(bodyBox!.x + 1)
+
+    // Footer exposes quick links and the theme chooser.
+    const footer = launcher.getByTestId('launcher-footer')
+    const tipBox = await tip.boundingBox()
+    const footerBox = await footer.boundingBox()
+    expect(tipBox).not.toBeNull()
+    expect(footerBox).not.toBeNull()
+    expect(tipBox!.y + tipBox!.height).toBeLessThanOrEqual(footerBox!.y + 2)
+    await expect(footer.getByTestId('theme-chooser')).toBeVisible()
+    await footer.getByRole('button', { name: 'Appearance', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeHidden()
+    await footer.getByRole('button', { name: 'About', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: 'About' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'About' })).toBeHidden()
+
+    // Explicit New Workspace shortcut still opens the dialog and creates without moving.
+    const modal = page.getByRole('dialog', { name: 'New workspace' })
+    try {
+      await page.keyboard.press('ControlOrMeta+Alt+n')
+      await expect(modal.getByRole('textbox', { name: 'Title' })).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(modal).toBeHidden()
+      expect(createRequests).toEqual([])
+
+      await page.keyboard.press('ControlOrMeta+Alt+n')
+      await expect(modal).toContainText('In progress')
+      await fillWorkspaceTitle(page, title)
+      await modal.getByRole('button', { name: 'Create', exact: true }).click()
+      await expect(page.getByTestId('tab')).toHaveCount(0)
+      const workspaceId = await activeWorkspaceId(page)
+      await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
+      expect(createRequests).toHaveLength(1)
+      expect(moves).toEqual([])
+      await reopenEmptyWorkspace(page, workspaceId)
+    }
+    finally {
+      for (const row of (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title))
+        await deleteWorkspaceViaAPI(hubUrl, cookie, row.id)
+    }
+  })
+
+  test('auto-creates a workspace with a random three-word slug when launching from the no-workspace New tab view', async ({ page, leapmuxServer }) => {
+    const { hubUrl, adminToken } = leapmuxServer
+    const before = new Set((await listWorkspacesViaAPI(hubUrl, adminToken)).map(row => row.id))
+    let createdWorkspaceId: string | undefined
+    try {
+      await openAppAs(page, adminToken)
+      await expect(page.getByTestId('no-workspace-empty-state')).toBeVisible()
+      const launcher = visibleLauncher(page)
+      await waitForWorker(page)
+      await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
+      const pathInput = launcher.getByPlaceholder('Enter path...')
+      await expect(pathInput).toBeVisible()
+      await pathInput.fill(leapmuxServer.dataDir)
+      await pathInput.press('Enter')
+      const useFolder = launcher.getByRole('button', { name: 'Use folder', exact: true })
+      await expect(useFolder).toBeEnabled()
+      await useFolder.click()
+      await expect(launcher.getByTestId('launch-terminal')).toBeEnabled()
+      await launcher.getByTestId('launch-terminal').click()
+
+      await expect(page.getByTestId('tab')).toHaveCount(1, { timeout: 20_000 })
+      createdWorkspaceId = await activeWorkspaceId(page)
+      expect(before.has(createdWorkspaceId)).toBe(false)
+      const rows = await listWorkspacesViaAPI(hubUrl, adminToken)
+      const created = rows.find(row => row.id === createdWorkspaceId)
+      expect(created).toBeTruthy()
+      // Random three-word title-cased slug (e.g. "Bright Cedar Falcon").
+      expect(created!.title.trim().split(/\s+/)).toHaveLength(3)
+      await expect(workspaceRow(page, createdWorkspaceId)).toHaveAttribute('data-active', 'true')
+      expect(await dangerToasts(page)).toEqual([])
+    }
+    finally {
+      if (createdWorkspaceId)
+        await deleteWorkspaceViaAPI(hubUrl, adminToken, createdWorkspaceId)
+    }
   })
 
   for (const { trigger, title } of [
-    { trigger: 'empty-tile-open-agent', title: 'New Agent' },
-    { trigger: 'new-terminal-button', title: 'New Terminal' },
+    { trigger: 'new-tab-button', title: 'Agent' },
+    { trigger: 'new-terminal-button', title: 'Terminal' },
   ]) {
     test(`opens ${title} from an empty workspace without an error toast`, async ({ page, authenticatedEmptyWorkspace }) => {
       void authenticatedEmptyWorkspace
       await expect(page.getByTestId('tab')).toHaveCount(0)
-      await expect(page.getByTestId('empty-tile-actions')).toBeVisible()
-      // These buttons have no active tab context, so each must open its directory dialog.
-      await page.getByTestId(trigger).click()
-      await expect(page.getByRole('heading', { name: title })).toBeVisible()
-      await page.keyboard.press('Escape')
-      await expect(page.getByRole('heading', { name: title })).toBeHidden()
+      await expect(page.getByTestId('tab-launcher')).toBeVisible()
+      await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+      await page.locator(`[data-testid="${trigger}"]:visible`).click()
+      await expect(page.getByTestId('draft-tab')).toBeVisible()
+      await expect(title === 'Agent'
+        ? launcherPrompt(visibleLauncher(page))
+        : page.getByTestId('launch-terminal')).toBeVisible()
+      await page.getByRole('button', { name: 'Close local draft' }).click()
+      await expect(page.getByTestId('draft-tab')).toHaveCount(0)
       expect(await dangerToasts(page)).toEqual([])
     })
   }

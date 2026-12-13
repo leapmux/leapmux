@@ -1,6 +1,9 @@
 import type { PillOptions } from '~/components/common/pillOptions'
 import type { ResolvedThemeMode, TerminalThemeValue, ThemeMode, ThemeSurface, ThemeValue, ThemeVariant, ThemeVariantChoice } from '~/styles/themes'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
+import Monitor from 'lucide-solid/icons/monitor'
+import Moon from 'lucide-solid/icons/moon'
+import Sun from 'lucide-solid/icons/sun'
 import { createMemo, createSignal, For, on, Show } from 'solid-js'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
@@ -20,6 +23,12 @@ const MODE_OPTIONS = [
   { key: 'system', label: 'System' },
   { key: 'light', label: 'Light' },
   { key: 'dark', label: 'Dark' },
+] as const satisfies PillOptions<ThemeMode>
+
+const COMPACT_MODE_OPTIONS = [
+  { key: 'system', label: 'System', icon: Monitor },
+  { key: 'light', label: 'Light', icon: Sun },
+  { key: 'dark', label: 'Dark', icon: Moon },
 ] as const satisfies PillOptions<ThemeMode>
 
 export interface ThemeChooserProps<T extends ThemeValue | TerminalThemeValue> {
@@ -56,6 +65,8 @@ export interface ThemeChooserProps<T extends ThemeValue | TerminalThemeValue> {
   align?: 'start' | 'center'
   /** Accessible name for the controls. Defaults to the UI theme's wording. */
   label?: string
+  /** Compact quiet presentation with icon-only mode pills for utility footers. */
+  compact?: boolean
 }
 
 /**
@@ -218,7 +229,14 @@ export function ThemeChooser<T extends ThemeValue | TerminalThemeValue>(
   }
 
   return (
-    <div class={styles.row} data-testid="theme-chooser" data-align={props.align ?? 'start'}>
+    <div
+      class={styles.row}
+      data-testid="theme-chooser"
+      data-align={props.align ?? 'start'}
+      data-compact={props.compact
+        ? 'true'
+        : undefined}
+    >
       {props.showLabel !== false && <span class={styles.label}>{label()}</span>}
 
       <DropdownMenu
@@ -229,6 +247,7 @@ export function ThemeChooser<T extends ThemeValue | TerminalThemeValue>(
             {...triggerProps}
             type="button"
             class={styles.trigger}
+            classList={{ [styles.triggerCompact]: props.compact === true }}
             aria-label={label()}
             data-testid="theme-chooser-name"
             data-value={selectedName()}
@@ -276,6 +295,7 @@ export function ThemeChooser<T extends ThemeValue | TerminalThemeValue>(
               {...triggerProps}
               type="button"
               class={styles.trigger}
+              classList={{ [styles.triggerCompact]: props.compact === true }}
               aria-label={variantLabel()}
               data-testid="theme-chooser-variant"
               data-value={current().id}
@@ -316,8 +336,12 @@ export function ThemeChooser<T extends ThemeValue | TerminalThemeValue>(
 
       <PillGroup
         label={modeLabel()}
-        options={MODE_OPTIONS}
+        options={props.compact
+          ? COMPACT_MODE_OPTIONS
+          : MODE_OPTIONS}
         disabled={matching()}
+        small={props.compact === true}
+        subtle={props.compact === true}
         selectedKey={selectedMode()}
         onSelect={mode => commit({ mode })}
       />

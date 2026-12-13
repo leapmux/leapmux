@@ -2,23 +2,50 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
+
+func TestWorkspaceTemplateDirectories(t *testing.T) {
+	t.Parallel()
+	for _, fields := range []string{"working_dir: ''", "working_dir: null", "working_dir: 42", "scratch: 'true'", "scratch: null", "scratch: true, working_dir: /a", "scratch: true, worktree: topic", "additional_dirs: [/b]", "additional_dirs: null", "working_dir: /a, additional_dirs: [3]", "working_dir: /a, additional_dirs: [/b,/b]", "working_dir: /a, additional_dirs: [/a]", "working_dir: /a, additional_dirs: [' ']"} {
+		_, err := parseWorkspaceTemplate([]byte("tabs: [{type: agent}, {type: agent, " + fields + "}]"))
+		require.Error(t, err, fields)
+	}
+	for _, bad := range []string{"{type: terminal, scratch: false}", "{type: file, path: /a, additional_dirs: []}"} {
+		_, err := parseWorkspaceTemplate([]byte("tabs: [" + bad + "]"))
+		require.Error(t, err)
+	}
+	for _, raw := range []string{"tabs: [{type: agent, scratch: true}, {type: agent, working_dir: /a, additional_dirs: ['/b,c', '/d e ']}]", `{"tabs":[{"type":"agent","scratch":true},{"type":"agent","working_dir":"/a","additional_dirs":["/b,c","/d e "]}]}`} {
+		tmpl, err := parseWorkspaceTemplate([]byte(raw))
+		require.NoError(t, err)
+		data, err := json.Marshal(tmpl)
+		require.NoError(t, err)
+		require.Contains(t, string(data), `"scratch":true`)
+		require.Contains(t, string(data), `"additional_dirs":["/b,c","/d e "]`)
+	}
+}
 
 func TestParseWorkspaceTemplate_RejectsUnknownFields(t *testing.T) {
 	cases := []struct {
@@ -320,6 +347,25 @@ func (d *exportPayloadDispatcher) DispatchWith(_ context.Context, _ channel.Call
 	})
 }
 
+func TestWorkspaceExportScratchOmitsLocalDetails(t *testing.T) {
+	root, agentID := fullTestID("root"), fullTestID("scratch")
+	state := newStateBuilder().workspace("ws-1", root).leafNode(root, "", "a0").tabOnWorker(agentID, root, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+	hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+	startSpawnIPC(t, hub, &codedWorkerDispatcher{fn: func(method string, _ []byte) (proto.Message, error) {
+		if method != leapmuxv1connect.WorkerAgentServiceListAgentsProcedure {
+			return nil, assert.AnError
+		}
+		return &leapmuxv1.ListAgentsResponse{Agents: []*leapmuxv1.AgentInfo{{Id: agentID, WorkerId: "worker-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, ScratchId: "private", WorkingDir: "/scratch/private"}}}, nil
+	}})
+	data := runControl(t, "workspace", "export", "id:ws-1").Data(t)
+	tabs := data["tabs"].([]any)
+	require.Len(t, tabs, 1)
+	tab := tabs[0].(map[string]any)
+	require.Equal(t, true, tab["scratch"])
+	require.NotContains(t, tab, "working_dir")
+	require.NotContains(t, tab, "scratch_id")
+}
+
 func TestWorkspaceExport_UsesCRDTSnapshotAndSingleWorkerPass(t *testing.T) {
 	rootID := fullTestID("root-exp")
 	fwRootID := fullTestID("fw-exp")
@@ -408,4 +454,266 @@ func TestWorkspaceExport_RejectsBlankOutputAndAutoExcludesLeapMuxTmp(t *testing.
 
 		assertExcludesTheLeapMuxDirectory(t, repo)
 	})
+}
+
+func TestWorkspaceApplyRejectsNullTabsBeforeMutation(t *testing.T) {
+	for _, input := range []string{
+		`{"tabs":[null,{"type":"agent","working_dir":42}]}`,
+		`{"tabs":[null,{"type":"agent","scratch":true,"working_dir":"/work"}]}`,
+		`{"tabs":[null,{"type":"agent","additional_dirs":["/other"]}]}`,
+		"tabs: [null, {type: agent, working_dir: 42}]",
+		"tabs: [null, {type: agent, scratch: true, working_dir: /work}]",
+		"tabs: [null, {type: agent, additional_dirs: [/other]}]",
+	} {
+		t.Run(input, func(t *testing.T) {
+			hub := &recordingHub{workers: workerRows("worker-A")}
+			worker := &creationPublicationDispatcher{}
+			startSpawnIPC(t, hub, worker)
+
+			failure := runControlIn(t, input, "workspace", "apply", "-", "--worker", "worker-A", "--json").
+				requireFailure(t, cli.CodeUsage)
+			require.Contains(t, failure.Message, "tabs[0]")
+			require.Empty(t, hub.called())
+			require.Empty(t, worker.recorded())
+		})
+	}
+}
+
+func TestWorkspaceApplyRejectsDirectoryAliasesOnWorkerOverride(t *testing.T) {
+	for _, alias := range []string{"/src/web/.", "/src/linked-web"} {
+		t.Run(alias, func(t *testing.T) {
+			state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+			var stats, mutations []string
+			startPhase3BIPC(t, func(method string, _ []byte) (proto.Message, error) {
+				switch method {
+				case leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:
+					return &leapmuxv1.ListWorkersResponse{Workers: workerRows("worker-A", "worker-B")}, nil
+				case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
+					return &leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{{Id: "ws-1"}}}, nil
+				case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
+					return &leapmuxv1.GetMaterializedResponse{State: state}, nil
+				case leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure:
+					return &leapmuxv1.GetWorkerResponse{Worker: &leapmuxv1.Worker{Id: "worker-A"}}, nil
+				case leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure,
+					leapmuxv1connect.WorkspaceServiceRenameWorkspaceProcedure,
+					leapmuxv1connect.UserCRDTSubmitOpsProcedure:
+					mutations = append(mutations, method)
+					return nil, errors.New("unexpected workspace mutation")
+				default:
+					return nil, errors.New("unexpected Hub method " + method)
+				}
+			}, func(method string, body []byte) (proto.Message, error) {
+				switch method {
+				case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
+					return &leapmuxv1.ListAvailableProvidersResponse{Providers: []*leapmuxv1.AvailableAgentProvider{{
+						Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, SupportsAdditionalDirs: true,
+					}}}, nil
+				case leapmuxv1connect.WorkerFileServiceStatFileProcedure:
+					req := &leapmuxv1.StatFileRequest{}
+					if err := proto.Unmarshal(body, req); err != nil {
+						return nil, err
+					}
+					stats = append(stats, req.GetPath())
+					return &leapmuxv1.StatFileResponse{Info: &leapmuxv1.FileInfo{IsDir: true}, CanonicalPath: "/src/web"}, nil
+				default:
+					return nil, errors.New("unexpected Worker method " + method)
+				}
+			})
+			input := "tabs: [{type: agent}, {type: agent, provider: claude, worker_id: worker-B, working_dir: /src/web, additional_dirs: [" + alias + "]}]"
+			out := runControlIn(t, input, "workspace", "apply", "-", "--worker", "id:worker-A", "--workspace", "id:ws-1", "--json")
+			assert.Empty(t, mutations, "directory validation must precede workspace changes")
+			failure := out.requireFailure(t, cli.CodeUsage)
+			assert.Contains(t, failure.Message, "tabs[1]")
+			assert.Contains(t, failure.Message, "choose each directory only once")
+			assert.Equal(t, []string{"/src/web/", alias + "/"}, stats)
+		})
+	}
+}
+
+func TestWorkspaceApplyUsesTheOverrideWorkersDirectoryCatalog(t *testing.T) {
+	const workspaceID = "ws-1"
+	state := newStateBuilder().workspace(workspaceID, "root-1").leafNode("root-1", "", "m").st
+	var layoutWrites, overrideCatalogReads, originalCatalogReads, opens int
+	startSpawnIPC(t, &recordingHub{}, &phase3bWorker{fn: func(method string, body []byte) (proto.Message, error) {
+		switch method {
+		case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
+			overrideCatalogReads++
+			return &leapmuxv1.ListAvailableProvidersResponse{Providers: []*leapmuxv1.AvailableAgentProvider{{
+				Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, SupportsAdditionalDirs: true,
+			}}}, nil
+		case leapmuxv1connect.WorkerFileServiceStatFileProcedure:
+			request := &leapmuxv1.StatFileRequest{}
+			if err := proto.Unmarshal(body, request); err != nil {
+				return nil, err
+			}
+			return &leapmuxv1.StatFileResponse{
+				Info: &leapmuxv1.FileInfo{IsDir: true}, CanonicalPath: strings.TrimSuffix(request.GetPath(), "/"),
+			}, nil
+		case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
+			request := &leapmuxv1.OpenAgentRequest{}
+			if err := proto.Unmarshal(body, request); err != nil {
+				return nil, err
+			}
+			opens++
+			assert.Equal(t, []string{"/extra one ", "/extra,two"}, request.GetAdditionalDirs())
+			return &leapmuxv1.OpenAgentResponse{
+				Agent:       &leapmuxv1.AgentInfo{Id: request.GetCreation().GetTabId(), WorkerId: "worker-A"},
+				Publication: launchRecoveryPublication(request),
+			}, nil
+		case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
+			request := &leapmuxv1.ListAgentsRequest{}
+			if err := proto.Unmarshal(body, request); err != nil {
+				return nil, err
+			}
+			var agents []*leapmuxv1.AgentInfo
+			for _, agentID := range request.GetTabIds() {
+				agents = append(agents, &leapmuxv1.AgentInfo{Id: agentID, Status: leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE})
+			}
+			return &leapmuxv1.ListAgentsResponse{Agents: agents}, nil
+		default:
+			return nil, fmt.Errorf("unexpected override Worker method %s", method)
+		}
+	}}, func(router *controlipc.Router) {
+		router.Hub = &phase3bHub{fn: func(method string, _ []byte) (proto.Message, error) {
+			switch method {
+			case leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:
+				return &leapmuxv1.ListWorkersResponse{Workers: workerRows("worker-A", "worker-B")}, nil
+			case leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure:
+				return &leapmuxv1.GetWorkerResponse{}, nil
+			case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
+				return &leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{{Id: workspaceID}}}, nil
+			case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
+				return &leapmuxv1.GetMaterializedResponse{State: state}, nil
+			case leapmuxv1connect.UserCRDTSubmitOpsProcedure:
+				layoutWrites++
+				return &leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}}, nil
+			default:
+				return nil, fmt.Errorf("unexpected Hub method %s", method)
+			}
+		}}
+		router.CrossWorker = &terminalPSCrossWorker{call: func(_ context.Context, target string, _ userid.UserID, request *leapmuxv1.InnerRpcRequest) ([]byte, error) {
+			if target != "worker-B" || request.GetMethod() != leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure {
+				return nil, fmt.Errorf("unexpected cross-Worker call to %s: %s", target, request.GetMethod())
+			}
+			originalCatalogReads++
+			return proto.Marshal(&leapmuxv1.ListAvailableProvidersResponse{Providers: []*leapmuxv1.AvailableAgentProvider{{
+				Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			}}})
+		}}
+	})
+	t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-A")
+	const input = `{"tabs":[{"type":"agent","provider":"claude","worker_id":"worker-B","working_dir":"/primary","additional_dirs":["/extra one ","/extra,two"]}]}`
+	args := []string{"workspace", "apply", "-", "--workspace", "id:" + workspaceID, "--json"}
+	refusal := runControlIn(t, input, args...).requireFailure(t, cli.CodeUsage)
+	require.Contains(t, refusal.Message, "does not support additional directories")
+	assert.Equal(t, 1, originalCatalogReads)
+	assert.Zero(t, overrideCatalogReads)
+	assert.Zero(t, layoutWrites)
+	assert.Zero(t, opens)
+
+	accepted := runControlIn(t, input, append(args, "--worker", "id:worker-A")...).Data(t)
+	assert.Equal(t, workspaceID, accepted["workspace_id"])
+	assert.Equal(t, 1, originalCatalogReads)
+	assert.Equal(t, 1, overrideCatalogReads)
+	assert.Equal(t, 1, layoutWrites)
+	assert.Equal(t, 1, opens)
+}
+
+func TestWorkspaceApplyReportsDirectoryStartupRefusalAfterPublication(t *testing.T) {
+	const workspaceID = "ws-1"
+	const refusal = "codex thread/start returned different workspace roots"
+	const initialMessage = "Read both directories"
+	state := newStateBuilder().workspace(workspaceID, "root-1").leafNode("root-1", "", "m").st
+	hub := &recordingHub{
+		workers:      workerRows("worker-A"),
+		materialized: state,
+		onSubmitBatch: func(*leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+			return &leapmuxv1.BatchResult{}, nil
+		},
+	}
+	var mu sync.Mutex
+	var opened []*leapmuxv1.OpenAgentRequest
+	var statusReads []string
+	var inputCalls int
+	startSpawnIPC(t, hub, &phase3bWorker{fn: func(method string, body []byte) (proto.Message, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch method {
+		case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
+			return &leapmuxv1.ListAvailableProvidersResponse{Providers: []*leapmuxv1.AvailableAgentProvider{{
+				Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, SupportsAdditionalDirs: true, ChecksAdditionalDirsAtStart: true,
+			}}}, nil
+		case leapmuxv1connect.WorkerFileServiceStatFileProcedure:
+			request := &leapmuxv1.StatFileRequest{}
+			if err := proto.Unmarshal(body, request); err != nil {
+				return nil, err
+			}
+			return &leapmuxv1.StatFileResponse{
+				Info: &leapmuxv1.FileInfo{IsDir: true}, CanonicalPath: strings.TrimSuffix(request.GetPath(), "/"),
+			}, nil
+		case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
+			request := &leapmuxv1.OpenAgentRequest{}
+			if err := proto.Unmarshal(body, request); err != nil {
+				return nil, err
+			}
+			publication := launchRecoveryPublication(request)
+			opened = append(opened, request)
+			return &leapmuxv1.OpenAgentResponse{
+				Agent: &leapmuxv1.AgentInfo{
+					Id: publication.GetTab().GetTabId(), WorkerId: "worker-A", Title: request.GetTitle(),
+					Status: leapmuxv1.AgentStatus_AGENT_STATUS_STARTING,
+				},
+				Publication: publication,
+			}, nil
+		case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
+			request := &leapmuxv1.ListAgentsRequest{}
+			if err := proto.Unmarshal(body, request); err != nil {
+				return nil, err
+			}
+			if len(opened) != 2 || len(request.GetTabIds()) != 1 || request.GetTabIds()[0] != opened[1].GetCreation().GetTabId() {
+				return nil, fmt.Errorf("unexpected agent status request for %v", request.GetTabIds())
+			}
+			agentID := request.GetTabIds()[0]
+			statusReads = append(statusReads, agentID)
+			info := &leapmuxv1.AgentInfo{Id: agentID, Status: leapmuxv1.AgentStatus_AGENT_STATUS_STARTING}
+			if len(statusReads) >= 2 {
+				info.Status = leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED
+				info.StartupError = refusal
+			}
+			return &leapmuxv1.ListAgentsResponse{Agents: []*leapmuxv1.AgentInfo{info}}, nil
+		case leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure:
+			inputCalls++
+			return nil, errors.New("input dispatch must wait for startup")
+		default:
+			return nil, fmt.Errorf("unexpected Worker method %s", method)
+		}
+	}})
+
+	const template = `tabs:
+  - {type: agent, provider: codex, title: Earlier}
+  - type: agent
+    provider: codex
+    title: Refused
+    working_dir: /project
+    additional_dirs: [/other]
+    initial_message: ` + initialMessage + `
+  - {type: agent, provider: codex, title: Later}
+`
+	failure := runControlIn(t, template, "workspace", "apply", "-", "--workspace", "id:"+workspaceID,
+		"--worker", "id:worker-A", "--json").requireFailure(t, cli.CodeConflict)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, opened, 2, "keep the earlier publication and stop before opening the later tab")
+	refusedID := opened[1].GetCreation().GetTabId()
+	assert.Equal(t, "Earlier", opened[0].GetTitle())
+	assert.NotEqual(t, opened[0].GetCreation().GetTabId(), refusedID)
+	assert.Equal(t, "Refused", opened[1].GetTitle())
+	assert.Equal(t, []string{"/other"}, opened[1].GetAdditionalDirs())
+	assert.Equal(t, initialMessage, opened[1].GetInitialMessage(), "the Worker queues the message with the publication")
+	assert.Equal(t, []string{refusedID, refusedID}, statusReads)
+	assert.Zero(t, inputCalls, "the CLI sends no input while the provider verdict is pending or refused")
+	assert.Contains(t, failure.Message, "workspace "+workspaceID+" applied layout and opened 1/3 tab(s), but tabs[1] failed")
+	assert.Contains(t, failure.Message, "agent "+refusedID+" failed to start: "+refusal)
+	assert.Contains(t, failure.Hints, `inspect workspace with "leapmux tab list --workspace `+workspaceID+`"`)
 }

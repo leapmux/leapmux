@@ -53,9 +53,9 @@ type droidSessionStart struct {
 
 // droidStoredSessions is Droid's Provider.ListStoredSessions.
 func droidStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
+	workingDir := q.WorkingDir
 	root := droidDataRoot(q)
-	if workingDir == "" || root == "" {
+	if strings.TrimSpace(workingDir) == "" || root == "" {
 		return nil, nil
 	}
 	dir := filepath.Join(root, droidSessionsDirName, droidSanitizeCwd(workingDir))

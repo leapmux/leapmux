@@ -15,6 +15,15 @@ import "leapmux/v1/worker_tab.proto";
 // SSH hosts; titles, payloads, and SSH metadata never traverse the hub.
 service WorkerPrivateService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+  rpc PrepareCheckoutPin(PrepareCheckoutPinRequest) returns (PrepareCheckoutPinResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
+  }
+  rpc ResolveCheckoutPins(ResolveCheckoutPinsRequest) returns (ResolveCheckoutPinsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+  }
+  rpc ListScratchFolders(ListScratchFoldersRequest) returns (ListScratchFoldersResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+  }
   // WatchWorkerPrivateEvents streams the calling user's private events
   // from this worker.
   //
@@ -119,6 +128,34 @@ service WorkerPrivateService {
 // channel reaches and the authenticated principal together name
 // everything the subscription is scoped to.
 message WatchWorkerPrivateEventsRequest {}
+
+message PrepareCheckoutPinRequest { string path = 1; }
+message PrepareCheckoutPinResponse { string pin_id = 1; }
+message ResolveCheckoutPinsRequest { repeated string pin_ids = 1; }
+message ResolveCheckoutPinsResponse { repeated CheckoutPinLocation locations = 1; }
+message CheckoutPinLocation {
+  string pin_id = 1;
+  string path = 2;
+  CheckoutPinState state = 3;
+}
+enum CheckoutPinState {
+  CHECKOUT_PIN_STATE_UNSPECIFIED = 0;
+  CHECKOUT_PIN_STATE_READY = 1;
+  CHECKOUT_PIN_STATE_MISSING = 2;
+  CHECKOUT_PIN_STATE_REPLACED = 3;
+  CHECKOUT_PIN_STATE_INACCESSIBLE = 4;
+  CHECKOUT_PIN_STATE_UNKNOWN = 5;
+}
+message ListScratchFoldersRequest { string after_id = 1; }
+message ListScratchFoldersResponse {
+  repeated ScratchFolder folders = 1;
+  string next_after_id = 2;
+}
+message ScratchFolder {
+  string scratch_id = 1;
+  string path = 2;
+  string created_at = 3;
+}
 
 message WorkerPrivateEvent {
   oneof event {
@@ -327,6 +364,7 @@ message TabPayloadRevoked {
 message RegisterTabPayloadRequest {
   TabPayload payload = 1;
   TabCreation creation = 2;
+  string checkout_pin_id = 3;
 }
 
 message RegisterTabPayloadResponse {

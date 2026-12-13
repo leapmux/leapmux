@@ -84,6 +84,8 @@ export interface SidebarSharedRequiredProps {
  * `SidebarCommonProps`, and (getterized in) `SectionDefContext`.
  */
 export interface SidebarSharedOptionalProps {
+  fileRoots?: { paths: string[], choose: (path: string) => void } | undefined
+  inspectingDraft?: boolean | undefined
   onFileOpenAsChild?: ((path: string, openSource?: GitFilterTab) => void) | undefined
   onOpenChildTab?: ((tabId: string) => void) | undefined
   onOpenBackgroundTask?: ((item: BackgroundTaskItem) => void) | undefined
@@ -158,5 +160,4 @@ export interface SidebarWorkspaceConfirmProps {
   onConfirmDelete: (workspaceId: string) => Promise<boolean>
   onConfirmArchive: (workspaceId: string) => Promise<boolean>
   onConfirmEmptyArchive: (count: number) => Promise<boolean>
-  onPostArchiveWorkspace: (workspaceId: string) => void
 }

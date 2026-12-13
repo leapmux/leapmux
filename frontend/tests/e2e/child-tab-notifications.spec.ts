@@ -4,6 +4,7 @@ import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { openLocalDraft } from './helpers/localDraft'
 import { askQuestions } from './helpers/nativeQuestion'
 import { backgroundTaskRows, expandBackgroundTasksSection } from './helpers/subagentRegistry'
 import { tabIdSelector } from './helpers/tabSelectors'
@@ -101,6 +102,8 @@ test('keeps completion quiet for a hidden child and shows its input attention', 
     await modelScript.releaseGateIfHeld(rootGate)
   }
 
+  const local = await openLocalDraft(page, 'Preserve text while revealing a child notification')
+  await childTab.click()
   const promptGate = 'ask-hidden-child'
   try {
     await askQuestions({ page, modelScript, provider: AgentProvider.CLAUDE_CODE }, [
@@ -132,6 +135,13 @@ test('keeps completion quiet for a hidden child and shows its input attention', 
     await expect(rootRow.getByTestId('sidebar-tab-notification')).toHaveCount(0)
     await expect(childRow.getByTestId('sidebar-tab-notification')).toBeVisible()
     await childTask.click()
+    await expect(childTab).toHaveAttribute('aria-selected', 'true')
+    await expect(await waitForControlBanner(page)).toContainText('Which branch should I use?')
+
+    await local.getByRole('tab').click()
+    await expect(controlBanner(page)).toHaveCount(0)
+    await childRow.click()
+    await expect(local.getByRole('tab')).toHaveAttribute('aria-selected', 'false')
     await expect(childTab).toHaveAttribute('aria-selected', 'true')
     await expect(await waitForControlBanner(page)).toContainText('Which branch should I use?')
   }

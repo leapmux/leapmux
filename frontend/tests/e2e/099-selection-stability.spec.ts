@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { settleFrames } from './helpers/frames'
+import { openLocalDraft } from './helpers/localDraft'
 import { QUICK_BROWN_FOX, sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
 import { selectedText } from './helpers/selection'
 import { ASSISTANT_BUBBLE_SELECTOR, chatScrollContainer, chatScrollTop, firstAssistantMessageRow } from './helpers/ui'
@@ -49,6 +50,8 @@ test.describe('chat text selection stability', () => {
   }
 
   test('a drag-selection survives the mouse release', async ({ page, authenticatedWorkspace, modelScript }) => {
+    const local = await openLocalDraft(page, 'Keep unrelated local editor text')
+    await page.locator(`[data-testid="tab"][data-tab-id="${authenticatedWorkspace.agentId}"]:visible`).click()
     await sendScriptedTurn(page, modelScript, sayExactly(QUICK_BROWN_FOX))
 
     // Retry the whole measure-and-drag as one unit. The box is read, then the
@@ -68,6 +71,7 @@ test.describe('chat text selection stability', () => {
     // what it queued.
     await expectReleaseSettled(page)
     expect(await selectionLength(page), 'the selection survives the release').toBeGreaterThan(0)
+    await expect(local).toHaveCount(1)
   })
 
   test('selecting text while scrolled up does not move the viewport', async ({ page, authenticatedWorkspace, modelScript }) => {

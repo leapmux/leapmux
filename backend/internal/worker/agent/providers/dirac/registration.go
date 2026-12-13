@@ -31,10 +31,11 @@ var diracLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Agent
 // config option, not the well-known `effort` id.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
-		Plugin:   diracProvider{},
-		Start:    Start,
-		Locator:  diracLocator,
+		Directories: agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true},
+		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
+		Plugin:      diracProvider{},
+		Start:       Start,
+		Locator:     diracLocator,
 		// Models come from the provider catalog the DIRAC_* environment
 		// selects; Dirac reports them on the session's config options.
 		DefaultModels: nil,

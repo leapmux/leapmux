@@ -11,6 +11,10 @@ Long coding-agent sessions can accumulate dozens of prompts, tool calls, diffs, 
 
 ## Reading the scroll rail
 
+{{< tip-of-the-day >}}
+Scan the two-lane scroll rail at a glance: agent events sit on the left lane and your prompts on the right.
+{{< /tip-of-the-day >}}
+
 Each overflowing agent tab shows a compact **scroll rail** along the right edge of the transcript. The rail fades out while idle and lights up as you scroll or move the pointer over it.
 
 {{< screenshot src="transcript-scroll-rail-lens" alt="LeapMux chat pane showing the episode header, lit two-lane scroll rail on the right edge, and the floating landmark lens previewing earlier prompts and finished turns with timestamps" caption="The two-lane scroll rail mirrors the transcript: agent events appear on the left lane and your prompts appear on the right lane; hovering opens the landmark lens." >}}
@@ -25,9 +29,17 @@ Each overflowing agent tab shows a compact **scroll rail** along the right edge 
 
 ## Jumping from the rail
 
+{{< tip-of-the-day >}}
+Press and scrub the scroll rail, then slide sideways for Fine steps to pick between dense transcript landmarks.
+{{< /tip-of-the-day >}}
+
 You can jump to any landmark without losing track of where you are in the transcript.
 
 ### Hover and click (mouse and trackpad)
+
+{{< tip-of-the-day >}}
+Hover the scroll rail to open the landmark lens, glide onto it, and turn the scroll wheel to step landmarks.
+{{< /tip-of-the-day >}}
 
 1. Move the pointer onto the scroll rail to open the floating **landmark lens** beside the cursor. The lens previews nearby landmarks with icons, short labels, and timestamps.
 2. Glide straight onto the lens card — a brief hover bridge keeps the card open as you cross the gutter — and click any row to jump directly to it.
@@ -48,6 +60,10 @@ You can jump to any landmark without losing track of where you are in the transc
 Press and drag the shaded viewport thumb directly to scroll continuously to any position, independent of landmark marks.
 
 ## Episode header and Outline
+
+{{< tip-of-the-day >}}
+Click the episode header (or press [[cmd:chat.toggleOutline]]) to search prompts and filter by Needs you or Errors.
+{{< /tip-of-the-day >}}
 
 Once a conversation has at least one landmark, an **episode header** appears above the transcript. It displays the prompt that owns the rows currently in view, the turn progress (`turn N of M` for multi-turn episodes), and the timestamp.
 
@@ -78,6 +94,10 @@ Tapping the episode header drops the full-width **Outline** straight down beneat
 
 ## Keyboard stepping and Back
 
+{{< tip-of-the-day >}}
+Step to the next error with [[cmd:chat.nextError]] and return to where you jumped with [[cmd:chat.navigateBack]].
+{{< /tip-of-the-day >}}
+
 Every landmark jump records your previous viewport position and activates the teal **`↩`** Back button inside the episode header's `[ ↩ | ↑ | ↓ ]` pill. Click **`↩`** (or press `⌥⌘B` / `Ctrl+Alt+B`) to return immediately to where you were reading.
 
 | Action | macOS | Windows / Linux |
@@ -94,6 +114,10 @@ The `[ ↩ | ↑ | ↓ ]` pill in the episode header invokes **Go Back in Chat**
 
 ## Catching up after time away ("New since")
 
+{{< tip-of-the-day >}}
+After 10+ minutes away, click the episode header’s New since pill to jump straight to the first unread message.
+{{< /tip-of-the-day >}}
+
 The Worker tracks how far you have read in each agent tab. When you return to a tab after 10 minutes or more away and new messages have arrived, LeapMux surfaces three linked markers:
 
 {{< screenshot src="transcript-read-position" alt="LeapMux chat pane showing the New since split pill in the episode header, a teal horizontal read-position line with a leading dot on the scroll rail, and a full-bleed inline New since divider above the first unread prompt" caption="Returning after 10 minutes with unread messages shows the New since pill in the episode header, a teal read line on the scroll rail, and an inline divider above the first unread row." >}}
@@ -105,6 +129,10 @@ The Worker tracks how far you have read in each agent tab. When you return to a 
 Archived workspaces do not track or display read-position markers.
 
 ## Inspecting landmarks from the CLI
+
+{{< tip-of-the-day >}}
+Query an agent’s Worker-indexed prompts, turns, and errors from scripts with `leapmux agent landmarks`.
+{{< /tip-of-the-day >}}
 
 To find the message behind a saved artifact, open its tab and select **Back to message**. See [Interactive Artifacts](/docs/using/interactive-artifacts/) for revision links and quoting a selection into Chat.
 

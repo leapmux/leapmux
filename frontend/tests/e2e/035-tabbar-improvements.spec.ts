@@ -4,8 +4,9 @@ import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { WorkerSystemService } from '../../src/generated/proto/leapmux/v1/worker_system_pb'
 import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
+import { openLocalDraft } from './helpers/localDraft'
 import { sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
-import { composerEditor, expectAgentTabCount, openAgentInfoCard, openAgentViaUI } from './helpers/ui'
+import { composerEditor, expectAgentTabCount, openAgentInfoCard, openAgentViaUI, tabById } from './helpers/ui'
 
 /**
  * Smoke test for the tab bar's new-agent flow. The TabBar component's
@@ -19,7 +20,13 @@ import { composerEditor, expectAgentTabCount, openAgentInfoCard, openAgentViaUI 
 
 test.describe('TabBar Improvements', () => {
   test('new agent tab focuses editor and surfaces session ID after first turn', async ({ page, authenticatedWorkspace, modelScript }) => {
+    const local = await openLocalDraft(page, 'Leave this draft open while starting an agent')
+    await tabById(page, authenticatedWorkspace.agentId).click()
     await openAgentViaUI(page)
+    await expect(local).toHaveCount(1)
+    await expectAgentTabCount(page, 2)
+    const newAgent = page.locator('[data-testid="tab"][data-tab-type="agent"][aria-selected="true"]:visible')
+    await expect(newAgent).not.toHaveAttribute('data-tab-id', authenticatedWorkspace.agentId)
 
     const editor = composerEditor(page)
     await expect(editor).toBeVisible()
@@ -40,6 +47,7 @@ test.describe('TabBar Improvements', () => {
     await expect(sessionIdValue).toBeVisible()
     const text = await sessionIdValue.textContent()
     expect(text?.length ?? 0).toBeGreaterThan(0)
+    await expect(local).toHaveCount(1)
   })
 
   /**

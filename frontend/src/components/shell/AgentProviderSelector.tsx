@@ -46,7 +46,7 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
       )}
     >
       <Show
-        when={currentProvider()}
+        when={providers().length}
         fallback={(
           <button
             type="button"
@@ -61,51 +61,55 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
           </button>
         )}
       >
-        {selection => (
-          <DropdownMenu
-            class={styles.menu}
-            data-testid="agent-provider-selector-menu"
-            trigger={triggerProps => (
+        <DropdownMenu
+          class={styles.menu}
+          data-testid="agent-provider-selector-menu"
+          trigger={triggerProps => (
+            <button
+              type="button"
+              aria-expanded={triggerProps['aria-expanded']}
+              ref={triggerProps.ref}
+              onPointerDown={triggerProps.onPointerDown}
+              onClick={triggerProps.onClick}
+              class={styles.trigger}
+              data-testid="agent-provider-selector-trigger"
+            >
+              <span class={styles.triggerValue}>
+                <Show when={currentProvider()} fallback={<ClippedText text="Select an agent provider" />}>
+                  {selection => (
+                    <>
+                      <AgentProviderIcon provider={selection()} size={16} />
+                      <ClippedText text={agentProviderLabel(selection())} />
+                    </>
+                  )}
+                </Show>
+              </span>
+              <ChevronDown size={16} class={fieldTriggerChevron} />
+            </button>
+          )}
+        >
+          <For each={providers()}>
+            {provider => (
               <button
                 type="button"
-                aria-expanded={triggerProps['aria-expanded']}
-                ref={triggerProps.ref}
-                onPointerDown={triggerProps.onPointerDown}
-                onClick={triggerProps.onClick}
-                class={styles.trigger}
-                data-testid="agent-provider-selector-trigger"
+                role="menuitem"
+                class={`${styles.menuItem}${provider === currentProvider()
+                  ? ` ${styles.menuItemSelected}`
+                  : ''}`}
+                data-testid={`agent-provider-option-${provider}`}
+                onClick={() => props.onChange(provider)}
               >
-                <span class={styles.triggerValue}>
-                  <AgentProviderIcon provider={selection()} size={16} />
-                  <ClippedText text={agentProviderLabel(selection())} />
+                <span class={styles.menuItemValue}>
+                  <AgentProviderIcon provider={provider} size={16} />
+                  <span>{agentProviderLabel(provider)}</span>
                 </span>
-                <ChevronDown size={16} class={fieldTriggerChevron} />
+                <Show when={provider === currentProvider()}>
+                  <Check size={14} class={styles.check} />
+                </Show>
               </button>
             )}
-          >
-            <For each={providers()}>
-              {provider => (
-                <button
-                  type="button"
-                  role="menuitem"
-                  class={`${styles.menuItem}${provider === currentProvider()
-                    ? ` ${styles.menuItemSelected}`
-                    : ''}`}
-                  data-testid={`agent-provider-option-${provider}`}
-                  onClick={() => props.onChange(provider)}
-                >
-                  <span class={styles.menuItemValue}>
-                    <AgentProviderIcon provider={provider} size={16} />
-                    <span>{agentProviderLabel(provider)}</span>
-                  </span>
-                  <Show when={provider === currentProvider()}>
-                    <Check size={14} class={styles.check} />
-                  </Show>
-                </button>
-              )}
-            </For>
-          </DropdownMenu>
-        )}
+          </For>
+        </DropdownMenu>
       </Show>
     </LabeledField>
   )

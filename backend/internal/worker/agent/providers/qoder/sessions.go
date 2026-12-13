@@ -89,8 +89,8 @@ type qoderTranscriptRecord struct {
 
 // qoderStoredSessions is qoderProvider.ListStoredSessions.
 func qoderStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
-	if workingDir == "" {
+	workingDir := q.WorkingDir
+	if strings.TrimSpace(workingDir) == "" {
 		return nil, nil
 	}
 	configDir := qoderConfigDir(q)

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"connectrpc.com/connect/v2"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/tabcreation"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
@@ -147,4 +149,57 @@ func (s *WorkerConnectorService) workerLayoutManager(ctx context.Context, owner 
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	return manager, nil
+}
+
+func (s *WorkerConnectorService) ReserveCheckoutPin(ctx context.Context, _ *leapmuxv1.ReserveCheckoutPinRequest) (*leapmuxv1.ReserveCheckoutPinResponse, error) {
+	worker, owner, err := s.authenticateWorkerOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+	ws := s.store.Workspaces()
+	if err := ws.ExpirePinReservations(ctx, now.UnixMilli()); err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	pin := store.PinReservation{OwnerUserID: owner, WorkerID: worker.ID, PinID: id.Generate(), ExpiresMS: now.Add(10 * time.Minute).UnixMilli()}
+	if err := ws.ReservePin(ctx, pin); err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	return &leapmuxv1.ReserveCheckoutPinResponse{OwnerUserId: owner.String(), PinId: pin.PinID}, nil
+}
+
+func (s *WorkerConnectorService) CheckPinRetirement(ctx context.Context, req *leapmuxv1.CheckPinRetirementRequest) (*leapmuxv1.CheckPinRetirementResponse, error) {
+	worker, owner, err := s.authenticateWorkerOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := req.GetPinIds()
+	if len(ids) == 0 || len(ids) > contracts.MaxArtifactBatch {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "invalid pin count")
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, pin := range ids {
+		if !id.IsGenerated(pin) || seen[pin] {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "invalid or repeated pin ID")
+		}
+		seen[pin] = true
+	}
+	manager, err := s.workerLayoutManager(ctx, owner.String())
+	if err != nil {
+		return nil, err
+	}
+	retired, err := manager.CheckPinRetirement(ctx, worker.ID, ids, func() ([]string, error) {
+		cutoff := s.clock.Now().UnixMilli()
+		ws := s.store.Workspaces()
+		// Commit expiration before issuing proof so moving the clock back
+		// cannot make an expired reservation usable again.
+		if err := ws.ExpirePinReservations(ctx, cutoff); err != nil {
+			return nil, err
+		}
+		return ws.LivePinReservations(ctx, owner, worker.ID, ids, cutoff)
+	})
+	if err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	return &leapmuxv1.CheckPinRetirementResponse{OwnerUserId: owner.String(), RetiredPinIds: retired}, nil
 }

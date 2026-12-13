@@ -19,7 +19,7 @@ import {
   WatchUserEventSchema,
 } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { HLCClock } from './hlc'
-import { newBatch, reviveTab, setFloatingX, setNodeKind, setTabParent, setTabTileId, tombstoneFloatingWindow, tombstoneNode, tombstoneTab } from './ops'
+import { addCheckoutPin, generateId, newBatch, reviveTab, setFloatingX, setNodeKind, setTabParent, setTabTileId, tombstoneFloatingWindow, tombstoneNode, tombstoneTab } from './ops'
 import { MAX_OWN_ECHO_BATCH_IDS, PendingOpsManager, pruneTombstonesAtOrBelow } from './pendingOps'
 
 function makeMgr(notify?: () => void) {
@@ -40,6 +40,49 @@ describe('PendingOpsManager', () => {
 
   beforeEach(() => {
     mgr = makeMgr()
+  })
+
+  it('isolates pin speculation and skips an older receipt after bootstrap', () => {
+    const workspaceId = generateId()
+    const pinId = generateId()
+    const workspace = create(WorkspaceContentsRecordSchema, { workspaceId, rootNodeId: 'root' })
+    const batch = newBatch([
+      addCheckoutPin({ clock: mgr.clock, originClientId: 'client' }, workspaceId, generateId(), pinId),
+    ])
+    const maxHlc = create(HLCSchema, { physical: 50n })
+    mgr.bootstrap({
+      userId: 'user',
+      nodes: {},
+      tabs: {},
+      floatingWindows: {},
+      workspaces: { [workspaceId]: workspace },
+      currentEpoch: 7n,
+      maxHlc,
+    })
+    const record = vi.fn()
+    mgr.attachRecorder({
+      record,
+      onCheckpointReset: vi.fn(),
+    })
+    mgr.submit(batch)
+    expect(mgr.state.speculativeState.workspaces[workspaceId]?.pins[pinId]).toBeDefined()
+    expect(mgr.state.confirmedState.workspaces[workspaceId]?.pins).toEqual({})
+    mgr.revertPendingBatch(batch.batchId)
+    expect(mgr.state.speculativeState.workspaces[workspaceId]?.pins).toEqual({})
+    mgr.submit(batch)
+    mgr.consumeBatchCommitted(batch.batchId, create(BatchCommittedSchema, {
+      epoch: 7n,
+      committed: [
+        {
+          opId: soleOp(batch).opId,
+          canonicalHlc: { physical: 49n },
+        },
+      ],
+    }))
+    expect(mgr.state.confirmedState.workspaces[workspaceId]?.pins).toEqual({})
+    expect(mgr.state.pendingBatches).toHaveLength(0)
+    expect(mgr.state.resumeWatermark).toEqual(maxHlc)
+    expect(record).not.toHaveBeenCalled()
   })
 
   it('submit applies the batch speculatively (canonical_hlc fallback)', () => {

@@ -74,6 +74,10 @@ leapmux terminal close "$T"
 
 ## 3. React to live workspace events with checkpoints
 
+{{< tip-of-the-day >}}
+Pass `--checkpoint` to `leapmux events --json` so restarts resume from the last cursor and replay missed events.
+{{< /tip-of-the-day >}}
+
 Stream structured events across a workspace or your entire account with `leapmux events --json`:
 
 ```sh
@@ -87,6 +91,10 @@ leapmux events \
 Passing `--checkpoint` saves the stream cursor to disk after each printed event. When the file lies under one of the excluded `.leapmux` categories (`plans`, `ledgers`, `uploads` or `tmp`) of a Git repository, the CLI adds those categories to `.git/info/exclude`. When your script restarts, the next run resumes from that position and replays retained Worker events without missing requests that arrived while the script was down.
 
 ## Prompt an agent to build a script for you
+
+{{< tip-of-the-day >}}
+Have your agent inspect live CLI flags with `leapmux commands <prefix> --json` before writing automation scripts.
+{{< /tip-of-the-day >}}
 
 {{< copy-prompt label="Ask your coding agent to write a CLI automation script" >}}
 Write a bash script using the leapmux CLI (verify flags with `leapmux commands <prefix> --json`, such as `leapmux commands agent --json` and `leapmux commands terminal --json`) that opens a terminal on Worker `name:build-box`, runs `task test`, waits for completion with `terminal run --wait`, closes the temporary terminal, and sends any failing output to agent `title:debugger` using `agent send --wait --request-id`.

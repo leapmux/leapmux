@@ -1,3 +1,4 @@
+import type { SubmitOpsResponse } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { CheckpointRecorder, CheckpointRecorderOptions } from '~/lib/crdt/checkpointRecorder'
 import { create, toBinary } from '@bufbuild/protobuf'
@@ -9,9 +10,9 @@ import { userCRDTClient } from '~/api/clients'
 import { channelManager } from '~/api/workerRpc'
 import { CLOSE_REASON_TOO_MANY_CONNECTIONS } from '~/generated/contracts/wire'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { HLCSchema, TabRecordSchema, UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { OpBatchSchema, SubmitOpsResponseSchema, WatchUserEventSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { KEY_CLIENT_ID, sessionStorageSet, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { HLCSchema, TabRecordSchema, UserCrdtStateSchema, WorkspaceContentsRecordSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { OpBatchSchema, ResumeDeltaSchema, SubmitOpsResponseSchema, WatchUserEventSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { KEY_CLIENT_ID, resetBrowserStorageForTests, sessionStorageSet, setStorageAccountForTests, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { getCRDTBridge, PendingOpsManager, setCRDTBridge } from '~/lib/crdt'
 import { fullCheckpointDelta } from '~/lib/crdt/checkpointChunks'
 import { CHECKPOINT_OP_LOG_THRESHOLD } from '~/lib/crdt/checkpointRecorder'
@@ -25,6 +26,9 @@ import {
   writeCheckpointAndTruncateOpLog,
 } from '~/lib/crdt/checkpointStore'
 
+import { HLCClock } from '~/lib/crdt/hlc'
+import { addCheckoutPin, generateId, newBatch } from '~/lib/crdt/ops'
+import { readCheckoutPinBatches, stageCheckoutPinBatch } from '~/lib/crdt/outbox'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { deferred } from '~/test-support/async'
 import { createOpLogAppender } from '~/test-support/opLog'
@@ -46,6 +50,7 @@ const opLog = createOpLogAppender()
 // suite has no business driving -- stub it out and expose the gate so the tests
 // can observe exactly what `hydrated` does.
 const userEventsSpy = vi.hoisted(() => ({
+  setBootstrapped: null as null | ((ready: boolean) => void),
   ready: null as null | (() => boolean),
   // Captured so a test can fire a terminal close and assert WHICH message the
   // runtime chose. The hook itself already carries the close reason to here;
@@ -75,8 +80,10 @@ vi.mock('./useUserEvents', () => ({
     userEventsSpy.onWorkspaceLifecycleChanged = opts.onWorkspaceLifecycleChanged ?? null
     userEventsSpy.userId = opts.userId
     userEventsSpy.pending = opts.pending
+    const [bootstrapped, setBootstrapped] = createSignal(false)
+    userEventsSpy.setBootstrapped = setBootstrapped
     return {
-      bootstrapped: () => false,
+      bootstrapped,
       clock: () => null,
       reconnect: () => {},
       relayId: () => 0,
@@ -321,6 +328,211 @@ describe('useCrdtRuntime hydration gate', () => {
     _resetCheckpointStoreForTest()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it.each(['initial', 'delta'])('restores pins once after accepting the %s bootstrap', async (mode) => {
+    const account = accountOf('user-a')
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('user-a')
+    const workspaceId = generateId()
+    const batch = newBatch([
+      addCheckoutPin({
+        clock: new HLCClock(CLIENT),
+        originClientId: CLIENT,
+      }, workspaceId, generateId(), generateId()),
+    ])
+    batch.epoch = 1n
+    expect(await stageCheckoutPinBatch(batch).durable).toBe(true)
+    const submit = vi.spyOn(userCRDTClient, 'submitOps').mockRejectedValue(new Error('offline'))
+    const h = mountRuntime(() => account)
+    try {
+      await settleUntil(() => userEventsSpy.ready!())
+      const pending = userEventsSpy.pending!()!
+      const snapshot = create(UserCrdtStateSchema, {
+        userId: 'user-a',
+        currentEpoch: 1n,
+        workspaces: {
+          [workspaceId]: { workspaceId, rootNodeId: 'root' },
+        },
+      })
+      pending.bootstrap({ ...snapshot, maxHlc: WM })
+      if (mode === 'delta')
+        pending.applyDelta(create(ResumeDeltaSchema, { currentEpoch: 1n, maxHlc: WM }))
+      expect(submit).not.toHaveBeenCalled()
+      expect(pending.state.pendingBatches).toEqual([])
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout'],
+      })
+      userEventsSpy.setBootstrapped!(true)
+      await vi.waitFor(() => expect(pending.state.pendingBatches).toHaveLength(1))
+      userEventsSpy.setBootstrapped!(false)
+      userEventsSpy.setBootstrapped!(true)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(submit).toHaveBeenCalledTimes(6)
+      expect(h.runtime.retryablePinEdits()).toEqual([
+        { batchId: batch.batchId, workspaceId },
+      ])
+      h.endAccount(account)
+      expect(h.runtime.retryablePinEdits()).toEqual([])
+    }
+    finally {
+      vi.useRealTimers()
+      h.dispose()
+      resetBrowserStorageForTests()
+    }
+  })
+
+  it('replays a superseded pin receipt against live bootstrap without writing a stale checkpoint or log', async () => {
+    const account = accountOf('user-a')
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('user-a')
+    const workspaceId = generateId()
+    const snapshot = create(UserCrdtStateSchema, {
+      ...seededState('user-a'),
+      workspaces: {
+        [workspaceId]: create(WorkspaceContentsRecordSchema, { workspaceId, rootNodeId: 'root' }),
+      },
+    })
+    const pinId = generateId()
+    const batch = newBatch([
+      addCheckoutPin({
+        clock: new HLCClock(CLIENT),
+        originClientId: CLIENT,
+      }, workspaceId, generateId(), pinId),
+    ])
+    batch.epoch = 1n
+    expect(await stageCheckoutPinBatch(batch).durable).toBe(true)
+    const submit = vi.spyOn(userCRDTClient, 'submitOps').mockResolvedValue(create(SubmitOpsResponseSchema, {
+      results: [
+        {
+          batchId: batch.batchId,
+          outcome: {
+            case: 'committed',
+            value: {
+              epoch: 1n,
+              committed: [
+                {
+                  opId: batch.ops[0]!.opId,
+                  canonicalHlc: { ...WM, physical: 9n },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    }))
+    const first = mountRuntime(() => account)
+    const opLogCount = async () => {
+      const checkpoint = await readCheckpoint(account, first.runtime.ownClientId())
+      expect(checkpoint.status).toBe('ok')
+      return checkpoint.status === 'ok'
+        ? checkpoint.opLogFrames.length
+        : undefined
+    }
+    try {
+      await settleUntil(() => userEventsSpy.ready!())
+      const pending = userEventsSpy.pending!()!
+      pending.bootstrap({ ...snapshot, maxHlc: WM })
+      userEventsSpy.setBootstrapped!(true)
+      await settleUntilAsync(async () => (await readCheckoutPinBatches()).length === 0)
+      expect(await readCheckoutPinBatches()).toEqual([])
+      expect(submit).toHaveBeenCalledExactlyOnceWith({
+        batches: [batch],
+      })
+      expect(pending.state.confirmedState.workspaces[workspaceId]?.pins[pinId]).toBeUndefined()
+      expect(pending.state.pendingBatches).toHaveLength(0)
+      const recorder = recorderSpy.instances.at(-1)!
+      await recorder.whenSettled()
+      expect(recorder.opLogCount).toBe(0)
+      recorder.rewriteNow()
+      await recorder.whenSettled()
+      expect(await opLogCount()).toBe(0)
+    }
+    finally {
+      first.dispose()
+    }
+
+    const reloaded = mountRuntime(() => account)
+    try {
+      await settleUntil(() => userEventsSpy.ready!())
+      expect(reloaded.runtime.crdtState()?.workspaces[workspaceId]?.pins).toEqual({})
+      expect(await opLogCount()).toBe(0)
+      expect(submit).toHaveBeenCalledOnce()
+    }
+    finally {
+      reloaded.dispose()
+      resetBrowserStorageForTests()
+    }
+  })
+
+  it('ignores a restored pin receipt delivered after the account changes', async () => {
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('user-a')
+    const [userId, setUserId] = createSignal('user-a')
+    const workspaceId = generateId()
+    const batch = newBatch([
+      addCheckoutPin({
+        clock: new HLCClock(CLIENT),
+        originClientId: CLIENT,
+      }, workspaceId, generateId(), generateId()),
+    ])
+    batch.epoch = 1n
+    expect(await stageCheckoutPinBatch(batch).durable).toBe(true)
+    await seedCheckpoint('user-b')
+    const receipt = deferred<SubmitOpsResponse>()
+    const submit = vi.spyOn(userCRDTClient, 'submitOps').mockReturnValue(receipt.promise)
+    const h = mountRuntime(() => accountOf(userId()))
+    try {
+      await settleUntil(() => userEventsSpy.ready!())
+      const old = userEventsSpy.pending!()!
+      old.bootstrap({
+        ...seededState('user-a'),
+        workspaces: {
+          [workspaceId]: create(WorkspaceContentsRecordSchema, { workspaceId, rootNodeId: 'root' }),
+        },
+        maxHlc: WM,
+      })
+      userEventsSpy.setBootstrapped!(true)
+      await settleUntil(() => submit.mock.calls.length > 0)
+      expect(submit).toHaveBeenCalledOnce()
+      expect(old.state.pendingBatches).toHaveLength(1)
+
+      userEventsSpy.setBootstrapped!(false)
+      setStorageAccountForTests('user-b')
+      setUserId('user-b')
+      await settleUntil(() => userEventsSpy.ready!())
+      receipt.resolve(create(SubmitOpsResponseSchema, {
+        results: [
+          {
+            batchId: batch.batchId,
+            outcome: {
+              case: 'committed',
+              value: {
+                epoch: 2n,
+                committed: [
+                  {
+                    opId: batch.ops[0]!.opId,
+                    canonicalHlc: { ...WM, physical: 11n },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      }))
+      await settle()
+      expect(old.state.currentEpoch).toBe(1n)
+      expect(old.state.confirmedState.workspaces[workspaceId]?.pins).toEqual({})
+      expect(h.runtime.crdtState()?.userId).toBe('user-b')
+      expect(h.runtime.crdtState()?.workspaces['ws-1']?.pins).toEqual({})
+      expect(h.runtime.retryablePinEdits()).toEqual([])
+      expect(await opLogFrameCount('user-b')).toBe(0)
+      expect(await readCheckoutPinBatches()).toEqual([])
+    }
+    finally {
+      h.dispose()
+      resetBrowserStorageForTests()
+    }
   })
 
   // Regression guard for a hydration-invalidation token compared against the

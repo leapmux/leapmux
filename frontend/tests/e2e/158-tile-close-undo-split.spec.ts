@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
+import { openLocalDraft } from './helpers/localDraft'
 import { tabbarLabels } from './helpers/tabLabels'
 import { agentTabs, expectAgentTabCount, tiles } from './helpers/ui'
 
@@ -46,6 +47,7 @@ test.describe('Tile close undo-split', () => {
     const seededTabId = authenticatedWorkspace.agentId
     await expect(agentTabs(page).first()).toHaveAttribute('data-tab-id', seededTabId)
 
+    const local = await openLocalDraft(page, 'Keep this draft during split collapse')
     // Split horizontally — the new right-side tile is empty, and the
     // seeded agent stays on the left. Both tiles render close buttons.
     await page.locator('[data-testid="split-horizontal"]').first().click()
@@ -72,6 +74,10 @@ test.describe('Tile close undo-split', () => {
       .first()
       .getAttribute('data-tab-id')
     expect(survivingTabId).toBe(seededTabId)
+    await expect(tiles(page).first().getByTestId('draft-tab')).toHaveCount(1)
+    await expect(local).toHaveCount(1)
+    await local.getByRole('tab').click()
+    await expect(tiles(page).first().locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Keep this draft during split collapse')
 
     // Reload checkpoint — the undo-split batch flipped the parent's
     // NodeKind back to LEAF. If that op were dropped on the wire (or

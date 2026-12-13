@@ -119,6 +119,12 @@ func (svc *Service) handleDeleteBranch(_ context.Context, caller channel.Caller,
 	defer cancel()
 	result := &leapmuxv1.DeleteBranchResponse{}
 	err = svc.withRepoIndexLockForDir(ctx, dir, func(current *gitPathInfo) error {
+		if _, err := svc.verifyPinnedGit(ctx, caller.UserID, req.GetCheckoutPinId(), dir); err != nil {
+			return err
+		}
+		if req.GetCheckoutPinId() != "" && (current.IsWorktree || current.BranchName != req.GetBranchToDelete()) {
+			return errPinChanged
+		}
 		switched, deleteErr := deleteBranchInDirWithInfo(ctx, dir, current, req)
 		if !switched {
 			return deleteErr

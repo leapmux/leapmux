@@ -1,11 +1,13 @@
-import { create } from '@bufbuild/protobuf'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { HLCSchema, UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { CrdtOpSchema, OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { flushStorageWrites, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
-import { loadCrdtOutbox, outboxBatchIsStale, storeCrdtOutbox } from './outbox'
+import { flushStorageWrites, localStorageStore, PREFIX_CHECKOUT_PIN_BATCH, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { HLCClock } from './hlc'
+import { addCheckoutPin, generateId, newBatch, removeCheckoutPin } from './ops'
+import { finishCheckoutPinBatch, loadCrdtOutbox, outboxBatchIsStale, readCheckoutPinBatches, stageCheckoutPinBatch, storeCrdtOutbox } from './outbox'
 
 function hlc(physical: bigint) {
   return { physical, logical: 0n, clientId: 'client' }
@@ -37,6 +39,45 @@ describe('CRDT outbox', () => {
     vi.stubGlobal('indexedDB', new IDBFactory())
     resetBrowserStorageForTests()
     setStorageAccountForTests('outbox-user')
+  })
+
+  it('keeps independent pin records and skips a mismatched key', async () => {
+    const ctx = {
+      clock: new HLCClock('client'),
+      originClientId: 'client',
+    }
+    const ws = generateId()
+    const a = generateId()
+    const b = generateId()
+    const add = newBatch([
+      addCheckoutPin(ctx, ws, generateId(), a),
+    ])
+    const remove = newBatch([
+      removeCheckoutPin(ctx, ws, a),
+      removeCheckoutPin(ctx, ws, b),
+    ])
+    add.epoch = remove.epoch = 7n
+    expect(await stageCheckoutPinBatch(add).durable).toBe(true)
+    expect(await stageCheckoutPinBatch(remove).durable).toBe(true)
+    localStorageStore(`${PREFIX_CHECKOUT_PIN_BATCH}${generateId()}`, toBinary(OpBatchSchema, add))
+    expect(await readCheckoutPinBatches()).toHaveLength(2)
+    await finishCheckoutPinBatch(add.batchId).durable
+    expect(await readCheckoutPinBatches()).toEqual([remove])
+    const state = create(UserCrdtStateSchema, {
+      workspaces: {
+        [ws]: {
+          workspaceId: ws,
+          pins: {
+            [b]: { workerId: 'worker' },
+          },
+        },
+      },
+    })
+    expect(outboxBatchIsStale(remove, state, 7n)).toBe(false)
+    expect(outboxBatchIsStale(add, state, 7n)).toBe(false)
+    delete state.workspaces[ws]
+    expect(outboxBatchIsStale(remove, state, 7n)).toBe(true)
+    expect(outboxBatchIsStale(add, state, 7n)).toBe(true)
   })
 
   it('round-trips the original batch id, epoch, HLC and operations', async () => {

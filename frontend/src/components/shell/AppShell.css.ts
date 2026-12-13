@@ -96,19 +96,21 @@ export const emptyTileActions = style({
   flex: 1,
 })
 
+export const noWorkspaceLauncher = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minWidth: 0,
+  minHeight: 0,
+  width: '100%',
+  height: '100%',
+})
+
 export const emptyTileActionContent = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-2)',
   minWidth: 0,
-})
-
-export const emptyTileActionShortcut = style({
-  flexShrink: 0,
-  color: 'var(--muted-foreground)',
-  opacity: 0.75,
-  fontSize: 'var(--text-8)',
-  whiteSpace: 'nowrap',
 })
 
 export const emptyTileHint = style({
@@ -294,6 +296,37 @@ export const dragPreviewTooltip = style({
   // label inside carries `clippedText` and ellipsizes itself.
 })
 
+export const workspaceShell = style({
+  display: 'flex',
+  flexDirection: 'column',
+  position: 'relative',
+  height: '100%',
+  width: '100%',
+})
+
+export const workspaceShellContent = style({
+  flex: 1,
+  minHeight: 0,
+  position: 'relative',
+})
+
+export const recoveredDrafts = style({
+  padding: 'var(--space-3)',
+  paddingBottom: 'max(var(--space-3), env(safe-area-inset-bottom, 0px))',
+  borderTop: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  maxHeight: '45%',
+  overflow: 'auto',
+})
+
+export const recoveredDraftRow = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  maxWidth: '680px',
+  margin: 'var(--space-2) auto 0',
+})
+
 /**
  * Host for the shell + BootSplash overlay stack. `position: relative` anchors
  * the absolute splash; height fills the tunnel provider.
@@ -337,5 +370,12 @@ export const bootSplashOverlay = style({
     '(prefers-reduced-motion: reduce)': {
       transition: 'none',
     },
+  },
+})
+
+export const realPanels = style({
+  display: 'contents',
+  selectors: {
+    '&[hidden]': { display: 'none' },
   },
 })

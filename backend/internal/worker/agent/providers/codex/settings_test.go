@@ -63,6 +63,7 @@ func newCodexAgentForAsyncRPCRequests(t *testing.T, respond func(codexRecordedRe
 
 	sink := &agenttest.Sink{}
 	agent := &Agent{
+		workingDir: "/work",
 		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
 			AgentID:     "test-codex",
 			Stdin:       writePipe,

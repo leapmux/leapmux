@@ -12,7 +12,7 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { cliAgentOpen, mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { tabById, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { reopenEmptyWorkspace, tabById, visibleLauncher, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
 
 /** The label a tab carries only once its agent record has arrived. */
 const HYDRATED_AGENT_LABEL = /^Agent .+/
@@ -39,14 +39,15 @@ test.describe('cli-created workspace hydrates', () => {
     const second = created?.id
     if (!second)
       throw new Error('The CLI reported no ID for the workspace that it created.')
-    const agentId = await cliAgentOpen(cli, { workspaceId: second, workerId: leapmuxServer.workerId })
-
     // Switch workspaces by clicking the sidebar -- a client-side transition.
     const row = workspaceRow(page, second)
     await expect(row, 'the new workspace reaches the sidebar over /ws/userevents').toBeVisible()
     await workspaceRowTitle(page, second).click()
     await expect(row).toHaveAttribute('data-active', 'true')
     await waitForWorkspaceReady(page)
+    await expect(visibleLauncher(page)).toBeVisible()
+    await expect(page.getByTestId('tab')).toHaveCount(0)
+    const agentId = await cliAgentOpen(cli, { workspaceId: second, workerId: leapmuxServer.workerId })
 
     // The tab projects from the CRDT whether or not it can be hydrated, so its
     // presence proves nothing on its own; its LABEL is the hydration signal.
@@ -66,5 +67,12 @@ test.describe('cli-created workspace hydrates', () => {
     ])
     await expect(workspaceRowTitle(page, second)).toHaveText('Hydrated Renamed')
     await expect(tab).toHaveText(HYDRATED_AGENT_LABEL)
+
+    // Check reload on an empty CLI workspace after proving the original
+    // channel can hydrate a workspace created while it was open.
+    const empty = await runCLI(cli, ['workspace', 'create', 'CLI empty reload']) as { id: string }
+    await workspaceRowTitle(page, empty.id).click()
+    await expect(workspaceRow(page, empty.id)).toHaveAttribute('data-active', 'true')
+    await reopenEmptyWorkspace(page, empty.id)
   })
 })

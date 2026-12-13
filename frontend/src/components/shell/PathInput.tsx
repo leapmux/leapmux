@@ -49,31 +49,37 @@ export interface PathInputProps {
 export const PathInput: Component<PathInputProps> = (props) => {
   const [inputValue, setInputValue] = createSignal('')
 
-  // Sync the external selection into the box, tildified for display.
-  createEffect(() => {
-    setInputValue(tildify(props.selectedPath, props.homeDir, props.flavor))
-  })
+  const displayedPath = createMemo(() => tildify(props.selectedPath, props.homeDir, props.flavor))
+  createEffect(() => setInputValue(displayedPath()))
 
   const submitPath = (raw: string) => {
-    const value = raw.trim()
-    if (!value)
+    if (raw === displayedPath() && props.selectedPath) {
+      props.onSubmit(props.selectedPath)
       return
-    props.onSubmit(untildify(value, props.homeDir, props.flavor))
+    }
+    const expanded = untildify(raw, props.homeDir, props.flavor)
+    if (expanded !== raw || isAbsolute(raw, props.flavor)) {
+      props.onSubmit(expanded)
+      return
+    }
+    const trimmed = raw.trim()
+    if (trimmed)
+      props.onSubmit(untildify(trimmed, props.homeDir, props.flavor))
   }
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.isComposing && !e.repeat && e.keyCode !== 229) {
       e.preventDefault()
       submitPath(inputValue())
     }
   }
 
   const handleBlur = () => {
-    const value = inputValue().trim()
+    const value = inputValue()
     if (!value)
       return
     // Avoid re-emitting the displayed tildified value.
-    if (value === tildify(props.selectedPath, props.homeDir, props.flavor))
+    if (value === displayedPath())
       return
     submitPath(value)
   }

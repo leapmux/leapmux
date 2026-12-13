@@ -1039,7 +1039,19 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 		opts.Rows = rows
 	}
 
-	startErr := svc.startTerminal(ctx, opts, outputFn, exitFn)
+	startErr := plan.sourcePinForWorkingDir(opts.WorkingDir).verify(ctx)
+	if startErr == nil && gm.CreatedDirectory != nil {
+		startErr = gm.CreatedDirectory.verify(opts.WorkingDir)
+	}
+	if startErr == nil {
+		startErr = svc.verifyCreatedGitBeforeLaunch(ctx, gm)
+		if startErr != nil {
+			gm.Rollback.CreatedWorktree = nil
+		}
+	}
+	if startErr == nil {
+		startErr = svc.startTerminal(ctx, opts, outputFn, exitFn)
+	}
 
 	closedDuringSpawn, archivedDuringSpawn := svc.readInitialTerminalMetadata(terminalID, spawnInfo.IsQuake, startErr == nil)
 	switch svc.TerminalStartup.interruptionOf(h, closedDuringSpawn, archivedDuringSpawn) {

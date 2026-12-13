@@ -49,12 +49,28 @@ clineTest('offers a Cline session of the working directory and resumes the one p
   // session title is the first line of the prompt, so the marker goes on the
   // second line.
   const texts = nativeResumeTexts()
-  const seededStep = await modelScript.queue({ text: `The seeded answer. ${texts.originalAnswer}` }, { text: 'The other answer.' })
+  // In one-shot mode Cline asks for submit_and_exit after each text answer.
+  // Keep the answer as a separate assistant turn for the context check.
+  const finish = (id: string) => ({
+    toolCalls: [
+      {
+        id,
+        name: 'submit_and_exit',
+        arguments: { summary: 'Recorded the test answer.', verified: true },
+      },
+    ],
+  })
+  const seededStep = await modelScript.queue(
+    { text: `The seeded answer. ${texts.originalAnswer}` },
+    finish('finish-subject'),
+    { text: 'The other answer.' },
+    finish('finish-other'),
+  )
   await runClineOnce(subjectDir, agentEnv, modelScript.prompt(`Seeded Cline session\n${texts.originalPrompt}`))
   await runClineOnce(otherDir, agentEnv, modelScript.prompt('Other directory session'))
-  await modelScript.waitForSteps(seededStep + 2)
+  await modelScript.waitForSteps(seededStep + 4)
 
-  // An agent keeps a tab in the workspace, so the New Agent dialog stays reachable.
+  // Keep a live tab in the other directory while the launcher lists sessions.
   const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, `Cline Picker ${crypto.randomUUID()}`)
   const keeperId = await openAgentViaAPI({ hubUrl, adminToken, workerId }, workspaceId, otherDir, {
     ...agentOpenOptions(AgentProvider.CLINE),

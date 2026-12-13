@@ -282,9 +282,10 @@ export function buildSectionDef(
       content: () => (
         <Show
           when={ctx.workerId}
-          fallback={<div class={emptySectionStyle}>No tab selected</div>}
+          fallback={<div class={emptySectionStyle}>{ctx.inspectingDraft ? 'Choose a folder' : 'No tab selected'}</div>}
         >
           <FilesSection
+            roots={ctx.fileRoots}
             workerId={ctx.workerId}
             workingDir={ctx.workingDir}
             homeDir={ctx.homeDir}

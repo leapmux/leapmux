@@ -54,7 +54,25 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 		shell = terminal.ResolveDefaultShell()
 	}
 	shellStartDir := expandTilde(r.GetShellStartDir())
-	workingDir, err := svc.openGitWorkingDir(r.GetWorkingDir(), r.GetGitSetup(), caller)
+	isQuake := r.GetQuake() != nil
+	if isQuake && r.GetCheckoutPinId() != "" {
+		sendInvalidArgument(sender, "a Quake terminal cannot use a checkout pin")
+		return
+	}
+	pin, err := svc.verifyCheckoutPin(ctx, caller.UserID, r.GetCheckoutPinId(), r.GetWorkingDir())
+	if err != nil {
+		sendCreationRefused(sender, err.Error())
+		return
+	}
+	workingDir := r.GetWorkingDir()
+	switch {
+	case isQuake && r.GetGitSetup().GetUseWorktree() == nil:
+		workingDir, err = normalizeWorkingDir(workingDir, svc.HomeDir, svc.HomeDir)
+	case pin != nil && r.GetGitSetup().GetUseWorktree() == nil:
+		workingDir = pin.Path
+	default:
+		workingDir, err = svc.openGitWorkingDir(workingDir, r.GetGitSetup(), caller)
+	}
 	if err != nil {
 		sendValidationError(sender, err)
 		return
@@ -65,7 +83,7 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 	// actual mutation happens inside runTerminalStartup.
 	plan, gmErr := svc.validateGitMode(ctx, workingDir, r.GetGitSetup())
 	if gmErr != nil {
-		sendValidationError(sender, gmErr)
+		sendGitCreationValidationError(sender, gmErr)
 		return
 	}
 
@@ -85,7 +103,6 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 	// for. A worktree created mid-startup stores plan.PlannedWorkingDir
 	// instead, so the panel would key on the pre-worktree path, never
 	// adopt the shell it just started, and leak a fresh one per toggle.
-	isQuake := r.GetQuake() != nil
 	if isQuake && plan.Mode != gitModeUseCurrent {
 		sendInvalidArgument(sender, "a quake terminal opens at a directory and cannot create or switch a worktree; open it with the worktree path as working_dir")
 		return
@@ -203,7 +220,7 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 			if op == nil {
 				svc.TerminalStartup.abandon(startupHandle)
 			}
-			sendFailedPrecondition(sender, admissionErr.Error())
+			sendCreationRefused(sender, admissionErr.Error())
 			return
 		}
 
@@ -221,10 +238,16 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 		if op == nil {
 			persistErr = svc.Queries.UpsertTerminal(bgCtx(), params)
 		} else {
+			if err := pin.verify(ctx); err != nil {
+				releaseWorktree()
+				sendCreationRefused(sender, err.Error())
+				return
+			}
+			plan.PinnedSource = pin
 			intent, intentErr := svc.prepareCreationStartup(ctx, plan)
 			if intentErr != nil {
 				releaseWorktree()
-				sendFailedPrecondition(sender, intentErr.Error())
+				sendCreationRefused(sender, intentErr.Error())
 				return
 			}
 			runtime.Startup = intent

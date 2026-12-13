@@ -19,7 +19,8 @@ export type DragActivatorProps = Record<string, (event: PointerEvent) => void>
  * in the other two. The last four entries are this guard's own and make it
  * the widest: `select` and `button` keep a slow or drifting press on a row
  * control a click, and `[data-drag-handle]` keeps one grip press to one
- * activation.
+ * activation. The primary button of a row can mark itself with
+ * `data-drag-row-body` so the label stays draggable with a mouse.
  *
  * `[data-tooltip-box]` covers the control that `button` alone misses. A
  * DISABLED button dispatches no pointer event of its own, so `<Tooltip>` gives
@@ -37,7 +38,7 @@ export type DragActivatorProps = Record<string, (event: PointerEvent) => void>
  * on a row body, so the two lists already compose where the wider one is
  * wanted.
  */
-const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover], select, button, [data-tooltip-box], [data-drag-handle]`
+const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover], select, button:not([data-drag-row-body]), [data-tooltip-box], [data-drag-handle]`
 
 /**
  * Wrap a draggable's `dragActivators` for a ROW BODY: the press must start on

@@ -20,7 +20,10 @@ export function useAgentProviderSelection(
       : mruProviders()[0]
   })
 
-  createEffect(() => setAgentProvider(agentProvider()))
+  createEffect(() => {
+    if (availableProviders() !== undefined)
+      setAgentProvider(agentProvider())
+  })
 
   return {
     agentProvider,
@@ -37,6 +40,7 @@ export function useWorkerAgentProviderSelection(workerId: Accessor<string>, enab
   const selection = useAgentProviderSelection(availability.providers)
   return {
     ...selection,
+    directorySupport: (provider: AgentProvider | undefined) => availability.records()?.find(r => r.provider === provider),
     picker: {
       value: selection.agentProvider,
       onChange: selection.setAgentProvider,

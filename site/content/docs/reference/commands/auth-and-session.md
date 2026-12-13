@@ -13,6 +13,10 @@ Online commands on this page also take the [flags of every command](/docs/refere
 
 ## `leapmux auth`
 
+{{< tip-of-the-day >}}
+Use `leapmux auth login --device-code` on headless or SSH machines without a local browser.
+{{< /tip-of-the-day >}}
+
 Sign this CLI in to a hub, and manage its credentials.
 
 ### `leapmux auth login`
@@ -130,6 +134,10 @@ leapmux auth change-password
 ```
 
 ## `leapmux context`
+
+{{< tip-of-the-day >}}
+Run `leapmux context use` to set default hub, worker, SSH host, workspace, and provider outside tabs.
+{{< /tip-of-the-day >}}
 
 Show, set, or clear persistent default hub, worker, SSH host, workspace, and provider outside a tab.
 
@@ -275,6 +283,10 @@ leapmux whoami --json | jq -r .data.tab_id
 ```
 
 ## `leapmux doctor`
+
+{{< tip-of-the-day >}}
+Run `leapmux doctor` to diagnose local daemons, Hub connectivity, auth status, key pins, and online Workers.
+{{< /tip-of-the-day >}}
 
 Check local daemons, Hub connectivity, auth, pins, and online Workers.
 

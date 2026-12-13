@@ -38,6 +38,9 @@ func (s *Suite) testCleanup(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "cleanup-ws-user")
 		wsID := SeedWorkspace(t, st, user.ID, "Old WS")
+		owner := userid.MustNew(user.ID)
+		receipt := store.WorkspaceCreationRequest{OwnerUserID: owner, RequestID: id.Generate(), WorkspaceID: wsID, OriginalTitle: "Old WS"}
+		require.NoError(t, saveCreation(st, receipt))
 
 		// Soft-delete the workspace.
 		_, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{
@@ -46,6 +49,9 @@ func (s *Suite) testCleanup(t *testing.T) {
 		})
 		require.NoError(t, err)
 
+		got, err := st.Workspaces().WorkspaceCreation(ctx, owner, receipt.RequestID)
+		require.NoError(t, err)
+		require.Equal(t, &receipt, got)
 		// Backdate the deleted_at timestamp.
 		err = st.TestHelper().SetDeletedAt(ctx, store.EntityWorkspaces, wsID, time.Now().Add(-48*time.Hour))
 		require.NoError(t, err)
@@ -57,6 +63,16 @@ func (s *Suite) testCleanup(t *testing.T) {
 		// Workspace should be completely gone.
 		_, err = st.Workspaces().GetByID(ctx, wsID)
 		assert.ErrorIs(t, err, store.ErrNotFound)
+		got, err = st.Workspaces().WorkspaceCreation(ctx, owner, receipt.RequestID)
+		require.NoError(t, err)
+		require.Equal(t, &store.WorkspaceCreationRequest{OwnerUserID: owner, RequestID: receipt.RequestID}, got)
+		require.NoError(t, st.Users().Delete(ctx, user.ID))
+		require.NoError(t, st.TestHelper().SetDeletedAt(ctx, store.EntityUsers, user.ID, time.Now().Add(-48*time.Hour)))
+		n, err = st.Cleanup().HardDeleteUsersBefore(ctx, time.Now().Add(-24*time.Hour))
+		require.NoError(t, err)
+		require.Equal(t, int64(1), n)
+		_, err = st.Workspaces().WorkspaceCreation(ctx, owner, receipt.RequestID)
+		require.ErrorIs(t, err, store.ErrNotFound)
 	})
 
 	t.Run("hard delete workers before cutoff", func(t *testing.T) {

@@ -109,6 +109,10 @@ export interface RepoGitRefreshOpts {
    * failures keep the last-good entry and do not use this hint.
    */
   repoKey?: RepoKey
+  /** A scoped consumer may stop accepting results before its probe returns. */
+  isCurrent?: () => boolean
+  /** Reports a failed probe when no newer probe superseded it. */
+  onProbeFailure?: () => void
 }
 
 /** Path to pass to GetGitFileStatus: prefer repo toplevel over agent cwd. */

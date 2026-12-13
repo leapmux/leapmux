@@ -44,6 +44,7 @@ interface TabSheetProps {
   tabCount: () => number
   /** The list rows, built by the tab bar that owns the row renderers. */
   children: JSX.Element
+  recovery?: JSX.Element
 }
 
 /**
@@ -84,13 +85,40 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
       clearTimeout(unmountTimer)
   })
 
-  // Focus the panel when it opens so its Escape handler has a target. The
-  // panel is always mounted (class-flipped for the slide), so the focus call
-  // is what makes the keyboard path work at all.
   createEffect(() => {
-    if (props.open())
-      requestAnimationFrame(() => panelRef?.focus({ preventScroll: true }))
+    if (!props.open())
+      return
+    const trigger = document.activeElement
+    queueMicrotask(() => {
+      if (!props.open() || !panelRef?.isConnected)
+        return
+      const selected = panelRef?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      const target = selected ?? panelRef
+      target.focus({ preventScroll: true })
+    })
+    onCleanup(() => {
+      if (trigger instanceof HTMLElement && trigger.isConnected && (panelRef?.contains(document.activeElement) || document.activeElement === document.body))
+        trigger.focus()
+    })
   })
+
+  function trap(event: KeyboardEvent) {
+    if (event.key !== 'Tab' || !panelRef)
+      return
+    const stops = [
+      ...panelRef.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),[tabindex="0"]'),
+    ]
+      .filter(el => el.tabIndex >= 0 && !el.closest('[hidden],[popover]'))
+    const first = stops[0]
+    const last = stops.at(-1)
+    if (!first || !last || (event.shiftKey
+      ? document.activeElement === first
+      : document.activeElement === last) || document.activeElement === panelRef) {
+      event.preventDefault()
+      const next = event.shiftKey ? last : first
+      next?.focus()
+    }
+  }
 
   return (
     <>
@@ -101,6 +129,7 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
           }}
           role="dialog"
           aria-modal="true"
+          inert={!props.open()}
           aria-label="Switch tab"
           // Hidden from assistive tech once the list is gone: the closed
           // panel is an empty shell sliding above the bar.
@@ -114,6 +143,9 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
           tabIndex={-1}
           data-testid="tab-sheet"
           onKeyDown={(e) => {
+            if (e.defaultPrevented || e.isComposing)
+              return
+            trap(e)
             if (e.key === 'Escape')
               props.onClose()
           }}
@@ -129,9 +161,12 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
             </span>
           </div>
           <Show when={listMounted()}>
-            <TabSheetList tileId={props.tileId}>
-              {props.children}
-            </TabSheetList>
+            <div class={styles.sheetContent}>
+              <TabSheetList tileId={props.tileId}>
+                {props.children}
+              </TabSheetList>
+              {props.recovery}
+            </div>
           </Show>
         </div>
       </div>

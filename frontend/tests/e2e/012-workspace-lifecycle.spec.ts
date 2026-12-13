@@ -40,7 +40,7 @@ test.describe('Workspace Lifecycle', () => {
     // text match can also find a context menu item. The sidebar mounts twice
     // (desktop and mobile), so each locator takes the visible copy.
     await expectAnyVisible(
-      page.locator('[data-testid="create-workspace-button"]:visible').first(),
+      page.locator('[data-testid="no-workspace-empty-state"]:visible').first(),
       sidebarSectionHeader(page, 'workspaces_in_progress'),
       sidebarSectionHeader(page, 'workspaces_archived'),
     )

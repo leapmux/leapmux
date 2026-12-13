@@ -1,16 +1,20 @@
 import type { JSX } from 'solid-js'
+import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
-import { fireEvent, render, screen, within } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal, onCleanup, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { GitMode } from '~/hooks/useGitModeState'
+import { onStorageAccountChange, setStorageAccountForTests } from '~/lib/browserStorage'
+import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
+import { deferred, settle } from '~/test-support/async'
 import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
 import { hoverForTooltip, unhoverTooltip } from '~/test-support/clipStub'
 import { withPreferences } from '~/test-support/preferencesProvider'
@@ -362,7 +366,7 @@ describe('WorkspaceTabTree interactions', () => {
 
     // Branch row's icon button is the only button inside the row.
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    const trigger = branchRow.querySelector('button') as HTMLButtonElement
+    const trigger = branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement
     await fireEvent.click(trigger)
 
     await fireEvent.click(screen.getByText('Switch to branch...'))
@@ -395,7 +399,7 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
 
     for (const [label, mode] of [
       ['Switch to branch...', GitMode.SwitchBranch],
@@ -432,7 +436,7 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
 
     await fireEvent.click(screen.getByText('New agent...'))
     await fireEvent.click(screen.getByText('New terminal...'))
@@ -466,7 +470,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     await fireEvent.click(screen.getByText('Delete branch...'))
 
     expect(branchActions.onDeleteBranch).toHaveBeenCalledTimes(1)
@@ -499,7 +503,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
 
     // Disabled, not hidden: the row keeps its menu so the absence of the
     // action is explained rather than looking like a missing feature.
@@ -536,7 +540,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
 
     const change = screen.getByText('Switch to branch...') as HTMLButtonElement
     expect(change.disabled).toBe(false)
@@ -569,7 +573,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     await fireEvent.click(screen.getByText('Switch to branch...'))
     expect(branchActions.onChangeBranch).toHaveBeenCalledTimes(1)
   })
@@ -600,7 +604,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     expect((screen.getByText('Switch to branch...') as HTMLButtonElement).disabled).toBe(true)
 
     setOnline(true)
@@ -650,7 +654,7 @@ describe('WorkspaceTabTree interactions', () => {
     // counts still held.
     const disabledByBranch = new Map<string, boolean>()
     for (const row of rows) {
-      await fireEvent.click(row.querySelector('button') as HTMLButtonElement)
+      await fireEvent.click(row.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
       const items = screen.getAllByText('Switch to branch...') as HTMLButtonElement[]
       const own = items.find(i => row.contains(i))
       expect(own, 'each row must render its own menu item').toBeTruthy()
@@ -698,7 +702,7 @@ describe('WorkspaceTabTree interactions', () => {
 
     it('renders no branch menu at all', () => {
       const { branchRow } = renderArchived(true)
-      expect(branchRow.querySelector('button')).toBeNull()
+      expect(branchRow.querySelector('[data-dropdown-trigger]')).toBeNull()
       // Not merely the trigger: no item of any section may be reachable.
       for (const label of [
         'Switch to branch...',
@@ -721,7 +725,7 @@ describe('WorkspaceTabTree interactions', () => {
 
     it('keeps the menu while the workspace is not archived', () => {
       const { branchRow } = renderArchived(false)
-      expect(branchRow.querySelector('button')).not.toBeNull()
+      expect(branchRow.querySelector('[data-dropdown-trigger]')).not.toBeNull()
       expect(screen.getByText('Switch to branch...')).toBeInTheDocument()
     })
   })
@@ -741,7 +745,7 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    expect(branchRow.querySelector('button')).toBeNull()
+    expect(branchRow.querySelector('[data-dropdown-trigger]')).toBeNull()
   })
 
   // A partially-wired caller has no test of its own any more, and cannot have
@@ -774,14 +778,14 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     await fireEvent.click(screen.getByText('Switch to branch...'))
     const changeRef = callAt(branchActions.onChangeBranch.mock.calls)[0]
     expect(changeRef.workspaceId).toBe('ws-1')
     expect(changeRef.tabs.map((t: Tab) => t.id).toSorted()).toEqual(['a1', 'a2'])
     expect(changeRef.isWorktree).toBe(false)
 
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     await fireEvent.click(screen.getByText('Delete branch...'))
     const deleteRef = callAt(branchActions.onDeleteBranch.mock.calls)[0]
     expect(deleteRef.workspaceId).toBe('ws-1')
@@ -1071,7 +1075,7 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     // The menu names what it destroys, so a worktree row offers "Delete
     // worktree..." -- see BranchContextMenu.isWorktree.
     await fireEvent.click(screen.getByText('Delete worktree...'))
@@ -1200,7 +1204,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
     const row = screen.getByTestId('tab-tree-branch-group')
     expect(branchRowMenus()).toHaveLength(1)
-    await fireEvent.click(row.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(row.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     expect(screen.getByText('Switch to branch...').closest('button')).toBeDisabled()
     expect(screen.getByText('Delete branch...').closest('button')).toBeDisabled()
     expect(screen.getByText('New agent...').closest('button')).not.toBeDisabled()
@@ -1884,6 +1888,7 @@ describe('WorkspaceTabTree interactions', () => {
      * wrong set.
      */
     it('hands the branch dialogs the live tabs, not the cached ones', async () => {
+      seedRepo('w-1', '/repo', { branch: 'topic' })
       const branchActions = stubBranchRefActions()
       const [tabs, setTabs] = createSignal<Tab[]>([bareAgent])
       renderTree(() => (
@@ -1903,7 +1908,7 @@ describe('WorkspaceTabTree interactions', () => {
         { ...bareAgent, title: 'Agent Kiwi' } as Tab,
       ])
       const branchRow = screen.getByTestId('tab-tree-branch-group')
-      await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+      await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
       await fireEvent.click(screen.getByText('Delete branch...'))
 
       expect(branchActions.onDeleteBranch).toHaveBeenCalledTimes(1)
@@ -1947,7 +1952,7 @@ describe('WorkspaceTabTree interactions', () => {
   describe('the checkout row repository menu', () => {
     function openCheckoutMenu() {
       const row = screen.getByTestId('tab-tree-branch-group')
-      fireEvent.click(row.querySelector('button') as HTMLButtonElement)
+      fireEvent.click(row.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     }
 
     it('offers the repository block on the flattened checkout row', () => {
@@ -2582,7 +2587,7 @@ describe('WorkspaceTabTree unified flat places', () => {
     ))
 
     const checkoutRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(checkoutRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(checkoutRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     expect(screen.getByText('Switch to branch...').closest('button')).toBeDisabled()
     expect(screen.getByText('New agent...').closest('button')).not.toBeDisabled()
   })
@@ -2619,5 +2624,322 @@ describe('WorkspaceTabTree unified flat places', () => {
     expect(screen.getByTestId('tab-tree-pending-group')).toHaveTextContent('Pending')
     setOnline(false)
     expect(screen.getByTestId('tab-tree-pending-group')).toHaveTextContent('Offline (RemoteBox)')
+  })
+})
+
+it('keeps a pinned location actionable without fake children or a drop target', () => {
+  const pins = {
+    forWorkspace: () => [
+      {
+        workerId: 'worker',
+        pinId: 'pin',
+        path: '/docs',
+        state: 'ready',
+      },
+    ],
+  } as unknown as CheckoutPinsStore
+  renderTree(() => (
+    <CheckoutPinsContext.Provider value={pins}>
+      <WorkspaceTabTree
+        tabs={[]}
+        workspaceId="ws"
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        repoGitStore={repoGitStore}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+      />
+    </CheckoutPinsContext.Provider>
+  ))
+  const row = screen.getByTestId('tab-tree-directory-group')
+  expect(row).not.toHaveAttribute('aria-expanded')
+  expect(row).not.toHaveAttribute('data-detach-drop')
+  expect(row.nextElementSibling).toBeNull()
+  expect(screen.queryByTestId('tab-tree-leaf')).toBeNull()
+})
+
+it('opens the unavailable pin menu from the row and restores workspace focus after Unpin', async () => {
+  const [retained, setRetained] = createSignal(true)
+  const pins = {
+    forWorkspace: () => retained()
+      ? [
+          {
+            workerId: 'worker',
+            pinId: 'missing',
+            path: '/docs',
+            state: 'missing',
+          },
+        ]
+      : [],
+    removePins: vi.fn(async () => { setRetained(false) }),
+    captureAccount: () => () => true,
+    resolvePins: vi.fn(),
+  } as unknown as CheckoutPinsStore
+  renderTree(() => (
+    <div data-testid="workspace-item-ws">
+      <button type="button"><span data-testid="workspace-title">My workspace</span></button>
+      <CheckoutPinsContext.Provider value={pins}>
+        <WorkspaceTabTree
+          tabs={[]}
+          workspaceId="ws"
+          activeTabKey={null}
+          onTabClick={vi.fn()}
+          repoGitStore={repoGitStore}
+          isLocalWorkerFn={() => false}
+          isWorkerStreamOnline={() => true}
+        />
+      </CheckoutPinsContext.Provider>
+    </div>
+  ))
+  const row = screen.getByTestId('tab-tree-unavailable-pin')
+  expect(row).toHaveAttribute('tabindex', '0')
+  row.focus()
+  expect(row).toHaveFocus()
+  fireEvent.keyDown(row, { key: 'F10', shiftKey: true })
+  const retry = screen.getByRole('menuitem', { name: 'Retry', hidden: true })
+  fireEvent.keyDown(retry, { key: 'Escape' })
+
+  vi.useFakeTimers()
+  try {
+    fireEvent.pointerDown(row, {
+      pointerType: 'touch',
+      pointerId: 1,
+      isPrimary: true,
+      clientX: 10,
+      clientY: 10,
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(screen.getByRole('menuitem', { name: 'Retry', hidden: true })).toBeInTheDocument()
+    fireEvent.pointerUp(row, {
+      pointerType: 'touch',
+      pointerId: 1,
+      isPrimary: true,
+      clientX: 10,
+      clientY: 10,
+    })
+    fireEvent.click(row)
+    await vi.advanceTimersByTimeAsync(1000)
+  }
+  finally {
+    vi.useRealTimers()
+  }
+
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Unpin', hidden: true }))
+  expect(pins.removePins).toHaveBeenCalledExactlyOnceWith('ws', ['missing'])
+  await waitFor(() => expect(screen.getByRole('button', { name: 'My workspace' })).toHaveFocus())
+  expect(row).not.toBeInTheDocument()
+})
+
+it('does not move focus in the next account when a prior unpin finishes', async () => {
+  setStorageAccountForTests('pin-owner')
+  const held = deferred<void>()
+  const removePins = vi.fn(() => held.promise)
+  renderTree(() => {
+    const pins = createCheckoutPinsStore({
+      online: () => false,
+      visible: () => true,
+      repoGit: repoGitStore,
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+    })
+    pins.forWorkspace = () => [
+      {
+        workerId: 'worker',
+        pinId: 'missing',
+        path: '/docs',
+        state: 'missing',
+      },
+    ]
+    pins.removePins = removePins
+    const [originalAccount, setOriginalAccount] = createSignal(true)
+    onCleanup(onStorageAccountChange(() => {
+      pins.clearAccount()
+      setOriginalAccount(false)
+    }))
+    return (
+      <div data-testid="workspace-item-ws">
+        <button type="button">
+          <span data-testid="workspace-title">
+            {originalAccount()
+              ? 'Prior workspace'
+              : 'New workspace'}
+          </span>
+        </button>
+        <Show when={originalAccount()} fallback={<button type="button">Next account</button>}>
+          <CheckoutPinsContext.Provider value={pins}>
+            <WorkspaceTabTree
+              tabs={[]}
+              workspaceId="ws"
+              activeTabKey={null}
+              onTabClick={vi.fn()}
+              repoGitStore={repoGitStore}
+              isLocalWorkerFn={() => false}
+              isWorkerStreamOnline={() => true}
+            />
+          </CheckoutPinsContext.Provider>
+        </Show>
+      </div>
+    )
+  })
+  const row = screen.getByTestId('tab-tree-unavailable-pin')
+  fireEvent.keyDown(row, { key: 'F10', shiftKey: true })
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Unpin', hidden: true }))
+  expect(removePins).toHaveBeenCalledExactlyOnceWith('ws', ['missing'])
+
+  setStorageAccountForTests('pin-successor')
+  expect(row).not.toBeInTheDocument()
+  const next = screen.getByRole('button', { name: 'Next account' })
+  next.focus()
+  held.resolve()
+  await settle()
+  expect(next).toHaveFocus()
+})
+
+it('updates diff stats on a pin-only checkout when its exact status changes', () => {
+  const pins = {
+    forWorkspace: () => [
+      {
+        workerId: 'pin-worker',
+        pinId: 'pin',
+        path: '/repo',
+        gitToplevel: '/repo',
+        branchName: 'main',
+        state: 'ready',
+      },
+    ],
+  } as unknown as CheckoutPinsStore
+  renderTree(() => (
+    <CheckoutPinsContext.Provider value={pins}>
+      <WorkspaceTabTree
+        tabs={[]}
+        workspaceId="ws"
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        repoGitStore={repoGitStore}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+      />
+    </CheckoutPinsContext.Provider>
+  ))
+  const row = within(screen.getByTestId('tab-tree-branch-group'))
+  expect(row.queryByTestId('git-diff-stats')).not.toBeInTheDocument()
+  repoGitStore.upsert(repoKey('other-worker', '/repo'), { gitStatusSeen: true, diffAdded: 15 })
+  expect(row.queryByTestId('git-diff-stats')).not.toBeInTheDocument()
+  repoGitStore.upsert(repoKey('pin-worker', '/repo'), { gitStatusSeen: true, diffAdded: 3, diffDeleted: 1 })
+  expect(row.getByTestId('git-diff-stats')).toHaveTextContent('+3 -1')
+})
+
+it.each(['checkout', 'folder'])('disables location launch and pin preparation on an offline %s', (kind) => {
+  const pins = {
+    forWorkspace: () => [],
+    preparePin: vi.fn(),
+  } as unknown as CheckoutPinsStore
+  const startActions = stubWorkspaceStartActions()
+  const tab = kind === 'checkout'
+    ? {
+        ...makeTab(TabType.AGENT, 'live'),
+        workerId: 'w1',
+        workingDir: '/repo',
+        gitToplevel: '/repo',
+      }
+    : {
+        ...makeTab(TabType.AGENT, 'live'),
+        workerId: 'w1',
+        workingDir: '/folder',
+      }
+  renderTree(() => (
+    <CheckoutPinsContext.Provider value={pins}>
+      <WorkspaceTabTree
+        tabs={[tab]}
+        workspaceId="ws"
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        repoGitStore={repoGitStore}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => false}
+        isWorkerKnownOnline={() => false}
+        branchActions={stubBranchRefActions()}
+        startActions={startActions}
+      />
+    </CheckoutPinsContext.Provider>
+  ))
+  const testId = kind === 'checkout'
+    ? 'tab-tree-branch-group'
+    : 'tab-tree-directory-group'
+  fireEvent.click(screen.getByTestId(testId).querySelector('[data-dropdown-trigger]')!)
+  const launch = screen.getByRole('menuitem', { name: 'New tab here', hidden: true })
+  const pin = screen.getByRole('menuitem', {
+    name: kind === 'checkout'
+      ? 'Pin checkout'
+      : 'Pin folder',
+    hidden: true,
+  })
+  expect(launch).toBeDisabled()
+  expect(pin).toBeDisabled()
+  fireEvent.click(launch)
+  fireEvent.click(pin)
+  expect(pins.preparePin).not.toHaveBeenCalled()
+  expect(startActions.onNewAgentAt).not.toHaveBeenCalled()
+})
+
+it('targets each checkout and folder action with its own Worker and pin', () => {
+  const checkout = {
+    workerId: 'checkout-worker',
+    pinId: 'checkout-pin',
+    path: '/same',
+    gitToplevel: '/same',
+    branchName: 'main',
+    state: 'ready',
+  }
+  const folder = {
+    workerId: 'folder-worker',
+    pinId: 'folder-pin',
+    path: '/same',
+    state: 'ready',
+  }
+  const pins = {
+    forWorkspace: () => [checkout, folder],
+    inspectPin: vi.fn(),
+  } as unknown as CheckoutPinsStore
+  const startActions = stubWorkspaceStartActions()
+  const branchActions = stubBranchRefActions()
+  renderTree(() => (
+    <CheckoutPinsContext.Provider value={pins}>
+      <WorkspaceTabTree
+        tabs={[]}
+        workspaceId="ws"
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        repoGitStore={repoGitStore}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        branchActions={branchActions}
+        startActions={startActions}
+      />
+    </CheckoutPinsContext.Provider>
+  ))
+  const checkoutRow = within(screen.getByTestId('tab-tree-branch-group'))
+  const folderRow = within(screen.getByTestId('tab-tree-directory-group'))
+  for (const [row, target] of [
+    [checkoutRow, checkout],
+    [folderRow, folder],
+  ] as const) {
+    fireEvent.click(row.getByRole('button', { name: 'New tab here' }))
+    expect(startActions.onNewAgentAt).toHaveBeenLastCalledWith({
+      workspaceId: 'ws',
+      workerId: target.workerId,
+      workingDir: target.path,
+      checkoutPinId: target.pinId,
+    })
+  }
+
+  const row = screen.getByTestId('tab-tree-branch-group')
+  fireEvent.click(row.querySelector('[data-dropdown-trigger]')!)
+  fireEvent.click(checkoutRow.getByRole('menuitem', { name: 'Switch to branch...', hidden: true }))
+  expect(branchActions.onChangeBranch.mock.calls[0]?.[0]).toMatchObject({
+    workerId: checkout.workerId,
+    gitToplevel: checkout.path,
+    checkoutPinId: checkout.pinId,
+    tabs: [],
   })
 })

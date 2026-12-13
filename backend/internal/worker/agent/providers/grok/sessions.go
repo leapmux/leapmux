@@ -194,7 +194,9 @@ func readGrokSession(entry sessionstore.Entry, workingDir string) (agent.StoredS
 // session, and keeps a root directory whole. It does not clean the path any
 // further, because Grok does not.
 func grokTrimCwd(cwd string) string {
-	cwd = strings.TrimSpace(cwd)
+	if strings.TrimSpace(cwd) == "" {
+		return ""
+	}
 	trimmed := strings.TrimRight(cwd, string(os.PathSeparator))
 	if trimmed == "" && cwd != "" {
 		return cwd[:1]

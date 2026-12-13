@@ -19,6 +19,7 @@ import {
 } from '~/generated/contracts/user-settings'
 import { DEVTOOLS_HELP } from '~/lib/devtoolsRepair'
 import { createLogger } from '~/lib/logger'
+import { formatShortcut } from '~/lib/shortcuts/display'
 import { isMac } from '~/lib/shortcuts/platform'
 import { isDesktopApp, isSoloMode } from '~/lib/systemInfo'
 import { themeLabel, THEMES } from '~/styles/themes'
@@ -442,8 +443,8 @@ export const browserSettings: BrowserSettingDecl[] = [
     control: {
       kind: 'enum',
       options: [
-        { value: 'enter-sends', label: 'Enter sends' },
-        { value: 'cmd-enter-sends', label: 'Cmd/Ctrl+Enter sends' },
+        { value: 'enter-sends', label: `${formatShortcut('Enter')} sends` },
+        { value: 'cmd-enter-sends', label: `${formatShortcut('$mod+Enter')} sends` },
       ],
     },
     sentinel: 'nullable',
@@ -457,7 +458,9 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'chat.steerOnSend',
     category: 'chat',
     label: 'Send and steer',
-    help: 'Whether the send key also steers the message into a running turn. Add Alt (Option) to the send key for the other one.',
+    help: `Whether the send key also steers the message into a running turn. Add ${isMac()
+      ? 'Option'
+      : 'Alt'} to the send key for the other one.`,
     scope: 'browser',
     control: { kind: 'toggle' },
     sentinel: 'default-on',

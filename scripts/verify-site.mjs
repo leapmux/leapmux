@@ -5,7 +5,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { createSiteRouteIndex, ROOT } from './built-site.mjs'
+import { createSiteRouteIndex, ROOT, splitSiteHref } from './built-site.mjs'
+import { collectSiteTips, SITE_BASE_URL } from './generate-tips.mjs'
 import { readCodingAgentMatrix } from './validate-coding-agent-matrix.mjs'
 import { verifySiteMermaidDiagrams } from './verify-site-diagrams.mjs'
 import { faviconLinkErrors, verifySiteFavicons } from './verify-site-favicons.mjs'
@@ -49,6 +50,20 @@ if (import.meta.main) {
   errors.push(...verifyReverseProxySamples(resolve(ROOT, 'site/content/docs/admin/reverse-proxy')))
   const siteIndex = createSiteRouteIndex(publicDir)
   errors.push(...verifyInternalAnchors(publicDir, { siteIndex }))
+  for (const tip of collectSiteTips()) {
+    if (!tip.url.startsWith(`${SITE_BASE_URL}/`)) {
+      errors.push(`${tip.source}: tip URL ${tip.url} does not start with ${SITE_BASE_URL}/`)
+      continue
+    }
+    const { rawPath, fragment } = splitSiteHref(tip.url.slice(SITE_BASE_URL.length))
+    const ids = siteIndex.getPageDomIds(rawPath)
+    if (!ids) {
+      errors.push(`${tip.source}: tip target route ${rawPath} does not exist in built site`)
+      continue
+    }
+    if (fragment && !ids.has(fragment))
+      errors.push(`${tip.source}: tip target anchor #${fragment} not found on ${rawPath}`)
+  }
   const diagramMetadataPath = resolve(ROOT, 'site/data/generated/mermaid_diagrams.json')
   let diagramMetadata = { registeredTypes: [], dimensions: undefined }
   if (!existsSync(diagramMetadataPath))

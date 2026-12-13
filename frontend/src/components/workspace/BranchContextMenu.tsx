@@ -17,6 +17,7 @@ import { RepositoryMenuItems } from './RepositoryMenuItems'
 import { WorkerNewTabMenuItems } from './WorkerNewTabMenuItems'
 
 interface BranchContextMenuProps extends ContextMenuTargetProps {
+  'locationItems'?: JSX.Element
   /** Branch mutations (change / delete), already bound to one branch. */
   'actions': BranchMutationActions
   /** Location-scoped tab-creation actions bound to this checkout, if wired. */
@@ -138,6 +139,7 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
           radio label plus the three dots an item that opens a dialog carries.
           One table, so the item the user picks states what they then see -- and
           renaming a radio cannot leave this menu stating the old name. */}
+      {props.locationItems}
       {changeItem(GitMode.SwitchBranch)}
       {changeItem(GitMode.CreateBranch)}
       {changeItem(GitMode.CreateWorktree)}

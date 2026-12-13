@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -427,7 +429,7 @@ func TestListAgentSessions_MatchesAWorkingDirWhicheverWayItWasWritten(t *testing
 	dir := t.TempDir()
 
 	// The value OpenAgent stores for a client that sent a trailing separator.
-	stored, err := normalizeWorkingDir(dir+string(filepath.Separator), svc.HomeDir, svc.HomeDir)
+	stored, err := svc.openGitWorkingDir(dir+string(filepath.Separator), nil, browserUserCaller())
 	require.NoError(t, err)
 	require.Equal(t, dir, stored, "the write path must store the cleaned form")
 
@@ -436,6 +438,47 @@ func TestListAgentSessions_MatchesAWorkingDirWhicheverWayItWasWritten(t *testing
 
 	resp := listAgentSessions(t, d, w, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, dir)
 	assert.Equal(t, []string{"ses_a"}, summaryHandles(resp.GetSessions()))
+}
+
+func TestListAgentSessionsKeepsNativeSiblingDirectoriesDistinct(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Win32 path components cannot end in a space")
+	}
+	home := t.TempDir()
+	t.Setenv("COPILOT_HOME", home)
+	svc, dispatcher, writer := setupTestService(t)
+	sibling := filepath.Join(t.TempDir(), "docs")
+	selected := sibling + " "
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT
+	seedResumableAgent(t, svc, "sibling-agent", "live", "Live", sibling, provider, false)
+	for id, dir := range map[string]string{"live": sibling, "other": sibling, "selected": selected} {
+		store := filepath.Join(home, "session-state", id)
+		require.NoError(t, os.MkdirAll(store, 0o700))
+		data, err := json.Marshal(map[string]string{"id": id, "cwd": dir, "name": id})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(store, "workspace.yaml"), data, 0o600))
+	}
+	response := listAgentSessions(t, dispatcher, writer, provider, selected)
+	require.Equal(t, []string{"selected"}, summaryHandles(response.GetSessions()))
+}
+
+func TestListAgentSessionsPreservesLiteralWorkingDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Win32 path components cannot end in a space")
+	}
+	isolateOpenCodeStore(t)
+	svc, dispatcher, writer := setupTestService(t)
+	sibling := filepath.Join(t.TempDir(), "docs")
+	selected := sibling + " "
+	require.NoError(t, os.Mkdir(sibling, 0o700))
+	require.NoError(t, os.Mkdir(selected, 0o700))
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE
+	seedResumableAgent(t, svc, "sibling-agent", "ses_sibling", "Sibling", sibling, provider, true)
+	seedResumableAgent(t, svc, "selected-agent", "ses_selected", "Selected", selected, provider, true)
+	seedOpenCodeStoredSession(t, svc, selected, "ses_native")
+
+	response := listAgentSessions(t, dispatcher, writer, provider, selected)
+	require.ElementsMatch(t, []string{"ses_selected", "ses_native"}, summaryHandles(response.GetSessions()))
 }
 
 // An open handle is excluded wherever it is open. A session created in one
@@ -484,11 +527,11 @@ func seedOpenCodeStoredSession(t *testing.T, svc *Service, workingDir, sessionID
 	require.NoError(t, os.MkdirAll(filepath.Dir(store), 0o755))
 	sqlDB, err := sqlitedb.Open(store, sqlitedb.Config{})
 	require.NoError(t, err)
-	_, err = sqlDB.Exec(`CREATE TABLE session (
+	_, err = sqlDB.Exec(`CREATE TABLE session_v2 (
 		id text PRIMARY KEY, parent_id text, directory text NOT NULL, title text NOT NULL DEFAULT '',
 		time_created integer NOT NULL, time_updated integer, time_archived integer)`)
 	require.NoError(t, err)
-	_, err = sqlDB.Exec(`INSERT INTO session (id, directory, title, time_created, time_updated) VALUES
+	_, err = sqlDB.Exec(`INSERT INTO session_v2 (id, directory, title, time_created, time_updated) VALUES
 		(?, ?, 'The CLI still files it here', 1000, 3000)`, sessionID, workingDir)
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.Close())

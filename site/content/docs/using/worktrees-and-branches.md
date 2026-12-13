@@ -11,6 +11,10 @@ For tab contents, see [Coding Agents](/docs/using/coding-agents/) and [Terminals
 
 ## Why per-agent worktrees matter
 
+{{< tip-of-the-day >}}
+Run parallel agents on one repo in separate linked worktrees (Create new worktree under Git options) so edits never collide.
+{{< /tip-of-the-day >}}
+
 A single git checkout has one working directory and one active branch. Two agents sharing it overwrite each other's files, share the same staging index, and disrupt each other whenever one switches branches.
 
 A **linked worktree** attaches a second working directory to the same repository on a separate branch, giving each agent:
@@ -23,14 +27,13 @@ Worktrees are optional: you can still choose **Use current state** to work direc
 
 ## The Repository → Branch sidebar tree
 
-{{< screenshot src="sidebar-branch-tree" alt="LeapMux sidebar grouping parallel branches and linked git worktrees under one workspace" caption="Parallel feature branches and linked git worktrees appear as separate groups under their repository in the workspace sidebar." >}}
+{{< tip-of-the-day >}}
+Use a checkout’s `⋯` menu in the sidebar to switch branches, open a worktree, or launch tabs in that directory.
+{{< /tip-of-the-day >}}
 
-Tabs inside a workspace are grouped into a two-level tree:
+{{< screenshot src="sidebar-branch-tree" alt="Workspace sidebar with separate repository and branch labels for each checkout" caption="Each checkout has its own row, including linked worktrees." >}}
 
-- **Repository group** — displays the repository name (derived from the git origin URL, or the directory name for a local repository with no origin). Hover for the full origin URL or repository root path.
-- **Branch group** — displays the branch name, a checkout icon (branch icon for the main checkout, folder-with-arrow icon for a linked worktree), and a diff-stats badge (`+N -M *U`). Hover for **Worktree branch** or **Branch**, **Directory**, and **Worker** (when the same branch exists on multiple Workers).
-
-Tabs are grouped by branch name, Worker, and repository path together, so two clones of the same repository stay distinct. A repository with no commits yet (or a tab still starting up) appears as **`(no branch)`**, and a detached HEAD shows its short commit hash (for example, `a1b2c3d`).
+A row represents one checkout on one Worker. It identifies the repository and branch together. Two clones of the same repository stay distinct. A detached HEAD shows a short commit ID. A pin follows the checkout when you switch branches. Replacing the directory requires a new pin.
 
 ### The branch context menu
 
@@ -45,15 +48,19 @@ Open a branch group's **`⋯`** menu (or right-click it, or click the branch chi
 | **Create new worktree...** | Opens **Change branch** in create-worktree mode. |
 | **Delete worktree...** / **Delete branch...** | Opens the delete dialog (labeled **Delete worktree...** for linked worktrees and **Delete branch...** for main-checkout branches). |
 | **Agents** / **Terminals** | Quick-launches a provider or shell directly in that checkout, or opens **New agent...** / **New terminal...** pre-filled with that branch's Worker and directory. |
-| **Browser** | Opens a [browser tab](/docs/using/browser/) in that checkout, on that branch's Worker. |
+| **Browser** | Opens the [Browser launcher](/docs/using/browser/) for the checkout's Worker. |
 
 All branch actions run on the Worker hosting that repository and are disabled while that Worker is offline. **`(no branch)`** rows and rows inside an archived workspace have no branch menu. On a detached-HEAD row, use **Switch to branch...** or **Create new branch...** to attach to a named branch before deleting.
 
 ## Choosing a branch or worktree when opening a tab
 
-{{< screenshot src="new-agent-dialog" alt="LeapMux New agent dialog with Create new worktree selected under Git options, showing Branch Name and Base Branch fields" caption="Select Create new worktree in Git options to launch an agent or terminal in an isolated linked worktree." >}}
+{{< tip-of-the-day >}}
+Create new worktree branches from committed state only (leaving uncommitted edits behind) in `<repo>-worktrees/<branch>`.
+{{< /tip-of-the-day >}}
 
-Whenever you open a workspace, agent, or terminal in a git repository, the **Git options** panel offers five modes:
+{{< screenshot src="new-agent-dialog" alt="Agent launcher with the selected primary repository" caption="Choose the primary repository before choosing a Git action." >}}
+
+The Agent and Terminal launchers offer five Git modes for the primary checkout. Additional folders keep their current branches. Each agent appears once under its primary location.
 
 | Mode | What it does | Fields |
 | --- | --- | --- |
@@ -64,6 +71,10 @@ Whenever you open a workspace, agent, or terminal in a git repository, the **Git
 | **Use existing worktree** | Attaches the new tab to an existing linked worktree (`<branch> — <path>`). | Linked worktree selector |
 
 ### Naming and worktree paths
+
+{{< tip-of-the-day >}}
+Click Generate random name for a quick branch slug, or pick Use existing worktree to attach to a linked worktree.
+{{< /tip-of-the-day >}}
 
 - **Branch Name** — enter any valid git branch name, or click **Generate random name** for a three-word slug (such as `brave-amber-otter`). LeapMux validates branch names against standard git ref rules and rejects names already in use.
 - **Base Branch** — defaults to the current branch; leaving it empty starts from current `HEAD` (useful on a detached or unborn `HEAD`).
@@ -85,6 +96,11 @@ If that directory already exists on disk, creation is refused. **Create new work
 
 ## Changing the branch on a tab
 
+{{< tip-of-the-day >}}
+Switching or creating a branch updates existing tabs in place, while Create new worktree opens a separate new tab.
+{{< /tip-of-the-day >}}
+
+Check the Worker and checkout path before changing a branch. A pinned checkout keeps its pin when you change branches. If the Worker can no longer verify the checkout, select it again before making changes.
 {{< screenshot src="change-branch-dialog" alt="LeapMux Change branch dialog with Create new worktree selected, showing uncommitted changes warning, Branch Name, Base Branch, Worktree path preview, and Open as Agent or Terminal toggle" caption="The Change branch dialog switches branches in place or opens a new agent or terminal tab in a fresh linked worktree." >}}
 
 Choose **Switch to branch...**, **Create new branch...**, or **Create new worktree...** from a branch's **`⋯`** menu (or the composer branch chip) to open **Change branch**.
@@ -99,6 +115,11 @@ Switching branches with uncommitted changes can fail or overwrite files; commit 
 
 ## Branch status indicators and pushing
 
+{{< tip-of-the-day >}}
+Use Commit and Push in the Close last tab or Delete dialog to save a quick `WIP` checkpoint commit to `origin`.
+{{< /tip-of-the-day >}}
+
+To push, use a live tab you own whose working directory is the checkout or one of its subdirectories. On a pin-only row, choose **New tab here**, select **Terminal**, keep **Use current state** and click **Open terminal**. Reopen the checkout's menu. Only the tab's working directory qualifies for Push.
 Both the **Delete** dialog and the **Close last tab** dialog display a shared **branch status block**:
 
 - **Worktree branch** or **Branch** with its checkout icon and branch name.
@@ -138,6 +159,9 @@ Branch deletion runs `git branch -D`. Unmerged, unpushed commits on that branch 
 
 ## Dirty-worktree protection when closing tabs
 
+**Close anyway** keeps the files. Select **Pin checkout in this workspace** to keep the sidebar row too. If the pin request is uncertain, choose **Retry pin change** or cancel the close. Canceling cannot undo a pin that the Hub already accepted.
+
+An agent that uses the checkout as an additional folder blocks removal, even with force. Close that agent or reopen it without the extra folder. A confirmed close notice counts the tabs in the Hub request. The Worker reports deletion separately. If you delete a pinned checkout, its row shows **Missing** until you unpin it.
 A parent close checks the full subtree across Workers. The confirmation groups the tabs by their actual checkouts and shows one choice per affected last checkout. **Keep worktree** is selected by default. **Delete worktree** also deletes the checkout's branch. Reviewed pushes send the displayed commit to the displayed destination. LeapMux reports the result of each selected Git operation separately from the tab close.
 
 A removal can fail after the tabs close. If the Worker loses contact after
@@ -160,6 +184,10 @@ If the tab's Worker is offline, LeapMux cannot inspect git state and closes the 
 {{< /callout >}}
 
 ## Where git commands run
+
+{{< tip-of-the-day >}}
+Git operations run non-interactively on each Worker, so configure an SSH agent or credential helper on the Worker.
+{{< /tip-of-the-day >}}
 
 All git operations run directly on the **Worker** hosting the repository and stream results over the end-to-end encrypted channel. Interactive git credential prompts are disabled so operations never hang waiting for terminal input; configure an SSH agent or git credential helper on the Worker for private remotes.
 

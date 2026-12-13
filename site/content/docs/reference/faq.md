@@ -93,6 +93,10 @@ Through **git worktrees**. When you open an agent or terminal, LeapMux can creat
 
 ## Do my sessions survive a restart or reboot?
 
+{{< tip-of-the-day >}}
+Agents auto-resume after a Worker restart, and exited terminals keep their scrollback — press `Enter` for a fresh shell in the same folder.
+{{< /tip-of-the-day >}}
+
 Agent sessions do. Agent transcripts and queues live in the Worker's local SQLite database, so when the Worker reconnects, your agent tabs resume automatically using each provider's native session resume. You can also reopen prior CLI sessions from **Resume an existing session** in the **New agent** dialog.
 
 Terminals preserve their last screen and scrollback across a Worker restart, though the underlying shell process exits; press **Enter** to start a fresh shell in the same working directory. Transient network disconnects where the Worker stays running keep live shells attached. See [Coding Agents](/docs/using/coding-agents/) and [Terminals](/docs/using/terminals/).

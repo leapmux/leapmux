@@ -109,6 +109,10 @@ With automatic sync on, startup installs missing copies and updates unmodified c
 
 ## Machine-readable documentation
 
+{{< tip-of-the-day >}}
+Want an external agent to read LeapMux’s docs? Point it at `https://leapmux.dev/llms.txt` for plain Markdown pages and raw `SKILL.md` files.
+{{< /tip-of-the-day >}}
+
 LeapMux also publishes [`/llms.txt`](/llms.txt), indexing every documentation page's plain Markdown companion (`/docs/.../index.md`) alongside all raw `/skills/<name>/SKILL.md` files.
 
 ## Related chapters

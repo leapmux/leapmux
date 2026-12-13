@@ -760,4 +760,17 @@ describe('pill group clipped option', () => {
     expect(radio).not.toHaveAttribute('aria-label')
     expect(radio).toHaveAccessibleName('Host: a.example.com')
   })
+
+  it('applies the subtle class only when subtle is enabled', () => {
+    const { unmount } = render(() => (
+      <PillGroup label="Mode" options={options} selectedKey="once" onSelect={vi.fn()} />
+    ))
+    expect(screen.getByRole('radiogroup', { name: 'Mode' })).not.toHaveClass(styles.pillGroupSubtle)
+    unmount()
+
+    render(() => (
+      <PillGroup label="Mode" options={options} selectedKey="once" onSelect={vi.fn()} subtle />
+    ))
+    expect(screen.getByRole('radiogroup', { name: 'Mode' })).toHaveClass(styles.pillGroupSubtle)
+  })
 })

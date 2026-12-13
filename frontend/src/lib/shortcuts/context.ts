@@ -290,6 +290,77 @@ export function evaluateWhen(expr: string | undefined, get?: (key: string) => Co
   return evalNode(node, get ?? getContext)
 }
 
+type TriValue = 'true' | 'false' | 'unknown'
+
+function evalTriNode(node: WhenNode, fixed: Readonly<Record<string, ContextValue>>): TriValue {
+  switch (node.type) {
+    case 'true':
+      return 'true'
+    case 'ident':
+      if (!Object.hasOwn(fixed, node.name))
+        return 'unknown'
+      return fixed[node.name]
+        ? 'true'
+        : 'false'
+    case 'not': {
+      const child = evalTriNode(node.child, fixed)
+      if (child === 'unknown')
+        return 'unknown'
+      return child === 'true'
+        ? 'false'
+        : 'true'
+    }
+    case 'and': {
+      const left = evalTriNode(node.left, fixed)
+      if (left === 'false')
+        return 'false'
+      const right = evalTriNode(node.right, fixed)
+      if (right === 'false')
+        return 'false'
+      return left === 'true' && right === 'true'
+        ? 'true'
+        : 'unknown'
+    }
+    case 'or': {
+      const left = evalTriNode(node.left, fixed)
+      if (left === 'true')
+        return 'true'
+      const right = evalTriNode(node.right, fixed)
+      if (right === 'true')
+        return 'true'
+      return left === 'false' && right === 'false'
+        ? 'false'
+        : 'unknown'
+    }
+    case 'eq':
+      if (!Object.hasOwn(fixed, node.key))
+        return 'unknown'
+      return String(fixed[node.key] ?? '') === node.value
+        ? 'true'
+        : 'false'
+    case 'neq':
+      if (!Object.hasOwn(fixed, node.key))
+        return 'unknown'
+      return String(fixed[node.key] ?? '') !== node.value
+        ? 'true'
+        : 'false'
+  }
+}
+
+/**
+ * Return whether a when-expression can be satisfied under `fixed` environment
+ * values (such as `platform` and `isDesktop`), treating every other key as
+ * transient state that may later become true or false.
+ */
+export function canSatisfyWhen(
+  expr: string | undefined,
+  fixed: Readonly<Record<string, ContextValue>>,
+): boolean {
+  if (!expr)
+    return true
+  return evalTriNode(parseWhen(expr), fixed) !== 'false'
+}
+
 /** Check if a when-expression references a specific context key in its AST. */
 export function whenReferencesKey(expr: string | undefined, key: string): boolean {
   if (!expr)

@@ -85,7 +85,7 @@ func geminiProjectDirectory(query agent.StoredSessionQuery) (directory string, e
 	if err != nil {
 		return "", err
 	}
-	if geminiRegistryPath(strings.TrimSpace(string(marker))) != geminiRegistryPath(workingDir) {
+	if geminiRegistryPath(strings.TrimRight(string(marker), "\r\n")) != geminiRegistryPath(workingDir) {
 		return "", errors.New("the Gemini project marker belongs to another directory")
 	}
 	chain, err := sessionstore.OpenCheckedArchiveDirectoryChain(root, "tmp", slug, "chats")

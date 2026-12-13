@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { refreshFileTree, toggleHiddenFiles } from '~/lib/fileTreeOps'
+import { refreshFileTree, registerDialogFileTreeOps, registerSidebarFileTreeOps, toggleHiddenFiles } from '~/lib/fileTreeOps'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { DirectorySelector } from './DirectorySelector'
@@ -121,6 +121,56 @@ describe('DirectorySelector', () => {
     refreshFileTree()
 
     expect(refreshTree).toHaveBeenCalledOnce()
+  })
+
+  it('routes shortcuts to the focused inline picker, then the sidebar', () => {
+    const first = makeState()
+    const second = makeState()
+    const [focused, setFocused] = createSignal('first')
+    const sidebar = vi.fn()
+    const unregister = registerSidebarFileTreeOps({
+      refresh: sidebar,
+      toggleHiddenFiles: vi.fn(),
+    })
+    try {
+      render(withPreferences(() => (
+        <>
+          <DirectorySelector shortcutActive={() => focused() === 'first'} state={first.state} tree={first.tree} repoGitStore={createRepoGitStore()} />
+          <DirectorySelector shortcutActive={() => focused() === 'second'} state={second.state} tree={second.tree} repoGitStore={createRepoGitStore()} />
+        </>
+      )))
+      refreshFileTree()
+      expect(first.refreshTree).toHaveBeenCalledOnce()
+      expect(second.refreshTree).not.toHaveBeenCalled()
+
+      const dialog = vi.fn()
+      const unregisterDialog = registerDialogFileTreeOps({
+        refresh: dialog,
+        toggleHiddenFiles: vi.fn(),
+      })
+      try {
+        refreshFileTree()
+        expect(first.refreshTree).toHaveBeenCalledOnce()
+        expect(dialog).toHaveBeenCalledOnce()
+      }
+      finally {
+        unregisterDialog()
+      }
+
+      setFocused('second')
+      refreshFileTree()
+      expect(first.refreshTree).toHaveBeenCalledOnce()
+      expect(second.refreshTree).toHaveBeenCalledOnce()
+
+      setFocused('sidebar')
+      refreshFileTree()
+      expect(first.refreshTree).toHaveBeenCalledOnce()
+      expect(second.refreshTree).toHaveBeenCalledOnce()
+      expect(sidebar).toHaveBeenCalledOnce()
+    }
+    finally {
+      unregister()
+    }
   })
 
   it('updates the visible button title through the registry callback when toggleHiddenFiles runs', () => {

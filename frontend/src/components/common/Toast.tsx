@@ -122,6 +122,12 @@ export function showNotificationToast(content: NotificationToastContent) {
   renderToast(content, 'success', NOTIFICATION_TOAST_MS, content.destination)
 }
 
+/** Show a warning with an action that stays available until dismissed. */
+export function showWarningNotificationToast(content: NotificationToastContent, err?: unknown) {
+  log.warn(content.title, err)
+  renderToast(content, 'danger', 0, content.destination)
+}
+
 export function dismissNotificationToast(id: string) {
   if (!id)
     return
@@ -204,9 +210,8 @@ function appendToastAction(el: HTMLElement, action: ToastAction) {
   el.appendChild(actions)
 }
 
-// durationMs of 0 means "until dismissed"; the toast already renders its own
-// close button, so a sticky one is never a dead end. Only a string toast can
-// be sticky, because the sticky dedupe keys on the rendered text.
+// A duration of 0 keeps the toast until the user dismisses it. Plain messages
+// with no duration are deduplicated by their text.
 function renderToast(content: string | NotificationToastContent, type: ToastType, durationMs = 3000, action?: ToastAction) {
   const message = typeof content === 'string'
     ? content
@@ -223,7 +228,7 @@ function renderToast(content: string | NotificationToastContent, type: ToastType
     return
   }
 
-  const sticky = durationMs === 0
+  const sticky = durationMs === 0 && typeof content === 'string'
   if (sticky) {
     // isConnected rather than mere presence: the map is a cache over the DOM,
     // never a second source of truth, so a toast removed by any other path

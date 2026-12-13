@@ -9,16 +9,155 @@
  *   notify, notification send|list|clear.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { CLIError, mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { nativeAgentById } from './helpers/nativeScenario'
 import { createTestDirectory } from './helpers/runDirectory'
 import { expectToastRecorded } from './helpers/toast'
-import { tabById, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { openWorkspace, reopenEmptyWorkspace, tabById, workspaceRowTitle } from './helpers/ui'
+import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
 test.describe('control CLI workspaces, sections, tabs, and notifications', () => {
+  test('applies ordered agent directories and fresh Scratch from JSON and YAML templates', async ({ leapmuxServer: server }) => {
+    const cli = await mintCLITokenForAdmin(server)
+    const primary = createTestDirectory('template-primary-')
+    const firstExtra = createTestDirectory('template-first-extra-')
+    const secondExtra = createTestDirectory('template-second-extra-')
+    const dir = createTestDirectory('workspace-apply-')
+    const paths = [firstExtra, secondExtra]
+    const tabs = [
+      {
+        type: 'agent',
+        provider: 'claude',
+        worker_id: 'worker-to-override',
+        title: 'Project',
+        working_dir: primary,
+        additional_dirs: paths,
+      },
+      {
+        type: 'agent',
+        provider: 'claude',
+        worker_id: 'worker-to-override',
+        title: 'Scratch',
+        scratch: true,
+      },
+    ]
+    const json = join(dir, 'template.json')
+    const yaml = join(dir, 'template.yaml')
+    writeFileSync(json, JSON.stringify({ tabs }))
+    writeFileSync(yaml, [
+      'tabs:',
+      ...tabs.map(tab => `  - ${JSON.stringify(tab)}`),
+      '',
+    ].join('\n'))
+    const scratchPaths: string[] = []
+
+    for (const template of [json, yaml]) {
+      const applied = await runCLI(cli, [
+        'workspace',
+        'apply',
+        template,
+        '--worker',
+        `id:${server.workerId}`,
+      ]) as { workspace_id: string, tabs: { id: string, worker_id: string }[] }
+      expect(applied.tabs.map(tab => tab.worker_id)).toEqual([server.workerId, server.workerId])
+      await waitForAgentStartupViaAPI(server.hubUrl, server.adminToken, server.workerId, applied.workspace_id, 2)
+      const project = await nativeAgentById({ leapmuxServer: server }, applied.tabs[0]!.id)
+      const scratch = await nativeAgentById({ leapmuxServer: server }, applied.tabs[1]!.id)
+      expect(project?.workingDir).toBe(realpathSync(primary))
+      expect(project?.additionalDirs).toEqual(paths.map(path => realpathSync(path)))
+      expect(scratch?.scratchId).toMatch(/^[a-z0-9]{48}$/i)
+      expect(scratch?.workingDir).toBeTruthy()
+      const scratchPath = scratch!.workingDir
+      writeFileSync(join(scratchPath, 'retained.txt'), template)
+      scratchPaths.push(scratchPath)
+      const exported = join(dir, `export-${scratchPaths.length}.json`)
+      await runCLI(cli, [
+        'workspace',
+        'export',
+        applied.workspace_id,
+        '--style',
+        'json',
+        '--output',
+        exported,
+      ])
+      const content = readFileSync(exported, 'utf8')
+      expect(JSON.parse(content).tabs).toContainEqual(expect.objectContaining({ type: 'agent', scratch: true }))
+      expect(content).not.toContain(scratchPath)
+      expect(content).not.toContain(scratch!.scratchId)
+      await runCLI(cli, ['workspace', 'delete', applied.workspace_id])
+      expect(readFileSync(join(scratchPath, 'retained.txt'), 'utf8')).toBe(template)
+    }
+    expect(new Set(scratchPaths).size).toBe(2)
+  })
+
+  test('rejects invalid second tabs before applying a workspace and reports later Worker refusal', async ({ leapmuxServer: server }) => {
+    const cli = await mintCLITokenForAdmin(server)
+    const file = join(createTestDirectory('invalid-workspace-apply-'), 'template.json')
+    const primary = createTestDirectory('template-working-dir-')
+    const extra = createTestDirectory('template-extra-dir-')
+    const title = 'CLI partial directory template'
+    const first = {
+      type: 'agent',
+      provider: 'claude',
+      title: 'Earlier agent',
+      scratch: true,
+    }
+    const second = { type: 'agent', provider: 'claude', working_dir: primary }
+    const workspaceIDs = async () => (await runCLI(cli, ['workspace', 'list']) as {
+      workspaces: { id: string, title: string }[]
+    }).workspaces
+    const before = await workspaceIDs()
+    writeFileSync(file, JSON.stringify({
+      title,
+      tabs: [
+        first,
+        {
+          ...second,
+          additional_dirs: [extra, `${extra}/.`],
+        },
+      ],
+    }))
+    await expect(runCLI(cli, [
+      'workspace',
+      'apply',
+      file,
+      '--worker',
+      server.workerId,
+    ])).rejects.toMatchObject({
+      code: 'usage',
+      message: expect.stringContaining('tabs[1]'),
+    })
+    expect(await workspaceIDs()).toEqual(before)
+
+    writeFileSync(file, JSON.stringify({
+      title,
+      tabs: [
+        first,
+        { ...second, permission_mode: 'invalid-mode' },
+      ],
+    }))
+    const partial: unknown = await runCLI(cli, [
+      'workspace',
+      'apply',
+      file,
+      '--worker',
+      server.workerId,
+    ]).then(() => undefined, (error: unknown) => error)
+    expect(partial).toBeInstanceOf(CLIError)
+    expect((partial as CLIError).message).toContain('opened 1/2 tab(s), but tabs[1] failed')
+    expect((partial as CLIError).message).toContain('invalid-mode')
+    const created = (await workspaceIDs()).find(workspace => workspace.title === title)
+    expect(created).toBeDefined()
+    expect((partial as CLIError).hints).toContain(`inspect workspace with "leapmux tab list --workspace ${created!.id}"`)
+    const agents = await waitForAgentStartupViaAPI(server.hubUrl, server.adminToken, server.workerId, created!.id)
+    expect(agents.map(agent => agent.title)).toEqual(['Earlier agent'])
+    await runCLI(cli, ['workspace', 'delete', created!.id])
+  })
+
   test('manages sections and workspaces through full lifecycle including export and apply', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
 
@@ -58,7 +197,8 @@ test.describe('control CLI workspaces, sections, tabs, and notifications', () =>
     // --- Workspaces: create, list, get, rename, move, archive, unarchive ---
     const ws = await runCLI(cli, ['workspace', 'create', 'CLI Lifecycle WS']) as { id: string }
     expect(ws.id).toBeTruthy()
-    await expect(workspaceRow(page, ws.id)).toBeVisible()
+    await openWorkspace(page, ws.id)
+    await reopenEmptyWorkspace(page, ws.id)
 
     const listed = await runCLI(cli, ['workspace', 'list']) as {
       workspaces: Array<{ id: string, title: string }>
@@ -136,7 +276,8 @@ test.describe('control CLI workspaces, sections, tabs, and notifications', () =>
     ]) as { workspace_id?: string, id?: string }
     const appliedId = applied.workspace_id ?? applied.id
     expect(appliedId).toBeTruthy()
-    await expect(workspaceRow(page, appliedId!)).toBeVisible()
+    await openWorkspace(page, appliedId!)
+    await reopenEmptyWorkspace(page, appliedId!)
 
     // --- Tree command (hierarchical + flat) ---
     const tree = await runCLI(cli, ['tree', '--workspace', authenticatedWorkspace.workspaceId])

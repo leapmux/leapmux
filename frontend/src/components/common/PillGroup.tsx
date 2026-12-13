@@ -94,6 +94,7 @@ function PillOption(props: {
         [styles.pillOptionDimmed]: optionRefused() && !props.selected,
         [styles.pillOptionSeparated]: props.separated,
         [styles.pillOptionSmall]: props.small,
+        [styles.pillOptionSmallIcon]: props.small && props.icon !== undefined,
         [styles.pillOptionUnavailable]: optionRefused(),
       }}
       role="radio"
@@ -151,6 +152,8 @@ export function PillGroup<K>(props: {
   disabled?: boolean
   /** Draw the group at the shared compact-control metrics. */
   small?: boolean
+  /** Use a quiet neutral selection fill instead of the primary accent fill. */
+  subtle?: boolean
   /** Explanation that assistive technology associates with the radio group. */
   description?: string
 }) {
@@ -387,7 +390,10 @@ export function PillGroup<K>(props: {
         })
       }}
       class={styles.pillGroup}
-      classList={{ [styles.pillGroupDisabled]: props.disabled === true }}
+      classList={{
+        [styles.pillGroupDisabled]: props.disabled === true,
+        [styles.pillGroupSubtle]: props.subtle === true,
+      }}
       role="radiogroup"
       aria-label={props.label}
       aria-describedby={props.description ? descriptionId : undefined}
@@ -431,6 +437,7 @@ export function PillGroup<K>(props: {
                         classList={{
                           [styles.pillOptionSeparated]: index() > 0,
                           [styles.pillOptionSmall]: props.small === true,
+                          [styles.pillOptionSmallIcon]: props.small === true && option().icon !== undefined,
                         }}
                         data-label={option().label}
                       >

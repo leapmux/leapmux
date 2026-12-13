@@ -9,6 +9,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './helpers/drag'
+import { openLocalDraft } from './helpers/localDraft'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { archiveWorkspaceViaUI, clickWorkspaceMenuItem, expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, sidebarSectionHeader, tabById, workspaceRow } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
@@ -97,6 +98,7 @@ async function holdTabMove(
 
 moveTest('announces the two detached links only after the workspace move commits', async ({ page, tabs }) => {
   const { workspace, destination, parent, firstChild, secondChild } = tabs
+  const local = await openLocalDraft(page, 'Keep text while the real parent moves')
   const firstRow = row(page, workspace, firstChild)
   const secondRow = row(page, workspace, secondChild)
   await expect(firstRow).toHaveAttribute('data-parent-tab-id', parent)
@@ -118,6 +120,8 @@ moveTest('announces the two detached links only after the workspace move commits
     await expect(notice).toHaveCount(0)
     move.release()
     await expect(notice).toHaveCount(1)
+    await expect(local).toHaveCount(1)
+    await expect(tabById(page, parent)).toHaveCount(0)
   }
   finally {
     move.release()

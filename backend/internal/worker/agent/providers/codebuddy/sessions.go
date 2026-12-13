@@ -108,8 +108,8 @@ type codebuddyTranscriptRecord struct {
 
 // codebuddyStoredSessions is codebuddyProvider.ListStoredSessions.
 func codebuddyStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
-	if workingDir == "" {
+	workingDir := q.WorkingDir
+	if strings.TrimSpace(workingDir) == "" {
 		return nil, nil
 	}
 	configDir := codebuddyConfigDir(q)

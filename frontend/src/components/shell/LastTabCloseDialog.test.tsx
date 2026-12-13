@@ -58,6 +58,7 @@ function makeState(overrides: Partial<LastTabConfirmState> & BranchGitFixture & 
     target: LastTabCloseTarget.BRANCH,
     shouldPrompt: true,
     repoRoot: '/repo',
+    workingDir: '/repo',
     worktreePath: '',
     worktreeId: '',
     ...(verdict !== undefined
@@ -93,6 +94,66 @@ function renderDialog(
 }
 
 describe('LastTabCloseDialog', () => {
+  it.each([true, false])('offers distinct Keep recovery actions after a pin refusal (%s)', (retry) => {
+    const keep = vi.fn(async () => {})
+    const state = makeState({ keep, pinError: 'The Worker refused the pin.' })
+    renderDialog(state)
+    expect(screen.getByRole('alert')).toHaveTextContent('The Worker refused the pin.')
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Close without pinning' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', {
+      name: retry ? 'Retry' : 'Close without pinning',
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
+    expect(keep).toHaveBeenCalledExactlyOnceWith(retry)
+    expect(state.resolve).not.toHaveBeenCalled()
+  })
+
+  it('holds both definite-failure choices while a retry is pending and leaves Cancel available', () => {
+    const keep = vi.fn(async () => {})
+    const state = makeState({ keep, pinError: 'The Worker refused the pin.', pinPending: true })
+    renderDialog(state)
+    for (const name of ['Retry', 'Close without pinning']) {
+      const action = screen.getByRole('button', { name })
+      expect(action).toBeDisabled()
+      fireEvent.click(action)
+    }
+    expect(keep).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(state.resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'cancel' })
+  })
+
+  it('allows Cancel and only an exact pin retry after an unknown result', () => {
+    const keep = vi.fn(async () => {})
+    const state = makeState({ keep, retryBatchId: 'lost-receipt', pinError: 'The Hub has not confirmed the pin change.' })
+    renderDialog(state)
+    expect(screen.queryByRole('button', { name: 'Close without pinning' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry pin change' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
+    expect(keep).toHaveBeenCalledExactlyOnceWith(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(state.resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'cancel' })
+  })
+
+  it('leaves cancellation available but excludes Push, Keep and Delete while a pin is pending', () => {
+    const state = makeState({
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/wt',
+      worktreeId: 'id',
+      canPush: true,
+      unpushedCommitCount: 1,
+      keep: vi.fn(),
+      pinPending: true,
+    })
+    renderDialog(state)
+    expect(screen.getByRole('checkbox', { name: 'Pin checkout in this workspace' })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Push' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Delete worktree/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Close anyway/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(state.resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'cancel' })
+  })
+
   it('renders the worktree variant with its directory and a Delete worktree button', () => {
     renderDialog(makeState({
       target: LastTabCloseTarget.WORKTREE,

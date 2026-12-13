@@ -30,6 +30,10 @@ These selectors and flags repeat across commands on this page.
 
 ## `leapmux terminal`
 
+{{< tip-of-the-day >}}
+Use `leapmux terminal wait <id> --change` to wait without polling, or `--exit` to capture the shell exit code.
+{{< /tip-of-the-day >}}
+
 Open, type into, read and resize terminals.
 
 Aliases: `term`.

@@ -118,6 +118,20 @@ describe('createWorkerDialogContext worker auto-selection', () => {
     })
   })
 
+  it('retains the exact target even when that Worker goes offline', async () => {
+    mockWorkers([
+      { id: 'other', online: true },
+      { id: 'chosen', online: false },
+    ])
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext({ preselectedWorkerId: 'chosen', defaultWorkingDir: '/mine', exact: true })
+      await settle()
+      expect(state.workerId()).toBe('chosen')
+      expect(state.workingDir()).toBe('/mine')
+      dispose()
+    })
+  })
+
   it('falls back to the first online worker when the preselected one is offline', async () => {
     mockWorkers([
       { id: 'w-1', online: true },

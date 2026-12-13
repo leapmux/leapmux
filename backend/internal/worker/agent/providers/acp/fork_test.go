@@ -30,11 +30,12 @@ func TestReadSessionCapabilities(t *testing.T) {
 		{response: `{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}}`, wantClose: true, wantFork: false},
 		{response: `{"protocolVersion":1,"agentCapabilities":{}}`, wantClose: false, wantFork: false},
 		{response: `{"protocolVersion":1}`, wantClose: false, wantFork: false},
-		{response: `not json`, wantClose: false, wantFork: false},
+		{response: `{"agentCapabilities":{"sessionCapabilities":{"additionalDirectories":{`, wantClose: false, wantFork: false},
 	}
 
 	for _, tc := range cases {
-		gotClose, gotFork := readSessionCapabilities([]byte(tc.response))
+		gotClose, gotFork, dirs := readSessionCapabilities([]byte(tc.response))
+		assert.False(t, dirs)
 		assert.Equal(t, tc.wantClose, gotClose, tc.response)
 		assert.Equal(t, tc.wantFork, gotFork, tc.response)
 	}

@@ -1,0 +1,71 @@
+import type { Launcher } from './useLauncher'
+import { createUniqueId, For, Show } from 'solid-js'
+import { workerInfoStore } from '~/stores/workerInfo.store'
+import * as styles from './TabLauncher.css'
+import { launchModeChoices } from './useLauncher'
+
+export function PendingLaunches(props: { launcher: Launcher }) {
+  const pending = () => props.launcher.drafts.pending()
+  const workerLabel = (id: string) => workerInfoStore.getName(id) || id
+  return (
+    <Show when={pending().length}>
+      <section aria-label="Pending launches" class={styles.card}>
+        <h3 class={styles.sectionOverline}>{`Pending launches (${pending().length})`}</h3>
+        <For each={pending()}>
+          {(draft) => {
+            const targetId = createUniqueId()
+            const form = () => draft.forms[draft.mode]
+            const blocked = () => props.launcher.workspaceBlock(draft)
+            return (
+              <div class={styles.pendingRow}>
+                <div class={styles.pendingDetails} id={targetId}>
+                  <strong class={styles.pendingTitle}>{launchModeChoices[draft.mode].label}</strong>
+                  <div>{props.launcher.workspaceLabel(draft.workspaceId)}</div>
+                  <Show when={draft.preparedWorker}>
+                    {worker => (
+                      <div>
+                        {`${draft.mode === 'browser'
+                          ? 'Host Worker'
+                          : 'Worker'}: ${workerLabel(worker())}`}
+                      </div>
+                    )}
+                  </Show>
+                  <Show when={draft.mode === 'browser'}>
+                    <div>{form().url || 'about:blank'}</div>
+                    <Show when={form().networkWorkerId && form().networkWorkerId !== draft.preparedWorker && form().networkWorkerId}>
+                      {network => <div>{`Network Worker: ${workerLabel(network())}`}</div>}
+                    </Show>
+                  </Show>
+                  <Show when={form().scratch
+                    ? 'Scratch'
+                    : form().workingDir}
+                  >
+                    {location => <div class={styles.path}>{location()}</div>}
+                  </Show>
+                  <Show when={draft.mode === 'terminal'}>
+                    <Show when={form().shell}>
+                      {shell => <div>{`Shell: ${shell()}`}</div>}
+                    </Show>
+                    <Show when={form().shellStartDir}>
+                      {path => <div>{`Shell starts in: ${path()}`}</div>}
+                    </Show>
+                  </Show>
+                  <Show when={blocked()}>{reason => <span role="status">{reason()}</span>}</Show>
+                </div>
+                <button
+                  type="button"
+                  class={`outline ${styles.compactActionButton}`}
+                  aria-describedby={targetId}
+                  disabled={draft.phase !== 'pending' || !!blocked()}
+                  onClick={() => void props.launcher.drafts.recoverAttempt(draft.id)}
+                >
+                  Retry same launch
+                </button>
+              </div>
+            )
+          }}
+        </For>
+      </section>
+    </Show>
+  )
+}

@@ -757,7 +757,7 @@ func TestCodexRawExecCleanupOnContextReset(t *testing.T) {
 			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 		}
 		require.Equal(t, "thread/start", method)
-		return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"new-thread"},"model":"gpt-5.6-sol","approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}`)}
+		return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"new-thread"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.6-sol","approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}`)}
 	})
 	a.threadID = "main-thread"
 	a.mainTurn.id = "raw-turn"

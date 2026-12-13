@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { deleteWorkspaceViaAPI } from './helpers/api'
-import { activeWorkspaceId, loginViaToken, openAppAs, openWorkspace, reopenWorkspace, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { createWorkspaceViaAPI, deleteWorkspaceViaAPI } from './helpers/api'
+import { activeWorkspaceId, loginViaToken, openAppAs, openWorkspace, reopenEmptyWorkspace, visibleLauncher, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
 /**
@@ -14,8 +14,9 @@ import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
  */
 test.describe('Workspace persistence across reloads', () => {
   test('reload reopens the workspace the user switched to, not the default one', async ({ page, leapmuxServer }) => {
-    const { workspaceId: ws1 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist Alpha')
-    const { workspaceId: ws2 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist Beta')
+    const { hubUrl, adminToken } = leapmuxServer
+    const ws1 = await createWorkspaceViaAPI(hubUrl, adminToken, 'Persist Alpha')
+    const ws2 = await createWorkspaceViaAPI(hubUrl, adminToken, 'Persist Beta')
 
     // Find out which workspace a cold start picks, then switch to the OTHER
     // one. Naming a workspace up front would make this vacuous: sidebar order
@@ -38,7 +39,9 @@ test.describe('Workspace persistence across reloads', () => {
       : ws1
 
     await openWorkspace(page, target)
-    await reopenWorkspace(page, target)
+    await expect(visibleLauncher(page)).toBeVisible()
+    await expect(page.getByTestId('tab')).toHaveCount(0)
+    await reopenEmptyWorkspace(page, target)
     await expect(workspaceRow(page, fallback))
       .toHaveAttribute('data-active', 'false')
   })

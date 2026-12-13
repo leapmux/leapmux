@@ -5,6 +5,41 @@ import { HLCSchema, NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { CrdtOpSchema, CreateWorkspaceOpSchema, SetNodeRegisterOpSchema, SetTabRegisterOpSchema, TombstoneNodeOpSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { applyOp, HLCClock, hlcCmp, hlcIsZero, newState, project } from '~/lib/crdt'
 
+import { addCheckoutPin, generateId, removeCheckoutPin } from './ops'
+
+describe('checkout pin membership', () => {
+  it('keeps a concurrent addition, ignores a replay and drops pins on workspace deletion', () => {
+    const state = newState('u')
+    const ctx = {
+      clock: new HLCClock('client'),
+      originClientId: 'client',
+    }
+    const workspaceId = generateId()
+    const workerId = generateId()
+    const a = generateId()
+    const b = generateId()
+    applyOp(state, createWorkspace(workspaceId, 'root', hlc(1n, 0n, 'hub')))
+    const first = addCheckoutPin(ctx, workspaceId, workerId, a)
+    applyOp(state, first, hlc(2n, 0n, 'hub'))
+    applyOp(state, addCheckoutPin(ctx, workspaceId, workerId, b), hlc(3n, 0n, 'hub'))
+    applyOp(state, removeCheckoutPin(ctx, workspaceId, a), hlc(4n, 0n, 'hub'))
+    applyOp(state, first, hlc(2n, 0n, 'hub'))
+    const pins = state.workspaces[workspaceId]!.pins
+    expect(pins[a]?.removedAt?.physical).toBe(4n)
+    expect(pins[b]?.workerId).toBe(workerId)
+    expect(pins[b]?.removedAt).toBeUndefined()
+    applyOp(state, create(CrdtOpSchema, {
+      body: {
+        case: 'tombstoneWorkspace',
+        value: { workspaceId },
+      },
+    }), hlc(5n, 0n, 'hub'))
+    applyOp(state, first, hlc(2n, 0n, 'hub'))
+    expect(state.workspaces).toEqual({})
+    expect(state.tabs).toEqual({})
+  })
+})
+
 function hlc(physical: bigint, logical: bigint, clientId: string) {
   return create(HLCSchema, { physical, logical, clientId })
 }
@@ -197,7 +232,12 @@ describe('crdt hlc', () => {
 describe('crdt project', () => {
   it('skips tombstoned nodes from main tree', () => {
     const state = newState('user')
-    state.workspaces.w1 = { $typeName: 'leapmux.v1.WorkspaceContentsRecord', workspaceId: 'w1', rootNodeId: 'root1' } as never
+    state.workspaces.w1 = {
+      $typeName: 'leapmux.v1.WorkspaceContentsRecord',
+      workspaceId: 'w1',
+      rootNodeId: 'root1',
+      pins: {},
+    }
     applyOp(state, setNodeKind('root1', NodeKind.LEAF, hlc(1n, 0n, 'a')))
     applyOp(state, setNodeKind('child', NodeKind.LEAF, hlc(2n, 0n, 'a')))
     applyOp(state, setNodeParentId('child', 'root1', hlc(2n, 1n, 'a')))
@@ -210,7 +250,12 @@ describe('crdt project', () => {
 
   it('drops tabs whose tile_id resolves to nothing', () => {
     const state = newState('user')
-    state.workspaces.w1 = { $typeName: 'leapmux.v1.WorkspaceContentsRecord', workspaceId: 'w1', rootNodeId: 'root1' } as never
+    state.workspaces.w1 = {
+      $typeName: 'leapmux.v1.WorkspaceContentsRecord',
+      workspaceId: 'w1',
+      rootNodeId: 'root1',
+      pins: {},
+    }
     applyOp(state, setNodeKind('root1', NodeKind.LEAF, hlc(1n, 0n, 'a')))
     // Tab points at a non-existent tile.
     applyOp(state, setTabTileId('t1', 'ghost', hlc(2n, 0n, 'a')))
@@ -221,7 +266,12 @@ describe('crdt project', () => {
 
   it('renders single-child SPLIT as the surviving child, under the child own id', () => {
     const state = newState('user')
-    state.workspaces.w1 = { $typeName: 'leapmux.v1.WorkspaceContentsRecord', workspaceId: 'w1', rootNodeId: 'root1' } as never
+    state.workspaces.w1 = {
+      $typeName: 'leapmux.v1.WorkspaceContentsRecord',
+      workspaceId: 'w1',
+      rootNodeId: 'root1',
+      pins: {},
+    }
     applyOp(state, setNodeKind('root1', NodeKind.SPLIT, hlc(1n, 0n, 'a')))
     applyOp(state, setNodeKind('child', NodeKind.LEAF, hlc(2n, 0n, 'a')))
     applyOp(state, setNodeParentId('child', 'root1', hlc(2n, 1n, 'a')))
@@ -250,7 +300,12 @@ describe('crdt project', () => {
   // the two implementations must agree on this guard.
   it('renders a tab whose tile is a LIVE floating window root', () => {
     const state = newState('user')
-    state.workspaces.w1 = { $typeName: 'leapmux.v1.WorkspaceContentsRecord', workspaceId: 'w1', rootNodeId: 'mainRoot' } as never
+    state.workspaces.w1 = {
+      $typeName: 'leapmux.v1.WorkspaceContentsRecord',
+      workspaceId: 'w1',
+      rootNodeId: 'mainRoot',
+      pins: {},
+    }
     applyOp(state, setNodeKind('mainRoot', NodeKind.LEAF, hlc(1n, 0n, 'a')))
     // Floating window with its own LEAF root, both live.
     applyOp(state, setNodeKind('fwRoot', NodeKind.LEAF, hlc(2n, 0n, 'a')))
@@ -278,7 +333,12 @@ describe('crdt project', () => {
   // without the !== '' check; this test covers the negative case too.)
   it('drops tabs whose tile is a TOMBSTONED floating window root', () => {
     const state = newState('user')
-    state.workspaces.w1 = { $typeName: 'leapmux.v1.WorkspaceContentsRecord', workspaceId: 'w1', rootNodeId: 'mainRoot' } as never
+    state.workspaces.w1 = {
+      $typeName: 'leapmux.v1.WorkspaceContentsRecord',
+      workspaceId: 'w1',
+      rootNodeId: 'mainRoot',
+      pins: {},
+    }
     applyOp(state, setNodeKind('mainRoot', NodeKind.LEAF, hlc(1n, 0n, 'a')))
     applyOp(state, setNodeKind('fwRoot', NodeKind.LEAF, hlc(2n, 0n, 'a')))
     state.floatingWindows.fw1 = {
@@ -301,7 +361,12 @@ describe('crdt project', () => {
   // floating-window root and find it registered.
   it('renders a tab whose tile descends from a live floating window root', () => {
     const state = newState('user')
-    state.workspaces.w1 = { $typeName: 'leapmux.v1.WorkspaceContentsRecord', workspaceId: 'w1', rootNodeId: 'mainRoot' } as never
+    state.workspaces.w1 = {
+      $typeName: 'leapmux.v1.WorkspaceContentsRecord',
+      workspaceId: 'w1',
+      rootNodeId: 'mainRoot',
+      pins: {},
+    }
     applyOp(state, setNodeKind('mainRoot', NodeKind.LEAF, hlc(1n, 0n, 'a')))
     // Floating window with a SPLIT root and a LEAF child.
     applyOp(state, setNodeKind('fwRoot', NodeKind.SPLIT, hlc(2n, 0n, 'a')))

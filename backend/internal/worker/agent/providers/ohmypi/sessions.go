@@ -76,8 +76,8 @@ const sessionHeadBytes = 16 * 1024
 
 // storedSessions is Oh My Pi's Provider.ListStoredSessions.
 func storedSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
-	if workingDir == "" {
+	workingDir := q.WorkingDir
+	if strings.TrimSpace(workingDir) == "" {
 		return nil, nil
 	}
 	dir := sessionDir(q, workingDir)

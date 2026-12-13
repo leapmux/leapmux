@@ -2,11 +2,12 @@ import type { Locator } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { POPOVER_CARD_PADDING } from '../../src/styles/popoverTokens'
 import { test } from './fixtures'
+import { openAgentViaAPI } from './helpers/api'
 import { settleFrames } from './helpers/frames'
 import { sendScriptedTurn } from './helpers/scriptedTurn'
 import { selectedText } from './helpers/selection'
 import { waitTimeoutBeforeTestDeadline } from './helpers/testDeadline'
-import { closeComposerMenus, composerEditor, openAgentInfoCard, openAgentViaUI, openPlusMenu, resolvedColor, stableBox } from './helpers/ui'
+import { closeComposerMenus, composerEditor, createAndReopenEmptyWorkspace, openAgentInfoCard, openAgentViaUI, openAppAs, openPlusMenu, resolvedColor, stableBox, tabById } from './helpers/ui'
 
 const HAS_TEXT_RE = /.+/
 
@@ -78,9 +79,11 @@ test.describe('DropdownMenu Popover – Focus and Positioning', () => {
    * that was focused before the popover opened (the trigger button),
    * stealing focus from the editor.
    */
-  test('clicking editor while popover is open should keep editor focused', async ({ page, authenticatedWorkspace, modelScript }) => {
-    // Ensure an agent tab is open
-    await openAgentViaUI(page)
+  test('clicking editor while popover is open should keep editor focused', async ({ page, leapmuxServer, modelScript }) => {
+    await openAppAs(page, leapmuxServer.adminToken)
+    const workspaceId = await createAndReopenEmptyWorkspace(page, 'Popover focus')
+    const agentId = await openAgentViaAPI(leapmuxServer, workspaceId)
+    await expect(tabById(page, agentId)).toBeVisible()
 
     const editor = composerEditor(page)
     await expect(editor).toBeVisible()
@@ -382,13 +385,22 @@ test.describe('agent info card', () => {
 
     // Then the gesture the click rule exists for: drag across the value and
     // confirm the selection survives with the card.
-    const box = await sessionId.boundingBox()
-    expect(box).not.toBeNull()
-    const dragY = box!.y + box!.height / 2
-    await page.mouse.move(box!.x + 2, dragY)
+    await stableBox(sessionId)
+    // A wrapped value can have a gap between lines at the midpoint of
+    // its box. Drag within one rendered line of the session ID.
+    const line = await sessionId.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const first = range.getClientRects()[0]
+      if (!first)
+        throw new Error('The session ID has no visible text.')
+      return { x: first.x, y: first.y + first.height / 2, width: first.width }
+    })
+    await page.mouse.move(line.x + 2, line.y)
     await page.mouse.down()
     for (let i = 1; i <= 5; i++) {
-      await page.mouse.move(box!.x + 2 + ((box!.width - 4) * i) / 5, dragY)
+      await page.mouse.move(line.x + 2 + ((line.width - 4) * i) / 5, line.y)
+      await settleFrames(page)
     }
     await page.mouse.up()
 
@@ -396,6 +408,7 @@ test.describe('agent info card', () => {
     await expect(popover).toBeVisible()
     const selected = await selectedText(page)
     expect(selected.length, 'the drag must leave text selected').toBeGreaterThan(0)
+    await expect(sessionId).toContainText(selected)
   })
 })
 

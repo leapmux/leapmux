@@ -913,11 +913,12 @@ func TestCodexClearContextPublishesTheSwapInOrder(t *testing.T) {
 			close(unsubscribed)
 			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 		}
-		return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-1"},"model":"gpt-5.4"}`)}
+		return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-1"},"cwd":"/work","runtimeWorkspaceRoots":["/work","/second"],"model":"gpt-5.4"}`)}
 	})
 	recorder := &orderRecordingSink{Sink: &agenttest.Sink{}}
 	a.sink = agent.NewProviderServices(recorder)
 	a.threadID = "old-1"
+	a.additionalDirs = []string{"/second"}
 
 	sessionID, err := a.ClearContext()
 
@@ -927,6 +928,7 @@ func TestCodexClearContextPublishesTheSwapInOrder(t *testing.T) {
 	assert.Equal(t, 1, recorder.GoalClears(), "a fresh thread has no goal")
 	<-unsubscribed
 	sent := requests()
+	require.Equal(t, []any{"/work", "/second"}, sent[0].Params["runtimeWorkspaceRoots"])
 	require.Equal(t, []string{"thread/start", "thread/unsubscribe"}, requestMethods(sent))
 	assert.Equal(t, "old-1", sent[1].Params["threadId"])
 }
@@ -963,7 +965,7 @@ func TestCodexClearContextCancelsARunningRetry(t *testing.T) {
 			close(unsubscribed)
 		}
 		if method == "thread/start" {
-			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-1"},"model":"gpt-5.4"}`)}, true
+			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-1"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}, true
 		}
 		return agenttest.RPCReply{}, false
 	}))
@@ -991,7 +993,7 @@ func TestCodexClearContextWithdrawsTheTurnRetryOffer(t *testing.T) {
 		if method == "thread/unsubscribe" {
 			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 		}
-		return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-1"},"model":"gpt-5.4"}`)}
+		return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-1"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}
 	})
 	armRetryableTurn(t, a, sink)
 
@@ -1040,7 +1042,7 @@ func TestCodexClearContextDropsThePendingTurnInput(t *testing.T) {
 		if method == "thread/unsubscribe" {
 			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 		}
-		return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-1"},"model":"gpt-5.4"}`)}
+		return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-1"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}
 	})
 	a.threadID = "old-1"
 	a.pendingStart = newCodexTurnStart("old-1", []map[string]interface{}{{"type": "text", "text": "stale"}}, turnSettings{})

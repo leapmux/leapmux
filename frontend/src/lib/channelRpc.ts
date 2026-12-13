@@ -24,7 +24,7 @@ function inBandChannelError(source: 'rpc' | 'stream', error: RpcError): ChannelE
   const fallback = source === 'rpc'
     ? `RPC error code ${error.code}`
     : `stream error code ${error.code}`
-  return new ChannelError(source, error.message || fallback, { code: error.code })
+  return new ChannelError(source, error.message || fallback, { code: error.code, reason: error.reason })
 }
 
 /**

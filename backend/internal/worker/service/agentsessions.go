@@ -39,7 +39,7 @@ const maxListedSessions = 50
 func registerAgentSessionHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceListAgentSessionsProcedure, dispatchPlain,
 		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.ListAgentSessionsRequest, sender channel.ResponseWriter) {
-			workingDir, err := validate.SanitizePath(r.GetWorkingDir(), svc.HomeDir)
+			workingDir, err := validate.ResolveLiteralPath(r.GetWorkingDir(), svc.HomeDir)
 			if err != nil {
 				sendInvalidArgument(sender, err.Error())
 				return

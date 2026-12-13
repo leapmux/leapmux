@@ -86,6 +86,8 @@ type Service struct {
 	// while removing the swapped-argument one.
 	Config
 
+	scratchMu           sync.Mutex
+	scratchBaseID       worktreeDirectoryID
 	creations           *tabCreationCoordinator
 	archiveObservations archiveObservationTracker
 	semanticEvents      semanticEventCapture
@@ -114,6 +116,8 @@ type Service struct {
 	startBackgroundAgentFn func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error)
 	startTerminalFn        func(context.Context, terminal.Options, terminal.OutputHandler, terminal.ExitHandler) error
 	scanTerminalProcesses  func(context.Context, []string) ([]terminal.TerminalProcesses, error)
+	// commitCreationFn lets tests lose the response after SQLite commits.
+	commitCreationFn func(*sql.Tx) error
 	// beforeAgentCloseTeardownFn holds a close after admission closes in tests.
 	beforeAgentCloseTeardownFn func(string)
 	// beforeAgentRetirementFn holds a close before the subtree transaction in tests.
@@ -743,6 +747,8 @@ type Config struct {
 	// PublishTab and CancelTabPublication use this Worker's captured Hub credential.
 	PublishTab            func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error)
 	CancelTabPublication  func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error)
+	ReserveCheckoutPin    func(context.Context) (*leapmuxv1.ReserveCheckoutPinResponse, error)
+	CheckPinRetirement    func(context.Context, []string) (*leapmuxv1.CheckPinRetirementResponse, error)
 	CheckTabRetirement    func(context.Context, []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error)
 	PlaceNativeAgentTab   func(context.Context, *leapmuxv1.PlaceNativeAgentTabRequest) (*leapmuxv1.PublishedTab, error)
 	RetireNativeAgentTabs func(context.Context, *leapmuxv1.TabIdent) error
@@ -890,6 +896,7 @@ func New(cfg Config) *Service {
 	// string exists -- rather than inside the setter.
 	if seed, ok := userid.New(cfg.SeedRegisteredBy); ok {
 		svc.SetRegisteredBy(seed)
+		svc.inspectScratchInventory(setupContext)
 	}
 	svc.TabPayloads = NewTabPayloadStore(svc.Queries, svc.PrivateEvents, &svc.worktreeLifecycle)
 	svc.browserTabs = newBrowserTabState()
@@ -1043,6 +1050,9 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	}
 	if !live || svc.AgentStartup.closing(opts.AgentID) {
 		return nil, errAgentClosedDuringLaunch
+	}
+	if err := svc.verifyAgentDirectories(ctx, agentDirectories{WorkingDir: opts.WorkingDir, AdditionalDirs: opts.AdditionalDirs, ScratchID: opts.ScratchID}); err != nil {
+		return nil, err
 	}
 	if err := svc.verifyTabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, opts.AgentID, opts.WorkingDir); err != nil {
 		return nil, err
@@ -2347,10 +2357,18 @@ func sendValidationError(sender channel.ResponseWriter, err error) {
 	}
 }
 
-// normalizeWorkingDir resolves the value stored in a tab's working_dir column,
-// for all three tab types. `raw` is whatever the client sent; `fallback` is the
-// dir to use when it sent nothing (the home dir for agents and terminals, the
-// file's own directory for file tabs).
+// sendGitCreationValidationError marks definitive selection failures as editable.
+func sendGitCreationValidationError(sender channel.ResponseWriter, err error) {
+	if errors.Is(err, errGitWorktreeAmbiguous) || errors.Is(err, errSelectedWorktreeChanged) {
+		sendCreationRefused(sender, err.Error())
+		return
+	}
+	sendValidationError(sender, err)
+}
+
+// normalizeWorkingDir resolves the working directory for unpinned tab payloads
+// and Quake terminal addresses. The fallback supplies a directory when the
+// request omits the path or sends only whitespace.
 //
 // The absolute-path requirement is the point of sharing this. A working dir is
 // the one field every branch-context operation hands to `git -C` --
@@ -2363,20 +2381,14 @@ func sendValidationError(sender channel.ResponseWriter, err error) {
 // Refusing at the write point is the same call TabPayloadStore.Register already
 // makes for file_path, applied to the other half of the same lookup.
 //
-// It runs validate.SanitizePath, which is the SAME normalizer every reader of
-// this column applies to the value it looks the column up by. Sharing it is
-// what makes the two agree, and the agreement is load-bearing: SanitizePath
-// cleans, so a write that stored `/repo/` while a read asked for `/repo` matched
-// nothing. For ListAgentSessions that silence is not merely a missing row -- the
-// worker's rows are also the set of handles a live process holds, so an empty
-// answer let the provider's own store offer a session that was already open,
-// and two processes against one session store corrupt it.
+// Quake terminal lookups use the same normalizer. The lookup and the write
+// both clean a path such as `/repo/` to `/repo` so they use the same address.
 //
 // SanitizePath also refuses `..`, which this function used to accept whenever
 // the path was otherwise absolute. That is the same hazard the paragraph above
 // describes, one level down: `/repo/../other` is absolute, so it passed, and it
 // answers for a repository the user never named.
-// The error names the FIELD, because file_path's own guard refuses with the
+// The error identifies the field because file_path's guard refuses with the
 // same "must be absolute" tail: a caller that reads only the tail cannot tell
 // which half of a file-tab registration it broke.
 func normalizeWorkingDir(raw, fallback, homeDir string) (string, error) {

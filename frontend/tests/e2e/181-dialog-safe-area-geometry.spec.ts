@@ -50,9 +50,8 @@ import { openSettingsAt } from './helpers/ui'
  * which is why the availability probes read the TRIGGER.
  */
 async function openNewWorkspaceDialog(page: import('@playwright/test').Page) {
-  const sectionMenu = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]')
+  const sectionMenu = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
   const newWorkspaceItem = page.locator('[data-testid="sidebar-new-workspace"]:visible')
-  const createBtn = page.locator('[data-testid="create-workspace-button"]')
   const toggle = page.getByRole('button', { name: 'Toggle workspaces' })
   const phoneBand = (page.viewportSize()?.width ?? 0) < 640
 
@@ -65,13 +64,10 @@ async function openNewWorkspaceDialog(page: import('@playwright/test').Page) {
     await sectionMenu.click()
     await newWorkspaceItem.click()
   }
-  else if (await toggle.isVisible().catch(() => false)) {
+  else {
     await toggle.click()
     await sectionMenu.click()
     await newWorkspaceItem.click()
-  }
-  else {
-    await createBtn.click()
   }
 
   await expect(page.getByRole('heading', { name: /New workspace/i, level: 2 })).toBeVisible()

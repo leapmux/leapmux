@@ -135,12 +135,64 @@ func (op *creationOperation) runCreationPhase0(ctx context.Context) (gitModeResu
 			return result, err
 		}
 	}
+	if intent.Plan.Mode == gitModeCreateWorktree {
+		selection, err := captureLaunchDirectory(result.WorkingDir)
+		if err != nil {
+			return result, err
+		}
+		result.CreatedDirectory = &selection
+		if pin := intent.Plan.PinnedSource; pin != nil {
+			result.CreatedGitIdentity, err = op.coordinator.svc.readCreatedWorktreeGitIdentity(ctx, result.WorkingDir, intent.Plan.RepoGitDir)
+			if err != nil {
+				result.Rollback.CreatedWorktree = nil
+				return result, err
+			}
+			if !pin.Identity.Git.sameRepository(result.CreatedGitIdentity) {
+				result.Rollback.CreatedWorktree = nil
+				return result, errPinChanged
+			}
+		}
+	}
 	intent.Result = &result
 	if err := op.checkpointPhase0(ctx, result); err != nil {
 		intent.Result = nil
 		return result, err
 	}
 	return result, nil
+}
+
+func (svc *Service) readCreatedWorktreeGitIdentity(ctx context.Context, workingDir, commonGitDir string) (*pinGitIdentity, error) {
+	defer svc.lockGitIndex(commonGitDir)()
+	info, err := queryGitPathInfo(ctx, workingDir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errSelectedWorktreeChanged, err)
+	}
+	return captureCreatedWorktreeGitIdentity(workingDir, info)
+}
+
+func captureCreatedWorktreeGitIdentity(workingDir string, info *gitPathInfo) (*pinGitIdentity, error) {
+	if !info.IsWorktree || !pathutil.SamePath(workingDir, info.TopLevel) {
+		return nil, errSelectedWorktreeChanged
+	}
+	identity, err := capturePinGitIdentity(info)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errSelectedWorktreeChanged, err)
+	}
+	return identity, nil
+}
+
+func (svc *Service) verifyCreatedGitBeforeLaunch(ctx context.Context, result gitModeResult) error {
+	if result.CreatedGitIdentity == nil {
+		return nil
+	}
+	current, err := svc.readCreatedWorktreeGitIdentity(ctx, result.WorkingDir, result.CreatedGitIdentity.CommonDir)
+	if err != nil {
+		return err
+	}
+	if !result.CreatedGitIdentity.matches(current) {
+		return errSelectedWorktreeChanged
+	}
+	return nil
 }
 
 func (op *creationOperation) checkpointPhase0(ctx context.Context, result gitModeResult) error {
@@ -204,6 +256,9 @@ func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *cre
 	}
 	switch plan.Mode {
 	case gitModeCreateWorktree:
+		if err := plan.PinnedSource.verify(ctx); err != nil {
+			return gitModeResult{}, false, err
+		}
 		info, probeErr := queryGitPathInfo(ctx, plan.WorktreePath)
 		if probeErr == nil {
 			if !info.IsWorktree || pathutil.Canonicalize(info.TopLevel) != pathutil.Canonicalize(plan.WorktreePath) || !pathutil.SamePath(info.CommonDir, plan.RepoGitDir) || info.BranchName != plan.BranchName || !matchesBase(plan.WorktreePath, info.HeadSHA) {
@@ -228,6 +283,9 @@ func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *cre
 		worktreeID, err := svc.ensureTrackedWorktreeWith(ctx, plan.WorktreePath, plan.RepoRoot, plan.RepoGitDir, plan.BranchName)
 		return gitModeResult{WorkingDir: plan.WorktreePath, WorktreeID: worktreeID, RepoRoot: plan.RepoRoot, RepoGitDir: plan.RepoGitDir}, true, err
 	case gitModeCreateBranch, gitModeCheckoutBranch:
+		if err := plan.PinnedSource.verify(ctx); err != nil {
+			return gitModeResult{}, false, err
+		}
 		info, err := queryGitPathInfo(ctx, plan.WorkingDir)
 		if err != nil {
 			return gitModeResult{}, false, err
@@ -616,6 +674,25 @@ func (op *creationOperation) validateSavedCheckpoint(ctx context.Context, intent
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	plan := intent.Plan
+	pin := plan.sourcePinForWorkingDir(result.WorkingDir)
+	switch {
+	case plan.Mode == gitModeCreateWorktree && plan.PinnedSource != nil:
+		if result.CreatedGitIdentity == nil || !plan.PinnedSource.Identity.Git.sameRepository(result.CreatedGitIdentity) {
+			return errSelectedWorktreeChanged
+		}
+		defer op.coordinator.svc.lockGitIndex(result.CreatedGitIdentity.CommonDir)()
+	case pin != nil && pin.Identity.Git != nil:
+		defer op.coordinator.svc.lockGitIndex(pin.Identity.Git.CommonDir)()
+	}
+	if err := pin.verify(ctx); err != nil {
+		return err
+	}
+	if result.CreatedDirectory != nil {
+		if err := result.CreatedDirectory.verify(result.WorkingDir); err != nil {
+			return err
+		}
+	}
 	directory, err := os.Stat(result.WorkingDir)
 	if err != nil {
 		return fmt.Errorf("the saved startup directory is unavailable: %w", err)
@@ -641,6 +718,15 @@ func (op *creationOperation) validateSavedCheckpoint(ctx context.Context, intent
 	}
 	if expectedGitDir == "" || !pathutil.SamePath(info.CommonDir, expectedGitDir) {
 		return errors.New("the saved startup directory belongs to a different repository; existing files were kept")
+	}
+	if result.CreatedGitIdentity != nil {
+		current, err := captureCreatedWorktreeGitIdentity(result.WorkingDir, info)
+		if err != nil {
+			return err
+		}
+		if !result.CreatedGitIdentity.matches(current) {
+			return errSelectedWorktreeChanged
+		}
 	}
 	if intent.Plan.Mode == gitModeUseWorktree {
 		selection := intent.Plan.SelectedWorktree

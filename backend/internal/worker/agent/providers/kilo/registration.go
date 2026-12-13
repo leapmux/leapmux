@@ -30,7 +30,7 @@ var kiloLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentP
 // Registration states everything the worker knows about Kilo before any of
 // its agents runs. Kilo shares OpenCode's registration shape.
 func Registration() agent.Registration {
-	return opencode.FamilyRegistration(opencode.FamilyRegistrationSpec{
+	reg := opencode.FamilyRegistration(opencode.FamilyRegistrationSpec{
 		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO,
 		Plugin:       kiloProvider{},
 		Start:        Start,
@@ -39,4 +39,6 @@ func Registration() agent.Registration {
 		EnvModelKey:  "LEAPMUX_KILO_DEFAULT_MODEL",
 		EnvEffortKey: "LEAPMUX_KILO_DEFAULT_EFFORT",
 	})
+	reg.Directories = agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true}
+	return reg
 }

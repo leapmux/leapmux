@@ -402,7 +402,6 @@ describe('exerciseSessionResume', () => {
     expect(resume.picker).toHaveBeenCalledWith(context.page, expect.objectContaining({ sessionId: '/sessions/original.jsonl' }))
     expect(prior.agentSessionId).toBe(resume.priorSessionId)
   })
-
   it('requires the native checkpoint before it closes the original agent', async () => {
     const { context, prior } = scenario()
     const checkpoint = vi.fn(async () => {

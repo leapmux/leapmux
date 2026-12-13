@@ -492,6 +492,7 @@ message InspectBranchDeletionRequest {
   // Reads the live checkout, and for a linked worktree prepares the
   // selection that one later worktree removal can consume.
   bool prepare_worktree_removal = 2;
+  string checkout_pin_id = 3;
 }
 
 message InspectBranchDeletionResponse {
@@ -546,6 +547,7 @@ message InspectWorktreeRemovalResponse {
 // separately with GetGitWorkingTreeState when its active mode needs a warning.
 message InspectBranchChangeRequest {
   string path = 1;             // working directory of the branch group
+  string checkout_pin_id = 2;
 }
 
 message InspectBranchChangeResponse {
@@ -577,6 +579,7 @@ message CheckoutBranchRequest {
   // A local ref, a remote ref with its expected local destination
   // (refs/remotes/origin/foo:refs/heads/foo), or a manually entered short name.
   string branch = 2;
+  string checkout_pin_id = 3;
 }
 
 message CheckoutBranchResponse {}
@@ -587,6 +590,7 @@ message CreateBranchRequest {
   string path = 1;
   string new_branch = 2;
   string base_branch = 3;     // empty = HEAD
+  string checkout_pin_id = 4;
 }
 
 message CreateBranchResponse {}
@@ -608,6 +612,7 @@ message DeleteBranchRequest {
   optional string reviewed_tip = 4;
   // A caller can query this operation after losing the reply.
   string operation_id = 5;
+  string checkout_pin_id = 6;
 }
 
 message DeleteBranchResponse {

@@ -8,7 +8,7 @@ import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { tabKey } from './tab.helpers'
 import { emitAddTab, emitMoveTabToTile, emitRemoveTab } from './tabOps'
-import { useSelectionSweep } from './tabSelection.store'
+import { createTabSelectionStore, useSelectionSweep } from './tabSelection.store'
 
 afterEach(() => setCRDTBridge(null))
 
@@ -50,6 +50,22 @@ function add(id: string, tileId: string) {
 const key = (id: string) => tabKey({ type: TabType.AGENT, id })
 
 describe('tabSelection', () => {
+  it('distinguishes explicit same-key selection from healing', () => {
+    withStores(({ view, metadata, rootTileId }) => {
+      add('real', rootTileId)
+      let active = ''
+      const selection = createTabSelectionStore(view, metadata, (tile) => {
+        active = tile
+      })
+      const tab = view.getAgentTab('real')!
+      selection.setActive(tab)
+      active = ''
+      expect(selection.activeKeyForTile(rootTileId)).toBe(key('real'))
+      expect(active).toBe('')
+      selection.setActive(tab)
+      expect(active).toBe(rootTileId)
+    })
+  })
   describe('setActive', () => {
     it('reads the workspace and tile off the tab itself', () => {
       withStores(({ selection, view, rootTileId }) => {

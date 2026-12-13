@@ -103,23 +103,37 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     }
   }
 
-  const loadSections = async () => {
+  // An archive reply and its lifecycle event can both trigger a refresh.
+  // The caller that expands Archived needs the result of the newest read.
+  let latestSectionLoad: Promise<void>
+  function loadSections(): Promise<void> {
+    const seq = ++sectionSeq
+    const load = readSections(seq)
+    if (seq === sectionSeq)
+      latestSectionLoad = load
+    return load
+  }
+
+  async function readSections(seq: number): Promise<void> {
     const isCurrent = captureLifetime()
     if (!isCurrent())
       return
-    const seq = ++sectionSeq
     sectionStore.setLoading(true)
     try {
       const resp = await sectionClient.listSections({})
-      if (!isCurrent() || seq !== sectionSeq)
+      if (!isCurrent())
         return
+      if (seq !== sectionSeq)
+        return latestSectionLoad
       sectionStore.setError(null)
       sectionStore.setSections(sectionIdentity.stabilize(resp.sections))
       sectionStore.setItems(sectionItemIdentity.stabilize(resp.items))
     }
     catch (err) {
-      if (!isCurrent() || seq !== sectionSeq)
+      if (!isCurrent())
         return
+      if (seq !== sectionSeq)
+        return latestSectionLoad
       sectionStore.setError(formatErrorMessage(err, 'Failed to load sections'))
       showWarnToastUnlessDisconnected('Failed to load sections', err)
     }

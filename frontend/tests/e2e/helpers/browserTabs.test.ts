@@ -35,6 +35,7 @@ const ACTIVE_TAB_CONTEXT = 'page >> [data-working-dir]:not([data-working-dir=""]
 const NEW_TAB_MENU = 'page >> [data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible, [data-testid="collapsed-overflow-button"]:visible.first'
 
 /** The Browser item of the open new-tab menu, as the log spells it. */
+const CONFIRM_BROWSER = 'page >> [data-testid="tab-launcher"]:visible button[type="submit"]'
 const MENU_NEW_BROWSER = 'page >> menu[popover]:visible [data-testid="menu-new-browser"]'
 
 /** The path of the pane of `tabId`, as the log spells it. */
@@ -151,7 +152,7 @@ function fakePage(app: FakeApp): Page {
     },
     click: async () => {
       app.log.push(`click ${path}`)
-      if (path === MENU_NEW_BROWSER && app.nextPane !== undefined)
+      if (path === CONFIRM_BROWSER && app.nextPane !== undefined)
         app.panes.push(...app.panesBeforeNext ?? [], app.nextPane)
       if (path.endsWith('testid=browser-take-control') && !app.refusesControl)
         app.controllers.set(paneIdOf(path), 'user')
@@ -249,6 +250,7 @@ describe('openBrowserTabViaUI', () => {
       `waitFor attached ${ACTIVE_TAB_CONTEXT}`,
       `click ${NEW_TAB_MENU}`,
       `click ${MENU_NEW_BROWSER}`,
+      `click ${CONFIRM_BROWSER}`,
       `to.be.visible ${pane}`,
       `to.be.enabled ${pane} >> testid=browser-reload`,
       `to.have.value ${pane} >> testid=browser-url`,
@@ -914,6 +916,8 @@ describe('browserPaneIds and waitForNewBrowserPaneId', () => {
     const before = new Set(await browserPaneIds(page))
     expect([...before]).toEqual(['tab-1'])
     await openNewBrowserTabMenu(page)
+    expect(await browserPaneIds(page)).toEqual(['tab-1'])
+    await page.locator('[data-testid="tab-launcher"]:visible button[type="submit"]').click()
     await expect(waitForNewBrowserPaneId(page, before, 'custom open message')).resolves.toBe('tab-2')
   })
 })

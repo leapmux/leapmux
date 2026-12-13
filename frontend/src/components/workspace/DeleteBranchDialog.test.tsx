@@ -398,6 +398,45 @@ describe('DeleteBranchDialog', () => {
     expect(screen.queryByText(/file will be closed/)).toBeNull()
   })
 
+  it.each([true, false])('pushes from the exact live subdirectory only when still owned (%s)', async (present) => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({ canPush: true, unpushedCommitCount: 1 }))
+    vi.mocked(workerGit.pushBranch).mockResolvedValue(create(PushBranchResponseSchema))
+    const tab = {
+      ...makeAgentTab('subdirectory'),
+      workingDir: '/repo/subdir',
+      gitToplevel: '/repo',
+    }
+    let live = true
+    const liveTab = vi.fn(() => live ? tab : undefined)
+    renderDialog({
+      tabs: [tab],
+      liveTab,
+      checkoutPinId: 'pin-id',
+    })
+    const push = await screen.findByRole('button', { name: 'Push' })
+    live = present
+    fireEvent.click(push)
+    if (present)
+      await waitFor(() => expect(workerGit.pushBranch).toHaveBeenCalledExactlyOnceWith('w1', { workingDir: '/repo/subdir' }))
+    else
+      expect(workerGit.pushBranch).not.toHaveBeenCalled()
+  })
+
+  it('explains why a pushable pinned checkout needs an owned tab and hides close-tabs when none exist', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({
+      isWorktree: true,
+      canPush: true,
+      unpushedCommitCount: 1,
+      worktreeRemovalForceReasons: ['The worktree has uncommitted or untracked changes'],
+    }))
+    renderDialog({ tabs: [] })
+    const notice = await screen.findByText('Open a tab in this checkout to push changes.')
+    expect(notice).toBeVisible()
+    expect(notice.closest('footer')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Push' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Close tabs, keep worktree' })).toBeNull()
+  })
+
   it('disables worktree deletion until Push and its refresh have settled', async () => {
     const push = deferred<Awaited<ReturnType<typeof workerGit.pushBranch>>>()
     const refresh = deferred<InspectBranchDeletionResponse>()

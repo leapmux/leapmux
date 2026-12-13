@@ -72,7 +72,7 @@ export function createSendOnEnterPlugin(refs: Pick<PluginRefs, 'getDisabled' | '
       key: new PluginKey('send-on-enter'),
       props: {
         handleKeyDown: (view, event) => {
-          if (refs.getDisabled())
+          if (refs.getDisabled() || view.composing || event.isComposing || event.keyCode === 229)
             return false
 
           if (refs.getEnterMode() === 'enter-sends') {

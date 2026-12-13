@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
-import { ACTION_TOAST_MS, dismissNotificationToast, NOTIFICATION_TOAST_MS, showInfoToast, showNotificationToast, showStickyWarnToast, showWarnToast, showWarnToastUnlessDisconnected, showWarnToastWithLoggedCause } from './Toast'
+import { ACTION_TOAST_MS, dismissNotificationToast, NOTIFICATION_TOAST_MS, showInfoToast, showNotificationToast, showStickyWarnToast, showWarningNotificationToast, showWarnToast, showWarnToastUnlessDisconnected, showWarnToastWithLoggedCause } from './Toast'
 
 // The toast host is a runtime global the design system installs; jsdom has no
 // such thing, so stand in for it and record what each helper asked for.
@@ -244,6 +244,34 @@ describe('showStickyWarnToast', () => {
 
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(mounted.isConnected).toBe(false)
+  })
+})
+
+describe('showWarningNotificationToast', () => {
+  it('keeps a retry action available and lets it report another failure', () => {
+    const retry = vi.fn()
+    const content = {
+      id: 'pin:workspace',
+      title: 'Could not pin this checkout',
+      body: 'The Worker is unavailable.',
+      sourceTabTitle: undefined,
+      destination: { label: 'Retry pin', run: retry },
+    }
+    retry.mockImplementation(() => showWarningNotificationToast(content))
+    showWarningNotificationToast(content)
+
+    const first = shown[0]!
+    expect(first.duration).toBe(0)
+    expect(first.el.dataset.variant).toBe('danger')
+    expect(first.el.dataset.notificationId).toBe(content.id)
+    const action = first.el.querySelector<HTMLButtonElement>('[data-toast-action]')!
+    action.click()
+    action.click()
+
+    expect(retry).toHaveBeenCalledOnce()
+    expect(first.el).toHaveAttribute('data-exiting')
+    expect(shown).toHaveLength(2)
+    expect(shown[1]!.duration).toBe(0)
   })
 })
 

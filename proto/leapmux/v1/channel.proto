@@ -293,6 +293,7 @@ enum RpcErrorReason {
   RPC_ERROR_REASON_UNSPECIFIED = 0;
   RPC_ERROR_REASON_NO_DEFAULT_BROWSER = 1;
   RPC_ERROR_REASON_BROWSER_ARCHIVED = 2;
+  RPC_ERROR_REASON_TAB_CREATION_REFUSED = 3;
 }
 
 // The error an inner RPC answered with. `code` is a google.rpc.Code value;

@@ -601,3 +601,126 @@ func TestACPStopKeepsTheSessionSnapshotWhileOutputOwnsTheTurnLock(t *testing.T) 
 		t.Error("the ACP stop did not finish")
 	}
 }
+
+func TestAdditionalDirectoriesHandshake(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"{}", "null", "false", "true", `"yes"`, "[]", "absent"} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+			peer := &handshakePeer{}
+			rig := newHandshakeRig(t, peer, Hooks{}, nil, func(method string) json.RawMessage {
+				if method == MethodInitialize {
+					if value == "absent" {
+						return json.RawMessage(`{"protocolVersion":1}`)
+					}
+					return json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"additionalDirectories":` + value + `}}}`)
+				}
+				return json.RawMessage(`{"sessionId":"ok"}`)
+			})
+			_, err := rig.handshake(agent.Options{WorkingDir: "/work", AdditionalDirs: []string{"/other dir", "/third"}}, acpDefaultSessionConfig)
+			requests := peer.recorded()
+			if value != "{}" {
+				require.ErrorContains(t, err, "additional directories")
+				require.Len(t, requests, 1)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, requests, 2)
+			require.Equal(t, []any{"/other dir", "/third"}, requests[1].Params["additionalDirectories"])
+			require.Equal(t, "/work", requests[1].Params["cwd"])
+		})
+	}
+}
+
+func TestAdditionalDirectoriesAcrossSessions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		method  string
+		session agent.SessionInit
+		argv    bool
+	}{
+		{"load", MethodSessionLoad, agent.ResumeSession("existing"), false},
+		{"resume", MethodSessionResume, agent.ResumeSession("existing"), false},
+		{"argv", MethodSessionResume, agent.ResumeSession("existing"), true},
+		{"fork", MethodSessionLoad, agent.ForkSession("source", "/source"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			peer := &handshakePeer{}
+			rig := newHandshakeRig(t, peer, Hooks{}, nil, func(method string) json.RawMessage {
+				if method == MethodInitialize {
+					if tc.argv {
+						return json.RawMessage(`{"protocolVersion":1}`)
+					}
+					return json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"additionalDirectories":{},"fork":{}}}}`)
+				}
+				if method == MethodSessionNew {
+					return json.RawMessage(`{"sessionId":"replacement"}`)
+				}
+				return json.RawMessage(`{}`)
+			})
+			rig.base.additionalDirsInArgs = tc.argv
+			dirs := []string{"/extra", "/third"}
+			_, err := rig.handshake(agent.Options{WorkingDir: "/primary", AdditionalDirs: dirs, Session: tc.session}, SessionConfig{NewMethod: MethodSessionNew, ResumeMethod: tc.method, ForkRequiresLoad: tc.session.IsFork()})
+			if tc.session.IsFork() {
+				require.ErrorContains(t, err, "forks do not support")
+				require.Len(t, peer.recorded(), 1)
+				require.Equal(t, MethodInitialize, peer.recorded()[0].Method)
+				return
+			}
+			require.NoError(t, err)
+			dirs[1] = "/changed"
+			_, err = rig.base.ClearContext()
+			require.NoError(t, err)
+			var seen []string
+			for _, r := range peer.recorded() {
+				if r.Method != tc.method && r.Method != MethodSessionNew {
+					continue
+				}
+				seen = append(seen, r.Method)
+				if tc.argv {
+					require.NotContains(t, r.Params, "additionalDirectories")
+				} else {
+					require.Equal(t, []any{"/extra", "/third"}, r.Params["additionalDirectories"])
+				}
+			}
+			require.Equal(t, []string{tc.method, MethodSessionNew}, seen)
+		})
+	}
+}
+
+func TestAdditionalDirectoriesAreRenegotiatedAfterRestart(t *testing.T) {
+	t.Parallel()
+	for _, resumeMethod := range []string{MethodSessionLoad, MethodSessionResume} {
+		t.Run(resumeMethod, func(t *testing.T) {
+			t.Parallel()
+			config := SessionConfig{NewMethod: MethodSessionNew, ResumeMethod: resumeMethod}
+			opts := agent.Options{WorkingDir: "/work", AdditionalDirs: []string{"/extra"}}
+			originalPeer := &handshakePeer{}
+			first := newHandshakeRig(t, originalPeer, Hooks{}, nil, func(method string) json.RawMessage {
+				if method == MethodInitialize {
+					return json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"additionalDirectories":{}}}}`)
+				}
+				return json.RawMessage(`{"sessionId":"stored"}`)
+			})
+			session, err := first.handshake(opts, config)
+			require.NoError(t, err)
+			require.Len(t, originalPeer.recorded(), 2)
+			require.Equal(t, []any{"/extra"}, originalPeer.recorded()[1].Params["additionalDirectories"])
+			first.base.Stop()
+
+			restartedPeer := &handshakePeer{}
+			restarted := newHandshakeRig(t, restartedPeer, Hooks{}, nil, func(string) json.RawMessage {
+				return json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}`)
+			})
+			opts.Session = agent.ResumeSession(session.SessionID)
+			resumed, err := restarted.handshake(opts, config)
+			require.ErrorContains(t, err, "did not advertise ACP additional directories")
+			require.Nil(t, resumed)
+			require.Len(t, restartedPeer.recorded(), 1)
+			require.Equal(t, MethodInitialize, restartedPeer.recorded()[0].Method)
+			require.Zero(t, restarted.sink.StatusActiveCount())
+		})
+	}
+}

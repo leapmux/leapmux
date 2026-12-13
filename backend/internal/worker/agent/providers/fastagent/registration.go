@@ -38,10 +38,11 @@ var bypassPermissionsGroup = agent.SelectGroup(contracts.FastagentOptionBypassPe
 // therefore restarts the agent; the mode axis still selects configured agents.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT,
-		Plugin:   fastagentProvider{},
-		Start:    Start,
-		Locator:  fastagentLocator,
+		Directories: agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true},
+		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT,
+		Plugin:      fastagentProvider{},
+		Start:       Start,
+		Locator:     fastagentLocator,
 		// Models are whatever the launch `--model` names; fast-agent routes the
 		// string through its own model database and reports no catalog.
 		DefaultModels: nil,

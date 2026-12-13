@@ -96,7 +96,7 @@ func TestInitiatePlanExecutionRestart_ClearsPendingControlRequests(t *testing.T)
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-plan")
 	require.NoError(t, err)
 
-	require.NoError(t, svc.initiatePlanExecutionRestart("agent-plan", contracts.ClaudeModeDefault, dbAgent))
+	require.NoError(t, svc.initiatePlanExecutionRestart(dbAgent.ID, contracts.ClaudeModeDefault))
 
 	assertControlRequestsCleared(t, ctx, svc, w, "agent-plan", requestID)
 }

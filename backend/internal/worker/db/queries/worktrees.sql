@@ -88,25 +88,27 @@ WHERE w.deleted_at IS NULL
   );
 
 -- name: ListLiveTabWorkingDirs :many
-SELECT l.tab_type, l.tab_id, l.user_id, l.working_dir, p.payload
+SELECT l.tab_type, l.tab_id, l.user_id, l.working_dir, p.payload,
+       CAST(COALESCE(a.additional_dirs, '[]') AS TEXT) AS additional_dirs
 FROM tab_locations l
+LEFT JOIN agents a ON a.id = l.tab_id AND l.tab_type = sqlc.arg(agent_tab_type)
 LEFT JOIN worker_tab_payloads p
   ON p.tab_type = l.tab_type AND p.tab_id = l.tab_id AND p.user_id = l.user_id;
 
 -- name: ListRetiringTabWorkingDirs :many
-SELECT c.tab_type, c.tab_id, c.user_id, a.working_dir, CAST(NULL AS BLOB) AS payload
+SELECT c.tab_type, c.tab_id, c.user_id, a.working_dir, CAST(NULL AS BLOB) AS payload, a.additional_dirs
 FROM tab_creations c
 JOIN agents a ON c.tab_type = sqlc.arg(agent_tab_type) AND a.id = c.tab_id
 WHERE c.worker_id = sqlc.arg(worker_id)
   AND (c.teardown_pending OR c.state = sqlc.arg(cancel_requested_state)) AND a.closed_at IS NOT NULL
 UNION ALL
-SELECT c.tab_type, c.tab_id, c.user_id, t.working_dir, NULL
+SELECT c.tab_type, c.tab_id, c.user_id, t.working_dir, NULL, '[]'
 FROM tab_creations c
 JOIN terminals t ON c.tab_type = sqlc.arg(terminal_tab_type) AND t.id = c.tab_id
 WHERE c.worker_id = sqlc.arg(worker_id)
   AND (c.teardown_pending OR c.state = sqlc.arg(cancel_requested_state)) AND t.closed_at IS NOT NULL
 UNION ALL
-SELECT c.tab_type, c.tab_id, c.user_id, '', c.teardown_payload
+SELECT c.tab_type, c.tab_id, c.user_id, '', c.teardown_payload, '[]'
 FROM tab_creations c
 WHERE c.worker_id = sqlc.arg(worker_id) AND c.teardown_payload IS NOT NULL
   AND (c.teardown_pending OR c.state = sqlc.arg(cancel_requested_state));

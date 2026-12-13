@@ -12,11 +12,11 @@ import { isStoredMessageSeq, nativeMessagesHoldingText, readNativeMessageSnapsho
 import { nativeAgentById, selectedAgentTab } from './nativeScenario'
 import { retryUntilPass } from './retryUntilPass'
 import { uniqueMarker } from './shellArguments'
-import { assistantBubbles, openMenu, openNewAgentDialog, setWorkingDir, waitForWorker } from './ui'
+import { assistantBubbles, openAgentLauncher, openMenu, setWorkingDir, waitForWorker } from './ui'
 
 const RESUME_MARKER = /^[a-f0-9]{32}$/
 
-/** The base test ID of the session menu in the New Agent dialog. */
+/** The base test ID of the session menu in the Agent launcher. */
 const SESSION_MENU = 'session-select-menu'
 
 /**
@@ -38,7 +38,7 @@ const TYPE_A_HANDLE_ROW = new RegExp(`^(?:${escapeRegExp(typeAHandleLabel(false)
  */
 export type StoredSessionList = 'by-id' | 'sole-session'
 
-/** Locate the session menu of the New Agent dialog. */
+/** Locate the session menu of the Agent launcher. */
 export function sessionMenu(dialog: Locator): Locator {
   return dialog.getByTestId(SESSION_MENU)
 }
@@ -49,15 +49,14 @@ export function sessionMenuTrigger(dialog: Locator): Locator {
 }
 
 /**
- * Open the New Agent dialog for `provider` in `workingDir`, and return the dialog.
+ * Open the Agent launcher for `provider` in `workingDir`, and return the dialog.
  * The dialog opens an agent of `provider` there, so the directory is a `ProviderWorkingDir` as for every native open.
  */
 export async function openNewAgentFor(page: Page, provider: AgentProvider, workingDir: ProviderWorkingDir): Promise<Locator> {
   if (!workingDir)
-    throw new Error('The New Agent dialog requires a working directory.')
-  await openNewAgentDialog(page)
+    throw new Error('The Agent launcher requires a working directory.')
+  const dialog = await openAgentLauncher(page)
   await waitForWorker(page)
-  const dialog = page.getByRole('dialog')
   await dialog.getByTestId('agent-provider-selector-trigger').click()
   await page.getByTestId(`agent-provider-option-${provider}`).click()
   await setWorkingDir(page, workingDir)
@@ -107,11 +106,11 @@ export async function openStoredSessionRow(dialog: Locator, sessionId: string, l
 export async function createFromSessionRow(dialog: Locator, row: Locator, sessionId: string): Promise<void> {
   await row.click()
   await expect(sessionMenuTrigger(dialog)).toHaveAttribute('data-value', sessionId)
-  await dialog.getByRole('button', { name: 'Create' }).click()
-  await expect(dialog.getByRole('heading', { name: 'New Agent' })).toBeHidden()
+  await dialog.getByRole('button', { name: 'Open without sending' }).click()
+  await expect(dialog).toBeHidden()
 }
 
-/** Reopen the stored session `sessionId` of `workingDir` through the session menu of the New Agent dialog. */
+/** Reopen the stored session `sessionId` of `workingDir` through the session menu of the Agent launcher. */
 export async function reopenFromSessionPicker(page: Page, options: {
   provider: AgentProvider
   workingDir: ProviderWorkingDir

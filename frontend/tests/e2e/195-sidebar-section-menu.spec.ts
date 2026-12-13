@@ -1,15 +1,17 @@
-import type { Locator, Page } from '@playwright/test'
+import type { APIResponse, Locator, Page } from '@playwright/test'
 import type { ListSectionsResponse } from '../../src/generated/proto/leapmux/v1/section_pb'
-import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
+import { randomUUID } from 'node:crypto'
+import { renameSync } from 'node:fs'
 import { expect } from '@playwright/test'
 import { deferred } from '~/test-support/async'
 import { frontendRoot } from '~/test-support/sourceTree'
-import { ListSectionsResponseSchema } from '../../src/generated/proto/leapmux/v1/section_pb'
-import { MoveWorkspaceRequestSchema } from '../../src/generated/proto/leapmux/v1/workspace_pb'
+import { WS_USER_EVENTS_ROUTE } from '../../src/generated/contracts/wire'
 import { test } from './fixtures'
-import { callHub, deleteWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
-import { finishCleanup, withCleanup } from './helpers/cleanup'
-import { activeWorkspaceRow, archiveWorkspaceViaUI, clickRowMenuItem, clickWorkspaceMenuItem, expandSidebarSection, expandWorkspaceRow, fillWorkspaceTitle, openRowMenu, setWorkingDir, sidebarSectionHeader, submitNewWorkspaceDialog, waitForWorker, workspaceRow } from './helpers/ui'
+import { callHub, deleteWorkspaceViaAPI, listWorkspacesViaAPI, openAgentViaAPI } from './helpers/api'
+import { withCleanup } from './helpers/cleanup'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { retryUntilPass } from './helpers/retryUntilPass'
+import { activeWorkspaceId, activeWorkspaceRow, archiveWorkspaceViaUI, branchGroupRow, clickRowMenuItem, clickWorkspaceMenuItem, expandWorkspaceRow, fillWorkspaceTitle, openRowMenu, sidebarSectionHeader, submitNewWorkspaceDialog, visibleLauncher, waitForWorker, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { createGitRepo } from './helpers/worktree'
 
@@ -83,20 +85,164 @@ test.describe('sidebar section menu', () => {
       await repoRow.click()
     }).toPass()
 
-    await expect(page.getByRole('heading', { name: 'New Workspace' })).toBeVisible()
-    // The worker the repository is on, not "pick one".
-    await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')
-    // The seeded path-info snapshot means the git options paint on the FIRST
-    // render rather than after a probe round trip.
+    const confirmation = page.getByRole('dialog', { name: 'New workspace' })
+    await expect(confirmation.getByLabel('Pin this checkout')).not.toBeChecked()
+    await fillWorkspaceTitle(page, 'Repository seed')
+    await submitNewWorkspaceDialog(page, 'Repository seed')
+    await waitForWorker(page)
+    await expect(page.getByTestId('tab')).toHaveCount(0)
     await expect(page.getByLabel('Use current state')).toBeVisible()
   })
 
-  test('the archived section menu opens while the section is COLLAPSED', async ({ page, authenticatedWorkspace }) => {
-    await archiveWorkspaceViaUI(page, authenticatedWorkspace.workspaceId)
+  test('retries a definite checkout pin refusal without creating another workspace or opening a tab', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const { hubUrl, adminToken: cookie, dataDir } = leapmuxServer
+    const repo = createGitRepo(dataDir, 'retry-pin')
+    const title = `Retry pin ${randomUUID()}`
+    await openAgentViaAPI(leapmuxServer, authenticatedWorkspace.workspaceId, repo)
+    await page.reload()
+    const repoRow = sectionMenuPopover(page, 'workspaces_in_progress')
+      .getByTestId('sidebar-new-workspace-repo')
+      .filter({ hasText: 'retry-pin' })
+    await expect(async () => {
+      await openSectionMenu(page, 'workspaces_in_progress', repoRow)
+      await repoRow.click()
+    }).toPass()
+    const confirmation = page.getByRole('dialog', { name: 'New workspace' })
+    await confirmation.getByLabel('Pin this checkout').check()
+    await fillWorkspaceTitle(page, title)
+    const matching = async () => (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title)
+    await withCleanup(async () => {
+      renameSync(repo, `${repo}-temporarily-missing`)
+      const retry = page.getByRole('button', { name: 'Retry pin', exact: true })
+      try {
+        await submitNewWorkspaceDialog(page, title)
+        await expect(retry).toBeVisible()
+      }
+      finally {
+        renameSync(`${repo}-temporarily-missing`, repo)
+      }
+      const workspaceId = await activeWorkspaceId(page)
+      await expect(page.getByTestId('tab')).toHaveCount(0)
+      await retry.click()
+      await expect(branchGroupRow(page).getByLabel('Pinned')).toBeVisible()
+      expect((await matching()).map(row => row.id)).toEqual([workspaceId])
+      await expect(page.getByTestId('tab')).toHaveCount(0)
+    }, async () => {
+      for (const row of await matching())
+        await deleteWorkspaceViaAPI(hubUrl, cookie, row.id)
+    })
+  })
 
-    // Archiving auto-expands the section; collapse it again so the menu is
-    // asked for from the state the section actually ships in.
-    await sidebarSectionHeader(page, 'workspaces_archived').click()
+  for (const delay of ['receipt', 'projection'] as const) {
+    test(`pins a new workspace after selection changes during the ${delay} delay`, async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+      const { hubUrl, adminToken: cookie, dataDir, workerId } = leapmuxServer
+      const repoName = `pin-selection-${delay}`
+      const repo = createGitRepo(dataDir, repoName)
+      await openAgentViaAPI(leapmuxServer, authenticatedWorkspace.workspaceId, repo)
+      const other = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Intervening workspace')
+      const cli = delay === 'receipt'
+        ? await mintCLITokenForAdmin(leapmuxServer)
+        : undefined
+      const releaseReceipt = deferred<void>()
+      let holdProjection = false
+      const held: Array<() => void> = []
+      await page.routeWebSocket(url => url.pathname === WS_USER_EVENTS_ROUTE, (client) => {
+        const hub = client.connectToServer()
+        hub.onMessage((message) => {
+          if (holdProjection)
+            held.push(() => client.send(message))
+          else
+            client.send(message)
+        })
+      })
+      if (delay === 'receipt') {
+        await page.route('**/leapmux.v1.WorkspaceService/CreateWorkspace', async (route) => {
+          const response = await route.fetch()
+          await releaseReceipt.promise
+          await route.fulfill({ response })
+        })
+      }
+      await page.reload()
+      await waitForWorkspaceReady(page)
+
+      const title = `Keep the pin ${randomUUID()}`
+      const matching = async () => (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title)
+      const repoRow = sectionMenuPopover(page, 'workspaces_in_progress')
+        .getByTestId('sidebar-new-workspace-repo')
+        .filter({ hasText: repoName })
+
+      try {
+        await expect(async () => {
+          await openSectionMenu(page, 'workspaces_in_progress', repoRow)
+          await repoRow.click()
+        }).toPass()
+        const dialog = page.getByRole('dialog', { name: 'New workspace' })
+        await dialog.getByLabel('Pin this checkout').check()
+        await fillWorkspaceTitle(page, title)
+        holdProjection = delay === 'projection'
+        await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+        const id = await retryUntilPass(async () => {
+          const rows = await matching()
+          expect(rows).toHaveLength(1)
+          return rows[0]!.id
+        })
+
+        if (cli) {
+          await expect(dialog).toBeVisible()
+          await runCLI(cli, ['tab', 'reveal', other.agentIds[0]!])
+        }
+        else {
+          await expect(dialog).toBeHidden()
+          await expect(workspaceRow(page, id)).toHaveAttribute('data-active', 'true')
+          await expect(visibleLauncher(page)).toHaveCount(0)
+          await workspaceRowTitle(page, other.workspaceId).click()
+        }
+        await expect(workspaceRow(page, other.workspaceId)).toHaveAttribute('data-active', 'true')
+        releaseReceipt.resolve()
+        holdProjection = false
+        for (const deliver of held.splice(0))
+          deliver()
+        await expect(dialog).toBeHidden()
+
+        const contents = () => callHub<{
+          state?: { tabs?: Record<string, unknown>, workspaces?: Record<string, { pins?: Record<string, { workerId: string }> }> }
+        }>(hubUrl, 'UserCRDT/GetMaterialized', {
+          workspaceIds: [id],
+        }, { cookie, operation: 'verify the confirmed checkout pin' })
+        const confirmed = await retryUntilPass(async () => {
+          const { state } = await contents()
+          expect(Object.values(state?.workspaces?.[id]?.pins ?? {}).map(pin => pin.workerId)).toEqual([workerId])
+          return state
+        })
+        expect(Object.keys(confirmed?.tabs ?? {})).toEqual([])
+        expect((await matching()).map(row => row.id)).toEqual([id])
+        await expect(workspaceRow(page, other.workspaceId)).toHaveAttribute('data-active', 'true')
+      }
+      finally {
+        releaseReceipt.resolve()
+        holdProjection = false
+        for (const deliver of held)
+          deliver()
+        for (const row of await matching())
+          await deleteWorkspaceViaAPI(hubUrl, cookie, row.id)
+      }
+    })
+  }
+
+  async function archiveAndCollapse(page: Page, workspaceId: string) {
+    await archiveWorkspaceViaUI(page, workspaceId)
+    const section = sidebarSectionHeader(page, 'workspaces_archived')
+    // The header can appear before the move finishes. The row menu replaces
+    // the loading spinner after the archive callback expands the section.
+    await expect(section.getByTestId(`workspace-item-${workspaceId}`).getByTestId('workspace-row-menu-trigger')).toBeAttached()
+    await expect(section).not.toHaveAttribute('data-closed', '')
+    await section.getByTestId('section-header-workspaces_archived-summary').click()
+    await expect(section).toHaveAttribute('data-closed', '')
+    return section
+  }
+
+  test('the archived section menu opens while the section is COLLAPSED', async ({ page, authenticatedWorkspace }) => {
+    await archiveAndCollapse(page, authenticatedWorkspace.workspaceId)
 
     const popover = await openSectionMenu(page, 'workspaces_archived', 'Unarchive all')
     await expect(popover.getByRole('menuitem', { name: 'Empty archive...', exact: true })).toBeVisible()
@@ -111,14 +257,7 @@ test.describe('sidebar section menu', () => {
   // follows. jsdom cannot show this: a collapsed body is `visibility: hidden`
   // inside a zero-height row, which only a real layout produces.
   test('Filter workspaces expands the section it belongs to', async ({ page, authenticatedWorkspace }) => {
-    await archiveWorkspaceViaUI(page, authenticatedWorkspace.workspaceId)
-    // Archiving auto-expands the section; collapse it again. `data-closed` is
-    // the section's own state -- a collapsed BODY still reports a box, so the
-    // rows inside it are not a usable signal here.
-    const section = sidebarSectionHeader(page, 'workspaces_archived')
-    // The SUMMARY row is the toggle; the pane around it is not.
-    await section.getByTestId('section-header-workspaces_archived-summary').click()
-    await expect(section).toHaveAttribute('data-closed', '')
+    const section = await archiveAndCollapse(page, authenticatedWorkspace.workspaceId)
 
     // By its test id, not by role: this row is a `menuitemcheckbox`, so the
     // `menuitem` lookup the other items use never matches it.
@@ -237,99 +376,148 @@ test.describe('sidebar section menu', () => {
   })
 })
 
-test('keeps a new workspace selected while its custom-section move waits', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
-  const { hubUrl, adminToken: cookie, dataDir } = leapmuxServer
+test('retries and reveals a workspace created from a collapsed filtered section', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const { hubUrl, adminToken: cookie } = leapmuxServer
   const sectionName = 'Creation publication'
-  const title = 'Published section workspace'
+  const title = `Published section ${randomUUID()}`
+  const query = 'different-workspace'
   let sectionId: string | undefined
-  let workspaceId: string | undefined
-  let releaseMove: (() => void) | undefined
-  const sectionSnapshot = deferred<ListSectionsResponse>()
-  const stopRoutes = deferred<void>()
+  let staleList: APIResponse | undefined
+  let serveStaleList = false
+  let holdProjection = false
+  const { promise: sectionsReleased, resolve: releaseSections } = deferred<void>()
+  let holdSections = false
+  const pendingProjection: Array<() => void> = []
+  const releaseProjection = () => {
+    holdProjection = false
+    for (const deliver of pendingProjection.splice(0))
+      deliver()
+  }
+  const requests: Uint8Array[] = []
+  const moves: string[] = []
+  const listRoute = '**/leapmux.v1.WorkspaceService/ListWorkspaces'
+  const sectionRoute = '**/leapmux.v1.SectionService/ListSections'
+  await page.routeWebSocket(url => url.pathname === WS_USER_EVENTS_ROUTE, (client) => {
+    const hub = client.connectToServer()
+    hub.onMessage((message) => {
+      if (holdProjection)
+        pendingProjection.push(() => client.send(message))
+      else
+        client.send(message)
+    })
+  })
+  await page.route(listRoute, async (route) => {
+    if (serveStaleList && staleList) {
+      serveStaleList = false
+      await route.fulfill({ response: staleList })
+    }
+    else if (!requests.length) {
+      const response = await route.fetch()
+      staleList = response
+      await route.fulfill({ response })
+    }
+    else {
+      await route.continue()
+    }
+  })
+  await page.route(sectionRoute, async (route) => {
+    if (holdSections)
+      await sectionsReleased
+    await route.continue()
+  })
+  await page.route('**/leapmux.v1.WorkspaceService/CreateWorkspace', async (route) => {
+    requests.push(route.request().postDataBuffer()!)
+    if (requests.length === 1) {
+      const response = await route.fetch()
+      expect(response.ok()).toBe(true)
+      await route.abort('connectionreset')
+    }
+    else {
+      await route.continue()
+    }
+  })
+  page.on('request', (request) => {
+    if (request.url().endsWith('/leapmux.v1.WorkspaceService/MoveWorkspace'))
+      moves.push(request.url())
+  })
+
   await withCleanup(async () => {
     const created = await callHub<{ section?: { id?: string } }>(hubUrl, 'SectionService/CreateSection', { name: sectionName, sidebar: 'SIDEBAR_LEFT' }, { cookie, operation: 'create a section for publication acceptance' })
     sectionId = created.section?.id
     if (!sectionId)
       throw new Error('The Hub returned no section identity.')
-    const repoDir = createGitRepo(dataDir, 'section-publication-workspace')
     await page.reload()
     await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toBeVisible()
     const custom = page.locator('[data-testid="section-header-workspaces_custom"]:visible').filter({ hasText: sectionName }).first()
     await expect(custom).toBeVisible()
-    await expandSidebarSection(custom)
-    const gate = new Promise<void>((resolve) => {
-      releaseMove = resolve
-    })
-    let receiveMove!: (id: string) => void
-    const moveRequest = new Promise<string>((resolve) => {
-      receiveMove = resolve
-    })
-    await page.route('**/leapmux.v1.WorkspaceService/MoveWorkspace', async (route) => {
-      const body = route.request().postDataBuffer()
-      if (!body)
-        throw new Error('The section move has no request body.')
-      const request = route.request().headers()['content-type']?.includes('json')
-        ? fromJsonString(MoveWorkspaceRequestSchema, body.toString('utf8'))
-        : fromBinary(MoveWorkspaceRequestSchema, new Uint8Array(body))
-      if (request.sectionId !== sectionId) {
-        await route.continue()
-        return
-      }
-      workspaceId = request.workspaceId
-      receiveMove(request.workspaceId)
-      await gate
-      await route.continue()
-    })
-    await page.route('**/leapmux.v1.SectionService/ListSections', async (route) => {
-      const admitted = await Promise.race([
-        moveRequest.then(() => true),
-        stopRoutes.promise.then(() => false),
-      ])
-      if (!admitted) {
-        await route.abort()
-        return
-      }
-      const response = await route.fetch()
-      const body = await response.body()
-      const snapshot = response.headers()['content-type']?.includes('json')
-        ? fromJsonString(ListSectionsResponseSchema, body.toString('utf8'))
-        : fromBinary(ListSectionsResponseSchema, new Uint8Array(body))
-      await route.fulfill({ response })
-      sectionSnapshot.resolve(snapshot)
-    })
     const trigger = custom.getByTestId('sidebar-section-menu-workspaces_custom')
-    const item = page.locator('[data-testid="sidebar-section-menu-workspaces_custom-popover"]:visible').first().getByRole('menuitem', { name: /^New workspace\.\.\./ })
-    await clickRowMenuItem(null, trigger, item)
-    await waitForWorker(page)
+    const popover = page.locator('[data-testid="sidebar-section-menu-workspaces_custom-popover"]:visible').first()
+    await clickRowMenuItem(null, trigger, popover.getByTestId('sidebar-filter-workspaces'))
+    const filter = page.getByTestId(`workspace-filter-${sectionId}`).filter({ visible: true })
+    await filter.fill(query)
+    await custom.getByTestId('section-header-workspaces_custom-summary').click()
+    await expect(custom).toHaveAttribute('data-closed', '')
+    await clickRowMenuItem(null, trigger, popover.getByRole('menuitem', { name: /^New workspace\.\.\./ }))
     await fillWorkspaceTitle(page, title)
-    await setWorkingDir(page, repoDir)
-    await submitNewWorkspaceDialog(page, title)
-    workspaceId = await moveRequest
+    holdProjection = true
+    const dialog = page.getByRole('dialog', { name: 'New workspace' })
+    await dialog.locator('form').evaluate((form: HTMLFormElement) => {
+      form.requestSubmit()
+      form.requestSubmit()
+    })
+    const retry = dialog.getByRole('button', { name: 'Retry same creation' })
+    await expect(retry).toBeVisible()
+    expect(requests).toHaveLength(1)
+    expect(staleList).toBeDefined()
+    serveStaleList = true
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/leapmux.v1.WorkspaceService/ListWorkspaces')),
+      page.waitForResponse(response => response.url().endsWith('/leapmux.v1.SectionService/ListSections')),
+      dialog.getByRole('button', { name: 'Refresh list' }).click(),
+    ])
+    await expect(retry).toBeVisible()
+    holdSections = true
+    await retry.click()
+    await expect(dialog).toBeHidden()
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toEqual(requests[0])
+    await expect(page.getByRole('button', { name: 'Retry load' })).toBeVisible()
+
+    const rows = (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title)
+    expect(rows).toHaveLength(1)
+    const workspaceId = rows[0]!.id
+    const snapshot = await callHub<ListSectionsResponse>(hubUrl, 'SectionService/ListSections', {}, { cookie, operation: 'check the first workspace assignment' })
+    expect(snapshot.items.find(item => item.workspaceId === workspaceId)?.sectionId).toBe(sectionId)
+    releaseProjection()
+    await expect(visibleLauncher(page)).toBeVisible()
+    await expect(custom).toHaveAttribute('data-closed', '')
+
+    holdSections = false
+    releaseSections()
+    const notice = page.getByRole('status').filter({ hasText: 'The section filter hides the new workspace.' })
+    await expect(notice).toBeVisible()
+    await expect(custom).not.toHaveAttribute('data-closed', '')
+    await expect(filter).toHaveValue(query)
+    await expect(workspaceRow(page, workspaceId)).toHaveCount(0)
+    await notice.getByRole('button', { name: 'Reveal' }).click()
+    await expect(filter).toHaveValue('')
     await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
-    // Default-section membership is implicit until the move stores an assignment.
-    const snapshot = await sectionSnapshot.promise
-    expect(snapshot.sections.some(section => section.id === sectionId)).toBe(true)
-    expect(snapshot.items.find(item => item.workspaceId === workspaceId)?.sectionId).not.toBe(sectionId)
-    await expect(activeWorkspaceRow(page)).toContainText(title)
-    const moved = page.waitForResponse(response => response.url().endsWith('/leapmux.v1.WorkspaceService/MoveWorkspace') && response.ok())
-    releaseMove!()
-    await moved
+    await expect(custom.locator('..')).toContainText(title)
+    await expect(page.getByTestId('tab')).toHaveCount(0)
+    expect(moves).toEqual([])
+
+    await page.reload()
+    await waitForWorkspaceReady(page)
+    expect(await activeWorkspaceId(page)).toBe(workspaceId)
     await expect(custom.locator('..')).toContainText(title)
     await expect(activeWorkspaceRow(page)).toContainText(title)
+    await expect(page.getByTestId('tab')).toHaveCount(0)
   }, async () => {
-    stopRoutes.resolve()
-    releaseMove?.()
-    await finishCleanup([
-      ...(workspaceId
-        ? [
-            deleteWorkspaceViaAPI(hubUrl, cookie, workspaceId),
-          ]
-        : []),
-      ...(sectionId
-        ? [
-            callHub(hubUrl, 'SectionService/DeleteSection', { sectionId }, { cookie, operation: 'delete the publication acceptance section' }),
-          ]
-        : []),
-    ])
+    releaseProjection()
+    releaseSections()
+    for (const row of (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title))
+      await deleteWorkspaceViaAPI(hubUrl, cookie, row.id)
+    if (sectionId)
+      await callHub(hubUrl, 'SectionService/DeleteSection', { sectionId }, { cookie, operation: 'delete the publication acceptance section' })
   })
 })
