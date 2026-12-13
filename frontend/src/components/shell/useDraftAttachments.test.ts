@@ -89,8 +89,8 @@ describe('useDraftAttachments', () => {
     expect(await state.addFiles([pdf, img])).toBe(2)
     expect(state.incompatibleAttachments()).toHaveLength(0)
 
-    // Codex does not support PDF attachments.
-    setProvider(AgentProvider.CODEX)
+    // Command Code does not support PDF attachments.
+    setProvider(AgentProvider.COMMAND_CODE)
     expect(state.incompatibleAttachments().map(a => a.filename)).toEqual(['spec.pdf'])
 
     state.removeUnsupported()

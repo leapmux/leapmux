@@ -470,7 +470,7 @@ describe('AgentLaunchFields startup options', () => {
   })
 
   it('supports attachment-only submit, blocks incompatible attachments after provider switch, and never submits on remove click', async () => {
-    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.COMMAND_CODE]))
     const launch = testLaunch('agent', 'w-1', '/tmp')
     renderDialog(undefined, launch)
 
@@ -491,9 +491,9 @@ describe('AgentLaunchFields startup options', () => {
     await waitFor(() => expect(screen.getAllByTestId('attachment-pill')).toHaveLength(2))
     expect(screen.getByTestId('launch-agent')).toHaveTextContent('Send')
 
-    // Switch to Codex (no PDF support) -> submit blocks until unsupported file is removed.
+    // Switch to Command Code (no PDF support) -> submit blocks until unsupported file is removed.
     fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
-    fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`))
+    fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.COMMAND_CODE}`))
     expect(await screen.findByTestId('launcher-incompatible-attachments')).toBeInTheDocument()
     expect(screen.getByTestId('launch-agent')).toBeDisabled()
 
@@ -506,7 +506,7 @@ describe('AgentLaunchFields startup options', () => {
     fireEvent.click(screen.getByTestId('launch-agent'))
     await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
     expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
-      agentProvider: AgentProvider.CODEX,
+      agentProvider: AgentProvider.COMMAND_CODE,
       initialAttachments: [
         expect.objectContaining({ filename: 'img.png', mimeType: 'image/png' }),
       ],

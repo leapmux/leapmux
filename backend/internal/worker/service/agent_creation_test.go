@@ -119,7 +119,7 @@ func TestOpenAgent_InitialAttachments(t *testing.T) {
 
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
 			WorkingDir:    repoDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE,
 			InitialAttachments: []*leapmuxv1.Attachment{
 				{
 					Filename: "spec.pdf",

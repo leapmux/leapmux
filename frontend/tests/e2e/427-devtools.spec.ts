@@ -28,7 +28,7 @@ import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { isInsideDirectory } from './helpers/runRoot'
 import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { appMenuTrigger, expandSidebarSection, loginViaToken, openNewTerminalDialog, openWorkspace, pickMenuOption, setWorkingDir, sidebarSectionHeader, tabById, terminalTabs } from './helpers/ui'
+import { appMenuTrigger, expandSidebarSection, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, setWorkingDir, sidebarSectionHeader, tabById, terminalTabs } from './helpers/ui'
 import { listTerminalsViaAPI } from './helpers/workerTabs'
 
 async function openDevtools(page: Page) {
@@ -44,13 +44,12 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
   const { hubUrl, adminToken } = leapmuxServer
   const worker = await startDevtoolsWorker(leapmuxServer, 'DevBox')
   try {
-    await openNewTerminalDialog(page)
-    const terminalDialog = page.getByRole('dialog', { name: 'New Terminal' })
-    await pickMenuOption(terminalDialog, 'worker-select-menu', worker.workerId)
+    const terminalLauncher = await openTerminalLauncher(page)
+    await pickMenuOption(terminalLauncher, 'worker-select-menu', worker.workerId)
     await setWorkingDir(page, worker.home)
     if (!windows)
-      await pickMenuOption(terminalDialog, 'shell-select-menu', '/bin/sh')
-    await terminalDialog.getByRole('button', { name: 'Create', exact: true }).click()
+      await pickMenuOption(terminalLauncher, 'shell-select-menu', '/bin/sh')
+    await terminalLauncher.getByTestId('launch-terminal').click()
     await expect(terminalTabs(page)).toHaveCount(1)
     const terminalId = (await terminalTabs(page).getAttribute('data-tab-id'))!
     const terminal = tabById(page, terminalId)
