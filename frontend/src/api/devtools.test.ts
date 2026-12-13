@@ -2,6 +2,7 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { assembleMachines } from '~/lib/devtoolsRepair'
 import { setupHost } from '~/test-support/devtools'
 
 const mocks = vi.hoisted(() => ({
@@ -66,6 +67,7 @@ describe('devtools API', () => {
     expect(() => devtoolsClient()).toThrow(/LeapMux Desktop/)
 
     mocks.isTauri = true
+    expect(() => devtoolsClient('')).toThrow(/verify this machine/i)
     mocks.desktopGet.mockResolvedValue({
       status: setupHost('local'),
     })
@@ -73,8 +75,9 @@ describe('devtools API', () => {
     expect(mocks.desktopGet).toHaveBeenCalledOnce()
 
     mocks.workerSet.mockResolvedValue({})
-    await devtoolsClient('w-1').set({ terminal: true })
-    expect(mocks.workerSet).toHaveBeenCalledWith('w-1', { terminal: true }, undefined)
+    const signal = new AbortController().signal
+    await devtoolsClient('w-1').set({ terminal: true }, { signal })
+    expect(mocks.workerSet).toHaveBeenCalledWith('w-1', { terminal: true }, { signal, retryUnavailable: false, waitWhileConnected: true })
 
     mocks.workerDiff.mockResolvedValue({ results: [] })
     await devtoolsClient('w-1').diffSkills({
@@ -112,7 +115,7 @@ describe('devtools API', () => {
     expect(canonicalRouteForWorker(distWorkers, 'w-remote')).toBe('w-remote')
   })
 
-  it('excludes Solo and Distributed local Workers before RPC and deduplicates unmanaged local daemon by destinationId', async () => {
+  it('excludes known local Workers before RPC and keeps raw routes for active checks', async () => {
     const { inspectMachines } = await import('./devtools')
     mocks.isTauri = true
     mocks.localSolo = true
@@ -139,10 +142,27 @@ describe('devtools API', () => {
     const result = await inspectMachines(new AbortController().signal)
     // Must never call getDevtools on w-solo (excluded pre-RPC via real isCurrentLocalWorker).
     expect(mocks.workerGet).not.toHaveBeenCalledWith('w-solo', expect.anything(), expect.anything())
-    expect(result.machines.map(m => m.route)).toEqual(['desktop', 'w-remote', 'w-offline'])
-    expect(result.machines[0]?.aliasWorkerIds).toEqual(expect.arrayContaining(['w-solo', 'w-daemon']))
-    expect(result.machines[2]?.online).toBe(false)
-    expect(result.machines[2]?.loading).toBe(false)
+    expect(result.machines.map(m => m.route)).toEqual([
+      'desktop',
+      'w-daemon',
+      'w-remote',
+      'w-offline',
+    ])
+    expect(result.machines[0]?.localWorkerAliasIds).toEqual(['w-solo'])
+    expect(result.machines[1]?.status?.destinationId).toBe('local-dest')
+    expect(result.machines[3]?.online).toBe(false)
+    expect(result.machines[3]?.loading).toBe(false)
+
+    const passive = await inspectMachines(new AbortController().signal, undefined, true)
+    expect(passive.machines.map(m => m.route)).toEqual([
+      'desktop',
+      'w-daemon',
+      'w-remote',
+      'w-offline',
+    ])
+    const assembledPassive = assembleMachines(passive.machines)
+    expect(assembledPassive.map(m => m.route)).toEqual(['desktop', 'w-remote', 'w-offline'])
+    expect(assembledPassive[0]?.aliasWorkerIds).toEqual(expect.arrayContaining(['w-solo', 'w-daemon']))
 
     // Distributed mode excludes localWorkerId pre-RPC as well.
     mocks.workerGet.mockClear()
@@ -158,7 +178,7 @@ describe('devtools API', () => {
     const distResult = await inspectMachines(new AbortController().signal)
     expect(mocks.workerGet).not.toHaveBeenCalledWith('w-dist-local', expect.anything(), expect.anything())
     expect(distResult.machines.map(m => m.route)).toEqual(['desktop', 'w-remote'])
-    expect(distResult.machines[0]?.aliasWorkerIds).toContain('w-dist-local')
+    expect(distResult.machines[0]?.localWorkerAliasIds).toEqual(['w-dist-local'])
   })
 
   it('keeps This computer usable when listAllWorkers fails in Desktop', async () => {
@@ -196,6 +216,33 @@ describe('devtools API', () => {
 
     const result = await inspectMachines(new AbortController().signal)
     expect(result.machines[0]?.label).toBe('This computer')
-    expect(result.machines[1]?.error).toMatch(/identity changed/i)
+    expect(result.machines[1]?.error).toMatch(/verify this machine/i)
+  })
+  it('uses metadata for offline and failed machines without exposing IDs', async () => {
+    const { inspectMachines } = await import('./devtools')
+    mocks.listAllWorkers.mockResolvedValue([
+      create(WorkerSchema, { id: 'private-offline' }),
+      create(WorkerSchema, { id: 'private-online', online: true }),
+    ])
+    mocks.workerGet.mockRejectedValue(new Error('disconnected'))
+    mocks.workerInfo.mockResolvedValue({ name: 'Studio', os: 'darwin' })
+    const { machines } = await inspectMachines(new AbortController().signal)
+    expect(machines[0]?.label).toBe('Worker 1')
+    expect(machines[1]).toMatchObject({ label: 'Worker 2', workerName: 'Studio', os: 'darwin' })
+  })
+  it('checks only existing channels in a passive inspection', async () => {
+    const { inspectMachines } = await import('./devtools')
+    const signal = new AbortController().signal
+    mocks.listAllWorkers.mockResolvedValue([
+      create(WorkerSchema, { id: 'w', online: true }),
+    ])
+    mocks.workerGet.mockRejectedValueOnce(new Error('No channel')).mockResolvedValueOnce({
+      status: setupHost('w'),
+    })
+    expect((await inspectMachines(signal, undefined, true)).machines[0]?.status).toBeUndefined()
+    expect(mocks.workerGet).toHaveBeenCalledWith('w', {}, { signal, existingOnly: true, retryUnavailable: false })
+    expect(mocks.workerInfo).not.toHaveBeenCalled()
+    expect((await inspectMachines(signal)).machines[0]?.status?.workerId).toBe('w')
+    expect(mocks.workerGet).toHaveBeenLastCalledWith('w', {}, { signal })
   })
 })

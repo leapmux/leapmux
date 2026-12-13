@@ -64,7 +64,17 @@ These settings control chat display and composer behavior.
 
 ## Developer tools
 
-Open **Developer tools** (or choose **Developer tools…** from any Worker’s context menu in the Workers sidebar) to toggle **Terminal** (CLI commands and shell completions) and **Coding agents** (bundled Agent Skills) across your fleet. Desktop shows this computer and your Workers; a browser shows your Workers. Click any row to inspect paths, shell include lines, or inline notes and skill diffs. [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Command reference](/docs/reference/commands/devtools/)
+Open **Developer tools** in Preferences or choose **Developer tools…** from a Worker’s context menu. Desktop includes this computer. Both Desktop and the browser list your Workers.
+
+Turn on **Terminal** for CLI commands and shell completions. Turn on **Coding agents** for bundled Agent Skills. A dot beside **Developer tools** indicates a known issue with an enabled capability. The menu checks existing connections only. Open the panel or select **Refresh** to check the fleet.
+
+Select an issue count to open the relevant section. **Fix** repairs one capability. **Fix all** includes all available repairs across machines. Confirm replacements once. Open **Changes** for the affected files and backup paths.
+
+Turning Terminal off removes the current installation’s startup lines and scripts. If a Nushell or Elvish import remains or LeapMux cannot check it, LeapMux keeps an inactive file so the shell can start. Review imports from older installations yourself. If an editor restores an obsolete import, remove that line or enable Terminal again for the current installation.
+
+If a change fails, LeapMux tries to restore the affected files. If restoration fails, follow the instructions beside the machine. Use **Copy backup path** and **Copy path** to locate the original and the destination.
+
+[Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Command reference](/docs/reference/commands/devtools/)
 
 ## Terminal
 

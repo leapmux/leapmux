@@ -297,6 +297,7 @@ export interface DropdownMenuCheckableItemProps {
   'label': string
   'checked': boolean
   'disabled'?: boolean
+  'aria-description'?: string | undefined
   'data-testid'?: string
   /**
    * Rendered inside the button, between the checked indicator and the label.
@@ -391,6 +392,7 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
         ? 'menuitemcheckbox'
         : 'menuitemradio'}
       aria-checked={props.checked}
+      aria-description={props['aria-description']}
       disabled={props.disabled}
       data-testid={props['data-testid']}
       // The guard is unreachable while the button carries the native `disabled`

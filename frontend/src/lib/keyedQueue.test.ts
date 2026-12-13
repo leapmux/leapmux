@@ -266,4 +266,41 @@ describe('createKeyedQueue', () => {
     await b
     expect(order).toEqual([1, 2, 3])
   })
+
+  it('reports pending and active keys accurately through has()', async () => {
+    const queue = createKeyedQueue()
+    expect(queue.has('k')).toBe(false)
+
+    const first = deferred<void>()
+    let hasInsideFirst = false
+    const a = queue.run('k', () => {
+      hasInsideFirst = queue.has('k')
+      return first.promise
+    })
+    expect(hasInsideFirst).toBe(true)
+    expect(queue.has('k')).toBe(true)
+    expect(queue.has('other')).toBe(false)
+
+    const second = deferred<void>()
+    const b = queue.run('k', () => second.promise)
+    first.resolve()
+    await a
+    expect(queue.has('k')).toBe(true)
+
+    second.reject(new Error('boom'))
+    await expect(b).rejects.toThrow('boom')
+    await flush()
+    expect(queue.has('k')).toBe(false)
+
+    // Synchronous throw on the first call still clears has(key) after settlement.
+    let hasDuringSyncThrow = false
+    const syncErr = queue.run('sync', () => {
+      hasDuringSyncThrow = queue.has('sync')
+      throw new Error('sync boom')
+    })
+    expect(hasDuringSyncThrow).toBe(true)
+    await expect(syncErr).rejects.toThrow('sync boom')
+    await flush()
+    expect(queue.has('sync')).toBe(false)
+  })
 })

@@ -42,7 +42,7 @@ import type { WorkerKeyBundle } from './workerKeyBundle'
 import type { FatalCloseInfo } from './wsCloseCodes'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
-import { create, fromBinary, toBinary, toJsonString } from '@bufbuild/protobuf'
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { storageAccountId } from './browserStorage'
 import { abortError, ChannelError, channelNotOpenError } from './channelError'
@@ -688,7 +688,7 @@ export class ChannelManager {
       if (log.isDebug()) {
         log.debug('stream message', {
           method: procedure,
-          message: toJsonString(method.output, msg),
+          bytes: payload.byteLength,
         })
       }
       deliver(msg)
@@ -708,14 +708,16 @@ export class ChannelManager {
   }
 
   /** Get an open channel for a worker, or open a new one. */
-  async getOrOpenChannel(workerId: string, scope = this.captureOpenScope()): Promise<string> {
+  async getOrOpenChannel(workerId: string, scope = this.captureOpenScope(), existingOnly = false): Promise<string> {
     for (;;) {
       try {
-        const channelId = await this.pool.getOrOpenChannel(workerId, scope, {
-          openChannel: id => this.openChannelUncached(id, scope, 'ordinary'),
-          closeChannel: id => this.closeChannel(id),
-          ensureReady: ch => this.sessionClient.ensureReady(ch.channelId),
-        })
+        const channelId = existingOnly
+          ? await this.pool.getExistingChannel(workerId, scope, ch => this.sessionClient.ensureReady(ch.channelId))
+          : await this.pool.getOrOpenChannel(workerId, scope, {
+              openChannel: id => this.openChannelUncached(id, scope, 'ordinary'),
+              closeChannel: id => this.closeChannel(id),
+              ensureReady: ch => this.sessionClient.ensureReady(ch.channelId),
+            })
         return this.verifiedChannel(channelId, scope).channelId
       }
       catch (err) {
@@ -788,7 +790,7 @@ export class ChannelManager {
     workerId: string,
     method: DescMethodUnary<I, O>,
     req: MessageInitShape<I>,
-    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: () => void },
+    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: () => void, existingOnly?: boolean },
     scope = this.captureOpenScope(),
   ): Promise<MessageShape<O>> {
     const procedure = procedureOf(method)
@@ -801,7 +803,7 @@ export class ChannelManager {
     const signal = opts?.signal === undefined
       ? accountSignal
       : AbortSignal.any([opts.signal, accountSignal])
-    const opening = this.getOrOpenChannel(workerId, scope)
+    const opening = this.getOrOpenChannel(workerId, scope, opts?.existingOnly)
     // A call that waits while connected has no deadline, so an account change
     // must end its wait for the channel too.
     const channelId = opts?.signal || opts?.waitWhileConnected
@@ -815,13 +817,13 @@ export class ChannelManager {
       throw abortError(opts.signal, procedure)
     }
     const msg = create(reqSchema, req)
+    const payload = toBinary(reqSchema, msg)
     if (log.isDebug()) {
       log.debug('callWorker request', {
         method: procedure,
-        request: toJsonString(reqSchema, msg),
+        bytes: payload.byteLength,
       })
     }
-    const payload = toBinary(reqSchema, msg)
     let responsePayload
     try {
       const replyWait = opts?.waitWhileConnected ? 'while-connected' : opts?.timeoutMs
@@ -829,10 +831,14 @@ export class ChannelManager {
       responsePayload = await this.call(channelId, procedure, payload, replyWait, signal)
     }
     catch (err) {
-      log.debug('callWorker error', {
-        method: procedure,
-        error: formatErrorMessage(err),
-      })
+      if (log.isDebug()) {
+        log.debug('callWorker error', {
+          method: procedure,
+          ...(err instanceof ChannelError
+            ? { source: err.source, code: err.code }
+            : {}),
+        })
+      }
       throw err
     }
     scope.assertCurrent()
@@ -840,7 +846,7 @@ export class ChannelManager {
     if (log.isDebug()) {
       log.debug('callWorker response', {
         method: procedure,
-        response: toJsonString(respSchema, result),
+        bytes: responsePayload.byteLength,
       })
     }
     return result

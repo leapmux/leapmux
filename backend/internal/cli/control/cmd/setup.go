@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/util/termsanitize"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"google.golang.org/protobuf/proto"
 )
 
 const maxSetupFanOut = 8
@@ -164,7 +165,7 @@ func runSetup(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("non-interactive terminal requires --yes to apply changes (or pass --dry-run to preview)")
 	}
 
-	executeDestination := func(d setupDestination, preview bool) *setupDestinationResult {
+	executeDestination := func(d setupDestination, preview bool, expected string) *setupDestinationResult {
 		row := &setupDestinationResult{
 			WorkerID: d.workerID,
 			Offline:  d.offline,
@@ -172,7 +173,7 @@ func runSetup(inv *cli.Invocation) (any, error) {
 		if d.offline {
 			return row
 		}
-		req := &pb.SetDevtoolsRequest{DryRun: preview, Force: force}
+		req := &pb.SetDevtoolsRequest{DryRun: preview, Force: force, ExpectedDestinationId: expected}
 		if wantTerminal {
 			v := desired
 			req.Terminal = &v
@@ -190,22 +191,29 @@ func runSetup(inv *cli.Invocation) (any, error) {
 		return row
 	}
 
+	var confirmedRows map[string]*setupDestinationResult
 	if interactive {
 		previews := runSetupPass(routes.destinations, func(d setupDestination) *setupDestinationResult {
-			return executeDestination(d, true)
+			return executeDestination(d, true, "")
 		})
+		confirmedRows = make(map[string]*setupDestinationResult)
+		hasApplicable := false
+		for _, p := range previews {
+			confirmedRows[p.WorkerID] = p
+			if p.Offline || p.Error != "" || p.Result.GetApplyError() != "" {
+				continue
+			}
+			if p.effectiveStatus().GetDestinationId() == "" {
+				p.Error = "Couldn’t verify this machine."
+				continue
+			}
+			hasApplicable = true
+		}
 		if err := printInteractiveSetupSummary(inv.Printer.Out, previews, wantTerminal, wantAgents, off); err != nil {
 			return nil, err
 		}
-		hasApplicable := false
-		for _, p := range previews {
-			if !p.Offline && p.Error == "" {
-				hasApplicable = true
-				break
-			}
-		}
 		if !hasApplicable {
-			return finishSetup(inv, setupReport{Destinations: previews, DryRun: true, turningOff: off})
+			return finishSetup(inv, setupReport{Destinations: previews, DryRun: true})
 		}
 		confirmed, err := confirmSetupPrompt(inv.Stdin, inv.Printer.Out, wantTerminal, wantAgents, off)
 		if err != nil {
@@ -219,12 +227,35 @@ func runSetup(inv *cli.Invocation) (any, error) {
 
 	report := setupReport{
 		Destinations: runSetupPass(routes.destinations, func(d setupDestination) *setupDestinationResult {
-			return executeDestination(d, dryRun)
+			if confirmedRows == nil {
+				return executeDestination(d, dryRun, "")
+			}
+			return applySetupPreview(d, confirmedRows[d.workerID], executeDestination)
 		}),
-		DryRun:     dryRun,
-		turningOff: off,
+		DryRun: dryRun,
 	}
 	return finishSetup(inv, report)
+}
+
+func applySetupPreview(d setupDestination, row *setupDestinationResult, execute func(setupDestination, bool, string) *setupDestinationResult) *setupDestinationResult {
+	if row == nil {
+		return &setupDestinationResult{WorkerID: d.workerID, Error: "No preview for this machine."}
+	}
+	id := row.effectiveStatus().GetDestinationId()
+	if !row.Offline && row.Error == "" && row.Result.GetApplyError() == "" && id != "" {
+		return execute(d, false, id)
+	}
+	if row.Result == nil {
+		return row
+	}
+
+	// A skipped preview has no completed changes.
+	reportRow := *row
+	cloned := proto.CloneOf(row.Result)
+	cloned.Changes = nil
+	cloned.TerminalConfigured = false
+	reportRow.Result = cloned
+	return &reportRow
 }
 
 func printInteractiveSetupSummary(w io.Writer, previews []*setupDestinationResult, wantTerminal, wantAgents, off bool) error {
@@ -249,13 +280,22 @@ func printInteractiveSetupSummary(w io.Writer, previews []*setupDestinationResul
 			}
 			continue
 		}
+		if message := d.Result.GetApplyError(); message != "" {
+			if _, err := fmt.Fprintln(w, "  Error:", termsanitize.SingleLine(message)); err != nil {
+				return err
+			}
+			continue
+		}
 		st := d.effectiveStatus()
 		if wantTerminal && st != nil {
 			term := st.GetTerminal()
 			var shells, profiles []string
+			fish := false
 			for _, s := range term.GetShells() {
 				shells = append(shells, setupShellName(s))
-				if s.GetProfilePath() != "" {
+				if s.Shell == pb.SetupShell_SETUP_SHELL_FISH {
+					fish = true
+				} else if s.GetProfilePath() != "" {
 					profiles = append(profiles, s.GetProfilePath())
 				}
 			}
@@ -277,6 +317,9 @@ func printInteractiveSetupSummary(w io.Writer, previews []*setupDestinationResul
 				}
 				if term.GetCliBinDir() != "" {
 					detail := fmt.Sprintf("%s/{leapmux,lmx}", term.GetCliBinDir())
+					if fish {
+						detail += ", Fish drop-in files"
+					}
 					if len(profiles) > 0 {
 						detail += fmt.Sprintf(", 1 line in %s", strings.Join(profiles, ", "))
 					}

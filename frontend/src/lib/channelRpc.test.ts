@@ -3,6 +3,7 @@ import type { InnerRpcResponse, InnerStreamMessage } from '~/generated/proto/lea
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { InnerMessageSchema, InnerRpcResponseSchema, InnerStreamMessageSchema } from '~/generated/proto/leapmux/v1/channel_pb'
+import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { ChannelError } from './channelError'
 import { buildRequestPlaintext, buildStreamRequestPlaintext, ChannelRpcMux } from './channelRpc'
 
@@ -74,6 +75,26 @@ function makeMux(opts?: {
 describe('channelRpc', () => {
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('omits error contents from late response logs', () => {
+    const capture = captureLoggerOutput()
+    const debug = vi.spyOn(console, 'debug')
+    try {
+      const { mux } = makeMux()
+      mux.deliverResponse(makeChannel(), 42, create(InnerRpcResponseSchema, {
+        result: {
+          case: 'error',
+          value: { code: 7, message: '/secret/path' },
+        },
+      }))
+      const output = JSON.stringify(debug.mock.calls)
+      expect(output).toContain('error_code')
+      expect(output).not.toContain('/secret/path')
+    }
+    finally {
+      capture.restore()
+    }
   })
 
   it('encodes method and payload in buildRequestPlaintext', () => {

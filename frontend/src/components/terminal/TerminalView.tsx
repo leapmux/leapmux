@@ -608,8 +608,12 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     })
   })
 
-  createEffect(on(() => [props.active, props.visible, props.tileFocused] as const, ([active, visible]) => {
-    if (!active || !visible)
+  // The tile reads the active tab to compute visibility. A title or status
+  // update can replace that tab without changing which terminal should focus.
+  const onScreen = createMemo(() => props.active && props.visible)
+  const tileFocused = createMemo(() => props.tileFocused)
+  createEffect(on([onScreen, tileFocused], ([visible]) => {
+    if (!visible)
       return
     const instance = instances.get(props.terminalId)
     if (instance === undefined)
@@ -617,7 +621,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
 
     onCleanup(scheduleDeferredFrame(() => {
       // A rename can open after this frame is scheduled. Taking focus would commit it.
-      if (fitAndReportResize(instance) && props.tileFocused && !props.tabEditing?.())
+      if (fitAndReportResize(instance) && tileFocused() && !props.tabEditing?.())
         instance.terminal.focus()
     }))
   }))
@@ -632,7 +636,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   // this container and mounts another for the same id, and the pool's
   // coalesced reconcile already keeps that transient safe — unmount-driven
   // release is owned solely by disposeTerminalInstance (guarded by the
-  // element-`isConnected` check below), so a move never releases.
+  // element-`isConnected` check above), so a move never releases.
   //
   // `instances.get` is read non-reactively: the entry is created by `onMount`
   // above, which — being registered before this effect — always runs first, so
@@ -640,12 +644,15 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   // container is mounted. The only removal is disposeTerminalInstance, which
   // unmounts the container (disposing this effect) in the same breath.
   createEffect(() => {
-    const onScreen = props.active && props.visible
     const instance = instances.get(props.terminalId)
-    if (onScreen && instance)
-      webglPool.acquire(props.terminalId, instance, { focused: props.tileFocused })
-    else
+    if (onScreen() && instance) {
+      webglPool.acquire(props.terminalId, instance, {
+        focused: tileFocused(),
+      })
+    }
+    else {
       webglPool.release(props.terminalId)
+    }
   })
 
   return (

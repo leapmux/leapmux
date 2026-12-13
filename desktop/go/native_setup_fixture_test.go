@@ -215,7 +215,7 @@ func TestPackagedSetupInstallsBundledSkills(t *testing.T) {
 	require.NotNil(t, agents)
 	require.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, agents.GetState())
 	require.Positive(t, agents.GetTotalSkills())
-	require.Equal(t, agents.GetTotalSkills(), agents.GetInstalledSkills())
+	require.Equal(t, uint32(agents.GetTotalSkills()), agents.GetSkillHealth().GetCurrent())
 
 	skillRoot := filepath.Join(home, ".agents", "skills")
 	require.Contains(t, agents.GetSkillTargets(), skillRoot)

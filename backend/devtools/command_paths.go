@@ -1,23 +1,19 @@
 package devtools
 
 import (
+	"iter"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 func samePath(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	a, b = filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
+	return a != "" && b != "" && pathutil.SamePath(a, b)
 }
 
 func sameDirectory(a, b string) bool {
@@ -85,24 +81,36 @@ func commandPathExtensions(value string) []string {
 	return extensions
 }
 
-func (s accountSearchPath) winningCommand(spelling string, directories []string, projected func(string) bool) string {
-	for _, dir := range directories {
-		base := filepath.Join(dir, spelling)
-		if s.extensions == nil {
-			if projected != nil && projected(base) {
-				return base
+func (s accountSearchPath) commandCandidates(spelling string, directories []string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, dir := range directories {
+			base := filepath.Join(dir, spelling)
+			if s.extensions == nil {
+				if !yield(base) {
+					return
+				}
+				continue
 			}
-			path, err := exec.LookPath(base)
-			if err == nil && regularCommand(path) {
-				return path
+			for _, ext := range s.extensions {
+				if !yield(base + ext) {
+					return
+				}
 			}
-			continue
 		}
-		for _, ext := range s.extensions {
-			path := base + ext
-			if projected != nil && projected(path) || regularCommand(path) {
-				return path
+	}
+}
+
+func (s accountSearchPath) winningCommand(spelling string, directories []string, projected func(string) bool) string {
+	for path := range s.commandCandidates(spelling, directories) {
+		switch {
+		case projected != nil && projected(path):
+			return path
+		case s.extensions == nil:
+			if executable, err := exec.LookPath(path); err == nil && regularCommand(executable) {
+				return executable
 			}
+		case regularCommand(path):
+			return path
 		}
 	}
 	return ""
@@ -151,16 +159,10 @@ func StableWorkerCLI(program, dataDir string) string {
 	if source == "" || dataDir == "" {
 		return source
 	}
-	cleanData := filepath.Clean(dataDir)
-	if resolvedData, err := filepath.EvalSymlinks(cleanData); err == nil {
-		cleanData = resolvedData
-	}
+	cleanData := pathutil.Canonicalize(dataDir)
 	parent := filepath.Dir(cleanData)
 	if filepath.Base(parent) == "hubs" || filepath.Base(parent) == "ephemeral" {
-		cache := filepath.Join(filepath.Dir(parent), "bin")
-		if resolvedCache, err := filepath.EvalSymlinks(cache); err == nil {
-			cache = resolvedCache
-		}
+		cache := pathutil.Canonicalize(filepath.Join(filepath.Dir(parent), "bin"))
 		if rel, err := filepath.Rel(cache, source); err == nil && filepath.IsLocal(rel) {
 			return ""
 		}

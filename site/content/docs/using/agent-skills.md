@@ -66,11 +66,12 @@ On a Worker, `skill uninstall` takes either skill names (or `--all`) to remove t
 
 Open **Preferences → Developer tools** (or choose **Developer tools…** from a Worker’s context menu in the Workers sidebar).
 
-{{< screenshot src="preferences-agent-skills" alt="Developer tools fleet table in Preferences" caption="Turn on Coding agents per machine, or use Turn on for all." >}}
+{{< screenshot src="preferences-agent-skills" alt="Developer tools in Preferences" caption="Turn on Coding agents for one machine or for all eligible machines." >}}
 
-1. Flip the **Coding agents** switch ON for any machine (or click **Turn on for all** in the footer) to install all bundled skills into `~/.agents/skills` and any detected harness directories, and keep unmodified skills refreshed whenever the Worker starts.
-2. Click a machine row to expand its inline details. If any skill has local edits or an unmanaged copy, click **View diff** to inspect the unified diff inline, and **Restore original** to back up your copy and restore the bundled version.
-3. Flip **Coding agents** OFF to remove unmodified managed skills while preserving any locally edited files on disk.
+1. Turn on **Coding agents** to install the full catalog. **Turn on Coding agents for all** enables it on each eligible machine where it is off.
+2. Open a machine to see the number of current copies. Each skill in each configured folder counts once. Choose **View diff** to compare an available copy with the bundled version.
+3. Choose **Reset to bundled** for an edited copy or **Replace with bundled** for an unmanaged copy. **Replace all skills** selects all eligible replacements on that machine. Confirm to save backups and install the bundled copies.
+4. Turn off **Coding agents** to remove unmodified tracked files. LeapMux preserves local edits and extra files.
 
 {{< /tab >}}
 
@@ -83,7 +84,7 @@ npx skills add leapmux/leapmux
 ```
 
 {{< callout type="info" >}}
-Use `leapmux skill install --all` or the **Coding agents** switch in **Preferences → Developer tools** when you want skills guaranteed to match your installed LeapMux binary version.
+The repository can differ from your installed version. Use **Coding agents** or `leapmux skill install --all` for the bundled version. Review any unmanaged copies before replacing them.
 {{< /callout >}}
 
 {{< /tab >}}
@@ -100,11 +101,11 @@ leapmux skill diff leapmux-review --worker name:build-box --target claude
 leapmux skill uninstall leapmux-review --target claude --dry-run
 ```
 
-LeapMux tracks installed skill versions and file checksums so updates stay safe:
+With automatic sync on, startup installs missing copies and updates unmodified copies in configured folders. Full catalog setup includes newly bundled skills. An explicit selection stays limited to the skills and targets you chose. Use **Fix** to add a newly detected folder to full catalog setup.
 
-- **Unmodified managed skills** refresh cleanly on `leapmux skill install` or Worker startup auto-sync while keeping any extra files you added.
-- **Locally edited or pre-existing unmanaged skills** are never overwritten silently. In the CLI, inspect them with `leapmux skill diff` before using `--force`. In Preferences, expand the machine row, click **View diff** to compare inline, and click **Restore original** (which saves a timestamped backup before restoring the bundled copy).
-- **Symlinked skill paths** are refused for writes and removals to prevent modifying files outside the target directory.
+- **Local edits and unmanaged copies** stay in place until you confirm replacement. Check the backups under **Changes**. The CLI also supports `leapmux setup agents --force --yes`.
+- **Extra files and links** survive setup removal, even with `leapmux setup agents --off --force --yes`. That command backs up edited tracked files before removing them.
+- **Symbolic links** inside a tracked path prevent automatic repair. If a link or file occupies the skill folder itself, you can confirm replacement. LeapMux backs up the file or saves the link target as text. It leaves the target untouched.
 
 ## Machine-readable documentation
 

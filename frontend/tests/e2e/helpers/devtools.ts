@@ -1,11 +1,13 @@
 import type { ServerInfo } from '../fixtures'
 import { execFile } from 'node:child_process'
-import { dirname } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
+import process from 'node:process'
 import { promisify } from 'node:util'
 import { deregisterWorkerViaAPI } from './api'
 import { spawnRegisteredWorker } from './nativeWorker'
 import { stopProcess } from './process'
 import { createTestDirectory } from './runDirectory'
+import { isInsideDirectory } from './runRoot'
 import { getGlobalState, hubSpawnEnv } from './server'
 import { createServerOutput } from './serverOutput'
 import { setupWorkerFixtureEnvironment, verifyFixtureRoots } from './setupFixture'
@@ -19,7 +21,40 @@ export function suiteDevtoolsHome(): string {
   return env.HOME
 }
 
+export function fixturePath(path: string): string {
+  if (!isInsideDirectory(path, getGlobalState().runRoot, { allowEqual: false }))
+    throw new Error('The path must stay inside the private setup run.')
+  return path
+}
+
+// A fleet test can install commands in the suite account. A separate account
+// must not inherit those commands as external entries on its own PATH.
+function separateAccountEnv(base: Record<string, string>) {
+  const home = suiteDevtoolsHome()
+  const windows = process.platform === 'win32'
+  const suiteBin = windows
+    ? join(home, 'localdata', 'LeapMux', 'bin')
+    : join(home, '.local', 'bin')
+  const normalizedSuiteBin = windows
+    ? suiteBin.toLowerCase()
+    : suiteBin
+  const pathKey = windows
+    ? (Object.keys(base).find(key => key.toLowerCase() === 'path') ?? 'PATH')
+    : 'PATH'
+  const filtered = (base[pathKey] ?? '')
+    .split(delimiter)
+    .filter(dir => (windows
+      ? dir.toLowerCase()
+      : dir) !== normalizedSuiteBin)
+    .join(delimiter)
+  return {
+    ...base,
+    [pathKey]: filtered,
+  }
+}
+
 export interface DevtoolsWorker {
+  stop: () => Promise<void>
   workerId: string
   home: string
   dispose: () => Promise<void>
@@ -31,19 +66,22 @@ export async function startDevtoolsWorker(server: Pick<ServerInfo, 'hubUrl' | 'a
   const { proc, workerId, setupEnv } = await spawnRegisteredWorker(server, {
     name,
     dataDir,
-    env,
+    env: separateAccountEnv(env),
     output: createServerOutput(),
   })
-  const home = setupEnv!.HOME!
+  const home = fixturePath(setupEnv!.HOME!)
+  let stopped: Promise<void> | undefined
+  const stop = () => stopped ??= stopProcess(proc)
   return {
     home,
     workerId,
+    stop,
     async dispose() {
       try {
         await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, workerId)
       }
       finally {
-        await stopProcess(proc)
+        await stop()
       }
     },
   }
@@ -57,7 +95,7 @@ export async function runDevtoolsCLI(workerOrHome: Pick<DevtoolsWorker, 'home'> 
   const suite = suiteDevtoolsHome()
   const env = home === suite
     ? state.setupEnv!
-    : setupWorkerFixtureEnvironment(state.runRoot, dirname(home), state.agentEnv)
+    : setupWorkerFixtureEnvironment(state.runRoot, dirname(home), separateAccountEnv(state.agentEnv))
   const effective = hubSpawnEnv({
     ...state.agentEnv,
     ...env,

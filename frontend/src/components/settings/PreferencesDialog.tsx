@@ -11,6 +11,7 @@ import { createDeadlineScheduler } from '~/lib/deadlineScheduler'
 import { desktopShellRefusals } from '~/lib/desktopShellStatus'
 import { isAutoAuthenticated } from '~/lib/systemInfo'
 import { createAdminSettingsStore } from '~/stores/adminSettings.store'
+import { checkDevtoolsAttention, devtoolsAttention } from '~/stores/devtoolsAttention'
 import { breakpoints } from '~/styles/tokens'
 import { NAV_GROUPS } from './navGroups'
 import { groupRowsByNav, navIdsWhere, occupiedNavGroups } from './navRows'
@@ -56,6 +57,10 @@ interface PreferencesDialogProps {
 
 export const PreferencesDialog: Component<PreferencesDialogProps> = (props) => {
   const auth = useAuth()
+  createEffect(() => {
+    if (props.category !== 'devtools')
+      checkDevtoolsAttention(auth.workerTrustScope())
+  })
   const prefs = usePreferences()
   const narrow = useViewportBelow(breakpoints.sm)
 
@@ -259,6 +264,7 @@ export const PreferencesDialog: Component<PreferencesDialogProps> = (props) => {
           <Show when={!searching() && activeGroup()}>
             {group => (
               <PreferencesNav
+                devtoolsAttention={devtoolsAttention(auth.workerTrustScope().signal).routes().size > 0}
                 groups={visibleGroups()}
                 active={group()}
                 onSelect={props.onCategory}

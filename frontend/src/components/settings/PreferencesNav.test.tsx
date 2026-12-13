@@ -179,6 +179,24 @@ describe('PreferencesNav compact', () => {
     expect(onSelect).toHaveBeenCalledWith('terminal')
   })
 
+  it('keeps the Developer tools name and describes attention on the menu item', () => {
+    render(() => (
+      <PreferencesNav
+        groups={userGroups}
+        active={group('appearance')}
+        onSelect={() => {}}
+        restartGroups={() => new Set()}
+        compact
+        devtoolsAttention
+      />
+    ))
+    fireEvent.click(screen.getByTestId('preferences-nav'))
+
+    const item = screen.getByRole('menuitemradio', { name: 'Developer tools' })
+    expect(item).toHaveAccessibleDescription('Developer tools need attention')
+    expect(item).toHaveAttribute('aria-checked', 'false')
+  })
+
   it('groups user and admin sections under matching headers', () => {
     render(() => (
       <PreferencesNav
@@ -280,5 +298,14 @@ describe('PreferencesNav unlock entry', () => {
       expect(screen.queryByTestId('preferences-nav-unlock-admin')).toBeNull()
       cleanup()
     }
+  })
+})
+
+describe('developer tools attention', () => {
+  it.each([true, false])('marks the selected developer tools group in compact mode %s', (compact) => {
+    render(() => <PreferencesNav groups={userGroups} active={group('devtools')} onSelect={vi.fn()} restartGroups={() => new Set()} compact={compact} devtoolsAttention />)
+    expect(screen.getAllByTestId('devtools-attention')).toHaveLength(compact ? 2 : 1)
+    if (compact)
+      expect(screen.getByTestId('preferences-nav')).toHaveAttribute('aria-description', 'Developer tools need attention')
   })
 })

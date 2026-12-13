@@ -82,8 +82,8 @@ async function captureDevtoolsViews(recorded: Record<string, ClipRect>) {
         deviceScaleFactor: 2,
       })
       for (const theme of ['light', 'dark'] as const) {
-        await page.goto(`${fixture.url}?theme=${theme}`)
-        await page.getByTestId('devtools-row-build-linux').waitFor()
+        await page.goto(`${fixture.url}?theme=${theme}`, { waitUntil: 'domcontentloaded' })
+        await page.getByTestId('devtools-row-build-win').getByRole('button', { name: 'Fix (1)' }).waitFor({ timeout: 90_000 })
         await snap(page, 'preferences-devtools', theme, await requireBox(page.locator('main'), 'developer tools status'), recorded)
       }
     }
@@ -812,8 +812,12 @@ async function capturePreferences(page: Page, theme: 'light' | 'dark', recorded:
 
   // 14d. Developer tools (Agent Skills + Terminal fleet table).
   await prefsDialog.getByTestId('preferences-nav-devtools').click()
-  await prefsDialog.getByTestId('devtools').waitFor({ state: 'visible', timeout: 10_000 })
-  await page.waitForTimeout(200)
+  const localRow = prefsDialog.getByTestId('devtools').locator('table[aria-busy="false"] [data-testid^="devtools-row-"]').first()
+  await localRow.waitFor()
+  // The encrypted Worker response contains the account and hostname of the machine taking the screenshot.
+  await localRow.getByRole('button').first().locator(':scope > span').last().evaluate((label) => {
+    label.textContent = 'Local · dev@studio'
+  })
   await snap(page, 'preferences-agent-skills', theme, prefsClip, recorded)
 
   // 14e. Keyboard Shortcuts.

@@ -229,6 +229,11 @@ func TestDevtoolsSetupWithFixtureBinary(t *testing.T) {
 	for k, v := range map[string]string{"HOME": home, "USERPROFILE": home, "LEAPMUX_SETUP_TEST_ROOT": root, "LEAPMUX_SETUP_TEST_HOME": home, "LEAPMUX_SETUP_TEST_ACCOUNT": "native-fixture", "LEAPMUX_CONTROL_CLI": "", "ZDOTDIR": home, "XDG_CONFIG_HOME": filepath.Join(home, "config"), "XDG_DATA_HOME": filepath.Join(home, "data"), "XDG_STATE_HOME": filepath.Join(home, "state"), "BASH_COMPLETION_USER_DIR": "", "CLAUDE_CONFIG_DIR": "", "LOCALAPPDATA": "", "APPDATA": ""} {
 		t.Setenv(k, v)
 	}
+	// The fixture resolves installed symlinks before removing them. Their
+	// target must stay inside this account's private run directory too.
+	source := filepath.Join(root, "fixture-cli")
+	require.NoError(t, exec.CommandContext(t.Context(), "/bin/cp", cli, source).Run())
+	cli = source
 	raw := nativeOutput(t, cli, "__setup-fixture-roots")
 	var roots []string
 	require.NoError(t, json.Unmarshal(raw, &roots))

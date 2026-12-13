@@ -13,6 +13,8 @@
 export interface KeyedQueue {
   /** Run `call` after every call already queued for `key` settles. */
   run: <T>(key: string, call: () => Promise<T>) => Promise<T>
+  /** Report whether `key` currently has an in-flight or queued call. */
+  has: (key: string) => boolean
 }
 
 /**
@@ -37,16 +39,28 @@ function runNow<T>(call: () => Promise<T>): Promise<T> {
 
 export function createKeyedQueue(): KeyedQueue {
   const chain = new Map<string, Promise<unknown>>()
+  const starting = new Set<string>()
   return {
+    has: (key: string): boolean => starting.has(key) || chain.has(key),
     run: <T>(key: string, call: () => Promise<T>): Promise<T> => {
       const pending = chain.get(key)
       // The chain holds `settled` below, which never rejects, so the next
       // call runs whether the previous one succeeded or failed. `then(call,
       // call)` keeps that true for whatever the chain holds later: a single
       // refusal must not stall the key.
-      const run = pending === undefined
-        ? runNow(call)
-        : pending.then(call, call)
+      let run: Promise<T>
+      if (pending === undefined) {
+        starting.add(key)
+        try {
+          run = runNow(call)
+        }
+        finally {
+          starting.delete(key)
+        }
+      }
+      else {
+        run = pending.then(call, call)
+      }
       const settled = run.then(() => {}, () => {})
       chain.set(key, settled)
       // Drop the entry once nothing waits behind it, so a long session

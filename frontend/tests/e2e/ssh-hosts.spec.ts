@@ -8,6 +8,7 @@ import { fromBinary } from '@bufbuild/protobuf'
 import { test as base, expect } from '@playwright/test'
 import { TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED } from '~/generated/contracts/desktop'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
+import { deferred } from '~/test-support/async'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { SshHostService } from '../../src/generated/proto/leapmux/v1/ssh_pb'
 import { SshHostState } from '../../src/generated/proto/leapmux/v1/ssh_types_pb'
@@ -263,11 +264,28 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await expect(row.locator('button[aria-expanded]')).toBeFocused()
     await verifyOriginalShell(page, terminalId, 'RESUMED')
 
-    // The saved SSH host outlives its linked Worker and keeps keyboard focus.
-    await expect(row).toHaveAttribute('data-ssh-host-id', hostId)
-    await row.locator('button[aria-expanded]').focus()
-    await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, initial.workerId)
+    // The gateway can clear the SSH link before the Hub removes the Worker
+    // from the list. Deliver those updates in that order.
+    const worker = section.locator(`[data-worker-id="${cssAttributeValue(initial.workerId)}"]:visible`)
     const saved = section.locator(`[data-testid="ssh-host-row"][data-ssh-host-id="${cssAttributeValue(hostId)}"]:visible`)
+    const refresh = deferred<void>()
+    await page.route('**/leapmux.v1.WorkerManagementService/ListWorkers', async (route) => {
+      await refresh.promise
+      await route.continue()
+    })
+    try {
+      await expect(worker).toHaveAttribute('data-ssh-host-id', hostId)
+      const trigger = worker.locator('button[aria-expanded]')
+      await trigger.focus()
+      await expect(trigger).toBeFocused()
+      await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, initial.workerId)
+      await expect(saved).toBeVisible()
+      await expect(worker).toBeVisible()
+    }
+    finally {
+      refresh.resolve()
+    }
+    await expect(worker).toHaveCount(0)
     await expect(saved.locator('button[aria-expanded]')).toBeFocused()
   })
 

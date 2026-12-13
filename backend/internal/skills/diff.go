@@ -44,6 +44,9 @@ type DiffOptions struct {
 	// from the returned slice without generating synthetic /dev/null diffs.
 	SkipNotInstalled bool
 	ReviewPreview    bool
+	// MetadataOnly checks readability and file status without running Myers
+	// unified diffs or formatting diff text.
+	MetadataOnly bool
 }
 
 // DiffOne inspects one bundled skill in targetDir under *os.Root confinement
@@ -322,6 +325,9 @@ func collectSkillDiskFiles(skillRoot *os.Root) (map[string]struct{}, error) {
 
 func (opts DiffOptions) fileDiff(path, status, from, to, oldText, newText string) SkillFileDiff {
 	file := SkillFileDiff{RelPath: path, Status: status}
+	if opts.MetadataOnly {
+		return file
+	}
 	if opts.ReviewPreview {
 		file.Diff, file.Truncated = ReviewUnifiedDiff(from, to, oldText, newText)
 	} else {

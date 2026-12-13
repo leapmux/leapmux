@@ -1,6 +1,7 @@
 package devtools
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -66,7 +67,7 @@ func TestZshInit_FreshAndOhMyZsh(t *testing.T) {
 				assert.True(t, len(rcBytes) > len(tc.initial))
 			}
 
-			initBytes, err := os.ReadFile(initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH))
+			initBytes, err := os.ReadFile(initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH))
 			require.NoError(t, err)
 			assert.Contains(t, string(initBytes), "[[ -o interactive && -f ")
 			assert.Contains(t, string(initBytes), "(( $+functions[compdef] ))")
@@ -88,7 +89,7 @@ func TestBashInit_MacOSLoginLookupOrder(t *testing.T) {
 		assert.FileExists(t, filepath.Join(a.Home, ".bashrc"))
 		assert.FileExists(t, filepath.Join(a.Home, ".bash_profile"))
 
-		initBytes, err := os.ReadFile(initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_BASH))
+		initBytes, err := os.ReadFile(initScriptPath(a, pb.SetupShell_SETUP_SHELL_BASH))
 		require.NoError(t, err)
 		assert.Contains(t, string(initBytes), `[ -n "${BASH_VERSION-}" ]`)
 	})
@@ -196,8 +197,9 @@ func TestElvishAndNushellInit_QuotingAndTurnOffStub(t *testing.T) {
 	_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
 
-	nuInit := initScriptPath(account, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_NUSHELL)
-	elvLib := initScriptPath(account, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ELVISH)
+	nuInit := initScriptPath(account, pb.SetupShell_SETUP_SHELL_NUSHELL)
+	elvInit := initScriptPath(account, pb.SetupShell_SETUP_SHELL_ELVISH)
+	elvLib := filepath.Join(home, ".config", "elvish", "lib", "leapmux.elv")
 	assert.FileExists(t, nuInit)
 	assert.FileExists(t, elvLib)
 
@@ -215,7 +217,7 @@ func TestElvishAndNushellInit_QuotingAndTurnOffStub(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(elvRaw), "use leapmux")
 
-	// Make config.nu and rc.elv read-only before turning OFF: scripts must be truncated to empty stubs, NOT deleted.
+	// Read-only imports need inactive dependencies after turn-off.
 	require.NoError(t, os.Chmod(nuConfig, 0o444))
 	require.NoError(t, os.Chmod(elvRC, 0o444))
 	t.Cleanup(func() {
@@ -232,7 +234,8 @@ func TestElvishAndNushellInit_QuotingAndTurnOffStub(t *testing.T) {
 	assert.Empty(t, nuStub, "init.nu must be truncated to an empty stub when config.nu line cannot be removed")
 	elvStub, err := os.ReadFile(elvLib)
 	require.NoError(t, err)
-	assert.Empty(t, elvStub, "leapmux.elv must be truncated to an empty stub when rc.elv line cannot be removed")
+	assert.Equal(t, shellLoader(pb.SetupShell_SETUP_SHELL_ELVISH, elvInit), elvStub)
+	assert.NoFileExists(t, elvInit)
 	assert.DirExists(t, managedShellDir(account))
 
 	// Make writable again, turn ON then OFF cleanly: scripts and managedShellDir must be deleted.
@@ -286,7 +289,7 @@ func TestNuInitStub_PreservesWhenUserEditedEscapedWindowsPath(t *testing.T) {
 	_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
 
-	nuInit := initScriptPath(account, getenv, pb.SetupShell_SETUP_SHELL_NUSHELL)
+	nuInit := initScriptPath(account, pb.SetupShell_SETUP_SHELL_NUSHELL)
 	nuConfig := resolveStaticShellProfile(account, getenv, "/opt/homebrew/bin/nu", runtime.GOOS)[0].profilePath
 	require.FileExists(t, nuInit)
 	// Edit the managed line so exact removal leaves it untouched while still pointing at quoteNuPath(nuInit).
@@ -312,7 +315,7 @@ func TestShellInit_ReplacesSymlinkedInitAndIsIdempotent(t *testing.T) {
 	on := true
 	first, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
-	initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+	initPath := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH)
 	initBytes, err := os.ReadFile(initPath)
 	require.NoError(t, err)
 	assert.NotEmpty(t, first.GetChanges())
@@ -346,17 +349,25 @@ func TestShellInit_SymlinkRefusalAndOptOut(t *testing.T) {
 
 	t.Run("symlink and 0444 profiles emit PROFILE_MANUAL and stay untouched", func(t *testing.T) {
 		h, a := setupShellTestHost(t, []string{"/bin/zsh", "/bin/bash"})
+		on := true
+		enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, enabled.ApplyError)
 		realZsh := filepath.Join(a.Home, "real-zshrc")
 		require.NoError(t, os.WriteFile(realZsh, []byte("# symlink target\n"), 0o644))
-		require.NoError(t, os.Symlink(realZsh, filepath.Join(a.Home, ".zshrc")))
+		zshrc := filepath.Join(a.Home, ".zshrc")
+		require.NoError(t, os.Remove(zshrc))
+		require.NoError(t, os.Symlink(realZsh, zshrc))
 
 		bashrc := filepath.Join(a.Home, ".bashrc")
-		require.NoError(t, os.WriteFile(bashrc, []byte("# read-only\n"), 0o444))
+		require.NoError(t, os.WriteFile(bashrc, []byte("# read-only\n"), 0o644))
+		require.NoError(t, os.Chmod(bashrc, 0o444))
 		t.Cleanup(func() { _ = os.Chmod(bashrc, 0o644) })
 
-		on := true
-		resp, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		resp, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on, Force: true})
 		require.NoError(t, err)
+		assert.Empty(t, resp.ApplyError)
+		assert.Len(t, resp.Warnings, 2)
 
 		gotReal, err := os.ReadFile(realZsh)
 		require.NoError(t, err)
@@ -489,8 +500,8 @@ func TestPowerShellInit_DualEditions(t *testing.T) {
 	assert.NotEqual(t, canonicalProfileKey(targets[0].profilePath), canonicalProfileKey(targets[1].profilePath))
 	assert.NotEqual(
 		t,
-		shellNoteID(targets[0].shell, targets[0].profilePath),
-		shellNoteID(targets[1].shell, targets[1].profilePath),
+		shellNoteID(a, pb.SetupNoteKind_SETUP_NOTE_KIND_LINE_REMOVED, targets[0].shell, targets[0].profilePath),
+		shellNoteID(a, pb.SetupNoteKind_SETUP_NOTE_KIND_LINE_REMOVED, targets[1].shell, targets[1].profilePath),
 	)
 }
 
@@ -770,7 +781,7 @@ func TestZshInit_DoesNotClobberZcompdumpOrPolluteFpath(t *testing.T) {
 	_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
 
-	initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+	initPath := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH)
 	compDir := filepath.Join(managedShellDir(a), "completions")
 	compFile := filepath.Join(compDir, "_leapmux")
 	require.FileExists(t, initPath)
@@ -900,7 +911,7 @@ func TestShellInit_UpdatesAndDeduplicatesManagedLines(t *testing.T) {
 	t.Run("replaces literal-path managed line in place without duplicating", func(t *testing.T) {
 		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
 		zshrc := filepath.Join(a.Home, ".zshrc")
-		initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+		initPath := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH)
 		oldLine := "if [ -f '" + initPath + "' ]; then . '" + initPath + "'; fi"
 		initial := "export A=1\n" + managedLineComment + "\n" + oldLine + "\nexport B=2\n"
 		require.NoError(t, os.WriteFile(zshrc, []byte(initial), 0o644))
@@ -918,7 +929,7 @@ func TestShellInit_UpdatesAndDeduplicatesManagedLines(t *testing.T) {
 	t.Run("collapses duplicate managed lines into one canonical block and removes cleanly", func(t *testing.T) {
 		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
 		zshrc := filepath.Join(a.Home, ".zshrc")
-		initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+		initPath := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH)
 		wantLine := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, a.Home, initPath)
 		oldLine := "if [ -f '" + initPath + "' ]; then . '" + initPath + "'; fi"
 		duplicated := "export A=1\n" +
@@ -953,7 +964,7 @@ func TestShellInit_UpdatesAndDeduplicatesManagedLines(t *testing.T) {
 		require.NoError(t, err)
 
 		// Replace the managed line with an older literal-path spelling while state.Shells records LineAdded=true.
-		initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+		initPath := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH)
 		oldLine := "if [ -f '" + initPath + "' ]; then . '" + initPath + "'; fi"
 		staleContent := "export A=1\n" + managedLineComment + "\n" + oldLine + "\n"
 		require.NoError(t, os.WriteFile(zshrc, []byte(staleContent), 0o644))
@@ -993,5 +1004,1056 @@ func TestShellInit_UpdatesAndDeduplicatesManagedLines(t *testing.T) {
 		secondResp, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 		require.NoError(t, err)
 		assert.Empty(t, secondResp.GetChanges(), "second Set after update must be idempotent")
+	})
+}
+
+func TestShellRepairHealth(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix shell fixtures")
+	}
+	h, a := setupShellTestHost(t, []string{"zsh", "fish", "elvish"})
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "complete -c leapmux -f -a repair-candidate\n")
+	on, off := true, false
+	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, result.ApplyError)
+
+	fishDir := filepath.Join(a.Home, ".config", "fish")
+	conf := filepath.Join(fishDir, "conf.d", "leapmux.fish")
+	completions := filepath.Join(managedShellDir(a), "completions")
+	elvish := filepath.Join(a.Home, ".config", "elvish", "lib", "leapmux.elv")
+	checkRepair := func(path string, expectedNotes int) {
+		t.Helper()
+		status, err := h.Get(t.Context(), nil)
+		require.NoError(t, err)
+		require.Len(t, status.Status.Terminal.Notes, expectedNotes, path)
+		var noteIDs []string
+		for _, note := range status.Status.Terminal.Notes {
+			require.True(t, note.CanResolve)
+			noteIDs = append(noteIDs, note.Id)
+		}
+		fixed, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{ResolveNoteIds: noteIDs})
+		require.NoError(t, err)
+		assert.Empty(t, fixed.ApplyError)
+		assert.Empty(t, fixed.Status.Terminal.Notes)
+		assert.FileExists(t, path)
+	}
+	for _, path := range []string{
+		filepath.Join(completions, "_leapmux"),
+		filepath.Join(managedShellDir(a), "init.zsh"),
+		conf,
+		filepath.Join(managedShellDir(a), "init.fish"),
+		filepath.Join(fishDir, "completions", "leapmux.fish"),
+		filepath.Join(fishDir, "completions", "lmx.fish"),
+		filepath.Join(completions, "leapmux.fish"),
+		filepath.Join(completions, "lmx.fish"),
+		elvish,
+		filepath.Join(managedShellDir(a), "init.elv"),
+	} {
+		require.NoError(t, os.Remove(path))
+		checkRepair(path, 1)
+	}
+	if executable, err := exec.LookPath("fish"); err == nil {
+		for _, name := range []string{"leapmux", "lmx"} {
+			cmd := exec.CommandContext(testutil.WallClockContext(t), executable, "--no-config", "-c",
+				`source $argv[1]; echo $PATH[1]; set fish_complete_path $argv[2]; complete -C "$argv[3] repair-"`,
+				conf, filepath.Join(fishDir, "completions"), name)
+			cmd.Env = []string{"HOME=" + a.Home, "PATH=/bin:/usr/bin"}
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			assert.Equal(t, userCommandDir(a)+"\nrepair-candidate", strings.TrimSpace(string(out)), name)
+		}
+	}
+	if executable, err := exec.LookPath("elvish"); err == nil {
+		cmd := exec.CommandContext(testutil.WallClockContext(t), executable, "-c", "use leapmux; echo $paths[0]")
+		cmd.Env = []string{"HOME=" + a.Home, "XDG_CONFIG_HOME=" + filepath.Join(a.Home, ".config"), "PATH=/bin:/usr/bin"}
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		assert.Equal(t, userCommandDir(a), strings.TrimSpace(string(out)))
+	}
+
+	h.cfg.Shells = func() shelldiscovery.Inventory {
+		return shelldiscovery.Inventory{Paths: []string{"zsh", "fish", "elvish", "bash"}}
+	}
+	checkRepair(filepath.Join(a.Home, ".bashrc"), 2)
+	for _, path := range []string{filepath.Join(completions, "leapmux.bash"), filepath.Join(managedShellDir(a), "init.bash")} {
+		require.NoError(t, os.Remove(path))
+		checkRepair(path, 2)
+	}
+	again, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	assert.Empty(t, again.Changes)
+
+	// No completion files are required when no generator is configured.
+	h.cfg.Generator = ""
+	for _, path := range []string{
+		filepath.Join(completions, "leapmux.fish"),
+		filepath.Join(completions, "leapmux.bash"),
+		filepath.Join(completions, "_leapmux"),
+	} {
+		require.NoError(t, os.Remove(path))
+	}
+	status, err := h.Get(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, status.Status.Terminal.Notes)
+
+	// Fish needs its private PATH script only when the bin directory is absent from PATH.
+	require.NoError(t, os.Remove(initScriptPath(a, pb.SetupShell_SETUP_SHELL_FISH)))
+	h.cfg.Getenv = func(key string) string {
+		if key == "PATH" {
+			return userCommandDir(a)
+		}
+		return ""
+	}
+	status, err = h.Get(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, status.Status.Terminal.Notes)
+
+	require.NoError(t, os.WriteFile(conf, []byte("custom"), 0o600))
+	h.cfg.Getenv = func(string) string { return "" }
+	forced, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on, Force: true})
+	require.NoError(t, err)
+	require.Len(t, forced.Warnings, 1)
+	assert.Contains(t, forced.Warnings[0], conf)
+	_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+	require.NoError(t, err)
+	raw, err := os.ReadFile(conf)
+	require.NoError(t, err)
+	assert.Equal(t, "custom", string(raw))
+}
+
+func TestShellProfileBackup(t *testing.T) {
+	t.Parallel()
+	h, a := setupShellTestHost(t, []string{"zsh"})
+	path := filepath.Join(a.Home, ".zshrc")
+	require.NoError(t, os.WriteFile(path, []byte("# original\n"), 0o600))
+	for _, on := range []bool{true, false} {
+		before, err := os.ReadFile(path)
+		require.NoError(t, err)
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		var backups []string
+		for _, change := range res.Changes {
+			if change.BackupPath != "" {
+				backups = append(backups, change.BackupPath)
+			}
+		}
+		require.Len(t, backups, 1)
+		saved, err := os.ReadFile(backups[0])
+		require.NoError(t, err)
+		assert.Equal(t, before, saved)
+	}
+}
+
+func TestShellNewProfileAndExtraImport(t *testing.T) {
+	t.Parallel()
+	h, a := setupShellTestHost(t, nil)
+	on, off := true, false
+	_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	h.cfg.Shells = func() shelldiscovery.Inventory { return shelldiscovery.Inventory{Paths: []string{"elvish"}} }
+	require.NoError(t, h.RefreshOnStartup(t.Context()))
+	resp, err := h.Get(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, resp.Status.Terminal.Notes, 1)
+	note := resp.Status.Terminal.Notes[0]
+	assert.Equal(t, pb.SetupNoteKind_SETUP_NOTE_KIND_SHELL_UNCONFIGURED, note.Kind)
+	_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{ResolveNoteIds: []string{note.Id}})
+	require.NoError(t, err)
+	raw, err := os.ReadFile(note.Path)
+	require.NoError(t, err)
+	extra := "use 'leapmux' local\n"
+	require.NoError(t, os.WriteFile(note.Path, append(raw, extra...), 0o600))
+	_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+	require.NoError(t, err)
+	after, err := os.ReadFile(note.Path)
+	require.NoError(t, err)
+	assert.Equal(t, extra, string(after))
+	assert.NoFileExists(t, filepath.Join(managedShellDir(a), "init.elv"))
+	config, _ := configDirectories(a, h.cfg.Getenv)
+	assert.FileExists(t, filepath.Join(config, "elvish", "lib", "leapmux.elv"))
+}
+
+func TestShellPrivateDirectoryAndLoaderOwnership(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix symbolic links")
+	}
+	t.Run("redirected private completions", func(t *testing.T) {
+		t.Parallel()
+		h, a := setupShellTestHost(t, []string{"zsh"})
+		outside := t.TempDir()
+		path := filepath.Join(outside, "_leapmux")
+		require.NoError(t, os.WriteFile(path, []byte("mine"), 0o600))
+		require.NoError(t, os.MkdirAll(managedShellDir(a), 0o700))
+		require.NoError(t, os.Symlink(outside, filepath.Join(managedShellDir(a), "completions")))
+		for _, enabled := range []bool{true, false} {
+			res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &enabled, Force: true})
+			require.NoError(t, err)
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "mine", string(raw))
+			assert.True(t, res.ApplyError != "" || len(res.Warnings) > 0 || len(res.Status.Terminal.Notes) > 0)
+		}
+	})
+	t.Run("untracked Elvish imports", func(t *testing.T) {
+		t.Parallel()
+		h, a := setupShellTestHost(t, []string{"elvish"})
+		folder := filepath.Join(a.Home, ".config", "elvish")
+		require.NoError(t, os.MkdirAll(filepath.Join(folder, "lib"), 0o700))
+		path := filepath.Join(folder, "rc.elv")
+		original := []byte("use leapmux\nuse leapmux\n")
+		require.NoError(t, os.WriteFile(path, original, 0o600))
+		for _, enabled := range []bool{true, false} {
+			_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &enabled})
+			require.NoError(t, err)
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, original, raw)
+		}
+	})
+	t.Run("previous installation", func(t *testing.T) {
+		t.Parallel()
+		h, a := setupShellTestHost(t, []string{"elvish"})
+		folder := filepath.Join(a.Home, ".config", "elvish")
+		require.NoError(t, os.MkdirAll(filepath.Join(folder, "lib"), 0o700))
+		path := filepath.Join(folder, "rc.elv")
+		original := []byte(managedLineComment + "\nuse leapmux\n")
+		require.NoError(t, os.WriteFile(path, original, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(folder, "lib", "leapmux.elv"), []byte("other installation"), 0o600))
+		off := false
+		_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+		require.NoError(t, err)
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, original, raw)
+	})
+}
+
+func TestShellOffKeepsBlockedProfileRecords(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix profile fixtures")
+	}
+	for _, testCase := range []struct {
+		name  string
+		block func(*testing.T, string, []byte)
+	}{
+		{
+			name: "symbolic link",
+			block: func(t *testing.T, path string, original []byte) {
+				linked := path + ".original"
+				require.NoError(t, os.Rename(path, linked))
+				require.NoError(t, os.Symlink(linked, path))
+			},
+		},
+		{
+			name: "unsupported encoding",
+			block: func(t *testing.T, path string, original []byte) {
+				require.NoError(t, os.WriteFile(path, append([]byte{0xff, 0x00, 0xfe}, original...), 0o600))
+			},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			h, a := setupShellTestHost(t, []string{"zsh", "bash"})
+			zsh := filepath.Join(a.Home, ".zshrc")
+			bash := filepath.Join(a.Home, ".bashrc")
+			unrelated := filepath.Join(a.Home, ".config", "elvish", "rc.elv")
+			require.NoError(t, os.MkdirAll(filepath.Dir(unrelated), 0o700))
+			require.NoError(t, os.WriteFile(unrelated, []byte{0xff}, 0o600))
+			on, off := true, false
+			enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+			require.NoError(t, err)
+			require.Empty(t, enabled.ApplyError)
+			original, err := os.ReadFile(zsh)
+			require.NoError(t, err)
+			testCase.block(t, zsh, original)
+			blocked, err := os.ReadFile(zsh)
+			require.NoError(t, err)
+
+			result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+			require.NoError(t, err)
+			assert.Contains(t, result.ApplyError, "leapmux setup terminal --off --yes")
+			require.Len(t, result.Warnings, 1)
+			assert.Contains(t, result.Warnings[0], zsh)
+			after, err := os.ReadFile(zsh)
+			require.NoError(t, err)
+			assert.Equal(t, blocked, after)
+			sibling, err := os.ReadFile(bash)
+			require.NoError(t, err)
+			assert.NotContains(t, string(sibling), managedLineComment)
+			state, err := readAccountState(a)
+			require.NoError(t, err)
+			assert.False(t, state.TerminalEnabled)
+			assert.Equal(t, ShellRecord{Shell: "zsh", ProfilePath: zsh, LineAdded: true}, state.Shells[canonicalProfileKey(zsh)])
+			assert.NotContains(t, state.Shells, canonicalProfileKey(bash))
+		})
+	}
+}
+
+func TestElvishOffRetriesRecordedReadOnlyImport(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix chmod 0444 test")
+	}
+	h, a := setupShellTestHost(t, []string{"elvish", "zsh"})
+	on, off := true, false
+	enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, enabled.ApplyError)
+	config, _ := configDirectories(a, h.cfg.Getenv)
+	dir := filepath.Join(config, "elvish")
+	rc := filepath.Join(dir, "rc.elv")
+	loader := filepath.Join(dir, "lib", "leapmux.elv")
+	// Removing only the managed comment leaves the saved record as the ownership proof.
+	require.NoError(t, os.WriteFile(rc, []byte("use leapmux\n"), 0o600))
+	require.NoError(t, os.Chmod(rc, 0o444))
+	t.Cleanup(func() { _ = os.Chmod(rc, 0o600) })
+
+	first, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+	require.NoError(t, err)
+	assert.Contains(t, first.ApplyError, "leapmux setup terminal --off --yes")
+	require.Len(t, first.Warnings, 1)
+	assert.Contains(t, first.Warnings[0], rc)
+	assert.FileExists(t, loader)
+	assert.NoFileExists(t, initScriptPath(a, pb.SetupShell_SETUP_SHELL_ELVISH))
+	assert.NoFileExists(t, initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH))
+	state, err := readAccountState(a)
+	require.NoError(t, err)
+	assert.False(t, state.TerminalEnabled)
+	assert.True(t, state.Shells[canonicalProfileKey(rc)].LineAdded)
+
+	require.NoError(t, os.Chmod(rc, 0o600))
+	retry, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+	require.NoError(t, err)
+	assert.Empty(t, retry.ApplyError)
+	assert.Empty(t, retry.Warnings)
+	assert.NoFileExists(t, loader)
+	after, err := os.ReadFile(rc)
+	require.NoError(t, err)
+	assert.Empty(t, after)
+	state, err = readAccountState(a)
+	require.NoError(t, err)
+	assert.False(t, state.TerminalEnabled)
+	assert.Empty(t, state.Shells)
+}
+
+func TestBashOffCleansLoginProfileThatNowSourcesBashrc(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix Bash login profile")
+	}
+	h, a := setupShellTestHost(t, []string{"bash"})
+	on, off := true, false
+	profile := filepath.Join(a.Home, ".bash_profile")
+	original := "export LOGIN=1\n"
+	source := ". ~/.bashrc\n"
+	require.NoError(t, os.WriteFile(profile, []byte(original), 0o600))
+	enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, enabled.ApplyError)
+	raw, err := os.ReadFile(profile)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), managedLineComment)
+	require.NoError(t, os.WriteFile(profile, append(raw, source...), 0o600))
+
+	disabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+	require.NoError(t, err)
+	assert.Empty(t, disabled.ApplyError)
+	after, err := os.ReadFile(profile)
+	require.NoError(t, err)
+	assert.Equal(t, original+source, string(after))
+}
+
+func TestFishLoadersInWriteSearchOnlyDirectories(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires Unix directory permissions for an unprivileged account")
+	}
+	for _, tc := range []struct {
+		dir      string
+		pathLoad bool
+	}{
+		{dir: "completions"},
+		{dir: "conf.d", pathLoad: true},
+	} {
+		t.Run(tc.dir, func(t *testing.T) {
+			t.Parallel()
+			h, a := setupShellTestHost(t, []string{"fish"})
+			testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "complete -c leapmux -f -a repair-candidate\n")
+			config := filepath.Join(a.Home, ".config")
+			dir := filepath.Join(config, "fish", tc.dir)
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			loader := filepath.Join(dir, "leapmux.fish")
+			init := initScriptPath(a, pb.SetupShell_SETUP_SHELL_FISH)
+			on, off := true, false
+
+			if tc.pathLoad {
+				enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+				require.NoError(t, err)
+				require.Empty(t, enabled.ApplyError)
+				require.True(t, enabled.Status.Terminal.Shells[0].Configured)
+				if fish, err := exec.LookPath("fish"); err == nil {
+					assert.Equal(t, filepath.Join(userCommandDir(a), "lmx"), runNativeFish(t, fish, a, "command -s lmx"))
+				}
+			}
+			require.NoError(t, os.Chmod(dir, 0o300))
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+			result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+			require.NoError(t, err)
+			require.Len(t, result.Status.Terminal.Shells, 1)
+			if tc.pathLoad {
+				assert.NotEmpty(t, result.ApplyError)
+				require.Len(t, result.Warnings, 1)
+				assert.Contains(t, result.Warnings[0], dir)
+				assert.Contains(t, result.Warnings[0], "read")
+				assert.False(t, result.Status.Terminal.Shells[0].Configured)
+				require.Len(t, result.Status.Terminal.Notes, 1)
+				assert.Equal(t, dir, result.Status.Terminal.Notes[0].Path)
+				if fish, err := exec.LookPath("fish"); err == nil {
+					assert.Empty(t, runNativeFish(t, fish, a, "command -s lmx; true"))
+				}
+			} else {
+				assert.Empty(t, result.ApplyError)
+				assert.Empty(t, result.Warnings)
+				assert.Empty(t, result.Status.Terminal.Notes)
+				assert.True(t, result.Status.Terminal.Shells[0].Configured)
+				assert.Contains(t, setupChangePaths(result), loader)
+				if fish, err := exec.LookPath("fish"); err == nil {
+					assert.Contains(t, runNativeFish(t, fish, a, "complete -C 'leapmux repair-'"), "repair-candidate")
+				}
+				again, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+				require.NoError(t, err)
+				assert.Empty(t, again.ApplyError)
+				assert.Empty(t, again.Changes)
+				assert.True(t, again.Status.Terminal.Shells[0].Configured)
+			}
+			assert.FileExists(t, loader)
+			assert.FileExists(t, init)
+			disabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+			require.NoError(t, err)
+			assert.Empty(t, disabled.ApplyError)
+			assert.Contains(t, setupChangePaths(disabled), loader)
+			assert.NoFileExists(t, loader)
+			assert.NoFileExists(t, init)
+
+			if tc.pathLoad {
+				blocked, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+				require.NoError(t, err)
+				assert.NotEmpty(t, blocked.ApplyError)
+				assert.False(t, blocked.Status.Terminal.Shells[0].Configured)
+				assert.NoFileExists(t, loader)
+				assert.NoFileExists(t, init)
+				assert.FileExists(t, filepath.Join(config, "fish", "completions", "leapmux.fish"))
+			}
+		})
+	}
+}
+
+func runNativeFish(t *testing.T, fish string, a Account, script string) string {
+	t.Helper()
+	cmd := exec.CommandContext(testutil.WallClockContext(t), fish, "-c", script)
+	cmd.Env = []string{"HOME=" + a.Home, "XDG_CONFIG_HOME=" + filepath.Join(a.Home, ".config"), "PATH=/bin:/usr/bin"}
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	return strings.TrimSpace(string(output))
+}
+
+func setupChangePaths(result *pb.SetDevtoolsResponse) []string {
+	var paths []string
+	for _, change := range result.Changes {
+		paths = append(paths, change.Paths...)
+	}
+	return paths
+}
+
+func TestFishSetupContinuesAfterBlockedCompletion(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix Fish fixture")
+	}
+	h, a := setupShellTestHost(t, []string{"fish"})
+	config := filepath.Join(a.Home, ".config", "fish")
+	payload := filepath.Join(managedShellDir(a), "completions", "leapmux.fish")
+	require.NoError(t, os.MkdirAll(payload, 0o700))
+	blocked := filepath.Join(config, "completions", "leapmux.fish")
+	sibling := filepath.Join(config, "completions", "lmx.fish")
+	pathLoader := filepath.Join(config, "conf.d", "leapmux.fish")
+	on := true
+	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	assert.NotEmpty(t, result.ApplyError)
+	require.Len(t, result.Warnings, 1)
+	assert.Contains(t, result.Warnings[0], payload)
+	assert.DirExists(t, payload)
+	assert.NoFileExists(t, blocked)
+	paths := setupChangePaths(result)
+	assert.NotContains(t, paths, blocked)
+	for _, path := range []string{sibling, pathLoader, initScriptPath(a, pb.SetupShell_SETUP_SHELL_FISH)} {
+		assert.FileExists(t, path)
+		assert.Contains(t, paths, path)
+	}
+}
+
+func TestNuOffRecreatesMissingStubForSurvivingImport(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix chmod 0444 test")
+	}
+	h, a := setupShellTestHost(t, []string{"nu"})
+	on, off := true, false
+	enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, enabled.ApplyError)
+	target := resolveStaticShellProfile(a, h.cfg.Getenv, "nu", runtime.GOOS)[0]
+	require.NoError(t, os.Chmod(target.profilePath, 0o444))
+	t.Cleanup(func() { _ = os.Chmod(target.profilePath, 0o600) })
+	init := initScriptPath(a, pb.SetupShell_SETUP_SHELL_NUSHELL)
+	require.NoError(t, os.RemoveAll(managedShellDir(a)))
+
+	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+	require.NoError(t, err)
+	assert.Contains(t, setupChangePaths(result), init)
+	stub, err := os.ReadFile(init)
+	require.NoError(t, err)
+	assert.Empty(t, stub)
+	if nu, err := exec.LookPath("nu"); err == nil {
+		cmd := exec.CommandContext(testutil.WallClockContext(t), nu, "--no-config-file", "-c", "source "+quoteNuPath(target.profilePath))
+		cmd.Env = []string{"HOME=" + a.Home, "PATH=/bin:/usr/bin"}
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+	}
+}
+
+func TestElvishOffKeepsLoaderForRelativeImport(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix Elvish fixture")
+	}
+	h, a := setupShellTestHost(t, []string{"elvish"})
+	on, off := true, false
+	enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, enabled.ApplyError)
+	profile := filepath.Join(a.Home, ".config", "elvish", "rc.elv")
+	loader := filepath.Join(filepath.Dir(profile), "lib", "leapmux.elv")
+	raw, err := os.ReadFile(profile)
+	require.NoError(t, err)
+	edited := "use \"./lib/leapmux\" local\n"
+	require.NoError(t, os.WriteFile(profile, append(raw, edited...), 0o600))
+
+	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+	require.NoError(t, err)
+	assert.Empty(t, result.ApplyError)
+	remaining, err := os.ReadFile(profile)
+	require.NoError(t, err)
+	assert.Equal(t, edited, string(remaining))
+	init := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ELVISH)
+	assert.NoFileExists(t, init)
+	currentLoader, err := os.ReadFile(loader)
+	require.NoError(t, err)
+	assert.Equal(t, shellLoader(pb.SetupShell_SETUP_SHELL_ELVISH, init), currentLoader)
+	if elvish, err := exec.LookPath("elvish"); err == nil {
+		cmd := exec.CommandContext(testutil.WallClockContext(t), elvish, profile)
+		cmd.Env = []string{"HOME=" + a.Home, "PATH=/bin:/usr/bin"}
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+	}
+}
+
+func TestShellBlockedLoaderKeepsVersionUntilStartupCanRefresh(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix Elvish fixture")
+	}
+	h, a := setupShellTestHost(t, []string{"elvish"})
+	on := true
+	enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, enabled.ApplyError)
+	init := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ELVISH)
+	original, err := os.ReadFile(init)
+	require.NoError(t, err)
+	loader := filepath.Join(a.Home, ".config", "elvish", "lib", "leapmux.elv")
+	require.NoError(t, os.WriteFile(loader, []byte("# foreign contents\n"), 0o600))
+	state, err := readAccountState(a)
+	require.NoError(t, err)
+	state.LastVersion = "older-build"
+	require.NoError(t, saveAccountState(a, state))
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "# new completion\n")
+
+	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Len(t, result.Warnings, 1)
+	assert.Contains(t, result.Warnings[0], loader)
+	assert.Error(t, h.RefreshOnStartup(t.Context()))
+	state, err = readAccountState(a)
+	require.NoError(t, err)
+	assert.Equal(t, "older-build", state.LastVersion)
+	beforeRetry, err := os.ReadFile(init)
+	require.NoError(t, err)
+	assert.Equal(t, original, beforeRetry)
+
+	require.NoError(t, os.WriteFile(loader, shellLoader(pb.SetupShell_SETUP_SHELL_ELVISH, init), 0o600))
+	require.NoError(t, h.RefreshOnStartup(t.Context()))
+	afterRetry, err := os.ReadFile(init)
+	require.NoError(t, err)
+	assert.Contains(t, string(afterRetry), "# new completion")
+	state, err = readAccountState(a)
+	require.NoError(t, err)
+	assert.Equal(t, version.Format(), state.LastVersion)
+}
+
+func TestNuOffKeepsStubForRelativeSource(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix Nushell fixture")
+	}
+	for _, spelling := range []string{"profile", "home", "raw", "escaped"} {
+		t.Run(spelling, func(t *testing.T) {
+			t.Parallel()
+			h, a := setupShellTestHost(t, []string{"nu"})
+			on, off := true, false
+			enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+			require.NoError(t, err)
+			require.Empty(t, enabled.ApplyError)
+			profile := resolveStaticShellProfile(a, h.cfg.Getenv, "nu", runtime.GOOS)[0].profilePath
+			init := initScriptPath(a, pb.SetupShell_SETUP_SHELL_NUSHELL)
+			relative, err := filepath.Rel(filepath.Dir(profile), init)
+			require.NoError(t, err)
+			homeRelative, err := filepath.Rel(a.Home, init)
+			require.NoError(t, err)
+			expr := "'" + relative + "'"
+			switch spelling {
+			case "home":
+				expr = "'~/" + homeRelative + "'"
+			case "raw":
+				expr = "r##'" + relative + "'##"
+			case "escaped":
+				expr = strings.Replace(quoteNuPath(relative), "init.nu", `\u{69}nit.nu`, 1)
+			}
+			edited := "source " + expr + " # keep this source\n"
+			require.NoError(t, os.WriteFile(profile, []byte(edited), 0o600))
+			runProfile := func(want string) {
+				t.Helper()
+				if nu, err := exec.LookPath("nu"); err == nil {
+					cmd := exec.CommandContext(testutil.WallClockContext(t), nu, "--no-config-file", "-c",
+						"source "+quoteNuPath(profile)+"; print ($env.PATH | first)")
+					cmd.Env = []string{"HOME=" + a.Home, "PATH=/bin:/usr/bin"}
+					output, err := cmd.CombinedOutput()
+					require.NoError(t, err, "%s", output)
+					assert.Equal(t, want, strings.TrimSpace(string(output)))
+				}
+			}
+			runProfile(userCommandDir(a))
+
+			disabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+			require.NoError(t, err)
+			assert.Empty(t, disabled.ApplyError)
+			remaining, err := os.ReadFile(profile)
+			require.NoError(t, err)
+			assert.Equal(t, edited, string(remaining))
+			stub, err := os.ReadFile(init)
+			assert.NoError(t, err)
+			assert.Empty(t, stub)
+			runProfile("/bin")
+		})
+	}
+}
+
+func TestTerminalEnableReportsBlockedProfileAndContinues(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix profile fixtures")
+	}
+	h, a := setupShellTestHost(t, []string{"zsh", "bash"})
+	profile := filepath.Join(a.Home, ".zshrc")
+	original := []byte("# keep my startup file\n")
+	require.NoError(t, os.WriteFile(profile, original, 0o444))
+	on := true
+	enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	assert.Empty(t, enabled.ApplyError)
+	assert.False(t, enabled.TerminalConfigured)
+	if assert.Len(t, enabled.Warnings, 1) {
+		assert.Contains(t, enabled.Warnings[0], profile)
+	}
+	assert.Contains(t, setupChangePaths(enabled), filepath.Join(a.Home, ".bashrc"))
+	after, err := os.ReadFile(profile)
+	require.NoError(t, err)
+	assert.Equal(t, original, after)
+	state, err := readAccountState(a)
+	require.NoError(t, err)
+	assert.True(t, state.TerminalEnabled)
+	assert.True(t, state.SuggestionClaimed)
+	assert.Empty(t, state.LastVersion)
+	assert.NotContains(t, state.Shells, canonicalProfileKey(profile))
+	assert.True(t, state.Shells[canonicalProfileKey(filepath.Join(a.Home, ".bashrc"))].LineAdded)
+	var manualFound bool
+	for _, note := range enabled.GetStatus().GetTerminal().GetNotes() {
+		if note.GetKind() == pb.SetupNoteKind_SETUP_NOTE_KIND_PROFILE_MANUAL && note.GetPath() == profile {
+			manualFound = true
+			assert.NotEmpty(t, note.GetManualLine())
+		}
+	}
+	assert.True(t, manualFound, "expected PROFILE_MANUAL note for read-only profile")
+}
+
+func TestStartupIgnoresForeignLoaderForNeverConfiguredFish(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix shell fixtures")
+	}
+	h, a := setupShellTestHost(t, []string{"zsh"})
+	on := true
+	enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, enabled.ApplyError)
+	h.cfg.Shells = func() shelldiscovery.Inventory {
+		return shelldiscovery.Inventory{Paths: []string{"zsh", "fish"}}
+	}
+	loader := filepath.Join(a.Home, ".config", "fish", "conf.d", "leapmux.fish")
+	require.NoError(t, os.MkdirAll(filepath.Dir(loader), 0o700))
+	custom := []byte("# my custom Fish file\n")
+	require.NoError(t, os.WriteFile(loader, custom, 0o600))
+	state, err := readAccountState(a)
+	require.NoError(t, err)
+	state.LastVersion = "old-build"
+	require.NoError(t, saveAccountState(a, state))
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "# refreshed completion\n")
+
+	assert.NoError(t, h.RefreshOnStartup(t.Context()))
+	state, err = readAccountState(a)
+	require.NoError(t, err)
+	assert.Equal(t, version.Format(), state.LastVersion)
+	assert.NoFileExists(t, initScriptPath(a, pb.SetupShell_SETUP_SHELL_FISH))
+	after, err := os.ReadFile(loader)
+	require.NoError(t, err)
+	assert.Equal(t, custom, after)
+	completion, err := os.ReadFile(filepath.Join(managedShellDir(a), "completions", "_leapmux"))
+	require.NoError(t, err)
+	assert.Contains(t, string(completion), "# refreshed completion")
+
+	init := initScriptPath(a, pb.SetupShell_SETUP_SHELL_FISH)
+	explicit, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	assert.NotEmpty(t, explicit.ApplyError)
+	assert.NoFileExists(t, init)
+
+	require.NoError(t, os.WriteFile(loader, shellLoader(pb.SetupShell_SETUP_SHELL_FISH, init), 0o600))
+	require.NoError(t, h.RefreshOnStartup(t.Context()))
+	assert.FileExists(t, init)
+
+	require.NoError(t, os.WriteFile(loader, custom, 0o600))
+	state, err = readAccountState(a)
+	require.NoError(t, err)
+	state.LastVersion = "old-build"
+	require.NoError(t, saveAccountState(a, state))
+	assert.Error(t, h.RefreshOnStartup(t.Context()))
+	state, err = readAccountState(a)
+	require.NoError(t, err)
+	assert.Equal(t, "old-build", state.LastVersion)
+}
+
+func TestShellHealthRequiresReadablePrivateInit(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires Unix file permissions for an unprivileged account")
+	}
+	h, a := setupShellTestHost(t, []string{"zsh"})
+	on := true
+	enabled, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, enabled.ApplyError)
+	require.True(t, enabled.Status.Terminal.Shells[0].Configured)
+	zsh, nativeErr := exec.LookPath("zsh")
+	runZsh := func() (string, error) {
+		t.Helper()
+		cmd := exec.CommandContext(testutil.WallClockContext(t), zsh, "-ic", "command -v lmx")
+		cmd.Env = []string{"HOME=" + a.Home, "ZDOTDIR=" + a.Home, "PATH=/bin:/usr/bin"}
+		output, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(output)), err
+	}
+	if nativeErr == nil {
+		output, err := runZsh()
+		require.NoError(t, err, "%s", output)
+		assert.Equal(t, filepath.Join(userCommandDir(a), "lmx"), output)
+	}
+
+	init := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH)
+	require.NoError(t, os.Chmod(init, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(init, 0o600) })
+	if nativeErr == nil {
+		output, err := runZsh()
+		require.Error(t, err)
+		assert.Contains(t, output, "permission denied")
+	}
+
+	unhealthy, err := h.Get(t.Context(), nil)
+	require.NoError(t, err)
+	assert.False(t, unhealthy.Status.Terminal.Shells[0].Configured)
+	require.Len(t, unhealthy.Status.Terminal.Notes, 1)
+	note := unhealthy.Status.Terminal.Notes[0]
+	assert.Equal(t, pb.SetupNoteKind_SETUP_NOTE_KIND_SHELL_INCOMPLETE, note.Kind)
+	require.True(t, note.CanResolve)
+	fixed, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{ResolveNoteIds: []string{note.Id}})
+	require.NoError(t, err)
+	assert.Empty(t, fixed.ApplyError)
+	assert.Empty(t, fixed.Status.Terminal.Notes)
+	assert.True(t, fixed.Status.Terminal.Shells[0].Configured)
+	if nativeErr == nil {
+		output, err := runZsh()
+		require.NoError(t, err, "%s", output)
+		assert.Equal(t, filepath.Join(userCommandDir(a), "lmx"), output)
+	}
+}
+
+func TestNuOffDistinguishesOtherInstallations(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	profile := filepath.Join(home, ".config", "nushell", "config.nu")
+	init := filepath.Join(home, ".local", "share", "leapmux", "shell", "init.nu")
+	for _, line := range []string{
+		"source '~/other/leapmux/shell/init.nu'",
+		"source-env r##'~/other installation/leapmux/shell/init.nu'##",
+		"source ../other/init.nu",
+	} {
+		assert.False(t, nushellSourcesCurrentInit(line, profile, init, home, true), line)
+	}
+	const unknown = `source "dir/\u{69}nit.nu"`
+	assert.True(t, nushellSourcesCurrentInit(unknown, profile, init, home, true))
+	assert.False(t, nushellSourcesCurrentInit(unknown, profile, init, home, false))
+}
+
+func TestShellDeepReviewRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("SCAN-1 turn off cleans previously recorded profile after XDG_CONFIG_HOME changes", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix XDG_CONFIG_HOME fixture")
+		}
+		h, a := setupShellTestHost(t, []string{"nu"})
+		cfg1 := filepath.Join(a.Home, "cfg1")
+		cfg2 := filepath.Join(a.Home, "cfg2")
+		currentCfg := cfg1
+		h.cfg.Getenv = func(key string) string {
+			if key == "XDG_CONFIG_HOME" {
+				return currentCfg
+			}
+			return ""
+		}
+		on, off := true, false
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		oldProfile := filepath.Join(cfg1, "nushell", "config.nu")
+		require.FileExists(t, oldProfile)
+
+		// Change XDG_CONFIG_HOME before turning Terminal off.
+		currentCfg = cfg2
+		res, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		raw, err := os.ReadFile(oldProfile)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "init.nu")
+	})
+
+	t.Run("SCAN-6 Elvish loader conflict clears ManualLine", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix Elvish fixture")
+		}
+		h, a := setupShellTestHost(t, []string{"elvish"})
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		loader := filepath.Join(a.Home, ".config", "elvish", "lib", "leapmux.elv")
+		require.NoError(t, os.WriteFile(loader, []byte("custom loader\n"), 0o600))
+
+		get, err := h.Get(t.Context(), nil)
+		require.NoError(t, err)
+		var found *pb.SetupNote
+		for _, n := range get.Status.Terminal.Notes {
+			if n.Path == loader {
+				found = n
+			}
+		}
+		require.NotNil(t, found)
+		assert.Empty(t, found.ManualLine)
+	})
+
+	t.Run("REMOVALS-3 pre-existing managed line is recorded so later removal is opt-out", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix zsh fixture")
+		}
+		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+		zshrc := filepath.Join(a.Home, ".zshrc")
+		init := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH)
+		line := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, a.Home, init)
+		require.NoError(t, os.WriteFile(zshrc, []byte(line+"\n"), 0o600))
+
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+
+		// User removes the line after Terminal was enabled.
+		require.NoError(t, os.WriteFile(zshrc, []byte("# opted out\n"), 0o600))
+		get, err := h.Get(t.Context(), nil)
+		require.NoError(t, err)
+		require.Len(t, get.Status.Terminal.Notes, 1)
+		assert.Equal(t, pb.SetupNoteKind_SETUP_NOTE_KIND_LINE_REMOVED, get.Status.Terminal.Notes[0].Kind)
+	})
+
+	t.Run("REMOVALS-9 Fish removes redundant conf.d loader when binDir enters PATH", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix Fish fixture")
+		}
+		h, a := setupShellTestHost(t, []string{"fish"})
+		pathEnv := ""
+		h.cfg.Getenv = func(key string) string {
+			if key == "PATH" {
+				return pathEnv
+			}
+			return ""
+		}
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		confD := filepath.Join(a.Home, ".config", "fish", "conf.d", "leapmux.fish")
+		initFish := initScriptPath(a, pb.SetupShell_SETUP_SHELL_FISH)
+		require.FileExists(t, confD)
+		require.FileExists(t, initFish)
+
+		// User adds binDir to PATH and re-runs setup.
+		pathEnv = userCommandDir(a)
+		res, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.Empty(t, res.ApplyError)
+		assert.NoFileExists(t, confD)
+		assert.NoFileExists(t, initFish)
+	})
+
+	t.Run("TRAPS-1 Nushell dynamic source expressions keep init stub", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		profile := filepath.Join(home, ".config", "nushell", "config.nu")
+		init := filepath.Join(home, ".local", "share", "leapmux", "shell", "init.nu")
+		for _, line := range []string{
+			`source ($env.HOME | path join ".local/share/leapmux/shell/init.nu")`,
+			`source $leapmux_init`,
+		} {
+			assert.True(t, nushellSourcesCurrentInit(line, profile, init, home, true), line)
+			assert.False(t, nushellSourcesCurrentInit(line, profile, init, home, false), line)
+		}
+	})
+
+	t.Run("TRAPS-2 Elvish compound quoted paths and escapes keep loader", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		profile := filepath.Join(home, ".config", "elvish", "rc.elv")
+		loader := filepath.Join(home, ".config", "elvish", "lib", "leapmux.elv")
+		for _, line := range []string{
+			`use ./lib/'leapmux'`,
+			`use "leap\x{6d}ux"`,
+		} {
+			assert.True(t, elvishUsesCurrentLoader(line, profile, loader), line)
+		}
+	})
+
+	t.Run("REMOVALS-1 non-UTF-8 profile enables Terminal with PROFILE_MANUAL warning", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix profile fixture")
+		}
+		h, a := setupShellTestHost(t, []string{"zsh", "bash"})
+		profile := filepath.Join(a.Home, ".zshrc")
+		invalidUTF8 := []byte{0x80, 0xfe, 0xff, '\n'}
+		require.NoError(t, os.WriteFile(profile, invalidUTF8, 0o600))
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.Empty(t, res.ApplyError)
+		require.Len(t, res.Warnings, 1)
+		assert.Contains(t, res.Warnings[0], profile)
+		after, err := os.ReadFile(profile)
+		require.NoError(t, err)
+		assert.Equal(t, invalidUTF8, after)
+		state, err := readAccountState(a)
+		require.NoError(t, err)
+		assert.True(t, state.TerminalEnabled)
+		var manualFound bool
+		for _, note := range res.GetStatus().GetTerminal().GetNotes() {
+			if note.GetKind() == pb.SetupNoteKind_SETUP_NOTE_KIND_PROFILE_MANUAL && note.GetPath() == profile {
+				manualFound = true
+				assert.NotEmpty(t, note.GetManualLine())
+			}
+		}
+		assert.True(t, manualFound, "expected PROFILE_MANUAL note for non-UTF-8 profile")
+	})
+
+	t.Run("REMOVALS-1 unexpected profile read error still returns ApplyError", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix oversized/unreadable profile test")
+		}
+		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+		profile := filepath.Join(a.Home, ".zshrc")
+		// Exceed maxProfileBytes so readProfileNoFollow returns a real read error regardless of UID.
+		require.NoError(t, os.WriteFile(profile, bytes.Repeat([]byte("a"), maxProfileBytes+1), 0o644))
+		on := true
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.NotEmpty(t, res.ApplyError)
+		state, err := readAccountState(a)
+		require.NoError(t, err)
+		assert.False(t, state.TerminalEnabled)
+	})
+
+	t.Run("ALTITUDE-8 os.Root allows symlinked DataRoot, rejects symlinked shell dir, and keeps Get read-only", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Unix symlink test")
+		}
+		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+		// Read-only Get must not create a missing DataRoot.
+		require.NoDirExists(t, a.DataRoot)
+		_, err := h.Get(t.Context(), nil)
+		require.NoError(t, err)
+		assert.NoDirExists(t, a.DataRoot)
+
+		// Symlinked DataRoot is allowed.
+		realData := filepath.Join(a.Home, "real-data")
+		require.NoError(t, os.MkdirAll(realData, 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Dir(a.DataRoot), 0o755))
+		require.NoError(t, os.Symlink(realData, a.DataRoot))
+		on, off := true, false
+		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.Empty(t, res.ApplyError)
+		assert.FileExists(t, filepath.Join(realData, "shell", "init.zsh"))
+
+		res, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+		require.NoError(t, err)
+		assert.Empty(t, res.ApplyError)
+		assert.NoFileExists(t, filepath.Join(realData, "shell", "init.zsh"))
+
+		// Symlinked shell dir inside DataRoot is rejected.
+		outside := filepath.Join(a.Home, "outside-shell")
+		require.NoError(t, os.MkdirAll(outside, 0o755))
+		require.NoError(t, os.Symlink(outside, filepath.Join(realData, "shell")))
+		res, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.NotEmpty(t, res.ApplyError)
+		assert.NoFileExists(t, filepath.Join(outside, "init.zsh"))
 	})
 }

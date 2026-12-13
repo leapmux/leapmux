@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/leapmux/leapmux/internal/setupfs"
 	"golang.org/x/sys/unix"
 )
 
@@ -18,7 +19,7 @@ import (
 func checkProfileWritable(path string) (os.FileMode, bool, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		writable, aErr := nearestExistingDirWritable(filepath.Dir(path))
+		_, writable, aErr := setupfs.NearestExistingDirWritable(filepath.Dir(path))
 		return 0o644, writable, aErr
 	}
 	if err != nil {
@@ -73,31 +74,4 @@ func checkProfileWritable(path string) (os.FileMode, bool, error) {
 		}
 	}
 	return info.Mode().Perm(), true, nil
-}
-
-func nearestExistingDirWritable(dir string) (bool, error) {
-	cur := filepath.Clean(dir)
-	for {
-		info, err := os.Stat(cur)
-		if err == nil {
-			if !info.IsDir() {
-				return false, nil
-			}
-			if info.Mode().Perm()&0o222 == 0 {
-				return false, nil
-			}
-			return unix.Access(cur, unix.W_OK|unix.X_OK) == nil, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			if errors.Is(err, os.ErrPermission) {
-				return false, nil
-			}
-			return false, err
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return false, nil
-		}
-		cur = parent
-	}
 }

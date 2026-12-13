@@ -59,7 +59,7 @@ func SetupInteractive(inv *Invocation) bool {
 // a failed inspection nor a noninteractive login consumes it.
 func SuggestSetup(inv *Invocation) {
 	suggestSetup(inv, func(ctx context.Context, deliver func() error) (bool, error) {
-		return LocalSetupHost(ctx).PresentSuggestion(ctx, deliver)
+		return LocalSetupHost(ctx).PresentCLISuggestion(ctx, deliver)
 	})
 }
 func suggestSetup(inv *Invocation, present func(context.Context, func() error) (bool, error)) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unsafe"
 
@@ -11,9 +12,6 @@ import (
 )
 
 func OpenEntry(parent *os.File, name string, directory bool) (*os.File, error) {
-	if !filepath.IsLocal(name) || filepath.Base(name) != name || strings.ContainsRune(name, ':') {
-		return nil, errors.New("invalid setup entry")
-	}
 	access := uint32(windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE)
 	options := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT)
 	if directory {
@@ -26,10 +24,19 @@ func OpenEntry(parent *os.File, name string, directory bool) (*os.File, error) {
 	return NativeEntry(parent, name, access, options, windows.FILE_OPEN)
 }
 
-func NativeEntry(parent *os.File, name string, access, options, disposition uint32) (*os.File, error) {
-	if !filepath.IsLocal(name) || name == "." || filepath.Base(name) != name || strings.ContainsRune(name, ':') {
-		return nil, errors.New("invalid setup entry")
+func openFileNoFollow(path string) (*os.File, error) {
+	if strings.HasSuffix(path, `\`) || strings.HasSuffix(path, "/") {
+		return nil, &os.PathError{Op: "inspect entry", Path: path, Err: errors.New("expected a regular file")}
 	}
+	parent, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = parent.Close() }()
+	return OpenEntry(parent, filepath.Base(path), false)
+}
+
+func NativeEntry(parent *os.File, name string, access, options, disposition uint32) (*os.File, error) {
 	return nativeEntry(parent, name, access, options, disposition, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE)
 }
 
@@ -50,6 +57,7 @@ func nativeEntry(parent *os.File, name string, access, options, disposition, sha
 	// checking only write or delete access still needs to read the attributes.
 	access |= windows.FILE_READ_ATTRIBUTES
 	err = windows.NtCreateFile(&handle, access, &oa, &status, nil, 0, sharing, disposition, options, 0, 0)
+	runtime.KeepAlive(parent)
 	if err != nil {
 		if nt, ok := err.(windows.NTStatus); ok {
 			err = nt.Errno()

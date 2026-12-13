@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { lstat, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
@@ -15,29 +15,56 @@ import {
   SetupCapability,
   SetupCapabilityState,
   SetupCapabilityStatusSchema,
+  SetupNoteKind,
+  SetupNoteSeverity,
   SetupShell,
 } from '../../src/generated/proto/leapmux/v1/setup_pb'
+import { TerminalStatus } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI } from './helpers/api'
+import { createWorkspaceViaAPI, listWorkersViaAPI } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
-import { startDevtoolsWorker } from './helpers/devtools'
+import { fixturePath, startDevtoolsWorker } from './helpers/devtools'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
-import { appMenuTrigger, expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeader } from './helpers/ui'
+import { retryUntilPass } from './helpers/retryUntilPass'
+import { isInsideDirectory } from './helpers/runRoot'
+import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
+import { appMenuTrigger, expandSidebarSection, loginViaToken, openNewTerminalDialog, openWorkspace, pickMenuOption, setWorkingDir, sidebarSectionHeader, tabById, terminalTabs } from './helpers/ui'
+import { listTerminalsViaAPI } from './helpers/workerTabs'
 
 async function openDevtools(page: Page) {
   await appMenuTrigger(page).click()
   await page.getByRole('menuitem', { name: 'Developer tools...' }).click()
-  return page.getByTestId('devtools')
+  const panel = page.getByTestId('devtools')
+  await expect(panel.getByRole('table')).toHaveAttribute('aria-busy', 'false')
+  return panel
 }
 
-test('toggles Terminal and Coding agents on a real Worker and preserves edited skills on turn-off', setupFixtureRequired, async ({ page, leapmuxServer }) => {
+test('toggles Terminal and Coding agents on a real Worker and preserves edited skills on turn-off', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
+  const windows = process.platform === 'win32'
   const { hubUrl, adminToken } = leapmuxServer
   const worker = await startDevtoolsWorker(leapmuxServer, 'DevBox')
   try {
-    const workspace = await createWorkspaceViaAPI(hubUrl, adminToken, 'DevTools Toggle')
-    await loginViaToken(page, adminToken)
-    await openWorkspace(page, workspace)
+    await openNewTerminalDialog(page)
+    const terminalDialog = page.getByRole('dialog', { name: 'New Terminal' })
+    await pickMenuOption(terminalDialog, 'worker-select-menu', worker.workerId)
+    await setWorkingDir(page, worker.home)
+    if (!windows)
+      await pickMenuOption(terminalDialog, 'shell-select-menu', '/bin/sh')
+    await terminalDialog.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(terminalTabs(page)).toHaveCount(1)
+    const terminalId = (await terminalTabs(page).getAttribute('data-tab-id'))!
+    const terminal = tabById(page, terminalId)
+    const readWorkerTerminal = async () => (await listTerminalsViaAPI(hubUrl, adminToken, worker.workerId, authenticatedWorkspace.workspaceId))
+      .find(entry => entry.id === terminalId)
+    await retryUntilPass(async () => {
+      expect(await readWorkerTerminal()).toMatchObject({ id: terminalId, status: TerminalStatus.READY })
+    })
+    await waitForTerminalReady(page)
+    await typeInTerminal(page, windows
+      ? '$repairMarker = "PRESERVED"; echo "BEFORE_$repairMarker"'
+      : 'export REPAIR_MARKER=PRESERVED; echo "BEFORE_$REPAIR_MARKER"')
+    await waitForTerminalText(page, 'BEFORE_PRESERVED')
 
     const panel = await openDevtools(page)
     const row = panel.getByTestId(`devtools-row-${worker.workerId}`)
@@ -50,11 +77,49 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
 
     await termSwitch.click()
     await expect(termSwitch).toBeChecked()
+    const bin = windows
+      ? join(worker.home, 'localdata', 'LeapMux', 'bin')
+      : join(worker.home, '.local', 'bin')
+    const command = fixturePath(join(bin, windows ? 'leapmux.exe' : 'leapmux'))
+    const sibling = fixturePath(join(bin, windows ? 'lmx.exe' : 'lmx'))
+    const original = await lstat(sibling, { bigint: true })
+    const profile = fixturePath(windows
+      ? join(worker.home, 'Documents', 'PowerShell', 'profile.ps1')
+      : join(worker.home, '.zshrc'))
+    const startup = await readFile(profile, 'utf8')
+    const refresh = panel.getByRole('button', { name: 'Refresh', exact: true })
+    await unlink(command)
+    await refresh.click()
+    await expect(row.getByRole('button', { name: 'Fix', exact: true })).toBeVisible()
+    await panel.getByRole('button', { name: 'Fix all' }).click()
+    await expect.poll(() => existsSync(command)).toBe(true)
+    expect((await lstat(sibling, { bigint: true })).ino).toBe(original.ino)
+    expect(await readFile(profile, 'utf8')).toBe(startup)
+    await expect(row.getByRole('button', { name: 'Fix', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeHidden()
+    await expect(terminal).toHaveAttribute('aria-selected', 'true')
+    await expect(terminalXterm(page, terminalId)).toBeVisible()
+    await retryUntilPass(async () => {
+      expect(await readWorkerTerminal()).toMatchObject({ id: terminalId, status: TerminalStatus.READY })
+    })
+    await typeInTerminal(page, windows
+      ? 'echo "AFTER_$repairMarker"'
+      : 'echo "AFTER_$REPAIR_MARKER"')
+    await waitForTerminalText(page, 'AFTER_PRESERVED')
+    await openDevtools(page)
+
+    const line = startup.trim().split(/\r?\n/).at(-1)!
+    const edit = `${line} # user edit\n`
+    await writeFile(profile, `${startup + line}\n${edit}`)
+    await refresh.click()
+    await row.getByRole('button', { name: 'Fix', exact: true }).click()
+    await expect.poll(() => readFile(profile, 'utf8')).toBe(startup + edit)
     await agentsSwitch.click()
     await expect(agentsSwitch).toBeChecked()
 
-    const coreSkill = join(worker.home, '.agents', 'skills', 'leapmux', 'SKILL.md')
-    const reviewSkill = join(worker.home, '.agents', 'skills', 'leapmux-review', 'SKILL.md')
+    const coreSkill = fixturePath(join(worker.home, '.agents', 'skills', 'leapmux', 'SKILL.md'))
+    const reviewSkill = fixturePath(join(worker.home, '.agents', 'skills', 'leapmux-review', 'SKILL.md'))
     expect(existsSync(coreSkill)).toBe(true)
     expect(existsSync(reviewSkill)).toBe(true)
 
@@ -66,6 +131,10 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     await expect(reloadedRow.getByRole('switch', { name: /Terminal$/ })).toBeChecked()
     await expect(reloadedRow.getByRole('switch', { name: /Coding agents$/ })).toBeChecked()
 
+    await reloadedRow.getByRole('switch', { name: /Terminal$/ }).click()
+    await expect(reloadedRow.getByRole('switch', { name: /Terminal$/ })).not.toBeChecked()
+    expect(await readFile(profile, 'utf8')).toBe(edit)
+
     // Edit one skill locally, then turn Coding agents OFF.
     await writeFile(reviewSkill, '# Custom local edit\n', 'utf8')
     await reloadedRow.getByRole('switch', { name: /Coding agents$/ }).click()
@@ -76,12 +145,12 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     expect(existsSync(reviewSkill)).toBe(true)
     expect(await readFile(reviewSkill, 'utf8')).toBe('# Custom local edit\n')
 
-    // Expand the machine row: the SKILL_EDITED note is shown without Restore original (can_resolve: false).
-    await reloadedRow.locator('button[aria-expanded]').click()
+    // Expand the machine row: the SKILL_EDITED note is shown without Reset to bundled (can_resolve: false).
+    await reloadedRow.getByRole('button', { name: /DevBox/ }).first().click()
     const detail = reloadedPanel.getByTestId('devtools-detail')
     await expect(detail).toBeVisible()
     await expect(detail).toContainText('leapmux-review')
-    await expect(detail.getByRole('button', { name: 'Restore original' })).toHaveCount(0)
+    await expect(detail.getByRole('button', { name: 'Reset to bundled' })).toHaveCount(0)
   }
   finally {
     await worker.dispose()
@@ -105,13 +174,13 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await expect(secondRow).toBeVisible()
 
       // Use "Turn on for all" in Terminal and Coding agents columns.
-      const turnOnButtons = panel.locator('tfoot').getByRole('button', { name: 'Turn on for all' })
+      const turnOnButtons = panel.locator('tfoot').getByRole('button', { name: /Turn on .* for all/ })
       await expect(turnOnButtons).toHaveCount(2)
       await turnOnButtons.first().click()
       await expect(firstRow.getByRole('switch', { name: /Terminal$/ })).toBeChecked()
       await expect(secondRow.getByRole('switch', { name: /Terminal$/ })).toBeChecked()
 
-      await panel.locator('tfoot').getByRole('button', { name: 'Turn on for all' }).click()
+      await panel.locator('tfoot').getByRole('button', { name: /Turn on .* for all/ }).click()
       await expect(firstRow.getByRole('switch', { name: /Coding agents$/ })).toBeChecked()
       await expect(secondRow.getByRole('switch', { name: /Coding agents$/ })).toBeChecked()
 
@@ -119,14 +188,14 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await firstRow.locator('button[aria-expanded]').click()
       const detail = panel.getByTestId('devtools-detail')
       await expect(detail).toBeVisible()
-      const showLine = detail.getByRole('button', { name: 'Show line' }).first()
+      const showLine = detail.getByRole('button', { name: 'Show startup line' }).first()
       await expect(showLine).toBeVisible()
       await showLine.click()
-      await expect(detail.getByRole('button', { name: 'Hide line' }).first()).toBeVisible()
+      await expect(detail.getByRole('button', { name: 'Hide startup line' }).first()).toBeVisible()
       await expect(detail).toContainText(/init\.(zsh|bash|nu|ps1)|use leapmux/)
 
       // Edit a skill on Worker 2 so it has a resolvable SKILL_EDITED note.
-      const secondReviewSkill = join(second.home, '.agents', 'skills', 'leapmux-review', 'SKILL.md')
+      const secondReviewSkill = fixturePath(join(second.home, '.agents', 'skills', 'leapmux-review', 'SKILL.md'))
       const originalContent = await readFile(secondReviewSkill, 'utf8')
       await writeFile(secondReviewSkill, '# Local edit on Build\n', 'utf8')
 
@@ -154,38 +223,141 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
 
       // View diff inline.
       await deepDetail.getByRole('button', { name: 'View diff' }).click()
-      const diffRegion = deepDetail.getByRole('region', { name: 'File diff' })
+      const diffRegion = deepDetail.getByRole('region', { name: 'File diff for SKILL.md' })
       await expect(diffRegion).toBeVisible()
       await expect(diffRegion).toContainText('Local edit on Build')
 
-      // Restore original via ConfirmButton (two clicks).
-      await deepDetail.getByRole('button', { name: 'Restore original' }).click()
-      await deepDetail.getByRole('button', { name: 'Confirm restore (keeps backup)' }).click()
+      // Reset to bundled via ConfirmButton (two clicks).
+      await deepDetail.getByRole('button', { name: 'Reset to bundled' }).click()
+      await deepDetail.getByRole('button', { name: 'Confirm reset (saves backup)' }).click()
 
-      await expect(deepDetail.getByRole('button', { name: 'Restore original' })).toHaveCount(0)
+      await expect(deepDetail.getByRole('button', { name: 'Reset to bundled' })).toHaveCount(0)
       expect(await readFile(secondReviewSkill, 'utf8')).toBe(originalContent)
 
-      // Confirm Restore original saved a timestamped backup containing the local edit.
-      const devToolsStateRoot = process.platform === 'win32'
-        ? join(second.home, 'localdata', 'LeapMux', 'devtools')
-        : join(second.home, '.local', 'share', 'leapmux', 'devtools')
-      async function findFiles(dir: string): Promise<string[]> {
-        const entries = await readdir(dir, { withFileTypes: true })
-        const out: string[] = []
-        for (const entry of entries) {
-          const full = join(dir, entry.name)
-          if (entry.isDirectory())
-            out.push(...await findFiles(full))
-          else if (entry.isFile())
-            out.push(full)
+      const changes = deepPanel.getByRole('button', { name: /^Changes \(/ })
+      await changes.click()
+      const saved = await deepPanel.getByRole('button', { name: 'Copy backup path' }).locator('..').locator('code').textContent()
+      expect(await readFile(fixturePath(join(saved!, 'SKILL.md')), 'utf8')).toBe('# Local edit on Build\n')
+
+      const copies = [first, second].flatMap(worker => ['leapmux', 'leapmux-review'].map(name => fixturePath(join(worker.home, '.agents', 'skills', name, 'SKILL.md'))))
+      const originals = await Promise.all(copies.map(path => readFile(path, 'utf8')))
+      const edits = copies.map((_, index) => `local edit ${index}`)
+      for (const [i, path] of copies.entries())
+        await writeFile(path, edits[i]!)
+      const refresh = deepPanel.getByRole('button', { name: 'Refresh', exact: true })
+      await refresh.click()
+      await expect(secondRow.getByRole('button', { name: 'Fix (2)' })).toBeVisible()
+      expect(await secondRow.getByRole('button', { name: /^Build/ }).first().evaluate(el => Array.from(el.querySelectorAll('span')).every(span => span.scrollWidth <= span.clientWidth))).toBe(true)
+      const section = deepDetail.getByRole('button', { name: 'Replace all skills (2)' })
+      await section.focus()
+      await page.keyboard.press('Enter')
+      const confirm = deepDetail.getByRole('button', { name: 'Confirm fix (saves backups)' })
+      const sectionCopies = copies.slice(2)
+      const sectionEdits = edits.slice(2)
+      const readSectionCopies = () => Promise.all(sectionCopies.map(path => readFile(path, 'utf8')))
+      await expect(confirm).toBeVisible()
+      expect(await readSectionCopies()).toEqual(sectionEdits)
+      await page.keyboard.press('Tab')
+      await expect(section).toBeVisible()
+      expect(await readSectionCopies()).toEqual(sectionEdits)
+      await section.click()
+      await confirm.click()
+      await expect(section).toHaveCount(0)
+      expect(await readSectionCopies()).toEqual(originals.slice(2))
+
+      const secondResult = secondRow.locator('xpath=following-sibling::tr[1]')
+      const secondChanges = secondResult.getByRole('button', { name: /^Changes \(/ })
+      await expect(secondChanges).toHaveText('Changes (2)')
+      await expect(secondChanges).toHaveAttribute('aria-expanded', 'false')
+      await secondChanges.click()
+      const sectionBackups = secondResult.getByRole('button', { name: 'Copy backup path', exact: true })
+      await expect(sectionBackups).toHaveCount(2)
+      const sectionBackupPaths = sectionBackups.locator('..').locator('code')
+      const sectionBackupContents = await Promise.all((await sectionBackupPaths.allTextContents()).map((path) => {
+        expect(isInsideDirectory(path, second.home, { allowEqual: false }), path).toBe(true)
+        return readFile(fixturePath(join(path, 'SKILL.md')), 'utf8')
+      }))
+      expect(sectionBackupContents.sort()).toEqual(sectionEdits)
+      const missingCommand = fixturePath(process.platform === 'win32'
+        ? join(first.home, 'localdata', 'LeapMux', 'bin', 'lmx.exe')
+        : join(first.home, '.local', 'bin', 'lmx'))
+      await unlink(missingCommand)
+      await writeFile(copies[2]!, edits[2]!)
+      await refresh.click()
+      await expect(secondRow.getByRole('button', { name: /1 issue/ })).toBeVisible()
+      await firstRow.getByRole('button', { name: /2 issues/ }).click()
+      await expect(deepDetail.getByRole('heading', { name: 'Coding agents' })).toBeFocused()
+      await deepDetail.getByRole('button', { name: 'Close' }).click()
+      await expect(firstRow.getByRole('button', { name: /Studio/ }).first()).toBeFocused()
+      const firstResult = firstRow.locator('xpath=following-sibling::tr[1]')
+      const firstChanges = firstResult.getByRole('button', { name: /^Changes \(/ })
+      const longPath = sectionBackupPaths.first()
+      expect((await longPath.textContent())?.length).toBeGreaterThan(100)
+
+      const fixAll = deepPanel.getByRole('button', { name: 'Fix all' })
+      const confirmAll = deepPanel.getByRole('button', { name: 'Confirm fix (saves backups)' })
+      const pendingEdits = edits.slice(0, 3)
+      for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({ width, height: 850 })
+        await fixAll.focus()
+        await page.keyboard.press('Enter')
+        await expect(confirmAll).toBeVisible()
+        await expect(longPath).toBeVisible()
+        expect(existsSync(missingCommand)).toBe(false)
+        expect(await Promise.all(copies.map(path => readFile(path, 'utf8')))).toEqual([
+          ...pendingEdits,
+          originals[3],
+        ])
+        expect(await deepPanel.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+        const panelBox = (await deepPanel.boundingBox())!
+        for (const content of [longPath, confirmAll]) {
+          const box = (await content.boundingBox())!
+          expect(box.x).toBeGreaterThanOrEqual(panelBox.x)
+          expect(box.x + box.width).toBeLessThanOrEqual(panelBox.x + panelBox.width)
+          expect(await content.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
         }
-        return out
+
+        if (width === 320) {
+          await page.keyboard.press('Enter')
+        }
+        else {
+          await page.keyboard.press('Tab')
+          await expect(confirmAll).toBeHidden()
+          await expect(fixAll).toBeVisible()
+        }
       }
-      const stateFiles = await findFiles(devToolsStateRoot)
-      const backupSkillFiles = stateFiles.filter(p => p.includes(`${join('backups', '')}`) && p.endsWith('SKILL.md'))
-      expect(backupSkillFiles.length).toBeGreaterThanOrEqual(1)
-      const backupContents = await Promise.all(backupSkillFiles.map(p => readFile(p, 'utf8')))
-      expect(backupContents).toContain('# Local edit on Build\n')
+      await expect(fixAll).toHaveCount(0)
+      expect(existsSync(missingCommand)).toBe(true)
+      expect(await Promise.all(copies.map(path => readFile(path, 'utf8')))).toEqual(originals)
+      await expect(firstChanges).toHaveAttribute('aria-expanded', 'false')
+      await expect(secondChanges).toHaveAttribute('aria-expanded', 'false')
+      await expect(deepPanel.getByRole('button', { name: 'Copy backup path' })).toHaveCount(0)
+      await firstChanges.click()
+      await secondChanges.click()
+
+      await expect(firstResult.getByText('Install lmx', { exact: true })).toBeVisible()
+      await expect(firstResult.getByText(missingCommand, { exact: true })).toBeVisible()
+      const studioBackups = firstResult.getByRole('button', { name: 'Copy backup path', exact: true })
+      const buildBackups = secondResult.getByRole('button', { name: 'Copy backup path', exact: true })
+      await expect(studioBackups).toHaveCount(2)
+      await expect(buildBackups).toHaveCount(1)
+      const contents = []
+      for (const button of await studioBackups.all()) {
+        const path = await button.locator('..').locator('code').textContent()
+        contents.push(await readFile(fixturePath(join(path!, 'SKILL.md')), 'utf8'))
+      }
+      expect(contents.sort()).toEqual(pendingEdits.slice(0, 2))
+      const buildBackupPath = await buildBackups.locator('..').locator('code').textContent()
+      expect(await readFile(fixturePath(join(buildBackupPath!, 'SKILL.md')), 'utf8')).toBe(pendingEdits[2])
+      expect(await deepPanel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await second.stop()
+      await retryUntilPass(async () => {
+        expect((await listWorkersViaAPI(hubUrl, adminToken)).find(w => w.id === second.workerId)?.online).toBe(false)
+      })
+      await refresh.click()
+      await expect(secondRow.getByRole('img', { name: 'Offline' })).toHaveCount(1)
+      await expect(secondRow.getByRole('switch')).toHaveCount(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     }
     finally {
       await second.dispose()
@@ -227,12 +399,18 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
           lineManaged: terminalOn,
         },
       ],
-      notes: [],
+      notes: [
+        {
+          id: 'external',
+          kind: SetupNoteKind.EXTERNAL_CLI,
+          severity: SetupNoteSeverity.INFO,
+          title: 'Using existing lmx',
+        },
+      ],
     }),
     agents: create(SetupCapabilityStatusSchema, {
       capability: SetupCapability.AGENTS,
       state: agentsOn ? SetupCapabilityState.ON : SetupCapabilityState.OFF,
-      installedSkills: agentsOn ? 7 : 0,
       totalSkills: 7,
       skillTargets: ['agents'],
       notes: [],
@@ -253,12 +431,15 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
     if (cmd === 'set_developer_tools') {
       setCalls++
       const req = fromBinary(SetDevtoolsRequestSchema, input)
+      expect(req.expectedDestinationId).toBe('desktop-local-dest')
       if (req.terminal !== undefined)
         terminalOn = req.terminal
       if (req.agents !== undefined)
         agentsOn = req.agents
       return Array.from(toBinary(SetDevtoolsResponseSchema, create(SetDevtoolsResponseSchema, {
         status: buildStatus(),
+        terminalConfigured: true,
+        warnings: ['Check the Fish folder.'],
       })))
     }
     if (cmd === 'diff_developer_skills') {
@@ -358,13 +539,15 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
 
   const invitation = page.getByRole('complementary', { name: 'Developer tools invitation' })
   await expect(invitation).toBeVisible()
-  await expect(invitation).toContainText('Let your coding agents drive LeapMux')
+  await expect(invitation).toContainText('Use lmx and bundled skills outside LeapMux')
 
-  // 1-click apply transitions banner inline to Done · Details · Undo.
+  // 1-click apply transitions banner inline to a short result with Details.
   await invitation.getByRole('button', { name: 'Set up' }).click()
   await expect(invitation).toContainText('Developer tools set up.')
   await expect(invitation.getByRole('button', { name: 'Details' })).toBeVisible()
-  await expect(invitation.getByRole('button', { name: 'Undo' })).toBeVisible()
+  await expect(invitation.getByRole('button', { name: 'Undo' })).toHaveCount(0)
+  await expect(invitation).toContainText('Open a new terminal')
+  await expect(invitation).toContainText('Check the Fish folder.')
   expect(setCalls).toBe(1)
 
   // Clicking Details opens Preferences -> Developer tools with single deduplicated "This computer" row.

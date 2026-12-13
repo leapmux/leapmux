@@ -8,12 +8,17 @@ export async function startDevtoolsMedia() {
   const fixture = fileURLToPath(new URL('./siteDevtoolsFixture.ts', import.meta.url))
   const server = await createServer({
     configFile: false,
+    // Vite cannot discover the script in the dynamically served HTML before the first request.
+    optimizeDeps: {
+      entries: ['scripts/siteDevtoolsPanels.tsx'],
+    },
     root: fileURLToPath(new URL('..', import.meta.url)),
     resolve: {
       tsconfigPaths: true,
       alias: {
         '~/api/devtools': fixture,
         '~/context/AuthContext': fixture,
+        '~/stores/workerInfo.store': fixture,
       },
     },
     plugins: [

@@ -2,11 +2,14 @@ import type { devtoolsClient as realClient, SetupMachine } from '../src/api/devt
 import { create } from '@bufbuild/protobuf'
 import {
   DevtoolsStatusSchema,
+  DiffWorkerSkillsResponseSchema,
   GetDevtoolsResponseSchema,
   SetupCapability,
   SetupCapabilityState,
   SetupCapabilityStatusSchema,
+  SetupCliCommandState,
   SetupNoteKind,
+  SetupNoteSeverity,
   SetupShell,
 } from '../src/generated/proto/leapmux/v1/setup_pb'
 
@@ -21,6 +24,7 @@ const linux = create(DevtoolsStatusSchema, {
     capability: SetupCapability.TERMINAL,
     state: SetupCapabilityState.ON,
     cliBinDir: '/home/builder/.local/bin',
+    cliCommands: ['leapmux', 'lmx'].map(command => ({ command, path: `/home/builder/.local/bin/${command}`, state: SetupCliCommandState.CURRENT })),
     shells: [
       {
         shell: SetupShell.ZSH,
@@ -36,9 +40,9 @@ const linux = create(DevtoolsStatusSchema, {
   agents: create(SetupCapabilityStatusSchema, {
     capability: SetupCapability.AGENTS,
     state: SetupCapabilityState.ON,
-    installedSkills: 7,
     totalSkills: 7,
-    skillTargets: ['agents'],
+    skillTargets: ['/home/builder/.agents/skills'],
+    skillHealth: { current: 7 },
     notes: [],
   }),
 })
@@ -54,6 +58,7 @@ const windows = create(DevtoolsStatusSchema, {
     capability: SetupCapability.TERMINAL,
     state: SetupCapabilityState.OFF,
     cliBinDir: 'C:\\Users\\dev\\AppData\\Local\\LeapMux\\bin',
+    cliCommands: ['leapmux', 'lmx'].map(command => ({ command, path: `C:\\Users\\dev\\AppData\\Local\\LeapMux\\bin\\${command}.exe`, state: SetupCliCommandState.MISSING })),
     shells: [
       {
         shell: SetupShell.POWERSHELL,
@@ -69,9 +74,9 @@ const windows = create(DevtoolsStatusSchema, {
   agents: create(SetupCapabilityStatusSchema, {
     capability: SetupCapability.AGENTS,
     state: SetupCapabilityState.ON,
-    installedSkills: 6,
     totalSkills: 7,
-    skillTargets: ['agents'],
+    skillTargets: ['C:\\Users\\dev\\.agents\\skills'],
+    skillHealth: { current: 6, modified: 1 },
     notes: [
       {
         id: 'skill:agents:leapmux-review',
@@ -83,6 +88,8 @@ const windows = create(DevtoolsStatusSchema, {
         skillName: 'leapmux-review',
         skillTarget: 'agents',
         canResolve: true,
+        canDiff: true,
+        severity: SetupNoteSeverity.WARNING,
       },
     ],
   }),
@@ -92,7 +99,7 @@ const machines: SetupMachine[] = [
   {
     route: linux.workerId,
     workerId: linux.workerId,
-    label: `Linux build · ${linux.account}@${linux.hostname}`,
+    label: 'Linux build',
     os: linux.os,
     online: true,
     loading: false,
@@ -101,13 +108,26 @@ const machines: SetupMachine[] = [
   {
     route: windows.workerId,
     workerId: windows.workerId,
-    label: `Windows build · ${windows.account}@${windows.hostname}`,
+    label: 'Windows build',
     os: windows.os,
     online: true,
     loading: false,
     status: windows,
   },
 ]
+
+export const workerInfoStore = {
+  workerInfo(workerId: string) {
+    const machine = machines.find(row => row.workerId === workerId)
+    return machine
+      ? { name: machine.label, os: machine.os }
+      : null
+  },
+}
+
+export async function inspectMachine(machine: SetupMachine) {
+  return machine
+}
 
 export async function inspectMachines() {
   return { machines }
@@ -132,6 +152,16 @@ export function devtoolsClient(workerId?: string): ReturnType<typeof realClient>
   return {
     get: async () => create(GetDevtoolsResponseSchema, { status: host.status! }),
     set: readOnly,
-    diffSkills: readOnly,
+    diffSkills: async () => create(DiffWorkerSkillsResponseSchema, {
+      results: host.status!.agents!.notes.map(note => ({
+        path: note.path,
+        name: note.skillName,
+        target: note.skillTarget,
+        state: 'modified',
+        files: [
+          { relativeFile: 'SKILL.md', unifiedDiff: '--- a/SKILL.md\n+++ b/SKILL.md\n@@ -1 +1 @@\n-Local review\n+Bundled review\n' },
+        ],
+      })),
+    }),
   }
 }

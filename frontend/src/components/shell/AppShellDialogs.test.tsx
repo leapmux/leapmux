@@ -6,6 +6,7 @@ import type { ActiveCloseTree, useTabOperations } from './useTabOperations'
 import type { NewBrowserTabChoice, NewBrowserTabDialogProps } from '~/components/browser/NewBrowserTabDialog'
 import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { OpenTerminalRequest } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -39,10 +40,14 @@ import { AppShellDialogs } from './AppShellDialogs'
 // missing export on property ACCESS, not at link time, and no dialog in
 // this suite reaches another workerRpc call.
 const mockOpenAgent = vi.fn()
+const mockOpenTerminal = vi.fn()
 
 vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
     openAgent: (...args: unknown[]) => mockOpenAgent(...args),
+  },
+  workerTerminal: {
+    openTerminal: (...args: unknown[]) => mockOpenTerminal(...args),
   },
   workerGit: {
     inspectBranchDeletion: vi.fn(),
@@ -88,11 +93,23 @@ vi.mock('~/components/shell/NewTerminalDialog', () => ({
     blockedReason?: () => string | undefined
     defaultWorkerId?: string
     defaultWorkingDir?: string
+    onCreate: (input: TerminalCreationSubmission) => Promise<boolean>
     onClose: () => void
   }) => (
     <>
       <div data-testid="new-terminal-stub">{props.blockedReason?.() ?? ''}</div>
       <div data-testid="new-terminal-target">{`${props.defaultWorkerId ?? ''}|${props.defaultWorkingDir ?? ''}`}</div>
+      <button
+        type="button"
+        data-testid="new-terminal-created"
+        onClick={() => props.onCreate({
+          workerId: props.defaultWorkerId ?? 'w1',
+          request: { workingDir: props.defaultWorkingDir ?? '/repo' },
+          onError: vi.fn(),
+        })}
+      >
+        create
+      </button>
     </>
   ),
 }))
@@ -682,23 +699,22 @@ describe('AppShellDialogs branch dialogs', () => {
 })
 
 /**
- * What the parent writes when the New Agent dialog reports a created agent.
+ * What the parent writes when a new agent or terminal appears.
  *
- * This one needs the operational stores the suite above deliberately leaves
- * unfilled, because the assertion is about the tab that `openTabInFocusedTile`
- * actually places. It gets its own render helper rather than widening
- * `renderDialogs`, so the branch-dialog tests keep paying nothing for it.
+ * These tests check the published tab and its selection with the real stores.
+ * A separate render helper keeps the branch dialog tests independent of them.
  */
-describe('AppShellDialogs agent creation', () => {
+describe('AppShellDialogs tab creation', () => {
   function renderForCreate() {
     const harness = installTestBridge({ workspaceId: 'ws1' })
     const stores = createTestTabStores('ws1')
     const publisher = createCanonicalTabPublisher(harness)
     const repoGitStore = createRepoGitStore()
     const dialogs = makeDialogs()
+    const [activeWorkspace, setActiveWorkspace] = createSignal({ id: 'ws1' })
     const props = {
       dialogs,
-      activeWorkspace: () => ({ id: 'ws1' }),
+      activeWorkspace,
       isWorkspaceMutatable: () => true,
       layoutStore: stores.layoutStore,
       view: stores.view,
@@ -724,12 +740,23 @@ describe('AppShellDialogs agent creation', () => {
       }),
       publication: publisher.publishCreation(TabType.AGENT, workerId, request.creation),
     }))
+    mockOpenTerminal.mockImplementation(async (workerId: string, request: OpenTerminalRequest) => {
+      if (request.target.case !== 'creation')
+        throw new Error('Expected a new terminal tab.')
+      const creation = request.target.value
+      return {
+        terminalId: creation.tabId,
+        title: 'Shell',
+        publication: publisher.publishCreation(TabType.TERMINAL, workerId, creation),
+      }
+    })
     render(() => {
       const creation = createTestTabCreation(stores, repoGitStore)
       return <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} creation={creation} />
     })
     return {
       dialogs,
+      setActiveWorkspace,
       repoGitStore,
       ...stores,
       rootTileId: harness.rootTileId,
@@ -817,6 +844,31 @@ describe('AppShellDialogs agent creation', () => {
 
     await waitFor(() => expect(stores.view.getAgentTab(mockOpenAgent.mock.calls.at(-1)?.[1].creation.tabId)).toBeDefined())
     expect(stores.repoGitStore.get(repoKey('w1', '/repo'))).toBeUndefined()
+  })
+
+  it.each([
+    { dialog: 'newAgent', button: 'new-agent-created', type: TabType.AGENT },
+    { dialog: 'newTerminal', button: 'new-terminal-created', type: TabType.TERMINAL },
+  ] as const)('completes $dialog when the workspace refreshes during submission', async ({ dialog, button, type }) => {
+    const stores = renderForCreate()
+    seedActiveTabOnOtherWorker(stores)
+    const { dialogs, setActiveWorkspace, selection, view } = stores
+    dialogs[dialog].open({})
+    fireEvent.click(await screen.findByTestId(button))
+    setActiveWorkspace({ id: 'ws1' })
+    await waitFor(() => expect(dialogs[dialog].value()).toBeNull())
+    const created = view.all().find(tab => tab.id !== 'active')
+    expect(created?.type).toBe(type)
+    expect(selection.activeTabForWorkspace('ws1')?.id).toBe(created?.id)
+  })
+
+  it('leaves a replacement dialog open when the original request completes', async () => {
+    const { dialogs, view } = renderForCreate()
+    dialogs.newTerminal.open({})
+    fireEvent.click(await screen.findByTestId('new-terminal-created'))
+    dialogs.newTerminal.open({ workerId: 'w2', workingDir: '/second' })
+    await waitFor(() => expect(view.all().some(tab => tab.type === TabType.TERMINAL)).toBe(true))
+    expect(screen.getByTestId('new-terminal-target')).toHaveTextContent('w2|/second')
   })
 
   it('closes the dialog once the agent is placed', async () => {

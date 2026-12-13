@@ -1,4 +1,4 @@
-// Package setupfs opens entries relative to pinned directory handles.
+// Package setupfs provides no-follow file inspection for setup.
 package setupfs
 
 import (
@@ -28,13 +28,28 @@ func OpenRegular(root *os.Root, relative string) (*os.File, error) {
 		}
 		current = next
 	}
-	info, err := current.Stat()
+	return requireRegular(current)
+}
+
+// OpenRegularFile opens a known path without following a link at the file
+// itself. On Unix, looking up the file only requires search access to its
+// parent directory.
+func OpenRegularFile(path string) (*os.File, error) {
+	file, err := openFileNoFollow(path)
+	if err != nil {
+		return nil, err
+	}
+	return requireRegular(file)
+}
+
+func requireRegular(file *os.File) (*os.File, error) {
+	info, err := file.Stat()
 	if err == nil && !info.Mode().IsRegular() {
 		err = errors.New("expected a regular file")
 	}
 	if err != nil {
-		_ = current.Close()
+		_ = file.Close()
 		return nil, err
 	}
-	return current, nil
+	return file, nil
 }

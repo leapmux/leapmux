@@ -17,6 +17,7 @@ import {
   SETTING_KEY_QUAKE_SIZE_PERCENT,
   SETTING_KEY_TERMINAL_FONT_SIZE,
 } from '~/generated/contracts/user-settings'
+import { DEVTOOLS_HELP } from '~/lib/devtoolsRepair'
 import { createLogger } from '~/lib/logger'
 import { isMac } from '~/lib/shortcuts/platform'
 import { isDesktopApp, isSoloMode } from '~/lib/systemInfo'
@@ -467,7 +468,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'devtools.setup',
     category: 'devtools',
     label: 'Developer tools',
-    help: 'Turn on Terminal and Coding agents on each machine.',
+    help: DEVTOOLS_HELP,
     keywords: [
       'CLI',
       'PATH',

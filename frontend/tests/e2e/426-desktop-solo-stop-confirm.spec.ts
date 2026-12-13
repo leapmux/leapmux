@@ -258,11 +258,12 @@ test('keeps the macOS Solo workspace usable when the developer tools invitation 
 
   await loginViaToken(page, leapmuxServer.adminToken)
   const [warning] = await Promise.all([
-    page.waitForEvent('console', message => message.type() === 'warning' && message.text().includes(invitationError)),
+    page.waitForEvent('console', message => message.type() === 'warning' && message.text().includes('Could not check for a developer tools invitation')),
     openWorkspace(page, workspace),
   ])
 
   expect(warning.text()).toContain('[devtoolsInvitation]')
+  expect(warning.text()).not.toContain(invitationError)
   await expect(page.getByRole('complementary', { name: 'Developer tools invitation' })).toHaveCount(0)
 })
 

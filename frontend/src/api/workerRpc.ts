@@ -247,6 +247,7 @@ export const UNAVAILABLE_RETRY_BASE_MS = 200
 interface WorkerCallOptions {
   /** Recheck the target after the asynchronous handshake, before sending. */
   assertBeforeSend?: () => void
+  existingOnly?: boolean
   /** Limits each attempt, not the whole sequence of retries. See `callWorker`. */
   timeoutMs?: number
   /** Stops the call, including during a retry backoff. */

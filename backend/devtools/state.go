@@ -24,6 +24,8 @@ type ManagedCLIEntry struct {
 	Path       string `json:"path"`
 	LinkTarget string `json:"link_target"`
 	SHA256     string `json:"sha256"`
+	ObjectID   string `json:"object_id,omitempty"`
+	Retired    bool   `json:"retired,omitempty"`
 }
 
 // ShellRecord tracks that LeapMux added its one-line guarded include to a
@@ -39,6 +41,7 @@ type ShellRecord struct {
 type AccountState struct {
 	TerminalEnabled   bool                   `json:"terminal_enabled"`
 	AgentsEnabled     bool                   `json:"agents_enabled"`
+	AllBundledSkills  bool                   `json:"all_bundled_skills,omitempty"`
 	EnabledSkills     []string               `json:"enabled_skills"`
 	SkillTargets      *[]string              `json:"skill_targets,omitempty"`
 	SuggestionClaimed bool                   `json:"suggestion_claimed"`
@@ -141,10 +144,15 @@ func normalizedSkillTargets(rawTargets []string) []skills.Target {
 }
 
 func (st AccountState) toWorkerState() skills.WorkerState {
-	enabled := make([]string, 0, len(st.EnabledSkills))
-	for _, name := range st.EnabledSkills {
-		if s, ok := skills.Lookup(name); ok && !slices.Contains(enabled, s.Name) {
-			enabled = append(enabled, s.Name)
+	var enabled []string
+	if st.AllBundledSkills {
+		enabled = skills.Names()
+	} else {
+		enabled = make([]string, 0, len(st.EnabledSkills))
+		for _, name := range st.EnabledSkills {
+			if s, ok := skills.Lookup(name); ok && !slices.Contains(enabled, s.Name) {
+				enabled = append(enabled, s.Name)
+			}
 		}
 	}
 	var targets []skills.Target
@@ -160,14 +168,21 @@ func (st AccountState) toWorkerState() skills.WorkerState {
 	}
 }
 
-func (st *AccountState) applyWorkerState(ws skills.WorkerState) {
+func (st *AccountState) applyWorkerState(ws skills.WorkerState, upd skills.WorkerStateUpdate) {
 	st.AgentsEnabled = ws.AutoSync
-	st.EnabledSkills = slices.Clone(ws.Enabled)
+	switch {
+	case upd.AddAllSkills:
+		st.AllBundledSkills = true
+	case upd.UpdateEnabledSkills || upd.RemoveAllSkills || len(upd.RemoveSkills) > 0:
+		st.AllBundledSkills = false
+	}
+	if st.AllBundledSkills {
+		st.EnabledSkills = nil
+	} else {
+		st.EnabledSkills = slices.Clone(ws.Enabled)
+	}
 	if ws.Targets != nil {
-		targets := make([]string, len(ws.Targets))
-		for i, t := range ws.Targets {
-			targets[i] = string(t)
-		}
+		targets := skillTargetStrings(ws.Targets)
 		st.SkillTargets = &targets
 	}
 }

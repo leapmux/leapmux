@@ -1,6 +1,7 @@
 import { render } from 'solid-js/web'
 import * as styles from '../src/components/settings/devtools/Devtools.css'
 import { DevtoolsControl } from '../src/components/settings/devtools/DevtoolsControl'
+import { DEVTOOLS_HELP } from '../src/lib/devtoolsRepair'
 import { defaultTheme } from '../src/styles/themes/default'
 import '@knadh/oat/oat.min.css'
 import '../src/styles/global.css'
@@ -14,6 +15,7 @@ document.documentElement.setAttribute('data-theme', params.get('theme') === 'dar
 render(() => (
   <main class={styles.panel} style={{ 'padding': 'var(--space-6)', 'max-width': '46rem', 'margin': 'auto' }}>
     <h2>Developer tools</h2>
+    <p class={styles.subtitle}>{DEVTOOLS_HELP}</p>
     <DevtoolsControl />
   </main>
 ), document.body)

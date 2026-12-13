@@ -249,6 +249,48 @@ export class ChannelPool<T extends PooledChannel = PooledChannel> {
     return false
   }
 
+  /** Return an already-verified, ready channel for `workerId` without opening or closing any channel. */
+  async getExistingChannel(
+    workerId: string,
+    scope: ChannelOpenScope,
+    ensureReady: (ch: T) => Promise<void>,
+  ): Promise<string> {
+    scope.assertCurrent()
+    let lastError: unknown
+    const tried = new Set<T>()
+    for (;;) {
+      let nextCandidate: [string, T] | undefined
+      for (const entry of this.channels) {
+        const [, ch] = entry
+        if (tried.has(ch))
+          continue
+        if (ch.workerId === workerId && ch.state === 'verified' && this.canReuse(ch, scope)) {
+          nextCandidate = entry
+          break
+        }
+      }
+      if (!nextCandidate) {
+        if (lastError !== undefined)
+          throw lastError
+        throw new ChannelError('client', 'No verified Worker connection is available.')
+      }
+      const [channelId, ch] = nextCandidate
+      tried.add(ch)
+      try {
+        await ensureReady(ch)
+      }
+      catch (err) {
+        scope.assertCurrent()
+        lastError = err
+        continue
+      }
+      scope.assertCurrent()
+      if (this.channels.get(channelId) !== ch || ch.state !== 'verified')
+        continue
+      return channelId
+    }
+  }
+
   /** Get an open channel for a worker, or open a new one via deps.openChannel. */
   async getOrOpenChannel(workerId: string, scope: ChannelOpenScope, deps: ChannelPoolGetOrOpenDeps<T>): Promise<string> {
     // After any await (close / ensureReady), re-scan: a concurrent open may have

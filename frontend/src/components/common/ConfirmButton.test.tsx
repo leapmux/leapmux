@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 
@@ -81,6 +82,29 @@ describe('ConfirmButton', () => {
       </ConfirmButton>
     ))
     const button = screen.getByRole('button')
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
+  it('keeps focus and refuses clicks while aria-disabled', () => {
+    const [disabled, setDisabled] = createSignal(false)
+    const onClick = vi.fn()
+    render(() => <ConfirmButton aria-disabled={disabled()} onClick={onClick}>Replace</ConfirmButton>)
+    const button = screen.getByRole('button', { name: 'Replace' })
+    button.focus()
+    fireEvent.click(button)
+    expect(button).toHaveAccessibleName('Confirm?')
+
+    setDisabled(true)
+    expect(button).toHaveFocus()
+    expect(button).toHaveAccessibleName('Replace')
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(onClick).not.toHaveBeenCalled()
+    expect(button).toHaveAccessibleName('Replace')
+
+    setDisabled(false)
     fireEvent.click(button)
     fireEvent.click(button)
     expect(onClick).toHaveBeenCalledOnce()
@@ -310,5 +334,27 @@ describe('ConfirmButton', () => {
     // never observe the change it exists for. An icon-only caller needs the
     // NODE to survive, which this asserts.
     expect(screen.getByTestId('armed-label').tagName).toBe('SPAN')
+  })
+
+  it('mounts only the active label when fitActiveLabel is enabled', () => {
+    const onClick = vi.fn()
+    render(() => (
+      <ConfirmButton
+        fitActiveLabel
+        confirmLabel="Confirm fix (saves backups)"
+        onClick={onClick}
+      >
+        Fix all
+      </ConfirmButton>
+    ))
+    const button = screen.getByRole('button')
+    expect(button.textContent).toBe('Fix all')
+
+    fireEvent.click(button)
+    expect(button.textContent).toBe('Confirm fix (saves backups)')
+    expect(onClick).not.toHaveBeenCalled()
+
+    fireEvent.click(button)
+    expect(onClick).toHaveBeenCalledOnce()
   })
 })

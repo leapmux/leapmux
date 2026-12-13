@@ -85,6 +85,48 @@ func TestSetupProceduresRequireTheOwnerAndExplicitPermission(t *testing.T) {
 	require.Len(t, denied.errors, 1)
 	assert.Equal(t, int32(codes.PermissionDenied), denied.errors[0].code)
 
+	enabled := true
+	set := func(scope authscope.ScopeSet, req *pb.SetDevtoolsRequest) *testResponseWriter {
+		return setupDispatch(t, d, "user-1", scope, rpc.WorkerSystemServiceSetDevtoolsProcedure, req)
+	}
+	stale := set(full, &pb.SetDevtoolsRequest{Agents: &enabled, ExpectedDestinationId: "wrong"})
+	require.Len(t, stale.errors, 1)
+	assert.Equal(t, int32(codes.InvalidArgument), stale.errors[0].code)
+	created := set(full, &pb.SetDevtoolsRequest{Agents: &enabled, ExpectedDestinationId: resp.Status.DestinationId})
+	require.Empty(t, created.errors)
+	for _, name := range []string{"leapmux", "leapmux-help"} {
+		require.NoError(t, os.WriteFile(filepath.Join(svc.HomeDir, ".agents", "skills", name, "SKILL.md"), []byte("user"), 0o600))
+	}
+	inspected := setupDispatch(t, d, "user-1", full, rpc.WorkerSystemServiceGetDevtoolsProcedure, &pb.GetDevtoolsRequest{})
+	require.NoError(t, proto.Unmarshal(inspected.responses[0].GetPayload(), &resp))
+	batch := &pb.SetDevtoolsRequest{}
+	for _, note := range resp.Status.Agents.Notes {
+		batch.ResolveNoteIds = append(batch.ResolveNoteIds, note.Id)
+	}
+	require.Len(t, batch.ResolveNoteIds, 2)
+	refused := set(ordinary, batch)
+	require.Len(t, refused.errors, 1)
+	assert.Equal(t, int32(codes.PermissionDenied), refused.errors[0].code)
+	applied := set(full, batch)
+	require.Empty(t, applied.errors)
+	var result pb.SetDevtoolsResponse
+	require.NoError(t, proto.Unmarshal(applied.responses[0].GetPayload(), &result))
+	assert.Len(t, result.Changes, 2)
+	block := filepath.Join(svc.HomeDir, ".claude", "skills")
+	require.NoError(t, os.MkdirAll(filepath.Dir(block), 0o700))
+	require.NoError(t, os.WriteFile(block, nil, 0o600))
+	partial := set(full, &pb.SetDevtoolsRequest{Agents: &enabled})
+	require.Empty(t, partial.errors)
+	require.NoError(t, proto.Unmarshal(partial.responses[0].GetPayload(), &result))
+	assert.NotEmpty(t, result.ApplyError)
+	supplied := &pb.SetDevtoolsResponse{Status: resp.Status, ApplyError: "partial", RestoreFailures: []*pb.SetupRestoreFailure{{SourcePath: "/saved", DestinationPath: "/original"}}}
+	writer := newTestWriter()
+	setupRPC(svc, func(*devtools.Host, context.Context, *pb.SetDevtoolsRequest) (*pb.SetDevtoolsResponse, error) {
+		return supplied, nil
+	})(t.Context(), channel.Caller{}, batch, writer)
+	require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), &result))
+	assert.True(t, proto.Equal(supplied, &result))
+
 	// Ephemeral Worker returns InvalidArgument on SetDevtools.
 	svc.EphemeralSetup = true
 	on := true
@@ -252,4 +294,14 @@ func TestStartSetupRefresh_ClosesStartupDoneAndRespectsShutdown(t *testing.T) {
 		<-canceled
 		<-svc.SetupStartupDone()
 	})
+}
+
+func TestStartupDevtoolsLogPrivacy(t *testing.T) {
+	svc, _, _ := setupTestService(t)
+	output := testutil.CaptureDefaultLogger(t)
+	svc.refreshSetupSkills = func(context.Context, *devtools.Host) error { return errors.New("/private/sentinel") }
+	svc.StartSetupRefresh(t.Context())
+	<-svc.SetupStartupDone()
+	assert.Contains(t, output.String(), "could not refresh developer tools")
+	assert.NotContains(t, output.String(), "/private/sentinel")
 }

@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
@@ -16,36 +19,33 @@ import (
 	"github.com/leapmux/leapmux/util/version"
 )
 
-func (h *Host) buildStatus(ctx context.Context, a Account, state AccountState) (*pb.DevtoolsStatus, map[string]string, map[string]shellTarget, map[string]skillTargetRef) {
+func skillTargetStrings(targets []skills.Target) []string {
+	out := make([]string, len(targets))
+	for i, t := range targets {
+		out[i] = string(t)
+	}
+	return out
+}
+
+func (h *Host) buildStatus(ctx context.Context, a Account, state AccountState) *pb.DevtoolsStatus {
 	if h.cfg.Ephemeral {
-		return h.buildEphemeralStatus(a), nil, nil, nil
+		return h.unavailableStatus(a, "Temporary SSH sessions cannot persist developer tools.")
 	}
 	sp := h.searchPath(a)
 	inv := h.discoverShells(a, sp)
 	return h.buildStatusWith(ctx, a, state, sp, inv)
 }
 
-func (h *Host) buildEphemeralStatus(a Account) *pb.DevtoolsStatus {
+func (h *Host) identity(a Account) *pb.DevtoolsStatus {
 	hostname, _ := os.Hostname()
-	reason := "Temporary SSH sessions cannot persist developer tools."
-	return &pb.DevtoolsStatus{
-		DestinationId: a.destinationID(),
-		WorkerId:      h.cfg.WorkerID,
-		Hostname:      hostname,
-		Account:       a.Name,
-		Os:            runtime.GOOS,
-		Home:          a.Home,
-		Terminal: &pb.SetupCapabilityStatus{
-			Capability:        pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-			State:             pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE,
-			UnavailableReason: reason,
-		},
-		Agents: &pb.SetupCapabilityStatus{
-			Capability:        pb.SetupCapability_SETUP_CAPABILITY_AGENTS,
-			State:             pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE,
-			UnavailableReason: reason,
-		},
-	}
+	return &pb.DevtoolsStatus{DestinationId: a.destinationID(), WorkerId: h.cfg.WorkerID, Hostname: hostname, Account: a.Name, Os: runtime.GOOS, Home: a.Home}
+}
+
+func (h *Host) unavailableStatus(a Account, reason string) *pb.DevtoolsStatus {
+	status := h.identity(a)
+	status.Terminal = &pb.SetupCapabilityStatus{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, State: pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE, UnavailableReason: reason}
+	status.Agents = &pb.SetupCapabilityStatus{Capability: pb.SetupCapability_SETUP_CAPABILITY_AGENTS, State: pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE, UnavailableReason: reason}
+	return status
 }
 
 func (h *Host) terminalUnavailable(cliInsp cliInspection, shellInsp shellInspection, state AccountState) bool {
@@ -59,23 +59,14 @@ func (h *Host) buildStatusWith(
 	state AccountState,
 	sp accountSearchPath,
 	inv shelldiscovery.Inventory,
-) (*pb.DevtoolsStatus, map[string]string, map[string]shellTarget, map[string]skillTargetRef) {
+) *pb.DevtoolsStatus {
 	if h.cfg.Ephemeral {
-		return h.buildEphemeralStatus(a), nil, nil, nil
+		return h.unavailableStatus(a, "Temporary SSH sessions cannot persist developer tools.")
 	}
 
-	hostname, _ := os.Hostname()
-	status := &pb.DevtoolsStatus{
-		DestinationId: a.destinationID(),
-		WorkerId:      h.cfg.WorkerID,
-		Hostname:      hostname,
-		Account:       a.Name,
-		Os:            runtime.GOOS,
-		Home:          a.Home,
-	}
-
+	status := h.identity(a)
 	cliInsp := h.inspectCLI(a, state, sp)
-	shellInsp := h.inspectShells(a, state, inv)
+	shellInsp := h.inspectShells(a, state, sp, inv)
 	agentsInsp := h.inspectAgents(ctx, a, state)
 
 	termNotes := append([]*pb.SetupNote(nil), cliInsp.notes...)
@@ -83,20 +74,14 @@ func (h *Host) buildStatusWith(
 
 	termState := pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF
 	termUnavailable := ""
-
+	if !cliInsp.sourceAvailable {
+		termUnavailable = cliInsp.unavailableReason
+	}
 	switch {
 	case h.terminalUnavailable(cliInsp, shellInsp, state):
 		termState = pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE
-		termUnavailable = cliInsp.unavailableReason
 	case state.TerminalEnabled:
 		termState = pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON
-		if !cliInsp.sourceAvailable {
-			termUnavailable = cliInsp.unavailableReason
-		}
-	default:
-		if !cliInsp.sourceAvailable {
-			termUnavailable = cliInsp.unavailableReason
-		}
 	}
 
 	status.Terminal = &pb.SetupCapabilityStatus{
@@ -107,9 +92,13 @@ func (h *Host) buildStatusWith(
 		Shells:            shellInsp.shells,
 		Notes:             termNotes,
 	}
+	for _, entry := range cliInsp.entries {
+		status.Terminal.CliCommands = append(status.Terminal.CliCommands, entry.command)
+	}
+	status.BackupDirectory = backupDirectory(a)
 	status.Agents = agentsInsp.status
 
-	return status, cliInsp.resolvableNotes, shellInsp.resolvableNotes, agentsInsp.resolvableNotes
+	return status
 }
 
 // Get inspects the current Developer Tools status. It is strictly read-only
@@ -126,253 +115,20 @@ func (h *Host) Get(ctx context.Context, _ *pb.GetDevtoolsRequest) (*pb.GetDevtoo
 	if err != nil {
 		return nil, err
 	}
-	status, _, _, _ := h.buildStatus(ctx, a, state)
+	status := h.buildStatus(ctx, a, state)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := checkAdmission(ctx); err != nil {
 		return nil, err
 	}
 	return &pb.GetDevtoolsResponse{Status: status}, nil
 }
 
-// Set idempotently reconciles Developer Tools to the desired capability states
-// and resolves any explicitly requested notes under the account lock.
-func (h *Host) Set(ctx context.Context, req *pb.SetDevtoolsRequest) (*pb.SetDevtoolsResponse, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if h.cfg.Ephemeral {
-		return nil, ErrEphemeral
-	}
-	if req == nil {
-		req = &pb.SetDevtoolsRequest{}
-	}
-	a, err := h.resolveAccount(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	var resp *pb.SetDevtoolsResponse
-	err = withAccountLock(ctx, a, func() error {
-		state, err := readAccountState(a)
-		if err != nil {
-			return err
-		}
-
-		sp := h.searchPath(a)
-		inv := h.discoverShells(a, sp)
-
-		var (
-			cliNotes   map[string]string
-			shellNotes map[string]shellTarget
-			agentNotes map[string]skillTargetRef
-			resolveIDs map[string]bool
-		)
-		if len(req.GetResolveNoteIds()) > 0 {
-			effectiveTerminal := state.TerminalEnabled
-			if req.Terminal != nil {
-				effectiveTerminal = req.GetTerminal()
-			}
-			effectiveAgents := state.AgentsEnabled
-			if req.Agents != nil {
-				effectiveAgents = req.GetAgents()
-			}
-
-			validationState := state
-			validationState.TerminalEnabled = effectiveTerminal
-			validationState.AgentsEnabled = effectiveAgents
-			_, cliNotes, shellNotes, agentNotes = h.buildStatusWith(ctx, a, validationState, sp, inv)
-
-			resolveIDs = make(map[string]bool, len(req.GetResolveNoteIds()))
-			for _, id := range req.GetResolveNoteIds() {
-				trimmed := strings.TrimSpace(id)
-				if trimmed == "" {
-					return fmt.Errorf("%w: empty note id", ErrInvalidArgument)
-				}
-				_, isCLI := cliNotes[trimmed]
-				_, isShell := shellNotes[trimmed]
-				_, isAgent := agentNotes[trimmed]
-				if (isCLI || isShell) && !effectiveTerminal {
-					return fmt.Errorf("%w: note %q is inactive while Terminal is off", ErrInvalidArgument, trimmed)
-				}
-				if isAgent && !effectiveAgents {
-					return fmt.Errorf("%w: note %q is inactive while Coding agents is off", ErrInvalidArgument, trimmed)
-				}
-				if !isCLI && !isShell && !isAgent {
-					return fmt.Errorf("%w: unknown or non-resolvable note id %q", ErrInvalidArgument, trimmed)
-				}
-				resolveIDs[trimmed] = true
-			}
-		}
-
-		dryRun := req.GetDryRun()
-		force := req.GetForce()
-		now := h.cfg.Now()
-
-		// Persist partial disk-tracking state only if at least one step already
-		// mutated disk before a later step failed. Never flip capability flags
-		// or SuggestionClaimed until their corresponding mutations succeed.
-		dirty := false
-		defer func() {
-			if dirty && !dryRun {
-				_ = saveAccountState(a, state)
-			}
-		}()
-
-		var changes []*pb.SetupPlannedChange
-		var warnings []string
-
-		// Apply Terminal changes or note resolutions.
-		if req.Terminal != nil {
-			if req.GetTerminal() {
-				cliInsp := h.inspectCLI(a, state, sp)
-				shellInsp := h.inspectShells(a, state, inv)
-				if h.terminalUnavailable(cliInsp, shellInsp, state) {
-					if cliInsp.unavailableReason != "" {
-						warnings = append(warnings, cliInsp.unavailableReason)
-					}
-				} else {
-					cliChanges, cliWarnings, err := h.installCLI(a, &state, sp, resolveIDs, force, dryRun, false, now)
-					changes = append(changes, cliChanges...)
-					warnings = append(warnings, cliWarnings...)
-					if !dryRun && len(cliChanges) > 0 {
-						dirty = true
-					}
-					if err != nil {
-						return err
-					}
-					shChanges, shWarnings, err := h.syncShellCompletions(ctx, a, &state, sp, inv, resolveIDs, force, dryRun, true, false, now)
-					changes = append(changes, shChanges...)
-					warnings = append(warnings, shWarnings...)
-					if !dryRun && len(shChanges) > 0 {
-						dirty = true
-					}
-					if err != nil {
-						return err
-					}
-					if !dryRun {
-						state.TerminalEnabled = true
-						dirty = true
-					}
-				}
-			} else {
-				cliChanges, err := h.uninstallCLI(a, &state, dryRun)
-				changes = append(changes, cliChanges...)
-				if !dryRun && len(cliChanges) > 0 {
-					dirty = true
-				}
-				if err != nil {
-					return err
-				}
-				shChanges, err := h.removeShellCompletions(a, &state, inv, dryRun)
-				changes = append(changes, shChanges...)
-				if !dryRun && len(shChanges) > 0 {
-					dirty = true
-				}
-				if err != nil {
-					return err
-				}
-				if !dryRun {
-					state.TerminalEnabled = false
-					dirty = true
-				}
-			}
-		} else if len(resolveIDs) > 0 && state.TerminalEnabled {
-			hasCLINote, hasShellNote := false, false
-			for id := range resolveIDs {
-				if _, ok := cliNotes[id]; ok {
-					hasCLINote = true
-				}
-				if _, ok := shellNotes[id]; ok {
-					hasShellNote = true
-				}
-			}
-			if hasCLINote {
-				cliChanges, cliWarnings, err := h.installCLI(a, &state, sp, resolveIDs, force, dryRun, false, now)
-				changes = append(changes, cliChanges...)
-				warnings = append(warnings, cliWarnings...)
-				if !dryRun && len(cliChanges) > 0 {
-					dirty = true
-				}
-				if err != nil {
-					return err
-				}
-			}
-			if hasShellNote {
-				shChanges, shWarnings, err := h.syncShellCompletions(ctx, a, &state, sp, inv, resolveIDs, force, dryRun, true, false, now)
-				changes = append(changes, shChanges...)
-				warnings = append(warnings, shWarnings...)
-				if !dryRun && len(shChanges) > 0 {
-					dirty = true
-				}
-				if err != nil {
-					return err
-				}
-			}
-		}
-
-		// Apply Coding agents changes or note resolutions.
-		if req.Agents != nil {
-			if req.GetAgents() {
-				agChanges, err := h.syncAgents(a, &state, resolveIDs, force, dryRun, now)
-				changes = append(changes, agChanges...)
-				if err != nil {
-					return err
-				}
-				if !dryRun {
-					dirty = true
-				}
-			} else {
-				agChanges, err := h.removeAgents(a, &state, force, dryRun, now)
-				changes = append(changes, agChanges...)
-				if err != nil {
-					return err
-				}
-				if !dryRun {
-					dirty = true
-				}
-			}
-		} else if len(resolveIDs) > 0 && state.AgentsEnabled {
-			for id := range resolveIDs {
-				ref, ok := agentNotes[id]
-				if !ok {
-					continue
-				}
-				ch, err := h.resolveSkillNote(a, ref, dryRun, now)
-				if err != nil {
-					return err
-				}
-				if ch != nil {
-					changes = append(changes, ch)
-				}
-			}
-		}
-
-		if !dryRun {
-			state.SuggestionClaimed = true
-			state.LastVersion = version.Format()
-			if err := saveAccountState(a, state); err != nil {
-				return err
-			}
-			dirty = false
-		}
-
-		status, _, _, _ := h.buildStatusWith(ctx, a, state, sp, inv)
-		resp = &pb.SetDevtoolsResponse{
-			Status:   status,
-			Changes:  changes,
-			Warnings: warnings,
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return resp, nil
-}
-
 // RefreshOnStartup silently refreshes managed shell scripts/completions and
 // unmodified managed skills whenever their capability is enabled. It never
 // modifies user dotfiles or locally edited skills, and never creates
-// <stateRoot>/account.lock when both capabilities are off.
+// <stateRoot>/account.lock when both switches are off and no retired command remains.
 func (h *Host) RefreshOnStartup(ctx context.Context) error {
 	if h.cfg.Ephemeral {
 		return nil
@@ -385,7 +141,7 @@ func (h *Host) RefreshOnStartup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !pre.TerminalEnabled && !pre.AgentsEnabled {
+	if !needsRefresh(pre) {
 		return nil
 	}
 	return withAccountLock(ctx, a, func() error {
@@ -393,45 +149,51 @@ func (h *Host) RefreshOnStartup(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if !state.TerminalEnabled && !state.AgentsEnabled {
+		if !needsRefresh(state) {
 			return nil
 		}
 
 		now := h.cfg.Now()
+		before := slices.Clone(state.ManagedCLIPaths)
+		var refreshErr error
 		currentVersion := version.Format()
 		skipGeneratorIfCurrent := state.LastVersion == currentVersion
-		needSave := state.LastVersion != currentVersion
+		needSave := state.TerminalEnabled && state.LastVersion != currentVersion
 
 		if state.TerminalEnabled {
 			sp := h.searchPath(a)
 			inv := h.discoverShells(a, sp)
-			if cliChanges, _, err := h.installCLI(a, &state, sp, nil, false, false, true, now); err == nil && len(cliChanges) > 0 {
+			cliResult, err := h.installCLI(a, &state, sp, cliInstallOptions{refreshOnly: true, now: now})
+			refreshErr = err
+			// A generator-only installation has no commands to refresh. Preserve
+			// retired images when startup cannot refresh recorded command ownership.
+			if len(before) > 0 && (cliResult.unavailableReason != "" || len(cliResult.ownershipGuidance) > 0) {
+				refreshErr = errors.Join(refreshErr, errors.New("could not refresh managed CLI commands"))
+			}
+			if len(cliResult.changes) > 0 {
 				needSave = true
 			}
-			if shChanges, _, err := h.syncShellCompletions(ctx, a, &state, sp, inv, nil, false, false, false, skipGeneratorIfCurrent, now); err == nil && len(shChanges) > 0 {
-				needSave = true
+			shChanges, warnings, err := h.syncShellCompletions(ctx, a, &state, sp, inv, shellSyncOptions{skipGeneratorIfCurrent: skipGeneratorIfCurrent, now: now})
+			if len(warnings) > 0 {
+				err = errors.Join(err, errors.New("could not refresh all shell files"))
 			}
+			refreshErr = errors.Join(refreshErr, err)
+			if refreshErr == nil {
+				state.LastVersion = currentVersion
+			}
+			needSave = needSave || len(shChanges) > 0
 		}
 
-		if state.AgentsEnabled && len(state.EnabledSkills) > 0 {
-			targets := h.configuredOrDiscoveredTargets(a, state)
-			for _, target := range targets {
-				dir, err := skills.UserTargetDir(a.Home, target, h.cfg.Getenv)
-				if err != nil {
-					continue
-				}
-				if err := validateDestinationPath(a, dir); err != nil {
-					continue
-				}
-				_, _ = skills.SyncEnabled(dir, state.EnabledSkills, false)
+		if ws := state.toWorkerState(); ws.AutoSync && len(ws.Enabled) > 0 {
+			var work skillWork
+			for _, loc := range h.allInspectableTargets(a, state, false) {
+				work.apply(a, loc, ws.Enabled, skillWorkOptions{now: now})
+			}
+			if len(work.failures) > 0 || len(work.warnings) > 0 {
+				refreshErr = errors.Join(refreshErr, errors.New("some skill copies could not be refreshed"))
 			}
 		}
-
-		if !needSave {
-			return nil
-		}
-		state.LastVersion = currentVersion
-		return saveAccountState(a, state)
+		return errors.Join(refreshErr, h.persistCLI(a, before, state, nil, needSave, refreshErr == nil))
 	})
 }
 
@@ -468,11 +230,7 @@ func (h *Host) resolveSkillTargetSlice(a Account, raw []skills.Target) ([]skills
 	if len(raw) == 0 {
 		return []skills.Target{}, nil
 	}
-	strs := make([]string, len(raw))
-	for i, t := range raw {
-		strs[i] = string(t)
-	}
-	return h.resolveSkillTargets(a, strs)
+	return h.resolveSkillTargets(a, skillTargetStrings(raw))
 }
 
 // DiffSkills compares on-disk Agent Skills against the bundled catalog.
@@ -495,8 +253,10 @@ func (h *Host) DiffSkills(ctx context.Context, req *pb.DiffWorkerSkillsRequest) 
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 		}
+	} else if state.SkillTargets != nil {
+		targets = normalizedSkillTargets(*state.SkillTargets)
 	} else {
-		targets = h.configuredOrDiscoveredTargets(a, state)
+		targets = skills.DiscoverUserTargets(a.Home, h.cfg.Getenv)
 	}
 
 	opts := skills.DiffOptions{
@@ -574,14 +334,8 @@ func (h *Host) buildWorkerSkillsResponse(ctx context.Context, a Account, ws skil
 		}
 	}
 
-	configuredStrings := make([]string, len(ws.Targets))
-	for i, t := range ws.Targets {
-		configuredStrings[i] = string(t)
-	}
-	inspectedStrings := make([]string, len(inspected))
-	for i, t := range inspected {
-		inspectedStrings[i] = string(t)
-	}
+	configuredStrings := skillTargetStrings(ws.Targets)
+	inspectedStrings := skillTargetStrings(inspected)
 
 	primaryDir, _ := skills.UserTargetDir(a.Home, skills.TargetAgents, h.cfg.Getenv)
 	if len(inspected) > 0 {
@@ -693,26 +447,15 @@ func (h *Host) UpdateWorkerSkills(ctx context.Context, upd skills.WorkerStateUpd
 		return nil, err
 	}
 
-	if upd.Targets != nil {
-		resolved, err := h.resolveSkillTargetSlice(a, upd.Targets)
+	for _, field := range []*[]skills.Target{&upd.Targets, &upd.AddTargets, &upd.RemoveTargets} {
+		if *field == nil {
+			continue
+		}
+		resolved, err := h.resolveSkillTargetSlice(a, *field)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", skills.ErrInvalidWorkerStateUpdate, err)
 		}
-		upd.Targets = resolved
-	}
-	if len(upd.AddTargets) > 0 {
-		resolved, err := h.resolveSkillTargetSlice(a, upd.AddTargets)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", skills.ErrInvalidWorkerStateUpdate, err)
-		}
-		upd.AddTargets = resolved
-	}
-	if len(upd.RemoveTargets) > 0 {
-		resolved, err := h.resolveSkillTargetSlice(a, upd.RemoveTargets)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", skills.ErrInvalidWorkerStateUpdate, err)
-		}
-		upd.RemoveTargets = resolved
+		*field = resolved
 	}
 
 	var resp *pb.UpdateWorkerSkillsResponse
@@ -727,31 +470,29 @@ func (h *Host) UpdateWorkerSkills(ctx context.Context, upd skills.WorkerStateUpd
 			return err
 		}
 
-		removeDirs := make([]string, len(plan.Remove))
-		for i, step := range plan.Remove {
-			dir, err := skills.UserTargetDir(a.Home, step.Target, h.cfg.Getenv)
-			if err != nil {
-				return fmt.Errorf("%w: %w", skills.ErrInvalidWorkerStateUpdate, err)
-			}
-			if !dryRun {
-				if err := validateDestinationPath(a, dir); err != nil {
-					return err
+		resolvePlanDirs := func(steps []skills.TargetWork) ([]string, error) {
+			dirs := make([]string, len(steps))
+			for i, step := range steps {
+				dir, err := skills.UserTargetDir(a.Home, step.Target, h.cfg.Getenv)
+				if err != nil {
+					return nil, fmt.Errorf("%w: %w", skills.ErrInvalidWorkerStateUpdate, err)
 				}
+				if !dryRun {
+					if err := validateDestinationPath(a, dir); err != nil {
+						return nil, err
+					}
+				}
+				dirs[i] = dir
 			}
-			removeDirs[i] = dir
+			return dirs, nil
 		}
-		installDirs := make([]string, len(plan.Install))
-		for i, step := range plan.Install {
-			dir, err := skills.UserTargetDir(a.Home, step.Target, h.cfg.Getenv)
-			if err != nil {
-				return fmt.Errorf("%w: %w", skills.ErrInvalidWorkerStateUpdate, err)
-			}
-			if !dryRun {
-				if err := validateDestinationPath(a, dir); err != nil {
-					return err
-				}
-			}
-			installDirs[i] = dir
+		removeDirs, err := resolvePlanDirs(plan.Remove)
+		if err != nil {
+			return err
+		}
+		installDirs, err := resolvePlanDirs(plan.Install)
+		if err != nil {
+			return err
 		}
 
 		// Preflight multi-step real mutations before touching disk so a later
@@ -795,8 +536,8 @@ func (h *Host) UpdateWorkerSkills(ctx context.Context, upd skills.WorkerStateUpd
 
 		finalWS := plan.State
 		if !dryRun {
-			state.applyWorkerState(plan.State)
-			if err := saveAccountState(a, state); err != nil {
+			state.applyWorkerState(plan.State, upd)
+			if err := h.saveState(a, state); err != nil {
 				return err
 			}
 			finalWS = state.toWorkerState()
@@ -821,7 +562,7 @@ func (h *Host) UpdateWorkerSkills(ctx context.Context, upd skills.WorkerStateUpd
 // MutateLocalSkills runs a local user-scope skill install or uninstall across
 // dirs under the account lock, performing a single atomic preflight across all
 // dirs. On non-dry-run uninstall, removed skills are pruned from
-// state.EnabledSkills in <stateRoot>/state.json whenever rawTargets is empty,
+// the effective selection in <stateRoot>/state.json whenever rawTargets is empty,
 // requests "auto", or covers every configured target in state.json.
 func (h *Host) MutateLocalSkills(
 	ctx context.Context,
@@ -882,19 +623,21 @@ func (h *Host) MutateLocalSkills(
 			if err != nil {
 				return err
 			}
-			if len(state.EnabledSkills) > 0 && h.targetsCoverConfigured(a, state, dirs, labels, rawTargets) {
-				kept := make([]string, 0, len(state.EnabledSkills))
-				for _, name := range state.EnabledSkills {
+			enabled := state.toWorkerState().Enabled
+			if len(enabled) > 0 && h.targetsCoverConfigured(a, state, dirs, labels, rawTargets) {
+				kept := make([]string, 0, len(enabled))
+				for _, name := range enabled {
 					if !removedNames[name] {
 						kept = append(kept, name)
 					}
 				}
-				if len(kept) != len(state.EnabledSkills) {
+				if len(kept) != len(enabled) {
+					state.AllBundledSkills = false
 					state.EnabledSkills = kept
 					if len(kept) == 0 {
 						state.AgentsEnabled = false
 					}
-					if err := saveAccountState(a, state); err != nil {
+					if err := h.saveState(a, state); err != nil {
 						return err
 					}
 				}
@@ -935,4 +678,316 @@ func (h *Host) targetsCoverConfigured(a Account, state AccountState, dirs, label
 		}
 	}
 	return true
+}
+
+type restoreError struct{ source, destination, instruction string }
+
+func (e *restoreError) Error() string { return "LeapMux couldn’t restore the original file." }
+
+func needsRefresh(state AccountState) bool {
+	return state.TerminalEnabled || state.AgentsEnabled || slices.ContainsFunc(state.ManagedCLIPaths, func(e ManagedCLIEntry) bool { return e.Retired })
+}
+
+// Save new ownership before considering any previously retired image for deletion.
+func (h *Host) persistCLI(a Account, before []ManagedCLIEntry, state AccountState, changes *[]*pb.SetupPlannedChange, save, cleanup bool) error {
+	if save {
+		if err := h.saveState(a, state); err != nil {
+			restored, restoreErr := restoreLockedCLI(before, state.ManagedCLIPaths)
+			if changes != nil && len(restored) > 0 {
+				*changes = slices.DeleteFunc(*changes, func(change *pb.SetupPlannedChange) bool {
+					return len(change.Paths) == 1 && slices.ContainsFunc(restored, func(p string) bool { return samePath(p, change.Paths[0]) })
+				})
+			}
+			return errors.Join(err, restoreErr)
+		}
+	}
+	if cleanup && cleanupRetiredCLI(userCommandDir(a), before, &state) {
+		return h.saveState(a, state)
+	}
+	return nil
+}
+
+type repairSelection struct {
+	commands, profiles map[string]bool
+	copies             []skillTargetRef
+}
+
+func (h *Host) resolveNotes(ctx context.Context, a Account, state AccountState, sp accountSearchPath, inv shelldiscovery.Inventory, ids []string, res *pb.SetDevtoolsResponse) (repairSelection, error) {
+	selection := repairSelection{commands: map[string]bool{}, profiles: map[string]bool{}}
+	if len(ids) == 0 {
+		return selection, nil
+	}
+	requested := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			return selection, fmt.Errorf("%w: empty repair selection", ErrInvalidArgument)
+		}
+		requested[trimmed] = true
+	}
+	if state.TerminalEnabled {
+		cliInsp := h.inspectCLI(a, state, sp)
+		shellInsp := h.inspectShells(a, state, sp, inv)
+		if !h.terminalUnavailable(cliInsp, shellInsp, state) {
+			for _, note := range cliInsp.notes {
+				if requested[note.Id] && note.CanResolve && cliInsp.resolvableNotes[note.Id] {
+					selection.commands[note.Id] = true
+					delete(requested, note.Id)
+				}
+			}
+			for _, note := range shellInsp.notes {
+				if requested[note.Id] && note.CanResolve {
+					if profile, ok := shellInsp.resolvableNotes[note.Id]; ok {
+						selection.profiles[canonicalProfileKey(profile.profilePath)] = true
+						delete(requested, note.Id)
+					}
+				}
+			}
+		}
+	}
+	if state.AgentsEnabled {
+		agentsInsp := h.inspectAgents(ctx, a, state)
+		if err := ctx.Err(); err != nil {
+			return selection, err
+		}
+		for _, note := range agentsInsp.status.Notes {
+			if requested[note.Id] && note.CanResolve {
+				if ref, ok := agentsInsp.resolvableNotes[note.Id]; ok {
+					selection.copies = append(selection.copies, ref)
+					delete(requested, note.Id)
+				}
+			}
+		}
+	}
+	if len(selection.commands)+len(selection.profiles)+len(selection.copies) == 0 {
+		return selection, fmt.Errorf("%w: this selection changed. Refresh to check again", ErrInvalidArgument)
+	}
+	if len(requested) > 0 {
+		res.Warnings = append(res.Warnings, "This item changed. Refresh to check again.")
+	}
+	return selection, nil
+}
+
+// Keep each failed restoration separate, even when the state save also failed.
+func collectRestores(res *pb.SetDevtoolsResponse, err error) {
+	switch cause := err.(type) {
+	case *restoreError:
+		res.RestoreFailures = append(res.RestoreFailures, &pb.SetupRestoreFailure{SourcePath: cause.source, DestinationPath: cause.destination, Instruction: cause.instruction})
+	case interface{ Unwrap() []error }:
+		for _, child := range cause.Unwrap() {
+			collectRestores(res, child)
+		}
+	case interface{ Unwrap() error }:
+		collectRestores(res, cause.Unwrap())
+	}
+}
+
+func recordSetupFailure(res *pb.SetDevtoolsResponse, err error, message string) {
+	if err == nil {
+		return
+	}
+	collectRestores(res, err)
+	if errors.Is(err, os.ErrPermission) {
+		message += " Check file permissions."
+	}
+	if res.ApplyError != "" {
+		res.ApplyError += " "
+	}
+	res.ApplyError += message
+}
+
+// Set validates the inspected account before creating a lock, then checks each
+// selection against the current installation under that lock.
+func (h *Host) Set(ctx context.Context, req *pb.SetDevtoolsRequest) (*pb.SetDevtoolsResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if h.cfg.Ephemeral {
+		return nil, ErrEphemeral
+	}
+	if req == nil {
+		req = &pb.SetDevtoolsRequest{}
+	}
+	a, err := h.resolveAccount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if id := req.ExpectedDestinationId; id != "" && id != a.destinationID() {
+		return nil, fmt.Errorf("%w: this machine changed. Refresh to check again", ErrInvalidArgument)
+	}
+	res := &pb.SetDevtoolsResponse{}
+	err = withAccountLock(ctx, a, func() error {
+		switches := req.Terminal != nil || req.Agents != nil
+		if len(req.ResolveNoteIds) > 0 && (switches || req.Force) {
+			return fmt.Errorf("%w: send repair choices separately from switches and force", ErrInvalidArgument)
+		}
+		state, err := readAccountState(a)
+		if err != nil {
+			return err
+		}
+		sp := h.searchPath(a)
+		inv := h.discoverShells(a, sp)
+		selected, err := h.resolveNotes(ctx, a, state, sp, inv, req.ResolveNoteIds, res)
+		if err != nil {
+			return err
+		}
+		before := state
+		state.ManagedCLIPaths = slices.Clone(state.ManagedCLIPaths)
+		state.Shells = maps.Clone(state.Shells)
+		if !req.DryRun && req.Terminal != nil && !req.GetTerminal() {
+			state.TerminalEnabled = false
+		}
+		if !req.DryRun && req.Agents != nil && !req.GetAgents() {
+			state.AgentsEnabled = false
+		}
+		if !req.DryRun && (before.TerminalEnabled != state.TerminalEnabled || before.AgentsEnabled != state.AgentsEnabled) {
+			// Startup must see Off even when cleanup only partly succeeds.
+			if err := h.saveState(a, state); err != nil {
+				recordSetupFailure(res, err, "Couldn’t save the Off setting. No files were removed.")
+				h.reloadStatus(ctx, a, sp, inv, res)
+				return nil
+			}
+			before.TerminalEnabled, before.AgentsEnabled = state.TerminalEnabled, state.AgentsEnabled
+		}
+		now := h.cfg.Now()
+		terminalWork := req.Terminal != nil || len(selected.commands)+len(selected.profiles) > 0
+		var terminalSetupSucceeded bool
+		var ownershipGuidance []string
+		if terminalWork {
+			terminalSetupSucceeded, ownershipGuidance = h.applyTerminal(ctx, a, &state, req, selected, sp, inv, now, res)
+			res.Warnings = append(res.Warnings, ownershipGuidance...)
+		}
+		if req.Agents != nil {
+			var changes []*pb.SetupPlannedChange
+			var warnings []string
+			message := "Couldn’t set up all coding agent skills."
+			if req.GetAgents() {
+				changes, warnings, err = h.syncAgents(a, &state, req.Force, req.DryRun, now)
+			} else {
+				changes, warnings, err = h.removeAgents(a, &state, req.Force, req.DryRun, now)
+				message = "Couldn’t remove all skills. Retry with leapmux setup agents --off --yes."
+			}
+			res.Changes = append(res.Changes, changes...)
+			res.Warnings = append(res.Warnings, warnings...)
+			recordSetupFailure(res, err, message)
+		}
+		h.resolveSkillNotes(a, &state, selected.copies, req.DryRun, now, res)
+		if !req.DryRun {
+			if switches && res.ApplyError == "" && (req.Agents != nil || !req.GetTerminal() || state.TerminalEnabled) {
+				state.SuggestionClaimed = true
+			}
+			cleanup := terminalSetupSucceeded
+			err = h.persistCLI(a, before.ManagedCLIPaths, state, &res.Changes, !reflect.DeepEqual(state, before), cleanup)
+			if err != nil {
+				recordSetupFailure(res, err, "Couldn’t save developer tools settings. Refresh to check again.")
+				h.reloadStatus(ctx, a, sp, inv, res)
+				return nil
+			}
+		}
+		res.Status = h.buildStatusWith(ctx, a, state, sp, inv)
+		res.TerminalConfigured = !req.DryRun && terminalSetupSucceeded && res.ApplyError == "" && terminalReady(res, sp, h.cfg.CommandSource)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+func (h *Host) reloadStatus(ctx context.Context, a Account, sp accountSearchPath, inv shelldiscovery.Inventory, res *pb.SetDevtoolsResponse) {
+	stored, err := readAccountState(a)
+	if err != nil {
+		res.Status = h.unavailableStatus(a, "Couldn’t read settings. Refresh to check again.")
+		res.Status.BackupDirectory = backupDirectory(a)
+		return
+	}
+	res.Status = h.buildStatusWith(ctx, a, stored, sp, inv)
+}
+
+func terminalReady(res *pb.SetDevtoolsResponse, sp accountSearchPath, source string) bool {
+	if !slices.ContainsFunc(res.Changes, func(change *pb.SetupPlannedChange) bool {
+		return change.Capability == pb.SetupCapability_SETUP_CAPABILITY_TERMINAL
+	}) {
+		return false
+	}
+	terminal := res.Status.Terminal
+	for _, cmd := range terminal.CliCommands {
+		if cmd.Command != "lmx" || cmd.State != cliCurrent && cmd.State != cliExternal {
+			continue
+		}
+		winner := sp.winningCommand("lmx", sp.directories, nil)
+		if cmd.State == cliExternal && winner != "" && usableLeapMuxCommand(winner, source) {
+			return true
+		}
+		dest := filepath.Join(terminal.CliBinDir, commandFilename("lmx"))
+		return commandIsExecutable(dest) && (sameCommandEntry(dest, winner) ||
+			slices.ContainsFunc(terminal.Shells, func(shell *pb.SetupShellStatus) bool { return shell.Configured }))
+	}
+	return false
+}
+
+func (h *Host) applyTerminal(ctx context.Context, a Account, state *AccountState, req *pb.SetDevtoolsRequest, selected repairSelection, sp accountSearchPath, inv shelldiscovery.Inventory, now time.Time, res *pb.SetDevtoolsResponse) (setupSucceeded bool, ownershipGuidance []string) {
+	if req.Terminal != nil && !req.GetTerminal() {
+		commands, cliErr := h.uninstallCLI(a, state, req.DryRun)
+		profiles, warnings, profileErr := h.removeShellCompletions(a, state, inv, req.DryRun, now)
+		res.Warnings = append(res.Warnings, warnings...)
+		res.Changes = append(res.Changes, commands...)
+		res.Changes = append(res.Changes, profiles...)
+		recordSetupFailure(res, errors.Join(cliErr, profileErr), "Couldn’t remove all Terminal files. Retry with leapmux setup terminal --off --yes.")
+		return false, nil
+	}
+	var cliInsp *cliInspection
+	if req.GetTerminal() {
+		cli := h.inspectCLI(a, *state, sp)
+		cliInsp = &cli
+		if !cli.sourceAvailable && !state.TerminalEnabled && cli.installedCount == 0 {
+			var sh shellInspection
+			if h.cfg.Generator != "" {
+				sh = h.inspectShells(a, *state, sp, inv)
+			}
+			if h.terminalUnavailable(cli, sh, *state) {
+				res.Warnings = append(res.Warnings, cli.unavailableReason)
+				return false, nil
+			}
+		}
+	}
+	terminalHadWarning := false
+	if req.GetTerminal() || len(selected.commands) > 0 {
+		cliResult, err := h.installCLI(a, state, sp, cliInstallOptions{
+			insp:       cliInsp,
+			resolveIDs: selected.commands,
+			force:      req.Force,
+			dryRun:     req.DryRun,
+			now:        now,
+		})
+		res.Changes = append(res.Changes, cliResult.changes...)
+		if cliResult.unavailableReason != "" {
+			res.Warnings = append(res.Warnings, cliResult.unavailableReason)
+			terminalHadWarning = true
+		}
+		ownershipGuidance = cliResult.ownershipGuidance
+		recordSetupFailure(res, err, "Couldn’t install all CLI commands.")
+	}
+	if req.GetTerminal() || len(selected.profiles) > 0 {
+		changes, warnings, err := h.syncShellCompletions(ctx, a, state, sp, inv, shellSyncOptions{
+			resolveIDs: selected.profiles,
+			force:      req.Force,
+			dryRun:     req.DryRun,
+			explicit:   true,
+			now:        now,
+		})
+		res.Changes = append(res.Changes, changes...)
+		res.Warnings = append(res.Warnings, warnings...)
+		if len(warnings) > 0 {
+			terminalHadWarning = true
+		}
+		recordSetupFailure(res, err, "Couldn’t update all shell files.")
+		if req.GetTerminal() && !req.DryRun && res.ApplyError == "" {
+			state.TerminalEnabled = true
+			if len(warnings) == 0 {
+				state.LastVersion = version.Format()
+			}
+		}
+	}
+	return res.ApplyError == "" && !terminalHadWarning, ownershipGuidance
 }

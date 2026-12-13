@@ -132,6 +132,8 @@ type Config struct {
 
 // Host manages Developer Tools and Worker Agent Skills state for one OS account.
 type Host struct {
+	writeCLI          func(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (cliWriteResult, error)
+	saveState         func(Account, AccountState) error
 	cfg               Config
 	nativeEnvironment bool
 }
@@ -149,6 +151,8 @@ func New(cfg Config) *Host {
 		cfg.Now = time.Now
 	}
 	return &Host{
+		writeCLI:          installCLIBinary,
+		saveState:         saveAccountState,
 		cfg:               cfg,
 		nativeEnvironment: nativeEnvironment,
 	}

@@ -1,9 +1,13 @@
 import type { LocalBusyWork, SwitchModeStartResult } from '~/api/platformBridge'
 import type { LocalStopPromptIntent } from '~/lib/localStopConfirm'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { createContext } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SetupCapabilityState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { setLocalStopPrompter } from '~/lib/localStopConfirm'
+import { devtoolsAttention } from '~/stores/devtoolsAttention'
 import { deferred, settle } from '~/test-support/async'
+import { setupHost } from '~/test-support/devtools'
 import { UserMenuItems } from './UserMenuItems'
 
 const {
@@ -103,6 +107,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
 })
 
 vi.mock('~/components/common/DropdownMenu', () => ({
+  DropdownMenuOpen: createContext(() => true),
   DropdownMenuItemContent: (props: { label: string, detail?: string }) => (
     <span>
       <span>{props.label}</span>
@@ -150,6 +155,25 @@ afterEach(() => {
 describe('UserMenuItems', () => {
   it('opens the developer tools category directly', () => {
     render(() => <UserMenuItems />)
+    const attention = devtoolsAttention(authScope.current.signal)
+    attention.record({
+      route: 'desktop',
+      label: 'here',
+      online: true,
+      os: 'linux',
+      loading: false,
+      status: setupHost('a', {
+        terminal: {
+          state: SetupCapabilityState.ON,
+          notes: [
+            { severity: SetupNoteSeverity.WARNING },
+          ],
+        },
+      }),
+    })
+    expect(screen.getByTestId('devtools-attention')).toBeInTheDocument()
+    attention.replace([], true)
+    expect(screen.queryByTestId('devtools-attention')).toBeNull()
     fireEvent.click(screen.getByRole('menuitem', { name: 'Developer tools...' }))
     expect(openPreferences).toHaveBeenCalledWith('devtools')
   })

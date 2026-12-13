@@ -643,6 +643,52 @@ describe('TerminalView', () => {
     releaseSpy.mockRestore()
   })
 
+  it('keeps focus outside the terminal when its active tab receives new metadata', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    const [tab, setTab] = createSignal<TerminalTab>({
+      id: 'active',
+      type: TabType.TERMINAL,
+      workspaceId: 'ws-1',
+      status: TerminalStatus.READY,
+    })
+    const [focused, setFocused] = createSignal(true)
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            tab(),
+          ]}
+          activeTerminalId={tab().id}
+          visible={tab().type === TabType.TERMINAL}
+          tileFocused={focused()}
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    frames.runFrames()
+    expect(instance.terminal.focus).toHaveBeenCalledOnce()
+
+    setTab(current => ({ ...current, ptyTitle: 'Build host' }))
+    frames.runFrames()
+    expect(instance.terminal.focus).toHaveBeenCalledOnce()
+
+    setFocused(false)
+    frames.runFrames()
+    setFocused(true)
+    frames.runFrames()
+    expect(instance.terminal.focus).toHaveBeenCalledTimes(2)
+  })
+
   it('uses Default Dark and 14 px font size by default even when the UI is light', () => {
     const instance = makeMockTerminalInstance()
     mockCreateTerminalInstance.mockReturnValue(instance)

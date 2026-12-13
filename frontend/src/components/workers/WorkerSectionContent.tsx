@@ -31,7 +31,7 @@ import { useAuth } from '~/context/AuthContext'
 import { useTabTunnels } from '~/context/TabTunnelContext'
 import { useTunnel } from '~/context/TunnelContext'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
-import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { SshErrorCode, SshHostStage, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { createTrustScopedConfirm } from '~/hooks/createTrustScopedConfirm'
 import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { formatErrorMessage } from '~/lib/errors'
@@ -635,8 +635,18 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               const linked = linkedSsh()
               return linked && managedSshHostKey(linked.gatewayWorkerId, linked.host.id)
             }
-            const menuTrigger = () => {
+            // The gateway can clear the link before the Hub removes the Worker.
+            // Keep the saved host as a focus destination only for that deletion.
+            const focusHostKey = createMemo<string | undefined>((previous) => {
               const key = linkedHostKey()
+              if (key || !previous)
+                return key
+              return unlinkedHostByKey().get(previous)?.host.status?.stage === SshHostStage.WORKER_DELETED
+                ? previous
+                : undefined
+            })
+            const menuTrigger = () => {
+              const key = untrack(focusHostKey)
               return rowMenuTrigger('data-worker-id', workerId) ?? (key
                 ? rowMenuTrigger('data-ssh-host-key', key)
                 : null)

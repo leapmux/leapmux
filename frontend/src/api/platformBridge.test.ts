@@ -1,5 +1,6 @@
 import type { LocalWorkerStatus, RelayReceiver, TunnelConfig } from './platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
+import type { SetDevtoolsRequest } from '~/generated/proto/leapmux/v1/setup_pb'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
@@ -12,6 +13,7 @@ import {
   TAURI_EVENT_SSH_AUTH_PROMPT,
   TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED,
   TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
+  TAURI_IPC_HEADER_SESSION_BINDING,
 } from '~/generated/contracts/desktop'
 import {
   BrowserAuthKind,
@@ -23,7 +25,7 @@ import {
   RelayReadResponseSchema,
   TunnelBindFailureReason,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
-import { SetDevtoolsRequestSchema, SetDevtoolsResponseSchema } from '~/generated/proto/leapmux/v1/setup_pb'
+import { SetDevtoolsRequestSchema, SetDevtoolsResponseSchema, SetupCliCommandState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
@@ -461,16 +463,64 @@ describe('desktopSetup', () => {
 
   it('sends typed protobuf and reads back developer tools status', async () => {
     platformBridge.adoptSetupSession('first-session')
+    const restoreFailures = ['first', 'second'].map(name => ({
+      instruction: `Restore ${name}`,
+      sourcePath: `/backup/${name}`,
+      destinationPath: `/skills/${name}`,
+    }))
+    const status = {
+      destinationId: 'machine',
+      terminal: {
+        cliCommands: [
+          { command: 'leapmux', state: SetupCliCommandState.MISSING },
+          { command: 'lmx', state: SetupCliCommandState.EXTERNAL },
+        ],
+        notes: [
+          { severity: SetupNoteSeverity.WARNING },
+        ],
+      },
+      agents: {
+        skillHealth: { current: 12, modified: 2 },
+      },
+    }
+    const requests: SetDevtoolsRequest[] = []
     mockIPC((command, payload) => {
       expect(command).toBe('set_developer_tools')
       const request = fromBinary(SetDevtoolsRequestSchema, payload as Uint8Array)
-      expect(request.terminal).toBe(true)
+      requests.push(request)
       return toBinary(SetDevtoolsResponseSchema, create(SetDevtoolsResponseSchema, {
-        status: { destinationId: 'machine' },
+        status,
+        ...(request.resolveNoteIds.length
+          ? { applyError: 'Partial setup', restoreFailures }
+          : {}),
       }))
     })
-    const result = await desktopSetup.setDevtools({ terminal: true })
-    expect(result.status?.destinationId).toBe('machine')
+    const invoke = vi.spyOn(window.__TAURI_INTERNALS__ as { invoke: typeof import('@tauri-apps/api/core').invoke }, 'invoke')
+    try {
+      const toggle = await desktopSetup.setDevtools({ terminal: true, expectedDestinationId: 'machine' })
+      expect(toggle.status).toMatchObject(status)
+      const result = await desktopSetup.setDevtools({
+        resolveNoteIds: ['a', 'b'],
+      })
+      expect(result).toMatchObject({ status, applyError: 'Partial setup', restoreFailures })
+      expect(requests).toMatchObject([
+        { terminal: true, expectedDestinationId: 'machine', resolveNoteIds: [] },
+        {
+          expectedDestinationId: '',
+          resolveNoteIds: ['a', 'b'],
+        },
+      ])
+      expect(requests[1]?.terminal).toBeUndefined()
+      expect(invoke).toHaveBeenCalledTimes(2)
+      for (const call of invoke.mock.calls) {
+        expect(call[2]).toMatchObject({
+          headers: { [TAURI_IPC_HEADER_SESSION_BINDING]: 'first-session' },
+        })
+      }
+    }
+    finally {
+      invoke.mockRestore()
+    }
   })
 
   it('refuses the retired binding even when the webview reads the old session again', async () => {
