@@ -2,7 +2,6 @@ package testutil
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,5 +14,5 @@ func WriteCompletionGenerator(t testing.TB, path, buildIdentity, script string) 
 		"data": {"build_identity": buildIdentity, "script": script},
 	})
 	require.NoError(t, err)
-	WriteExecutable(t, path, "#!/bin/sh\nprintf '%s\\n' '"+strings.ReplaceAll(string(payload), "'", "'\\''")+"'\n")
+	writeCompletionGeneratorPayload(t, path, payload)
 }

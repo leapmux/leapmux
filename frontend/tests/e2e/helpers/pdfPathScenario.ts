@@ -31,6 +31,7 @@ import { approveNativeToolsUntil, runNativeToolTurn, waitForNativeToolSteps } fr
 import { assertSinglePDFMarker, containsPDFPath, expectPDFBytes, nextPDFRequest, pdfPathCapture, readPDFPath, readPlainPDFToolResult } from './pdfPathProof'
 import { bashToolCall } from './providerToolCalls'
 import { deliberateWorkingDir, gitRepositoryWorkingDir } from './providerWorkingDir'
+import { retryUntilPass } from './retryUntilPass'
 import { quotePosixShellArgument, uniqueMarker } from './shellArguments'
 import { queuedInputRow, steerQueuedInput } from './steer'
 import { AGENT_TAB_SELECTOR, tabIdSelector } from './tabSelectors'
@@ -246,7 +247,9 @@ export async function expectPDFHistory(context: Context, read: PDFRead) {
     expect(user).toHaveCount(1),
     expect(assistantBubbles(page).filter({ hasText: read.answer }).first()).toBeVisible(),
   ])
-  await expect.poll(async () => (await readNativeInputQueue(context.leapmuxServer, agent.id)).items).toEqual([])
+  await retryUntilPass(async () => {
+    expect((await readNativeInputQueue(context.leapmuxServer, agent.id)).items).toEqual([])
+  })
   await Promise.all([
     expect(attachmentPills(page)).toHaveCount(0),
     expect(user).toContainText(read.name),
@@ -388,7 +391,9 @@ export async function exercisePDFPathSteer(context: Context, options: PDFScenari
         await expect.poll(async () => (await counts.allTextContents()).some(count => (parseGenerationCounters(count).tokens ?? 0) > 0)).toBe(true)
       }
     }
-    await expect.poll(async () => (await currentNativeAgent(context)).activityState).toBe(AgentActivityState.WORKING)
+    await retryUntilPass(async () => {
+      expect((await currentNativeAgent(context)).activityState).toBe(AgentActivityState.WORKING)
+    })
     await expect(interruptButton(page)).toBeVisible()
     await read.steer()
     if (output) {
@@ -458,10 +463,12 @@ export async function exercisePDFPathQueue(context: Context, options: PDFScenari
     await modelScript.waitForGate(gate)
     await read.send()
     const queue = () => readNativeInputQueue(server, agent.id)
-    await expect.poll(async () => (await queue()).items.map(({ state, canSteer, canPreempt }) => ({ state, canSteer, canPreempt })))
-      .toEqual([
-        { state: AgentInputState.QUEUED, canSteer: false, canPreempt: true },
-      ])
+    await retryUntilPass(async () => {
+      expect((await queue()).items.map(({ state, canSteer, canPreempt }) => ({ state, canSteer, canPreempt })))
+        .toEqual([
+          { state: AgentInputState.QUEUED, canSteer: false, canPreempt: true },
+        ])
+    })
     const item = (await queue()).items[0]!
     expect(item.text).toContain(read.marker)
     const row = queuedInputRow(page, read.marker).filter({ visible: true })
@@ -532,7 +539,9 @@ export async function exercisePDFChild(context: Context, options: PDFScenario & 
     },
   )
   expect(await selectedAgentTabId(page)).toBe(child.childId)
-  await expect.poll(async () => (await readNativeInputQueue(context.leapmuxServer, child.childId)).activeTurn).toBe(child.active)
+  await retryUntilPass(async () => {
+    expect((await readNativeInputQueue(context.leapmuxServer, child.childId)).activeTurn).toBe(child.active)
+  })
   const firstDeliveryRequest = (await modelScript.status()).requests.length
   const approvalOwner = child.approvalOwner ?? child.childId
   const readApproval = pdfApprovalButton(page, approvalOwner, read.approvalText)

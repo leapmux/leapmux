@@ -134,7 +134,7 @@ describe('expectNoPDFSubmission', () => {
   it('rejects a prompt marker without a mapped path', () => {
     expect(() => expectNoPDFSubmission([
       modelRequest(marker),
-    ], read)).toThrow()
+    ], read)).toThrow(marker)
   })
 
   it('accepts unrelated requests without a marker or mapped path', () => {

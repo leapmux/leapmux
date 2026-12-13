@@ -36,8 +36,8 @@ describe('pdfPathCapture', () => {
       `${token}x`,
     ])
       expect(resolveStepCaptures(step, map(path.replace(token, bad)))).toEqual({ unmatchedCapture: 'batch' })
-    expect(() => pdfPathCapture(root, 0)).toThrow()
-    expect(() => pdfPathCapture(root, 101)).toThrow()
+    expect(() => pdfPathCapture(root, 0)).toThrow('The PDF capture needs an absolute directory and an ordinal between 1 and 100.')
+    expect(() => pdfPathCapture(root, 101)).toThrow('The PDF capture needs an absolute directory and an ordinal between 1 and 100.')
   })
   it('matches the final ordinal and the JSON escapes emitted by the Worker', () => {
     const file = posix.join(root, token, '100.pdf')
@@ -51,9 +51,9 @@ describe('pdfPathCapture', () => {
       step: { text: file },
     })
     expect(new RegExp(capture.pattern).test(escaped.replace('100.pdf', '099.pdf'))).toBe(false)
-    expect(() => pdfPathCapture('relative/uploads', 1)).toThrow()
-    expect(() => pdfPathCapture(root, -1)).toThrow()
-    expect(() => pdfPathCapture(root, 1.5)).toThrow()
+    expect(() => pdfPathCapture('relative/uploads', 1)).toThrow('The PDF capture needs an absolute directory and an ordinal between 1 and 100.')
+    expect(() => pdfPathCapture(root, -1)).toThrow('The PDF capture needs an absolute directory and an ordinal between 1 and 100.')
+    expect(() => pdfPathCapture(root, 1.5)).toThrow('The PDF capture needs an absolute directory and an ordinal between 1 and 100.')
   })
 
   it('handles JSON escapes on Windows', () => {
@@ -83,7 +83,7 @@ describe('readPDFPath', () => {
     expect(() => readPDFPath(text.replace(token, 'another123456'), {
       ...input,
       names: [label, label],
-    })).toThrow()
+    })).toThrow('The PDF path differs from the expected directory, batch or ordinal.')
   })
   it.each([
     '"name":"discarded.pdf"',
@@ -95,19 +95,19 @@ describe('readPDFPath', () => {
   })
 
   it.each([
-    '',
-    header,
-    `${header}{`,
-    `${header + map(path)}\n${map(path)}`,
-    header.replace('CURRENT', 'OLDER') + map(path),
-    header + map(`/wrong/${token}/001.pdf`),
-    header + map(path.replace(token, `../${token}`)),
-    header + map(path.replace('001', '002')),
-    header + map(`${path}; echo bad`),
-    header + map(path).replace('same', 'different'),
-    header + map(path).replace('}', ',"extra":true}'),
-  ])('rejects missing or invalid current input %s', (text) => {
-    expect(() => readPDFPath(text, input)).toThrow()
+    ['', 'one PDF marker'],
+    [header, 'The PDF mapping must contain only the expected name and path.'],
+    [`${header}{`, 'The PDF mapping must contain only the expected name and path.'],
+    [`${header + map(path)}\n${map(path)}`, 'The PDF mapping count or ordinal differs from the upload.'],
+    [header.replace('CURRENT', 'OLDER') + map(path), 'one PDF marker'],
+    [header + map(`/wrong/${token}/001.pdf`), 'The PDF path differs from the expected directory, batch or ordinal.'],
+    [header + map(path.replace(token, `../${token}`)), 'The PDF path differs from the expected directory, batch or ordinal.'],
+    [header + map(path.replace('001', '002')), 'The PDF path differs from the expected directory, batch or ordinal.'],
+    [header + map(`${path}; echo bad`), 'The PDF path differs from the expected directory, batch or ordinal.'],
+    [header + map(path).replace('same', 'different'), 'The PDF mapping must contain only the expected name and path.'],
+    [header + map(path).replace('}', ',"extra":true}'), 'The PDF mapping must contain only the expected name and path.'],
+  ])('rejects missing or invalid current input %s', (text, expectedError) => {
+    expect(() => readPDFPath(text, input)).toThrow(expectedError)
   })
 })
 
@@ -122,28 +122,64 @@ describe('expectPDFBytes', () => {
     const output = (at: number) => ({ ...result, text: `${read.delimiter}${encoded.slice(0, at)}\n${encoded.slice(at)}${read.delimiter}` })
     const wrapped = { ...read, bytes }
     expect(expectPDFBytes(wrapped, output(512), true)).toEqual(bytes)
-    expect(() => expectPDFBytes(wrapped, output(511), true)).toThrow()
-    expect(() => expectPDFBytes(wrapped, output(512))).toThrow()
+    expect(() => expectPDFBytes(wrapped, output(511), true)).toThrow('The tool must return exactly one complete canonical PDF payload.')
+    expect(() => expectPDFBytes(wrapped, output(512))).toThrow('The tool must return exactly one complete canonical PDF payload.')
   })
 
   it('decodes the exact binary result', () => {
     expect(expectPDFBytes(read, result)).toEqual(bytes)
   })
-  it.each([
-    { callId: 'other' },
-    { failed: true },
-    { exitCode: 1 },
-    { truncated: true },
-    { text: output + output },
-    { text: `Exit code: 7\n${output}` },
-    { text: `${output}\nExit code: 7` },
-    { text: `arbitrary header\n${output}` },
-    { text: `${output}\ntrailing garbage` },
-    { text: `${output}\n\n` },
-    {
-      text: output.slice(0, -1),
-    },
-    { text: '' },
+  it.each<readonly [Partial<Parameters<typeof expectPDFBytes>[1]>, string]>([
+    [
+      { callId: 'other' },
+      'The PDF tool call failed, returned partial output or has a different ID.',
+    ],
+    [
+      { failed: true },
+      'The PDF tool call failed, returned partial output or has a different ID.',
+    ],
+    [
+      { exitCode: 1 },
+      'The PDF tool call failed, returned partial output or has a different ID.',
+    ],
+    [
+      { truncated: true },
+      'The PDF tool call failed, returned partial output or has a different ID.',
+    ],
+    [
+      { text: output + output },
+      'The tool must return exactly one complete canonical PDF payload.',
+    ],
+    [
+      { text: `Exit code: 7\n${output}` },
+      'The tool must return exactly one complete canonical PDF payload.',
+    ],
+    [
+      { text: `${output}\nExit code: 7` },
+      'The tool must return exactly one complete canonical PDF payload.',
+    ],
+    [
+      { text: `arbitrary header\n${output}` },
+      'The tool must return exactly one complete canonical PDF payload.',
+    ],
+    [
+      { text: `${output}\ntrailing garbage` },
+      'The tool must return exactly one complete canonical PDF payload.',
+    ],
+    [
+      { text: `${output}\n\n` },
+      'The tool must return exactly one complete canonical PDF payload.',
+    ],
+    [
+      {
+        text: output.slice(0, -1),
+      },
+      'The tool must return exactly one complete canonical PDF payload.',
+    ],
+    [
+      { text: '' },
+      'The tool must return exactly one complete canonical PDF payload.',
+    ],
     ...[
       '',
       'AP8B',
@@ -151,14 +187,17 @@ describe('expectPDFBytes', () => {
       'AP8BgA==!',
       'AP8BgB==',
       'AP8BgQ==',
-    ].map(value => ({
-      text: output.replace('AP8BgA==', value),
-    })),
-  ])('rejects a different, incomplete or failed result %j', (change) => {
+    ].map(value => [
+      {
+        text: output.replace('AP8BgA==', value),
+      },
+      'The tool must return exactly one complete canonical PDF payload.',
+    ] as const),
+  ])('rejects a different, incomplete or failed result %j', (change, expectedError) => {
     expect(() => expectPDFBytes(read, {
       ...result,
       ...change,
-    })).toThrow()
+    })).toThrow(expectedError)
   })
 })
 
@@ -257,12 +296,12 @@ describe('nextPDFRequest', () => {
     expect(() => proveNextRequest(read, intervening, result)).toThrow('contains 0 results for read')
   })
   it('rejects missing or ambiguous requests and unrelated calls', () => {
-    expect(() => nextPDFRequest(status(result), 1, 'read')).toThrow()
-    expect(() => nextPDFRequest(status(read), 1, 'read')).toThrow()
-    expect(() => nextPDFRequest(status(read, read, result), 1, 'read')).toThrow()
-    expect(() => nextPDFRequest(status(read, result), 1, 'other')).toThrow()
+    expect(() => nextPDFRequest(status(result), 1, 'read')).toThrow('The model script holds no request for step 1:')
+    expect(() => nextPDFRequest(status(read), 1, 'read')).toThrow('The native session sent no request after the PDF read.')
+    expect(() => nextPDFRequest(status(read, read, result), 1, 'read')).toThrow('The PDF read needs one identified request and its exact call.')
+    expect(() => nextPDFRequest(status(read, result), 1, 'other')).toThrow('The PDF read needs one identified request and its exact call.')
     expect(() => nextPDFRequest(status(read, result), 1, 'read', r => r === read
       ? 'target'
-      : 'unknown')).toThrow()
+      : 'unknown')).toThrow('The next PDF request has ambiguous ownership.')
   })
 })

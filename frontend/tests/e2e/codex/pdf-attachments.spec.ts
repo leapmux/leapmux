@@ -20,6 +20,7 @@ import { runNativeToolTurn, waitForNativeToolSteps } from '../helpers/nativeTool
 import { waitForWorkerConnection } from '../helpers/nativeWorkerRestart'
 import { containsPDFPath, expectPDFBytes, nextPDFRequest, readPDFPath } from '../helpers/pdfPathProof'
 import { exercisePDFPathRoute, exercisePDFPathSend, expectNoPDFSourceData, expectPDFHistory, openPDFWorkspace, pdfReadStep, pdfRouteTitle, verifyPDFRead } from '../helpers/pdfPathScenario'
+import { retryUntilPass } from '../helpers/retryUntilPass'
 import { queuedInputRow, steerButton } from '../helpers/steer'
 import { expectToastRecorded } from '../helpers/toast'
 import { assistantBubbles, composerEditor, fillComposer, inputQueue, sendMessage, userBubbles, waitForAgentIdle, waitForNativeSettingsHydrated } from '../helpers/ui'
@@ -206,7 +207,9 @@ for (const steer of [false, true]) {
       await read.send()
       if (steer) {
         await steerButton(queuedInputRow(page, read.marker)).click()
-        await expect.poll(async () => (await queue()).items[0]?.state).toBe(AgentInputState.FAILED)
+        await retryUntilPass(async () => {
+          expect((await queue()).items[0]?.state).toBe(AgentInputState.FAILED)
+        })
         expect((await queue()).pauseReason).toBe(AgentInputQueuePauseReason.DELIVERY_FAILED)
         await modelScript.releaseGate(gate)
         await expect(assistantBubbles(page).filter({ hasText: first })).toHaveCount(1)

@@ -162,4 +162,12 @@ func TestCheckReplaceRestoreObstructionEdgeCases(t *testing.T) {
 		assert.Error(t, RestoreObstruction(dir, badName, leaf, fileInfo, nil), badName)
 	}
 	assert.ErrorIs(t, RestoreObstruction(dir, "leapmux", filepath.Join(dir, "missing-backup"), fileInfo, nil), os.ErrNotExist)
+
+	// RestoreObstruction refuses to overwrite a colliding regular file and leaves it untouched.
+	backup := filepath.Join(t.TempDir(), "backup")
+	require.NoError(t, os.WriteFile(backup, []byte("from-backup"), 0o600))
+	assert.ErrorIs(t, RestoreObstruction(dir, "leapmux", backup, fileInfo, nil), os.ErrExist)
+	raw, err = os.ReadFile(leaf)
+	require.NoError(t, err)
+	assert.Equal(t, "keep-dry-run", string(raw))
 }

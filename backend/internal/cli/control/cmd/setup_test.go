@@ -55,11 +55,12 @@ func setupFixtureAtHome(t *testing.T, home string) setupCLIFixture {
 	})
 	commandDir := filepath.Join(home, ".local", "bin")
 	source := filepath.Join(home, "leapmux-src")
+	gen := filepath.Join(home, "completion-gen")
 	if runtime.GOOS == "windows" {
 		commandDir = filepath.Join(account.DataRoot, "bin")
 		source += ".exe"
+		gen += ".exe"
 	}
-	gen := filepath.Join(home, "completion-gen")
 	testutil.WriteCompletionGenerator(t, gen, version.Format(), "# completion\n")
 	config := devtools.Config{
 		Account: func(context.Context) (devtools.Account, error) { return account, nil },

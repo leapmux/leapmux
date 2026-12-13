@@ -138,6 +138,14 @@ func RestoreObstruction(targetDir, name, backupPath string, info os.FileInfo, fi
 	defer func() { _ = targetRoot.Close() }()
 	file, err := targetRoot.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
 	if err != nil {
+		// On Windows, OpenFile with O_CREATE|O_EXCL|O_WRONLY against an existing
+		// directory returns syscall.EISDIR rather than os.ErrExist. Match POSIX
+		// O_CREAT|O_EXCL by reporting os.ErrExist when a colliding entry exists.
+		if !errors.Is(err, os.ErrExist) {
+			if _, statErr := targetRoot.Lstat(name); statErr == nil {
+				return fmt.Errorf("%w: %w", os.ErrExist, err)
+			}
+		}
 		return err
 	}
 	_, err = file.Write(raw)

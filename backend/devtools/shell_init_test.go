@@ -180,7 +180,7 @@ func TestElvishAndNushellInit_QuotingAndTurnOffStub(t *testing.T) {
 		RoamingData:    filepath.Join(home, "roaming"),
 		Documents:      filepath.Join(home, "Documents"),
 	}
-	cli := filepath.Join(home, "leapmux-gen")
+	cli := filepath.Join(home, commandFilename("leapmux-gen"))
 	testutil.WriteCompletionGenerator(t, cli, version.Format(), "# generated\n")
 	h := New(Config{
 		Account:       func(_ context.Context) (Account, error) { return account, nil },
@@ -266,7 +266,7 @@ func TestNuInitStub_PreservesWhenUserEditedEscapedWindowsPath(t *testing.T) {
 		RoamingData:    filepath.Join(home, "roaming"),
 		Documents:      filepath.Join(home, "Documents"),
 	}
-	cli := filepath.Join(home, "leapmux-gen")
+	cli := filepath.Join(home, commandFilename("leapmux-gen"))
 	testutil.WriteCompletionGenerator(t, cli, version.Format(), "# generated\n")
 	getenv := func(key string) string {
 		if key == "XDG_DATA_HOME" {
@@ -1772,7 +1772,10 @@ func TestShellHealthRequiresReadablePrivateInit(t *testing.T) {
 	zsh, nativeErr := exec.LookPath("zsh")
 	runZsh := func() (string, error) {
 		t.Helper()
-		cmd := exec.CommandContext(testutil.WallClockContext(t), zsh, "-ic", "command -v lmx")
+		// Skip host /etc/zsh/* so system compinit without -i does not abort on
+		// stderr when stdin has no terminal; the test verifies $ZDOTDIR/.zshrc
+		// and LeapMux's init.zsh.
+		cmd := exec.CommandContext(testutil.WallClockContext(t), zsh, "--no-globalrcs", "-ic", "command -v lmx")
 		cmd.Env = []string{"HOME=" + a.Home, "ZDOTDIR=" + a.Home, "PATH=/bin:/usr/bin"}
 		output, err := cmd.CombinedOutput()
 		return strings.TrimSpace(string(output)), err

@@ -86,9 +86,6 @@ func TestBashLoginProfilePrecedence(t *testing.T) {
 
 func TestSet_GeneratorOnlyFailureLeavesTerminalOff(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the generator fixture is a POSIX executable")
-	}
 	h, a := setupShellTestHost(t, []string{"zsh"})
 	h.cfg.CommandSource = ""
 	testutil.WriteCompletionGenerator(t, h.cfg.Generator, "another-build", "completion script")

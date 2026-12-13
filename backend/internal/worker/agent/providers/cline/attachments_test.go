@@ -3,6 +3,7 @@ package cline
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -113,7 +114,7 @@ func TestBuildInputFailsForAMissingWorkingDirectory(t *testing.T) {
 	_, err := r.agent.buildInput("Read.", []*leapmuxv1.Attachment{{Filename: "a.md", MimeType: "text/markdown", Data: []byte("A")}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "prepare the attachment directory")
-	assert.Contains(t, err.Error(), missing)
+	assert.Contains(t, err.Error(), strconv.Quote(missing))
 	assert.NoDirExists(t, missing)
 }
 

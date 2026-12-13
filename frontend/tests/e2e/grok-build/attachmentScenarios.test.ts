@@ -69,15 +69,24 @@ describe('expectGrokCopiedBytes', () => {
       { type: 'text', text: 'Read it.' },
       part,
     ]), source, 'application/pdf')).not.toThrow()
-    for (const content of [
-      [],
-      [null],
+    for (const [content, expectedError] of [
+      [[], 'the last user message of the native Grok request holds text'],
       [
-        { ...part, type: 'image_url' },
+        [null],
+        'The Grok attachment request contains an invalid text part.',
       ],
-      [part, part],
-    ])
-      expect(() => expectGrokCopiedBytes(request(content), source, 'application/pdf')).toThrow()
+      [
+        [
+          { ...part, type: 'image_url' },
+        ],
+        'The Grok attachment request contains an invalid text part.',
+      ],
+      [
+        [part, part],
+        'The native Grok request needs exactly one copied-file descriptor.',
+      ],
+    ] as const)
+      expect(() => expectGrokCopiedBytes(request(content), source, 'application/pdf')).toThrow(expectedError)
   })
 
   it('rejects a mismatched native MIME value', () => {
