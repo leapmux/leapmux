@@ -3,6 +3,7 @@ import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { motion } from '~/styles/tokens'
 import { NEEDS_ATTENTION_SOFT_CAP, NeedsAttentionSection } from './NeedsAttentionSection'
 
 function makeItem(id: string, overrides: Partial<AttentionItem> = {}): AttentionItem {
@@ -111,5 +112,101 @@ describe('NeedsAttentionSection', () => {
     expect(enterNotPrevented).toBe(true)
     expect(spaceNotPrevented).toBe(true)
     expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('ignores touch long-press and right-click while still selecting on a normal tap', () => {
+    const onSelect = vi.fn()
+    const ready = makeItem('a1')
+    render(() => (
+      <NeedsAttentionSection
+        items={[ready]}
+        onSelect={onSelect}
+        onDismiss={() => {}}
+      />
+    ))
+
+    const row = screen.getByTestId('needs-attention-row')
+    const nowSpy = vi.spyOn(Date, 'now')
+    try {
+      // Touch long-press (>= motion.longPress) followed by synthetic click must not select.
+      nowSpy.mockReturnValue(1000)
+      fireEvent.pointerDown(row, {
+        pointerType: 'touch',
+        isPrimary: true,
+        button: 0,
+        pointerId: 1,
+      })
+      nowSpy.mockReturnValue(1000 + motion.longPress)
+      fireEvent.pointerUp(row, {
+        pointerType: 'touch',
+        isPrimary: true,
+        button: 0,
+        pointerId: 1,
+      })
+      fireEvent.click(row)
+      expect(onSelect).not.toHaveBeenCalled()
+
+      // Right-click must not select.
+      fireEvent.contextMenu(row)
+      expect(onSelect).not.toHaveBeenCalled()
+
+      // Normal short touch tap selects.
+      nowSpy.mockReturnValue(3000)
+      fireEvent.pointerDown(row, {
+        pointerType: 'touch',
+        isPrimary: true,
+        button: 0,
+        pointerId: 2,
+      })
+      nowSpy.mockReturnValue(3060)
+      fireEvent.pointerUp(row, {
+        pointerType: 'touch',
+        isPrimary: true,
+        button: 0,
+        pointerId: 2,
+      })
+      fireEvent.click(row)
+      expect(onSelect).toHaveBeenCalledTimes(1)
+      expect(onSelect).toHaveBeenCalledWith(ready)
+
+      // Touch contextmenu raised before pointerup suppresses trailing click even on shorter holds.
+      nowSpy.mockReturnValue(4000)
+      fireEvent.pointerDown(row, {
+        pointerType: 'touch',
+        isPrimary: true,
+        button: 0,
+        pointerId: 3,
+      })
+      fireEvent.contextMenu(row)
+      nowSpy.mockReturnValue(4200)
+      fireEvent.pointerUp(row, {
+        pointerType: 'touch',
+        isPrimary: true,
+        button: 0,
+        pointerId: 3,
+      })
+      fireEvent.click(row)
+      expect(onSelect).toHaveBeenCalledTimes(1)
+
+      // Cancelled touch resets press state so a subsequent click selects normally.
+      nowSpy.mockReturnValue(5000)
+      fireEvent.pointerDown(row, {
+        pointerType: 'touch',
+        isPrimary: true,
+        button: 0,
+        pointerId: 4,
+      })
+      fireEvent.pointerCancel(row, {
+        pointerType: 'touch',
+        isPrimary: true,
+        button: 0,
+        pointerId: 4,
+      })
+      fireEvent.click(row)
+      expect(onSelect).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      nowSpy.mockRestore()
+    }
   })
 })

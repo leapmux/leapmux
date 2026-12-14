@@ -197,12 +197,14 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await replacement.getByRole('button', { name: 'Open saved revision 2' }).click()
   await expect(viewer.getByRole('cell', { name: '0044' })).toBeVisible()
   const promotedTabID = await selectedTabRow(page, 'CSV table').getAttribute('data-tab-id')
-  if (!promotedTabID || promotedTabID === originalTabID)
-    throw new Error('The promoted CSV needs its own revision tab.')
+  expect(promotedTabID).toBe(originalTabID)
   await page.reload()
   await expect(viewer.getByRole('cell', { name: '0044' })).toBeVisible()
-  await tabById(page, originalTabID).click()
+  // Selecting Version 1 switches the same tab back in place without opening a new tab.
+  await viewer.locator('summary').getByText('Version 2', { exact: true }).click()
+  await viewer.getByRole('button', { name: /^Version 1\b/u }).click()
   await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
+  expect(await selectedTabRow(page, 'CSV table').getAttribute('data-tab-id')).toBe(originalTabID)
   const desktopViewport = page.viewportSize()
   if (desktopViewport === null)
     throw new Error('The artifact reader test requires a viewport.')
@@ -230,6 +232,7 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await dialog.getByRole('button', { name: 'Save revision', exact: true }).click()
   await finalReply.getByRole('button', { name: 'Open saved revision 3' }).click()
   await expect(viewer.getByRole('cell', { name: '0045' })).toBeVisible()
+  expect(await selectedTabRow(page, 'CSV table').getAttribute('data-tab-id')).toBe(originalTabID)
 
   const closed = await runCLIText(cli, [
     'artifact',
@@ -241,8 +244,6 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   ])
   expect(closed.code).toBe(0)
   await expect(tabById(page, originalTabID)).toHaveCount(0)
-  await tabById(page, promotedTabID).click()
-  await expect(viewer.getByRole('cell', { name: '0044' })).toBeVisible()
 })
 
 test('keeps a table reference link in its saved viewer', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -325,6 +326,16 @@ test('scrolls long artifact content while keeping the top header pinned', async 
   expect(headerAfter).not.toBeNull()
   expect(Math.abs(headerAfter!.y - headerBefore!.y)).toBeLessThanOrEqual(1)
   await expect(content.getByRole('cell', { name: 'Row 60', exact: true })).toBeInViewport()
+
+  // Switching to another tab and back preserves the artifact reader's scroll position.
+  const artifactTabId = await selectedTabRow(page, 'Table').getAttribute('data-tab-id')
+  expect(artifactTabId).toBeTruthy()
+  await agentTabs(page).first().click()
+  await expect(reply).toBeVisible()
+  await tabById(page, artifactTabId!).click()
+  await expect(content.getByRole('cell', { name: 'Row 60', exact: true })).toBeInViewport()
+  const scrollTopRestored = await content.evaluate(el => el.scrollTop)
+  expect(scrollTopRestored).toBe(scrollTopAfter)
 
   // Verify the header stays on a single row at mobile width (390px) without overflow.
   const desktopViewport = page.viewportSize()

@@ -224,6 +224,7 @@ interface TileRendererOpts {
   onOpenBackgroundTask?: (item: { childAgentId?: string, parentAgentId?: string, title?: string }, rootAgentId: string) => void
   onGoalAction?: (agentId: string, action: GoalAction) => void
   onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string, parentTabId?: string | undefined, title?: string | undefined }, mode?: ArtifactViewMode) => void
+  onSwitchArtifactRevision?: (tab: ArtifactTab, address: ArtifactAddress) => void | Promise<boolean>
   onOpenArtifactAsChild?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }, title?: string, mode?: ArtifactViewMode) => void
   onOpenBrowserTab?: (open: BrowserOpen, origin?: PayloadOpenOrigin) => void
   originalViewerCloseFor?: (tab: ArtifactTab | undefined) => (() => Promise<boolean>) | undefined
@@ -1901,7 +1902,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 <div role="tabpanel" id={`panel-${artifactTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
                   <Show
                     when={artifact()?.artifactAddress}
-                    keyed
                     fallback={(
                       <div class={styles.placeholder}>
                         {metadata.get(artifactTabId)?.hydrated
@@ -1916,7 +1916,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           workerId={artifact()?.workerId ?? ''}
                           workspaceId={artifact()?.workspaceId ?? ''}
                           workspaceArchived={isActiveWorkspaceArchived()}
-                          address={address}
+                          address={address()}
                           visible={visible()}
                           viewMode={metadata.get(artifactTabId)?.artifactViewMode}
                           onViewModeChange={artifactViewMode => metadata.patch(artifactTabId, { artifactViewMode })}
@@ -1934,8 +1934,17 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           }}
                           onRevision={(next) => {
                             const origin = artifact()
-                            if (origin?.workerId)
-                              openTileArtifact(origin.workerId, origin.workspaceId, next, { parentTabId: origin.parentTabId || undefined })
+                            if (!origin?.workerId)
+                              return
+                            const sameFamily = Boolean(
+                              next.ref?.artifactId
+                              && origin.artifactAddress?.ref?.artifactId === next.ref.artifactId,
+                            )
+                            if (sameFamily && opts.onSwitchArtifactRevision) {
+                              void opts.onSwitchArtifactRevision(origin, next)
+                              return
+                            }
+                            openTileArtifact(origin.workerId, origin.workspaceId, next, { parentTabId: origin.parentTabId || undefined })
                           }}
                           backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
                           onOpenProvenanceInBrowser={(prov) => {

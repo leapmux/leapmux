@@ -8,12 +8,15 @@ import type { TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_cre
 import type { FileNavigationRequest, FileNavigationTarget } from '~/lib/linkFragments'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { ArtifactViewMode, FileOpenSource, FileTab, Tab } from '~/stores/tab.types'
+import type { ArtifactTab, ArtifactViewMode, FileOpenSource, FileTab, Tab } from '~/stores/tab.types'
 import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import { create } from '@bufbuild/protobuf'
 import { batch } from 'solid-js'
+import { workerArtifact } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
+import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
@@ -59,6 +62,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   }
 
   let fileNavNonce = 0
+  const revisionSwitchSeq = new Map<string, number>()
+  const pendingArtifactCreates = new Map<string, { revisionId: string, completion: Promise<boolean> }>()
   const payloadOpenPatches = new Map<string, Partial<TabMetadata>>()
   const pendingPayloadOpens = new Map<string, {
     attempt: PendingPayloadAttempt
@@ -113,6 +118,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     fileOpenSource?: FileOpenSource
     explicitFile?: PayloadTabCreation['explicitFile']
     observer?: PayloadOpenObserver | undefined
+    onTabObserved?: ((tab?: Tab) => void) | undefined
     presentation?: MessageInitShape<typeof TabPresentationSchema>
     origin?: { workspaceId: string, tileId: string } | PayloadOpenOrigin | undefined
   }) => {
@@ -202,6 +208,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         : {}),
       parentTabId: open.parentTabId,
       onObserved: (tab) => {
+        open.onTabObserved?.(tab)
         for (const observer of observers)
           observer.onObserved?.(tab)
       },
@@ -259,12 +266,97 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     const ref = address.ref
     if (!ref?.artifactId || !ref.revisionId)
       return undefined
-    return view.forWorkspace(workspaceId).find(tab =>
+    return view.forWorkspace(workspaceId).find((tab): tab is ArtifactTab =>
       tab.type === TabType.ARTIFACT
       && tab.workerId === workerId
       && tab.artifactAddress?.ref?.artifactId === ref.artifactId
       && tab.artifactAddress.ref.revisionId === ref.revisionId
       && (parentTabId === undefined || (tab.parentTabId ?? '') === parentTabId))
+  }
+
+  const findArtifactTab = (
+    artifactId: string,
+    workerId: string,
+    workspaceId: string,
+    parentTabId?: string,
+  ): ArtifactTab | undefined => {
+    if (!artifactId || !workerId || !workspaceId)
+      return undefined
+    const candidates = view.forWorkspace(workspaceId).filter((tab): tab is ArtifactTab =>
+      tab.type === TabType.ARTIFACT
+      && tab.workerId === workerId
+      && tab.artifactAddress?.ref?.artifactId === artifactId
+      && (parentTabId === undefined || (tab.parentTabId ?? '') === parentTabId))
+    if (candidates.length <= 1)
+      return candidates[0]
+    const activeId = selection.activeTabForWorkspace(workspaceId)?.id
+    return candidates.find(tab => tab.id === activeId)
+      ?? candidates.find(tab => !tab.parentTabId)
+      ?? candidates[0]
+  }
+
+  const activateExistingArtifactTab = (tab: ArtifactTab, mode?: ArtifactViewMode) => {
+    batch(() => {
+      if (mode !== undefined)
+        metadata.patch(tab.id, { artifactViewMode: mode })
+      selection.setActive(tab)
+      if (tab.tileId)
+        focusTile(layoutStore, floatingWindowStore, tab.tileId, tab.workspaceId)
+    })
+    onFocusExistingTab?.()
+  }
+
+  const switchArtifactTabRevision = async (
+    tab: ArtifactTab,
+    address: ArtifactAddress,
+    opts?: { mode?: ArtifactViewMode | undefined, activate?: boolean | undefined, observer?: PayloadOpenObserver | undefined },
+  ): Promise<boolean> => {
+    const artifactId = address.ref?.artifactId
+    const revisionId = address.ref?.revisionId
+    const currentArtifactId = tab.artifactAddress?.ref?.artifactId
+    if (!tab.workerId || !artifactId || !revisionId || !currentArtifactId || currentArtifactId !== artifactId)
+      return false
+    if (opts?.activate)
+      activateExistingArtifactTab(tab, opts.mode)
+    else if (opts?.mode !== undefined)
+      metadata.patch(tab.id, { artifactViewMode: opts.mode })
+    if (tab.artifactAddress?.ref?.revisionId === revisionId) {
+      opts?.observer?.onObserved?.(tab)
+      return true
+    }
+    const canonicalAddress = create(ArtifactAddressSchema, {
+      ref: { artifactId, revisionId },
+      source: {
+        reference: { case: 'tabId', value: tab.id },
+      },
+    })
+    if (tab.workspaceId && isWorkspaceArchived?.(tab.workspaceId)) {
+      metadata.patch(tab.id, { artifactAddress: canonicalAddress })
+      opts?.observer?.onObserved?.(tab)
+      return true
+    }
+    const seq = (revisionSwitchSeq.get(tab.id) ?? 0) + 1
+    revisionSwitchSeq.set(tab.id, seq)
+    try {
+      const response = await workerArtifact.updateArtifactTabRevision(tab.workerId, {
+        tabId: tab.id,
+        address,
+      })
+      if (revisionSwitchSeq.get(tab.id) !== seq || !view.getArtifactTab(tab.id))
+        return false
+      metadata.patch(tab.id, { artifactAddress: response.address ?? canonicalAddress })
+      opts?.observer?.onObserved?.(tab)
+      return true
+    }
+    catch (error) {
+      if (revisionSwitchSeq.get(tab.id) === seq) {
+        if (opts?.observer?.onError)
+          opts.observer.onError(error)
+        else
+          showWarnToast('Cannot switch artifact revision', error)
+      }
+      return false
+    }
   }
 
   const handleArtifactOpen = (
@@ -273,19 +365,19 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     mode?: ArtifactViewMode,
     observer?: PayloadOpenObserver,
   ): Promise<boolean> => {
+    const artifactId = address.ref?.artifactId
     const revisionId = address.ref?.revisionId
-    if (!revisionId || !at.workerId || !at.workspaceId)
+    if (!artifactId || !revisionId || !at.workerId || !at.workspaceId)
       return Promise.resolve(false)
     const matching = findArtifactViewer(address, at.workerId, at.workspaceId, at.parentTabId)
     if (matching !== undefined) {
-      if (mode !== undefined)
-        metadata.patch(matching.id, { artifactViewMode: mode })
-      selection.setActive(matching)
-      if (matching.tileId)
-        focusTile(layoutStore, floatingWindowStore, matching.tileId, matching.workspaceId)
-      onFocusExistingTab?.()
+      activateExistingArtifactTab(matching, mode)
       observer?.onObserved?.(matching)
       return Promise.resolve(true)
+    }
+    const sameArtifact = findArtifactTab(artifactId, at.workerId, at.workspaceId, at.parentTabId)
+    if (sameArtifact !== undefined) {
+      return switchArtifactTabRevision(sameArtifact, address, { mode, activate: true, observer })
     }
     if (tryOpenArchivedPreview(at.workspaceId, {
       kind: 'artifact',
@@ -299,7 +391,24 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     }
     if (!at.tileId)
       return Promise.resolve(false)
-    return persistPayloadTab({
+
+    const familyKey = JSON.stringify([
+      at.workspaceId,
+      at.workerId,
+      at.parentTabId ?? '',
+      artifactId,
+    ])
+    const pendingCreate = pendingArtifactCreates.get(familyKey)
+    if (pendingCreate && pendingCreate.revisionId !== revisionId) {
+      return pendingCreate.completion.catch(() => false).then(() => {
+        const created = findArtifactTab(artifactId, at.workerId, at.workspaceId, at.parentTabId)
+        if (created)
+          return switchArtifactTabRevision(created, address, { mode, activate: true, observer })
+        return handleArtifactOpen(address, at, mode, observer)
+      })
+    }
+
+    const completion = persistPayloadTab({
       key: revisionId,
       workerId: at.workerId,
       parentTabId: at.parentTabId,
@@ -311,8 +420,29 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
             metadataPatch: { artifactViewMode: mode },
           }),
       observer,
+      onTabObserved: (tab) => {
+        if (tab?.type === TabType.ARTIFACT && !metadata.get(tab.id)?.artifactAddress) {
+          metadata.patch(tab.id, {
+            artifactAddress: create(ArtifactAddressSchema, {
+              ref: { artifactId, revisionId },
+              source: {
+                reference: { case: 'tabId', value: tab.id },
+              },
+            }),
+          })
+        }
+      },
       origin: { workspaceId: at.workspaceId, tileId: at.tileId },
     })
+    if (!pendingCreate) {
+      const tracked = { revisionId, completion }
+      pendingArtifactCreates.set(familyKey, tracked)
+      void completion.finally(() => {
+        if (pendingArtifactCreates.get(familyKey) === tracked)
+          pendingArtifactCreates.delete(familyKey)
+      })
+    }
+    return completion
   }
 
   const handleOpenArtifactsLibrary = (
@@ -643,6 +773,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     persistPayloadTab,
     findArtifactViewer,
     handleArtifactOpen,
+    switchArtifactTabRevision,
     handleOpenArtifactsLibrary,
     handleFileOpen,
     handleChatImageOpen,

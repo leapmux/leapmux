@@ -2602,6 +2602,7 @@ export const AppShell: Component = () => {
     onGoalAction: runGoalAction,
     onOpenChatImage: tabOps.handleChatImageOpen,
     onOpenArtifact: tabOps.handleArtifactOpen,
+    onSwitchArtifactRevision: tabOps.switchArtifactTabRevision,
     onOpenArtifactAsChild: chooseArtifactParent,
     onOpenBrowserTab: tabOps.handleBrowserOpen,
     originalViewerCloseFor: originalViewers.closeFor,

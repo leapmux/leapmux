@@ -380,7 +380,8 @@ describe('ArtifactTabView', () => {
     expect(request).toHaveBeenCalledTimes(2)
     setVisible(true)
     expect(await screen.findByRole('heading', { name: 'Build archive' })).toBeVisible()
-    expect(request.mock.calls.map(([, input]) => input?.address)).toEqual([address, address, address])
+    // Switching back keeps the loaded revision mounted without re-fetching it.
+    expect(request.mock.calls.map(([, input]) => input?.address)).toEqual([address, address])
   })
 
   it('disables Save as revision in an archived workspace', async () => {
@@ -473,7 +474,7 @@ describe('ArtifactTabView', () => {
     fireEvent.click(secondSlide())
     expect(secondSlide()).toHaveAttribute('aria-current', 'true')
     setVisible(false)
-    expect(screen.queryByRole('region', { name: 'Slide carousel' })).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Slide carousel' })).toBeInTheDocument()
     setVisible(true)
     await reopen()
     expect(secondSlide()).toHaveAttribute('aria-current', 'true')
@@ -1599,5 +1600,194 @@ describe('ArtifactTabView', () => {
     finally {
       vi.useRealTimers()
     }
+  })
+
+  it('preserves scroll position and keeps loaded content mounted across tab visibility toggles', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'scroll-doc', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'tabId', value: 'scroll-viewer' },
+      },
+    })
+    const bytes = new TextEncoder().encode('# Long document\n\nParagraph content.')
+    const revision = create(ArtifactRevisionSchema, {
+      ref: address.ref,
+      title: 'Long document',
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 1n,
+      sourceSize: BigInt(bytes.length),
+    })
+    const getArtifact = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision, source: address.source },
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision, source: address.source },
+      ],
+    }))
+    const [visible, setVisible] = createSignal(true)
+    render(() => (
+      <ArtifactTabView
+        workerId="scroll-worker"
+        workspaceId="workspace"
+        address={address}
+        visible={visible()}
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: 'Long document' })
+    const content = screen.getByTestId('artifact-tab-content')
+    await waitFor(() => expect(content).toHaveTextContent('Paragraph content.'))
+    expect(getArtifact).toHaveBeenCalledTimes(1)
+
+    content.scrollTop = 340
+    fireEvent.scroll(content)
+    setVisible(false)
+
+    // Loaded content remains mounted while hidden instead of tearing down and refetching.
+    expect(content).toHaveTextContent('Paragraph content.')
+    // Even if a browser or inner surface resets scrollTop while hidden, showing restores it.
+    content.scrollTop = 0
+
+    setVisible(true)
+    await waitFor(() => expect(content.scrollTop).toBe(340))
+    expect(getArtifact).toHaveBeenCalledTimes(1)
+  })
+
+  it('tracks scroll position independently per revision and defers fetches when address changes while hidden', async () => {
+    const revAddress = (revisionId: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId: 'scroll-revs', revisionId },
+      source: {
+        reference: { case: 'tabId', value: 'scroll-revs-viewer' },
+      },
+    })
+    const [address, setAddress] = createSignal(revAddress('rev-1'))
+    const [visible, setVisible] = createSignal(true)
+    const getArtifact = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, req) => {
+      const revId = req?.address?.ref?.revisionId ?? 'rev-1'
+      const bytes = new TextEncoder().encode(`# Body ${revId}\n\nParagraph ${revId}.`)
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: req?.address?.ref,
+            title: `Title ${revId}`,
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: revId === 'rev-1'
+              ? 1n
+              : 2n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: req?.address?.source,
+        },
+        chunk: bytes,
+        totalSize: BigInt(bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      })
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [],
+    }))
+
+    render(() => (
+      <ArtifactTabView
+        workerId="scroll-rev-worker"
+        workspaceId="workspace"
+        address={address()}
+        visible={visible()}
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: 'Title rev-1' })
+    const content = screen.getByTestId('artifact-tab-content')
+    await waitFor(() => expect(content).toHaveTextContent('Paragraph rev-1.'))
+    content.scrollTop = 260
+    fireEvent.scroll(content)
+
+    // Switching to revision 2 resets scroll to top.
+    setAddress(revAddress('rev-2'))
+    await screen.findByRole('heading', { name: 'Title rev-2' })
+    await waitFor(() => expect(content).toHaveTextContent('Paragraph rev-2.'))
+    expect(content.scrollTop).toBe(0)
+
+    // Scroll revision 2, then hide and switch address while hidden -> must not fetch until visible.
+    content.scrollTop = 120
+    fireEvent.scroll(content)
+    const callsBeforeHide = getArtifact.mock.calls.length
+    setVisible(false)
+    setAddress(revAddress('rev-1'))
+    expect(getArtifact).toHaveBeenCalledTimes(callsBeforeHide)
+
+    // Showing again loads rev-1 and restores rev-1's scroll offset.
+    setVisible(true)
+    await screen.findByRole('heading', { name: 'Title rev-1' })
+    await waitFor(() => expect(content).toHaveTextContent('Paragraph rev-1.'))
+    await waitFor(() => expect(content.scrollTop).toBe(260))
+  })
+
+  it('keeps scroll offsets independent across Preview and Source views and captures programmatic scroll before hiding', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'scroll-views', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'tabId', value: 'scroll-views-viewer' },
+      },
+    })
+    const bytes = new TextEncoder().encode('# Heading\n\nBody text.')
+    const revision = create(ArtifactRevisionSchema, {
+      ref: address.ref,
+      title: 'Dual view doc',
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 1n,
+      sourceSize: BigInt(bytes.length),
+    })
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision, source: address.source },
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision, source: address.source },
+      ],
+    }))
+    const [visible, setVisible] = createSignal(true)
+    render(() => (
+      <ArtifactTabView
+        workerId="scroll-views-worker"
+        workspaceId="workspace"
+        address={address}
+        visible={visible()}
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: 'Dual view doc' })
+    const content = screen.getByTestId('artifact-tab-content')
+    await waitFor(() => expect(content).toHaveTextContent('Body text.'))
+
+    // Set scrollTop without firing a scroll event, then hide -> effect must capture it before hiding.
+    content.scrollTop = 210
+    setVisible(false)
+    content.scrollTop = 0
+    setVisible(true)
+    await waitFor(() => expect(content.scrollTop).toBe(210))
+
+    // Switching to Source view starts Source at 0 without clobbering Preview's saved offset.
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    await waitFor(() => expect(content.querySelector('pre')).toHaveTextContent('# Heading'))
+    expect(content.scrollTop).toBe(0)
+    content.scrollTop = 95
+    fireEvent.scroll(content)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    await waitFor(() => expect(content.scrollTop).toBe(210))
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    await waitFor(() => expect(content.scrollTop).toBe(95))
   })
 })

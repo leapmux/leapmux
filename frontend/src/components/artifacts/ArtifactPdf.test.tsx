@@ -284,10 +284,10 @@ describe('ArtifactPdf', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Encrypted PDF files cannot be previewed'))
   })
 
-  it('preserves page, zoom, and loaded document across tab visibility toggles without reparsing', async () => {
+  it('preserves page, zoom, stage scroll, and loaded document across tab visibility toggles without reparsing', async () => {
     const [visible, setVisible] = createSignal(true)
-    const bytes = new TextEncoder().encode('%PDF-1.7\nkeep-alive\n%%EOF\n')
-    const view = render(() => <ArtifactPdf bytes={bytes} title="Manual" visible={visible()} />)
+    const [bytes, setBytes] = createSignal(new TextEncoder().encode('%PDF-1.7\nkeep-alive\n%%EOF\n'))
+    const view = render(() => <ArtifactPdf bytes={bytes()} title="Manual" visible={visible()} />)
 
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
@@ -296,16 +296,36 @@ describe('ArtifactPdf', () => {
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
     expect(pdfMockState.getDocumentCalls).toHaveLength(1)
 
-    // Hide and show again: must keep page 2, 125% zoom, and the same Worker/document.
+    const canvas = screen.getByLabelText('Manual page 2')
+    const stage = canvas.parentElement!
+    stage.scrollTop = 180
+    stage.scrollLeft = 45
+    fireEvent.scroll(stage)
+
+    // Hide and show again: must keep page 2, 125% zoom, stage scroll, and the same Worker/document.
     setVisible(false)
+    stage.scrollTop = 0
+    stage.scrollLeft = 0
     setVisible(true)
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(stage.scrollTop).toBe(180)
+    expect(stage.scrollLeft).toBe(45)
     expect(pdfMockState.getDocumentCalls).toHaveLength(1)
     expect(pdfMockState.workersCreated[0]?.terminate).not.toHaveBeenCalled()
 
+    // Switching bytes resets saved stage scroll so a new PDF revision starts at top-left.
+    setBytes(new TextEncoder().encode('%PDF-1.7\nrevision-two\n%%EOF\n'))
+    await waitFor(() => expect(pdfMockState.getDocumentCalls).toHaveLength(2))
+    setVisible(false)
+    stage.scrollTop = 0
+    stage.scrollLeft = 0
+    setVisible(true)
+    expect(stage.scrollTop).toBe(0)
+    expect(stage.scrollLeft).toBe(0)
+
     view.unmount()
-    await waitFor(() => expect(pdfMockState.workersCreated[0]?.terminate).toHaveBeenCalledOnce())
+    await waitFor(() => expect(pdfMockState.workersCreated[1]?.terminate).toHaveBeenCalledOnce())
   })
 
   it('caps the canvas backing store for large high-DPI pages while keeping CSS layout size', async () => {

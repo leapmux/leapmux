@@ -36,6 +36,9 @@ service WorkerArtifactService {
   rpc UnhideArtifact(UnhideArtifactRequest) returns (UnhideArtifactResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
+  rpc UpdateArtifactTabRevision(UpdateArtifactTabRevisionRequest) returns (UpdateArtifactTabRevisionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
+  }
 }
 
 enum ArtifactKind {
@@ -291,6 +294,13 @@ message UnhideArtifactRequest {
   string artifact_id = 1;
 }
 message UnhideArtifactResponse {}
+message UpdateArtifactTabRevisionRequest {
+  string tab_id = 1;
+  ArtifactAddress address = 2;
+}
+message UpdateArtifactTabRevisionResponse {
+  ArtifactAddress address = 1;
+}
 
 message ArtifactTableRow {
   string id = 1;

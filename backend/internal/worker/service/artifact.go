@@ -38,6 +38,7 @@ func registerArtifactHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, dispatchPlain, svc.listArtifacts)
 	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure, dispatchTracked, svc.hideArtifact)
 	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure, dispatchTracked, svc.unhideArtifact)
+	registerArtifactHandler(d, leapmuxv1connect.WorkerArtifactServiceUpdateArtifactTabRevisionProcedure, dispatchTracked, svc.updateArtifactTabRevision)
 }
 
 func registerArtifactHandler[T any, PT decodedRequest[T], R proto.Message](
@@ -935,6 +936,109 @@ func (svc *Service) unhideArtifact(ctx context.Context, caller channel.Caller, r
 		return nil, err
 	}
 	return &leapmuxv1.UnhideArtifactResponse{}, nil
+}
+
+func (svc *Service) updateArtifactTabRevision(
+	ctx context.Context,
+	caller channel.Caller,
+	req *leapmuxv1.UpdateArtifactTabRevisionRequest,
+	_ channel.ResponseWriter,
+) (*leapmuxv1.UpdateArtifactTabRevisionResponse, error) {
+	tabID := strings.TrimSpace(req.GetTabId())
+	address := req.GetAddress()
+	if tabID == "" || address.GetRef().GetArtifactId() == "" || address.GetRef().GetRevisionId() == "" {
+		return nil, artifactInvalid("tab ID and artifact revision are required")
+	}
+	if !canWriteArtifactViewer(caller) {
+		return nil, errArtifactAccess
+	}
+	ownerID, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		return nil, errArtifactAccess
+	}
+
+	unlock := svc.creations.lock(creationKey{owner: ownerID, tabID: tabID})
+	defer unlock()
+
+	tx, err := svc.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := svc.Queries.WithTx(tx)
+
+	row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID, TabID: tabID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errArtifactNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if row.WorkspaceArchived {
+		return nil, errArtifactAccess
+	}
+	if leapmuxv1.TabType(row.TabType) != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		return nil, errArtifactPrecondition
+	}
+	payload, err := decodeTabPayload(row.Payload)
+	if err != nil {
+		return nil, err
+	}
+	existing := payload.GetArtifact()
+	if existing == nil || existing.GetRef().GetArtifactId() == "" {
+		return nil, errArtifactPrecondition
+	}
+	if existing.GetRef().GetArtifactId() != address.GetRef().GetArtifactId() {
+		return nil, errArtifactPrecondition
+	}
+	if err := svc.authorizeArtifactViewerCreation(ctx, q, caller, address); err != nil {
+		return nil, err
+	}
+
+	updatedAddress := &leapmuxv1.ArtifactAddress{
+		Ref: &leapmuxv1.ArtifactRef{
+			ArtifactId: address.GetRef().GetArtifactId(),
+			RevisionId: address.GetRef().GetRevisionId(),
+		},
+		Source: &leapmuxv1.ArtifactSource{
+			Reference: &leapmuxv1.ArtifactSource_TabId{TabId: tabID},
+		},
+	}
+	if existing.GetRef().GetRevisionId() == updatedAddress.GetRef().GetRevisionId() &&
+		existing.GetSource().GetTabId() == tabID {
+		return &leapmuxv1.UpdateArtifactTabRevisionResponse{Address: updatedAddress}, nil
+	}
+
+	payload.Kind = &leapmuxv1.TabPayload_Artifact{Artifact: updatedAddress}
+	blob, err := proto.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	updatedRows, err := q.UpdateWorkerTabPayload(ctx, db.UpdateWorkerTabPayloadParams{
+		Payload: blob, UserID: ownerID, TabID: tabID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if updatedRows == 0 {
+		return nil, errArtifactNotFound
+	}
+	refRows, err := q.UpdateArtifactTabRef(ctx, db.UpdateArtifactTabRefParams{
+		RevisionID: updatedAddress.GetRef().GetRevisionId(),
+		UserID:     ownerID,
+		TabID:      tabID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if refRows == 0 {
+		return nil, errArtifactNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	svc.TabPayloads.publishRegistered(caller.UserID, tabID, payload)
+	return &leapmuxv1.UpdateArtifactTabRevisionResponse{Address: updatedAddress}, nil
 }
 
 func marshalNonEmptyFilter(raw []string, maxLen int, tooManyMsg string) (string, int64, error) {

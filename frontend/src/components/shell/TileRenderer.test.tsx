@@ -327,6 +327,7 @@ type RendererSetup = ReturnType<typeof createTestTabStores> & {
 interface RenderRendererOptions {
   launcher?: Launcher
   onOpenArtifact?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifact']>
+  onSwitchArtifactRevision?: NonNullable<Parameters<typeof createTileRenderer>[0]['onSwitchArtifactRevision']>
   onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
   onOpenBrowserTab?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenBrowserTab']>
   handleTabSelect?: (tab: Tab) => void
@@ -419,6 +420,9 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       clientId: () => 'test-client',
       ...(options.onOpenArtifact
         ? { onOpenArtifact: options.onOpenArtifact }
+        : {}),
+      ...(options.onSwitchArtifactRevision
+        ? { onSwitchArtifactRevision: options.onSwitchArtifactRevision }
         : {}),
       ...(options.onRevealArtifactOrigin
         ? { onRevealArtifactOrigin: options.onRevealArtifactOrigin }
@@ -3751,6 +3755,64 @@ describe('StartupPromptDialog', () => {
       finally {
         infoSpy.mockRestore()
       }
+    })
+
+    it('switches same-family artifact revisions in place without remounting ArtifactTabView and routes cross-family opens to onOpenArtifact', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      const rev1 = create(ArtifactAddressSchema, {
+        ref: { artifactId: 'art-family', revisionId: 'rev-1' },
+        source: {
+          reference: { case: 'tabId', value: 'art-1' },
+        },
+      })
+      const rev2 = create(ArtifactAddressSchema, {
+        ref: { artifactId: 'art-family', revisionId: 'rev-2' },
+        source: {
+          reference: { case: 'tabId', value: 'art-1' },
+        },
+      })
+      const otherFamily = create(ArtifactAddressSchema, {
+        ref: { artifactId: 'art-other', revisionId: 'rev-9' },
+        source: {
+          reference: { case: 'library', value: true },
+        },
+      })
+      emitAddTab({
+        type: TabType.ARTIFACT,
+        id: 'art-1',
+        tileId,
+        position: 'a',
+        workerId: 'w-1',
+      })
+      s.metadata.patch('art-1', { artifactAddress: rev1 })
+      s.selection.setActive(s.view.getArtifactTab('art-1')!)
+
+      const onOpenArtifact = vi.fn()
+      const onSwitchArtifactRevision = vi.fn()
+      renderRenderer(s, tileId, { onOpenArtifact, onSwitchArtifactRevision })
+
+      await screen.findByTestId('artifact-reader')
+      const mountsBefore = localLinkCaptures.artifactMounts
+
+      artifactViewState.props!.onRevision(rev2)
+      expect(onSwitchArtifactRevision).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: 'art-1' }),
+        rev2,
+      )
+      expect(onOpenArtifact).not.toHaveBeenCalled()
+
+      // Updating the tab's revision in metadata keeps ArtifactTabView mounted.
+      s.metadata.patch('art-1', { artifactAddress: rev2 })
+      expect(localLinkCaptures.artifactMounts).toBe(mountsBefore)
+      expect(artifactViewState.props!.address.ref?.revisionId).toBe('rev-2')
+
+      // Promoting/opening a revision in a different artifact family delegates to onOpenArtifact.
+      artifactViewState.props!.onRevision(otherFamily)
+      expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
+        otherFamily,
+        expect.objectContaining({ workerId: 'w-1', workspaceId: s.workspaceId, tileId }),
+      )
     })
   })
 })

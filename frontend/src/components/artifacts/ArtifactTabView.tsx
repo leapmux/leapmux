@@ -13,7 +13,7 @@ import FileCode from 'lucide-solid/icons/file-code'
 import Globe from 'lucide-solid/icons/globe'
 import Link2 from 'lucide-solid/icons/link-2'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
@@ -133,11 +133,28 @@ export function ArtifactTabView(props: {
   const representation = createMemo(() => requestedView() === 'source'
     ? ArtifactRepresentation.SOURCE
     : ArtifactRepresentation.PREVIEW)
+  const readKey = createMemo(() => {
+    const ref = props.address.ref
+    const source = props.address.source?.reference
+    const sourceKey = source?.case
+      ? `${source.case}:${String(source.value)}`
+      : ''
+    return `${props.workerId}\0${ref?.artifactId ?? ''}\0${ref?.revisionId ?? ''}\0${sourceKey}\0${representation()}`
+  })
+  const [loadedKey, setLoadedKey] = createSignal<string>()
+  createEffect(() => {
+    const key = readKey()
+    if (untrack(loadedKey) !== key)
+      setLoadedKey(undefined)
+  })
   const { body, error, retry } = useArtifactBody(
-    () => props.visible ? props.address : undefined,
+    () => (props.visible || loadedKey() === readKey())
+      ? props.address
+      : undefined,
     () => props.workerId,
     representation,
     (loaded) => {
+      setLoadedKey(untrack(readKey))
       setKnown({
         workerId: props.workerId,
         revisionId: loaded.revision.ref?.revisionId ?? '',
@@ -321,6 +338,74 @@ export function ArtifactTabView(props: {
     )
     setNotice(copied ? 'Revision link copied.' : 'Could not copy the revision link.')
   }
+
+  let bodyRef: HTMLDivElement | undefined
+  let restoringScroll = false
+  let activeScrollTarget: { workerId: string, revisionId: string, mode: ArtifactViewMode } | undefined
+
+  const saveScroll = (workerId: string, revisionId: string, mode: ArtifactViewMode) => {
+    if (!bodyRef || !workerId || !revisionId)
+      return
+    artifactViewState(workerId, revisionId).setState('scroll', mode, {
+      top: bodyRef.scrollTop,
+      left: bodyRef.scrollLeft,
+    })
+  }
+
+  const restoreScroll = (workerId: string, revisionId: string, mode: ArtifactViewMode) => {
+    if (!bodyRef || !workerId || !revisionId)
+      return
+    const saved = untrack(() => artifactViewState(workerId, revisionId).state.scroll[mode])
+    restoringScroll = true
+    try {
+      bodyRef.scrollTop = saved?.top ?? 0
+      bodyRef.scrollLeft = saved?.left ?? 0
+    }
+    finally {
+      restoringScroll = false
+    }
+  }
+
+  const recordScroll = () => {
+    if (restoringScroll || !props.visible)
+      return
+    const target = activeScrollTarget
+    if (!target)
+      return
+    saveScroll(target.workerId, target.revisionId, target.mode)
+  }
+
+  createEffect(() => {
+    const visible = props.visible
+    const loaded = body()
+    const workerId = props.workerId
+    const revisionId = props.address.ref?.revisionId ?? ''
+    const mode = view()
+    const loadedMatches = Boolean(loaded && revisionId && loaded.revision.ref?.revisionId === revisionId)
+    const nextTarget = visible && loadedMatches
+      ? { workerId, revisionId, mode }
+      : undefined
+    const previous = activeScrollTarget
+    if (previous && (
+      !nextTarget
+      || previous.workerId !== nextTarget.workerId
+      || previous.revisionId !== nextTarget.revisionId
+      || previous.mode !== nextTarget.mode
+    )) {
+      if (bodyRef && (bodyRef.scrollTop > 0 || bodyRef.scrollLeft > 0))
+        saveScroll(previous.workerId, previous.revisionId, previous.mode)
+    }
+    activeScrollTarget = nextTarget
+    if (nextTarget)
+      restoreScroll(nextTarget.workerId, nextTarget.revisionId, nextTarget.mode)
+  })
+
+  createEffect(() => {
+    // Clear transient promotion/status banners when the viewer switches to another revision.
+    void props.address.ref?.revisionId
+    setPromoted(undefined)
+    setNotice('')
+  })
 
   let sourceSeek: AbortController | undefined
   createEffect(() => {
@@ -607,7 +692,7 @@ export function ArtifactTabView(props: {
             </Show>
           </div>
         </header>
-        <div class={artifactReaderBody} data-testid="artifact-tab-content">
+        <div ref={bodyRef} class={artifactReaderBody} data-testid="artifact-tab-content" onScroll={recordScroll}>
           <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
           <Show when={notice()}><p role="status">{notice()}</p></Show>
           <Show when={promoted()}>
@@ -654,6 +739,11 @@ export function ArtifactTabView(props: {
                       workerId={props.workerId}
                       visible={props.visible}
                       dataOnly={view() === 'data'}
+                      onContentReady={() => {
+                        const target = activeScrollTarget
+                        if (target)
+                          restoreScroll(target.workerId, target.revisionId, target.mode)
+                      }}
                       onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
                         ? openInOfflineBrowserTab
                         : undefined}

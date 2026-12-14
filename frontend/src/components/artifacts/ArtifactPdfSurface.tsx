@@ -97,15 +97,23 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
   let renderGeneration = 0
 
   const [activated, setActivated] = createSignal(false)
+  let savedStageScroll: { top: number, left: number } | undefined
 
   createEffect(() => {
-    if (props.visible)
+    if (props.visible) {
       setActivated(true)
+      const stage = stageEl()
+      if (stage && savedStageScroll) {
+        stage.scrollTop = savedStageScroll.top
+        stage.scrollLeft = savedStageScroll.left
+      }
+    }
   })
 
   createEffect(() => {
     const bytes = props.bytes
     const active = activated()
+    savedStageScroll = undefined
     setPdfDoc(undefined)
     setPageNumber(1)
     setNumPages(0)
@@ -351,7 +359,18 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
         {message => <p role="status">{message()}</p>}
       </Show>
       <Show when={!error()}>
-        <div class={artifactPdfStage} ref={setStageEl}>
+        <div
+          class={artifactPdfStage}
+          ref={setStageEl}
+          onScroll={(event) => {
+            if (!props.visible)
+              return
+            savedStageScroll = {
+              top: event.currentTarget.scrollTop,
+              left: event.currentTarget.scrollLeft,
+            }
+          }}
+        >
           <canvas
             ref={setCanvasEl}
             class={artifactPdfCanvas}

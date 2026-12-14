@@ -1,5 +1,6 @@
 import type { ArtifactSort } from './ArtifactTable'
 import type { ZoomMode } from '~/components/common/panZoomMath'
+import type { ArtifactViewMode } from '~/stores/tab.types'
 import { createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { lruGet, lruSet } from '~/lib/mapLru'
@@ -11,9 +12,15 @@ function artifactViewKey(id: string): ArtifactViewKey {
   return `id:${id}`
 }
 
+export interface ArtifactScrollPosition {
+  top: number
+  left: number
+}
+
 interface ViewState {
   tableSort: ArtifactSort | undefined
   markdownBlocks: Record<ArtifactViewKey, string | undefined>
+  scroll: Partial<Record<ArtifactViewMode, ArtifactScrollPosition>>
   rasterZoom: ZoomMode
 }
 
@@ -22,6 +29,7 @@ export function createArtifactViewState() {
   const [state, setState] = createStore<ViewState>({
     tableSort: undefined,
     markdownBlocks: {},
+    scroll: {},
     rasterZoom: 'fit',
   })
   return {
