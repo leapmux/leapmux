@@ -181,6 +181,8 @@ export interface EditorSetupOptions {
   getDraftMetadataRecords?: (key: string) => readonly DraftMetadataRecord[]
   /** Mutable ref holding the debounced draft-save handle (cancellable on cleanup). */
   draftSaveDebounce: { current: TrailingDebounced | undefined }
+  /** Called right after the debounced draft save writes to storage. */
+  onDraftSaved?: () => void
   /** Getter for the current editor instance. The debounced draft save reads its live document. */
   getEditorInstance: () => Editor | undefined
 }
@@ -306,6 +308,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
           return
         }
         saveDraft(draftKey, draft.content, draft.cursor, opts.getDraftMetadataRecords?.(draftKey))
+        opts.onDraftSaved?.()
       }, 500)
       ctx.get(listenerCtx).markdownUpdated((context, raw) => {
         if (typeof raw !== 'string')

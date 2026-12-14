@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -38,10 +39,31 @@ func TestAdditionalRootBlocksRemoval(t *testing.T) {
 			n, err := svc.Queries.SetAgentDirectories(t.Context(), db.SetAgentDirectoriesParams{ID: "agent", AdditionalDirs: string(data)})
 			require.NoError(t, err)
 			require.Equal(t, int64(1), n)
+			usage, err := svc.liveWorktreeUsage(t.Context(), wt)
+			require.NoError(t, err)
+			require.Zero(t, usage.primary, "secondary-only additional-directory agents must not count as primary live tabs in the worktree")
+			require.Equal(t, 1, usage.secondaryOnly, "secondary-only additional-directory agent must be reported as secondaryOnly")
 			dispatch(d, rpc.WorkerGitServiceRemoveGitWorktreeProcedure, &pb.RemoveGitWorktreeRequest{Path: wt, Force: force}, w)
 			require.DirExists(t, wt)
-			requireRejection(t, w, codes.FailedPrecondition)
+			rej := requireRejection(t, w, codes.FailedPrecondition)
+			require.Contains(t, rej.message, secondaryCheckoutBlock)
 			require.True(t, localBranchExists(t, repo, "extra"))
+
+			// Even when a primary live tab also occupies wt, the secondary-only
+			// additional-directory block still takes precedence.
+			createTerminalForPath(t, svc, "term-primary", wt)
+			wBoth := newTestWriter()
+			dispatch(d, rpc.WorkerGitServiceRemoveGitWorktreeProcedure, &pb.RemoveGitWorktreeRequest{Path: wt, Force: force}, wBoth)
+			rejBoth := requireRejection(t, wBoth, codes.FailedPrecondition)
+			require.Contains(t, rejBoth.message, secondaryCheckoutBlock)
+
+			// Once the secondary agent closes, removal reports the remaining primary live tab.
+			_, err = svc.Queries.CloseAgent(t.Context(), "agent")
+			require.NoError(t, err)
+			wPrimary := newTestWriter()
+			dispatch(d, rpc.WorkerGitServiceRemoveGitWorktreeProcedure, &pb.RemoveGitWorktreeRequest{Path: wt, Force: force}, wPrimary)
+			rejPrimary := requireRejection(t, wPrimary, codes.FailedPrecondition)
+			require.Contains(t, rejPrimary.message, "1 live tab(s)")
 		})
 	}
 }
@@ -189,6 +211,18 @@ func TestWorktreeLiveTabsReportsRetiringAdditionalRoot(t *testing.T) {
 	require.Contains(t, reply.BlockedReason, "still stopping")
 	require.Len(t, reply.LiveTabs, 1)
 	require.Equal(t, fx.tabID, reply.LiveTabs[0].TabId)
+
+	// Closing the primary tab leaves only the retiring secondary-only agent;
+	// RemoveGitWorktree must still refuse with "still stopping" under both force modes.
+	_, err = fx.svc.Queries.CloseAgent(ctx, fx.tabID)
+	require.NoError(t, err)
+	for _, force := range []bool{false, true} {
+		wRm := newTestWriter()
+		dispatch(fx.d, rpc.WorkerGitServiceRemoveGitWorktreeProcedure, &pb.RemoveGitWorktreeRequest{Path: fx.wtDir, Force: force}, wRm)
+		rej := requireRejection(t, wRm, codes.FailedPrecondition)
+		require.Contains(t, rej.message, "still stopping")
+		require.DirExists(t, fx.wtDir)
+	}
 }
 
 func TestAdditionalRootAdmittedAfterReviewedProof(t *testing.T) {
@@ -360,4 +394,73 @@ func TestRetiringAdditionalRootReportsStillStopping(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, resp.GetCheckouts(), 1)
 	require.Contains(t, resp.GetCheckouts()[0].GetWorktreeRemovalVerdict().GetBlockedReason(), "still stopping")
+}
+
+func TestClassifyWorktreeUsers(t *testing.T) {
+	t.Parallel()
+	top := pathutil.Canonicalize(t.TempDir())
+	inside := filepath.Join(top, "nested")
+	require.NoError(t, os.MkdirAll(inside, 0o755))
+	outside := pathutil.Canonicalize(t.TempDir())
+	sentinelErr := errors.New("broken tab row")
+
+	t.Run("empty", func(t *testing.T) {
+		t.Parallel()
+		usage, err := classifyWorktreeUsers(nil, top)
+		require.NoError(t, err)
+		require.Equal(t, worktreeTabUsage{}, usage)
+	})
+
+	t.Run("classifies primary, linkDir, secondaryOnly, and deduplicates keys", func(t *testing.T) {
+		t.Parallel()
+		sharedKey := ownedTabKey{userID: "user-1", tabType: pb.TabType_TAB_TYPE_AGENT, tabID: "shared"}
+		tabs := []liveWorktreeTab{
+			// Primary via workingDir plus matching additionalDir counts as primary only.
+			{
+				key:            ownedTabKey{userID: "user-1", tabType: pb.TabType_TAB_TYPE_AGENT, tabID: "primary-and-extra"},
+				workingDir:     inside,
+				linkDir:        outside,
+				additionalDirs: []string{top},
+			},
+			// Primary via linkDir when workingDir is outside.
+			{
+				key:        ownedTabKey{userID: "user-1", tabType: pb.TabType_TAB_TYPE_TERMINAL, tabID: "link-only"},
+				workingDir: outside,
+				linkDir:    inside,
+			},
+			// Secondary-only via additionalDirs.
+			{
+				key:            ownedTabKey{userID: "user-1", tabType: pb.TabType_TAB_TYPE_AGENT, tabID: "secondary-only"},
+				workingDir:     outside,
+				linkDir:        outside,
+				additionalDirs: []string{outside, inside},
+			},
+			// Duplicate key seen once as secondary and once as primary resolves to primary only.
+			{
+				key:            sharedKey,
+				workingDir:     outside,
+				additionalDirs: []string{top},
+			},
+			{
+				key:        sharedKey,
+				workingDir: top,
+			},
+			// Unrelated tab is ignored.
+			{
+				key:            ownedTabKey{userID: "user-1", tabType: pb.TabType_TAB_TYPE_TERMINAL, tabID: "outside"},
+				workingDir:     outside,
+				linkDir:        outside,
+				additionalDirs: []string{outside},
+			},
+		}
+		usage, err := classifyWorktreeUsers(tabs, top)
+		require.NoError(t, err)
+		require.Equal(t, worktreeTabUsage{primary: 3, secondaryOnly: 1}, usage)
+	})
+
+	t.Run("propagates tab error", func(t *testing.T) {
+		t.Parallel()
+		_, err := classifyWorktreeUsers([]liveWorktreeTab{{err: sentinelErr}}, top)
+		require.ErrorIs(t, err, sentinelErr)
+	})
 }

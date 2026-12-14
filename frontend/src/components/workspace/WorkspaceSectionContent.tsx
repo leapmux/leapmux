@@ -123,7 +123,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   // mounts this component once per workspace section, and a custom workspace
   // section can sit on the other sidebar.
   // `~/components/workspace/expandedWorkspaces` owns the signal and the
-  // sessionStorage write for all of them -- a per-instance signal wrote the
+  // IndexedDB write for all of them -- a per-instance signal wrote the
   // whole set back with no merge and erased every other instance's rows.
 
   // The active workspace when it has a tab or a pin, and null otherwise. A memo, so the

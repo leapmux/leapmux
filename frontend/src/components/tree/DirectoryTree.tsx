@@ -1,7 +1,8 @@
 import type { Accessor, Component, JSX } from 'solid-js'
 import type { DirectoryListingData } from './directoryListings'
 import type { DirectoryRevealRequest } from './directoryReveal'
-import type { DirectoryTreeStateJSON, PersistedTreeState, TreeNodeData } from './directoryTreeState'
+import type { DirectoryTreeCacheJSON, PersistedTreeState, TreeNodeData } from './directoryTreeState'
+import type { SyncLocalKey } from '~/lib/browserStorage'
 import type { FileSortOrder } from '~/lib/fileSort'
 import type { PathFlavor } from '~/lib/paths'
 import type { createRepoGitStore, DiffStats } from '~/stores/repoGit.store'
@@ -16,24 +17,41 @@ import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { Icon } from '~/components/common/Icon'
 import { StartupSpinner } from '~/components/common/StartupPanel'
-import { onStorageAccountChange, PREFIX_DIRECTORY_TREE, sessionStorageGet, sessionStorageSet, storageAccountId } from '~/lib/browserStorage'
+import {
+  localStorageGet,
+  localStorageHas,
+  localStorageRemove,
+  localStorageSetIfChanged,
+  onBeforeStorageFlush,
+  onStorageAccountChange,
+  onStorageChanged,
+  PREFIX_DIRECTORY_TREE,
+  PREFIX_DIRECTORY_TREE_EXPANDED,
+  sessionStorageGet,
+  sessionStorageSet,
+  storageAccountId,
+  storedKeyFor,
+} from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
 import { DEFAULT_FILE_SORT_ORDER, makeFileComparator } from '~/lib/fileSort'
 import { cancelIdle, requestIdle } from '~/lib/idleCallback'
 import { basename, detectFlavor, isFilesystemRoot } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { emptyState, warningText } from '~/styles/shared.css'
 import { createDirectoryListings } from './directoryListings'
 import { createDirectoryReveal, scrollRowIntoView } from './directoryReveal'
 import * as styles from './DirectoryTree.css'
 import {
-  deserializeState,
+  deserializeCache,
+  deserializeExpandedPaths,
   formatTruncationNotice,
   isDescendantPath,
   samePath,
   sameTreeEntries,
-  serializeState,
+  serializeCache,
+  serializeExpandedPaths,
   TREE_SORT_FIELDS,
   visibleSortedChildren,
 } from './directoryTreeState'
@@ -615,8 +633,8 @@ const TreeNode: Component<{
     },
   ))
 
-  // Re-fetch when expanded but cache is missing (e.g. after sessionStorage
-  // restore). Never after a failure: this effect reads `loading()`, so a
+  // Re-fetch when expanded but cache is missing (e.g. after IndexedDB
+  // restore in a fresh tab or after a restart). Never after a failure: this effect reads `loading()`, so a
   // directory that cannot be read would re-arm it on every rejection.
   createEffect(() => {
     if (props.node.isDir && expanded() && !loaded() && !loading() && !loadError()) {
@@ -838,7 +856,8 @@ const TreeNode: Component<{
  * whose namespace holds it. A write of that state goes there, or nowhere.
  */
 interface StateOrigin {
-  key: string
+  cacheKey: string
+  expandedKey: SyncLocalKey
   account: string | null
 }
 
@@ -887,12 +906,14 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
   const [refreshVersion, setRefreshVersion] = createSignal(0)
   const triggerRefresh = () => setRefreshVersion(v => v + 1)
 
-  // The workerId is part of the key because two workers routinely share a root
-  // path -- every POSIX worker roots the picker at `/`. Without it the restore
-  // below hydrates worker A's listing for worker B, and the load effect then
-  // skips its fetch because the cache is populated, so the picker shows the
-  // wrong machine's directories with no way to tell.
-  const storageKey = () => `${PREFIX_DIRECTORY_TREE}${props.workerId}:${props.rootPath}:${props.showFiles ? 'files' : 'dirs'}`
+  // The workerId is part of both keys because two workers routinely share a
+  // root path -- every POSIX worker roots the picker at `/`. Without it the
+  // restore below hydrates worker A's expansion or listing for worker B, and
+  // the load effect then skips its fetch because the cache is populated, so
+  // the picker shows the wrong machine's directories with no way to tell.
+  const treeKeySuffix = () => `${props.workerId}:${props.rootPath}:${props.showFiles ? 'files' : 'dirs'}`
+  const storageKey = () => `${PREFIX_DIRECTORY_TREE}${treeKeySuffix()}`
+  const expandedStorageKey = (): SyncLocalKey => `${PREFIX_DIRECTORY_TREE_EXPANDED}${treeKeySuffix()}`
 
   const workerFlavor = createMemo<PathFlavor>(() =>
     props.flavor ?? detectFlavor(props.homeDir || props.rootPath || ''))
@@ -932,17 +953,39 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     flavor: PathFlavor
   } | undefined
 
+  const persistExpandedPaths = (to: StateOrigin, rootPath: string) => untrack(() => {
+    if (!to.account || storageAccountId() !== to.account)
+      return
+    // The chevron-less root row is always open on restore, so persist only
+    // non-root expanded directories and delete the key when all subdirectories
+    // are collapsed. Untouched trees write zero rows to sync IndexedDB.
+    const expanded = serializeExpandedPaths(unwrap(state.expandedPaths), rootPath)
+    if (expanded.length === 0) {
+      if (localStorageHas(to.expandedKey))
+        localStorageRemove(to.expandedKey)
+      return
+    }
+    localStorageSetIfChanged(
+      to.expandedKey,
+      expanded,
+      undefined,
+      (existing, incoming) => Array.isArray(existing) && Array.isArray(incoming) && shallowEqualArrays(existing, incoming),
+    )
+  })
+
   // Untracked as a whole. The cleanup of the restore effect calls this, and a
   // cleanup runs inside whichever computation disposes its owner, so a read
   // here would subscribe that computation.
   const writeState = (to: StateOrigin, revealPath: string, flavor: PathFlavor) => untrack(() => {
     // The namespace moved to another account after the restore. A write now
     // would store this account's tree under the other account's key.
-    if (storageAccountId() !== to.account)
+    if (!to.account || storageAccountId() !== to.account)
       return
     // `unwrap` for the stringify speed that the comment above this section
-    // measures.
-    sessionStorageSet(to.key, serializeState(unwrap(state), revealPath, flavor))
+    // measures. Only the ephemeral sessionStorage listing cache is written
+    // here; durable expansion state persists directly on expand/collapse.
+    const raw = unwrap(state)
+    sessionStorageSet(to.cacheKey, serializeCache(raw, revealPath, flavor))
   })
 
   /** Write a waiting state now, where it came from. */
@@ -954,15 +997,35 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     cancelIdle(handle)
     writeState(to, revealPath, flavor)
   }
-  // A reload or a tab close runs no Solid cleanup, so only this listener
-  // writes a waiting state then.
-  window.addEventListener('pagehide', flushPendingWrite)
-  onCleanup(() => window.removeEventListener('pagehide', flushPendingWrite))
+  // A reload or a tab close runs no Solid cleanup, so flush the waiting
+  // session cache ahead of the shared IndexedDB unload commit.
+  onCleanup(onBeforeStorageFlush(flushPendingWrite))
+
+  // Sync durable expansion state when a peer tab updates or clears this key.
+  onCleanup(onStorageChanged((storedKeys) => {
+    if (!origin?.account || storageAccountId() !== origin.account)
+      return
+    const expected = storedKeyFor(origin.expandedKey)
+    if (expected === null || (storedKeys !== null && !storedKeys.has(expected)))
+      return
+    let restored: Record<string, boolean> | null = null
+    try {
+      restored = deserializeExpandedPaths(localStorageGet<unknown>(origin.expandedKey))
+    }
+    catch { /* ignore corrupt data */ }
+    const rootPath = untrack(() => props.rootPath)
+    setState('expandedPaths', reconcile(
+      restored
+        ? { ...restored, [rootPath]: true }
+        : { [rootPath]: true },
+    ))
+  }))
 
   // Restore the state of the current key and account.
   createEffect(() => {
     const restoredOrigin: StateOrigin = {
-      key: storageKey(),
+      cacheKey: storageKey(),
+      expandedKey: expandedStorageKey(),
       account: account(),
     }
     // The state restored here leaves the store when the key or the account
@@ -970,27 +1033,37 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     // where it came from.
     onCleanup(flushPendingWrite)
     origin = restoredOrigin
+    let expandedPaths: Record<string, boolean> | null = null
+    let childrenCache: Record<string, TreeNodeData[]> = {}
+    let truncatedDirs: Record<string, number> = {}
     try {
-      const stored = sessionStorageGet<DirectoryTreeStateJSON>(restoredOrigin.key)
-      if (stored) {
-        const restored = deserializeState(stored)
-        if (restored) {
-          setState({ ...restored, unreadableDirs: {} })
-          return
-        }
+      expandedPaths = deserializeExpandedPaths(localStorageGet<unknown>(restoredOrigin.expandedKey))
+    }
+    catch { /* ignore corrupt data or absent account */ }
+    try {
+      const storedCache = sessionStorageGet<DirectoryTreeCacheJSON>(restoredOrigin.cacheKey)
+      const restoredCache = deserializeCache(storedCache)
+      if (restoredCache) {
+        childrenCache = restoredCache.childrenCache
+        truncatedDirs = restoredCache.truncatedDirs
       }
     }
-    catch { /* ignore corrupt data */ }
-    // Default: root is expanded
+    catch { /* ignore corrupt data or absent account */ }
+    setState('expandedPaths', reconcile(
+      // The root row has no chevron and is always open, so keep it in
+      // `expandedPaths` even if a restored payload omitted it.
+      expandedPaths
+        ? { ...expandedPaths, [props.rootPath]: true }
+        : { [props.rootPath]: true },
+    ))
     setState({
-      expandedPaths: { [props.rootPath]: true },
-      childrenCache: {},
-      truncatedDirs: {},
+      childrenCache,
+      truncatedDirs,
       unreadableDirs: {},
     })
   })
 
-  // Persist the state after a change of what the payload holds:
+  // Persist the session listing cache after a change of what the payload holds:
   // - A restore replaces the three maps, which the property reads track.
   // - An expand or a collapse adds or removes a key of `expandedPaths`, which
   //   `Object.keys` tracks.
@@ -1006,7 +1079,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     const flavor = workerFlavor()
     // A key change can invalidate these inputs before the restore effect runs.
     // Keep the outgoing write's inputs until that effect flushes its own state.
-    if (untrack(storageKey) !== origin.key || untrack(account) !== origin.account)
+    if (untrack(storageKey) !== origin.cacheKey || untrack(account) !== origin.account)
       return
     // Cleanup must not evaluate caller getters: a selected-path getter can
     // reenter the computation that is disposing this tree. Capture inputs here.
@@ -1025,6 +1098,8 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
 
   const isNodeExpanded = (path: string) => !!state.expandedPaths[path]
   const setNodeExpanded = (path: string, expanded: boolean) => {
+    if (!!state.expandedPaths[path] === expanded)
+      return
     setState(produce((s) => {
       if (expanded) {
         s.expandedPaths[path] = true
@@ -1033,6 +1108,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
         delete s.expandedPaths[path]
       }
     }))
+    persistExpandedPaths(origin, props.rootPath)
   }
 
   // Expose imperative handle via ref callback.
@@ -1041,13 +1117,18 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     props.ref?.({
       collapseAll: () => {
         cancelReveal?.()
+        let changed = false
         setState(produce((s) => {
           const rp = props.rootPath
           for (const key of Object.keys(s.expandedPaths)) {
-            if (key !== rp)
+            if (key !== rp) {
               delete s.expandedPaths[key]
+              changed = true
+            }
           }
         }))
+        if (changed)
+          persistExpandedPaths(origin, props.rootPath)
       },
       refresh: triggerRefresh,
       // An empty path names no node. Writing one would persist a key that

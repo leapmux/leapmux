@@ -23,6 +23,8 @@ import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatErrorMessage } from '~/lib/errors'
 import { splitQuickFolderLabel } from '~/lib/paths'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
+import { resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { DirectorySelector } from './DirectorySelector'
 import * as contextCss from './LauncherContextBar.css'
 import { useActionRef } from './launcherHelpers'
@@ -64,20 +66,32 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
   }
   const applyWorkerSwitch = (previousId: string, nextId: string, user: boolean, updateWorkerId: boolean) => {
     batch(() => {
+      const previousWorkingDir = updateWorkerId
+        ? worker.workingDir()
+        : form.workingDir
+      const shouldCachePrevious = Boolean(previousId && (previousWorkingDir || form.directoryChoice !== 'suggested'))
       const directoriesByWorker = {
         ...form.directoriesByWorker,
-        [previousId]: {
-          workingDir: updateWorkerId
-            ? worker.workingDir()
-            : form.workingDir,
-          directoryChoice: form.directoryChoice,
-        },
+        ...(shouldCachePrevious
+          ? {
+              [previousId]: {
+                workingDir: previousWorkingDir,
+                directoryChoice: form.directoryChoice,
+              },
+            }
+          : {}),
       }
       const choice = directoriesByWorker[nextId]
+      const suggestedDir = choice === undefined && !binding.draft.origin.showInventory
+        ? resolveDefaultWorkerDirectory(nextId, workerInfoStore.getHomeDir(nextId))
+        : ''
+      const nextWorkingDir = choice !== undefined
+        ? choice.workingDir
+        : suggestedDir
       reset()
       binding.edit({
         workerId: nextId,
-        workingDir: choice?.workingDir ?? '',
+        workingDir: nextWorkingDir,
         directoryChoice: choice?.directoryChoice ?? 'suggested',
         directoriesByWorker,
       }, user)
@@ -98,9 +112,10 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
           shellStartDir: '',
         }, user)
       }
-      worker.setWorkingDir(choice?.workingDir ?? '')
       if (updateWorkerId)
         worker.setWorkerId(nextId)
+      if (choice !== undefined || nextWorkingDir !== worker.workingDir())
+        worker.setWorkingDir(nextWorkingDir)
     })
   }
   function setWorkerId(id: string, canChange = () => !disposed && binding.isEditing()) {
@@ -113,22 +128,28 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
     }
     const hasCustomGit = (form.git?.mode ?? form.initialGitMode) !== form.initialGitMode
     const hasAgentGrants = binding.mode === 'agent' && (binding.form.additionalDirs.length > 0 || binding.form.scratch)
-    if (form.directoryChoice === 'selected' || hasAgentGrants || hasCustomGit)
+    const hasExplicitPrimary = Boolean(form.workingDir && form.directoryChoice !== 'suggested')
+    if (hasExplicitPrimary || hasAgentGrants || hasCustomGit)
       binding.confirm('Changing Workers clears the current directory grants and Git options.', change)
     else
       change()
   }
-  createEffect(on(worker.workerId, (id, previous) => {
-    if (!id)
-      return
-    if (previous && previous !== id && form.workerId !== id)
-      applyWorkerSwitch(previous, id, false, false)
-    else
-      binding.edit({ workerId: id }, false)
-    const lookup = new AbortController()
-    onCleanup(() => lookup.abort())
-    void loadLaunchDirectory(binding, id, lookup.signal)
-  }))
+  createEffect(on(
+    () => [
+      worker.workerId(),
+      worker.getHomeDir(),
+    ] as const,
+    ([id, home], prev) => {
+      if (!id)
+        return
+      const previousId = prev?.[0]
+      if (previousId && previousId !== id && form.workerId !== id)
+        applyWorkerSwitch(previousId, id, false, false)
+      else if (form.workerId !== id)
+        binding.edit({ workerId: id }, false)
+      loadLaunchDirectory(binding, id, home)
+    },
+  ))
   createEffect(on(() => form.workingDir, (path) => {
     if (worker.workingDir() !== path)
       worker.setWorkingDir(path)
@@ -232,6 +253,7 @@ export const LaunchDirectories: Component<{
     : undefined)
   const isScratch = () => agentBinding()?.form.scratch ?? false
   const additionalDirs = () => agentBinding()?.form.additionalDirs ?? []
+  const hasConfirmedDirectories = () => Boolean(form().workingDir && form().directoryChoice !== 'suggested') || additionalDirs().length > 0
   const showAddFolder = () => props.agent && !!form().workingDir && form().directoryChoice !== 'retained'
   const pinnedPaths = createMemo(() => new Set(props.binding.pins.map(pin => pin.path)))
   const recentDirs = createMemo(() => props.binding.recent.filter(dir => !pinnedPaths().has(dir)))
@@ -334,7 +356,7 @@ export const LaunchDirectories: Component<{
       }
       closePicker()
     }
-    if (retained && (form().workingDir || additionalDirs().length))
+    if (retained && hasConfirmedDirectories())
       binding.confirm('Use this Scratch folder and remove the selected folders from this launch?', select)
     else
       select()
@@ -371,7 +393,7 @@ export const LaunchDirectories: Component<{
         agentBinding()?.edit({ scratch: true, additionalDirs: [] })
       })
     }
-    if (form().workingDir || additionalDirs().length)
+    if (hasConfirmedDirectories())
       props.binding.confirm('Use a new Scratch folder and remove the selected folders from this launch?', select)
     else
       select()

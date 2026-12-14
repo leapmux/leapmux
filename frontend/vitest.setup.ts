@@ -291,6 +291,10 @@ beforeEach(() => {
   // whose presence says nothing about whether persistence is available:
   // `isIndexedDbAvailable` reads `indexedDB` alone.
   setStorageAccountForTests(TEST_USER_ID)
+  // Reset account-scoped module mirrors and re-subscribe their storage account
+  // listeners AFTER `resetStorageAccountForTests()` cleared `accountListeners`
+  // and `setStorageAccountForTests(TEST_USER_ID)` primed the test account.
+  runTestResetHooks('afterStorageAccount')
 })
 
 afterEach(async () => {
@@ -306,6 +310,7 @@ afterEach(async () => {
   runTestResetHooks('beforeWorkers')
   runWorkerResetHooks()
   runTestResetHooks('afterWorkers')
+  runTestResetHooks('afterStorageAccount')
   // A reply of the stand-in Worker that lands after its test re-runs whatever
   // still reads it: a later test's state, or the render effects of a file whose
   // jsdom is already gone ("document is not defined"). The holds and the

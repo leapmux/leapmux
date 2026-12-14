@@ -12,6 +12,7 @@ import { replaceAll } from '@milkdown/utils'
 import { children, createEffect, createMemo, createSignal, getOwner, on, onCleanup, onMount, runWithOwner, Show, untrack } from 'solid-js'
 import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
 import { usePreferences } from '~/context/PreferencesContext'
+import { hasStorageAccount, onBeforeStorageFlush } from '~/lib/browserStorage'
 import { refreshCodeHighlight } from '~/lib/editor/codeHighlightPlugin'
 import { loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { createLogger } from '~/lib/logger'
@@ -478,6 +479,9 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       dismissSoftKeyboard()
   }
 
+  const draftSaveDebounce: { current: TrailingDebounced | undefined } = { current: undefined }
+  let dirtyForUnload = false
+
   const handleSend = async (chord: SendChord = 'primary') => {
     if (editorDisabled() || !editorInstance)
       return
@@ -579,6 +583,8 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       const clearSubmittedContent = sentContentIsCurrent()
       if (clearSubmittedContent) {
         editorInstance.action(replaceAll(''))
+        dirtyForUnload = false
+        draftSaveDebounce.current?.cancel()
         // The padding transition can reverse some of the height change before
         // ResizeObserver runs. Let the transcript record the clamp immediately.
         try {
@@ -671,7 +677,29 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     }
   }
 
-  const draftSaveDebounce: { current: TrailingDebounced | undefined } = { current: undefined }
+  const flushPendingDraftOnHide = () => {
+    if (!dirtyForUnload || !editorInstance || untrack(draftLoading))
+      return
+    dirtyForUnload = false
+    draftSaveDebounce.current?.cancel()
+    if (prevDraftKey) {
+      if (!hasStorageAccount())
+        return
+      try {
+        saveDraftFromEditor(editorInstance, prevDraftKey, metadataRecords(prevDraftKey))
+      }
+      catch { /* editor may not be ready */ }
+    }
+    else if (onMarkdownChangeRef) {
+      try {
+        editorInstance.action((ctx: Ctx) => {
+          onMarkdownChangeRef?.(serializeEditorDocument(ctx.get(editorViewCtx).state.doc, ctx.get(serializerCtx)))
+        })
+      }
+      catch { /* editor may not be ready */ }
+    }
+  }
+  onCleanup(onBeforeStorageFlush(flushPendingDraftOnHide))
   /**
    * Build the editor and attach everything that depends on it.
    *
@@ -735,8 +763,14 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         getLinkPopoverOpen: linkPopoverOpen,
         getLinkRange: linkRange,
       },
-      onDocument: emitDocument,
+      onDocument: (markdown) => {
+        if (!prevDraftKey)
+          dirtyForUnload = false
+        emitDocument(markdown)
+      },
       onDocTransaction: (stats) => {
+        if (!untrack(draftLoading))
+          dirtyForUnload = true
         layout.setDocStats(stats)
         onDocChangeRef?.(stats.multiLine || stats.text.trim().length > 0)
       },
@@ -745,6 +779,9 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       getDocumentDraftKey: () => prevDraftKey ?? undefined,
       getDraftMetadataRecords: key => metadataRecords(key) ?? [],
       draftSaveDebounce,
+      onDraftSaved: () => {
+        dirtyForUnload = false
+      },
       getEditorInstance: () => editorInstance,
     })
 
@@ -1042,6 +1079,8 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       props.onDocumentDraftReady?.(null)
 
       // Save current content under the previous draft key.
+      dirtyForUnload = false
+      draftSaveDebounce.current?.cancel()
       if (prevDraftKey) {
         try {
           saveDraftFromEditor(editorInstance, prevDraftKey, metadataRecords(prevDraftKey))
@@ -1092,6 +1131,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
           return
         try {
           swapTarget.action(replaceAll(draft.content))
+          dirtyForUnload = false
           restoreCursor(swapTarget, draft.cursor)
           prevDraftKey = newDraftKey
           emitDocument(draft.content)

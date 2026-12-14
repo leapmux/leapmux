@@ -2,13 +2,24 @@ import type { Accessor, Component, JSX } from 'solid-js'
 import type { Launcher } from './useLauncher'
 import type { LayoutRetry } from './useWorkspaceCreation'
 import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { StorageAccount } from '~/lib/browserStorage'
 import type { createLayoutStore, GridAxis } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { ChatDropZone } from '~/components/chat/ChatDropZone'
 import { useShortcutContext } from '~/hooks/useShortcutContext'
-import { PREFIX_SIDEBAR, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
+import {
+  hasStorageAccount,
+  KEY_SIDEBAR,
+  localStorageGet,
+  localStorageSet,
+  onBeforeStorageFlush,
+  onStorageAccountChange,
+  onStorageChanged,
+  storageAccountId,
+  storedKeyFor,
+} from '~/lib/browserStorage'
 import { trailingDebounce } from '~/lib/debounce'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import * as styles from './AppShell.css'
@@ -221,7 +232,7 @@ function useSidebarDrag(opts: {
  * instead of mirroring every signal/handler per side.
  *
  * `onSave` is invoked whenever side state changes; the caller owns
- * the cross-side serialization (sessionStorage payload includes both
+ * the cross-side serialization (the IndexedDB payload includes both
  * sides' fields together) so the hook does not directly touch
  * storage.
  */
@@ -290,6 +301,13 @@ export function useSidebarSide(opts: {
     }
   }
 
+  const restore = (next: { width: number, collapsed: boolean, autoCollapsed: boolean }) => {
+    widthBeforeCollapse = next.width
+    setWidth(next.width)
+    setCollapsed(next.collapsed)
+    setAutoCollapsed(next.autoCollapsed)
+  }
+
   return {
     width,
     collapsed,
@@ -300,17 +318,22 @@ export function useSidebarSide(opts: {
     drag,
     pxStyle,
     applyAutoCollapseDecision,
+    restore,
     getWidthBeforeCollapse: () => widthBeforeCollapse,
   }
 }
 
 export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
-  // Read saved sidebar state (read-once at mount time).
-  // eslint-disable-next-line solid/reactivity -- read-once at mount time
-  const wsId = props.activeWorkspaceId
-  const savedSidebar: SidebarState | null = wsId
-    ? sessionStorageGet<SidebarState>(`${PREFIX_SIDEBAR}${wsId}`) ?? null
-    : null
+  // Track the account whose sidebar state is currently loaded so a pending
+  // debounce flushed during an account switch or unmount never overwrites
+  // another account's `KEY_SIDEBAR`.
+  let sidebarAccount: StorageAccount | null = storageAccountId()
+  const readSavedSidebar = (): SidebarState | null => (
+    hasStorageAccount()
+      ? localStorageGet<SidebarState>(KEY_SIDEBAR) ?? null
+      : null
+  )
+  const savedSidebar = readSavedSidebar()
 
   // Sidebar widths stored as pixels. Clamp to minimum.
   const initLeftPx = Math.max(savedSidebar?.leftSize ?? DEFAULT_SIDEBAR_PX, MIN_SIDEBAR_PX)
@@ -327,8 +350,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
   let leftSide!: ReturnType<typeof useSidebarSide>
   let rightSide!: ReturnType<typeof useSidebarSide>
   const doSaveSidebarState = () => {
-    const id = props.activeWorkspaceId
-    if (!id)
+    if (!sidebarAccount || storageAccountId() !== sidebarAccount)
       return
     const state: SidebarState = {
       leftSize: leftSide.collapsed()
@@ -346,11 +368,28 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
       rightOpenSections,
       rightSectionSizes,
     }
-    sessionStorageSet(`${PREFIX_SIDEBAR}${id}`, state)
+    localStorageSet(KEY_SIDEBAR, state)
   }
-  // trailingDebounce reads signals at fire time; the lint can't see through it.
-  // eslint-disable-next-line solid/reactivity
   const saveSidebarState = trailingDebounce(doSaveSidebarState, 300)
+
+  const applySavedSidebar = (saved: SidebarState | null) => {
+    const nextLeftPx = Math.max(saved?.leftSize ?? DEFAULT_SIDEBAR_PX, MIN_SIDEBAR_PX)
+    const nextRightPx = Math.max(saved?.rightSize ?? DEFAULT_SIDEBAR_PX, MIN_SIDEBAR_PX)
+    leftOpenSections = saved?.leftOpenSections ?? {}
+    leftSectionSizes = saved?.leftSectionSizes ?? {}
+    rightOpenSections = saved?.rightOpenSections ?? {}
+    rightSectionSizes = saved?.rightSectionSizes ?? {}
+    leftSide.restore({
+      width: nextLeftPx,
+      collapsed: saved?.leftCollapsed ?? false,
+      autoCollapsed: saved?.autoCollapsedLeft ?? false,
+    })
+    rightSide.restore({
+      width: nextRightPx,
+      collapsed: saved?.rightCollapsed ?? false,
+      autoCollapsed: saved?.autoCollapsedRight ?? false,
+    })
+  }
 
   leftSide = useSidebarSide({
     side: 'left',
@@ -412,7 +451,23 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
     })
   }
 
+  onCleanup(onStorageAccountChange(() => {
+    saveSidebarState.cancel()
+    sidebarAccount = storageAccountId()
+    applySavedSidebar(readSavedSidebar())
+  }))
+  onCleanup(onStorageChanged((storedKeys) => {
+    if (!sidebarAccount || storageAccountId() !== sidebarAccount)
+      return
+    const expected = storedKeyFor(KEY_SIDEBAR)
+    if (expected === null || (storedKeys !== null && !storedKeys.has(expected)))
+      return
+    saveSidebarState.cancel()
+    applySavedSidebar(readSavedSidebar())
+  }))
+
   window.addEventListener('resize', handleViewportResize)
+  onCleanup(onBeforeStorageFlush(() => saveSidebarState.flush()))
   onCleanup(() => {
     window.removeEventListener('resize', handleViewportResize)
     if (resizeRafId !== null)

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import * as storage from '~/lib/browserStorage'
+import * as storageDb from '~/lib/browserStorageDb'
 import {
   createDraftTabsPersistence,
   deserializeDraftTabs,
@@ -136,7 +137,7 @@ describe('draftTabs.persistence', () => {
   it('flushes immediately on pagehide within 50ms of an edit', async () => {
     vi.spyOn(storage, 'localStorageLoad').mockResolvedValue(undefined)
     const storeSpy = vi.spyOn(storage, 'localStorageStore')
-    const flushSpy = vi.spyOn(storage, 'flushStorageWrites')
+    const flushSpy = vi.spyOn(storageDb, 'flushKvWrites')
 
     const drafts = createDraftTabStore()
     let dispose!: () => void

@@ -1,7 +1,19 @@
 import type { AutoCollapseInput } from './DesktopLayout'
-import { createRoot } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
-import { decideAutoCollapse, useSidebarSide } from './DesktopLayout'
+import { createComponent, createRoot } from 'solid-js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  deliverStorageChangeForTests,
+  KEY_SIDEBAR,
+  localStorageGet,
+  localStorageSet,
+  resetBrowserStorageForTests,
+  setStorageAccountForTests,
+  storedKeyFor,
+} from '~/lib/browserStorage'
+import { decideAutoCollapse, DesktopLayout, useSidebarSide } from './DesktopLayout'
+
+type DesktopLayoutProps = Parameters<typeof DesktopLayout>[0]
+type SidebarFactoryOpts = Parameters<DesktopLayoutProps['createLeftSidebar']>[0]
 
 function input(overrides: Partial<AutoCollapseInput> = {}): AutoCollapseInput {
   return {
@@ -200,6 +212,162 @@ describe('useSidebarSide', () => {
       expect(side.width()).toBe(360)
 
       dispose()
+    })
+  })
+})
+
+describe('DesktopLayout sidebar persistence', () => {
+  beforeEach(() => {
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('sidebar-u-1')
+  })
+
+  afterEach(() => {
+    resetBrowserStorageForTests()
+  })
+
+  function mountDesktopLayout(overrides: Partial<DesktopLayoutProps> = {}) {
+    let leftOpts: SidebarFactoryOpts | undefined
+    let rightOpts: SidebarFactoryOpts | undefined
+    const props = {
+      activeWorkspaceId: null,
+      layoutStore: {
+        state: { root: null },
+      },
+      centerReady: true,
+      centerNoWorkspace: false,
+      bootstrapTimedOut: false,
+      launcher: {},
+      view: {},
+      repoGitStore: {},
+      activity: () => undefined,
+      getInProgressSectionId: () => null,
+      setCenterPanelHeight: () => {},
+      renderTile: () => document.createElement('div'),
+      onRatioChange: () => {},
+      createLeftSidebar: (opts: SidebarFactoryOpts) => {
+        leftOpts = opts
+        return document.createElement('div')
+      },
+      createRightSidebar: (opts: SidebarFactoryOpts) => {
+        rightOpts = opts
+        return document.createElement('div')
+      },
+      editorPanel: false,
+      ...overrides,
+    } as unknown as DesktopLayoutProps
+
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      createComponent(DesktopLayout, props)
+    })
+    return {
+      get leftOpts() { return leftOpts! },
+      get rightOpts() { return rightOpts! },
+      dispose,
+    }
+  }
+
+  it('persists open sections and widths in account-scoped IndexedDB and restores when activeWorkspaceId is null at mount', () => {
+    const first = mountDesktopLayout({ activeWorkspaceId: null })
+    first.leftOpts.onStateChange?.({ archived: true, workers: false }, { archived: 0.4, in_progress: 0.6 })
+    first.rightOpts.onStateChange?.({ files: false }, { files: 1 })
+    first.dispose()
+
+    expect(localStorageGet(KEY_SIDEBAR)).toMatchObject({
+      leftOpenSections: { archived: true, workers: false },
+      leftSectionSizes: { archived: 0.4, in_progress: 0.6 },
+      rightOpenSections: { files: false },
+      rightSectionSizes: { files: 1 },
+    })
+
+    // Remounting with activeWorkspaceId === null (the real reload boot path) restores saved state.
+    const second = mountDesktopLayout({ activeWorkspaceId: null })
+    expect(second.leftOpts.initialOpenSections).toEqual({ archived: true, workers: false })
+    expect(second.leftOpts.initialSectionSizes).toEqual({ archived: 0.4, in_progress: 0.6 })
+    expect(second.rightOpts.initialOpenSections).toEqual({ files: false })
+    expect(second.rightOpts.initialSectionSizes).toEqual({ files: 1 })
+    second.dispose()
+
+    // A second account sees no saved sidebar state from the first account.
+    setStorageAccountForTests('sidebar-u-2')
+    const otherAccount = mountDesktopLayout({ activeWorkspaceId: null })
+    expect(otherAccount.leftOpts.initialOpenSections).toBeUndefined()
+    expect(otherAccount.rightOpts.initialOpenSections).toBeUndefined()
+    otherAccount.dispose()
+  })
+
+  it('does not flush outgoing account sidebar state into the incoming account on switch or unmount', () => {
+    vi.useFakeTimers()
+    try {
+      let toggleLeft: (() => void) | undefined
+      const layout = mountDesktopLayout({
+        setToggleLeftSidebar: (fn) => { toggleLeft = fn },
+      })
+
+      // Trigger a debounced save (300ms trailing) on account 1.
+      toggleLeft?.()
+      expect(layout.leftOpts.isCollapsed()).toBe(true)
+
+      // Account 2 has its own saved state; switch before the 300ms timer fires.
+      setStorageAccountForTests('sidebar-u-2')
+      localStorageSet(KEY_SIDEBAR, {
+        leftSize: 320,
+        rightSize: 280,
+        leftCollapsed: false,
+        rightCollapsed: false,
+        autoCollapsedLeft: false,
+        autoCollapsedRight: false,
+        leftOpenSections: { in_progress: true },
+        leftSectionSizes: {},
+        rightOpenSections: {},
+        rightSectionSizes: {},
+      })
+
+      // Disposing the old layout flushes its debounced save; it must not clobber account 2.
+      layout.dispose()
+      vi.advanceTimersByTime(500)
+
+      expect(localStorageGet(KEY_SIDEBAR)).toMatchObject({
+        leftSize: 320,
+        leftCollapsed: false,
+        leftOpenSections: { in_progress: true },
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('syncs peer-tab KEY_SIDEBAR updates so a later right-sidebar edit preserves peer left-sidebar changes', () => {
+    const layout = mountDesktopLayout({ activeWorkspaceId: null })
+    layout.leftOpts.onStateChange?.({ in_progress: true, archived: false }, { in_progress: 1 })
+
+    // Simulate a peer tab opening the archived section in IndexedDB.
+    localStorageSet(KEY_SIDEBAR, {
+      leftSize: 250,
+      rightSize: 250,
+      leftCollapsed: false,
+      rightCollapsed: false,
+      autoCollapsedLeft: false,
+      autoCollapsedRight: false,
+      leftOpenSections: { in_progress: true, archived: true },
+      leftSectionSizes: { in_progress: 0.5, archived: 0.5 },
+      rightOpenSections: {},
+      rightSectionSizes: {},
+    })
+    deliverStorageChangeForTests(new Set([
+      storedKeyFor(KEY_SIDEBAR)!,
+    ]))
+
+    // Editing the right sidebar in this tab must keep the peer tab's leftOpenSections.
+    layout.rightOpts.onStateChange?.({ files: true }, { files: 1 })
+    layout.dispose()
+
+    expect(localStorageGet(KEY_SIDEBAR)).toMatchObject({
+      leftOpenSections: { in_progress: true, archived: true },
+      rightOpenSections: { files: true },
     })
   })
 })

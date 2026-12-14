@@ -1,5 +1,13 @@
-import { createEffect, createRoot, createSignal } from 'solid-js'
-import { hasStorageAccount, onStorageAccountChange } from '~/lib/browserStorage'
+import type { SyncLocalKey } from '~/lib/browserStorage'
+import { createSignal, untrack } from 'solid-js'
+import {
+  hasStorageAccount,
+  localStorageGet,
+  localStorageSet,
+  onStorageAccountChange,
+  onStorageChanged,
+  storedKeyFor,
+} from '~/lib/browserStorage'
 
 /**
  * How a value survives a reload, for {@link createAccountScopedSignal}.
@@ -8,10 +16,17 @@ import { hasStorageAccount, onStorageAccountChange } from '~/lib/browserStorage'
  * account scoping and the reset, and writes nothing.
  */
 export interface AccountScopedPersistence<T> {
-  /** Read the stored value for the CURRENT account. */
-  read: () => T
-  /** Write `value` under the current account. */
-  write: (value: T) => void
+  /**
+   * Logical `sync` IndexedDB key backing this signal. The signal reads and
+   * writes this key directly and re-reads from the mirror whenever a peer tab
+   * updates or evicts it so stale in-memory state cannot overwrite another
+   * tab's changes.
+   */
+  storageKey: SyncLocalKey
+  /** Decode the raw stored value (or `undefined` when absent) into `T`. */
+  decode: (raw: unknown) => T
+  /** Encode `T` for storage. Defaults to storing `value` directly. */
+  encode?: (value: T) => unknown
 }
 
 export interface AccountScopedSignal<T> {
@@ -20,6 +35,8 @@ export interface AccountScopedSignal<T> {
   set: (next: T | ((prev: T) => T)) => void
   /** Drop the mirror and re-read. FOR TESTS ONLY. */
   reset: () => void
+  /** Detach storage account and peer-tab change listeners. */
+  dispose: () => void
 }
 
 /**
@@ -34,50 +51,32 @@ export interface AccountScopedSignal<T> {
  *  - A LAZY first read. The module is imported when the bundle loads, and
  *    `AuthContext` calls `setStorageAccount` only once the identity resolves;
  *    an account-scoped read before that throws.
- *  - A persist effect that stays quiet until that first read, so it cannot
- *    overwrite a stored value the module has not seen.
- *  - A re-read when the account namespace moves, because the mirror belongs to
- *    the account it was read for.
- *
- * `createRoot`, because module scope has no owner: the effect would otherwise
- * be created outside any reactive root, never dispose, and log Solid's
- * "computations created outside a `createRoot`" warning. The root is never
- * disposed on purpose -- it lives as long as the module does.
+ *  - Persistence ONLY on explicit mutations (`set`), never on read or account
+ *    switch, so seeding an account never overwrites stored state or writes a
+ *    default into an account that has no stored value.
+ *  - A re-read when the account namespace moves or a peer tab commits to the
+ *    backing key, because the mirror belongs to the account and tab state can
+ *    change remotely.
  */
 export function createAccountScopedSignal<T>(
   defaultValue: T,
   persist?: AccountScopedPersistence<T>,
 ): AccountScopedSignal<T> {
-  /**
-   * Whether storage was read for the CURRENT account yet.
-   *
-   * Declared ahead of the `createRoot` below: Solid flushes the root's effects
-   * at the end of that call, so the persist effect reads this binding while
-   * this function is still running.
-   */
   let seeded = false
+  const [value, setValue] = createSignal<T>(defaultValue)
 
-  const [value, setValue] = createRoot(() => {
-    const [read, write] = createSignal<T>(defaultValue)
-    if (persist) {
-      createEffect(() => {
-        const current = read()
-        // Skip until the first read landed. Before an account is set a write
-        // throws, and writing the placeholder would erase the stored value.
-        if (!seeded)
-          return
-        persist.write(current)
-      })
-    }
-    return [read, write] as const
-  })
+  function readFromStorage(): T {
+    return persist
+      ? persist.decode(localStorageGet(persist.storageKey))
+      : defaultValue
+  }
 
   function ensureSeeded(): void {
     if (seeded || !hasStorageAccount())
       return
     seeded = true
     if (persist)
-      setValue(() => persist.read())
+      setValue(() => readFromStorage())
   }
 
   // The namespace moved, so the mirror belongs to the account that left.
@@ -96,8 +95,22 @@ export function createAccountScopedSignal<T>(
     ensureSeeded()
   }
 
-  // Through a NAMED function, so `reset` can register it again.
-  onStorageAccountChange(onAccountMoved)
+  const onPeerStorageChanged = (storedKeys: ReadonlySet<string> | null) => {
+    if (!persist || !seeded || !hasStorageAccount())
+      return
+    const expected = storedKeyFor(persist.storageKey)
+    if (expected === null)
+      return
+    if (storedKeys === null || storedKeys.has(expected))
+      setValue(() => readFromStorage())
+  }
+
+  // Through NAMED functions, so `reset` can register them again and `dispose`
+  // can detach them cleanly in tests.
+  let unsubAccount = onStorageAccountChange(onAccountMoved)
+  let unsubPeer = persist
+    ? onStorageChanged(onPeerStorageChanged)
+    : undefined
 
   return {
     get: () => {
@@ -106,9 +119,21 @@ export function createAccountScopedSignal<T>(
     },
     set: (next) => {
       ensureSeeded()
-      setValue(typeof next === 'function'
-        ? (next as (prev: T) => T)
-        : () => next)
+      const prev = untrack(value)
+      const candidate = typeof next === 'function'
+        ? (next as (prev: T) => T)(prev)
+        : next
+      if (Object.is(candidate, prev))
+        return
+      // Persist BEFORE notifying Solid observers so synchronous effects read
+      // the new stored value and any re-entrant `set()` writes in causal order.
+      if (persist && hasStorageAccount()) {
+        const encoded = persist.encode
+          ? persist.encode(candidate)
+          : candidate
+        localStorageSet(persist.storageKey, encoded)
+      }
+      setValue(() => candidate)
     },
     reset: () => {
       seeded = false
@@ -120,7 +145,77 @@ export function createAccountScopedSignal<T>(
       // Registering again here is what makes that behaviour reachable at all.
       // The listeners live in a Set keyed by reference, so this is a no-op in
       // production, where nothing calls `reset`.
-      onStorageAccountChange(onAccountMoved)
+      unsubAccount = onStorageAccountChange(onAccountMoved)
+      if (persist)
+        unsubPeer = onStorageChanged(onPeerStorageChanged)
     },
+    dispose: () => {
+      unsubAccount()
+      unsubPeer?.()
+    },
+  }
+}
+
+export interface AccountScopedStringSet {
+  /** Whether `id` is currently in the set. Reactive. */
+  has: (id: string) => boolean
+  /** Flip `id` in or out of the set. */
+  toggle: (id: string) => void
+  /** Add or remove every id in `ids`, leaving other entries untouched. */
+  setMany: (ids: readonly string[], present: boolean) => void
+  /** Drop the mirror and re-read. FOR TESTS ONLY. */
+  reset: () => void
+  /** Detach storage listeners. */
+  dispose: () => void
+}
+
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
+
+/**
+ * Account-scoped persisted string set backed by a `sync` IndexedDB key.
+ *
+ * Shared by sidebar tree expansion/collapse stores (`expandedWorkspaces`,
+ * `collapsedWorkers`) so decoding, serialization, no-op batch guards, and
+ * peer-tab sync stay in one place.
+ */
+export function createAccountScopedStringSet(storageKey: SyncLocalKey): AccountScopedStringSet {
+  const signal = createAccountScopedSignal<ReadonlySet<string>>(EMPTY_STRING_SET, {
+    storageKey,
+    decode: raw => Array.isArray(raw)
+      ? new Set(raw.filter((id): id is string => typeof id === 'string'))
+      : EMPTY_STRING_SET,
+    encode: current => [...current],
+  })
+
+  return {
+    has: id => signal.get().has(id),
+    toggle: (id) => {
+      signal.set((prev) => {
+        const next = new Set(prev)
+        if (next.has(id))
+          next.delete(id)
+        else
+          next.add(id)
+        return next
+      })
+    },
+    setMany: (ids, present) => {
+      signal.set((prev) => {
+        const next = new Set(prev)
+        let changed = false
+        for (const id of ids) {
+          if (present === next.has(id))
+            continue
+          changed = true
+          if (present)
+            next.add(id)
+          else
+            next.delete(id)
+        }
+        return changed ? next : prev
+      })
+    },
+    reset: () => signal.reset(),
+    dispose: () => signal.dispose(),
   }
 }

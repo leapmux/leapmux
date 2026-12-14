@@ -6,7 +6,7 @@ import { TabType, WorktreeAction } from '../../src/generated/proto/leapmux/v1/co
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { chooseGitMode, closeDraftTab, createWorkspaceAndOpenLauncherAt, expectPrimaryDirectory, loginViaToken, menuOptionTexts, openAgentLauncher, openMenu, openTerminalLauncher, openWorkspace, pickMenuOption, visibleLauncher, waitForActiveTabContext } from './helpers/ui'
+import { chooseGitMode, closeDraftTab, createWorkspaceAndOpenLauncherAt, expectPrimaryDirectory, loginViaToken, menuOptionTexts, openAgentLauncher, openMenu, openTerminalLauncher, openWorkspace, pickMenuOption, setWorkingDir, visibleLauncher, waitForActiveTabContext } from './helpers/ui'
 import { closeAgentViaAPI, inspectLastTabCloseViaAPI, waitForAgentStartupViaAPI, waitForSoleAgentViaAPI } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { addWorktree, branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, git, managedWorktreePath, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
@@ -132,16 +132,16 @@ test.describe('Worktree Git Modes', () => {
 
   // ─── Dialog Default Working Directory Resolution ──────────────────
 
-  test('new agent dialog defaults to repo root when opened from worktree tab', async ({
+  test('new agent dialog defaults to Worker home directory when opened untargeted from worktree tab and keeps explicit worktree selection', async ({
     page,
     leapmuxServer,
   }) => {
-    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const { hubUrl, adminToken, workerId, dataDir, agentEnv } = leapmuxServer
     const repoDir = createGitRepo(dataDir, 'test-repo-agent-resolve')
-    const realRepoDir = realpathSync(repoDir)
+    const expectedHome = realpathSync(agentEnv.HOME!)
 
-    // Create workspace with worktree so the initial agent tab is in the worktree
-    const { workspaceId } = await createWorkspaceWithWorktreeViaAPI(
+    // Create workspace with worktree so the initial agent tab is in the worktree.
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
       hubUrl,
       adminToken,
       workerId,
@@ -149,39 +149,35 @@ test.describe('Worktree Git Modes', () => {
       repoDir,
       'agent-resolve-branch',
     )
+    const realWorktreeDir = realpathSync(worktreeDir)
 
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
-    // Both dialogs below read the tab context SYNCHRONOUSLY when they open, and
-    // `createWorkerDialogContext` seeds its working-dir signal once from that
-    // read. A tab whose directory has not hydrated yet gives an empty string,
-    // and the input then stays empty for the life of the dialog -- the probe
-    // that remaps a worktree root to its repo has no path to probe. The failure
-    // reads as "the default resolved to the worktree" when nothing resolved at
-    // all.
     await waitForActiveTabContext(page)
 
-    // Open "New agent..." dialog via the tab menu
+    // Untargeted open does not inherit the active worktree tab; it defaults to the Worker's homeDir.
     await openAgentLauncher(page)
 
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
+    await expectPrimaryDirectory(dialog, expectedHome)
 
-    // The path should resolve to the original repo root, not the worktree path.
-    await expectPrimaryDirectory(dialog, realRepoDir)
+    // Explicitly selecting the worktree path keeps it without auto-remapping to the main repo root.
+    await setWorkingDir(page, realWorktreeDir)
+    await expectPrimaryDirectory(dialog, realWorktreeDir)
 
     await closeDraftTab(page)
   })
 
-  test('new terminal dialog defaults to repo root when opened from worktree tab', async ({
+  test('new terminal dialog defaults to Worker home directory when opened untargeted from worktree tab and keeps explicit worktree selection', async ({
     page,
     leapmuxServer,
   }) => {
-    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const { hubUrl, adminToken, workerId, dataDir, agentEnv } = leapmuxServer
     const repoDir = createGitRepo(dataDir, 'test-repo-terminal-resolve')
-    const realRepoDir = realpathSync(repoDir)
+    const expectedHome = realpathSync(agentEnv.HOME!)
 
-    // Create workspace with worktree so the initial agent tab is in the worktree
-    const { workspaceId } = await createWorkspaceWithWorktreeViaAPI(
+    // Create workspace with worktree so the initial agent tab is in the worktree.
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
       hubUrl,
       adminToken,
       workerId,
@@ -189,20 +185,21 @@ test.describe('Worktree Git Modes', () => {
       repoDir,
       'terminal-resolve-branch',
     )
+    const realWorktreeDir = realpathSync(worktreeDir)
 
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
-    // See the note in the agent-dialog test above: the dialog snapshots the tab
-    // context when it opens.
     await waitForActiveTabContext(page)
 
-    // Open "New terminal..." dialog via the tab menu
+    // Untargeted open does not inherit the active worktree tab; it defaults to the Worker's homeDir.
     await openTerminalLauncher(page)
 
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
+    await expectPrimaryDirectory(dialog, expectedHome)
 
-    // The path should resolve to the original repo root, not the worktree path.
-    await expectPrimaryDirectory(dialog, realRepoDir)
+    // Explicitly selecting the worktree path keeps it without auto-remapping to the main repo root.
+    await setWorkingDir(page, realWorktreeDir)
+    await expectPrimaryDirectory(dialog, realWorktreeDir)
 
     await closeDraftTab(page)
   })

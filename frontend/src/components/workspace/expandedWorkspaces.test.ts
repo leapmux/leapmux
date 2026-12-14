@@ -1,12 +1,22 @@
 import { createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  accountStorageKey,
+  deliverStorageChangeForTests,
+  flushStorageWrites,
   KEY_EXPANDED_WORKSPACES,
-  sessionStorageClearForTests,
-  sessionStorageGet,
-  sessionStorageSet,
+  localStorageGet,
+  localStorageSet,
+  resetBrowserStorageForTests,
   setStorageAccountForTests,
+  storedKeyFor,
 } from '~/lib/browserStorage'
+import { readKvRow } from '~/lib/browserStorageDb'
+import {
+  hydrateTestStorageAccount,
+  rehydrateTestStorageAccount,
+  useTestStorage,
+} from '~/test-support/persistentStorage'
 import {
   isWorkspaceExpanded,
   resetExpandedWorkspacesForTests,
@@ -27,7 +37,7 @@ import {
 /** The stored set, as a sorted array so the assertions do not depend on order. */
 function storedIds(): string[] {
   return [
-    ...(sessionStorageGet<string[]>(KEY_EXPANDED_WORKSPACES) ?? []),
+    ...(localStorageGet<string[]>(KEY_EXPANDED_WORKSPACES) ?? []),
   ].sort()
 }
 
@@ -45,7 +55,7 @@ function reader() {
 
 describe('expandedWorkspaces', () => {
   beforeEach(() => {
-    sessionStorageClearForTests()
+    resetBrowserStorageForTests()
     setStorageAccountForTests('u-1')
     resetExpandedWorkspacesForTests()
   })
@@ -84,7 +94,7 @@ describe('expandedWorkspaces', () => {
   })
 
   it('restores the stored set on the first access', () => {
-    sessionStorageSet(KEY_EXPANDED_WORKSPACES, ['ws-x', 'ws-y'])
+    localStorageSet(KEY_EXPANDED_WORKSPACES, ['ws-x', 'ws-y'])
     resetExpandedWorkspacesForTests()
     expect(isWorkspaceExpanded('ws-x')).toBe(true)
     expect(isWorkspaceExpanded('ws-y')).toBe(true)
@@ -123,9 +133,9 @@ describe('expandedWorkspaces', () => {
 
     it('writes nothing when every id already holds the requested state', () => {
       toggleWorkspaceExpanded('ws-1')
-      sessionStorageSet(KEY_EXPANDED_WORKSPACES, ['sentinel'])
+      localStorageSet(KEY_EXPANDED_WORKSPACES, ['sentinel'])
       setWorkspacesExpanded(['ws-1'], true)
-      // A no-op keeps the signal identity, so the persist effect never re-runs
+      // A no-op keeps the signal identity, so nothing is written
       // and the sentinel survives.
       expect(storedIds()).toEqual(['sentinel'])
     })
@@ -141,9 +151,9 @@ describe('expandedWorkspaces', () => {
     // to find. The key is account-scoped, so each write lands under whichever
     // account is current.
     setStorageAccountForTests('u-2')
-    sessionStorageSet(KEY_EXPANDED_WORKSPACES, ['ws-owned-by-2'])
+    localStorageSet(KEY_EXPANDED_WORKSPACES, ['ws-owned-by-2'])
     setStorageAccountForTests('u-1')
-    sessionStorageSet(KEY_EXPANDED_WORKSPACES, ['ws-owned-by-1'])
+    localStorageSet(KEY_EXPANDED_WORKSPACES, ['ws-owned-by-1'])
     resetExpandedWorkspacesForTests()
 
     const r = reader()
@@ -167,6 +177,47 @@ describe('expandedWorkspaces', () => {
     setStorageAccountForTests('u-2')
 
     expect(r.sees('ws-1')).toBe(false)
+    // Switching to an account with no stored state must not write an empty list.
+    expect(localStorageGet(KEY_EXPANDED_WORKSPACES)).toBeUndefined()
     r.dispose()
+  })
+
+  it('re-reads when a peer tab updates KEY_EXPANDED_WORKSPACES so later writes keep peer expansions', () => {
+    const r = reader()
+    r.toggle('ws-active')
+    expect(r.sees('ws-peer')).toBe(false)
+
+    // Simulate a peer tab expanding a non-active workspace and updating the mirror.
+    localStorageSet(KEY_EXPANDED_WORKSPACES, ['ws-active', 'ws-peer'])
+    const key = storedKeyFor(KEY_EXPANDED_WORKSPACES)!
+    deliverStorageChangeForTests(new Set([key]))
+
+    expect(r.sees('ws-peer')).toBe(true)
+    // A subsequent write in this tab must keep the peer tab's expansion.
+    r.toggle('ws-third')
+    expect(storedIds()).toEqual(['ws-active', 'ws-peer', 'ws-third'])
+    r.dispose()
+  })
+
+  describe('IndexedDB persistence', () => {
+    useTestStorage()
+
+    it('persists expanded workspaces under the account key in IndexedDB and restores across hydration', async () => {
+      const account = await hydrateTestStorageAccount('u-idb', resetExpandedWorkspacesForTests)
+
+      toggleWorkspaceExpanded('ws-active')
+      toggleWorkspaceExpanded('ws-inactive')
+      await flushStorageWrites()
+
+      const expectedKey = accountStorageKey(account, KEY_EXPANDED_WORKSPACES)
+      const row = await readKvRow(expectedKey)
+      expect(row?.v).toEqual(['ws-active', 'ws-inactive'])
+
+      // Simulate a fresh browser tab / full reload: drop the in-memory mirror and re-hydrate.
+      await rehydrateTestStorageAccount(account, resetExpandedWorkspacesForTests)
+
+      expect(isWorkspaceExpanded('ws-active')).toBe(true)
+      expect(isWorkspaceExpanded('ws-inactive')).toBe(true)
+    })
   })
 })

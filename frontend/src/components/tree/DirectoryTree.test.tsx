@@ -1,10 +1,22 @@
 import type { DirectoryRevealRequest } from './directoryReveal'
 import type { DirectoryTreeHandle } from './DirectoryTree'
+import type { SyncLocalKey } from '~/lib/browserStorage'
 import type { FileSortOrder } from '~/lib/fileSort'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { batch, createSignal, untrack } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { PREFIX_DIRECTORY_TREE, sessionStorageClearForTests, sessionStorageGet, sessionStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
+import {
+  deliverStorageChangeForTests,
+  localStorageGet,
+  localStorageSet,
+  PREFIX_DIRECTORY_TREE,
+  PREFIX_DIRECTORY_TREE_EXPANDED,
+  sessionStorageClearForTests,
+  sessionStorageGet,
+  sessionStorageSet,
+  setStorageAccountForTests,
+  storedKeyFor,
+} from '~/lib/browserStorage'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred } from '~/test-support/async'
 import { findTreeRowByName, makeDirFixture } from '~/test-support/treeTestHelpers'
@@ -934,16 +946,23 @@ function renderTree(props: Partial<Parameters<typeof DirectoryTree>[0]> & { root
   ))
 }
 
-interface StoredTree {
-  expandedPaths?: Record<string, boolean>
+interface StoredTreeCache {
   childrenCache?: Record<string, unknown>
 }
 
+function expandedKeyFor(cacheKey: string): SyncLocalKey {
+  const suffix = cacheKey.startsWith(PREFIX_DIRECTORY_TREE)
+    ? cacheKey.slice(PREFIX_DIRECTORY_TREE.length)
+    : cacheKey
+  return `${PREFIX_DIRECTORY_TREE_EXPANDED}${suffix}`
+}
+
 /**
- * A stored tree state in which `${root}/src` is open and lists one directory,
- * `lib`, so a tree that restores it mounts `src` open.
+ * A stored listing cache in which `${root}/src` lists one directory, `lib`.
+ * Pair with `localStorageSet(expandedKey, [root, `${root}/src`])` so a tree
+ * restores `src` open without re-fetching.
  */
-function openSrcState(root: string) {
+function openSrcCache(root: string) {
   const dir = (path: string, displayName: string) => ({
     path,
     displayName,
@@ -954,7 +973,6 @@ function openSrcState(root: string) {
   })
   return {
     v: DIRECTORY_TREE_STATE_VERSION,
-    expandedPaths: { [root]: true, [`${root}/src`]: true },
     childrenCache: {
       [root]: [
         dir(`${root}/src`, 'src'),
@@ -967,14 +985,16 @@ function openSrcState(root: string) {
   }
 }
 
-/** The sorted keys of `expandedPaths` in the tree state stored under `key`. */
+/** The sorted expanded paths stored in IndexedDB for the tree identified by `key`. */
 function storedExpandedPaths(key: string): string[] {
-  return Object.keys(sessionStorageGet<StoredTree>(key)?.expandedPaths ?? {}).sort()
+  return [
+    ...(localStorageGet<string[]>(expandedKeyFor(key)) ?? []),
+  ].sort()
 }
 
-/** The sorted directories whose listings the tree state stored under `key` keeps. */
+/** The sorted directories whose listings the session cache under `key` keeps. */
 function storedListingPaths(key: string): string[] {
-  return Object.keys(sessionStorageGet<StoredTree>(key)?.childrenCache ?? {}).sort()
+  return Object.keys(sessionStorageGet<StoredTreeCache>(key)?.childrenCache ?? {}).sort()
 }
 
 /**
@@ -1616,18 +1636,22 @@ describe('DirectoryTree at a filesystem root', () => {
     expect(listDirectory.mock.calls[0]?.[1]).toMatchObject({ path: 'C:\\Users\\alice', fromRoot: 'C:\\' })
   })
 
-  it('keys sessionStorage on the worker as well as the root path', async () => {
+  it('keys IndexedDB expansion and sessionStorage cache on the worker as well as the root path', async () => {
     mockChain({
       'C:\\': [
         dirEntry('C:\\', 'Users', '\\'),
       ],
+      'C:\\Users': [],
     }, '\\')
 
     renderTree({ rootPath: 'C:\\', flavor: 'win32' })
 
     await waitFor(() => expect(rowFor('Users')).toBeTruthy())
-    // The tree writes its state in an idle period.
-    await waitFor(() => expect(sessionStorageGet(`${PREFIX_DIRECTORY_TREE}w1:C:\\:dirs`)).toBeTruthy())
+    fireEvent.click(rowFor('Users')!)
+    await waitFor(() => {
+      expect(localStorageGet(`${PREFIX_DIRECTORY_TREE_EXPANDED}w1:C:\\:dirs`)).toEqual(['C:\\Users'])
+      expect(sessionStorageGet(`${PREFIX_DIRECTORY_TREE}w1:C:\\:dirs`)).toBeTruthy()
+    })
   })
 
   /**
@@ -2208,12 +2232,11 @@ describe('DirectoryTree expandPath', () => {
     }
     renderTree({ rootPath: root, selectedPath: `${root}/home`, ref: captureHandle })
     await waitFor(() => expect(rowFor('home')).toBeTruthy())
-    // The tree writes its state in an idle period.
-    await waitFor(() => expect(expandedPaths()).toEqual([root]))
+    expect(expandedPaths()).toEqual([])
 
     handle.expandPath(`${root}/home`)
 
-    await waitFor(() => expect(expandedPaths()).toEqual([root, `${root}/home`]))
+    expect(expandedPaths()).toEqual([`${root}/home`])
   })
 
   /**
@@ -2255,8 +2278,7 @@ describe('DirectoryTree expandPath', () => {
     setTreeRoot('C:\\')
     handle.expandPath('C:\\Users')
 
-    // The tree writes its state in an idle period.
-    await waitFor(() => expect(storedExpandedPaths(`${PREFIX_DIRECTORY_TREE}w1:C:\\:dirs`)).toEqual(['C:\\', 'C:\\Users']))
+    expect(storedExpandedPaths(`${PREFIX_DIRECTORY_TREE}w1:C:\\:dirs`)).toEqual(['C:\\Users'])
   })
 
   // An empty path names no node. The key would persist, and no chevron could
@@ -2269,14 +2291,14 @@ describe('DirectoryTree expandPath', () => {
     }
     const { unmount } = renderTree({ rootPath: root, ref: captureHandle })
     await waitFor(() => expect(rowFor('home')).toBeTruthy())
-    await waitFor(() => expect(expandedPaths()).toEqual([root]))
+    expect(expandedPaths()).toEqual([])
 
     handle.expandPath('')
     // An unmount writes a waiting state at once, so the read below sees any
     // change that the empty path made.
     unmount()
 
-    expect(expandedPaths()).toEqual([root])
+    expect(expandedPaths()).toEqual([])
   })
 })
 
@@ -2500,7 +2522,8 @@ describe('DirectoryTree child groups', () => {
 
   /** Stores a tree state in which `src` is open, so `src` mounts open. */
   function seedOpenSrc() {
-    sessionStorageSet(`${PREFIX_DIRECTORY_TREE}w1:${root}:files`, openSrcState(root))
+    localStorageSet(`${PREFIX_DIRECTORY_TREE_EXPANDED}w1:${root}:files`, [root, `${root}/src`])
+    sessionStorageSet(`${PREFIX_DIRECTORY_TREE}w1:${root}:files`, openSrcCache(root))
   }
 
   // The finished close is what unmounts the rows. Unmounting them at the
@@ -2877,26 +2900,29 @@ describe('DirectoryTree closed directories and persistence', () => {
     expect(listDirectory.mock.calls.length).toBe(requests)
   })
 
-  it('writes its state in an idle period, not in the change itself', async () => {
+  it('writes its session listing cache in an idle period and persists expanded paths immediately', async () => {
     mockTree()
     const { handle } = renderWithHandle()
-    await waitFor(() => expect(storedExpandedPaths(storeKey)).toEqual([root]))
+    await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root]))
 
     handle().expandPath(`${root}/src`)
+    await waitFor(() => expect(rowFor('lib')).toBeTruthy())
 
-    expect(storedExpandedPaths(storeKey)).toEqual([root])
-    await waitFor(() => expect(storedExpandedPaths(storeKey)).toEqual([root, `${root}/src`]))
+    expect(storedExpandedPaths(storeKey)).toEqual([`${root}/src`])
+    await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root, `${root}/src`]))
   })
 
-  it('writes a waiting state at once when it unmounts', async () => {
+  it('writes a waiting session listing cache at once when it unmounts', async () => {
     mockTree()
     const { handle, unmount } = renderWithHandle()
-    await waitFor(() => expect(storedExpandedPaths(storeKey)).toEqual([root]))
+    await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root]))
 
     handle().expandPath(`${root}/src`)
+    await waitFor(() => expect(rowFor('lib')).toBeTruthy())
     unmount()
 
-    expect(storedExpandedPaths(storeKey)).toEqual([root, `${root}/src`])
+    expect(storedExpandedPaths(storeKey)).toEqual([`${root}/src`])
+    expect(storedListingPaths(storeKey)).toEqual([root, `${root}/src`])
   })
 
   it('flushes a pending write without reading selection props during disposal', async () => {
@@ -2918,12 +2944,14 @@ describe('DirectoryTree closed directories and persistence', () => {
         ref={(value) => { handle = value }}
       />
     ))
-    await waitFor(() => expect(storedExpandedPaths(storeKey)).toEqual([root]))
+    await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root]))
     handle.expandPath(`${root}/src`)
+    await waitFor(() => expect(rowFor('lib')).toBeTruthy())
     inputsAvailable = false
 
     expect(() => unmount()).not.toThrow()
-    expect(storedExpandedPaths(storeKey)).toEqual([root, `${root}/src`])
+    expect(storedExpandedPaths(storeKey)).toEqual([`${root}/src`])
+    expect(storedListingPaths(storeKey)).toEqual([root, `${root}/src`])
   })
 
   // A reload or a tab close runs no Solid cleanup, so the unmount flush never
@@ -2931,12 +2959,14 @@ describe('DirectoryTree closed directories and persistence', () => {
   it('writes a waiting state at once when the page hides', async () => {
     mockTree()
     const { handle } = renderWithHandle()
-    await waitFor(() => expect(storedExpandedPaths(storeKey)).toEqual([root]))
+    await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root]))
 
     handle().expandPath(`${root}/src`)
+    await waitFor(() => expect(rowFor('lib')).toBeTruthy())
     window.dispatchEvent(new Event('pagehide'))
 
-    expect(storedExpandedPaths(storeKey)).toEqual([root, `${root}/src`])
+    expect(storedExpandedPaths(storeKey)).toEqual([`${root}/src`])
+    expect(storedListingPaths(storeKey)).toEqual([root, `${root}/src`])
   })
 
   it('stops listening for pagehide when it unmounts', () => {
@@ -2967,8 +2997,9 @@ describe('DirectoryTree closed directories and persistence', () => {
 
     fireEvent.click(rowFor('src')!)
 
-    await waitFor(() => expect(storedExpandedPaths(storeKey)).toEqual([root]))
-    expect(storedListingPaths(storeKey)).toEqual([root])
+    await waitFor(() => expect(storedExpandedPaths(storeKey)).toEqual([]))
+    expect(localStorageGet(expandedKeyFor(storeKey))).toBeUndefined()
+    await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root]))
   })
 
   // The payload keeps the listing of the reveal target, so a selection change
@@ -3037,15 +3068,15 @@ describe('DirectoryTree closed directories and persistence', () => {
     ))
     await waitFor(() => expect(rowFor('a')).toBeTruthy())
     handle.expandPath('/r1/a')
-    await waitFor(() => expect(storedExpandedPaths(`${PREFIX_DIRECTORY_TREE}w1:/r1:dirs`)).toEqual(['/r1', '/r1/a']))
+    expect(storedExpandedPaths(`${PREFIX_DIRECTORY_TREE}w1:/r1:dirs`)).toEqual(['/r1/a'])
 
     setShowHidden(false)
     setTreeRoot('/r2')
 
     await waitFor(() => expect(rowFor('b')).toBeTruthy())
     await waitFor(() => expect(storedListingPaths(`${PREFIX_DIRECTORY_TREE}w1:/r2:dirs`)).toEqual(['/r2']))
-    expect(storedExpandedPaths(`${PREFIX_DIRECTORY_TREE}w1:/r2:dirs`)).toEqual(['/r2'])
-    expect(storedExpandedPaths(`${PREFIX_DIRECTORY_TREE}w1:/r1:dirs`)).toEqual(['/r1', '/r1/a'])
+    expect(storedExpandedPaths(`${PREFIX_DIRECTORY_TREE}w1:/r2:dirs`)).toEqual([])
+    expect(storedExpandedPaths(`${PREFIX_DIRECTORY_TREE}w1:/r1:dirs`)).toEqual(['/r1/a'])
   })
 
   // The restore of the new root replaces the state in the store. A waiting write
@@ -3081,15 +3112,16 @@ describe('DirectoryTree closed directories and persistence', () => {
         }}
       />
     ))
-    await waitFor(() => expect(storedExpandedPaths(r1Key)).toEqual(['/r1']))
+    await waitFor(() => expect(storedListingPaths(r1Key)).toEqual(['/r1']))
 
     handle.expandPath('/r1/a')
     setTreeRoot('/r2')
 
     // At once, before any idle period.
-    expect(storedExpandedPaths(r1Key)).toEqual(['/r1', '/r1/a'])
-    await waitFor(() => expect(storedExpandedPaths(r2Key)).toEqual(['/r2']))
-    expect(storedExpandedPaths(r1Key)).toEqual(['/r1', '/r1/a'])
+    expect(storedExpandedPaths(r1Key)).toEqual(['/r1/a'])
+    await waitFor(() => expect(storedListingPaths(r2Key)).toEqual(['/r2']))
+    expect(storedExpandedPaths(r2Key)).toEqual([])
+    expect(storedExpandedPaths(r1Key)).toEqual(['/r1/a'])
   })
 
   describe('an account switch', () => {
@@ -3098,7 +3130,7 @@ describe('DirectoryTree closed directories and persistence', () => {
     it('writes no waiting state into the namespace of the next account', async () => {
       mockTree()
       const { handle, unmount } = renderWithHandle()
-      await waitFor(() => expect(storedExpandedPaths(storeKey)).toEqual([root]))
+      await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root]))
 
       handle().expandPath(`${root}/src`)
       setStorageAccountForTests('user-b')
@@ -3110,20 +3142,21 @@ describe('DirectoryTree closed directories and persistence', () => {
     it('writes no state of the previous account at idle time', async () => {
       mockTree()
       const { handle } = renderWithHandle()
-      await waitFor(() => expect(storedExpandedPaths(storeKey)).toEqual([root]))
+      await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root]))
 
       handle().expandPath(`${root}/src`)
       setStorageAccountForTests('user-b')
 
       await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root]))
-      expect(storedExpandedPaths(storeKey)).toEqual([root])
+      expect(storedExpandedPaths(storeKey)).toEqual([])
     })
 
     // The tree mirrors an account-scoped key, so it follows the account.
     it('restores the tree that the next account stored', async () => {
       mockTree()
       setStorageAccountForTests('user-b')
-      sessionStorageSet(storeKey, openSrcState(root))
+      localStorageSet(expandedKeyFor(storeKey), [root, `${root}/src`])
+      sessionStorageSet(storeKey, openSrcCache(root))
       setStorageAccountForTests('user-a')
       renderTree({ rootPath: root })
       await waitFor(() => expect(rowFor('src')).toBeTruthy())
@@ -3133,6 +3166,69 @@ describe('DirectoryTree closed directories and persistence', () => {
 
       await waitFor(() => expect(rowFor('lib')).toBeTruthy())
       expect(rowFor('src')!.getAttribute('aria-expanded')).toBe('true')
+    })
+
+    it('restores expanded paths from IndexedDB and fetches fresh listings when sessionStorage is empty', async () => {
+      mockTree()
+      localStorageSet(expandedKeyFor(storeKey), [root, `${root}/src`])
+
+      renderTree({ rootPath: root })
+
+      await waitFor(() => expect(rowFor('lib')).toBeTruthy())
+      expect(rowFor('src')!.getAttribute('aria-expanded')).toBe('true')
+      expect(listDirectory).toHaveBeenCalledWith('w1', expect.objectContaining({ path: root }))
+      expect(listDirectory).toHaveBeenCalledWith('w1', expect.objectContaining({ path: `${root}/src` }))
+    })
+
+    it('keeps subdirectories collapsed when IndexedDB stores an empty expanded list', async () => {
+      mockTree()
+      localStorageSet(expandedKeyFor(storeKey), [])
+
+      renderTree({ rootPath: root })
+
+      await waitFor(() => expect(rowFor('src')).toBeTruthy())
+      expect(rowFor('src')!.getAttribute('aria-expanded')).toBe('false')
+      expect(rowFor('lib')).toBeUndefined()
+    })
+
+    it('isolates IndexedDB expanded paths by worker for the same root path', async () => {
+      mockTree()
+      localStorageSet(`${PREFIX_DIRECTORY_TREE_EXPANDED}w1:${root}:dirs`, [root, `${root}/src`])
+      localStorageSet(`${PREFIX_DIRECTORY_TREE_EXPANDED}w2:${root}:dirs`, [root])
+
+      renderTree({ workerId: 'w2', rootPath: root })
+
+      await waitFor(() => expect(rowFor('src')).toBeTruthy())
+      expect(rowFor('src')!.getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('does not write default root-only expansion rows to IndexedDB on untouched mounts', async () => {
+      mockTree()
+      renderTree({ rootPath: root })
+
+      await waitFor(() => expect(rowFor('src')).toBeTruthy())
+      await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root]))
+      expect(localStorageGet(expandedKeyFor(storeKey))).toBeUndefined()
+    })
+
+    it('syncs peer-tab expansion updates and does not overwrite them on listing refreshes', async () => {
+      mockTree()
+      const { handle } = renderWithHandle()
+      await waitFor(() => expect(rowFor('src')).toBeTruthy())
+      expect(rowFor('src')!.getAttribute('aria-expanded')).toBe('false')
+
+      // Simulate a peer tab expanding `${root}/src` and broadcasting the key.
+      localStorageSet(expandedKeyFor(storeKey), [`${root}/src`])
+      deliverStorageChangeForTests(new Set([
+        storedKeyFor(expandedKeyFor(storeKey))!,
+      ]))
+
+      await waitFor(() => expect(rowFor('src')!.getAttribute('aria-expanded')).toBe('true'))
+
+      // A subsequent listing refresh must not overwrite IndexedDB with stale state.
+      handle().refresh()
+      await waitFor(() => expect(storedListingPaths(storeKey)).toEqual([root, `${root}/src`]))
+      expect(localStorageGet(expandedKeyFor(storeKey))).toEqual([`${root}/src`])
     })
   })
 })

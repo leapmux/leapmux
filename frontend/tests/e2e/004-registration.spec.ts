@@ -29,14 +29,14 @@ test.describe('Worker Registration', () => {
     // used to click no longer exists on any button.
     await createEmptyWorkspaceViaUI(page)
 
-    // Wait for initial load to find the worker
-    await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')
-
-    // Click the refresh button
+    // Wait for initial load to find the worker, then open the worker menu to click Refresh workers.
+    const workerTrigger = page.getByTestId('worker-select-menu-trigger')
+    await expect(workerTrigger).toContainText('Local')
+    await workerTrigger.click()
     await page.getByLabel('Refresh workers').click()
 
     // Worker should still be shown after refresh
-    await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')
+    await expect(workerTrigger).toContainText('Local')
   })
 
   test('should not spin refresh button when selecting a directory', async ({ page, leapmuxServer }) => {
@@ -47,8 +47,9 @@ test.describe('Worker Registration', () => {
     // used to click no longer exists on any button.
     await createEmptyWorkspaceViaUI(page)
 
-    // Wait for initial load to find the worker and directory tree
+    // Wait for initial load to find the worker, then open the folder picker to mount the directory tree.
     await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')
+    await page.getByTestId('choose-primary').click()
     await expect(page.getByTestId('tree-root-node')).toBeVisible()
 
     // Locate the "Refresh directory tree" button's icon

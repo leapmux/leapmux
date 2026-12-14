@@ -1,7 +1,7 @@
 import type { Accessor } from 'solid-js'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { equals } from '@bufbuild/protobuf'
-import { createEffect, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from 'solid-js'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
@@ -9,6 +9,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import { listAllWorkers } from '~/lib/listAllWorkers'
 import { deriveCurrentSshGatewayWorkers } from '~/lib/sshGateways'
+import { resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { resetOnlinePrefetch, shouldPrefetchOnline, workerInfoStore } from '~/stores/workerInfo.store'
 
@@ -16,6 +17,19 @@ export interface WorkerDialogContextOptions {
   exact?: boolean
   preselectedWorkerId?: string
   defaultWorkingDir?: string
+  /**
+   * Whether the context may populate an empty working directory from the
+   * Worker's remembered last launch directory or its home directory.
+   * Defaults to `true` when omitted.
+   */
+  suggestDefaultDir?: boolean | Accessor<boolean>
+  /**
+   * Optional caller-owned per-Worker in-session directory lookup (such as a
+   * draft form's `directoriesByWorker`). When provided, the context reads
+   * per-Worker session memory from this lookup instead of keeping a second
+   * internal map.
+   */
+  readSessionDir?: (workerId: string) => string | undefined
   /** A fixed Worker for one dialog mode. The ordinary selection stays available in other modes. */
   fixedWorkerId?: Accessor<string | undefined>
   /**
@@ -95,6 +109,66 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
   const initialWorkerId = options.singleWorkerId ?? (options.exact ? options.preselectedWorkerId : undefined) ?? ''
   const [selectedWorkerId, setRawWorkerId] = createSignal(initialWorkerId)
   const workerId = () => options.fixedWorkerId?.() ?? selectedWorkerId()
+
+  // Per-session memory of each Worker's working directory for standalone
+  // callers (skipped when the caller owns session memory via `readSessionDir`).
+  const dirsByWorker = new Map<string, string>()
+  const readSessionDir = (wid: string): string | undefined => (
+    options.readSessionDir
+      ? options.readSessionDir(wid)
+      : dirsByWorker.get(wid)
+  )
+  const canSuggestDefaultDir = (): boolean => {
+    if (typeof options.suggestDefaultDir === 'function')
+      return options.suggestDefaultDir()
+    return options.suggestDefaultDir ?? true
+  }
+  const initialDefaultDir = options.defaultWorkingDir ?? ''
+  let awaitingDefaultDir = !initialDefaultDir
+  let userEditedDir = Boolean(initialDefaultDir)
+
+  function resolveDirForWorker(wid: string): { dir: string, awaitingHome: boolean } {
+    if (!wid)
+      return { dir: '', awaitingHome: false }
+    const sessionDir = readSessionDir(wid)
+    if (sessionDir !== undefined)
+      return { dir: sessionDir, awaitingHome: false }
+    if (!canSuggestDefaultDir())
+      return { dir: '', awaitingHome: false }
+    const home = untrack(() => workerInfoStore.getHomeDir(wid))
+    const dir = resolveDefaultWorkerDirectory(wid, home)
+    if (dir)
+      return { dir, awaitingHome: false }
+    return { dir: '', awaitingHome: true }
+  }
+
+  const initialResolution = initialDefaultDir
+    ? { dir: initialDefaultDir, awaitingHome: false }
+    : (initialWorkerId
+        ? resolveDirForWorker(initialWorkerId)
+        : { dir: '', awaitingHome: true })
+  awaitingDefaultDir = initialResolution.awaitingHome
+  const [selectedWorkingDir, setSelectedWorkingDir] = createSignal(initialResolution.dir)
+  const [fixedWorkingDir, setFixedWorkingDir] = createSignal(initialDefaultDir)
+  const workingDir = () => options.fixedWorkerId?.()
+    ? fixedWorkingDir()
+    : selectedWorkingDir()
+  const applyResolvedDir = (wid: string) => {
+    const resolved = resolveDirForWorker(wid)
+    awaitingDefaultDir = resolved.awaitingHome
+    userEditedDir = readSessionDir(wid) !== undefined
+    setSelectedWorkingDir(resolved.dir)
+  }
+  const setWorkingDir = (path: string) => {
+    if (options.fixedWorkerId?.()) {
+      setFixedWorkingDir(path)
+      return
+    }
+    awaitingDefaultDir = false
+    userEditedDir = true
+    setSelectedWorkingDir(path)
+  }
+
   // Wrap the setter so dialogs constructed with singleWorkerId really
   // are locked: a stray setWorkerId('other') would otherwise fire the
   // workerInfo createEffect for an unintended worker and desync any
@@ -111,15 +185,19 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
         }
         setRawWorkerId(id)
       }
-    : setRawWorkerId
-  const [selectedWorkingDir, setSelectedWorkingDir] = createSignal(options.defaultWorkingDir ?? '')
-  const [fixedWorkingDir, setFixedWorkingDir] = createSignal(options.defaultWorkingDir ?? '')
-  const workingDir = () => options.fixedWorkerId?.()
-    ? fixedWorkingDir()
-    : selectedWorkingDir()
-  const setWorkingDir = (path: string) => options.fixedWorkerId?.()
-    ? setFixedWorkingDir(path)
-    : setSelectedWorkingDir(path)
+    : (id: string): void => {
+        const prev = untrack(selectedWorkerId)
+        if (prev === id)
+          return
+        // Never cache an unresolved empty string while waiting for homeDir so
+        // switching away and back still populates the default directory once ready.
+        if (prev && !options.readSessionDir && !awaitingDefaultDir)
+          dirsByWorker.set(prev, untrack(selectedWorkingDir))
+        batch(() => {
+          setRawWorkerId(id)
+          applyResolvedDir(id)
+        })
+      }
   const [workersRefreshing, setWorkersRefreshing] = createSignal(false)
 
   // Owner-scoped disposal guard. A dialog dismissed before listWorkers
@@ -144,16 +222,20 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
       ? online.find(b => b.id === options.preselectedWorkerId)
       : undefined
     const chosen = preferred ?? online[0]
-    if (chosen !== undefined)
-      setWorkerId(chosen.id)
-    // The worker and the directory are ONE choice. A caller that gives both
-    // means "this directory ON THAT MACHINE"; when the machine turns out to
-    // be offline and another is substituted, the directory does not carry
-    // over -- an absolute path is a different place on a different machine,
-    // and the worse case is that it EXISTS there and is the wrong tree.
-    // Clearing it makes the dialog ask, which is the honest question.
-    if (options.preselectedWorkerId && !preferred && options.defaultWorkingDir)
-      setSelectedWorkingDir('')
+    if (chosen === undefined)
+      return
+    const substituted = Boolean(options.preselectedWorkerId && !preferred)
+    batch(() => {
+      setRawWorkerId(chosen.id)
+      // The worker and the directory are ONE choice. A caller that gives both
+      // means "this directory ON THAT MACHINE"; when the machine turns out to
+      // be offline and another is substituted, never carry over the old machine's
+      // path -- switch to the substituted Worker's remembered directory or home
+      // directory instead. Also resolve the default directory for untargeted
+      // opens (no `defaultWorkingDir`).
+      if (substituted || (!untrack(selectedWorkingDir) && awaitingDefaultDir))
+        applyResolvedDir(chosen.id)
+    })
   }
 
   if (useRegistry) {
@@ -219,6 +301,29 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
   // reactively, so a worker swap updates every consumer when the new worker's
   // info lands.
   const getHomeDir = useWorkerHomeDir(workerId)
+
+  // When a Worker had no remembered directory and its homeDir was not cached
+  // yet at open or switch time — or when suggestion eligibility turns true
+  // while the directory is still unset — populate from the remembered directory
+  // or the Worker user's home directory (unless the user already edited it).
+  createEffect(() => {
+    const wid = workerId()
+    const home = getHomeDir()
+    const canSuggest = canSuggestDefaultDir()
+    if (!wid || !canSuggest || options.fixedWorkerId?.())
+      return
+    if (untrack(selectedWorkingDir) || readSessionDir(wid) !== undefined)
+      return
+    if (!awaitingDefaultDir && userEditedDir)
+      return
+    const resolved = resolveDefaultWorkerDirectory(wid, home)
+    if (!resolved) {
+      awaitingDefaultDir = true
+      return
+    }
+    awaitingDefaultDir = false
+    setSelectedWorkingDir(resolved)
+  })
 
   // Idempotent guard for the lazy fleet prefetch. The "already fanned
   // out for this id" set lives at module scope in `workerInfo.store`,

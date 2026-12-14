@@ -1,19 +1,22 @@
 import type { Locator, Page } from '@playwright/test'
 import type { SafeInsets } from './helpers/safeArea'
+import { realpathSync } from 'node:fs'
 import { expect } from '@playwright/test'
 import { NAME_BYTE_LIMIT } from '../../src/generated/contracts/validate'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { accountStorageKey, PREFIX_LAUNCH_DIRECTORY, storageAccountFor } from '../../src/lib/browserStorage'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { holdWorkerReplies } from './helpers/holdWorkerReplies'
 import { withExtraClients } from './helpers/multiClient'
 import { applySimulatedSafeArea } from './helpers/safeArea'
+import { readEntry } from './helpers/storage'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm } from './helpers/terminal'
-import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, expandWorkspaceRow, loginViaToken, openAgentLauncher, openWorkspace, PLATFORM_MOD, selectScratchFolder, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceChildren, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, expandWorkspaceRow, expectPrimaryDirectory, loginViaToken, openAgentLauncher, openWorkspace, PLATFORM_MOD, selectScratchFolder, setWorkingDir, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceChildren, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
-import { createGitRepo } from './helpers/worktree'
+import { createGitRepo, managedWorktreePath } from './helpers/worktree'
 
 for (const colorScheme of ['dark', 'light'] as const) {
   test(`keeps IME text and controls reachable at a 320px viewport in ${colorScheme}`, async ({ page, authenticatedEmptyWorkspace }) => {
@@ -168,8 +171,10 @@ test('focuses Terminal configuration from both keyboard entry points and selects
     const label = workspaceRow(page, workspaceId).getByTestId('workspace-title').locator('..')
     await label.press('Shift+F10')
     await page.getByRole('menuitem', { name: 'New terminal...', exact: true }).press('Enter')
-    const worker = launcher.getByTestId('worker-select-menu-trigger')
-    await expect(worker).toBeFocused()
+    // With a default Worker home directory (or remembered directory), the
+    // terminal launcher is immediately ready and focuses the launch button.
+    await expect(open).toBeEnabled()
+    await expect(open).toBeFocused()
     const pathInput = launcher.getByPlaceholder('Enter path...')
     if (!await pathInput.isVisible()) {
       const choosePrimary = launcher.getByTestId('choose-primary')
@@ -544,7 +549,7 @@ test('shows Pinned and Recent inline when no folder is selected and inside the f
   await clickBranchMenuItem(page, branchRow, 'Pin checkout')
   await expect(branchRow.getByLabel('Pinned')).toBeVisible()
 
-  // Opening a new draft from the active tab inherits its folder, so Pinned/Recent live inside the folder chip popover.
+  // Opening a new untargeted draft defaults to the Worker's home (or remembered) folder, so Pinned/Recent live inside the folder chip popover.
   await page.locator('[data-testid="new-tab-button"]:visible').first().click()
   const launcher = visibleLauncher(page)
   await waitForWorker(page)
@@ -562,4 +567,41 @@ test('shows Pinned and Recent inline when no folder is selected and inside the f
   await expect(launcher.getByTestId('primary-directory')).toHaveCount(0)
   await expect(launcher.getByTestId('launcher-quick-folders')).toBeVisible()
   await expect(launcher.getByTestId('launcher-pinned-folders')).toBeVisible()
+})
+
+test('defaults untargeted launcher to Worker homeDir, remembers selected folder across worktree launches, and never auto-remaps worktrees', async ({ page, leapmuxServer, authenticatedEmptyWorkspace }) => {
+  void authenticatedEmptyWorkspace
+  const repoDir = createGitRepo(leapmuxServer.dataDir, 'issue-773-repo')
+  const launcher = visibleLauncher(page)
+  await waitForWorker(page)
+
+  // 1. With no remembered directory, untargeted launcher selects the Worker user's home directory.
+  await expectPrimaryDirectory(launcher, realpathSync(leapmuxServer.agentEnv.HOME!))
+
+  // 2. Select a Git repo, choose "Create new worktree", and launch an Agent.
+  await setWorkingDir(page, repoDir)
+  await chooseGitMode(page, 'Create new worktree')
+  const branch = 'feat-773'
+  await launcher.getByPlaceholder('feature-branch').fill(branch)
+  await launcher.getByTestId('launch-agent').click()
+  await expect(launcher).toHaveCount(0)
+  await waitForActiveTabContext(page)
+
+  // Verify IndexedDB remembered the selected repo (not the created worktree path).
+  const account = storageAccountFor(new URL(leapmuxServer.hubUrl).origin, leapmuxServer.adminUserId)
+  const storedKey = accountStorageKey(account, `${PREFIX_LAUNCH_DIRECTORY}${leapmuxServer.workerId}`)
+  await expect.poll(async () => (await readEntry(page, storedKey))?.v).toBe(repoDir)
+
+  // 3. Reopen the launcher untargeted while on the worktree tab: must restore
+  //    the remembered selected folder (`repoDir`), not the worktree tab's path.
+  const reopened = await openAgentLauncher(page)
+  await expectPrimaryDirectory(reopened, repoDir)
+
+  // 4. Explicitly selecting the linked worktree path must NOT auto-remap it
+  //    back to `repoDir`.
+  const worktreeDir = managedWorktreePath(repoDir, branch)
+  await setWorkingDir(page, worktreeDir)
+  await expect(reopened.getByTestId('git-mode-trigger')).toBeVisible()
+  await expectPrimaryDirectory(reopened, worktreeDir)
+  await closeDraftTab(page)
 })

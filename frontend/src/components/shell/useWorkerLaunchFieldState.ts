@@ -14,6 +14,7 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { useLaunchLocation } from './LaunchDirectories'
 import { useActionRef } from './launcherHelpers'
 import { useLaunchParentDraft } from './TabParentPicker'
+import { canSuggestLaunchDirectory } from './useLauncher'
 
 export interface WorkerLaunchFieldStateOptions {
   launch: Accessor<CheckoutLaunchBinding>
@@ -61,6 +62,8 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
           || !!launch.draft.origin.exact
           || hasMeaningfulFormContent(launch.draft.forms, launch.draft.origin, launch.mode)
       },
+      suggestDefaultDir: () => canSuggestLaunchDirectory(launch),
+      readSessionDir: wid => form.directoriesByWorker[wid]?.workingDir,
       ...(opts.fixedWorkerId
         ? { fixedWorkerId: opts.fixedWorkerId }
         : {}),
@@ -72,12 +75,11 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
           gitMode: { initialIntent: form.git },
         }
       : {}),
-    pathInfo: initialPathInfoSeed
-      ? { seed: initialPathInfoSeed }
-      : {
-          remapWorktreeRoot: true,
-          canRemapWorktreeRoot: () => form.directoryChoice === 'suggested',
-        },
+    ...(initialPathInfoSeed
+      ? {
+          pathInfo: { seed: initialPathInfoSeed },
+        }
+      : {}),
   })
   const { submit: { submitting, pending, error, setError, run }, gitMode, pathInfo } = dialog
   const worker = useLaunchLocation(launch, dialog)

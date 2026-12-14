@@ -120,6 +120,7 @@ test.describe('workspace navigation', () => {
       const launcher = visibleLauncher(page)
       await waitForWorker(page)
       await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
+      await launcher.getByTestId('choose-primary').click()
       const pathInput = launcher.getByPlaceholder('Enter path...')
       await expect(pathInput).toBeVisible()
       await pathInput.fill(leapmuxServer.dataDir)

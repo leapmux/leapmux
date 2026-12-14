@@ -871,6 +871,59 @@ describe('MarkdownEditor draft saves', () => {
     expect((await loadDraft(CONTROL_KEY)).content).toBe('the control document')
     expect((await loadDraft(AGENT_KEY)).content).toBe('the agent document')
   })
+
+  it('flushes an unsaved draft immediately on pagehide before the 500ms debounce fires', async () => {
+    const composer = await mountComposer(AGENT_KEY)
+    composer.type('typed right before reload')
+    // Neither Milkdown's 200ms listener nor the 500ms draft debounce has fired yet.
+    expect((await loadDraft(AGENT_KEY)).content).toBe('')
+
+    window.dispatchEvent(new Event('pagehide'))
+    await flushStorageWrites()
+
+    expect((await loadDraft(AGENT_KEY)).content).toBe('typed right before reload')
+  })
+
+  it('does not re-save a sent draft on pagehide after submission clears the editor', async () => {
+    const composer = await mountComposer(AGENT_KEY)
+    composer.type('sent before hide')
+    const sent = composer.send()
+    composer.finishSend()
+    await sent
+    await flushStorageWrites()
+
+    window.dispatchEvent(new Event('pagehide'))
+    await flushStorageWrites()
+
+    expect((await loadDraft(AGENT_KEY)).content).toBe('')
+  })
+
+  it('flushes pending markdown via onMarkdownChange on pagehide when no draft key is set', async () => {
+    let type: ((text: string) => void) | undefined
+    const reported: string[] = []
+    render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          onSend={() => {}}
+          onMarkdownChange={md => reported.push(md)}
+          imperative={{
+            insertRef: (fn) => { type = fn },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(type).toBeTypeOf('function'))
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'Date'],
+    })
+
+    type?.('launcher draft before reload')
+    expect(reported).toEqual([])
+
+    window.dispatchEvent(new Event('pagehide'))
+    expect(reported.map(md => md.trim())).toEqual(['launcher draft before reload'])
+  })
 })
 
 /**

@@ -14,10 +14,10 @@ import { draftAttachmentKey, getAttachments, setAttachments } from '~/components
 import { showInfoToast, showWarningNotificationToast, showWarnToast } from '~/components/common/Toast'
 import { readStickyGitMode, rememberStickyGitMode } from '~/components/workspace/workspaceStartPoint'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { initialIntentForMode } from '~/hooks/useGitModeState'
-import { localStorageLoad, localStorageStore, PREFIX_LAUNCH_DIRECTORY, storageAccountId } from '~/lib/browserStorage'
+import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import { formatErrorMessage } from '~/lib/errors'
 import { parentDirectory } from '~/lib/paths'
+import { rememberLastWorkerDirectory, resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import {
   draftCheckoutPinId,
   FORM_LAUNCH_MODES,
@@ -57,10 +57,17 @@ export function newTabBlockedReason(id: string, writable: boolean, projected: (i
   return undefined
 }
 
-export function resolveLaunchSeed(target: NewTabTarget, active: (Pick<Tab, 'workerId' | 'workingDir'> & Pick<FileTab, 'filePath'>) | undefined) {
-  const directory = active?.workingDir || (active?.filePath
-    ? parentDirectory(active.filePath)
-    : '')
+export function resolveLaunchSeed(
+  target: NewTabTarget,
+  active: (Pick<Tab, 'workerId' | 'workingDir'> & Pick<FileTab, 'filePath'>) | undefined,
+  opts?: { inheritWorkingDir?: boolean },
+) {
+  const inheritWorkingDir = opts?.inheritWorkingDir ?? true
+  const directory = inheritWorkingDir
+    ? (active?.workingDir || (active?.filePath
+        ? parentDirectory(active.filePath)
+        : ''))
+    : ''
   return {
     ...target,
     workerId: target.workerId || active?.workerId || '',
@@ -131,6 +138,8 @@ export function useLauncher(opts: LauncherOptions) {
     terminalId: string
     draftId: string
     generation: number
+    /** Selected directory to remember on confirmation when creating a worktree. */
+    selectedDir?: string
   }[]>([])
   const [confirmation, setConfirmation] = createSignal<{ message: string, action: () => void, generation: number }>()
   interface UndoDiscardEntry {
@@ -312,9 +321,13 @@ export function useLauncher(opts: LauncherOptions) {
     const tab = displayed?.kind === 'crdt'
       ? displayed.tab
       : undefined
+    // Untargeted Agent/Terminal launcher opens do not inherit the active tab's
+    // working directory (they use the Worker's remembered directory or homeDir).
+    // Browser drafts have no folder picker, so they keep the active checkout's
+    // workingDir for WorkspaceTabTree grouping and openAgentOnBranch.
     const seed = {
       ...target,
-      ...resolveLaunchSeed(target, tab),
+      ...resolveLaunchSeed(target, tab, { inheritWorkingDir: mode === 'browser' }),
       ...(tab?.id && !target.parentTabId
         ? { focusedTabId: tab.id }
         : {}),
@@ -323,6 +336,11 @@ export function useLauncher(opts: LauncherOptions) {
       mode,
     }
     const d = drafts.openDraft(seed, tabs, active?.id)
+    if (mode !== 'browser' && !target.workingDir) {
+      const browserWorkingDir = resolveLaunchSeed(target, tab).workingDir
+      if (browserWorkingDir)
+        drafts.editForm(d.id, 'browser', { workingDir: browserWorkingDir }, false)
+    }
     const sticky = readStickyGitMode(target.stickyKey)
     if (sticky !== undefined && (d.mode === 'agent' || d.mode === 'terminal')) {
       drafts.editForm(d.id, d.mode, {
@@ -451,7 +469,7 @@ export function useLauncher(opts: LauncherOptions) {
   // hydrated checkout and the live status, in either arrival order.
   createEffect(() => {
     const pending = pendingDirectories()
-    const waiting = pending.filter(({ workerId, terminalId, draftId, generation }) => {
+    const waiting = pending.filter(({ workerId, terminalId, draftId, generation, selectedDir }) => {
       if (generation !== drafts.generation())
         return false
       const tab = view.getTerminalTab(terminalId)
@@ -462,8 +480,9 @@ export function useLauncher(opts: LauncherOptions) {
       const meta = opts.metadata.get(terminalId)
       if (!meta?.hydrated || tab.status !== TerminalStatus.READY)
         return true
-      if (meta.workingDir)
-        void localStorageStore(`${PREFIX_LAUNCH_DIRECTORY}${workerId}`, meta.workingDir)
+      const rememberedDir = selectedDir || meta.workingDir
+      if (rememberedDir)
+        rememberLastWorkerDirectory(workerId, rememberedDir)
       return false
     })
     if (waiting.length !== pending.length)
@@ -542,9 +561,17 @@ export function useLauncher(opts: LauncherOptions) {
             return
           drafts.update(targetDraft.id, { phase: 'published' })
           input?.onCommitted?.(receipt, current, primaryDirectory)
+          const checkoutForm = mode === 'agent' || mode === 'terminal'
+            ? targetDraft.forms[mode]
+            : undefined
+          // When creating a new worktree, remember the folder the user selected
+          // in the picker rather than the newly created worktree path.
+          const worktreeBaseDir = checkoutForm?.git?.mode === GitMode.CreateWorktree && checkoutForm.workingDir
+            ? checkoutForm.workingDir
+            : undefined
           if (primaryDirectory) {
             setPendingDirectories(rows => rows.filter(row => row.workerId !== workerId))
-            void localStorageStore(`${PREFIX_LAUNCH_DIRECTORY}${workerId}`, primaryDirectory)
+            rememberLastWorkerDirectory(workerId, worktreeBaseDir ?? primaryDirectory)
           }
           else if (mode === 'terminal' && receipt.tab) {
             const terminalId = receipt.tab.tabId
@@ -555,17 +582,19 @@ export function useLauncher(opts: LauncherOptions) {
                 terminalId,
                 draftId: targetDraft.id,
                 generation,
+                ...(worktreeBaseDir !== undefined
+                  ? { selectedDir: worktreeBaseDir }
+                  : {}),
               },
             ])
           }
-          if (mode === 'agent' || mode === 'terminal') {
-            const targetForm = targetDraft.forms[mode]
-            if (targetForm.git) {
+          if (checkoutForm) {
+            if (checkoutForm.git) {
               const stickyKey = submitOpts?.stickyGitKey
-                ?? (targetForm.workingDir === targetDraft.origin.workingDir && targetForm.workerId === targetDraft.origin.workerId
+                ?? (checkoutForm.workingDir === targetDraft.origin.workingDir && checkoutForm.workerId === targetDraft.origin.workerId
                   ? targetDraft.origin.stickyKey
                   : undefined)
-              rememberStickyGitMode(stickyKey, targetForm.git.mode)
+              rememberStickyGitMode(stickyKey, checkoutForm.git.mode)
             }
           }
         },
@@ -734,15 +763,26 @@ export function useLauncher(opts: LauncherOptions) {
 
 export type Launcher = ReturnType<typeof useLauncher>
 
-export async function loadLaunchDirectory(binding: CheckoutLaunchBinding, workerId: string, signal?: AbortSignal) {
-  const canSuggest = () => binding.form.workerId === workerId
-    && binding.form.directoryChoice === 'suggested'
-    && !binding.form.workingDir
+/** Whether `binding` is eligible to auto-suggest a default launch directory. */
+export function canSuggestLaunchDirectory(binding: CheckoutLaunchBinding): boolean {
+  return binding.form.directoryChoice === 'suggested'
     && !(binding.mode === 'agent' && binding.form.scratch)
-  if (!workerId || !canSuggest())
+    && !binding.draft.origin.showInventory
+}
+
+/**
+ * Populate a suggested working directory on `binding` for `workerId`: prefer
+ * the Worker's remembered last launch directory in IndexedDB, falling back to
+ * the Worker user's `homeDir` when none is stored.
+ */
+export function loadLaunchDirectory(
+  binding: CheckoutLaunchBinding,
+  workerId: string,
+  homeDir = '',
+): void {
+  if (!workerId || binding.form.workerId !== workerId || binding.form.workingDir || !canSuggestLaunchDirectory(binding))
     return
-  const account = storageAccountId()
-  const path = await localStorageLoad<string>(`${PREFIX_LAUNCH_DIRECTORY}${workerId}`)
-  if (typeof path === 'string' && path && !signal?.aborted && storageAccountId() === account && canSuggest())
+  const path = resolveDefaultWorkerDirectory(workerId, homeDir)
+  if (path)
     binding.edit({ workingDir: path }, false)
 }

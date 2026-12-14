@@ -533,6 +533,7 @@ async function captureDialogsAndMenus(
   page: Page,
   theme: 'light' | 'dark',
   wsMain: string,
+  primaryDirectory: string,
   extraDirectory: string,
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
@@ -752,6 +753,13 @@ async function captureDialogsAndMenus(
     }
     await page.setViewportSize(viewport)
     await page.waitForTimeout(150)
+    // Untargeted opens default to the Worker's homeDir; select the demo git repo
+    // so new-agent-dialog and launcher-git-options show Git mode controls.
+    await launcher.getByTestId('choose-primary').click()
+    const primaryPath = launcher.getByPlaceholder('Enter path...')
+    await primaryPath.fill(primaryDirectory)
+    await primaryPath.press('Enter')
+    await launcher.getByRole('button', { name: 'Use folder', exact: true }).click()
     const content = launcher.locator(':scope > div').first()
     const launcherClip = async (popover?: { locator: Locator, name: string }) => {
       await launcher.evaluate(element => element.scrollTo(0, 0))
@@ -2882,9 +2890,9 @@ async function main(): Promise<void> {
 
       if (plan.groups.has('dialogs')) {
         console.log('Capturing light mode dialogs, menus and popovers ...')
-        await captureDialogsAndMenus(page, 'light', wsMain, repos.telemetryRepo, recordedClips)
+        await captureDialogsAndMenus(page, 'light', wsMain, repos.paymentsMain, repos.telemetryRepo, recordedClips)
         console.log('Capturing dark mode dialogs, menus and popovers ...')
-        await captureDialogsAndMenus(page, 'dark', wsMain, repos.telemetryRepo, recordedClips)
+        await captureDialogsAndMenus(page, 'dark', wsMain, repos.paymentsMain, repos.telemetryRepo, recordedClips)
       }
 
       if (plan.groups.has('input-queue')) {

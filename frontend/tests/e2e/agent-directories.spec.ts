@@ -175,7 +175,7 @@ test('opens a one-folder worktree on the explicitly selected Worker', async ({ p
     if (await confirm.isVisible())
       await confirm.getByRole('button', { name: 'Continue' }).click()
     await expect(form.getByTestId('worker-select-menu-trigger')).toContainText(workerName)
-    await expect(form.getByTestId('primary-directory')).toHaveCount(0)
+    await expectPrimaryDirectory(form, realpathSync(other.server.agentEnv.HOME!))
     await setWorkingDir(page, repo)
     await chooseGitMode(page, 'Create new worktree')
     const branch = 'override-worktree'

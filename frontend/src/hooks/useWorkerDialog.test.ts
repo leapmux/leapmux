@@ -62,30 +62,25 @@ beforeEach(() => {
   // three cases asserting behaviour under an input production cannot produce.
   //
   // Every probe is covered, not just the first: a test that only spells out one
-  // response still probes again whenever the dialog re-runs (a remap switching
-  // the path to the canonical repoRoot is exactly that). Cases that care about a
-  // specific payload keep overriding with mockResolvedValueOnce.
+  // response still probes again whenever the dialog changes Worker or directory.
+  // Cases that care about a specific payload keep overriding with mockResolvedValueOnce.
   getGitInfo.mockResolvedValue(gitResp())
 })
 
 describe('useWorkerDialog', () => {
-  it('keeps an explicit choice made after the picker opened without a path', async () => {
-    getGitInfo.mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, repoRoot: '/main' }))
+  it('keeps an explicit worktree choice without remapping it to the main repository root', async () => {
+    getGitInfo.mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, repoRoot: '/main', mainWorktreeRoot: '/main' }))
     await createRoot(async (dispose) => {
       onTestFinished(dispose)
-      let exact = false
       const { worker } = useWorkerDialog({
         worker: {
           singleWorkerId: 'w1',
-          get exact() { return exact },
         },
-        pathInfo: { remapWorktreeRoot: true },
       })
-      exact = true
-      worker.setWorkingDir('/selected')
+      worker.setWorkingDir('/selected-worktree')
       await settle()
       expect(getGitInfo).toHaveBeenCalled()
-      expect(worker.workingDir()).toBe('/selected')
+      expect(worker.workingDir()).toBe('/selected-worktree')
     })
   })
 
@@ -162,22 +157,25 @@ describe('useWorkerDialog', () => {
     })
   })
 
-  it('reroutes the working dir on the first worktree-root probe when pathInfo.remapWorktreeRoot=true', async () => {
+  it('does not auto-remap a worktree root to the main repo root', async () => {
     getGitInfo.mockResolvedValueOnce(gitResp({
       isGitRepo: true,
       isRepoRoot: false,
       isWorktreeRoot: true,
       repoRoot: '/parent',
+      mainWorktreeRoot: '/parent',
       repoDirName: 'parent',
     }))
     await createRoot(async (dispose) => {
       onTestFinished(dispose)
-      const { worker } = useWorkerDialog({
+      const { worker, pathInfo } = useWorkerDialog({
         worker: { singleWorkerId: 'w1', defaultWorkingDir: '/wt' },
-        pathInfo: { remapWorktreeRoot: true },
       })
       await settle()
-      expect(worker.workingDir()).toBe('/parent')
+      expect(worker.workingDir()).toBe('/wt')
+      expect(pathInfo.info().isWorktreeRoot).toBe(true)
+      expect(pathInfo.info().repoRoot).toBe('/parent')
+      expect(pathInfo.showGitOptions()).toBe(true)
     })
   })
 
@@ -251,7 +249,7 @@ describe('useWorkerDialog', () => {
     })
   })
 
-  it('leaves the working dir pinned to the caller-provided path when pathInfo.remapWorktreeRoot=false', async () => {
+  it('leaves the working dir pinned to the caller-provided worktree path', async () => {
     getGitInfo.mockResolvedValueOnce(gitResp({
       isGitRepo: true,
       isRepoRoot: false,
@@ -263,7 +261,6 @@ describe('useWorkerDialog', () => {
       onTestFinished(dispose)
       const { worker } = useWorkerDialog({
         worker: { singleWorkerId: 'w1', defaultWorkingDir: '/wt' },
-        // Default: no remap.
       })
       await settle()
       expect(worker.workingDir()).toBe('/wt')

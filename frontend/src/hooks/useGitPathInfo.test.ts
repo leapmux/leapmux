@@ -205,51 +205,35 @@ describe('useGitPathInfo', () => {
     })
   })
 
-  it.each(['no-op', 'same-path'] as const)('publishes a worktree snapshot after a %s remap callback', async (behavior) => {
-    getGitInfo
-      .mockResolvedValueOnce(gitResp({
-        isRepoRoot: false,
-        isWorktreeRoot: true,
-        repoRoot: '/repo',
-        currentBranch: 'feature',
-      }))
-      .mockResolvedValueOnce(gitResp({
-        isRepoRoot: false,
-        isWorktreeRoot: true,
-        repoRoot: '/repo',
-        currentBranch: 'other-feature',
-      }))
+  it('publishes worktree root metadata without altering the queried path', async () => {
+    getGitInfo.mockResolvedValueOnce(gitResp({
+      isRepoRoot: false,
+      isWorktreeRoot: true,
+      repoRoot: '/repo',
+      mainWorktreeRoot: '/repo',
+      currentBranch: 'feature',
+    }))
     await createRoot(async (dispose) => {
       onTestFinished(dispose)
       const [workerId] = createSignal('A')
-      const [path, setPath] = createSignal('/wt')
-      const remap = vi.fn(() => {
-        if (behavior === 'same-path')
-          setPath(path())
-      })
-      const info = useGitPathInfo(workerId, path, { remapWorktreeRoot: remap })
+      const [path] = createSignal('/wt')
+      const info = useGitPathInfo(workerId, path)
       await flush()
-      expect(remap).toHaveBeenCalledExactlyOnceWith('/repo')
       expect(getGitInfo).toHaveBeenCalledTimes(1)
-      expect(info.info().currentBranch).toBe('feature')
+      expect(path()).toBe('/wt')
       expect(info.info().isWorktreeRoot).toBe(true)
+      expect(info.info().repoRoot).toBe('/repo')
+      expect(info.info().currentBranch).toBe('feature')
       expect(info.showGitOptions()).toBe(true)
-
-      setPath('/other-wt')
-      await flush()
-      expect(getGitInfo).toHaveBeenCalledTimes(2)
-      expect(remap).toHaveBeenCalledTimes(1)
-      expect(info.info().currentBranch).toBe('other-feature')
     })
   })
 
-  it('discards a first worktree probe after the owner is disposed', async () => {
+  it('discards a worktree probe that resolves after the owner is disposed', async () => {
     const probe = deferred<GetGitInfoResponse>()
     getGitInfo.mockReturnValueOnce(probe.promise)
-    const remap = vi.fn()
     await createRoot(async (dispose) => {
       onTestFinished(dispose)
-      const info = useGitPathInfo(() => 'A', () => '/wt', { remapWorktreeRoot: remap })
+      const info = useGitPathInfo(() => 'A', () => '/wt')
       await flush()
       expect(getGitInfo).toHaveBeenCalledTimes(1)
       dispose()
@@ -260,216 +244,7 @@ describe('useGitPathInfo', () => {
         currentBranch: 'stale',
       }))
       await flush()
-      expect(remap).not.toHaveBeenCalled()
       expect(info.info().currentBranch).toBe('')
-    })
-  })
-
-  it('fires the remapWorktreeRoot option once with repo root when first probe lands on a worktree', async () => {
-    getGitInfo
-      .mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, isRepoRoot: false, repoRoot: '/main/repo' }))
-      .mockResolvedValueOnce(gitResp({ isWorktreeRoot: false, isRepoRoot: true, repoRoot: '/main/repo' }))
-    const remap = vi.fn<(p: string) => void>()
-    await createRoot(async (dispose) => {
-      onTestFinished(dispose)
-      const [workerId, setWorkerId] = createSignal('')
-      const [path, setPath] = createSignal('/main/repo-worktrees/feature')
-      remap.mockImplementation(setPath)
-      useGitPathInfo(workerId, path, { remapWorktreeRoot: remap })
-      setWorkerId('A')
-      await flush()
-      expect(remap).toHaveBeenCalledTimes(1)
-      expect(remap).toHaveBeenCalledWith('/main/repo')
-      // Second probe lands on the canonical repo root — remap must
-      // NOT fire again (it's one-shot, and the firstProbeSeen flag controls it).
-      expect(getGitInfo).toHaveBeenCalledTimes(2)
-      expect(remap).toHaveBeenCalledTimes(1)
-    })
-  })
-
-  it('skips the wasted setInfo so info() never paints the worktree-scoped branch when the remapWorktreeRoot option is set', async () => {
-    // Regression guard: an earlier impl wrote the worktree's
-    // currentBranch into info() before the remap-triggered second
-    // probe overwrote it, so consumers saw the worktree branch flash
-    // for one render before the canonical repo root's branch landed.
-    // The fix skips the setInfo on the first probe when a remap is
-    // about to redirect the path. Verify the dialog never observes
-    // the worktree branch in info().
-    const wtProbe = deferred<GetGitInfoResponse>()
-    const rootProbe = deferred<GetGitInfoResponse>()
-    getGitInfo
-      .mockReturnValueOnce(wtProbe.promise)
-      .mockReturnValueOnce(rootProbe.promise)
-    const remap = vi.fn<(p: string) => void>()
-    const seen: string[] = []
-    await createRoot(async (dispose) => {
-      onTestFinished(dispose)
-      const [workerId, setWorkerId] = createSignal('')
-      const [path, setPath] = createSignal('/main/repo-worktrees/feature')
-      remap.mockImplementation(setPath)
-      const info = useGitPathInfo(workerId, path, { remapWorktreeRoot: remap })
-      createEffect(() => {
-        seen.push(info.info().currentBranch)
-      })
-      setWorkerId('A')
-      // First probe (worktree) lands.
-      wtProbe.resolve(gitResp({
-        isWorktreeRoot: true,
-        isRepoRoot: false,
-        repoRoot: '/main/repo',
-        currentBranch: 'worktree-feature',
-      }))
-      await flush()
-      expect(getGitInfo).toHaveBeenCalledTimes(2)
-      expect(seen).toEqual([''])
-      expect(info.info().currentBranch).toBe('')
-      expect(info.showGitOptions()).toBe(false)
-      // Second probe (repo root) lands.
-      rootProbe.resolve(gitResp({
-        isWorktreeRoot: false,
-        isRepoRoot: true,
-        repoRoot: '/main/repo',
-        currentBranch: 'main',
-      }))
-      await flush()
-      // The first observed branch is the initial empty string (from
-      // EMPTY_INFO). The next non-empty value must be 'main' (repo
-      // root) — never 'worktree-feature'.
-      expect(seen[0]).toBe('')
-      expect(seen).not.toContain('worktree-feature')
-      expect(info.info().currentBranch).toBe('main')
-    })
-  })
-
-  it('does not call the remapWorktreeRoot option when first probe is a regular repo root', async () => {
-    getGitInfo.mockResolvedValueOnce(gitResp({ isWorktreeRoot: false, isRepoRoot: true, repoRoot: '/repo' }))
-    const remap = vi.fn<(p: string) => void>()
-    await createRoot(async (dispose) => {
-      onTestFinished(dispose)
-      const [workerId, setWorkerId] = createSignal('')
-      const [path] = createSignal('/repo')
-      useGitPathInfo(workerId, path, { remapWorktreeRoot: remap })
-      setWorkerId('A')
-      await flush()
-      expect(remap).not.toHaveBeenCalled()
-    })
-  })
-
-  it('does NOT call the remapWorktreeRoot option when isWorktreeRoot=true but repoRoot is empty', async () => {
-    // Defensive guard: a malformed probe response shouldn't trigger a
-    // remap to "" (which would collapse the dialog's path back to empty
-    // and re-probe an empty wid/path no-op).
-    getGitInfo.mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, isRepoRoot: false, repoRoot: '' }))
-    const remap = vi.fn<(p: string) => void>()
-    await createRoot(async (dispose) => {
-      onTestFinished(dispose)
-      const [workerId, setWorkerId] = createSignal('')
-      const [path] = createSignal('/some/path')
-      useGitPathInfo(workerId, path, { remapWorktreeRoot: remap })
-      setWorkerId('A')
-      await flush()
-      expect(remap).not.toHaveBeenCalled()
-    })
-  })
-
-  it('keeps the remapWorktreeRoot option one-shot even when a later probe also returns isWorktreeRoot=true', async () => {
-    // The firstProbeSeen flag controls the remap. Once the first
-    // probe lands (worktree or not), subsequent worktree-root probes
-    // must NOT fire it again — otherwise a worker/path switch could
-    // spuriously rewrite the user's chosen working dir.
-    getGitInfo
-      .mockResolvedValueOnce(gitResp({ isWorktreeRoot: false, isRepoRoot: true, repoRoot: '/repo' }))
-      .mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, isRepoRoot: false, repoRoot: '/other' }))
-    const remap = vi.fn<(p: string) => void>()
-    await createRoot(async (dispose) => {
-      onTestFinished(dispose)
-      const [workerId, setWorkerId] = createSignal('')
-      const [path, setPath] = createSignal('/repo')
-      useGitPathInfo(workerId, path, { remapWorktreeRoot: remap })
-      setWorkerId('A')
-      await flush()
-      expect(remap).not.toHaveBeenCalled()
-      setPath('/other-worktree')
-      await flush()
-      // firstProbeSeen is already true for this worker, so a later path that
-      // resolves to a worktree root must not trigger remapping.
-      expect(remap).not.toHaveBeenCalled()
-    })
-  })
-
-  it('resets firstProbeSeen when workerId swaps to a different non-empty value so the new worker gets its own remap-on-first-probe', async () => {
-    // Regression: firstProbeSeen only reset when workerId/path cycled
-    // empty, so a useWorkerDialog-wrapped dialog whose user picks a
-    // different non-empty worker silently lost the remap. The new
-    // worker may resolve the same path to a worktree root the old one
-    // didn't, and the user has NOT manually adjusted the path (they
-    // swapped workers, not paths) — so the new worker deserves the
-    // same first-probe-remap treatment.
-    getGitInfo
-      .mockResolvedValueOnce(gitResp({ isWorktreeRoot: false, isRepoRoot: true, repoRoot: '/repo-A' }))
-      .mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, isRepoRoot: false, repoRoot: '/repo-B-main' }))
-    const remap = vi.fn<(p: string) => void>()
-    await createRoot(async (dispose) => {
-      onTestFinished(dispose)
-      const [workerId, setWorkerId] = createSignal('A')
-      const [path] = createSignal('/some/path')
-      useGitPathInfo(workerId, path, { remapWorktreeRoot: remap })
-      await flush()
-      // First probe on worker A — regular repo root, no remap call.
-      expect(remap).not.toHaveBeenCalled()
-      // Worker swap to B; B's probe lands on a worktree root and the
-      // remap MUST fire (pre-fix it would have been silently skipped).
-      setWorkerId('B')
-      await flush()
-      expect(remap).toHaveBeenCalledTimes(1)
-      expect(remap).toHaveBeenCalledWith('/repo-B-main')
-    })
-  })
-
-  it('keeps the firstProbeSeen flag set across path changes on the SAME worker (does not steal user input)', async () => {
-    // The flag only resets on empty cycle OR worker swap. A path
-    // change on the same worker is a user-driven navigation that must
-    // NOT trigger a re-remap; doing so would yank the input back to
-    // the canonical repo root every time the user pasted a subdir.
-    getGitInfo
-      .mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, isRepoRoot: false, repoRoot: '/repo' }))
-      .mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, isRepoRoot: false, repoRoot: '/repo' }))
-    const remap = vi.fn<(p: string) => void>()
-    await createRoot(async (dispose) => {
-      onTestFinished(dispose)
-      const [workerId] = createSignal('A')
-      const [path, setPath] = createSignal('/wt-1')
-      useGitPathInfo(workerId, path, { remapWorktreeRoot: remap })
-      await flush()
-      expect(remap).toHaveBeenCalledTimes(1)
-      // Path swap on same worker — no re-remap.
-      setPath('/wt-2')
-      await flush()
-      expect(remap).toHaveBeenCalledTimes(1)
-    })
-  })
-
-  it('resets firstProbeSeen after workerId/path goes empty so a re-mount can fire remap again', async () => {
-    getGitInfo
-      .mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, isRepoRoot: false, repoRoot: '/main/repo' }))
-      .mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, isRepoRoot: false, repoRoot: '/other/repo' }))
-    const remap = vi.fn<(p: string) => void>()
-    await createRoot(async (dispose) => {
-      onTestFinished(dispose)
-      const [workerId] = createSignal('A')
-      const [path, setPath] = createSignal('/main/wt')
-      useGitPathInfo(workerId, path, { remapWorktreeRoot: remap })
-      await flush()
-      expect(remap).toHaveBeenCalledTimes(1)
-      expect(remap).toHaveBeenCalledWith('/main/repo')
-      // Path cycles to empty — flag resets. Next non-empty probe
-      // counts as a fresh first probe.
-      setPath('')
-      await flush()
-      setPath('/other/wt')
-      await flush()
-      expect(remap).toHaveBeenCalledTimes(2)
-      expect(remap).toHaveBeenLastCalledWith('/other/repo')
     })
   })
 
@@ -862,10 +637,8 @@ describe('useGitPathInfo attached branch identity', () => {
     }))
     await createRoot(async (dispose) => {
       onTestFinished(dispose)
-      const remap = vi.fn()
-      const result = useGitPathInfo(() => 'worker', () => '/checkout', { remapWorktreeRoot: remap })
+      const result = useGitPathInfo(() => 'worker', () => '/checkout')
       await flush()
-      expect(remap).not.toHaveBeenCalled()
       expect(result.info().repoRoot).toBe('/repo.git')
       expect(result.info().attachedBranch).toBe('feature')
       expect(result.showGitOptions()).toBe(true)

@@ -137,10 +137,11 @@ func TestGitOps_RemoveWorktreeBlocksLiveTabInNestedRepoAndInheritedFileTab(t *te
 	})
 	require.NoError(t, err)
 
-	// RIPPLE-1: countLiveTabsInWorktree must detect nested-repo live tab and Force removal must still refuse.
-	count, err := svc.countLiveTabsInWorktree(ctx, wt)
+	// RIPPLE-1: liveWorktreeUsage must detect nested-repo live tab and Force removal must still refuse.
+	usage, err := svc.liveWorktreeUsage(ctx, wt)
 	require.NoError(t, err)
-	assert.Equal(t, 1, count)
+	assert.Equal(t, 1, usage.primary)
+	assert.Zero(t, usage.secondaryOnly)
 
 	wRm := &testResponseWriter{}
 	dispatch(d, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure, &leapmuxv1.RemoveGitWorktreeRequest{

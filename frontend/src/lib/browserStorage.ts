@@ -67,9 +67,9 @@
  * shared by every tab, while sessionStorage is per-tab and dies with the tab --
  * and that lifetime is load-bearing for every key registered there: the CRDT
  * client identity (`checkpointStore` keys its records by `[userId, clientId]`),
- * sidebar layout and tree expansion state, and transient auth drafts.
- * Reproducing it on IndexedDB needs a tab id plus a collector for dead tabs,
- * and the tab id itself would have to live in sessionStorage.
+ * per-tab scroll positions and directory listing caches, and transient auth
+ * drafts. Reproducing it on IndexedDB needs a tab id plus a collector for dead
+ * tabs, and the tab id itself would have to live in sessionStorage.
  */
 import type { BrowserPreferences } from './browserPreferences'
 import type { KeyInvalidationChange, KvRow, KvRowTransaction, StorageWrite } from './browserStorageDb'
@@ -148,6 +148,12 @@ export const KEY_TAB_TITLES = 'tab-titles'
 export const KEY_WORKER_NAMES = 'worker-names'
 /** Persisted local draft tabs snapshot per account. See draftTabs.persistence. */
 export const KEY_DRAFT_TABS = 'draft-tabs'
+/** Sidebar panel widths, collapse flags, and open/closed sections per account. */
+export const KEY_SIDEBAR = 'sidebar'
+/** Expanded workspace IDs in the sidebar workspace sections per account. */
+export const KEY_EXPANDED_WORKSPACES = 'expandedWorkspaces'
+/** Collapsed worker IDs in the Workers sidebar section per account. */
+export const KEY_COLLAPSED_WORKERS = 'collapsed-workers'
 
 /** Dynamic key prefixes — single source of truth for all consumers. */
 export const PREFIX_EDITOR_DRAFT = 'editor-draft:'
@@ -163,11 +169,12 @@ export const PREFIX_CHAT_ROW_HEIGHTS = 'chat-row-heights:'
 export const PREFIX_ACTIVE_TAB = 'activeTab:'
 export const PREFIX_TILE_ACTIVE_TABS = 'tileActiveTabs:'
 export const PREFIX_FOCUSED_TILE = 'focusedTile:'
+export const PREFIX_TAB_TREE = 'tabTree:'
+export const PREFIX_DIRECTORY_TREE_EXPANDED = 'directory-tree-expanded:'
 
 /** sessionStorage dynamic key prefixes. */
 export const PREFIX_FILE_SCROLL = 'fileScroll:'
-export const PREFIX_SIDEBAR = 'sidebar:'
-export const PREFIX_TAB_TREE = 'tabTree:'
+/** In-session directory listing cache (`childrenCache` + `truncatedDirs`). */
 export const PREFIX_DIRECTORY_TREE = 'directoryTree:'
 
 /** Singleton sessionStorage keys (exact-match in the key registry). */
@@ -190,7 +197,6 @@ export const KEY_ARTIFACT_CONTINUATION = 'artifact-continuation'
  */
 export const KEY_EMAIL_CHANGE_DRAFT = 'email-change-draft'
 
-export const KEY_EXPANDED_WORKSPACES = 'expandedWorkspaces'
 export const KEY_CLIENT_ID = 'client-id'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -366,11 +372,14 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: Number.POSITIVE_INFINITY,
     access: 'async',
   },
+  // Last selected launch directory per Worker, keyed by `<workerId>`. `sync`
+  // so `createWorkerDialogContext` and the launcher read it synchronously on
+  // open and on Worker switch without flashing an empty folder picker.
   [PREFIX_LAUNCH_DIRECTORY]: {
     match: 'prefix',
     scope: 'account',
     ttlMs: 30 * DAY_MS,
-    access: 'async',
+    access: 'sync',
   },
   [KEY_DRAFT_TABS]: {
     match: 'exact',
@@ -566,6 +575,44 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: 30 * DAY_MS,
     access: 'sync',
   },
+  // Sidebar layout and tree expansion state. Stored in IndexedDB (`sync`) so
+  // widths, collapsed sections, workspace/worker/directory tree expansion, and
+  // per-workspace tab-tree collapse survive tab close/reopen, new tabs, and
+  // Desktop restarts while remaining synchronously readable at mount.
+  [KEY_SIDEBAR]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  [KEY_EXPANDED_WORKSPACES]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  [KEY_COLLAPSED_WORKERS]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  [PREFIX_TAB_TREE]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  // Expanded directory paths for FilesSection and DirectorySelector, keyed by
+  // `<workerId>:<rootPath>:<files|dirs>` under the account namespace. Only the
+  // small expanded path list lives here; directory listings stay in
+  // `sessionStorage` (`PREFIX_DIRECTORY_TREE`) so restarts fetch fresh entries.
+  [PREFIX_DIRECTORY_TREE_EXPANDED]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
 } as const satisfies Record<string, LocalKeySpec>
 
 interface SessionKeySpec extends KeySpec {
@@ -579,12 +626,11 @@ interface SessionKeySpec extends KeySpec {
  * restart" can keep it alive across sessions — capping retention limits the key
  * set without depending on tab-close cleanup.
  *
- * Per-workspace tab-tree and sidebar UI state (sidebar layout, tab-tree group
- * collapse, directory-tree expansion) lives here. Tab selection and focus
- * (`PREFIX_ACTIVE_TAB`, `PREFIX_TILE_ACTIVE_TABS`, `PREFIX_FOCUSED_TILE`) live
- * in `LOCAL_KEY_SPECS` (IndexedDB) so they survive tab close and restarts.
- * Without registration the on-load sweep wipes unregistered session keys. 30
- * days lets a user return after a long break with sidebar state intact.
+ * Only per-tab state lives here: CRDT client identity, transient auth drafts,
+ * per-tab file scroll positions, and the in-session directory listing cache.
+ * Durable UI state (sidebar layout, workspace/worker/directory tree expansion,
+ * tab selection and focus) lives in `LOCAL_KEY_SPECS` (IndexedDB). Without
+ * registration the on-load sweep wipes unregistered session keys.
  *
  * Authenticated UI state is account-scoped. A tab outlives a sign-out, so a
  * second account must not inherit its tab pointers, layout or CRDT identity.
@@ -598,11 +644,6 @@ export const SESSION_KEY_SPECS = {
     ttlMs: 10 * MINUTE_MS,
     fixedExpiration: true,
   },
-  // The set of expanded workspaces in the sidebar tree. Matches the 30-day
-  // lifetime of the per-workspace UI snapshot. Its sibling "which workspace is
-  // active" is deliberately NOT here: that one has to survive a tab close, so
-  // it lives in the durable half (`LOCAL_KEY_SPECS`) under `KEY_WORKSPACE_MRU`.
-  [KEY_EXPANDED_WORKSPACES]: { match: 'exact', scope: 'account', ttlMs: 30 * DAY_MS },
   // Per-session CRDT client identity. Long-lived so a refresh keeps the same
   // id; the TTL limits retention if the tab survives for weeks without being
   // closed. Account-scoped because `checkpointStore` keys its records by
@@ -616,9 +657,7 @@ export const SESSION_KEY_SPECS = {
   [KEY_EMAIL_CHANGE_DRAFT]: { match: 'exact', scope: 'account', ttlMs: 30 * MINUTE_MS },
 
   [PREFIX_FILE_SCROLL]: { match: 'prefix', scope: 'account', ttlMs: 1 * DAY_MS },
-  [PREFIX_SIDEBAR]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
-  [PREFIX_TAB_TREE]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
-  [PREFIX_DIRECTORY_TREE]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
+  [PREFIX_DIRECTORY_TREE]: { match: 'prefix', scope: 'account', ttlMs: 1 * DAY_MS },
 } as const satisfies Record<string, SessionKeySpec>
 
 // ---------------------------------------------------------------------------
@@ -1238,11 +1277,11 @@ function writeWrapped(storage: Storage, key: string, value: unknown, ttl: number
  * `~/lib/browserStorageDb`, which is a separate function for a separate store
  * and shares no wording this one could drift from.
  *
- * A failed write is still not an error a caller can act on -- a tab pointer or a
- * sidebar layout has nowhere else to go -- so it stays swallowed. But a REFUSAL
- * must not be silent: the usual cause is the origin quota, every key is
- * partitioned per account, and the symptom a user reports is "my layout stops
- * saving" with nothing anywhere to point at the cause.
+ * A failed write is still not an error a caller can act on -- a scroll position
+ * or a directory listing cache has nowhere else to go -- so it stays swallowed.
+ * But a REFUSAL must not be silent: the usual cause is the origin quota, every
+ * key is partitioned per account, and the symptom a user reports is "my tab
+ * cache stops saving" with nothing anywhere to point at the cause.
  *
  * A `ReferenceError` is the other case and it is not a refusal: it means the
  * environment has no such global at all, which is true of Node -- server-side
@@ -2472,19 +2511,72 @@ export function flushStorageWrites(): Promise<void> {
  * queued browser-storage writes synchronously when the database is already open.
  * Returns a cleanup function that removes both listeners.
  */
-export function installStorageFlushListeners(): () => void {
-  const flush = () => {
-    void flushStorageWrites()
+const beforeFlushHooks = new Set<() => void>()
+let flushListenerRefCount = 0
+
+function runUnloadFlush(): void {
+  // Run hooks in reverse registration (LIFO) order so inner/child writers
+  // (such as MarkdownEditor) flush into outer stores before outer stores
+  // serialize into IndexedDB, then commit once.
+  const hooks = [...beforeFlushHooks].reverse()
+  for (const hook of hooks) {
+    try {
+      hook()
+    }
+    catch (err) {
+      log.warn('Storage pre-flush hook failed', err)
+    }
   }
-  const onVisibilityChange = () => {
-    if (document.visibilityState === 'hidden')
-      flush()
+  void flushStorageWrites()
+}
+
+function onUnloadVisibilityChange(): void {
+  if (document.visibilityState === 'hidden')
+    runUnloadFlush()
+}
+
+function acquireFlushListeners(): () => void {
+  if (flushListenerRefCount === 0) {
+    window.addEventListener('pagehide', runUnloadFlush)
+    document.addEventListener('visibilitychange', onUnloadVisibilityChange)
   }
-  window.addEventListener('pagehide', flush)
-  document.addEventListener('visibilitychange', onVisibilityChange)
+  flushListenerRefCount++
+  let released = false
   return () => {
-    window.removeEventListener('pagehide', flush)
-    document.removeEventListener('visibilitychange', onVisibilityChange)
+    if (released)
+      return
+    released = true
+    flushListenerRefCount = Math.max(0, flushListenerRefCount - 1)
+    if (flushListenerRefCount === 0) {
+      window.removeEventListener('pagehide', runUnloadFlush)
+      document.removeEventListener('visibilitychange', onUnloadVisibilityChange)
+    }
+  }
+}
+
+/**
+ * Install `pagehide` and `visibilitychange` (when `hidden`) listeners that
+ * drain registered {@link onBeforeStorageFlush} hooks and commit queued
+ * browser-storage writes synchronously when the database is already open.
+ * Reference-counted so `<App />` and debounced writers share one listener pair.
+ */
+export function installStorageFlushListeners(): () => void {
+  return acquireFlushListeners()
+}
+
+/**
+ * Register a synchronous pre-flush hook invoked on `pagehide` and
+ * `visibilitychange` (`hidden`) before {@link flushStorageWrites} commits
+ * queued IndexedDB writes. Hooks run in reverse registration (LIFO) order.
+ * Returns a cleanup function that unregisters the hook and releases the
+ * shared unload listener reference.
+ */
+export function onBeforeStorageFlush(cb: () => void): () => void {
+  beforeFlushHooks.add(cb)
+  const release = acquireFlushListeners()
+  return () => {
+    beforeFlushHooks.delete(cb)
+    release()
   }
 }
 
@@ -2524,6 +2616,14 @@ export function mirrorEntryForTests(storedKey: string): { v: unknown, e: number 
  * awaiting an in-flight flush here would hang the wrong test.
  */
 export function resetBrowserStorageForTests(): void {
+  if (flushListenerRefCount > 0) {
+    if (typeof window !== 'undefined')
+      window.removeEventListener('pagehide', runUnloadFlush)
+    if (typeof document !== 'undefined')
+      document.removeEventListener('visibilitychange', onUnloadVisibilityChange)
+    flushListenerRefCount = 0
+  }
+  beforeFlushHooks.clear()
   resetKvForTests()
   preferenceReadToken = undefined
   preferenceHydration = undefined

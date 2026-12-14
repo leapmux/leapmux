@@ -42,6 +42,25 @@ describe('launcher placement', () => {
     expect(resolveLaunchSeed({ workerId: 'other' }, current).workingDir).toBe('')
     expect(resolveLaunchSeed({ workerId: 'other', workingDir: '/repo ', checkoutPinId: 'pin' }, current)).toMatchObject({ workerId: 'other', workingDir: '/repo ', checkoutPinId: 'pin' })
   })
+
+  it('does not inherit the active tab workingDir for untargeted launcher opens, while honoring explicit targets', () => {
+    const current = { workerId: 'w', workingDir: '/repo-worktrees/feature' }
+    expect(resolveLaunchSeed({}, current, { inheritWorkingDir: false })).toMatchObject({
+      workerId: 'w',
+      workingDir: '',
+      exact: false,
+    })
+    expect(resolveLaunchSeed({ workerId: 'other' }, current, { inheritWorkingDir: false })).toMatchObject({
+      workerId: 'other',
+      workingDir: '',
+      exact: true,
+    })
+    expect(resolveLaunchSeed({ workerId: 'w', workingDir: '/repo-worktrees/feature' }, current, { inheritWorkingDir: false })).toMatchObject({
+      workerId: 'w',
+      workingDir: '/repo-worktrees/feature',
+      exact: true,
+    })
+  })
 })
 
 type LauncherHarness = ReturnType<typeof setup> & { publisher: ReturnType<typeof createCanonicalTabPublisher> }
@@ -129,6 +148,8 @@ function setup(first: string, tile: string) {
   return {
     layout: stores.layoutStore,
     metadata: stores.metadata,
+    selection: stores.selection,
+    view: stores.view,
     windows: stores.floatingWindowStore,
     first,
     a,
@@ -143,9 +164,17 @@ function setup(first: string, tile: string) {
   }
 }
 
+function launchDirectoryWrites(
+  write: { mock: { calls: unknown[][] } },
+  workerId = 'host',
+): Array<[unknown, unknown]> {
+  const key = `launch-directory:${workerId}`
+  return write.mock.calls.filter(([k]) => k === key).map(([k, v]) => [k, v])
+}
+
 describe('launch eligibility', () => {
   it.each(['', 'retained'])('remembers only an ordinary confirmed primary with Scratch ID "%s"', scratchId => withLauncher(async ({ a, drafts, launcher, publisher }) => {
-    const write = vi.spyOn(browserStorage, 'localStorageStore')
+    const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
     vi.spyOn(workerAgent, 'openAgent').mockImplementation(async (workerId, request) => {
       const id = request.creation!.tabId!
       return create(OpenAgentResponseSchema, {
@@ -165,12 +194,44 @@ describe('launch eligibility', () => {
       request: { workingDir: '/selected' },
       onError: vi.fn(),
     })).toBe(true)
-    const writes = write.mock.calls.filter(([key]) => key === 'launch-directory:host')
-    expect(writes).toEqual(scratchId
+    expect(launchDirectoryWrites(write)).toEqual(scratchId
       ? []
       : [
           ['launch-directory:host', '/canonical'],
         ])
+  }))
+
+  it('remembers the selected directory (not the created worktree path) when launching a new worktree', () => withLauncher(async ({ a, drafts, launcher, publisher }) => {
+    const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
+    vi.spyOn(workerAgent, 'openAgent').mockImplementation(async (workerId, request) => {
+      const id = request.creation!.tabId!
+      return create(OpenAgentResponseSchema, {
+        agent: {
+          workerId,
+          id,
+          workingDir: '/repo-worktrees/feat-1',
+        },
+        publication: publisher.publish(TabType.AGENT, id, { workerId }),
+      })
+    })
+    launcher.changeMode(a, 'agent')
+    drafts.edit(a.id, {
+      workingDir: '/repo',
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'feat-1',
+        worktreeBranchError: null,
+        worktreeBaseBranch: 'refs/heads/main',
+      },
+    })
+    expect(await launcher.submit(a, {
+      workerId: 'host',
+      request: { workingDir: '/repo' },
+      onError: vi.fn(),
+    })).toBe(true)
+    expect(launchDirectoryWrites(write)).toEqual([
+      ['launch-directory:host', '/repo'],
+    ])
   }))
 
   async function publishTerminal(
@@ -199,7 +260,7 @@ describe('launch eligibility', () => {
   }
 
   it('ignores an older Terminal that becomes ready after a newer launch on the same Worker', () => withLauncher(async (h) => {
-    const write = vi.spyOn(browserStorage, 'localStorageStore')
+    const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
     const older = await publishTerminal(h, h.a)
     const newer = await publishTerminal(h, h.b)
     expect(older).not.toBe(newer)
@@ -207,7 +268,7 @@ describe('launch eligibility', () => {
     await settle()
     h.metadata.patch(older, { hydrated: true, terminalStatus: TerminalStatus.READY, workingDir: '/older' })
     await settle()
-    expect(write.mock.calls.filter(([key]) => key === 'launch-directory:host')).toEqual([
+    expect(launchDirectoryWrites(write)).toEqual([
       ['launch-directory:host', '/newer'],
     ])
   }))
@@ -220,15 +281,15 @@ describe('launch eligibility', () => {
     { status: TerminalStatus.EXITED, changed: false },
   ])('remembers only the Worker-confirmed Terminal checkout ($status, account change $changed)', ({ changed, status }) => withLauncher(async (h) => {
     const { a, drafts, metadata } = h
-    const write = vi.spyOn(browserStorage, 'localStorageStore')
+    const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
     const terminalId = await publishTerminal(h, a)
-    expect(write.mock.calls.filter(([key]) => key === 'launch-directory:host')).toEqual([])
+    expect(launchDirectoryWrites(write)).toEqual([])
     if (changed)
       drafts.clearAccount()
     if (status === TerminalStatus.READY) {
       metadata.patchLiveStatus(terminalId, { terminalStatus: status })
       await settle()
-      expect(write.mock.calls.filter(([key]) => key === 'launch-directory:host')).toEqual([])
+      expect(launchDirectoryWrites(write)).toEqual([])
     }
     metadata.patch(terminalId, {
       hydrated: true,
@@ -237,7 +298,7 @@ describe('launch eligibility', () => {
       terminalStatus: status,
     })
     await settle()
-    const writes = () => write.mock.calls.filter(([key]) => key === 'launch-directory:host')
+    const writes = () => launchDirectoryWrites(write)
     if (changed || status !== TerminalStatus.READY)
       expect(writes()).toEqual([])
     metadata.patchLiveStatus(terminalId, { terminalStatus: TerminalStatus.READY })
@@ -303,47 +364,62 @@ describe('launch eligibility', () => {
     expect(await launcher.submit(b)).toBe(true)
     expect(browser).toHaveBeenCalledOnce()
   }))
-  it('applies a remembered primary after the user types while the lookup is pending', () => withLauncher(async ({ a, drafts, launcher }) => {
-    const read = deferred<string>()
-    vi.spyOn(browserStorage, 'localStorageLoad').mockReturnValueOnce(read.promise)
+  it('applies a remembered primary synchronously and preserves user prompt edits', () => withLauncher(async ({ a, drafts, launcher }) => {
+    browserStorage.localStorageSet(`${browserStorage.PREFIX_LAUNCH_DIRECTORY}host`, '/remembered')
     launcher.changeMode(a, 'agent')
-    const binding = launcher.bind(a, 'agent')
-    const lookup = loadLaunchDirectory(binding, 'host')
     drafts.edit(a.id, { prompt: 'Keep this prompt' })
-    read.resolve('/remembered')
-    await lookup
+    const binding = launcher.bind(a, 'agent')
+    loadLaunchDirectory(binding, 'host', '/home/host')
     expect(binding.form).toMatchObject({ prompt: 'Keep this prompt', workingDir: '/remembered' })
   }))
 
-  it('suggests the selected Worker’s directory after configuration edits', () => withLauncher(async ({ a, drafts, launcher }) => {
+  it('falls back to the Worker user home directory when no last directory is remembered', () => withLauncher(async ({ a, drafts, launcher }) => {
     launcher.changeMode(a, 'terminal')
     drafts.edit(a.id, { workerId: 'other', title: 'My terminal' })
-    const read = vi.spyOn(browserStorage, 'localStorageLoad').mockResolvedValue('/other-primary')
     const binding = launcher.bind(a, 'terminal')
-    await loadLaunchDirectory(binding, 'other')
-    expect(read).toHaveBeenCalledWith('launch-directory:other')
+    loadLaunchDirectory(binding, 'other', '/home/other')
+    expect(binding.form.workingDir).toBe('/home/other')
+  }))
+
+  it('inherits the active tab workingDir for untargeted browser drafts while leaving agent/terminal drafts blank', () => withLauncher(async ({ a, drafts, metadata, selection, view, launcher, publisher }) => {
+    publisher.publish(TabType.AGENT, 'agent-1', { tileId: a.tileId, workerId: 'host' })
+    metadata.patch('agent-1', { workingDir: '/repo/checkout' })
+    const tab = view.forTile(a.tileId).find(t => t.id === 'agent-1')!
+    selection.setActive(tab)
+    drafts.selectReal(a.tileId)
+
+    const browserDraft = launcher.open('browser', {}, a.tileId)
+    expect(browserDraft?.forms.browser.workingDir).toBe('/repo/checkout')
+
+    drafts.selectReal(a.tileId)
+    const agentDraft = launcher.open('agent', {}, a.tileId)
+    expect(agentDraft?.forms.agent.workingDir).toBe('')
+    expect(agentDraft?.forms.browser.workingDir).toBe('/repo/checkout')
+  }))
+
+  it('suggests the selected Worker’s remembered directory after configuration edits', () => withLauncher(async ({ a, drafts, launcher }) => {
+    browserStorage.localStorageSet(`${browserStorage.PREFIX_LAUNCH_DIRECTORY}other`, '/other-primary')
+    launcher.changeMode(a, 'terminal')
+    drafts.edit(a.id, { workerId: 'other', title: 'My terminal' })
+    const binding = launcher.bind(a, 'terminal')
+    loadLaunchDirectory(binding, 'other', '/home/other')
     expect(binding.form.workingDir).toBe('/other-primary')
   }))
 
-  it('does not replace a deliberately cleared primary with a delayed suggestion', () => withLauncher(async ({ a, drafts, launcher }) => {
-    const read = deferred<string>()
-    vi.spyOn(browserStorage, 'localStorageLoad').mockReturnValueOnce(read.promise)
+  it('does not replace a deliberately cleared primary with a suggested or home directory', () => withLauncher(async ({ a, drafts, launcher }) => {
+    browserStorage.localStorageSet(`${browserStorage.PREFIX_LAUNCH_DIRECTORY}host`, '/remembered')
     launcher.changeMode(a, 'agent')
     const binding = launcher.bind(a, 'agent')
-    const lookup = loadLaunchDirectory(binding, 'host')
     drafts.edit(a.id, { workingDir: '/chosen', directoryChoice: 'selected' })
     drafts.edit(a.id, { workingDir: '', directoryChoice: 'selected' })
-    read.resolve('/remembered')
-    await lookup
+    loadLaunchDirectory(binding, 'host', '/home/host')
     expect(binding.form.workingDir).toBe('')
   }))
 
   it.each(['worker', 'account', 'deletion'])('discards stale directory and selection results on %s change', change => withLauncher(async ({ a, b, launcher, drafts }) => {
-    const read = deferred<string>()
-    vi.spyOn(browserStorage, 'localStorageLoad').mockReturnValueOnce(read.promise)
+    browserStorage.localStorageSet(`${browserStorage.PREFIX_LAUNCH_DIRECTORY}host`, '/private/old')
     drafts.update(a.id, { mode: 'agent' })
     const old = launcher.bind(a, 'agent')
-    const lookup = loadLaunchDirectory(old, 'host')
     const origin = drafts.originFor(b)
     const send = vi.fn()
     if (change === 'worker') {
@@ -353,12 +429,12 @@ describe('launch eligibility', () => {
       origin.onPrepared('old', TabType.BROWSER, 'host', send)
       drafts.fail(b.id, 'unknown', false)
       drafts.clearAccount()
+      browserStorage.setStorageAccountForTests('next-account')
     }
     else {
       drafts.deleteWorkspace(a.workspaceId)
     }
-    read.resolve('/private/old')
-    await lookup
+    loadLaunchDirectory(old, 'host', '/home/host')
     expect(old.form.workingDir).toBe('')
     if (change === 'account') {
       expect(origin.isCurrent()).toBe(false)

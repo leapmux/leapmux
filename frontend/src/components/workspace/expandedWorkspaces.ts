@@ -1,5 +1,6 @@
-import { createAccountScopedSignal } from '~/lib/accountScopedSignal'
-import { KEY_EXPANDED_WORKSPACES, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
+import { createAccountScopedStringSet } from '~/lib/accountScopedSignal'
+import { KEY_EXPANDED_WORKSPACES } from '~/lib/browserStorage'
+import { registerTestResetHook } from '~/lib/testResetHooks'
 
 /**
  * Which workspace rows have their tab tree expanded, for the WHOLE app.
@@ -17,37 +18,20 @@ import { KEY_EXPANDED_WORKSPACES, sessionStorageGet, sessionStorageSet } from '~
  * is no divergence at mount -- every instance reads the same value -- so the
  * bug only appears after the first toggle.
  *
- * The lifecycle (lazy first read, quiet persist, re-read on an account switch)
- * belongs to `~/lib/accountScopedSignal`, which `workspaceListState` shares.
+ * The lifecycle (lazy first read, quiet persist, re-read on an account switch
+ * and peer-tab change) belongs to `~/lib/accountScopedSignal`.
  */
 
-const EMPTY: ReadonlySet<string> = new Set()
-
-const expanded = createAccountScopedSignal<ReadonlySet<string>>(EMPTY, {
-  read: () => {
-    const stored = sessionStorageGet<string[]>(KEY_EXPANDED_WORKSPACES)
-    return stored
-      ? new Set(stored)
-      : EMPTY
-  },
-  write: current => sessionStorageSet(KEY_EXPANDED_WORKSPACES, [...current]),
-})
+const expanded = createAccountScopedStringSet(KEY_EXPANDED_WORKSPACES)
 
 /** Whether `workspaceId`'s tab tree is expanded. Reactive. */
 export function isWorkspaceExpanded(workspaceId: string): boolean {
-  return expanded.get().has(workspaceId)
+  return expanded.has(workspaceId)
 }
 
 /** Flip `workspaceId` between expanded and collapsed. */
 export function toggleWorkspaceExpanded(workspaceId: string): void {
-  expanded.set((prev) => {
-    const next = new Set(prev)
-    if (next.has(workspaceId))
-      next.delete(workspaceId)
-    else
-      next.add(workspaceId)
-    return next
-  })
+  expanded.toggle(workspaceId)
 }
 
 /**
@@ -58,30 +42,17 @@ export function toggleWorkspaceExpanded(workspaceId: string): void {
  * touch. That is exactly the merge the per-instance signals could not do.
  */
 export function setWorkspacesExpanded(workspaceIds: readonly string[], expandedState: boolean): void {
-  expanded.set((prev) => {
-    const next = new Set(prev)
-    let changed = false
-    for (const id of workspaceIds) {
-      if (expandedState === next.has(id))
-        continue
-      changed = true
-      if (expandedState)
-        next.add(id)
-      else
-        next.delete(id)
-    }
-    // Identity-stable on a no-op, so a "Collapse all" on an already-collapsed
-    // section notifies nothing and writes nothing.
-    return changed ? next : prev
-  })
+  expanded.setMany(workspaceIds, expandedState)
 }
 
 /**
  * Drop the in-memory mirror. FOR TESTS ONLY.
  *
- * A suite that swaps the storage account, or that seeds sessionStorage after
+ * A suite that swaps the storage account, or that seeds IndexedDB after
  * this module already read it, needs the next access to read again.
  */
 export function resetExpandedWorkspacesForTests(): void {
   expanded.reset()
 }
+
+registerTestResetHook(resetExpandedWorkspacesForTests, 'afterStorageAccount')

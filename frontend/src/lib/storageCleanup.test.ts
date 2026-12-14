@@ -10,15 +10,20 @@ import {
   isWrappedValue,
   KEY_CHANNEL_RELAY_SEQ,
   KEY_CLIENT_ID,
+  KEY_COLLAPSED_WORKERS,
+  KEY_EXPANDED_WORKSPACES,
   KEY_KEY_PINS,
   KEY_KEY_PINS_REMOVAL_REVISION,
+  KEY_SIDEBAR,
   KEY_TAB_MRU,
   KEY_WORKSPACE_MRU,
   LOCAL_KEY_SPECS,
   localStorageGet,
   localStorageSet,
   mirrorEntryForTests,
+  PREFIX_DIRECTORY_TREE_EXPANDED,
   PREFIX_FILES_SHOW_HIDDEN,
+  PREFIX_TAB_TREE,
   resetStorageAccountForTests,
   runCleanup,
   SESSION_KEY_SPECS,
@@ -511,19 +516,19 @@ describe('storageCleanup', () => {
     // works.
     it('gives every sessionStorage singleton its registered TTL', async () => {
       const ttl = (name: string) => getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, name))
-      expect(ttl('expandedWorkspaces')).toBe(30 * DAY_MS)
+      expect(ttl('expandedWorkspaces')).toBeNull()
       expect(ttl('client-id')).toBe(30 * DAY_MS)
       expect(ttl('tab-mru')).toBeNull()
       expect(ttl('fileScroll:abc')).toBe(1 * DAY_MS)
       expect(ttl('activeTab:abc')).toBeNull()
       expect(ttl('tileActiveTabs:abc')).toBeNull()
       expect(ttl('focusedTile:abc')).toBeNull()
-      expect(ttl('sidebar:abc')).toBe(30 * DAY_MS)
-      expect(ttl('tabTree:abc')).toBe(30 * DAY_MS)
-      expect(ttl('directoryTree:abc')).toBe(30 * DAY_MS)
+      expect(ttl('sidebar:abc')).toBeNull()
+      expect(ttl('tabTree:abc')).toBeNull()
+      expect(ttl('directoryTree:abc')).toBe(1 * DAY_MS)
     })
 
-    it('removes retired active-workspace and sessionStorage selection keys while keeping new IndexedDB rows', async () => {
+    it('removes retired active-workspace and sessionStorage selection/tree keys while keeping new IndexedDB rows', async () => {
       const legacyIdbKey = accountStorageKey(ACCOUNT, 'active-workspace')
       await seedRow(legacyIdbKey, 'ws-1')
 
@@ -532,6 +537,9 @@ describe('storageCleanup', () => {
         accountStorageKey(ACCOUNT, 'activeTab:ws-1'),
         accountStorageKey(ACCOUNT, 'tileActiveTabs:ws-1'),
         accountStorageKey(ACCOUNT, 'focusedTile:ws-1'),
+        accountStorageKey(ACCOUNT, 'expandedWorkspaces'),
+        accountStorageKey(ACCOUNT, 'sidebar:ws-1'),
+        accountStorageKey(ACCOUNT, 'tabTree:ws-1'),
       ]
       for (const key of legacySessionKeys)
         writeFresh(sessionStorage, key, 30 * DAY_MS)
@@ -541,6 +549,11 @@ describe('storageCleanup', () => {
       localStorageSet(activeTabKey('ws-1'), '1:a1')
       localStorageSet(tileActiveTabsKey('ws-1'), JSON.stringify({ t1: '1:a1' }))
       localStorageSet(focusedTileKey('ws-1'), 't1')
+      localStorageSet(KEY_SIDEBAR, { leftSize: 280 })
+      localStorageSet(KEY_EXPANDED_WORKSPACES, ['ws-1'])
+      localStorageSet(KEY_COLLAPSED_WORKERS, ['w-1'])
+      localStorageSet(`${PREFIX_TAB_TREE}ws-1`, { 'place-1': true })
+      localStorageSet(`${PREFIX_DIRECTORY_TREE_EXPANDED}w-1:/repo:files`, ['/repo'])
       await flushStorageWrites()
 
       await runCleanup({ checkRegistrations: true })
@@ -554,6 +567,11 @@ describe('storageCleanup', () => {
       expect(await readKvRow(storedKeyFor(activeTabKey('ws-1'))!)).toBeDefined()
       expect(await readKvRow(storedKeyFor(tileActiveTabsKey('ws-1'))!)).toBeDefined()
       expect(await readKvRow(storedKeyFor(focusedTileKey('ws-1'))!)).toBeDefined()
+      expect(await readKvRow(storedKeyFor(KEY_SIDEBAR)!)).toBeDefined()
+      expect(await readKvRow(storedKeyFor(KEY_EXPANDED_WORKSPACES)!)).toBeDefined()
+      expect(await readKvRow(storedKeyFor(KEY_COLLAPSED_WORKERS)!)).toBeDefined()
+      expect(await readKvRow(storedKeyFor(`${PREFIX_TAB_TREE}ws-1`)!)).toBeDefined()
+      expect(await readKvRow(storedKeyFor(`${PREFIX_DIRECTORY_TREE_EXPANDED}w-1:/repo:files`)!)).toBeDefined()
     })
   })
 

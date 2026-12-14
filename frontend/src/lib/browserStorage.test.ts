@@ -2,7 +2,8 @@ import type { AsyncLocalKey, StorageAccount, SyncLocalKey } from '~/lib/browserS
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { batchBrowserPrefWrites, loadBrowserPrefs, updateBrowserPref } from '~/lib/browserPreferences'
-import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_CLIENT_ID, KEY_EXPANDED_WORKSPACES, KEY_MRU_AGENT_PROVIDERS, loadCrdtOutboxBatches, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_CRDT_OUTBOX_BATCH, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, installStorageFlushListeners, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_CLIENT_ID, KEY_MRU_AGENT_PROVIDERS, loadCrdtOutboxBatches, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onBeforeStorageFlush, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_CRDT_OUTBOX_BATCH, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import * as browserStorageDb from '~/lib/browserStorageDb'
 import { readKvRow, updateKvTransaction } from '~/lib/browserStorageDb'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -278,10 +279,10 @@ describe('browserStorage', () => {
         expect(() => localStorageHas(KEY_BROWSER_PREFS)).toThrow(/No storage account is set/)
         expect(() => localStorageSet(KEY_BROWSER_PREFS, {})).toThrow(/No storage account is set/)
         expect(() => localStorageRemove(KEY_BROWSER_PREFS)).toThrow(/No storage account is set/)
-        expect(() => sessionStorageGet(KEY_EXPANDED_WORKSPACES)).toThrow(/No storage account is set/)
-        expect(() => sessionStorageSet(KEY_EXPANDED_WORKSPACES, {})).toThrow(/No storage account is set/)
-        expect(() => sessionStorageHas(KEY_EXPANDED_WORKSPACES)).toThrow(/No storage account is set/)
-        expect(() => sessionStorageRemove(KEY_EXPANDED_WORKSPACES)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageGet(KEY_CLIENT_ID)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageSet(KEY_CLIENT_ID, {})).toThrow(/No storage account is set/)
+        expect(() => sessionStorageHas(KEY_CLIENT_ID)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageRemove(KEY_CLIENT_ID)).toThrow(/No storage account is set/)
       })
 
       // The relay marks fence a process-wide sidecar, and the desktop allocates
@@ -586,10 +587,10 @@ describe('browserStorage', () => {
         throw new DOMException('quota', 'QuotaExceededError')
       })
       try {
-        expect(() => sessionStorageSet(KEY_EXPANDED_WORKSPACES, {})).not.toThrow()
+        expect(() => sessionStorageSet(KEY_CLIENT_ID, {})).not.toThrow()
 
         expect(warn).toHaveBeenCalledTimes(1)
-        expect(String(warn.mock.calls[0])).toMatch(/sessionStorage write failed for "expandedWorkspaces"/)
+        expect(String(warn.mock.calls[0])).toMatch(/sessionStorage write failed for "client-id"/)
       }
       finally {
         setItem.mockRestore()
@@ -629,10 +630,10 @@ describe('browserStorage', () => {
   // this module for the half it does not offer.
   describe('the test-only clears', () => {
     it('clears sessionStorage through the module', () => {
-      sessionStorageSet(KEY_EXPANDED_WORKSPACES, { a: 1 })
-      expect(sessionStorageHas(KEY_EXPANDED_WORKSPACES)).toBe(true)
+      sessionStorageSet(KEY_CLIENT_ID, { a: 1 })
+      expect(sessionStorageHas(KEY_CLIENT_ID)).toBe(true)
       sessionStorageClearForTests()
-      expect(sessionStorageHas(KEY_EXPANDED_WORKSPACES)).toBe(false)
+      expect(sessionStorageHas(KEY_CLIENT_ID)).toBe(false)
     })
   })
 })
@@ -894,5 +895,87 @@ describe('parseStoredKey', () => {
 
   it('returns null for a key of another family', () => {
     expect(parseStoredKey('other:chat-row-heights:agent-1')).toBeNull()
+  })
+})
+
+describe('onBeforeStorageFlush and installStorageFlushListeners', () => {
+  afterEach(() => {
+    resetBrowserStorageForTests()
+    vi.restoreAllMocks()
+  })
+
+  it('shares one ref-counted listener pair, runs hooks LIFO with error isolation, and flushes once', () => {
+    const addWindow = vi.spyOn(window, 'addEventListener')
+    const removeWindow = vi.spyOn(window, 'removeEventListener')
+    const flushKv = vi.spyOn(browserStorageDb, 'flushKvWrites')
+    const order: string[] = []
+
+    const stopBase = installStorageFlushListeners()
+    const stopOuter = onBeforeStorageFlush(() => {
+      order.push('outer')
+    })
+    const stopFailing = onBeforeStorageFlush(() => {
+      order.push('failing')
+      throw new Error('hook boom')
+    })
+    const stopInner = onBeforeStorageFlush(() => {
+      order.push('inner')
+    })
+
+    // Only one pagehide listener should be installed regardless of caller count.
+    expect(addWindow.mock.calls.filter(([type]) => type === 'pagehide')).toHaveLength(1)
+
+    window.dispatchEvent(new Event('pagehide'))
+    expect(order).toEqual(['inner', 'failing', 'outer'])
+    expect(flushKv).toHaveBeenCalledTimes(1)
+
+    // Releasing hooks does not remove the window listener until the last caller releases.
+    stopInner()
+    stopFailing()
+    stopOuter()
+    expect(removeWindow.mock.calls.filter(([type]) => type === 'pagehide')).toHaveLength(0)
+
+    stopBase()
+    expect(removeWindow.mock.calls.filter(([type]) => type === 'pagehide')).toHaveLength(1)
+
+    // Idempotent release must not underflow the ref count.
+    stopBase()
+    const stopAfter = onBeforeStorageFlush(() => {
+      order.push('after')
+    })
+    expect(addWindow.mock.calls.filter(([type]) => type === 'pagehide')).toHaveLength(2)
+    stopAfter()
+    expect(removeWindow.mock.calls.filter(([type]) => type === 'pagehide')).toHaveLength(2)
+  })
+
+  it('clears hooks and detaches listeners on resetBrowserStorageForTests', () => {
+    const hook = vi.fn()
+    onBeforeStorageFlush(hook)
+    resetBrowserStorageForTests()
+
+    window.dispatchEvent(new Event('pagehide'))
+    expect(hook).not.toHaveBeenCalled()
+  })
+
+  it('flushes on visibilitychange only when document becomes hidden', () => {
+    const flushKv = vi.spyOn(browserStorageDb, 'flushKvWrites')
+    const hook = vi.fn()
+    const stop = onBeforeStorageFlush(hook)
+    const visibilitySpy = vi.spyOn(document, 'visibilityState', 'get')
+
+    try {
+      visibilitySpy.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(hook).not.toHaveBeenCalled()
+      expect(flushKv).not.toHaveBeenCalled()
+
+      visibilitySpy.mockReturnValue('hidden')
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(hook).toHaveBeenCalledTimes(1)
+      expect(flushKv).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      stop()
+    }
   })
 })
