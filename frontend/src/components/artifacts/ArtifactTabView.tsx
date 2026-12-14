@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-solid'
 import type { ArtifactBody } from './artifactData'
+import type { ArtifactScrollPosition } from './artifactViewState'
 import type { PillOptions } from '~/components/common/pillOptions'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ArtifactAddress, ArtifactBrowserProvenance } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -13,7 +14,8 @@ import FileCode from 'lucide-solid/icons/file-code'
 import Globe from 'lucide-solid/icons/globe'
 import Link2 from 'lucide-solid/icons/link-2'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
+import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
@@ -25,6 +27,7 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { copyTextToClipboard } from '~/lib/clipboard'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
@@ -49,7 +52,7 @@ import {
   artifactSource,
 } from './artifacts.css'
 import { ArtifactVersionMenu } from './ArtifactVersionMenu'
-import { artifactViewState } from './artifactViewState'
+import { artifactViewState, peekArtifactViewState } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
 import { useArtifactRevisions } from './useArtifactRevisions'
 
@@ -134,7 +137,7 @@ export function ArtifactTabView(props: {
     ? ArtifactRepresentation.SOURCE
     : ArtifactRepresentation.PREVIEW)
   const { body, error, retry } = useArtifactBody(
-    () => props.visible ? props.address : undefined,
+    () => props.address,
     () => props.workerId,
     representation,
     (loaded) => {
@@ -149,6 +152,10 @@ export function ArtifactTabView(props: {
         originAgentId: loaded.origin?.agentId ?? '',
         ordinal: loaded.revision.ordinal,
       })
+    },
+    {
+      active: () => props.visible,
+      keepLoaded: true,
     },
   )
   const document = createMemo(() => {
@@ -321,6 +328,150 @@ export function ArtifactTabView(props: {
     )
     setNotice(copied ? 'Revision link copied.' : 'Could not copy the revision link.')
   }
+
+  const pageVisible = useDocumentVisibility()
+  const scrollVisible = () => props.visible && pageVisible()
+  const contentReadiness = createRenderReadinessScope({ drawsOwnSkeleton: true })
+
+  let bodyRef: HTMLDivElement | undefined
+  let restoringScroll = false
+  let restoredActiveTarget = false
+  let expectedRestore: ArtifactScrollPosition | undefined
+  interface ActiveScrollTarget {
+    workerId: string
+    revisionId: string
+    mode: ArtifactViewMode
+    scrollStore?: Partial<Record<ArtifactViewMode, ArtifactScrollPosition>> | undefined
+  }
+  let activeScrollTarget: ActiveScrollTarget | undefined
+
+  const saveScroll = (target: ActiveScrollTarget) => {
+    if (!bodyRef || !target.workerId || !target.revisionId)
+      return
+    const top = bodyRef.scrollTop
+    const left = bodyRef.scrollLeft
+    let scrollStore = target.scrollStore ?? peekArtifactViewState(target.workerId, target.revisionId)?.scroll
+    if (!scrollStore) {
+      if (top === 0 && left === 0)
+        return
+      scrollStore = artifactViewState(target.workerId, target.revisionId).scroll
+    }
+    target.scrollStore = scrollStore
+    const existing = scrollStore[target.mode]
+    if (existing) {
+      existing.top = top
+      existing.left = left
+    }
+    else {
+      scrollStore[target.mode] = { top, left }
+    }
+  }
+
+  const restoreScroll = (target: ActiveScrollTarget) => {
+    if (!bodyRef || !target.workerId || !target.revisionId)
+      return
+    const scrollStore = target.scrollStore ?? peekArtifactViewState(target.workerId, target.revisionId)?.scroll
+    if (scrollStore)
+      target.scrollStore = scrollStore
+    const saved = scrollStore?.[target.mode]
+    restoringScroll = true
+    try {
+      bodyRef.scrollTop = saved?.top ?? 0
+      bodyRef.scrollLeft = saved?.left ?? 0
+      expectedRestore = {
+        top: bodyRef.scrollTop,
+        left: bodyRef.scrollLeft,
+      }
+      restoredActiveTarget = true
+    }
+    finally {
+      restoringScroll = false
+    }
+  }
+
+  const recordScroll = () => {
+    if (restoringScroll || !untrack(contentReadiness.measurable) || !scrollVisible())
+      return
+    const target = activeScrollTarget
+    if (!target || !bodyRef)
+      return
+    if (expectedRestore) {
+      const matchesRestore = bodyRef.scrollTop === expectedRestore.top
+        && bodyRef.scrollLeft === expectedRestore.left
+      expectedRestore = undefined
+      if (matchesRestore)
+        return
+    }
+    saveScroll(target)
+  }
+
+  const scrollTarget = createMemo(() => {
+    const visible = scrollVisible()
+    const loaded = body()
+    const workerId = props.workerId
+    const revisionId = props.address.ref?.revisionId ?? ''
+    const mode = view()
+    if (!visible || !loaded || !revisionId || loaded.revision.ref?.revisionId !== revisionId)
+      return undefined
+    return {
+      workerId,
+      revisionId,
+      mode,
+    }
+  })
+
+  // Capture the outgoing view's scroll before render effects swap DOM content.
+  createComputed(() => {
+    const next = scrollTarget()
+    const previous = activeScrollTarget
+    const changed = Boolean(
+      previous && (
+        !next
+        || previous.workerId !== next.workerId
+        || previous.revisionId !== next.revisionId
+        || previous.mode !== next.mode
+      ),
+    )
+    if (changed && previous && restoredActiveTarget && untrack(contentReadiness.measurable))
+      saveScroll(previous)
+    if (!next) {
+      activeScrollTarget = undefined
+      restoredActiveTarget = false
+      expectedRestore = undefined
+      return
+    }
+    if (!previous || changed) {
+      activeScrollTarget = {
+        workerId: next.workerId,
+        revisionId: next.revisionId,
+        mode: next.mode,
+      }
+      restoredActiveTarget = false
+      expectedRestore = undefined
+    }
+  })
+
+  createEffect(() => {
+    const next = scrollTarget()
+    if (next && activeScrollTarget && contentReadiness.measurable())
+      restoreScroll(activeScrollTarget)
+  })
+
+  contentReadiness.onMeasurable(() => {
+    if (activeScrollTarget && untrack(scrollVisible))
+      restoreScroll(activeScrollTarget)
+  })
+
+  createEffect(() => {
+    // Clear transient revision-scoped state and abort in-flight exports when switching revisions.
+    void props.address.ref?.revisionId
+    writing?.abort()
+    writing = undefined
+    setSaving(false)
+    setChoosingRevision(false)
+    setPromoted(undefined)
+    setNotice('')
+  })
 
   let sourceSeek: AbortController | undefined
   createEffect(() => {
@@ -607,7 +758,7 @@ export function ArtifactTabView(props: {
             </Show>
           </div>
         </header>
-        <div class={artifactReaderBody} data-testid="artifact-tab-content">
+        <div ref={bodyRef} class={artifactReaderBody} data-testid="artifact-tab-content" onScroll={recordScroll}>
           <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
           <Show when={notice()}><p role="status">{notice()}</p></Show>
           <Show when={promoted()}>
@@ -654,6 +805,7 @@ export function ArtifactTabView(props: {
                       workerId={props.workerId}
                       visible={props.visible}
                       dataOnly={view() === 'data'}
+                      readiness={contentReadiness}
                       onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
                         ? openInOfflineBrowserTab
                         : undefined}

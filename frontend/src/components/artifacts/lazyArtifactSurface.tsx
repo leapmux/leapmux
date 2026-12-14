@@ -53,10 +53,15 @@ export function createLazyArtifactSurface<P extends { visible: boolean }>(
       <Show when={shouldMount()}>
         <div
           style={{
-            display: isVisible()
-              ? 'contents'
-              : 'none',
+            display: 'contents',
+            ...(isVisible()
+              ? {}
+              : {
+                  'visibility': 'hidden',
+                  'pointer-events': 'none',
+                }),
           }}
+          inert={!isVisible() || undefined}
         >
           <Show
             when={surface()}

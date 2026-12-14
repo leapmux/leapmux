@@ -413,6 +413,15 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure, func() proto.Message {
 			return &leapmuxv1.UnhideArtifactRequest{ArtifactId: "artifact-1"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceUpdateArtifactTabRevisionProcedure, leapmuxv1connect.WorkerArtifactServiceUpdateArtifactTabRevisionProcedure, func() proto.Message {
+			return &leapmuxv1.UpdateArtifactTabRevisionRequest{
+				TabId: "tab-1",
+				Address: &leapmuxv1.ArtifactAddress{
+					Ref:    &leapmuxv1.ArtifactRef{ArtifactId: "artifact-1", RevisionId: "rev-2"},
+					Source: artifactLibrarySource(),
+				},
+			}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentInputServiceListAgentInputRecoveriesProcedure, leapmuxv1connect.WorkerAgentInputServiceListAgentInputRecoveriesProcedure, func() proto.Message {
 			return &leapmuxv1.ListAgentInputRecoveriesRequest{AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
 		}},

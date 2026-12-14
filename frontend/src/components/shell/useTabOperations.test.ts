@@ -2,6 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ArchivedPreviewState } from '~/components/shell/ArchivedPreviewDialog'
 import type { TabBusyReason } from '~/components/shell/tabBusyProbe'
 import type { TabCreationCoordinator } from '~/components/shell/useTabCreation'
+import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { RegisterTabPayloadRequest } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { CloseTabRequestSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
@@ -89,6 +90,17 @@ vi.mock('~/api/clients', () => ({
 const mockInspectLastTabClose = vi.fn((..._args: unknown[]) => Promise.resolve({ shouldPrompt: false } as unknown))
 const mockPushBranch = vi.fn((..._args: unknown[]) => {})
 const mockRegisterTabPayload = vi.fn((..._args: unknown[]) => Promise.resolve({}))
+function defaultUpdateArtifactTabRevision(_workerId: string, request: { tabId: string, address?: ArtifactAddress }) {
+  return Promise.resolve({
+    address: create(ArtifactAddressSchema, {
+      ref: request.address?.ref,
+      source: {
+        reference: { case: 'tabId', value: request.tabId },
+      },
+    }),
+  })
+}
+const mockUpdateArtifactTabRevision = vi.fn(defaultUpdateArtifactTabRevision)
 const mockCloseTab = vi.fn<(workerId: string, request: MessageInitShape<typeof CloseTabRequestSchema>) => Promise<unknown>>(answerCloseTab())
 const mockShowWarnToast = vi.fn()
 const mockShowInfoToast = vi.fn()
@@ -96,6 +108,9 @@ const mockShowInfoToast = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
     listAgents: (...args: unknown[]) => mockListAgents(...args),
+  },
+  workerArtifact: {
+    updateArtifactTabRevision: (...args: unknown[]) => mockUpdateArtifactTabRevision(...args as [string, { tabId: string, address?: ArtifactAddress }]),
   },
   workerGit: {
     getGitInfo: (...args: unknown[]) => mockGetGitInfo(...args),
@@ -332,8 +347,10 @@ describe('useTabOperations', () => {
     mockGetGitInfo.mockReset()
     mockGetGitInfo.mockResolvedValue({ isGitRepo: false, checkoutDiscovery: GitCheckoutDiscovery.NO_WORKTREE })
     mockRegisterTabPayload.mockReset()
+    mockUpdateArtifactTabRevision.mockReset()
     mockCloseTab.mockReset()
     mockRegisterTabPayload.mockImplementation(() => Promise.resolve({}))
+    mockUpdateArtifactTabRevision.mockImplementation(defaultUpdateArtifactTabRevision)
     mockCloseTab.mockImplementation(answerCloseTab())
     mockShowWarnToast.mockReset()
     mockShowInfoToast.mockReset()
@@ -5225,6 +5242,17 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
 })
 
 describe('useTabOperations artifacts library tab', () => {
+  afterEach(() => {
+    mockRegisterTabPayload.mockReset()
+    mockRegisterTabPayload.mockImplementation(() => Promise.resolve({}))
+    mockUpdateArtifactTabRevision.mockReset()
+    mockUpdateArtifactTabRevision.mockImplementation(defaultUpdateArtifactTabRevision)
+    mockCloseTab.mockReset()
+    mockCloseTab.mockImplementation(answerCloseTab())
+    mockShowWarnToast.mockReset()
+    mockShowInfoToast.mockReset()
+  })
+
   it('opens an Artifacts Library tab once, deduplicates repeat opens, and closes it via workerTab.closeTab without git inspection', async () => {
     await new Promise<void>((resolve, reject) => {
       createRoot((dispose) => {
@@ -5532,6 +5560,317 @@ describe('useTabOperations artifacts library tab', () => {
       finally {
         dispose()
       }
+    })
+  })
+
+  it('activates an existing artifact tab and switches its revision instead of opening a new tab', async () => {
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        void (async () => {
+          try {
+            const { ops, view, selection, metadata } = setup()
+            mockRegisterTabPayload.mockClear()
+
+            const rev1 = create(ArtifactAddressSchema, {
+              ref: { artifactId: 'art-same', revisionId: 'rev-1' },
+              source: {
+                reference: { case: 'tabId', value: 'existing-art-tab' },
+              },
+            })
+            const rev2 = create(ArtifactAddressSchema, {
+              ref: { artifactId: 'art-same', revisionId: 'rev-2' },
+              source: {
+                reference: { case: 'library', value: true },
+              },
+            })
+            emitAddTab({
+              type: TabType.ARTIFACT,
+              id: 'existing-art-tab',
+              tileId: 'tile-1',
+              position: 'b',
+              workerId: 'w-1',
+            })
+            metadata.patch('existing-art-tab', { artifactAddress: rev1 })
+
+            await ops.handleArtifactOpen(rev2, {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+            })
+            await settle()
+
+            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+            const artifactTabs = view.forWorkspace('ws-test').filter(t => t.type === TabType.ARTIFACT)
+            expect(artifactTabs).toHaveLength(1)
+            expect(selection.activeTabForWorkspace('ws-test')?.id).toBe('existing-art-tab')
+            expect(metadata.get('existing-art-tab')?.artifactAddress?.ref?.revisionId).toBe('rev-2')
+            expect(metadata.get('existing-art-tab')?.artifactAddress?.source?.reference).toEqual({
+              case: 'tabId',
+              value: 'existing-art-tab',
+            })
+            resolve()
+          }
+          catch (err) {
+            reject(err)
+          }
+          finally {
+            dispose()
+          }
+        })()
+      })
+    })
+  })
+
+  it('handles out-of-order revision switches, errors, archived local switches, and child-scoped dedup', async () => {
+    await new Promise<void>((resolve, reject) => {
+      createRoot((dispose) => {
+        void (async () => {
+          try {
+            const { ops, view, selection, metadata } = setup()
+            mockRegisterTabPayload.mockClear()
+            mockUpdateArtifactTabRevision.mockClear()
+            mockShowWarnToast.mockClear()
+
+            const rev = (revisionId: string, sourceTabId?: string) => create(ArtifactAddressSchema, {
+              ref: { artifactId: 'art-multi', revisionId },
+              source: sourceTabId
+                ? {
+                    reference: { case: 'tabId', value: sourceTabId },
+                  }
+                : {
+                    reference: { case: 'library', value: true },
+                  },
+            })
+
+            emitAddTab({
+              type: TabType.ARTIFACT,
+              id: 'art-top',
+              tileId: 'tile-1',
+              position: 'b',
+              workerId: 'w-1',
+            })
+            metadata.patch('art-top', {
+              artifactAddress: rev('rev-1', 'art-top'),
+            })
+
+            // Rapid revision switches serialize per tab and coalesce queued switches so only the latest wins.
+            const firstSwitch = deferred<{ address: ArtifactAddress }>()
+            const thirdSwitch = deferred<{ address: ArtifactAddress }>()
+            mockUpdateArtifactTabRevision
+              .mockImplementationOnce(() => firstSwitch.promise)
+              .mockImplementationOnce(() => thirdSwitch.promise)
+
+            const p1 = ops.handleArtifactOpen(rev('rev-2'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+              targetTabId: 'art-top',
+            })
+            const p2 = ops.handleArtifactOpen(rev('rev-3'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+              targetTabId: 'art-top',
+            })
+            const p3 = ops.handleArtifactOpen(rev('rev-4'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+              targetTabId: 'art-top',
+            })
+            // While rev-2 is in flight, rev-3 and rev-4 must not fire concurrent RPCs; rev-4 supersedes rev-3.
+            expect(mockUpdateArtifactTabRevision).toHaveBeenCalledTimes(1)
+            await expect(p2).resolves.toBe(false)
+
+            firstSwitch.resolve({
+              address: rev('rev-2', 'art-top'),
+            })
+            await expect(p1).resolves.toBe(false)
+            expect(mockUpdateArtifactTabRevision).toHaveBeenCalledTimes(2)
+            expect(mockUpdateArtifactTabRevision.mock.calls[1]?.[1].address?.ref?.revisionId).toBe('rev-4')
+
+            thirdSwitch.resolve({
+              address: rev('rev-4', 'art-top'),
+            })
+            await expect(p3).resolves.toBe(true)
+            expect(metadata.get('art-top')?.artifactAddress?.ref?.revisionId).toBe('rev-4')
+
+            // Selecting the currently displayed revision while another switch is in flight queues a switch back.
+            const midSwitch = deferred<{ address: ArtifactAddress }>()
+            const backSwitch = deferred<{ address: ArtifactAddress }>()
+            mockUpdateArtifactTabRevision.mockClear()
+            mockUpdateArtifactTabRevision
+              .mockImplementationOnce(() => midSwitch.promise)
+              .mockImplementationOnce(() => backSwitch.promise)
+            const pAway = ops.handleArtifactOpen(rev('rev-5'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+              targetTabId: 'art-top',
+            })
+            const pBack = ops.handleArtifactOpen(rev('rev-4'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+            })
+            midSwitch.resolve({
+              address: rev('rev-5', 'art-top'),
+            })
+            await expect(pAway).resolves.toBe(false)
+            backSwitch.resolve({
+              address: rev('rev-4', 'art-top'),
+            })
+            await expect(pBack).resolves.toBe(true)
+            expect(metadata.get('art-top')?.artifactAddress?.ref?.revisionId).toBe('rev-4')
+
+            // Worker error keeps current revision, does not steal focus or mutate view mode, and warns.
+            emitAddTab({
+              type: TabType.TERMINAL,
+              id: 'term-stay',
+              tileId: 'tile-1',
+              position: 'c',
+              workerId: 'w-1',
+            })
+            selection.setActive(view.getTerminalTab('term-stay')!)
+            mockUpdateArtifactTabRevision.mockRejectedValueOnce(new Error('revision gone'))
+            await expect(ops.handleArtifactOpen(rev('rev-6'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+            }, 'source')).resolves.toBe(false)
+            expect(metadata.get('art-top')?.artifactAddress?.ref?.revisionId).toBe('rev-4')
+            expect(metadata.get('art-top')?.artifactViewMode).toBeUndefined()
+            expect(selection.activeTabForWorkspace('ws-test')?.id).toBe('term-stay')
+            expect(mockShowWarnToast).toHaveBeenCalledWith('Cannot switch artifact revision', expect.any(Error))
+
+            // Stale observer viewIdentity suppresses onObserved after async switch settles.
+            let dialogInstance = 1
+            const onObserved = vi.fn()
+            const staleSwitch = deferred<{ address: ArtifactAddress }>()
+            mockUpdateArtifactTabRevision.mockImplementationOnce(() => staleSwitch.promise)
+            const pStale = ops.handleArtifactOpen(rev('rev-7'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+              targetTabId: 'art-top',
+            }, undefined, {
+              viewIdentity: () => dialogInstance,
+              onObserved,
+              onError: vi.fn(),
+            })
+            dialogInstance = 2
+            staleSwitch.resolve({
+              address: rev('rev-7', 'art-top'),
+            })
+            await expect(pStale).resolves.toBe(true)
+            expect(onObserved).not.toHaveBeenCalled()
+            expect(metadata.get('art-top')?.artifactAddress?.ref?.revisionId).toBe('rev-7')
+
+            // Child-scoped open does not collide with top-level tab; second child open reuses the child tab.
+            publisher.publish(TabType.ARTIFACT, 'art-child', {
+              workerId: 'w-1',
+              parentTabId: 'agent-1',
+            })
+            metadata.patch('art-child', {
+              artifactAddress: rev('rev-1', 'art-child'),
+            })
+            mockUpdateArtifactTabRevision.mockClear()
+
+            await expect(ops.handleArtifactOpen(rev('rev-2'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+              parentTabId: 'agent-1',
+            })).resolves.toBe(true)
+            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+            expect(selection.activeTabForWorkspace('ws-test')?.id).toBe('art-child')
+            expect(metadata.get('art-child')?.artifactAddress?.ref?.revisionId).toBe('rev-2')
+            expect(metadata.get('art-top')?.artifactAddress?.ref?.revisionId).toBe('rev-7')
+
+            // Same revisionId with targetTabId is a no-op with zero RPCs and updates view mode.
+            mockUpdateArtifactTabRevision.mockClear()
+            await expect(ops.handleArtifactOpen(rev('rev-7'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+              targetTabId: 'art-top',
+            }, 'source')).resolves.toBe(true)
+            expect(mockUpdateArtifactTabRevision).not.toHaveBeenCalled()
+            expect(metadata.get('art-top')?.artifactViewMode).toBe('source')
+
+            // Three concurrent opens of different revisions of a brand-new artifact create one tab and coalesce to the third revision.
+            const firstReg = deferred<Record<string, never>>()
+            mockRegisterTabPayload.mockClear()
+            mockRegisterTabPayload.mockImplementationOnce(() => firstReg.promise)
+            mockUpdateArtifactTabRevision.mockClear()
+            const newRev = (revisionId: string) => create(ArtifactAddressSchema, {
+              ref: { artifactId: 'art-concurrent', revisionId },
+              source: {
+                reference: { case: 'library', value: true },
+              },
+            })
+            const openOne = ops.handleArtifactOpen(newRev('r1'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+            })
+            const openTwo = ops.handleArtifactOpen(newRev('r2'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+            })
+            const openThree = ops.handleArtifactOpen(newRev('r3'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+              tileId: 'tile-1',
+            }, 'source')
+            await expect(openTwo).resolves.toBe(false)
+            firstReg.resolve({})
+            await expect(openOne).resolves.toBe(true)
+            await expect(openThree).resolves.toBe(true)
+            const createdTab = view.forWorkspace('ws-test').find(
+              t => t.type === TabType.ARTIFACT && t.id !== 'art-top' && t.id !== 'art-child',
+            )!
+            expect(createdTab).toBeDefined()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
+            expect(mockUpdateArtifactTabRevision).toHaveBeenCalledTimes(1)
+            expect(metadata.get(createdTab.id)?.artifactAddress?.ref?.revisionId).toBe('r3')
+            expect(metadata.get(createdTab.id)?.artifactViewMode).toBe('source')
+
+            // Archived workspace switches an already-open artifact tab locally without Worker RPCs.
+            const archived = setup(undefined, undefined, {
+              isWorkspaceArchived: wsId => wsId === 'ws-test',
+            })
+            mockRegisterTabPayload.mockClear()
+            mockUpdateArtifactTabRevision.mockClear()
+            emitAddTab({
+              type: TabType.ARTIFACT,
+              id: 'art-arch-open',
+              tileId: 'tile-1',
+              position: 'd',
+              workerId: 'w-1',
+            })
+            archived.metadata.patch('art-arch-open', {
+              artifactAddress: rev('rev-1', 'art-arch-open'),
+            })
+            await expect(archived.ops.handleArtifactOpen(rev('rev-2'), {
+              workerId: 'w-1',
+              workspaceId: 'ws-test',
+            })).resolves.toBe(true)
+            expect(mockUpdateArtifactTabRevision).not.toHaveBeenCalled()
+            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+            expect(archived.selection.activeTabForWorkspace('ws-test')?.id).toBe('art-arch-open')
+            expect(archived.metadata.get('art-arch-open')?.artifactAddress?.ref?.revisionId).toBe('rev-2')
+            resolve()
+          }
+          catch (err) {
+            reject(err)
+          }
+          finally {
+            dispose()
+          }
+        })()
+      })
     })
   })
 })

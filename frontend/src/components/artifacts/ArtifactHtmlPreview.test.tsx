@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
+import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { parseArtifactHtml } from '~/lib/artifactHtmlParser'
@@ -10,6 +11,7 @@ import { isControlProjectionTag } from '~/lib/artifactHtmlProtocol'
 import { LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { isTypingContext } from '~/lib/textInputBehavior'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
+import { ArtifactHtmlPreview } from './ArtifactHtmlPreview'
 import { ArtifactHtmlPreviewSurface } from './ArtifactHtmlPreviewSurface'
 
 const openExternalUrl = vi.hoisted(() => vi.fn(async (_url: string) => {}))
@@ -662,5 +664,33 @@ describe('ArtifactHtmlPreview', () => {
     ))
     await screen.findByTestId('artifact-html-diagnostic')
     expect(screen.queryByTestId('artifact-html-open-offline-browser')).toBeNull()
+  })
+
+  it('reports pending readiness until the isolated HTML surface finishes mounting', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+    const onReady = vi.fn()
+    const [visible, setVisible] = createSignal(true)
+    const view = render(() => {
+      scope.onMeasurable(onReady)
+      return (
+        <ArtifactHtmlPreview
+          bytes={new TextEncoder().encode('<p id="ready">Loaded</p>')}
+          visible={visible()}
+          readiness={scope}
+        />
+      )
+    })
+
+    expect(scope.measurable()).toBe(false)
+    await waitFor(() => expect(scope.measurable()).toBe(true))
+    expect(previewRoot().textContent).toContain('Loaded')
+
+    setVisible(false)
+    expect(scope.measurable()).toBe(true)
+    setVisible(true)
+    await waitFor(() => expect(scope.measurable()).toBe(true))
+    expect(onReady).toHaveBeenCalled()
+    view.unmount()
   })
 })

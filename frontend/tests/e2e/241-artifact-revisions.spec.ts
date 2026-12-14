@@ -209,10 +209,7 @@ test('refreshes revision history after a second browser reconnects without chang
       name: new RegExp(`^CSV table v1 · message \\d+(?: · revision ${oldRevisionId})?$`, 'u'),
     }).first().click()
     await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
-    await candidate.getByRole('button', { name: 'Open saved revision 2' }).click()
-    await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
-    const newRevisionId = await readViewerId(viewer)
-    expect(newRevisionId).not.toBe(oldRevisionId)
+    await expect(candidate.getByRole('button', { name: 'Open saved revision 2' })).toBeVisible()
 
     await expect(pinned.getByRole('button', { name: 'View revision 2' })).toHaveCount(0)
     await expect(tabById(second, oldTabId)).toHaveAttribute('aria-selected', 'true')
@@ -223,10 +220,14 @@ test('refreshes revision history after a second browser reconnects without chang
     await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
     await expect(pinned.getByRole('cell', { name: '0006' })).toBeVisible()
     await openNew.click()
-    await expect(pinned).toHaveAttribute('data-artifact-revision', newRevisionId)
     await expect(pinned.getByRole('cell', { name: '0042' })).toBeVisible()
-    await tabById(second, oldTabId).click()
+    const newRevisionId = await readViewerId(pinned)
+    expect(newRevisionId).not.toBe(oldRevisionId)
+    expect(await readSelectedTabId(second, 'CSV table')).toBe(oldTabId)
+    await pinned.locator('summary').getByText('Version 2', { exact: true }).click()
+    await pinned.getByRole('button', { name: /^Version 1\b/u }).click()
     await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
+    expect(await readSelectedTabId(second, 'CSV table')).toBe(oldTabId)
     await exactDownload(pinned, original, /-v1\.csv$/u)
   })
 

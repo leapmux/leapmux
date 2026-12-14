@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArtifactPdf } from './ArtifactPdf'
+import { artifactViewState } from './artifactViewState'
 
 interface DeferredRender {
   pageNum: number
@@ -18,7 +19,7 @@ const pdfMockState = vi.hoisted(() => ({
   getDocumentCalls: [] as Record<string, unknown>[],
   workersCreated: [] as { terminate: ReturnType<typeof vi.fn> }[],
   pdfWorkersCreated: [] as { destroy: ReturnType<typeof vi.fn>, port: unknown }[],
-  docsCreated: [] as { destroy: ReturnType<typeof vi.fn>, numPages: number }[],
+  docsCreated: [] as { destroy: ReturnType<typeof vi.fn>, getPage: ReturnType<typeof vi.fn>, numPages: number }[],
   loadingTasksCreated: [] as { destroy: ReturnType<typeof vi.fn> }[],
   inFlightOnCanvas: new WeakMap<HTMLCanvasElement, number>(),
   overlapDetected: false,
@@ -284,10 +285,10 @@ describe('ArtifactPdf', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Encrypted PDF files cannot be previewed'))
   })
 
-  it('preserves page, zoom, and loaded document across tab visibility toggles without reparsing', async () => {
+  it('preserves page, zoom, stage scroll, and loaded document across tab visibility toggles without reparsing', async () => {
     const [visible, setVisible] = createSignal(true)
-    const bytes = new TextEncoder().encode('%PDF-1.7\nkeep-alive\n%%EOF\n')
-    const view = render(() => <ArtifactPdf bytes={bytes} title="Manual" visible={visible()} />)
+    const [bytes, setBytes] = createSignal(new TextEncoder().encode('%PDF-1.7\nkeep-alive\n%%EOF\n'))
+    const view = render(() => <ArtifactPdf bytes={bytes()} title="Manual" visible={visible()} />)
 
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
@@ -296,16 +297,40 @@ describe('ArtifactPdf', () => {
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
     expect(pdfMockState.getDocumentCalls).toHaveLength(1)
 
-    // Hide and show again: must keep page 2, 125% zoom, and the same Worker/document.
+    const canvas = screen.getByLabelText('Manual page 2')
+    await waitFor(() => expect(canvas.style.width).toBe('500px'))
+    const stage = canvas.parentElement!
+    stage.scrollTop = 180
+    stage.scrollLeft = 45
+    fireEvent.scroll(stage)
+
+    const getPageCallsBeforeHide = pdfMockState.docsCreated[0]!.getPage.mock.calls.length
+
+    // Hide and show again: must keep page 2, 125% zoom, stage scroll, same document, and avoid redundant page renders.
     setVisible(false)
+    stage.scrollTop = 0
+    stage.scrollLeft = 0
     setVisible(true)
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(stage.scrollTop).toBe(180)
+    expect(stage.scrollLeft).toBe(45)
     expect(pdfMockState.getDocumentCalls).toHaveLength(1)
+    expect(pdfMockState.docsCreated[0]!.getPage).toHaveBeenCalledTimes(getPageCallsBeforeHide)
     expect(pdfMockState.workersCreated[0]?.terminate).not.toHaveBeenCalled()
 
+    // Switching bytes immediately resets DOM stage scroll and saved scroll so a new PDF revision starts at top-left.
+    setBytes(new TextEncoder().encode('%PDF-1.7\nrevision-two\n%%EOF\n'))
+    await waitFor(() => expect(pdfMockState.getDocumentCalls).toHaveLength(2))
+    expect(stage.scrollTop).toBe(0)
+    expect(stage.scrollLeft).toBe(0)
+    setVisible(false)
+    setVisible(true)
+    expect(stage.scrollTop).toBe(0)
+    expect(stage.scrollLeft).toBe(0)
+
     view.unmount()
-    await waitFor(() => expect(pdfMockState.workersCreated[0]?.terminate).toHaveBeenCalledOnce())
+    await waitFor(() => expect(pdfMockState.workersCreated[1]?.terminate).toHaveBeenCalledOnce())
   })
 
   it('caps the canvas backing store for large high-DPI pages while keeping CSS layout size', async () => {
@@ -337,5 +362,60 @@ describe('ArtifactPdf', () => {
     finally {
       Object.defineProperty(globalThis, 'devicePixelRatio', { value: originalDpr, configurable: true })
     }
+  })
+
+  it('uses visibility hidden instead of display none and persists per-revision PDF reading state in artifactViewState', async () => {
+    const rev1View = artifactViewState('pdf-worker', 'pdf-rev-1')
+    const rev2View = artifactViewState('pdf-worker', 'pdf-rev-2')
+    const rev1Bytes = new TextEncoder().encode('%PDF-1.7\nrev-1\n%%EOF\n')
+    const rev2Bytes = new TextEncoder().encode('%PDF-1.7\nrev-2\n%%EOF\n')
+
+    const [visible, setVisible] = createSignal(true)
+    const first = render(() => <ArtifactPdf bytes={rev1Bytes} title="Spec v1" visible={visible()} view={rev1View} />)
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
+
+    // Hiding uses visibility: hidden + inert rather than display: none.
+    const stageWrapper = screen.getByLabelText('Spec v1 page 1').parentElement!.parentElement!.parentElement!
+    setVisible(false)
+    expect(stageWrapper.style.display).toBe('contents')
+    expect(stageWrapper.style.visibility).toBe('hidden')
+    expect(stageWrapper.hasAttribute('inert')).toBe(true)
+    setVisible(true)
+    expect(stageWrapper.style.visibility).toBe('')
+    expect(stageWrapper.hasAttribute('inert')).toBe(false)
+
+    // Advance page, zoom, and scroll rev-1, then unmount (simulating a revision switch to rev-2).
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    const canvas1 = screen.getByLabelText('Spec v1 page 2')
+    await waitFor(() => expect(canvas1.style.width).toBe('500px'))
+    const stage1 = canvas1.parentElement!
+    stage1.scrollTop = 220
+    stage1.scrollLeft = 35
+    fireEvent.scroll(stage1)
+    first.unmount()
+
+    // Mounting rev-2 starts cleanly at page 1, 100%, top-left.
+    const second = render(() => <ArtifactPdf bytes={rev2Bytes} title="Spec v2" visible view={rev2View} />)
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('100%')
+    second.unmount()
+
+    // Returning to rev-1 restores page 2, 125% zoom, and stage scroll after canvas sizing.
+    const back = render(() => <ArtifactPdf bytes={rev1Bytes} title="Spec v1" visible view={rev1View} />)
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    const canvasBack = screen.getByLabelText('Spec v1 page 2')
+    await waitFor(() => expect(canvasBack.style.width).toBe('500px'))
+    const stageBack = canvasBack.parentElement!
+    expect(stageBack.scrollTop).toBe(220)
+    expect(stageBack.scrollLeft).toBe(35)
+    back.unmount()
+
+    // Clamps an out-of-range persisted pageNumber to the document's page count.
+    rev1View.pdf.pageNumber = 99
+    const clamped = render(() => <ArtifactPdf bytes={rev1Bytes} title="Spec v1" visible view={rev1View} />)
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 3 / 3'))
+    clamped.unmount()
   })
 })

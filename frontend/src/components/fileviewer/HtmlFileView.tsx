@@ -1,5 +1,6 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { HtmlPreviewAnchorHandle } from '~/components/artifacts/ArtifactHtmlPreview'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import { parse as parseHtml } from 'parse5'
@@ -58,6 +59,7 @@ export function HtmlFileView(props: {
   visible: boolean
   mode?: 'source' | 'preview' | undefined
   onModeChange?: ((mode: 'source' | 'preview') => void) | undefined
+  readiness?: RenderReadiness | undefined
   isTruncated?: boolean | undefined
   navigationTarget?: FileNavigationTarget | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
@@ -204,6 +206,7 @@ export function HtmlFileView(props: {
           <ArtifactHtmlPreview
             bytes={props.bytes}
             visible={props.visible}
+            readiness={props.readiness}
             onAnchorHandle={setAnchorHandle}
           />
         </div>

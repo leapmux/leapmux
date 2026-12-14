@@ -644,4 +644,29 @@ describe('useRequestReadiness', () => {
       dispose()
     })
   })
+
+  it('lets bodies draw their own skeletons when created with drawsOwnSkeleton while still reporting pending state', () => {
+    const [pending, setPending] = createSignal(true)
+    const onReady = vi.fn()
+    let scope!: ReturnType<typeof createRenderReadinessScope>
+    let drawsOwn = false
+    const dispose = createRoot((d) => {
+      scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+      drawsOwn = useRenderReadiness(() => ({ readiness: scope }), pending)
+      scope.onMeasurable(onReady)
+      return d
+    })
+    try {
+      expect(drawsOwn).toBe(true)
+      expect(scope.pending()).toBe(true)
+      expect(scope.measurable()).toBe(false)
+
+      setPending(false)
+      expect(scope.measurable()).toBe(true)
+      expect(onReady).toHaveBeenCalledOnce()
+    }
+    finally {
+      dispose()
+    }
+  })
 })

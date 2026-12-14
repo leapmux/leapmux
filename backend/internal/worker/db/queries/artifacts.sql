@@ -190,6 +190,11 @@ WHERE artifact_message_refs.revision_id = excluded.revision_id;
 -- name: BindArtifactTab :exec
 INSERT INTO artifact_tab_refs (user_id, tab_id, revision_id) VALUES (?, ?, ?);
 
+-- name: UpdateArtifactTabRef :execrows
+UPDATE artifact_tab_refs
+SET revision_id = sqlc.arg(revision_id)
+WHERE user_id = sqlc.arg(user_id) AND tab_id = sqlc.arg(tab_id);
+
 -- name: GetArtifactPublicationReceipt :one
 SELECT * FROM artifact_publication_receipts WHERE caller_scope = ? AND request_id = ?;
 

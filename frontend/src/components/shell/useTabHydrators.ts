@@ -609,7 +609,7 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
         return
       const landed = watchTabWrites(opts.metadata, [tab.id])
       const resp = await workerPrivate.getTabPayload(tab.workerId, { tabId: tab.id })
-      if (!resolveHydratable(tab))
+      if (!resolveHydratable(tab) || isHydrated(tab.id))
         return
       const payload = tabPayloadView(resp.payload)
       // A payload this client cannot read patches nothing, and the tab is still

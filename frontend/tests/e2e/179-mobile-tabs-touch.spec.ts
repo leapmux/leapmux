@@ -1,12 +1,16 @@
 import type { Locator, Page } from '@playwright/test'
 import type { AgentServer } from './helpers/api'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { motion } from '~/styles/tokens'
 import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { activeXterm } from './helpers/terminal'
-import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchSwipe, touchTap } from './helpers/touch'
+import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
 import { appMenuTrigger, chatScrollContainer, composerEditor, openAppAs, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
 
 /**
@@ -320,11 +324,28 @@ test.describe('mobile drawers (phone)', () => {
     await expect(leaves.first().getByTestId('workspace-tab-close')).toBeHidden()
     await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
 
+    // Right-click and long-press must open the context menu without dismissing the drawer.
+    await expect(keepLeaf).toBeInViewport()
+    await keepLeaf.click({ button: 'right' })
+    const leafMenu = keepLeaf.getByTestId('tab-tree-leaf-menu')
+    await expect(leafMenu).toBeVisible()
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+    await page.keyboard.press('Escape')
+    await expect(leafMenu).toBeHidden()
+
+    const box = await stableBox(keepLeaf)
+    await touchHold(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, motion.longPress + 100)
+    await expect(leafMenu).toBeVisible()
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+    // Dismiss the context menu by tapping outside it on empty drawer space.
+    const drawerBox = await stableBox(drawer)
+    await touchTap(page, { x: drawerBox.x + 12, y: drawerBox.y + drawerBox.height - 12 })
+    await expect(leafMenu).toBeHidden()
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+
     // Tapping near the trailing right edge of the tab leaf where the desktop
     // close button sits must select the tab, keep it open, and close the drawer.
     const countBefore = await leaves.count()
-    await expect(keepLeaf).toBeInViewport()
-    const box = await stableBox(keepLeaf)
     await touchTap(page, { x: box.x + box.width - 8, y: box.y + box.height / 2 })
 
     await expect(leaves).toHaveCount(countBefore)
@@ -332,6 +353,66 @@ test.describe('mobile drawers (phone)', () => {
     await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByTestId('tab-chip')).toContainText('KeepMe')
+  })
+
+  test('dismisses the mobile sidebar when tapping a Needs Attention tab but not on right-click or long-press', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const workDir = join(leapmuxServer.dataDir, 'mobile-attention-dir')
+    mkdirSync(workDir, { recursive: true })
+
+    // Open a background terminal in the same workspace and exit it while the initial agent tab stays active.
+    const bgShell = await runCLI(cli, [
+      'terminal',
+      'open',
+      '--workspace',
+      authenticatedWorkspace.workspaceId,
+      '--worker',
+      leapmuxServer.workerId,
+      '--dir',
+      workDir,
+      '--title',
+      'Alert shell',
+    ]) as { id: string }
+
+    // Ensure the initial agent tab is active so exiting Alert shell creates a Needs Attention entry.
+    const workspacesToggle = page.getByRole('button', { name: 'Toggle workspaces' })
+    await workspacesToggle.click()
+    const drawer = page.getByTestId('mobile-drawer-left')
+    const firstAgent = drawer.locator('[data-testid="tab-tree-leaf"]').filter({ hasNotText: 'Alert shell' }).first()
+    await expect(firstAgent).toBeInViewport()
+    const firstAgentBox = await stableBox(firstAgent)
+    await touchTap(page, { x: firstAgentBox.x + firstAgentBox.width / 2, y: firstAgentBox.y + firstAgentBox.height / 2 })
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+
+    await runCLI(cli, [
+      'terminal',
+      'send',
+      bgShell.id,
+      'exit',
+      '--key',
+      'enter',
+    ])
+
+    await workspacesToggle.click()
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+    const attentionRow = drawer.locator('[data-testid="needs-attention-row"]').filter({ hasText: 'Alert shell' })
+    await expect(attentionRow).toBeInViewport()
+
+    // Right-click must not select or dismiss the mobile sidebar.
+    await attentionRow.click({ button: 'right' })
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+
+    // Long-press must not select or dismiss the mobile sidebar.
+    const box = await stableBox(attentionRow)
+    const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    await touchHold(page, center, motion.longPress + 100)
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(attentionRow).toBeVisible()
+
+    // A normal tap switches to Alert shell and dismisses the mobile sidebar.
+    await touchTap(page, center)
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByTestId('tab-chip')).toContainText('Alert shell')
   })
 
   test('provides touch reorder and edit controls for font lists in Preferences', async ({ page, authenticatedWorkspace }) => {

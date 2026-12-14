@@ -1,11 +1,12 @@
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist/types/src/display/api'
 import type { JSX } from 'solid-js'
+import type { ArtifactScrollPosition, createArtifactViewState } from './artifactViewState'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ZoomIn from 'lucide-solid/icons/zoom-in'
 import ZoomOut from 'lucide-solid/icons/zoom-out'
 import { getDocument, PDFWorker } from 'pdfjs-dist'
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { createPdfWorker } from '~/lib/pdfWorkerClient'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
@@ -52,17 +53,19 @@ export interface ArtifactPdfSurfaceProps {
   bytes: Uint8Array
   title: string
   visible: boolean
+  view?: ReturnType<typeof createArtifactViewState> | undefined
 }
 
 export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element {
+  const initialPdf = untrack(() => props.view?.pdf)
   const [stageEl, setStageEl] = createSignal<HTMLDivElement>()
   const [stageWidth, setStageWidth] = createSignal(0)
   const [canvasEl, setCanvasEl] = createSignal<HTMLCanvasElement>()
   const [pdfDoc, setPdfDoc] = createSignal<PDFDocumentProxy>()
-  const [pageNumber, setPageNumber] = createSignal(1)
+  const [pageNumber, setPageNumber] = createSignal(initialPdf?.pageNumber ?? 1)
   const [numPages, setNumPages] = createSignal(0)
-  const [scale, setScale] = createSignal(1)
-  const [fitMode, setFitMode] = createSignal(false)
+  const [scale, setScale] = createSignal(initialPdf?.scale ?? 1)
+  const [fitMode, setFitMode] = createSignal(initialPdf?.fitMode ?? false)
   const [pageBaseWidth, setPageBaseWidth] = createSignal(0)
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal('')
@@ -97,17 +100,60 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
   let renderGeneration = 0
 
   const [activated, setActivated] = createSignal(false)
+  let savedStageScroll: ArtifactScrollPosition | undefined = initialPdf?.scroll
+    ? { ...initialPdf.scroll }
+    : undefined
+  let pendingStageScroll: ArtifactScrollPosition | undefined = savedStageScroll
+    ? { ...savedStageScroll }
+    : undefined
+  let lastRendered: {
+    doc: PDFDocumentProxy
+    canvas: HTMLCanvasElement
+    pageNum: number
+    scale: number
+    dpr: number
+  } | undefined
 
   createEffect(() => {
-    if (props.visible)
+    const view = props.view
+    if (!view || numPages() <= 0)
+      return
+    view.pdf.pageNumber = pageNumber()
+    view.pdf.scale = scale()
+    view.pdf.fitMode = fitMode()
+  })
+
+  createEffect(() => {
+    if (props.visible) {
       setActivated(true)
+      const stage = stageEl()
+      if (stage && savedStageScroll) {
+        stage.scrollTop = savedStageScroll.top
+        stage.scrollLeft = savedStageScroll.left
+      }
+    }
   })
 
   createEffect(() => {
     const bytes = props.bytes
     const active = activated()
+    const persisted = props.view?.pdf
+    savedStageScroll = persisted?.scroll
+      ? { ...persisted.scroll }
+      : undefined
+    pendingStageScroll = savedStageScroll
+      ? { ...savedStageScroll }
+      : undefined
+    lastRendered = undefined
+    const stage = untrack(stageEl)
+    if (stage && !savedStageScroll) {
+      stage.scrollTop = 0
+      stage.scrollLeft = 0
+    }
     setPdfDoc(undefined)
-    setPageNumber(1)
+    setPageNumber(persisted?.pageNumber ?? 1)
+    setScale(persisted?.scale ?? 1)
+    setFitMode(persisted?.fitMode ?? false)
     setNumPages(0)
     setError('')
     setLoading(active)
@@ -146,7 +192,8 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       }
       loadedDoc = doc
       setNumPages(doc.numPages)
-      setPageNumber(1)
+      const targetPage = persisted?.pageNumber ?? 1
+      setPageNumber(Math.min(Math.max(1, targetPage), Math.max(1, doc.numPages)))
       setPdfDoc(doc)
       setLoading(false)
     }).catch((err: unknown) => {
@@ -189,6 +236,15 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
     const currentScale = effectiveScale()
     if (!props.visible || !doc || !canvas || pageNum < 1 || pageNum > doc.numPages)
       return
+    const dpr = Math.min(globalThis.devicePixelRatio || 1, 2)
+    if (lastRendered
+      && lastRendered.doc === doc
+      && lastRendered.canvas === canvas
+      && lastRendered.pageNum === pageNum
+      && lastRendered.scale === currentScale
+      && lastRendered.dpr === dpr) {
+      return
+    }
 
     const gen = ++renderGeneration
 
@@ -221,10 +277,19 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
 
       const viewport = page.getViewport({ scale: currentScale })
       const renderDpr = computePdfRenderDpr(viewport.width, viewport.height, globalThis.devicePixelRatio || 1)
+      lastRendered = undefined
       canvas.width = Math.max(1, Math.floor(viewport.width * renderDpr))
       canvas.height = Math.max(1, Math.floor(viewport.height * renderDpr))
       canvas.style.width = `${viewport.width}px`
       canvas.style.height = `${viewport.height}px`
+      if (pendingStageScroll) {
+        const stage = untrack(stageEl)
+        if (stage) {
+          stage.scrollTop = pendingStageScroll.top
+          stage.scrollLeft = pendingStageScroll.left
+          pendingStageScroll = undefined
+        }
+      }
 
       const task = page.render({
         canvas,
@@ -238,6 +303,15 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       activeRenderTask = task
       try {
         await task.promise
+        if (gen === renderGeneration) {
+          lastRendered = {
+            doc,
+            canvas,
+            pageNum,
+            scale: currentScale,
+            dpr,
+          }
+        }
       }
       catch (err: unknown) {
         if (gen === renderGeneration && !isCancelledError(err))
@@ -351,7 +425,21 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
         {message => <p role="status">{message()}</p>}
       </Show>
       <Show when={!error()}>
-        <div class={artifactPdfStage} ref={setStageEl}>
+        <div
+          class={artifactPdfStage}
+          ref={setStageEl}
+          onScroll={(event) => {
+            if (!props.visible || pendingStageScroll)
+              return
+            const next = {
+              top: event.currentTarget.scrollTop,
+              left: event.currentTarget.scrollLeft,
+            }
+            savedStageScroll = next
+            if (props.view)
+              props.view.pdf.scroll = { ...next }
+          }}
+        >
           <canvas
             ref={setCanvasEl}
             class={artifactPdfCanvas}

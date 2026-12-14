@@ -621,6 +621,14 @@ export function createTabMetadataStore() {
     recordTitleWrite(tabId, fields)
     setState(produce((s) => {
       const existing = s.byTabId[tabId] ?? {}
+      const prevRevisionId = existing.artifactAddress?.ref?.revisionId
+      const nextRevisionId = fields.artifactAddress?.ref?.revisionId
+      if (prevRevisionId && nextRevisionId && prevRevisionId !== nextRevisionId) {
+        if (fields.artifactRevisionOrdinal === undefined)
+          delete existing.artifactRevisionOrdinal
+        if (fields.artifactOriginAgentId === undefined)
+          delete existing.artifactOriginAgentId
+      }
       mergeDefined(existing, fields)
       s.byTabId[tabId] = existing
     }))

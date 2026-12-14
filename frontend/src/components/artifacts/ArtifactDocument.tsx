@@ -144,6 +144,7 @@ export function ArtifactDocument(props: {
             <ArtifactHtmlPreview
               bytes={props.body.bytes}
               visible={props.visible}
+              readiness={props.readiness}
               onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}
             />
           </Match>
@@ -175,6 +176,9 @@ export function ArtifactDocument(props: {
               bytes={props.body.bytes}
               title={props.body.revision.title}
               visible={props.visible}
+              view={props.inline
+                ? undefined
+                : view()}
             />
           </Match>
           <Match when={document.kind === 'binary'}>

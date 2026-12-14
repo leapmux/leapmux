@@ -3752,5 +3752,83 @@ describe('StartupPromptDialog', () => {
         infoSpy.mockRestore()
       }
     })
+
+    it('switches same-family artifact revisions in place without remounting ArtifactTabView and routes cross-family opens to onOpenArtifact', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      const rev1 = create(ArtifactAddressSchema, {
+        ref: { artifactId: 'art-family', revisionId: 'rev-1' },
+        source: {
+          reference: { case: 'tabId', value: 'art-1' },
+        },
+      })
+      const rev2 = create(ArtifactAddressSchema, {
+        ref: { artifactId: 'art-family', revisionId: 'rev-2' },
+        source: {
+          reference: { case: 'tabId', value: 'art-1' },
+        },
+      })
+      const otherFamily = create(ArtifactAddressSchema, {
+        ref: { artifactId: 'art-other', revisionId: 'rev-9' },
+        source: {
+          reference: { case: 'library', value: true },
+        },
+      })
+      emitAddTab({
+        type: TabType.ARTIFACT,
+        id: 'art-1',
+        tileId,
+        position: 'a',
+        workerId: 'w-1',
+      })
+      s.metadata.patch('art-1', { artifactAddress: rev1 })
+      s.selection.setActive(s.view.getArtifactTab('art-1')!)
+
+      const onOpenArtifact = vi.fn()
+      renderRenderer(s, tileId, { onOpenArtifact })
+
+      await screen.findByTestId('artifact-reader')
+      const mountsBefore = localLinkCaptures.artifactMounts
+
+      artifactViewState.props!.onRevision(rev2)
+      expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
+        rev2,
+        expect.objectContaining({
+          workerId: 'w-1',
+          workspaceId: s.workspaceId,
+          tileId,
+          targetTabId: 'art-1',
+        }),
+      )
+
+      // Revision metadata sets originAgentId/ordinal; switching revision clears stale ordinal/origin, and empty originAgentId clears metadata.
+      artifactViewState.props!.onRevisionMeta!({ title: 'Spec v1', originAgentId: 'agent-a', ordinal: 1n })
+      expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBe('agent-a')
+      expect(s.metadata.get('art-1')?.artifactRevisionOrdinal).toBe(1n)
+
+      // Updating the tab's revision in metadata keeps ArtifactTabView mounted and clears stale revision metadata.
+      s.metadata.patch('art-1', { artifactAddress: rev2 })
+      expect(localLinkCaptures.artifactMounts).toBe(mountsBefore)
+      expect(artifactViewState.props!.address.ref?.revisionId).toBe('rev-2')
+      expect(s.metadata.get('art-1')?.artifactRevisionOrdinal).toBeUndefined()
+      expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBeUndefined()
+
+      artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: 'agent-a', ordinal: 2n })
+      artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: '', ordinal: 2n })
+      expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBe('')
+
+      // Promoting/opening a revision in a different artifact family also routes through onOpenArtifact with targetTabId.
+      onOpenArtifact.mockClear()
+      artifactViewState.props!.onRevision(otherFamily)
+      expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
+        otherFamily,
+        expect.objectContaining({
+          workerId: 'w-1',
+          workspaceId: s.workspaceId,
+          tileId,
+          targetTabId: 'art-1',
+        }),
+      )
+    })
   })
 })

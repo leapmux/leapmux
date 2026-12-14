@@ -43,16 +43,23 @@ export interface RenderReadiness {
    * once, while the body sets up.
    */
   trackReplacing: (replacing: Accessor<boolean>) => void
+  /**
+   * When true, bodies still draw their own skeletons while pending (the host
+   * observes readiness, e.g. to defer scroll restoration, without overlaying
+   * its own skeleton).
+   */
+  readonly drawsOwnSkeleton?: boolean | undefined
 }
 
 /**
  * Report an asynchronous body's pending state to the readiness scope that its
  * render context carries. Call it once, while the body sets up.
  *
- * Returns true when the context carries no scope: the body mounts outside a chat
- * row, so it must draw a skeleton of its own while it waits. Inside a chat row it
- * draws nothing while it waits, because the row stays hidden behind its own
- * skeleton, with its height uncommitted, until every body is ready.
+ * Returns true when the context carries no scope or a passive scope
+ * (`drawsOwnSkeleton: true`): the body draws a skeleton of its own while it
+ * waits. Inside a chat row it draws nothing while it waits, because the row
+ * stays hidden behind its own skeleton, with its height uncommitted, until
+ * every body is ready.
  */
 export function useRenderReadiness(
   context: () => { readiness?: RenderReadiness | undefined } | undefined,
@@ -60,7 +67,7 @@ export function useRenderReadiness(
 ): boolean {
   const readiness = untrack(() => context()?.readiness)
   readiness?.track(pending)
-  return readiness === undefined
+  return readiness === undefined || readiness.drawsOwnSkeleton === true
 }
 
 /**
@@ -179,11 +186,16 @@ function createReadinessReports(): ReadinessReports {
  * Create the readiness scope of one row copy. Call within the copy's reactive
  * owner: the memos of the scope belong to it.
  */
-export function createRenderReadinessScope(): RenderReadinessScope {
+export function createRenderReadinessScope(
+  opts?: { drawsOwnSkeleton?: boolean | undefined },
+): RenderReadinessScope {
   const pendingReports = createReadinessReports()
   const replacingReports = createReadinessReports()
   const measurable = createMemo(() => !pendingReports.any() && !replacingReports.any())
   return {
+    ...(opts?.drawsOwnSkeleton
+      ? { drawsOwnSkeleton: true }
+      : {}),
     pending: pendingReports.any,
     replacing: replacingReports.any,
     measurable,

@@ -6,6 +6,7 @@ import { create } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentProvider, AgentStatus, AgentStatusChangeSchema, AvailableOptionGroupSchema, AvailableOptionSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitRepoStatusSchema, TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -2594,6 +2595,49 @@ describe('useTabHydrators newer private metadata', () => {
       await settle()
       expect(s.agentActivityStore.isBusy('working')).toBe(true)
       expect(s.metadata.get('working')?.hydrated).toBe(true)
+    }
+    finally { dispose() }
+  })
+
+  it('ignores a late getTabPayload reply after an artifact tab is already hydrated by a live revision switch', async () => {
+    const held = heldReply()
+    mockGetTabPayload.mockReturnValueOnce(held.promise)
+    const { s, dispose } = createRoot((dispose) => {
+      const s = setup()
+      s.add(TabType.ARTIFACT, 'art-race')
+      s.mount()
+      return { s, dispose }
+    })
+    try {
+      await settle()
+      expect(mockGetTabPayload).toHaveBeenCalledTimes(1)
+
+      // In-place revision switch hydrates the tab to rev-2 while getTabPayload(rev-1) is still in flight.
+      s.metadata.patch('art-race', {
+        hydrated: true,
+        artifactAddress: create(ArtifactAddressSchema, {
+          ref: { artifactId: 'a1', revisionId: 'rev-2' },
+          source: {
+            reference: { case: 'tabId', value: 'art-race' },
+          },
+        }),
+      })
+
+      held.settle({
+        payload: {
+          kind: {
+            case: 'artifact',
+            value: create(ArtifactAddressSchema, {
+              ref: { artifactId: 'a1', revisionId: 'rev-1' },
+              source: {
+                reference: { case: 'tabId', value: 'art-race' },
+              },
+            }),
+          },
+        },
+      })
+      await settle()
+      expect(s.metadata.get('art-race')?.artifactAddress?.ref?.revisionId).toBe('rev-2')
     }
     finally { dispose() }
   })

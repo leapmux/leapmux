@@ -983,7 +983,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     closeTabWithAction,
     closeWorktreeTabsKeeping: worktreeClose.closeWorktreeTabsKeeping,
     handleFileOpen: payloadOpen.handleFileOpen,
-    findArtifactViewer: payloadOpen.findArtifactViewer,
+    findArtifactTab: payloadOpen.findArtifactTab,
     handleArtifactOpen: payloadOpen.handleArtifactOpen,
     handleOpenArtifactsLibrary: payloadOpen.handleOpenArtifactsLibrary,
     closeArtifactViewerById,

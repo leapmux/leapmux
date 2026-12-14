@@ -138,6 +138,44 @@ describe('tabMetadata', () => {
       expect(store.get('viewer')?.artifactAddress?.source?.reference.value).toBe('replacement')
     })
 
+    it('clears stale artifact revision ordinal and origin agent when artifactAddress switches revisions', () => {
+      const store = createTabMetadataStore()
+      const addr = (revisionId: string) => create(ArtifactAddressSchema, {
+        ref: { artifactId: 'a1', revisionId },
+        source: {
+          reference: { case: 'tabId', value: 'viewer' },
+        },
+      })
+
+      store.patch('viewer', {
+        artifactAddress: addr('rev-1'),
+        artifactRevisionOrdinal: 1n,
+        artifactOriginAgentId: 'agent-a',
+      })
+      // Patching the same revisionId preserves ordinal and origin agent.
+      store.patch('viewer', {
+        artifactAddress: addr('rev-1'),
+      })
+      expect(store.get('viewer')?.artifactRevisionOrdinal).toBe(1n)
+      expect(store.get('viewer')?.artifactOriginAgentId).toBe('agent-a')
+
+      // Switching to a different revisionId clears stale ordinal and origin agent unless explicitly provided.
+      store.patch('viewer', {
+        artifactAddress: addr('rev-2'),
+      })
+      expect(store.get('viewer')?.artifactRevisionOrdinal).toBeUndefined()
+      expect(store.get('viewer')?.artifactOriginAgentId).toBeUndefined()
+
+      // Explicitly providing new ordinal/origin alongside a revision switch writes the new values.
+      store.patch('viewer', {
+        artifactAddress: addr('rev-3'),
+        artifactRevisionOrdinal: 3n,
+        artifactOriginAgentId: 'agent-b',
+      })
+      expect(store.get('viewer')?.artifactRevisionOrdinal).toBe(3n)
+      expect(store.get('viewer')?.artifactOriginAgentId).toBe('agent-b')
+    })
+
     it('writes an option-group array whose groups changed', () => {
       const m = createTabMetadataStore()
       m.patch('a1', {
