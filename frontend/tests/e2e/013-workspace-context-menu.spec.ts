@@ -2,8 +2,8 @@ import type { Locator } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
-import { COARSE_POINTER_METRICS, touchDown } from './helpers/touch'
-import { clickWorkspaceMenuItem, deleteWorkspaceViaUI, loginViaToken, openWorkspace, openWorkspaceRowMenu, sidebarLeaves, workspaceRow } from './helpers/ui'
+import { COARSE_POINTER_METRICS, touchDown, touchTap } from './helpers/touch'
+import { clickWorkspaceMenuItem, deleteWorkspaceViaUI, loginViaToken, openWorkspace, openWorkspaceRowMenu, sidebarLeaves, stableBox, workspaceRow } from './helpers/ui'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
 
 /**
@@ -298,14 +298,35 @@ test.describe('Workspace Context Menu', () => {
       await expect(selected).toHaveAttribute('data-active', 'true')
       await expect(unselected).toHaveAttribute('data-active', 'false')
 
-      const kebabOpacity = (row: Locator) =>
-        row.locator('[aria-expanded]').first().evaluate(el => Number.parseFloat(getComputedStyle(el).opacity))
+      const kebabState = (row: Locator) =>
+        row.locator('[aria-expanded]').first().evaluate(el => ({
+          opacity: Number.parseFloat(getComputedStyle(el).opacity),
+          pointerEvents: getComputedStyle(el).pointerEvents,
+        }))
 
-      // Painted, not merely present: the trigger has always been hit-testable at
-      // `opacity: 0`, so only the computed value proves the rule fired.
-      await expect.poll(() => kebabOpacity(selected)).toBe(1)
-      // And the other row stays clean, which is the whole point of selecting one.
-      expect(await kebabOpacity(unselected)).toBe(0)
+      // Painted and interactive on the selected row; hidden and non-interactive
+      // on unselected rows so trailing-edge taps select the row instead of
+      // opening an invisible menu.
+      await expect.poll(() => kebabState(selected)).toEqual({
+        opacity: 1,
+        pointerEvents: 'auto',
+      })
+      await expect.poll(() => kebabState(unselected)).toEqual({
+        opacity: 0,
+        pointerEvents: 'none',
+      })
+
+      // Tapping the unselected row's trailing edge where the hidden kebab sits
+      // must select the workspace rather than opening its context menu. Wait
+      // for the drawer's slide-in transform to settle before reading coordinates.
+      await expect(unselected).toBeInViewport()
+      const unselectedBox = await stableBox(unselected)
+      await touchTap(page, {
+        x: unselectedBox.x + unselectedBox.width - 12,
+        y: unselectedBox.y + unselectedBox.height / 2,
+      })
+      await expect(unselected.locator('menu:popover-open')).toHaveCount(0)
+      await expect(unselected).toHaveAttribute('data-active', 'true')
     })
   })
 })

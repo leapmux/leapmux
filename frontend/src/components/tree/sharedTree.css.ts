@@ -20,16 +20,26 @@ export const node = style({
   'color': 'var(--foreground)',
   'userSelect': 'none',
   'whiteSpace': 'nowrap',
-  ':hover': {
-    backgroundColor: 'var(--card)',
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        '&:hover': {
+          backgroundColor: 'var(--card)',
+        },
+      },
+    },
   },
 })
 
 export const nodeSelected = style({
-  backgroundColor: 'var(--secondary)',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--muted)',
+  'backgroundColor': 'var(--secondary)',
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        '&:hover': {
+          backgroundColor: 'var(--muted)',
+        },
+      },
     },
   },
 })

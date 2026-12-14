@@ -162,7 +162,16 @@ test.describe('mobile tab sheet (phone)', () => {
     const rows = await openSheet(page)
     const before = await rows.count()
 
-    await rows.filter({ hasText: 'Beta' }).locator('[data-testid="tab-close"]').tap()
+    const betaRow = rows.filter({ hasText: 'Beta' })
+    const closeBtn = betaRow.locator('[data-testid="tab-close"]')
+    const closeBox = (await closeBtn.boundingBox())!
+    const rowBox = (await betaRow.boundingBox())!
+    // Touch-friendly close target inside the 44px sheet row, aligned to its trailing edge.
+    expect(closeBox.width).toBeGreaterThanOrEqual(32)
+    expect(closeBox.height).toBeGreaterThanOrEqual(32)
+    expect(closeBox.x + closeBox.width).toBeGreaterThanOrEqual(rowBox.x + rowBox.width - 20)
+
+    await closeBtn.tap()
 
     // The row is gone, the count badges agree, and the sheet stays up over
     // the remaining tabs — closing one tab is not a reason to hide the rest.
@@ -237,6 +246,91 @@ test.describe('mobile drawers (phone)', () => {
     expect(geometry, 'the workspace chevron, title, and grip').not.toBeNull()
     expect(geometry!.chevron.right).toBeLessThanOrEqual(geometry!.title.left)
     expect(geometry!.title.right).toBeLessThanOrEqual(geometry!.grip.left)
+  })
+
+  test('hides the workspace list tab close button on coarse pointers and closes the drawer when selecting a tab', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    await openAgentViaAPI(leapmuxServer, authenticatedWorkspace.workspaceId, undefined, { title: 'KeepMe' })
+
+    const workspacesToggle = page.getByRole('button', { name: 'Toggle workspaces' })
+    await workspacesToggle.click()
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+    const drawer = page.getByTestId('mobile-drawer-left')
+    const leaves = drawer.locator('[data-testid="tab-tree-leaf"]')
+    const keepLeaf = leaves.filter({ hasText: 'KeepMe' })
+    await expect(keepLeaf).toBeVisible()
+
+    // Hidden on both active and inactive tab leaves on coarse pointers.
+    await expect(leaves.first().getByTestId('workspace-tab-close')).toBeHidden()
+    await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
+
+    // Tapping near the trailing right edge of the tab leaf where the desktop
+    // close button sits must select the tab, keep it open, and close the drawer.
+    const countBefore = await leaves.count()
+    await expect(keepLeaf).toBeInViewport()
+    const box = await stableBox(keepLeaf)
+    await touchTap(page, { x: box.x + box.width - 8, y: box.y + box.height / 2 })
+
+    await expect(leaves).toHaveCount(countBefore)
+    await expect(keepLeaf).toHaveAttribute('data-active', 'true')
+    await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByTestId('tab-chip')).toContainText('KeepMe')
+  })
+
+  test('provides touch reorder and edit controls for font lists in Preferences', async ({ page, authenticatedWorkspace }) => {
+    await appMenuTrigger(page).tap()
+    const menu = page.getByTestId('app-menu')
+    await menu.getByRole('menuitem', { name: /Preferences/ }).tap()
+
+    const dialog = page.getByRole('dialog', { name: 'Preferences' })
+    await expect(dialog).toBeVisible()
+
+    // Switch from Account to Appearance where the font-stack lists live.
+    await dialog.getByTestId('preferences-nav').tap()
+    await page.getByTestId('preferences-nav-appearance').tap()
+
+    // Enable Custom UI fonts to reveal the UI font StringListControl.
+    const customUiFonts = dialog.getByRole('switch', { name: 'Custom UI fonts' })
+    await customUiFonts.scrollIntoViewIfNeeded()
+    await customUiFonts.tap()
+
+    const addInput = dialog.getByRole('textbox', { name: 'Add UI font' })
+    await addInput.scrollIntoViewIfNeeded()
+    await addInput.fill('Inter')
+    await dialog.getByRole('button', { name: 'Add UI font' }).tap()
+    await addInput.fill('Roboto')
+    await dialog.getByRole('button', { name: 'Add UI font' }).tap()
+
+    const moveUpButtons = dialog.getByRole('button', { name: 'Move up' })
+    const moveDownButtons = dialog.getByRole('button', { name: 'Move down' })
+    const editButtons = dialog.getByRole('button', { name: 'Edit' })
+    await expect(moveUpButtons).toHaveCount(2)
+    await expect(moveDownButtons).toHaveCount(2)
+    await expect(editButtons).toHaveCount(2)
+
+    // HTML5 drag handles are hidden on coarse pointers; boundary move buttons are disabled.
+    await expect(dialog.locator('span[aria-hidden="true"]', { hasText: '\u283F' }).first()).toBeHidden()
+    await expect(moveUpButtons.nth(0)).toBeDisabled()
+    await expect(moveDownButtons.nth(1)).toBeDisabled()
+
+    // Row action buttons have touch-friendly 32px targets on coarse pointers.
+    const moveUpBox = (await moveUpButtons.nth(1).boundingBox())!
+    expect(moveUpBox.width).toBeGreaterThanOrEqual(32)
+    expect(moveUpBox.height).toBeGreaterThanOrEqual(32)
+
+    // Move Roboto above Inter via the touch button.
+    await moveUpButtons.nth(1).tap()
+    const renameButtons = dialog.getByRole('button', { name: /^Rename / })
+    await expect(renameButtons.nth(0)).toHaveText('Roboto')
+    await expect(renameButtons.nth(1)).toHaveText('Inter')
+
+    // Edit button starts inline rename on touch without double-click.
+    await editButtons.nth(0).tap()
+    const renameInput = dialog.getByRole('textbox', { name: /Rename / })
+    await expect(renameInput).toBeVisible()
+    await renameInput.fill('IBM Plex Sans')
+    await renameInput.press('Enter')
+    await expect(renameButtons.nth(0)).toHaveText('IBM Plex Sans')
   })
 
   test('exposes the app menu on mobile when the account has no workspaces or tabs', async ({ page, leapmuxServer }) => {
@@ -625,5 +719,36 @@ test.describe('tablet touch (desktop layout)', () => {
     // Beta, from any starting order. Polled: the reorder lands when the
     // store confirms it, which can be after the lift.
     await expectRowBefore(tabs, 'Beta', 'Alpha')
+  })
+
+  test('hides inactive tab close buttons and enlarges the active tab close button on coarse pointers', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    await openTwoAgentTabs(leapmuxServer, authenticatedWorkspace.workspaceId)
+
+    await expect(page.getByTestId('tab-list')).toBeVisible()
+    const tabs = page.locator('[data-testid="tab"]')
+    const alphaTab = tabs.filter({ hasText: 'Alpha' })
+    const betaTab = tabs.filter({ hasText: 'Beta' })
+    await expect(alphaTab).toBeVisible()
+    await expect(betaTab).toBeVisible()
+
+    // Select Alpha explicitly so we know which tab is active and which is inactive.
+    await alphaTab.tap()
+    await expect(alphaTab).toHaveAttribute('aria-selected', 'true')
+    await expect(betaTab).toHaveAttribute('aria-selected', 'false')
+
+    const alphaClose = alphaTab.locator('[data-testid="tab-close"]')
+    const betaClose = betaTab.locator('[data-testid="tab-close"]')
+    await expect(alphaClose).toBeVisible()
+    await expect(betaClose).toBeHidden()
+
+    const alphaCloseBox = (await alphaClose.boundingBox())!
+    expect(alphaCloseBox.width).toBeGreaterThanOrEqual(28)
+    expect(alphaCloseBox.height).toBeGreaterThanOrEqual(28)
+
+    // Switching to Beta reveals Beta's close button and hides Alpha's.
+    await betaTab.tap()
+    await expect(betaTab).toHaveAttribute('aria-selected', 'true')
+    await expect(betaClose).toBeVisible()
+    await expect(alphaClose).toBeHidden()
   })
 })

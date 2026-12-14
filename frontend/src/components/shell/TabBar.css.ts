@@ -49,9 +49,13 @@ export const tab = style({
   'boxSizing': 'border-box',
   'borderBottom': '2px solid transparent',
   'transition': 'border-color 150ms ease',
-  ':hover': {
-    color: 'var(--faint-foreground)',
-    backgroundColor: 'var(--lm-bg-translucent)',
+  '@media': {
+    '(hover: hover)': {
+      ':hover': {
+        color: 'var(--faint-foreground)',
+        backgroundColor: 'var(--lm-bg-translucent)',
+      },
+    },
   },
   'selectors': {
     '&[aria-selected="true"]': {
@@ -68,6 +72,29 @@ export const tabClose = style({
   borderRadius: '3px',
   color: 'var(--faint-foreground)',
   marginTop: '2px',
+})
+
+// On coarse pointers (touch tablets showing the horizontal tab strip), hide
+// close buttons on inactive tabs so tapping to switch tabs cannot close them
+// by mistake, and enlarge the active tab's close button for touch accuracy.
+globalStyle(`${tab}:not([aria-selected="true"]) ${tabClose}`, {
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'none',
+    },
+  },
+})
+
+globalStyle(`${tab}[aria-selected="true"] ${tabClose}`, {
+  '@media': {
+    '(pointer: coarse)': {
+      width: '28px',
+      height: '28px',
+      minWidth: '28px',
+      marginTop: 0,
+      borderRadius: 'var(--radius-medium)',
+    },
+  },
 })
 
 export const newTabWrapper = style({
@@ -183,7 +210,19 @@ globalStyle(`[data-tile-size="compact"] ${tabClose}`, {
 })
 
 globalStyle(`[data-tile-size="compact"] ${tab}:hover ${tabClose}`, {
-  display: 'inline-flex',
+  '@media': {
+    '(hover: hover)': {
+      display: 'inline-flex',
+    },
+  },
+})
+
+globalStyle(`[data-tile-size="compact"] ${tab}[aria-selected="true"] ${tabClose}`, {
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'inline-flex',
+    },
+  },
 })
 
 globalStyle(`[data-tile-size="compact"] ${newTabWrapper}`, {
@@ -215,7 +254,11 @@ globalStyle(`[data-tile-size="minimal"] ${tabClose}`, {
 })
 
 globalStyle(`[data-tile-size="minimal"] ${tab}:hover ${tabClose}`, {
-  display: 'inline-flex',
+  '@media': {
+    '(hover: hover)': {
+      display: 'inline-flex',
+    },
+  },
 })
 
 globalStyle(`[data-tile-size="minimal"] ${newTabWrapper}`, {
@@ -285,9 +328,13 @@ export const tabChip = style({
   'borderRadius': 'var(--radius-small)',
   'color': 'var(--muted-foreground)',
   'cursor': 'pointer',
-  ':hover': {
-    color: 'var(--faint-foreground)',
-    backgroundColor: 'var(--lm-bg-translucent)',
+  '@media': {
+    '(hover: hover)': {
+      ':hover': {
+        color: 'var(--faint-foreground)',
+        backgroundColor: 'var(--lm-bg-translucent)',
+      },
+    },
   },
 })
 
@@ -450,8 +497,23 @@ export const sheetRow = style({
   },
 })
 
-/** The sheet row's label — the shared mobile clipped label. */
-export const sheetRowLabel = mobileClippedLabel
+/** The sheet row's label — fills the row so status badges and close align at the trailing edge. */
+export const sheetRowLabel = style([
+  clippedText,
+  {
+    flex: 1,
+  },
+])
+
+// Give the sheet close button a full 36px touch target inside the 44px row
+// (36px + 2 * 4px vertical padding = 44px) instead of the 16px desktop icon.
+globalStyle(`${sheetRow} ${tabClose}`, {
+  width: '36px',
+  height: '36px',
+  minWidth: '36px',
+  marginTop: 0,
+  borderRadius: 'var(--radius-medium)',
+})
 
 export const sheetEmpty = style({
   padding: 'var(--space-4)',

@@ -2,7 +2,6 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { node } from '~/components/tree/sharedTree.css'
 import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
 import { clippedText, overlineProperties } from '~/styles/shared.css'
-import { iconSize } from '~/styles/tokens'
 
 export const list = style({
   display: 'flex',
@@ -17,8 +16,12 @@ export const sectionHeader = style({
   'padding': 'var(--space-1) var(--space-3)',
   'cursor': 'pointer',
   'userSelect': 'none',
-  ':hover': {
-    backgroundColor: 'var(--card)',
+  '@media': {
+    '(hover: hover)': {
+      ':hover': {
+        backgroundColor: 'var(--card)',
+      },
+    },
   },
 })
 
@@ -68,30 +71,6 @@ export const sectionCount = style({
   },
 })
 
-export const sectionAddButton = style({
-  'all': 'unset',
-  'display': 'flex',
-  'alignItems': 'center',
-  'justifyContent': 'center',
-  'width': iconSize.container.sm,
-  'height': iconSize.container.sm,
-  'borderRadius': '3px',
-  'flexShrink': 0,
-  'color': 'var(--faint-foreground)',
-  'cursor': 'pointer',
-  'position': 'absolute',
-  'opacity': 0,
-  'transition': 'opacity var(--transition)',
-  ':hover': {
-    color: 'var(--foreground)',
-  },
-  'selectors': {
-    [`${sectionHeader}:hover &`]: {
-      opacity: 1,
-    },
-  },
-})
-
 /**
  * The workspace tree's row container, constrained to the sidebar width.
  *
@@ -123,8 +102,12 @@ export const item = style([
 export const itemActive = style({
   'backgroundColor': 'var(--secondary)',
   'paddingRight': 0,
-  ':hover': {
-    backgroundColor: 'var(--muted)',
+  '@media': {
+    '(hover: hover)': {
+      ':hover': {
+        backgroundColor: 'var(--muted)',
+      },
+    },
   },
 })
 

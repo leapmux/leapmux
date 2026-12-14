@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { clippedText } from '~/styles/shared.css'
 
 export const list = style({
   display: 'flex',
@@ -16,40 +17,72 @@ export const listItem = style({
   'padding': 'var(--space-2) var(--space-3)',
   'backgroundColor': 'var(--card)',
   'cursor': 'grab',
-  ':hover': {
-    backgroundColor: 'var(--card)',
+  '@media': {
+    '(pointer: coarse)': {
+      cursor: 'default',
+      padding: 'var(--space-1) var(--space-2) var(--space-1) var(--space-3)',
+    },
   },
 })
 
 export const dragHandle = style({
-  color: 'var(--faint-foreground)',
-  cursor: 'grab',
-  userSelect: 'none',
-})
-
-export const itemName = style({
-  flex: 1,
-  fontSize: 'var(--text-7)',
-  color: 'var(--foreground)',
-})
-
-export const removeButton = style({
-  'display': 'flex',
-  'alignItems': 'center',
-  'justifyContent': 'center',
-  'width': '20px',
-  'height': '20px',
-  'borderRadius': '3px',
   'color': 'var(--faint-foreground)',
-  'cursor': 'pointer',
-  'border': 'none',
-  'background': 'none',
-  'padding': 0,
-  ':hover': {
-    color: 'var(--danger)',
-    backgroundColor: 'var(--card)',
+  'cursor': 'grab',
+  'userSelect': 'none',
+  // HTML5 draggable does not fire on touch browsers; coarse-pointer users
+  // reorder with the explicit Move up / Move down buttons instead.
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'none',
+    },
   },
 })
+
+export const itemName = style([
+  clippedText,
+  {
+    flex: 1,
+    fontSize: 'var(--text-7)',
+    color: 'var(--foreground)',
+  },
+])
+
+export const itemActions = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: '2px',
+  flexShrink: 0,
+})
+
+export const actionButton = style({
+  'width': '22px',
+  'height': '22px',
+  'minWidth': '22px',
+  'borderRadius': 'var(--radius-small)',
+  'color': 'var(--faint-foreground)',
+  '@media': {
+    '(pointer: coarse)': {
+      width: '32px',
+      height: '32px',
+      minWidth: '32px',
+      borderRadius: 'var(--radius-medium)',
+    },
+  },
+})
+
+export const removeButton = style([
+  actionButton,
+  {
+    '@media': {
+      '(hover: hover)': {
+        ':hover': {
+          color: 'var(--danger)',
+          backgroundColor: 'var(--card)',
+        },
+      },
+    },
+  },
+])
 
 export const editWrapper = style({
   flex: 1,

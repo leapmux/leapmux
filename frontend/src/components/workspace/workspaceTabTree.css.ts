@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
 import { node } from '../tree/sharedTree.css'
 
@@ -7,19 +7,27 @@ export const treeWrapper = style({
 })
 
 export const leafNode = style({
-  paddingRight: 'var(--space-1)',
-  selectors: {
-    [`${node}&:hover`]: {
-      backgroundColor: 'var(--card)',
+  'paddingRight': 'var(--space-1)',
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        [`${node}&:hover`]: {
+          backgroundColor: 'var(--card)',
+        },
+      },
     },
   },
 })
 
 export const leafActive = style({
-  backgroundColor: 'var(--secondary)',
-  selectors: {
-    [`${node}&:hover`]: {
-      backgroundColor: 'var(--muted)',
+  'backgroundColor': 'var(--secondary)',
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        [`${node}&:hover`]: {
+          backgroundColor: 'var(--muted)',
+        },
+      },
     },
   },
 })
@@ -120,6 +128,21 @@ export const placeRow = style({
 
 export const leafActions = style({
   minWidth: 0,
+})
+
+// Hide the hover close button on coarse pointers so tapping a tab leaf in the
+// workspace list cannot accidentally close it. Touch users close tabs from the
+// long-press context menu or the mobile tab sheet.
+//
+// Scoped under `leafNode` (`(0, 2, 0)`) so `display: none` beats
+// `sidebarActions`'s `display: flex` (`(0, 1, 0)`) regardless of stylesheet
+// emission order.
+globalStyle(`${leafNode} > ${leafActions}`, {
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'none',
+    },
+  },
 })
 
 export const tabRenameInput = style({
