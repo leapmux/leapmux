@@ -8,7 +8,7 @@ import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import { createEffect, createMemo, createSelector, createSignal, For, onCleanup, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
-import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
@@ -276,8 +276,10 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                 : []),
             ].join(' · ')
             const primaryActionLabel = () => catalogEntryOpenVerb(info(), props.workspaceArchived)
+            const [rowEl, setRowEl] = createContextMenuAnchor()
             return (
               <div
+                ref={setRowEl}
                 class={[
                   styles.sectionRow,
                   info().isActive
@@ -310,6 +312,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                   <ClippedText class={styles.sectionRowMeta} text={meta()} />
                 </button>
                 <DropdownMenu
+                  contextMenuFor={rowEl}
                   trigger={trigger => (
                     <IconButton
                       {...trigger}

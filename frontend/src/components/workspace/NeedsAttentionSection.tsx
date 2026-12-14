@@ -4,9 +4,9 @@ import Check from 'lucide-solid/icons/check'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
 import { Tooltip } from '~/components/common/Tooltip'
+import { createTouchLongPressClickGuard } from '~/components/common/touchLongPressClickGuard'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
-import { motion } from '~/styles/tokens'
 import * as css from './needsAttentionSection.css'
 
 export const NEEDS_ATTENTION_SOFT_CAP = 6
@@ -58,8 +58,7 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
     <div class={css.list} data-testid="needs-attention-list">
       <KeyedFor each={visibleKeys()} lookup={key => visibleByKey().get(key)}>
         {(item) => {
-          let touchPress: { id: number, startedAt: number } | undefined
-          let swallowNextClick = false
+          const touchGuard = createTouchLongPressClickGuard()
           return (
             <Tooltip text={rowAriaLabel(item())}>
               <div
@@ -71,37 +70,13 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
                 data-tier={item().tier}
                 data-tab-id={item().tab.id}
                 data-workspace-id={item().workspaceId}
-                onPointerDown={(e) => {
-                  swallowNextClick = false
-                  touchPress = e.pointerType === 'touch' && e.isPrimary && e.button === 0
-                    ? {
-                        id: e.pointerId,
-                        startedAt: Date.now(),
-                      }
-                    : undefined
-                }}
-                onPointerUp={(e) => {
-                  if (!touchPress || e.pointerId !== touchPress.id)
-                    return
-                  if (Date.now() - touchPress.startedAt >= motion.longPress)
-                    swallowNextClick = true
-                  touchPress = undefined
-                }}
-                onPointerCancel={(e) => {
-                  if (!touchPress || e.pointerId !== touchPress.id)
-                    return
-                  touchPress = undefined
-                  swallowNextClick = false
-                }}
-                onContextMenu={() => {
-                  if (touchPress !== undefined)
-                    swallowNextClick = true
-                }}
+                onPointerDown={touchGuard.onPointerDown}
+                onPointerUp={touchGuard.onPointerUp}
+                onPointerCancel={touchGuard.onPointerCancel}
+                onContextMenu={touchGuard.onContextMenu}
                 onClick={() => {
-                  if (swallowNextClick) {
-                    swallowNextClick = false
+                  if (touchGuard.shouldIgnoreClick())
                     return
-                  }
                   props.onSelect(item())
                 }}
                 onKeyDown={(e) => {

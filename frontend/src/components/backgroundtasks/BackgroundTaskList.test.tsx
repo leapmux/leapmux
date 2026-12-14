@@ -12,6 +12,7 @@ import { childTabBackgroundTask, countActiveBackgroundTasks, protoBackgroundTask
 import { createBackgroundTaskStore } from '~/stores/chatBackgroundTaskStore'
 import { clippedText } from '~/styles/shared.css'
 import * as statusDotStyles from '~/styles/statusDot.css'
+import { motion } from '~/styles/tokens'
 import { hoverForTooltip, stubClipped, stubFitting } from '~/test-support/clipStub'
 import { classSelector } from '~/test-support/composedClass'
 
@@ -1381,5 +1382,41 @@ describe('BackgroundTaskList workflow transcript links', () => {
     expect(view.container.querySelector('[data-task-id="pending-workflow"]')).toBe(button)
     await fireEvent.click(button!)
     expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ childAgentId: 'current-child' }))
+  })
+
+  it('suppresses trailing clicks after touch long-press while selecting on a normal tap', () => {
+    const open = vi.fn()
+    const view = renderList({
+      tasks: [
+        row({ rowKey: 'touch-agent', status: 'running', childAgentId: 'c-touch' }),
+      ],
+      onOpenSubagent: open,
+    })
+    const button = view.container.querySelector('[data-testid="bg-task-row"]') as HTMLButtonElement
+    const touchPointer = (pointerId: number) => ({
+      pointerType: 'touch',
+      isPrimary: true,
+      button: 0,
+      pointerId,
+    })
+    const nowSpy = vi.spyOn(performance, 'now')
+    try {
+      nowSpy.mockReturnValue(1000)
+      fireEvent.pointerDown(button, touchPointer(1))
+      nowSpy.mockReturnValue(1000 + motion.longPress)
+      fireEvent.pointerUp(button, touchPointer(1))
+      fireEvent.click(button)
+      expect(open).not.toHaveBeenCalled()
+
+      nowSpy.mockReturnValue(3000)
+      fireEvent.pointerDown(button, touchPointer(2))
+      nowSpy.mockReturnValue(3050)
+      fireEvent.pointerUp(button, touchPointer(2))
+      fireEvent.click(button)
+      expect(open).toHaveBeenCalledOnce()
+    }
+    finally {
+      nowSpy.mockRestore()
+    }
   })
 })

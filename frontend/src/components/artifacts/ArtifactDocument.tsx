@@ -104,7 +104,6 @@ export function ArtifactDocument(props: {
   dataOnly?: boolean
   inline?: boolean | undefined
   readiness?: RenderReadiness | undefined
-  onContentReady?: (() => void) | undefined
   onOpenInOfflineBrowserTab?: (() => void) | undefined
 }): JSX.Element {
   const revisionId = () => props.body.revision.ref?.revisionId ?? ''
@@ -145,12 +144,7 @@ export function ArtifactDocument(props: {
             <ArtifactHtmlPreview
               bytes={props.body.bytes}
               visible={props.visible}
-              onAnchorHandle={props.onContentReady
-                ? (handle) => {
-                    if (handle.status === 'ready')
-                      props.onContentReady?.()
-                  }
-                : undefined}
+              readiness={props.readiness}
               onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}
             />
           </Match>
@@ -182,6 +176,9 @@ export function ArtifactDocument(props: {
               bytes={props.body.bytes}
               title={props.body.revision.title}
               visible={props.visible}
+              view={props.inline
+                ? undefined
+                : view()}
             />
           </Match>
           <Match when={document.kind === 'binary'}>

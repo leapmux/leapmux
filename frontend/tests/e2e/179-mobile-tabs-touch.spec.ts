@@ -324,7 +324,7 @@ test.describe('mobile drawers (phone)', () => {
     await expect(leaves.first().getByTestId('workspace-tab-close')).toBeHidden()
     await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
 
-    // Right-click and tap-and-hold must open the context menu without dismissing the drawer.
+    // Right-click and long-press must open the context menu without dismissing the drawer.
     await expect(keepLeaf).toBeInViewport()
     await keepLeaf.click({ button: 'right' })
     const leafMenu = keepLeaf.getByTestId('tab-tree-leaf-menu')
@@ -337,7 +337,7 @@ test.describe('mobile drawers (phone)', () => {
     await touchHold(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, motion.longPress + 100)
     await expect(leafMenu).toBeVisible()
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
-    // Dismiss the long-press menu by tapping outside it on empty drawer space.
+    // Dismiss the context menu by tapping outside it on empty drawer space.
     const drawerBox = await stableBox(drawer)
     await touchTap(page, { x: drawerBox.x + 12, y: drawerBox.y + drawerBox.height - 12 })
     await expect(leafMenu).toBeHidden()
@@ -402,7 +402,7 @@ test.describe('mobile drawers (phone)', () => {
     await attentionRow.click({ button: 'right' })
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
 
-    // Tap-and-hold must not select or dismiss the mobile sidebar.
+    // Long-press must not select or dismiss the mobile sidebar.
     const box = await stableBox(attentionRow)
     const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     await touchHold(page, center, motion.longPress + 100)

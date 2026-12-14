@@ -213,4 +213,86 @@ describe('useArtifactBody', () => {
     expect(request).toHaveBeenCalledTimes(3)
     hook.cleanup()
   })
+
+  it('lazy-loads on active, retains loaded body when hidden, and defers fetches when address changes while hidden', async () => {
+    const makeAddr = (revisionId: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId: 'a-keep', revisionId },
+      source: {
+        reference: { case: 'tabId', value: 'tab-keep' },
+      },
+    })
+    const makeReply = (revisionId: string) => {
+      const bytes = new TextEncoder().encode(`body-${revisionId}`)
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: { artifactId: 'a-keep', revisionId },
+            title: `title-${revisionId}`,
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 1n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: {
+            reference: { case: 'tabId', value: 'tab-keep' },
+          },
+        },
+        chunk: bytes,
+        totalSize: BigInt(bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      })
+    }
+
+    const firstPending = deferred<GetArtifactResponse>()
+    const request = vi.spyOn(workerArtifact, 'getArtifact')
+      .mockReturnValueOnce(firstPending.promise)
+      .mockImplementation(async (_, req) => makeReply(req?.address?.ref?.revisionId ?? 'r1'))
+
+    const [active, setActive] = createSignal(false)
+    const [addr, setAddr] = createSignal(makeAddr('r1'))
+    const [rep, setRep] = createSignal(ArtifactRepresentation.PREVIEW)
+
+    const hook = renderHook(() => useArtifactBody(addr, () => 'worker-1', rep, undefined, {
+      active,
+      keepLoaded: true,
+    }))
+
+    // Inactive before first visit: no RPC.
+    expect(request).not.toHaveBeenCalled()
+    expect(hook.result.body()).toBeUndefined()
+
+    // Activating starts fetch; deactivating before settlement aborts it.
+    setActive(true)
+    expect(request).toHaveBeenCalledTimes(1)
+    const firstSignal = request.mock.calls[0]?.[2]?.signal
+    expect(firstSignal?.aborted).toBe(false)
+    setActive(false)
+    expect(firstSignal?.aborted).toBe(true)
+
+    // Re-activating loads and retains body across active true -> false -> true with zero extra RPCs.
+    setActive(true)
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('title-r1'))
+    expect(request).toHaveBeenCalledTimes(2)
+    setActive(false)
+    expect(hook.result.body()?.revision.title).toBe('title-r1')
+    setActive(true)
+    expect(hook.result.body()?.revision.title).toBe('title-r1')
+    expect(request).toHaveBeenCalledTimes(2)
+
+    // Changing representation synchronously clears body() until the new read completes.
+    setRep(ArtifactRepresentation.SOURCE)
+    expect(hook.result.body()).toBeUndefined()
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('title-r1'))
+    expect(request).toHaveBeenCalledTimes(3)
+
+    // Changing address while inactive drops retained body and defers fetching until re-activated.
+    setActive(false)
+    setAddr(makeAddr('r2'))
+    expect(hook.result.body()).toBeUndefined()
+    expect(request).toHaveBeenCalledTimes(3)
+
+    setActive(true)
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('title-r2'))
+    expect(request).toHaveBeenCalledTimes(4)
+    hook.cleanup()
+  })
 })

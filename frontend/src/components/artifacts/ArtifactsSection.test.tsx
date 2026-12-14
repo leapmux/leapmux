@@ -564,4 +564,43 @@ describe('ArtifactsSection', () => {
       vi.useRealTimers()
     }
   })
+
+  it('opens the row context menu on right-click without opening the artifact tab', async () => {
+    const summary = create(ArtifactSummarySchema, {
+      latest: {
+        revision: {
+          ref: { artifactId: 'a-ctx', revisionId: 'r-ctx' },
+          title: 'Context Menu Spec',
+          kind: ArtifactKind.MARKDOWN,
+          ordinal: 1n,
+          createdAt: '2025-01-01T00:00:00Z',
+        },
+        source: {
+          reference: { case: 'library', value: true },
+        },
+      },
+      revisionCount: 1n,
+    })
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [summary],
+      nextCursor: '',
+    }))
+    const onOpenArtifact = vi.fn()
+    render(() => (
+      <ArtifactsSection
+        workers={[
+          { workerId: 'worker-1' },
+        ]}
+        workspaceId="ws-ctx"
+        onOpenArtifact={onOpenArtifact}
+      />
+    ))
+
+    const rowBtn = await screen.findByRole('button', { name: /^Context Menu Spec/u })
+    const row = rowBtn.closest('[data-artifact-sidebar-row="a-ctx"]')!
+    expect(row).toHaveAttribute('data-ctx-menu')
+    fireEvent.contextMenu(row)
+    expect(await screen.findByRole('menuitem', { name: 'Download' })).toBeVisible()
+    expect(onOpenArtifact).not.toHaveBeenCalled()
+  })
 })

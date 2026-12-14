@@ -7,6 +7,7 @@ import WorkflowIcon from 'lucide-solid/icons/workflow'
 import { createMemo, For, Match, Show, Switch } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { StatusDot } from '~/components/common/StatusDot'
+import { createTouchLongPressClickGuard } from '~/components/common/touchLongPressClickGuard'
 import { BACKGROUND_TASK_ROLE_CAPABILITIES } from '~/generated/contracts/background-task-roles'
 import { BACKGROUND_TASK_STATUS_TOKEN } from '~/generated/contracts/worker-vocab'
 import { cleanName } from '~/lib/validate'
@@ -303,6 +304,7 @@ export const BackgroundTaskList: Component<BackgroundTaskListProps> = (props) =>
       else if (opensSubagentTranscript(item))
         props.onOpenSubagent?.(item)
     }
+    const touchGuard = createTouchLongPressClickGuard()
     return (
       <Show when={openable()} fallback={<div {...rowAttrs(item)}>{rowBody(item)}</div>}>
         <button
@@ -313,7 +315,15 @@ export const BackgroundTaskList: Component<BackgroundTaskListProps> = (props) =>
           aria-disabled={clickable()
             ? undefined
             : 'true'}
-          onClick={open}
+          onPointerDown={touchGuard.onPointerDown}
+          onPointerUp={touchGuard.onPointerUp}
+          onPointerCancel={touchGuard.onPointerCancel}
+          onContextMenu={touchGuard.onContextMenu}
+          onClick={() => {
+            if (touchGuard.shouldIgnoreClick())
+              return
+            open()
+          }}
         >
           {rowBody(item)}
         </button>

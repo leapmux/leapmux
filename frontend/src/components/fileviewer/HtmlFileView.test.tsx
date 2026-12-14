@@ -3,6 +3,7 @@ import type { FileNavigationTarget } from '~/lib/linkFragments'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { batch, createEffect, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 
 const showWarnToastMock = vi.fn()
@@ -433,5 +434,31 @@ describe('HtmlFileView', () => {
       lineRange: { startLine: 2, endLine: 2 },
       nonce: 1,
     })
+  })
+
+  it('forwards controlled mode changes and readiness prop to ArtifactHtmlPreview', () => {
+    const html = new TextEncoder().encode('<p>Hello</p>')
+    const onModeChange = vi.fn()
+    const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+    const [mode, setMode] = createSignal<'source' | 'preview'>('source')
+    render(() => (
+      <HtmlFileView
+        bytes={html}
+        totalSize={html.length}
+        filePath="/work/preview.html"
+        visible
+        mode={mode()}
+        onModeChange={(next) => {
+          onModeChange(next)
+          setMode(next)
+        }}
+        readiness={scope}
+      />
+    ))
+
+    expect(screen.getByRole('radio', { name: 'Source' })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    expect(onModeChange).toHaveBeenCalledExactlyOnceWith('preview')
+    expect(screen.getByRole('radio', { name: 'Preview' })).toBeChecked()
   })
 })

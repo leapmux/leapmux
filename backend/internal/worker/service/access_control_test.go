@@ -418,7 +418,7 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 				TabId: "tab-1",
 				Address: &leapmuxv1.ArtifactAddress{
 					Ref:    &leapmuxv1.ArtifactRef{ArtifactId: "artifact-1", RevisionId: "rev-2"},
-					Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}},
+					Source: artifactLibrarySource(),
 				},
 			}
 		}},

@@ -1,6 +1,8 @@
 import type { Component } from 'solid-js'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
+import { useRenderReadiness } from '~/components/chat/renderReadiness'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 
 export type HtmlPreviewAnchorHandle
@@ -14,6 +16,7 @@ export type HtmlPreviewAnchorHandle
 export interface HtmlPreviewProps {
   bytes: Uint8Array
   visible: boolean
+  readiness?: RenderReadiness | undefined
   onAnchorHandle?: ((handle: HtmlPreviewAnchorHandle) => void) | undefined
   onOpenInOfflineBrowserTab?: (() => void) | undefined
 }
@@ -40,8 +43,20 @@ function loadSurface() {
 
 export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
   const [failed, setFailed] = createSignal(false)
+  const [pending, setPending] = createSignal(true)
   const pageVisible = useDocumentVisibility()
   const isVisible = () => props.visible && pageVisible()
+  useRenderReadiness(() => ({ readiness: props.readiness }), () => isVisible() && pending())
+
+  const reportAnchorHandle = (handle: HtmlPreviewAnchorHandle) => {
+    setPending(handle.status === 'loading')
+    props.onAnchorHandle?.(handle)
+  }
+
+  createEffect(() => {
+    void props.bytes
+    setPending(true)
+  })
   createEffect(() => {
     if (isVisible() && surface() === undefined) {
       setFailed(false)
@@ -50,19 +65,19 @@ export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
   })
   createEffect(() => {
     if (!isVisible()) {
-      props.onAnchorHandle?.(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
+      reportAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
       return
     }
     if (surface() !== undefined)
       return
     if (failed()) {
-      props.onAnchorHandle?.(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
+      reportAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
       return
     }
-    props.onAnchorHandle?.(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
+    reportAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
   })
   onCleanup(() => {
-    props.onAnchorHandle?.(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
+    reportAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
   })
   return (
     <Show when={isVisible()}>
@@ -81,7 +96,7 @@ export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
             component={component()}
             bytes={props.bytes}
             visible={isVisible()}
-            onAnchorHandle={props.onAnchorHandle}
+            onAnchorHandle={reportAnchorHandle}
             onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}
           />
         )}

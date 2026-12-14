@@ -12,7 +12,7 @@ import type { SelectedGitBlob } from '~/lib/readGitBlob'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
 import { Code } from '@connectrpc/connect'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
-import { batch, createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { workerArtifact, workerFile, workerGit } from '~/api/workerRpc'
 import { libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
@@ -38,6 +38,7 @@ import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
 import { uint8ArrayToBase64 } from '~/lib/base64'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { formatErrorMessage } from '~/lib/errors'
 import { detectFileViewModeFromExt, isHtmlExt, isImageExt, isLikelyBinaryExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
@@ -913,6 +914,9 @@ export const FileViewer: Component<{
    * restore waits for both so it never clamps against empty or stale content.
    */
   const diffReadiness = createRenderReadinessScope()
+  const htmlReadiness = createRenderReadinessScope({ drawsOwnSkeleton: true })
+  const pageVisible = useDocumentVisibility()
+  const contentVisible = () => props.visible !== false && pageVisible()
   /**
    * Whether the current ref or diff mode has nothing to draw yet: its versions
    * load, the diff worker computes their diff, or the diff view mounts its
@@ -1116,8 +1120,18 @@ export const FileViewer: Component<{
   // one worker the SAME key, so their scroll offsets overwrote each other.
   // (Keying rows on the `Tab` object used to remount the pane on that patch,
   // which is what made a setup-time read accidentally correct.)
-  const scrollStoragePrefix = () => `${PREFIX_FILE_SCROLL}${props.workerId}:${props.filePath}`
-  const scrollStorageKey = () => `${scrollStoragePrefix()}:${props.fileViewMode ?? 'working'}`
+  const scrollStoragePrefix = createMemo(() => `${PREFIX_FILE_SCROLL}${props.workerId}:${props.filePath}`)
+  const scrollStorageKey = createMemo(() => {
+    const base = `${scrollStoragePrefix()}:${fileViewModeValue() ?? 'working'}`
+    return isHtmlExt(ext()) && htmlMode() !== 'source'
+      ? `${base}:preview`
+      : base
+  })
+  const htmlPreviewVisible = createMemo(() =>
+    isHtmlExt(ext()) && htmlMode() !== 'source'
+      ? contentVisible()
+      : true,
+  )
 
   // Save scroll position when the view mode changes or on unmount.
   // Values are TTL-wrapped via `sessionStorageSet` so stale entries get
@@ -1141,12 +1155,24 @@ export const FileViewer: Component<{
   // content is still in place: a computation runs before the DOM changes. The
   // next mode can hide its content while it loads or while its diff mounts, and
   // the container then scrolls to the top.
-  createComputed(on(scrollStorageKey, (key, previousKey) => {
-    if (key === previousKey)
-      return
-    saveScrollPosition()
-    shownScrollKey = undefined
-  }, { defer: true }))
+  createComputed(on(
+    () => [
+      scrollStorageKey(),
+      htmlPreviewVisible(),
+    ] as const,
+    ([key, visible], previous) => {
+      if (!previous)
+        return
+      const [previousKey, previousVisible] = previous
+      if (key === previousKey && visible === previousVisible)
+        return
+      if (previousVisible && untrack(htmlReadiness.measurable))
+        saveScrollPosition()
+      if (key !== previousKey || !visible)
+        shownScrollKey = undefined
+    },
+    { defer: true },
+  ))
 
   let savedScrollFrame: number | undefined
   const cancelSavedScrollFrame = (): void => {
@@ -1183,18 +1209,20 @@ export const FileViewer: Component<{
   })
 
   // Restore saved scroll position or scroll to first diff entry, once the
-  // mode's content is ready: versions loaded and Pierre diff painted.
+  // mode's content is ready: versions loaded, Pierre diff painted, and HTML preview ready.
   createEffect(on(
     () => [
+      htmlPreviewVisible(),
       isWorkingMode() && loading(),
       gitModePending(),
       diffReadiness.replacing(),
+      !htmlReadiness.measurable(),
       isDiffMode(),
       shownDiff()?.diff.hunks.length ?? 0,
-      fileViewModeValue(),
+      scrollStorageKey(),
     ] as const,
-    ([fileLoading, gitPending, diffReplacing, diffMode, hunkCount, _fvMode]) => {
-      if (fileLoading || gitPending || diffReplacing || !contentRef)
+    ([visible, fileLoading, gitPending, diffReplacing, htmlPending, diffMode, hunkCount]) => {
+      if (!visible || fileLoading || gitPending || diffReplacing || htmlPending || !contentRef)
         return
 
       const key = scrollStorageKey()
@@ -1423,6 +1451,7 @@ export const FileViewer: Component<{
                       visible={props.visible !== false}
                       mode={htmlMode()}
                       onModeChange={setHtmlMode}
+                      readiness={htmlReadiness}
                       selectionDestination={props.selectionDestination}
                     />
                   </Show>
@@ -1504,6 +1533,7 @@ export const FileViewer: Component<{
                         visible={props.visible !== false}
                         mode={htmlMode()}
                         onModeChange={setHtmlMode}
+                        readiness={htmlReadiness}
                         isTruncated={isTruncated()}
                         navigationTarget={pendingNavigationTarget()}
                         onNavigationConsumed={handleNavigationConsumed}

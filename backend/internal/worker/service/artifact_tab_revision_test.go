@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,7 +10,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -44,21 +42,10 @@ func TestUpdateArtifactTabRevisionSwitchesInPlaceAndPublishesEvent(t *testing.T)
 
 	subCtx, cancelSub := context.WithCancel(t.Context())
 	subCh := make(chan *leapmuxv1.WorkerPrivateEvent, 8)
-	ready, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		var once sync.Once
-		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner.UserID, nil,
-			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-				once.Do(func() { close(ready) })
-				return nil
-			},
-			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
-				subCh <- evt
-				return nil
-			})
-	}()
-	<-ready
+	done := subscribeReady(t, subCtx, svc.PrivateEvents, owner.UserID.String(), func(evt *leapmuxv1.WorkerPrivateEvent) error {
+		subCh <- evt
+		return nil
+	})
 	t.Cleanup(func() { cancelSub(); <-done })
 
 	// Switch using a library-sourced address; Worker must canonicalize Source to tabId.
@@ -195,8 +182,7 @@ func TestUpdateArtifactTabRevisionValidationAndGuards(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := callArtifactRPC(t, dispatcher, owner, proc, tc.req, nil)
-			require.Len(t, w.rejections(), 1)
-			assert.EqualValues(t, codes.InvalidArgument, w.rejections()[0].code)
+			requireRejection(t, w, codes.InvalidArgument)
 		})
 	}
 
@@ -207,40 +193,35 @@ func TestUpdateArtifactTabRevisionValidationAndGuards(t *testing.T) {
 		TabId:   tabID,
 		Address: testArtifactAddress(&famA2),
 	}, nil)
-	require.Len(t, w.rejections(), 1)
-	assert.EqualValues(t, codes.PermissionDenied, w.rejections()[0].code)
+	requireRejection(t, w, codes.PermissionDenied)
 
 	// Non-direct IPC caller -> PermissionDenied.
 	w = callArtifactRPC(t, dispatcher, publisher, proc, &leapmuxv1.UpdateArtifactTabRevisionRequest{
 		TabId:   tabID,
 		Address: testArtifactAddress(&famA2),
 	}, nil)
-	require.Len(t, w.rejections(), 1)
-	assert.EqualValues(t, codes.PermissionDenied, w.rejections()[0].code)
+	requireRejection(t, w, codes.PermissionDenied)
 
 	// Missing tab -> NotFound.
 	w = callArtifactRPC(t, dispatcher, owner, proc, &leapmuxv1.UpdateArtifactTabRevisionRequest{
 		TabId:   "missing-tab",
 		Address: testArtifactAddress(&famA2),
 	}, nil)
-	require.Len(t, w.rejections(), 1)
-	assert.EqualValues(t, codes.NotFound, w.rejections()[0].code)
+	requireRejection(t, w, codes.NotFound)
 
 	// Non-artifact tab -> FailedPrecondition.
 	w = callArtifactRPC(t, dispatcher, owner, proc, &leapmuxv1.UpdateArtifactTabRevisionRequest{
 		TabId:   fileTabID,
 		Address: testArtifactAddress(&famA2),
 	}, nil)
-	require.Len(t, w.rejections(), 1)
-	assert.EqualValues(t, codes.FailedPrecondition, w.rejections()[0].code)
+	requireRejection(t, w, codes.FailedPrecondition)
 
 	// Different artifact family -> FailedPrecondition.
 	w = callArtifactRPC(t, dispatcher, owner, proc, &leapmuxv1.UpdateArtifactTabRevisionRequest{
 		TabId:   tabID,
 		Address: testArtifactAddress(&famB1),
 	}, nil)
-	require.Len(t, w.rejections(), 1)
-	assert.EqualValues(t, codes.FailedPrecondition, w.rejections()[0].code)
+	requireRejection(t, w, codes.FailedPrecondition)
 
 	// Nonexistent revision in same family -> NotFound.
 	w = callArtifactRPC(t, dispatcher, owner, proc, &leapmuxv1.UpdateArtifactTabRevisionRequest{
@@ -250,11 +231,10 @@ func TestUpdateArtifactTabRevisionValidationAndGuards(t *testing.T) {
 				ArtifactId: famA1.GetRevision().GetRef().GetArtifactId(),
 				RevisionId: "no-such-revision",
 			},
-			Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_TabId{TabId: tabID}},
+			Source: artifactTabSource(tabID),
 		},
 	}, nil)
-	require.Len(t, w.rejections(), 1)
-	assert.EqualValues(t, codes.NotFound, w.rejections()[0].code)
+	requireRejection(t, w, codes.NotFound)
 
 	// Archived workspace tab -> PermissionDenied.
 	changed, err := svc.Queries.SetPayloadTabWorkspaceArchived(t.Context(), db.SetPayloadTabWorkspaceArchivedParams{
@@ -269,6 +249,5 @@ func TestUpdateArtifactTabRevisionValidationAndGuards(t *testing.T) {
 		TabId:   tabID,
 		Address: testArtifactAddress(&famA2),
 	}, nil)
-	require.Len(t, w.rejections(), 1)
-	assert.EqualValues(t, codes.PermissionDenied, w.rejections()[0].code)
+	requireRejection(t, w, codes.PermissionDenied)
 }

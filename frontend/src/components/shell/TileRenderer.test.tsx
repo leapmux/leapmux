@@ -327,7 +327,6 @@ type RendererSetup = ReturnType<typeof createTestTabStores> & {
 interface RenderRendererOptions {
   launcher?: Launcher
   onOpenArtifact?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifact']>
-  onSwitchArtifactRevision?: NonNullable<Parameters<typeof createTileRenderer>[0]['onSwitchArtifactRevision']>
   onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
   onOpenBrowserTab?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenBrowserTab']>
   handleTabSelect?: (tab: Tab) => void
@@ -420,9 +419,6 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       clientId: () => 'test-client',
       ...(options.onOpenArtifact
         ? { onOpenArtifact: options.onOpenArtifact }
-        : {}),
-      ...(options.onSwitchArtifactRevision
-        ? { onSwitchArtifactRevision: options.onSwitchArtifactRevision }
         : {}),
       ...(options.onRevealArtifactOrigin
         ? { onRevealArtifactOrigin: options.onRevealArtifactOrigin }
@@ -3789,29 +3785,49 @@ describe('StartupPromptDialog', () => {
       s.selection.setActive(s.view.getArtifactTab('art-1')!)
 
       const onOpenArtifact = vi.fn()
-      const onSwitchArtifactRevision = vi.fn()
-      renderRenderer(s, tileId, { onOpenArtifact, onSwitchArtifactRevision })
+      renderRenderer(s, tileId, { onOpenArtifact })
 
       await screen.findByTestId('artifact-reader')
       const mountsBefore = localLinkCaptures.artifactMounts
 
       artifactViewState.props!.onRevision(rev2)
-      expect(onSwitchArtifactRevision).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ id: 'art-1' }),
+      expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
         rev2,
+        expect.objectContaining({
+          workerId: 'w-1',
+          workspaceId: s.workspaceId,
+          tileId,
+          targetTabId: 'art-1',
+        }),
       )
-      expect(onOpenArtifact).not.toHaveBeenCalled()
 
-      // Updating the tab's revision in metadata keeps ArtifactTabView mounted.
+      // Revision metadata sets originAgentId/ordinal; switching revision clears stale ordinal/origin, and empty originAgentId clears metadata.
+      artifactViewState.props!.onRevisionMeta!({ title: 'Spec v1', originAgentId: 'agent-a', ordinal: 1n })
+      expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBe('agent-a')
+      expect(s.metadata.get('art-1')?.artifactRevisionOrdinal).toBe(1n)
+
+      // Updating the tab's revision in metadata keeps ArtifactTabView mounted and clears stale revision metadata.
       s.metadata.patch('art-1', { artifactAddress: rev2 })
       expect(localLinkCaptures.artifactMounts).toBe(mountsBefore)
       expect(artifactViewState.props!.address.ref?.revisionId).toBe('rev-2')
+      expect(s.metadata.get('art-1')?.artifactRevisionOrdinal).toBeUndefined()
+      expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBeUndefined()
 
-      // Promoting/opening a revision in a different artifact family delegates to onOpenArtifact.
+      artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: 'agent-a', ordinal: 2n })
+      artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: '', ordinal: 2n })
+      expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBe('')
+
+      // Promoting/opening a revision in a different artifact family also routes through onOpenArtifact with targetTabId.
+      onOpenArtifact.mockClear()
       artifactViewState.props!.onRevision(otherFamily)
       expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
         otherFamily,
-        expect.objectContaining({ workerId: 'w-1', workspaceId: s.workspaceId, tileId }),
+        expect.objectContaining({
+          workerId: 'w-1',
+          workspaceId: s.workspaceId,
+          tileId,
+          targetTabId: 'art-1',
+        }),
       )
     })
   })

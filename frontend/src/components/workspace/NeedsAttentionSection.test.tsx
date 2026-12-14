@@ -2,6 +2,7 @@ import type { AttentionItem } from './attentionQueue'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
+import { CLICK_AFTER_RELEASE_GRACE_MS } from '~/components/common/contextMenuGesture'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { motion } from '~/styles/tokens'
 import { NEEDS_ATTENTION_SOFT_CAP, NeedsAttentionSection } from './NeedsAttentionSection'
@@ -126,23 +127,22 @@ describe('NeedsAttentionSection', () => {
     ))
 
     const row = screen.getByTestId('needs-attention-row')
-    const nowSpy = vi.spyOn(Date, 'now')
+    const dismiss = screen.getByTestId('needs-attention-dismiss')
+    const touchPointer = (pointerId: number, isPrimary = true) => ({
+      pointerType: 'touch',
+      isPrimary,
+      button: 0,
+      pointerId,
+    })
+    const nowSpy = vi.spyOn(performance, 'now')
     try {
       // Touch long-press (>= motion.longPress) followed by synthetic click must not select.
       nowSpy.mockReturnValue(1000)
-      fireEvent.pointerDown(row, {
-        pointerType: 'touch',
-        isPrimary: true,
-        button: 0,
-        pointerId: 1,
-      })
+      fireEvent.pointerDown(row, touchPointer(1))
+      // A secondary finger/palm contact during the hold must not defeat primary suppression.
+      fireEvent.pointerDown(row, touchPointer(99, false))
       nowSpy.mockReturnValue(1000 + motion.longPress)
-      fireEvent.pointerUp(row, {
-        pointerType: 'touch',
-        isPrimary: true,
-        button: 0,
-        pointerId: 1,
-      })
+      fireEvent.pointerUp(row, touchPointer(1))
       fireEvent.click(row)
       expect(onSelect).not.toHaveBeenCalled()
 
@@ -152,58 +152,55 @@ describe('NeedsAttentionSection', () => {
 
       // Normal short touch tap selects.
       nowSpy.mockReturnValue(3000)
-      fireEvent.pointerDown(row, {
-        pointerType: 'touch',
-        isPrimary: true,
-        button: 0,
-        pointerId: 2,
-      })
+      fireEvent.pointerDown(row, touchPointer(2))
       nowSpy.mockReturnValue(3060)
-      fireEvent.pointerUp(row, {
-        pointerType: 'touch',
-        isPrimary: true,
-        button: 0,
-        pointerId: 2,
-      })
+      fireEvent.pointerUp(row, touchPointer(2))
       fireEvent.click(row)
       expect(onSelect).toHaveBeenCalledTimes(1)
       expect(onSelect).toHaveBeenCalledWith(ready)
 
       // Touch contextmenu raised before pointerup suppresses trailing click even on shorter holds.
       nowSpy.mockReturnValue(4000)
-      fireEvent.pointerDown(row, {
-        pointerType: 'touch',
-        isPrimary: true,
-        button: 0,
-        pointerId: 3,
-      })
+      fireEvent.pointerDown(row, touchPointer(3))
       fireEvent.contextMenu(row)
       nowSpy.mockReturnValue(4200)
-      fireEvent.pointerUp(row, {
-        pointerType: 'touch',
-        isPrimary: true,
-        button: 0,
-        pointerId: 3,
-      })
+      fireEvent.pointerUp(row, touchPointer(3))
       fireEvent.click(row)
       expect(onSelect).toHaveBeenCalledTimes(1)
 
-      // Cancelled touch resets press state so a subsequent click selects normally.
+      // Touch long-press with no trailing synthetic click expires after the grace period so later clicks work.
       nowSpy.mockReturnValue(5000)
-      fireEvent.pointerDown(row, {
-        pointerType: 'touch',
-        isPrimary: true,
-        button: 0,
-        pointerId: 4,
-      })
-      fireEvent.pointerCancel(row, {
-        pointerType: 'touch',
-        isPrimary: true,
-        button: 0,
-        pointerId: 4,
-      })
+      fireEvent.pointerDown(row, touchPointer(4))
+      nowSpy.mockReturnValue(5000 + motion.longPress)
+      fireEvent.pointerUp(row, touchPointer(4))
+      nowSpy.mockReturnValue(5000 + motion.longPress + CLICK_AFTER_RELEASE_GRACE_MS + 10)
       fireEvent.click(row)
       expect(onSelect).toHaveBeenCalledTimes(2)
+
+      // Long-pressing the nested Dismiss button must not arm row click suppression.
+      nowSpy.mockReturnValue(7000)
+      fireEvent.pointerDown(dismiss, touchPointer(5))
+      nowSpy.mockReturnValue(7000 + motion.longPress)
+      fireEvent.pointerUp(dismiss, touchPointer(5))
+      fireEvent.click(row)
+      expect(onSelect).toHaveBeenCalledTimes(3)
+
+      // Off-row pointerup clears touchPress so a later keyboard contextmenu does not suppress click.
+      nowSpy.mockReturnValue(9000)
+      fireEvent.pointerDown(row, touchPointer(6))
+      nowSpy.mockReturnValue(9050)
+      fireEvent.pointerUp(document, touchPointer(6))
+      nowSpy.mockReturnValue(9050 + CLICK_AFTER_RELEASE_GRACE_MS + 10)
+      fireEvent.contextMenu(row)
+      fireEvent.click(row)
+      expect(onSelect).toHaveBeenCalledTimes(4)
+
+      // Cancelled touch resets press state so a subsequent click selects normally.
+      nowSpy.mockReturnValue(11000)
+      fireEvent.pointerDown(row, touchPointer(7))
+      fireEvent.pointerCancel(row, touchPointer(7))
+      fireEvent.click(row)
+      expect(onSelect).toHaveBeenCalledTimes(5)
     }
     finally {
       nowSpy.mockRestore()

@@ -17,10 +17,16 @@ export interface ArtifactScrollPosition {
   left: number
 }
 
+export interface ArtifactPdfViewState {
+  pageNumber?: number | undefined
+  scale?: number | undefined
+  fitMode?: boolean | undefined
+  scroll?: ArtifactScrollPosition | undefined
+}
+
 interface ViewState {
   tableSort: ArtifactSort | undefined
   markdownBlocks: Record<ArtifactViewKey, string | undefined>
-  scroll: Partial<Record<ArtifactViewMode, ArtifactScrollPosition>>
   rasterZoom: ZoomMode
 }
 
@@ -29,14 +35,17 @@ export function createArtifactViewState() {
   const [state, setState] = createStore<ViewState>({
     tableSort: undefined,
     markdownBlocks: {},
-    scroll: {},
     rasterZoom: 'fit',
   })
+  const scroll: Partial<Record<ArtifactViewMode, ArtifactScrollPosition>> = {}
+  const pdf: ArtifactPdfViewState = {}
   return {
     state,
     setState,
     getMarkdownBlockState: (key: string) => state.markdownBlocks[artifactViewKey(key)],
     setMarkdownBlockState: (key: string, value: string) => setState('markdownBlocks', artifactViewKey(key), value),
+    scroll,
+    pdf,
     playback: {
       owns: (owner: string) => playbackOwner() === owner,
       claim: (owner: string) => setPlaybackOwner(owner),
@@ -66,6 +75,13 @@ function inlinePreviewHeightKey(workerId: string, revisionId: string, widthPx?: 
     ? Math.round(widthPx)
     : 0
   return JSON.stringify([workerId, revisionId, widthKey])
+}
+
+export function peekArtifactViewState(workerId: string, revisionId: string) {
+  viewStateAccount.sync()
+  if (!workerId || !revisionId)
+    return undefined
+  return lruGet(states, viewStateKey(workerId, revisionId))
 }
 
 export function artifactViewState(workerId: string, revisionId: string) {

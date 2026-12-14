@@ -983,9 +983,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     closeTabWithAction,
     closeWorktreeTabsKeeping: worktreeClose.closeWorktreeTabsKeeping,
     handleFileOpen: payloadOpen.handleFileOpen,
-    findArtifactViewer: payloadOpen.findArtifactViewer,
+    findArtifactTab: payloadOpen.findArtifactTab,
     handleArtifactOpen: payloadOpen.handleArtifactOpen,
-    switchArtifactTabRevision: payloadOpen.switchArtifactTabRevision,
     handleOpenArtifactsLibrary: payloadOpen.handleOpenArtifactsLibrary,
     closeArtifactViewerById,
     // `handleImageOpen` is deliberately NOT exported. `handleChatImageOpen` is

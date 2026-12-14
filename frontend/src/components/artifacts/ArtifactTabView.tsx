@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-solid'
 import type { ArtifactBody } from './artifactData'
+import type { ArtifactScrollPosition } from './artifactViewState'
 import type { PillOptions } from '~/components/common/pillOptions'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ArtifactAddress, ArtifactBrowserProvenance } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -13,7 +14,8 @@ import FileCode from 'lucide-solid/icons/file-code'
 import Globe from 'lucide-solid/icons/globe'
 import Link2 from 'lucide-solid/icons/link-2'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
+import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
@@ -25,6 +27,7 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { copyTextToClipboard } from '~/lib/clipboard'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
@@ -49,7 +52,7 @@ import {
   artifactSource,
 } from './artifacts.css'
 import { ArtifactVersionMenu } from './ArtifactVersionMenu'
-import { artifactViewState } from './artifactViewState'
+import { artifactViewState, peekArtifactViewState } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
 import { useArtifactRevisions } from './useArtifactRevisions'
 
@@ -133,28 +136,11 @@ export function ArtifactTabView(props: {
   const representation = createMemo(() => requestedView() === 'source'
     ? ArtifactRepresentation.SOURCE
     : ArtifactRepresentation.PREVIEW)
-  const readKey = createMemo(() => {
-    const ref = props.address.ref
-    const source = props.address.source?.reference
-    const sourceKey = source?.case
-      ? `${source.case}:${String(source.value)}`
-      : ''
-    return `${props.workerId}\0${ref?.artifactId ?? ''}\0${ref?.revisionId ?? ''}\0${sourceKey}\0${representation()}`
-  })
-  const [loadedKey, setLoadedKey] = createSignal<string>()
-  createEffect(() => {
-    const key = readKey()
-    if (untrack(loadedKey) !== key)
-      setLoadedKey(undefined)
-  })
   const { body, error, retry } = useArtifactBody(
-    () => (props.visible || loadedKey() === readKey())
-      ? props.address
-      : undefined,
+    () => props.address,
     () => props.workerId,
     representation,
     (loaded) => {
-      setLoadedKey(untrack(readKey))
       setKnown({
         workerId: props.workerId,
         revisionId: loaded.revision.ref?.revisionId ?? '',
@@ -166,6 +152,10 @@ export function ArtifactTabView(props: {
         originAgentId: loaded.origin?.agentId ?? '',
         ordinal: loaded.revision.ordinal,
       })
+    },
+    {
+      active: () => props.visible,
+      keepLoaded: true,
     },
   )
   const document = createMemo(() => {
@@ -339,27 +329,60 @@ export function ArtifactTabView(props: {
     setNotice(copied ? 'Revision link copied.' : 'Could not copy the revision link.')
   }
 
+  const pageVisible = useDocumentVisibility()
+  const scrollVisible = () => props.visible && pageVisible()
+  const contentReadiness = createRenderReadinessScope({ drawsOwnSkeleton: true })
+
   let bodyRef: HTMLDivElement | undefined
   let restoringScroll = false
-  let activeScrollTarget: { workerId: string, revisionId: string, mode: ArtifactViewMode } | undefined
+  let restoredActiveTarget = false
+  let expectedRestore: ArtifactScrollPosition | undefined
+  interface ActiveScrollTarget {
+    workerId: string
+    revisionId: string
+    mode: ArtifactViewMode
+    scrollStore?: Partial<Record<ArtifactViewMode, ArtifactScrollPosition>> | undefined
+  }
+  let activeScrollTarget: ActiveScrollTarget | undefined
 
-  const saveScroll = (workerId: string, revisionId: string, mode: ArtifactViewMode) => {
-    if (!bodyRef || !workerId || !revisionId)
+  const saveScroll = (target: ActiveScrollTarget) => {
+    if (!bodyRef || !target.workerId || !target.revisionId)
       return
-    artifactViewState(workerId, revisionId).setState('scroll', mode, {
-      top: bodyRef.scrollTop,
-      left: bodyRef.scrollLeft,
-    })
+    const top = bodyRef.scrollTop
+    const left = bodyRef.scrollLeft
+    let scrollStore = target.scrollStore ?? peekArtifactViewState(target.workerId, target.revisionId)?.scroll
+    if (!scrollStore) {
+      if (top === 0 && left === 0)
+        return
+      scrollStore = artifactViewState(target.workerId, target.revisionId).scroll
+    }
+    target.scrollStore = scrollStore
+    const existing = scrollStore[target.mode]
+    if (existing) {
+      existing.top = top
+      existing.left = left
+    }
+    else {
+      scrollStore[target.mode] = { top, left }
+    }
   }
 
-  const restoreScroll = (workerId: string, revisionId: string, mode: ArtifactViewMode) => {
-    if (!bodyRef || !workerId || !revisionId)
+  const restoreScroll = (target: ActiveScrollTarget) => {
+    if (!bodyRef || !target.workerId || !target.revisionId)
       return
-    const saved = untrack(() => artifactViewState(workerId, revisionId).state.scroll[mode])
+    const scrollStore = target.scrollStore ?? peekArtifactViewState(target.workerId, target.revisionId)?.scroll
+    if (scrollStore)
+      target.scrollStore = scrollStore
+    const saved = scrollStore?.[target.mode]
     restoringScroll = true
     try {
       bodyRef.scrollTop = saved?.top ?? 0
       bodyRef.scrollLeft = saved?.left ?? 0
+      expectedRestore = {
+        top: bodyRef.scrollTop,
+        left: bodyRef.scrollLeft,
+      }
+      restoredActiveTarget = true
     }
     finally {
       restoringScroll = false
@@ -367,42 +390,85 @@ export function ArtifactTabView(props: {
   }
 
   const recordScroll = () => {
-    if (restoringScroll || !props.visible)
+    if (restoringScroll || !untrack(contentReadiness.measurable) || !scrollVisible())
       return
     const target = activeScrollTarget
-    if (!target)
+    if (!target || !bodyRef)
       return
-    saveScroll(target.workerId, target.revisionId, target.mode)
+    if (expectedRestore) {
+      const matchesRestore = bodyRef.scrollTop === expectedRestore.top
+        && bodyRef.scrollLeft === expectedRestore.left
+      expectedRestore = undefined
+      if (matchesRestore)
+        return
+    }
+    saveScroll(target)
   }
 
-  createEffect(() => {
-    const visible = props.visible
+  const scrollTarget = createMemo(() => {
+    const visible = scrollVisible()
     const loaded = body()
     const workerId = props.workerId
     const revisionId = props.address.ref?.revisionId ?? ''
     const mode = view()
-    const loadedMatches = Boolean(loaded && revisionId && loaded.revision.ref?.revisionId === revisionId)
-    const nextTarget = visible && loadedMatches
-      ? { workerId, revisionId, mode }
-      : undefined
-    const previous = activeScrollTarget
-    if (previous && (
-      !nextTarget
-      || previous.workerId !== nextTarget.workerId
-      || previous.revisionId !== nextTarget.revisionId
-      || previous.mode !== nextTarget.mode
-    )) {
-      if (bodyRef && (bodyRef.scrollTop > 0 || bodyRef.scrollLeft > 0))
-        saveScroll(previous.workerId, previous.revisionId, previous.mode)
+    if (!visible || !loaded || !revisionId || loaded.revision.ref?.revisionId !== revisionId)
+      return undefined
+    return {
+      workerId,
+      revisionId,
+      mode,
     }
-    activeScrollTarget = nextTarget
-    if (nextTarget)
-      restoreScroll(nextTarget.workerId, nextTarget.revisionId, nextTarget.mode)
+  })
+
+  // Capture the outgoing view's scroll before render effects swap DOM content.
+  createComputed(() => {
+    const next = scrollTarget()
+    const previous = activeScrollTarget
+    const changed = Boolean(
+      previous && (
+        !next
+        || previous.workerId !== next.workerId
+        || previous.revisionId !== next.revisionId
+        || previous.mode !== next.mode
+      ),
+    )
+    if (changed && previous && restoredActiveTarget && untrack(contentReadiness.measurable))
+      saveScroll(previous)
+    if (!next) {
+      activeScrollTarget = undefined
+      restoredActiveTarget = false
+      expectedRestore = undefined
+      return
+    }
+    if (!previous || changed) {
+      activeScrollTarget = {
+        workerId: next.workerId,
+        revisionId: next.revisionId,
+        mode: next.mode,
+      }
+      restoredActiveTarget = false
+      expectedRestore = undefined
+    }
   })
 
   createEffect(() => {
-    // Clear transient promotion/status banners when the viewer switches to another revision.
+    const next = scrollTarget()
+    if (next && activeScrollTarget && contentReadiness.measurable())
+      restoreScroll(activeScrollTarget)
+  })
+
+  contentReadiness.onMeasurable(() => {
+    if (activeScrollTarget && untrack(scrollVisible))
+      restoreScroll(activeScrollTarget)
+  })
+
+  createEffect(() => {
+    // Clear transient revision-scoped state and abort in-flight exports when switching revisions.
     void props.address.ref?.revisionId
+    writing?.abort()
+    writing = undefined
+    setSaving(false)
+    setChoosingRevision(false)
     setPromoted(undefined)
     setNotice('')
   })
@@ -739,11 +805,7 @@ export function ArtifactTabView(props: {
                       workerId={props.workerId}
                       visible={props.visible}
                       dataOnly={view() === 'data'}
-                      onContentReady={() => {
-                        const target = activeScrollTarget
-                        if (target)
-                          restoreScroll(target.workerId, target.revisionId, target.mode)
-                      }}
+                      readiness={contentReadiness}
                       onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
                         ? openInOfflineBrowserTab
                         : undefined}

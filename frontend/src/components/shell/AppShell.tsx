@@ -115,7 +115,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { agentTabToInfo, isTabReadyForGitStatus, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
-import { createTabMetadataStore, useClearChildCompletionNotifications, useMetadataSweep } from '~/stores/tabMetadata.store'
+import { createTabMetadataStore, tabPayloadMetadata, useClearChildCompletionNotifications, useMetadataSweep } from '~/stores/tabMetadata.store'
 import { hasLiveTabRecord, setTabParent } from '~/stores/tabOps'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
@@ -2128,15 +2128,15 @@ export const AppShell: Component = () => {
         : undefined
     }
     let authorizedSourceTabId: string | undefined
-    const existingViewerFor = (link: ArtifactLink, address: ReturnType<typeof artifactLinkAddress>) =>
-      tabOps.findArtifactViewer(address, link.workerId, link.workspaceId)
+    const existingViewerFor = (link: ArtifactLink) =>
+      tabOps.findArtifactTab(link.artifactId, link.workerId, link.workspaceId, undefined, link.revisionId)
       ?? (link.sourceId === authorizedSourceTabId
         ? sourceTabFor(link)
         : undefined)
-    const placementFor = (link: ArtifactLink, address: ReturnType<typeof artifactLinkAddress>) => {
+    const placementFor = (link: ArtifactLink) => {
       if (!ownsDestination(link))
         return undefined
-      const existing = existingViewerFor(link, address)
+      const existing = existingViewerFor(link)
       if (existing)
         return { existing }
       if (isWorkspaceArchived(link.workspaceId))
@@ -2151,31 +2151,41 @@ export const AppShell: Component = () => {
       if (!untrack(() => ownsDestination(link)))
         return false
       // A tab-sourced link may reach an archived workspace before its private
-      // metadata hydrates. Check that exact live pin over the Worker channel
-      // so we focus the open tab instead of opening a duplicate preview modal.
-      const source = untrack(() => !existingViewerFor(link, address) && isWorkspaceArchived(link.workspaceId)
+      // metadata hydrates. Check that live family pin over the Worker channel
+      // so we focus and switch the open tab instead of opening a duplicate modal.
+      const source = untrack(() => !existingViewerFor(link) && isWorkspaceArchived(link.workspaceId)
         ? sourceTabFor(link)
         : undefined)
       if (source) {
         const { payload } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
         const pin = tabPayloadView(payload)
-        if (pin?.kind !== 'artifact' || pin.address.ref?.artifactId !== link.artifactId || pin.address.ref.revisionId !== link.revisionId)
+        if (pin?.kind !== 'artifact' || pin.address.ref?.artifactId !== link.artifactId)
           return false
+        tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin))
         authorizedSourceTabId = source.id
       }
-      if (!placementFor(link, address))
+      if (!placementFor(link))
         return false
       await workerArtifact.listArtifactRevisions(link.workerId, { address, limit: 1 }, { signal: controller.signal })
       return isCurrent()
     }
     const open = async (link: ArtifactLink) => {
       const address = artifactLinkAddress(link)
-      const destination = placementFor(link, address)
+      const destination = placementFor(link)
       if (!destination)
         return false
       if ('existing' in destination && destination.existing) {
-        revealTab(destination.existing)
-        return true
+        if (destination.existing.artifactAddress?.ref?.revisionId === link.revisionId) {
+          revealTab(destination.existing)
+          return true
+        }
+        handleSelectWorkspace(link.workspaceId)
+        return tabOps.handleArtifactOpen(address, {
+          workerId: link.workerId,
+          workspaceId: link.workspaceId,
+          targetTabId: destination.existing.id,
+          activate: true,
+        })
       }
       handleSelectWorkspace(link.workspaceId)
       return tabOps.handleArtifactOpen(address, {
@@ -2602,7 +2612,6 @@ export const AppShell: Component = () => {
     onGoalAction: runGoalAction,
     onOpenChatImage: tabOps.handleChatImageOpen,
     onOpenArtifact: tabOps.handleArtifactOpen,
-    onSwitchArtifactRevision: tabOps.switchArtifactTabRevision,
     onOpenArtifactAsChild: chooseArtifactParent,
     onOpenBrowserTab: tabOps.handleBrowserOpen,
     originalViewerCloseFor: originalViewers.closeFor,

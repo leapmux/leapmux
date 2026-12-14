@@ -126,6 +126,10 @@ func artifactLibrarySource() *leapmuxv1.ArtifactSource {
 	return &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}}
 }
 
+func artifactTabSource(tabID string) *leapmuxv1.ArtifactSource {
+	return &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_TabId{TabId: tabID}}
+}
+
 type artifactProvenanceColumns struct {
 	captureKind      sql.NullInt64
 	browserTabID     sql.NullString
@@ -968,11 +972,8 @@ func (svc *Service) updateArtifactTabRevision(
 	q := svc.Queries.WithTx(tx)
 
 	row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID, TabID: tabID})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errArtifactNotFound
-	}
 	if err != nil {
-		return nil, err
+		return nil, artifactNotFoundOrErr(err)
 	}
 	if row.WorkspaceArchived {
 		return nil, errArtifactAccess
@@ -985,9 +986,6 @@ func (svc *Service) updateArtifactTabRevision(
 		return nil, err
 	}
 	existing := payload.GetArtifact()
-	if existing == nil || existing.GetRef().GetArtifactId() == "" {
-		return nil, errArtifactPrecondition
-	}
 	if existing.GetRef().GetArtifactId() != address.GetRef().GetArtifactId() {
 		return nil, errArtifactPrecondition
 	}
@@ -1000,9 +998,7 @@ func (svc *Service) updateArtifactTabRevision(
 			ArtifactId: address.GetRef().GetArtifactId(),
 			RevisionId: address.GetRef().GetRevisionId(),
 		},
-		Source: &leapmuxv1.ArtifactSource{
-			Reference: &leapmuxv1.ArtifactSource_TabId{TabId: tabID},
-		},
+		Source: artifactTabSource(tabID),
 	}
 	if existing.GetRef().GetRevisionId() == updatedAddress.GetRef().GetRevisionId() &&
 		existing.GetSource().GetTabId() == tabID {

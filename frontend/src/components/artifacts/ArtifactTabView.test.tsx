@@ -1602,17 +1602,23 @@ describe('ArtifactTabView', () => {
     }
   })
 
-  it('preserves scroll position and keeps loaded content mounted across tab visibility toggles', async () => {
+  function renderMarkdownScrollTab(opts: {
+    workerId: string
+    artifactId: string
+    tabId: string
+    title: string
+    markdown: string
+  }) {
     const address = create(ArtifactAddressSchema, {
-      ref: { artifactId: 'scroll-doc', revisionId: 'rev-1' },
+      ref: { artifactId: opts.artifactId, revisionId: 'rev-1' },
       source: {
-        reference: { case: 'tabId', value: 'scroll-viewer' },
+        reference: { case: 'tabId', value: opts.tabId },
       },
     })
-    const bytes = new TextEncoder().encode('# Long document\n\nParagraph content.')
+    const bytes = new TextEncoder().encode(opts.markdown)
     const revision = create(ArtifactRevisionSchema, {
       ref: address.ref,
-      title: 'Long document',
+      title: opts.title,
       kind: ArtifactKind.MARKDOWN,
       ordinal: 1n,
       sourceSize: BigInt(bytes.length),
@@ -1631,13 +1637,24 @@ describe('ArtifactTabView', () => {
     const [visible, setVisible] = createSignal(true)
     render(() => (
       <ArtifactTabView
-        workerId="scroll-worker"
+        workerId={opts.workerId}
         workspaceId="workspace"
         address={address}
         visible={visible()}
         onRevision={vi.fn()}
       />
     ))
+    return { getArtifact, setVisible }
+  }
+
+  it('preserves scroll position and keeps loaded content mounted across tab visibility toggles', async () => {
+    const { getArtifact, setVisible } = renderMarkdownScrollTab({
+      workerId: 'scroll-worker',
+      artifactId: 'scroll-doc',
+      tabId: 'scroll-viewer',
+      title: 'Long document',
+      markdown: '# Long document\n\nParagraph content.',
+    })
 
     await screen.findByRole('heading', { name: 'Long document' })
     const content = screen.getByTestId('artifact-tab-content')
@@ -1656,6 +1673,12 @@ describe('ArtifactTabView', () => {
     setVisible(true)
     await waitFor(() => expect(content.scrollTop).toBe(340))
     expect(getArtifact).toHaveBeenCalledTimes(1)
+
+    // Returning scroll to top (0) without a scroll event saves 0 rather than restoring stale 340.
+    content.scrollTop = 0
+    setVisible(false)
+    setVisible(true)
+    await waitFor(() => expect(content.scrollTop).toBe(0))
   })
 
   it('tracks scroll position independently per revision and defers fetches when address changes while hidden', async () => {
@@ -1730,41 +1753,13 @@ describe('ArtifactTabView', () => {
   })
 
   it('keeps scroll offsets independent across Preview and Source views and captures programmatic scroll before hiding', async () => {
-    const address = create(ArtifactAddressSchema, {
-      ref: { artifactId: 'scroll-views', revisionId: 'rev-1' },
-      source: {
-        reference: { case: 'tabId', value: 'scroll-views-viewer' },
-      },
-    })
-    const bytes = new TextEncoder().encode('# Heading\n\nBody text.')
-    const revision = create(ArtifactRevisionSchema, {
-      ref: address.ref,
+    const { setVisible } = renderMarkdownScrollTab({
+      workerId: 'scroll-views-worker',
+      artifactId: 'scroll-views',
+      tabId: 'scroll-views-viewer',
       title: 'Dual view doc',
-      kind: ArtifactKind.MARKDOWN,
-      ordinal: 1n,
-      sourceSize: BigInt(bytes.length),
+      markdown: '# Heading\n\nBody text.',
     })
-    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
-      view: { revision, source: address.source },
-      chunk: bytes,
-      totalSize: BigInt(bytes.length),
-      representation: ArtifactRepresentation.SOURCE,
-    }))
-    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
-      revisions: [
-        { revision, source: address.source },
-      ],
-    }))
-    const [visible, setVisible] = createSignal(true)
-    render(() => (
-      <ArtifactTabView
-        workerId="scroll-views-worker"
-        workspaceId="workspace"
-        address={address}
-        visible={visible()}
-        onRevision={vi.fn()}
-      />
-    ))
 
     await screen.findByRole('heading', { name: 'Dual view doc' })
     const content = screen.getByTestId('artifact-tab-content')
@@ -1789,5 +1784,64 @@ describe('ArtifactTabView', () => {
 
     fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     await waitFor(() => expect(content.scrollTop).toBe(95))
+  })
+
+  it('aborts in-flight download and closes revision picker when switching revisions in place', async () => {
+    const revAddress = (revisionId: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId: 'abort-art', revisionId },
+      source: {
+        reference: { case: 'tabId', value: 'abort-viewer' },
+      },
+    })
+    const [address, setAddress] = createSignal(revAddress('rev-1'))
+    let downloadSignal: AbortSignal | undefined
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, req, opts) => {
+      const revId = req?.address?.ref?.revisionId ?? 'rev-1'
+      if (req?.representation === ArtifactRepresentation.SOURCE) {
+        downloadSignal = opts?.signal
+        return await new Promise<never>(() => {})
+      }
+      const bytes = new TextEncoder().encode(`\`\`\`mermaid\ngraph TD\n  A[${revId}] --> B\n\`\`\``)
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: req?.address?.ref,
+            title: `Doc ${revId}`,
+            kind: ArtifactKind.MERMAID,
+            ordinal: revId === 'rev-1'
+              ? 1n
+              : 2n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: req?.address?.source,
+        },
+        chunk: bytes,
+        totalSize: BigInt(bytes.length),
+        representation: ArtifactRepresentation.PREVIEW,
+      })
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [],
+    }))
+
+    render(() => (
+      <ArtifactTabView
+        workerId="abort-worker"
+        workspaceId="workspace"
+        address={address()}
+        visible
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: 'Doc rev-1' })
+    fireEvent.click(screen.getByRole('button', { name: 'Download original' }))
+    await waitFor(() => expect(downloadSignal).toBeDefined())
+    expect(downloadSignal?.aborted).toBe(false)
+
+    setAddress(revAddress('rev-2'))
+    await screen.findByRole('heading', { name: 'Doc rev-2' })
+    expect(downloadSignal?.aborted).toBe(true)
+    expect(screen.getByRole('button', { name: 'Download original' })).not.toBeDisabled()
   })
 })

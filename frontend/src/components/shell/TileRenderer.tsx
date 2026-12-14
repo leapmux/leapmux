@@ -223,8 +223,7 @@ interface TileRendererOpts {
    */
   onOpenBackgroundTask?: (item: { childAgentId?: string, parentAgentId?: string, title?: string }, rootAgentId: string) => void
   onGoalAction?: (agentId: string, action: GoalAction) => void
-  onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string, parentTabId?: string | undefined, title?: string | undefined }, mode?: ArtifactViewMode) => void
-  onSwitchArtifactRevision?: (tab: ArtifactTab, address: ArtifactAddress) => void | Promise<boolean>
+  onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string, parentTabId?: string | undefined, title?: string | undefined, targetTabId?: string | undefined }, mode?: ArtifactViewMode) => void
   onOpenArtifactAsChild?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }, title?: string, mode?: ArtifactViewMode) => void
   onOpenBrowserTab?: (open: BrowserOpen, origin?: PayloadOpenOrigin) => void
   originalViewerCloseFor?: (tab: ArtifactTab | undefined) => (() => Promise<boolean>) | undefined
@@ -1286,7 +1285,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       workerId: string,
       workspaceId: string,
       address: ArtifactAddress,
-      extra?: { parentTabId?: string | undefined, title?: string | undefined },
+      extra?: { parentTabId?: string | undefined, title?: string | undefined, targetTabId?: string | undefined },
     ) => {
       opts.onOpenArtifact?.(address, {
         workerId,
@@ -1297,6 +1296,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
           : {}),
         ...(extra?.title
           ? { title: extra.title }
+          : {}),
+        ...(extra?.targetTabId
+          ? { targetTabId: extra.targetTabId }
           : {}),
       })
     }
@@ -1924,9 +1926,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                             setOriginAgentId(meta.originAgentId)
                             metadata.patch(artifactTabId, {
                               title: meta.title,
-                              ...(meta.originAgentId
-                                ? { artifactOriginAgentId: meta.originAgentId }
-                                : {}),
+                              artifactOriginAgentId: meta.originAgentId,
                               ...(meta.ordinal > 0n
                                 ? { artifactRevisionOrdinal: meta.ordinal }
                                 : {}),
@@ -1936,15 +1936,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
                             const origin = artifact()
                             if (!origin?.workerId)
                               return
-                            const sameFamily = Boolean(
-                              next.ref?.artifactId
-                              && origin.artifactAddress?.ref?.artifactId === next.ref.artifactId,
-                            )
-                            if (sameFamily && opts.onSwitchArtifactRevision) {
-                              void opts.onSwitchArtifactRevision(origin, next)
-                              return
-                            }
-                            openTileArtifact(origin.workerId, origin.workspaceId, next, { parentTabId: origin.parentTabId || undefined })
+                            openTileArtifact(origin.workerId, origin.workspaceId, next, {
+                              parentTabId: origin.parentTabId || undefined,
+                              targetTabId: origin.id,
+                            })
                           }}
                           backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
                           onOpenProvenanceInBrowser={(prov) => {
