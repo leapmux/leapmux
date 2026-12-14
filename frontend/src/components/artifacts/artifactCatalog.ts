@@ -997,8 +997,6 @@ export function artifactSummaryAddress(summary: ArtifactSummary): ArtifactAddres
 
 export function artifactKindLabel(kind: ArtifactKind): string {
   switch (kind) {
-    case ArtifactKind.REPORT:
-      return 'Report'
     case ArtifactKind.MARKDOWN:
       return 'Markdown'
     case ArtifactKind.HTML:
@@ -1030,7 +1028,6 @@ export function artifactKindLabel(kind: ArtifactKind): string {
 
 export const ARTIFACT_FILTER_KINDS: readonly ArtifactKind[] = [
   ArtifactKind.MARKDOWN,
-  ArtifactKind.REPORT,
   ArtifactKind.HTML,
   ArtifactKind.SVG,
   ArtifactKind.PDF,

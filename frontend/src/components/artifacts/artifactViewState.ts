@@ -1,6 +1,4 @@
 import type { ArtifactSort } from './ArtifactTable'
-import type { MarkdownRenderContext } from '~/components/chat/renderContext'
-import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { ZoomMode } from '~/components/common/panZoomMath'
 import { createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
@@ -9,32 +7,28 @@ import { createAccountScopedCache } from './accountScopedCache'
 
 type ArtifactViewKey = `id:${string}`
 
-export function artifactViewKey(id: string): ArtifactViewKey {
+function artifactViewKey(id: string): ArtifactViewKey {
   return `id:${id}`
 }
 
 interface ViewState {
-  filters: Record<ArtifactViewKey, string | undefined>
-  sorts: Record<ArtifactViewKey, ArtifactSort | undefined>
-  steps: Record<ArtifactViewKey, number | undefined>
+  tableSort: ArtifactSort | undefined
   markdownBlocks: Record<ArtifactViewKey, string | undefined>
   rasterZoom: ZoomMode
-  selected: { tableId: string, rowId: string } | undefined
 }
 
 export function createArtifactViewState() {
   const [playbackOwner, setPlaybackOwner] = createSignal<string>()
   const [state, setState] = createStore<ViewState>({
-    filters: {},
-    sorts: {},
-    steps: {},
+    tableSort: undefined,
     markdownBlocks: {},
     rasterZoom: 'fit',
-    selected: undefined,
   })
   return {
     state,
     setState,
+    getMarkdownBlockState: (key: string) => state.markdownBlocks[artifactViewKey(key)],
+    setMarkdownBlockState: (key: string, value: string) => setState('markdownBlocks', artifactViewKey(key), value),
     playback: {
       owns: (owner: string) => playbackOwner() === owner,
       claim: (owner: string) => setPlaybackOwner(owner),
@@ -44,8 +38,6 @@ export function createArtifactViewState() {
     },
   }
 }
-
-export type ArtifactPlayback = ReturnType<typeof createArtifactViewState>['playback']
 
 const MAX_VIEW_STATES = 256
 const MAX_INLINE_PREVIEW_HEIGHTS = 256
@@ -93,17 +85,4 @@ export function rememberInlinePreviewHeight(workerId: string, revisionId: string
   if (!workerId || !revisionId || !(height > 0) || !Number.isFinite(height))
     return
   lruSet(inlinePreviewHeights, inlinePreviewHeightKey(workerId, revisionId, widthPx), height, MAX_INLINE_PREVIEW_HEIGHTS)
-}
-
-export function artifactMarkdownViewContext(
-  view: ReturnType<typeof artifactViewState>,
-  blockId: string,
-  readiness?: RenderReadiness | undefined,
-): MarkdownRenderContext {
-  return {
-    blockKeyPrefix: `${blockId}:`,
-    getBlockUiState: key => view.state.markdownBlocks[artifactViewKey(key)],
-    setBlockUiState: (key, value) => view.setState('markdownBlocks', artifactViewKey(key), value),
-    readiness,
-  }
 }

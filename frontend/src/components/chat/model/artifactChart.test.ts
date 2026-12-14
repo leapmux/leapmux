@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { ArtifactChartShape, ArtifactChartSnapshotSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactChartShape, ArtifactChartSnapshotSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { readArtifactChart, snapshotChart } from './artifactChart'
 import { chartResultFromSpec } from './chartResult'
 

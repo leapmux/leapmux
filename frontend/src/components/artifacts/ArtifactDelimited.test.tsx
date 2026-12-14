@@ -4,8 +4,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { MarkdownSegmentList } from '~/components/chat/MarkdownSegmentList'
-import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation, DiscoveredArtifactRevisionSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema, DiscoveredArtifactRevisionSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactDelimited, ArtifactDelimitedTable } from './ArtifactDelimited'
 
 afterEach(() => vi.restoreAllMocks())
@@ -127,23 +126,16 @@ describe('ArtifactDelimited', () => {
     selection.removeAllRanges()
     selection.addRange(range)
 
-    const remoteTable = create(ArtifactReportTableSchema, {
-      id: 'remote',
-      columns: [
-        { id: 'job', label: 'Job' },
-      ],
+    const remoteTable = create(ArtifactTableDataSchema, {
+      columns: ['Job'],
       rows: [
         {
           id: 'row-1',
-          cells: [
-            {
-              value: { case: 'text', value: 'Package' },
-            },
-          ],
+          cells: ['Package'],
         },
       ],
     })
-    const bytes = toBinary(ArtifactReportTableSchema, remoteTable)
+    const bytes = toBinary(ArtifactTableDataSchema, remoteTable)
     resolveRemote(create(GetArtifactResponseSchema, {
       view: {
         revision: {
@@ -177,27 +169,16 @@ describe('ArtifactDelimited', () => {
 
 describe('ArtifactDelimitedTable', () => {
   it('keeps a sort for one revision across inline and expanded remounts', () => {
-    const table = create(ArtifactReportTableSchema, {
-      id: 'data',
-      columns: [
-        { id: 'source', label: 'Source' },
-      ],
+    const table = create(ArtifactTableDataSchema, {
+      columns: ['Source'],
       rows: [
         {
           id: 'row-1',
-          cells: [
-            {
-              value: { case: 'text', value: 'second' },
-            },
-          ],
+          cells: ['second'],
         },
         {
           id: 'row-2',
-          cells: [
-            {
-              value: { case: 'text', value: 'first' },
-            },
-          ],
+          cells: ['first'],
         },
       ],
     })
@@ -216,18 +197,11 @@ describe('ArtifactDelimitedTable', () => {
   })
 
   it('caps tall inline tables to 12 rows without a vertical scrollbar and toggles all rows on click', () => {
-    const table = create(ArtifactReportTableSchema, {
-      id: 'long-data',
-      columns: [
-        { id: 'name', label: 'Name' },
-      ],
+    const table = create(ArtifactTableDataSchema, {
+      columns: ['Name'],
       rows: Array.from({ length: 16 }, (_, i) => ({
         id: `row-${i + 1}`,
-        cells: [
-          {
-            value: { case: 'text' as const, value: `Item ${i + 1}` },
-          },
-        ],
+        cells: [`Item ${i + 1}`],
       })),
     })
 

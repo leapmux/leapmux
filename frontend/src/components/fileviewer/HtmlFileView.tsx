@@ -3,7 +3,7 @@ import type { HtmlPreviewAnchorHandle } from '~/components/artifacts/ArtifactHtm
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import { parse as parseHtml } from 'parse5'
-import { createEffect, createMemo, createRenderEffect, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, Show, untrack } from 'solid-js'
 import { ArtifactHtmlPreview, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from '~/components/artifacts/ArtifactHtmlPreview'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
@@ -56,16 +56,45 @@ export function HtmlFileView(props: {
   totalSize: number
   filePath: string
   visible: boolean
+  mode?: 'source' | 'preview' | undefined
+  onModeChange?: ((mode: 'source' | 'preview') => void) | undefined
   isTruncated?: boolean | undefined
   navigationTarget?: FileNavigationTarget | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
 }) {
-  const [mode, setMode] = createSignal<'source' | 'preview'>('source')
+  const initialMode = untrack<'source' | 'preview'>(() => {
+    if (props.mode !== undefined)
+      return props.mode
+    return !props.navigationTarget?.fragment && props.navigationTarget?.lineRange
+      ? 'source'
+      : 'preview'
+  })
+  const [internalMode, setInternalMode] = createSignal<'source' | 'preview'>(initialMode)
+  const mode = () => props.mode ?? internalMode()
+  const selectMode = (next: 'source' | 'preview') => {
+    setInternalMode(next)
+    props.onModeChange?.(next)
+  }
+  untrack(() => {
+    if (initialMode === 'source' && props.mode === undefined)
+      props.onModeChange?.('source')
+  })
   const [anchorHandle, setAnchorHandle] = createSignal<HtmlPreviewAnchorHandle>(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
   const eligible = () => props.totalSize <= MAX_ARTIFACT_MARKUP_BYTES && props.bytes.length === props.totalSize
-  const previewActive = () => mode() === 'preview' && eligible() && props.visible
+  const effectiveMode = (): 'source' | 'preview' => (eligible()
+    ? mode()
+    : 'source')
+  const previewActive = () => effectiveMode() === 'preview' && props.visible
   let lastHandledNonce = 0
+  let cachedAnchorLookup: { bytes: Uint8Array, fragment: string, line: number | null } | undefined
+  const lookupHtmlSourceAnchorLine = (bytes: Uint8Array, fragment: string): number | null => {
+    if (cachedAnchorLookup && cachedAnchorLookup.bytes === bytes && cachedAnchorLookup.fragment === fragment)
+      return cachedAnchorLookup.line
+    const line = findHtmlSourceAnchorLine(bytes, fragment)
+    cachedAnchorLookup = { bytes, fragment, line }
+    return line
+  }
 
   // Reset synchronously before downstream effects whenever preview is hidden/inactive
   // OR `props.bytes` changes so a batched update + navigationTarget never reads a stale
@@ -86,7 +115,7 @@ export function HtmlFileView(props: {
     if (!target || target.nonce === lastHandledNonce)
       return
     if (!target.fragment && target.lineRange) {
-      setMode('source')
+      selectMode('source')
       return
     }
     const handle = anchorHandle()
@@ -97,13 +126,13 @@ export function HtmlFileView(props: {
       props.onNavigationConsumed?.(target.nonce)
       return
     }
-    if (target.fragment && (handle.status === 'failed' || findHtmlSourceAnchorLine(props.bytes, target.fragment) !== null)) {
-      setMode('source')
+    if (target.fragment && (handle.status === 'failed' || lookupHtmlSourceAnchorLine(props.bytes, target.fragment) !== null)) {
+      selectMode('source')
       return
     }
     const lineRange = resolveNavigationLineRange(target)
     if (lineRange !== null) {
-      setMode('source')
+      selectMode('source')
       return
     }
     showWarnToast(formatAnchorNotFoundMessage(target.fragment))
@@ -113,13 +142,13 @@ export function HtmlFileView(props: {
 
   // Source-mode navigation: real `id` / `<a name>` attributes beat line-range fallback.
   const sourceNavigationTarget = createMemo<FileNavigationTarget | undefined>(() => {
-    if (mode() === 'preview' && eligible())
+    if (effectiveMode() === 'preview')
       return undefined
     const target = props.navigationTarget
     if (!target || target.nonce === lastHandledNonce)
       return undefined
     if (target.fragment) {
-      const anchorLine = findHtmlSourceAnchorLine(props.bytes, target.fragment)
+      const anchorLine = lookupHtmlSourceAnchorLine(props.bytes, target.fragment)
       if (anchorLine !== null) {
         return {
           lineRange: { startLine: anchorLine, endLine: anchorLine },
@@ -136,7 +165,6 @@ export function HtmlFileView(props: {
         <PillGroup
           label="HTML file view"
           options={[
-            { key: 'source', label: 'Source' },
             {
               key: 'preview',
               label: 'Preview',
@@ -144,9 +172,10 @@ export function HtmlFileView(props: {
                 ? {}
                 : { disabledReason: 'The file exceeds the preview size limit' }),
             },
+            { key: 'source', label: 'Source' },
           ]}
-          selectedKey={mode()}
-          onSelect={setMode}
+          selectedKey={effectiveMode()}
+          onSelect={selectMode}
           small
         />
         <Show when={!eligible()}>
@@ -154,7 +183,7 @@ export function HtmlFileView(props: {
         </Show>
       </div>
       <Show
-        when={mode() === 'preview' && eligible()}
+        when={effectiveMode() === 'preview'}
         fallback={(
           <TextFileView
             content={props.bytes}
@@ -171,11 +200,13 @@ export function HtmlFileView(props: {
           />
         )}
       >
-        <ArtifactHtmlPreview
-          bytes={props.bytes}
-          visible={props.visible}
-          onAnchorHandle={setAnchorHandle}
-        />
+        <div class={styles.htmlPreviewBody}>
+          <ArtifactHtmlPreview
+            bytes={props.bytes}
+            visible={props.visible}
+            onAnchorHandle={setAnchorHandle}
+          />
+        </div>
       </Show>
     </div>
   )

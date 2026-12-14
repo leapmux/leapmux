@@ -302,6 +302,19 @@ export const FileViewer: Component<{
   // above so unrelated tab metadata patches never re-notify child viewers.
   const displayMode = createMemo<FileDisplayMode>(() => (props.displayMode as FileDisplayMode | undefined) ?? 'render')
 
+  // Viewer-local Preview/Source choice for HTML files. Persists across Working
+  // HTML reloads and Git ref switches on the same path, while still unmounting
+  // `HtmlFileView` so any active script preview retires immediately on reload.
+  const [htmlMode, setHtmlMode] = createSignal<'source' | 'preview' | undefined>(undefined)
+  createComputed(on(
+    () => [
+      workerIdValue(),
+      filePathValue(),
+    ] as const,
+    () => setHtmlMode(undefined),
+    { defer: true },
+  ))
+
   // Derived: an image file (by extension or magic-byte sniffing) too large to
   // preview inline. For extension-identified images no bytes are fetched up
   // front; "Show anyway" triggers the first ReadFile call (or reuses the probe
@@ -1403,7 +1416,15 @@ export const FileViewer: Component<{
                     when={isHtmlExt(ext())}
                     fallback={<TextFileView content={version.bytes} filePath={filePathValue()} totalSize={version.bytes.length} visible={props.visible !== false} selectionDestination={props.selectionDestination} />}
                   >
-                    <HtmlFileView bytes={version.bytes} totalSize={Number(version.selection.totalSize)} filePath={filePathValue()} visible={props.visible !== false} selectionDestination={props.selectionDestination} />
+                    <HtmlFileView
+                      bytes={version.bytes}
+                      totalSize={Number(version.selection.totalSize)}
+                      filePath={filePathValue()}
+                      visible={props.visible !== false}
+                      mode={htmlMode()}
+                      onModeChange={setHtmlMode}
+                      selectionDestination={props.selectionDestination}
+                    />
                   </Show>
                 )}
               </Show>
@@ -1481,6 +1502,8 @@ export const FileViewer: Component<{
                         totalSize={totalSize()}
                         filePath={filePathValue()}
                         visible={props.visible !== false}
+                        mode={htmlMode()}
+                        onModeChange={setHtmlMode}
                         isTruncated={isTruncated()}
                         navigationTarget={pendingNavigationTarget()}
                         onNavigationConsumed={handleNavigationConsumed}

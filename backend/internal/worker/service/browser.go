@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -327,17 +326,18 @@ func (svc *Service) refuseBrowsersDisabled(sender channel.ResponseWriter) bool {
 //   - Aborted: an action that ran and failed
 func browserErrorCode(err error) codes.Code {
 	var (
-		argument    *browser.ArgumentError
-		notFound    *browser.NotFoundError
-		forbidden   *browser.ForbiddenError
-		refused     *browser.RefusedError
-		limit       *browser.LimitError
-		unavailable *browser.UnavailableError
-		route       *browser.RouteError
-		action      *browser.ActionError
+		argument      *browser.ArgumentError
+		artifactInput *artifact.InputError
+		notFound      *browser.NotFoundError
+		forbidden     *browser.ForbiddenError
+		refused       *browser.RefusedError
+		limit         *browser.LimitError
+		unavailable   *browser.UnavailableError
+		route         *browser.RouteError
+		action        *browser.ActionError
 	)
 	switch {
-	case errors.As(err, &argument), errors.Is(err, browser.ErrURLNotAllowed):
+	case errors.As(err, &argument), errors.As(err, &artifactInput), errors.Is(err, browser.ErrURLNotAllowed):
 		return codes.InvalidArgument
 	case errors.As(err, &forbidden):
 		return codes.PermissionDenied
@@ -945,12 +945,12 @@ func captureBrowserDiagnosticReport(
 	pageID string,
 	actor browser.Actor,
 	q *leapmuxv1.BrowserDiagnosticReportQuery,
-) ([]byte, *leapmuxv1.BrowserTargetInfo, error) {
+) (artifact.BrowserMarkdownReport, *leapmuxv1.BrowserTargetInfo, error) {
 	data, err := session.CollectDiagnosticData(ctx, pageID, actor, q)
 	if err != nil {
-		return nil, nil, err
+		return artifact.BrowserMarkdownReport{}, nil, err
 	}
-	raw, err := artifact.BuildBrowserDiagnosticReport(artifact.BrowserDiagnosticInput{
+	report, err := artifact.BuildBrowserDiagnosticReport(artifact.BrowserDiagnosticInput{
 		PageTitle:  data.Target.GetTitle(),
 		PageURL:    data.PageURL,
 		Viewport:   data.Viewport,
@@ -960,9 +960,9 @@ func captureBrowserDiagnosticReport(
 		Activity:   data.Activity,
 	})
 	if err != nil {
-		return nil, nil, err
+		return artifact.BrowserMarkdownReport{}, nil, err
 	}
-	return raw, data.Target, nil
+	return report, data.Target, nil
 }
 
 func captureBrowserViewportMatrixReport(
@@ -971,10 +971,10 @@ func captureBrowserViewportMatrixReport(
 	pageID string,
 	actor browser.Actor,
 	q *leapmuxv1.BrowserViewportMatrixQuery,
-) ([]byte, *leapmuxv1.BrowserTargetInfo, error) {
+) (artifact.BrowserMarkdownReport, *leapmuxv1.BrowserTargetInfo, error) {
 	data, err := session.CaptureViewportMatrixImages(ctx, pageID, actor, q)
 	if err != nil {
-		return nil, nil, err
+		return artifact.BrowserMarkdownReport{}, nil, err
 	}
 	shots := make([]artifact.BrowserViewportShot, len(data.Shots))
 	for i, sh := range data.Shots {
@@ -984,25 +984,15 @@ func captureBrowserViewportMatrixReport(
 			PageURL:  sh.PageURL,
 		}
 	}
-	raw, err := artifact.BuildBrowserViewportMatrixReport(artifact.BrowserViewportMatrixInput{
+	report, err := artifact.BuildBrowserViewportMatrixReport(artifact.BrowserViewportMatrixInput{
 		PageTitle: data.Target.GetTitle(),
 		PageURL:   data.PageURL,
 		Shots:     shots,
 	})
 	if err != nil {
-		return nil, nil, err
+		return artifact.BrowserMarkdownReport{}, nil, err
 	}
-	return raw, data.Target, nil
-}
-
-func extractReportSummary(reportJSON []byte) string {
-	var header struct {
-		Summary string `json:"summary"`
-	}
-	if err := json.Unmarshal(reportJSON, &header); err != nil {
-		return ""
-	}
-	return header.Summary
+	return report, data.Target, nil
 }
 
 func (svc *Service) handleCaptureBrowserReport(ctx context.Context, caller channel.Caller, req *leapmuxv1.CaptureBrowserReportRequest, sender channel.ResponseWriter) {
@@ -1013,7 +1003,7 @@ func (svc *Service) handleCaptureBrowserReport(ctx context.Context, caller chann
 	defer call.release()
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
-	raw, target, err := captureBrowserDiagnosticReport(call.ctx, call.session, req.GetTarget().GetPageId(), call.actor, req.GetQuery())
+	report, target, err := captureBrowserDiagnosticReport(call.ctx, call.session, req.GetTarget().GetPageId(), call.actor, req.GetQuery())
 	if err != nil {
 		call.sendError(sender, err)
 		return
@@ -1025,9 +1015,9 @@ func (svc *Service) handleCaptureBrowserReport(ctx context.Context, caller chann
 		vw, vh = vp.GetWidth(), vp.GetHeight()
 	}
 	call.respond(sender, &leapmuxv1.CaptureBrowserReportResponse{
-		ReportJson:     raw,
+		ReportMarkdown: report.Markdown,
 		DefaultTitle:   defaultBrowserArtifactTitle(pageTitle, sanitizedURL, "Browser diagnostic report"),
-		DefaultSummary: extractReportSummary(raw),
+		DefaultSummary: report.Summary,
 		Target:         target,
 		ViewportWidth:  vw,
 		ViewportHeight: vh,
@@ -1042,7 +1032,7 @@ func (svc *Service) handleCaptureBrowserViewportMatrix(ctx context.Context, call
 	defer call.release()
 	release := svc.Browsers.Hold(call.tabID)
 	defer release()
-	raw, target, err := captureBrowserViewportMatrixReport(call.ctx, call.session, req.GetTarget().GetPageId(), call.actor, req.GetQuery())
+	report, target, err := captureBrowserViewportMatrixReport(call.ctx, call.session, req.GetTarget().GetPageId(), call.actor, req.GetQuery())
 	if err != nil {
 		call.sendError(sender, err)
 		return
@@ -1054,9 +1044,9 @@ func (svc *Service) handleCaptureBrowserViewportMatrix(ctx context.Context, call
 		vw, vh = vp.GetWidth(), vp.GetHeight()
 	}
 	call.respond(sender, &leapmuxv1.CaptureBrowserViewportMatrixResponse{
-		ReportJson:     raw,
+		ReportMarkdown: report.Markdown,
 		DefaultTitle:   defaultBrowserArtifactTitle(pageTitle, sanitizedURL, "Responsive views"),
-		DefaultSummary: extractReportSummary(raw),
+		DefaultSummary: report.Summary,
 		Target:         target,
 		ViewportWidth:  vw,
 		ViewportHeight: vh,

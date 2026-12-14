@@ -35,6 +35,14 @@ describe('artifacts.css', () => {
     expect(badge).toContain('maxWidth: \'40%\'')
     expect(badge).toContain('flexShrink: 1')
     expect(badge).not.toContain('textOverflow')
+
+    const title = extractStyleCallBlock(librarySource, 'sectionRowTitle')
+    expect(title).not.toContain('textOverflow')
+    expect(title).not.toContain('whiteSpace')
+
+    const meta = extractStyleCallBlock(librarySource, 'sectionRowMeta')
+    expect(meta).not.toContain('textOverflow')
+    expect(meta).not.toContain('whiteSpace')
   })
 
   it('keeps numeric metadata together with tabular digits', () => {
@@ -74,9 +82,21 @@ describe('artifacts.css', () => {
     expect(header).toContain(`'flexShrink': 0`)
 
     const title = extractStyleCallBlock(source, 'artifactHeaderTitle')
+    expect(title).toContain(`display: 'flex'`)
     expect(title).toContain(`fontSize: 'var(--text-6)'`)
-    expect(title).toContain(`textOverflow: 'ellipsis'`)
-    expect(title).toContain(`whiteSpace: 'nowrap'`)
+    expect(title).toContain('minWidth: 0')
+    expect(title).not.toContain('textOverflow')
+    expect(title).not.toContain('whiteSpace')
+
+    const summary = extractStyleCallBlock(source, 'artifactCardSummary')
+    expect(summary).toContain(`display: 'flex'`)
+    expect(summary).toContain('minWidth: 0')
+    expect(summary).not.toContain('textOverflow')
+    expect(summary).not.toContain('whiteSpace')
+
+    const versionOptionTitle = extractStyleCallBlock(source, 'artifactVersionOptionTitle')
+    expect(versionOptionTitle).not.toContain('textOverflow')
+    expect(versionOptionTitle).not.toContain('whiteSpace')
 
     const versionDetails = extractStyleCallBlock(source, 'artifactVersionDetails')
     expect(versionDetails).toContain(`display: 'flex'`)

@@ -299,7 +299,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                   onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                 >
                   <span class={styles.sectionRowTitleRow}>
-                    <span class={styles.sectionRowTitle}>{info().title}</span>
+                    <ClippedText class={styles.sectionRowTitle} text={info().title} />
                     <Show when={info().openBadge}>
                       {badge => <span class={styles.sectionRowOpenBadge}>{badge()}</span>}
                     </Show>
@@ -307,7 +307,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                       <ClippedText class={styles.sectionRowWorkerBadge} text={entry.workerName || entry.workerId} />
                     </Show>
                   </span>
-                  <span class={styles.sectionRowMeta}>{meta()}</span>
+                  <ClippedText class={styles.sectionRowMeta} text={meta()} />
                 </button>
                 <DropdownMenu
                   trigger={trigger => (

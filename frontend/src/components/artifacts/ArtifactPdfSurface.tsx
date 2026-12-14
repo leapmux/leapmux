@@ -21,6 +21,25 @@ import {
 const MIN_PDF_SCALE = 0.5
 const MAX_PDF_SCALE = 3
 const PDF_SCALE_STEP = 0.25
+// Keep each PDF page canvas backing store within WebKit's safe single-canvas
+// limit (iOS Safari rejects or drops canvases over 16,777,216 pixels or 8192 px
+// per axis) while preserving CSS layout size at high zoom.
+const MAX_PDF_CANVAS_DIMENSION_PX = 8192
+const MAX_PDF_CANVAS_PIXELS = 16_000_000
+
+function computePdfRenderDpr(viewportWidth: number, viewportHeight: number, devicePixelRatio: number): number {
+  const baseDpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0
+    ? Math.min(devicePixelRatio, 2)
+    : 1
+  if (!Number.isFinite(viewportWidth) || !Number.isFinite(viewportHeight) || viewportWidth <= 0 || viewportHeight <= 0)
+    return baseDpr
+  const maxByDim = MAX_PDF_CANVAS_DIMENSION_PX / Math.max(viewportWidth, viewportHeight)
+  const maxByArea = Math.sqrt(MAX_PDF_CANVAS_PIXELS / viewportWidth / viewportHeight)
+  const capped = Math.min(baseDpr, maxByDim, maxByArea)
+  return Number.isFinite(capped) && capped > 0
+    ? capped
+    : baseDpr
+}
 
 function isCancelledError(err: unknown): boolean {
   return typeof err === 'object'
@@ -201,18 +220,18 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
         return
 
       const viewport = page.getViewport({ scale: currentScale })
-      const dpr = Math.min(globalThis.devicePixelRatio || 1, 2)
-      canvas.width = Math.max(1, Math.floor(viewport.width * dpr))
-      canvas.height = Math.max(1, Math.floor(viewport.height * dpr))
+      const renderDpr = computePdfRenderDpr(viewport.width, viewport.height, globalThis.devicePixelRatio || 1)
+      canvas.width = Math.max(1, Math.floor(viewport.width * renderDpr))
+      canvas.height = Math.max(1, Math.floor(viewport.height * renderDpr))
       canvas.style.width = `${viewport.width}px`
       canvas.style.height = `${viewport.height}px`
 
       const task = page.render({
         canvas,
         viewport,
-        ...(dpr !== 1
+        ...(Math.abs(renderDpr - 1) > 1e-6
           ? {
-              transform: [dpr, 0, 0, dpr, 0, 0],
+              transform: [renderDpr, 0, 0, renderDpr, 0, 0],
             }
           : {}),
       })

@@ -18,7 +18,7 @@ const (
 )
 
 // DiagnosticData holds the structured browser state collected by
-// Session.CollectDiagnosticData for downstream ArtifactReport assembly.
+// Session.CollectDiagnosticData for downstream Markdown report assembly.
 // PageURL and every console/network entry URL are pre-sanitized via
 // SanitizeProvenanceURL.
 type DiagnosticData struct {

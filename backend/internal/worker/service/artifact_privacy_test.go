@@ -32,8 +32,8 @@ func TestArtifactAndFileRPCLogsOmitDistinctPrivateData(t *testing.T) {
 		Title: titleMarker, Source: []byte("<p>" + sourceMarker + "</p>"),
 	}, &initial)
 	bad := callArtifactRPC(t, dispatcher, publisher, publish, &leapmuxv1.PublishArtifactRequest{
-		RequestId: "bad-report", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
-		Title: "Refused source", Source: []byte(`{"version":1,"` + reportFieldMarker + `":true}`),
+		RequestId: "bad-chart", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART,
+		Title: "Refused source", Source: []byte(`{"shape":1,"` + reportFieldMarker + `":true}`),
 	}, nil)
 	require.Len(t, bad.errors, 1)
 	assert.EqualValues(t, codes.InvalidArgument, bad.errors[0].code)

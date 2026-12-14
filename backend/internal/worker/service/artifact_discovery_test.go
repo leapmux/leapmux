@@ -90,10 +90,10 @@ func TestArtifactDiscoveryKeepsIndependentOccurrencesAndClones(t *testing.T) {
 		Address: testArtifactAddress(a), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_DELIMITED_TABLE,
 	}, nil)
 	require.NoError(t, err)
-	var table leapmuxv1.ArtifactReportTable
+	var table leapmuxv1.ArtifactTableData
 	require.NoError(t, proto.Unmarshal(body.GetChunk(), &table))
 	require.Len(t, table.GetRows(), 1)
-	assert.Equal(t, "0002", table.Rows[0].Cells[1].GetText())
+	assert.Equal(t, "0002", table.Rows[0].Cells[1])
 }
 
 func TestArtifactDiscoveryTransferUsesExactSessionLifetime(t *testing.T) {

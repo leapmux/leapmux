@@ -2,7 +2,7 @@
 
 Use ordinary assistant Markdown for a Mermaid diagram, carousel, simple Markdown table, or fenced `csv`/`tsv` block. Use the scoped CLI when the user needs a plan or standalone Markdown document, a screenshot or image, a standalone SVG or PDF, a UI mockup or interactive HTML preview, a composed report, an exact file download, or an updated revision of an existing artifact.
 
-Use the current launch's `LEAPMUX_CONTROL_CLI` executable if the shell does not resolve `leapmux`. Publish during an active agent turn or inside a workspace terminal tab (quake terminals are not supported). Read `leapmux artifact --help` and, for a report, `leapmux artifact report-schema`.
+Use the current launch's `LEAPMUX_CONTROL_CLI` executable if the shell does not resolve `leapmux`. Publish during an active agent turn or inside a workspace terminal tab (quake terminals are not supported). Read `leapmux artifact --help` for all commands and flags.
 
 ## Markdown document (plans, specs, RFCs)
 
@@ -22,27 +22,17 @@ When you revise the plan or document, publish the updated Markdown as a new vers
 
 ## Links to files, lines, and images
 
-A Markdown artifact, a `markdown` block of a report, and an `<a href>` of an HTML preview take the link forms of a reply (the section "Write Markdown That LeapMux Renders" of the **leapmux** skill). For example, `[src/auth.ts:42](src/auth.ts#L42)` opens the file at that line in LeapMux's file viewer, on the artifact's Worker, and `[src/auth.ts:42-50](src/auth.ts#L42-L50)` opens it at that range. Two rules differ from a reply:
+A Markdown artifact and an `<a href>` of an HTML preview take the link forms of a reply (the section "Write Markdown That LeapMux Renders" of the **leapmux** skill). For example, `[src/auth.ts:42](src/auth.ts#L42)` opens the file at that line in LeapMux's file viewer, on the artifact's Worker, and `[src/auth.ts:42-50](src/auth.ts#L42-L50)` opens it at that range. Two rules differ from a reply:
 
 - A relative path resolves against the working directory of the agent that published the artifact. A preview in an archived workspace resolves it against the Worker's home directory, so use absolute paths in an artifact that must keep working there.
 - `![Login screen](out/login.png)` shows a local image only while the file exists on the Worker. Publish an image that must outlive its file as an artifact of its own.
 
-## Report
+## Multi-section reports
 
-Create a UTF-8 JSON file (up to 10 MiB) with version `1`, a title, and at least one block (including optional `image` blocks carrying base64-encoded PNG/JPEG/GIF/WebP `data`, `alt`, and `caption`). Use `leapmux artifact report-schema` for block types and field names. The [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md) describes the cross-field rules.
-
-```json
-{
-  "version": 1,
-  "title": "CI run",
-  "blocks": [
-    {"id": "tests", "title": "Tests", "metric": {"label": "Passed", "value": "42"}}
-  ]
-}
-```
+Write rich multi-section reports as self-contained HTML (`.html`, up to 10 MiB) or Markdown (`.md`) and publish them with `leapmux artifact publish <file> --json`. Use HTML when you want custom layout, metric cards, filterable tables, inline SVG charts, or embedded screenshots (`data:image/png;base64,...`), and Markdown when prose, code blocks, and Mermaid diagrams suffice.
 
 ```sh
-leapmux artifact publish --kind report "$LEAPMUX_DIR/tmp/ci-report.json" --json
+leapmux artifact publish "$LEAPMUX_DIR/tmp/ci-report.html" --title 'CI run report' --json
 ```
 
 ## Screenshots, images, SVGs, PDFs, and files
@@ -116,7 +106,7 @@ leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/login-after.png" \
 
 # Or pass an explicit --base-revision and --request-id for deterministic retry
 leapmux artifact revise "$ARTIFACT_ID" --base-revision "$REVISION_ID" \
-  --source-message "$MESSAGE_ID" --input "$LEAPMUX_DIR/tmp/ci-report-v2.json" \
+  --source-message "$MESSAGE_ID" --input "$LEAPMUX_DIR/tmp/ci-report-v2.html" \
   --request-id ci-run-second --json
 
 # List, download, and soft-hide artifacts on the current Worker

@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -309,7 +310,11 @@ func TestArtifactLibraryQueriesAndRetention(t *testing.T) {
 
 	// Filter by kinds, query, and source_path.
 	byKind, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
-		OwnerUserID: "user", FilterKinds: 1, KindsJson: "[12,13]", AgentIdsJson: "[]", WorkingDirsJson: "[]", PageSize: 10,
+		OwnerUserID: "user", FilterKinds: 1,
+		KindsJson:       fmt.Sprintf("[%d,%d]", leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG, leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF),
+		AgentIdsJson:    "[]",
+		WorkingDirsJson: "[]",
+		PageSize:        10,
 	})
 	require.NoError(t, err)
 	require.Len(t, byKind, 2)

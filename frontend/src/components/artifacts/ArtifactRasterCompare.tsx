@@ -379,7 +379,13 @@ export function ArtifactRasterCompare(props: {
         </Match>
         <Match when={baseVisual.asset() && currentVisual.asset()}>
           <>
-            <PanZoomViewport contentSize={stageSize()} class={artifactPanZoomTab}>
+            <PanZoomViewport
+              contentSize={stageSize()}
+              layerCount={mode() === 'split'
+                ? 1
+                : 2}
+              class={artifactPanZoomTab}
+            >
               <Switch>
                 <Match when={mode() === 'swipe'}>
                   <div

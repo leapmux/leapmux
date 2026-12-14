@@ -5467,4 +5467,71 @@ describe('useTabOperations artifacts library tab', () => {
       })
     })
   })
+
+  it.each([
+    ['ARTIFACTS', TabType.ARTIFACTS, 'artifacts-lib-1'],
+    ['IMAGE', TabType.IMAGE, 'image-tab-1'],
+  ] as const)('commits Hub retirement before calling Worker CloseTab for %s tabs', async (_label, tabType, tabId) => {
+    await createRoot(async (dispose) => {
+      try {
+        const { ops, view } = setup()
+        mockCloseTab.mockClear()
+        mockInspectLastTabClose.mockClear()
+        publisher.publish(tabType, tabId, { workerId: 'w-1' })
+        const tab = view.getById(tabType, tabId)!
+        expect(tab).toBeDefined()
+
+        const held = deferred<{ kind: 'committed' }>()
+        const commit = vi.fn(() => held.promise)
+        getCRDTBridge()!.commit = commit
+
+        const closing = ops.handleTabClose(tab)
+        await settle()
+
+        expect(commit).toHaveBeenCalledOnce()
+        expect(mockInspectLastTabClose).not.toHaveBeenCalled()
+        expect(mockCloseTab).not.toHaveBeenCalled()
+        expect(ops.closingTabKeys().has(`${tabType}:${tabId}`)).toBe(true)
+
+        held.resolve({ kind: 'committed' })
+        await expect(closing).resolves.toBe(true)
+        await settle()
+
+        expect(ops.closingTabKeys().has(`${tabType}:${tabId}`)).toBe(false)
+        expect(mockCloseTab).toHaveBeenCalledExactlyOnceWith('w-1', expect.objectContaining({
+          tab: { tabType, tabId },
+        }))
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('aborts closing an ARTIFACTS tab and warns when Hub rejects retirement', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { ops, view } = setup()
+        mockCloseTab.mockClear()
+        mockShowWarnToast.mockClear()
+        publisher.publish(TabType.ARTIFACTS, 'artifacts-lib-reject', { workerId: 'w-1' })
+        const tab = view.getById(TabType.ARTIFACTS, 'artifacts-lib-reject')!
+
+        getCRDTBridge()!.commit = vi.fn(async () => ({
+          kind: 'rejected' as const,
+          rejection: create(BatchRejectionSchema, {
+            reason: BatchRejectionReason.BATCH_REJECTION_INVALID_WORKER_REF,
+          }),
+        }))
+
+        await expect(ops.handleTabClose(tab)).resolves.toBe(false)
+        expect(mockCloseTab).not.toHaveBeenCalled()
+        expect(mockShowWarnToast).toHaveBeenCalledOnce()
+        expect(ops.closingTabKeys().has(`${TabType.ARTIFACTS}:artifacts-lib-reject`)).toBe(false)
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
 })

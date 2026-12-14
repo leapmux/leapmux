@@ -2,15 +2,6 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { controlReset, fieldTrigger } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
-export const artifactSurface = style({
-  minWidth: 0,
-  minHeight: 0,
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-large)',
-  background: 'var(--card)',
-  padding: 'var(--space-3)',
-})
-
 export const artifactCard = style({
   minWidth: 0,
   minHeight: 0,
@@ -87,13 +78,6 @@ export const artifactCardTitle = style({
   minWidth: 0,
 })
 
-export const artifactCardTitleText = style({
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  minWidth: 0,
-})
-
 export const artifactVersionBadge = style({
   display: 'inline-flex',
   alignItems: 'center',
@@ -110,12 +94,11 @@ export const artifactVersionBadge = style({
 })
 
 export const artifactCardSummary = style({
+  display: 'flex',
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
   margin: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
+  minWidth: 0,
 })
 
 export const artifactCardActions = style({
@@ -357,15 +340,13 @@ export const artifactHeaderLeading = style({
 })
 
 export const artifactHeaderTitle = style({
+  display: 'flex',
   fontSize: 'var(--text-6)',
   fontWeight: 600,
   lineHeight: 1.25,
   color: 'var(--foreground)',
   margin: 0,
   minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
 })
 
 export const artifactHeaderControls = style({
@@ -540,9 +521,6 @@ export const artifactVersionOptionTitle = style({
   fontSize: 'var(--text-8)',
   fontWeight: 500,
   color: 'var(--foreground)',
-  whiteSpace: 'nowrap',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
 })
 
 export const artifactVersionOptionSummary = style({
@@ -590,20 +568,6 @@ export const artifactSource = style({
   margin: 0,
   minWidth: 0,
   overflowX: 'auto',
-})
-
-export const artifactTitle = style({
-  fontSize: 'var(--text-6)',
-  fontWeight: 600,
-  color: 'var(--foreground)',
-  margin: 0,
-  overflowWrap: 'anywhere',
-})
-
-export const artifactSummary = style({
-  color: 'var(--muted-foreground)',
-  margin: 0,
-  overflowWrap: 'anywhere',
 })
 
 export const artifactToolbar = style({
@@ -661,30 +625,6 @@ export const artifactTableSortButton = style([
   },
 ])
 
-export const artifactTableRowButton = style([
-  controlReset,
-  {
-    'display': 'inline-flex',
-    'alignItems': 'center',
-    'maxWidth': '100%',
-    'font': 'inherit',
-    'fontWeight': 500,
-    'color': 'var(--foreground)',
-    'textAlign': 'left',
-    'cursor': 'pointer',
-    'borderRadius': 'var(--radius-small)',
-    ':hover': {
-      color: 'var(--primary)',
-      textDecoration: 'underline',
-      textUnderlineOffset: '2px',
-    },
-    ':focus-visible': {
-      outline: '2px solid var(--ring)',
-      outlineOffset: '2px',
-    },
-  },
-])
-
 export const artifactTableCellWithAction = style({
   display: 'inline-flex',
   alignItems: 'center',
@@ -699,32 +639,8 @@ export const artifactToolbarMeta = style({
   whiteSpace: 'nowrap',
 })
 
-export const artifactFilterLabel = style({
-  color: 'var(--muted-foreground)',
-  fontWeight: 400,
-})
-
-export const artifactImageSurface = style({
-  display: 'flex',
-  justifyContent: 'center',
-  alignItems: 'center',
-  padding: 'var(--space-2)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--faint)',
-  border: '1px solid var(--border)',
-})
-
 export const artifactSelectedRow = style({
   background: 'var(--accent)',
-})
-
-export const artifactImage = style({
-  maxWidth: '100%',
-  maxHeight: '65vh',
-  height: 'auto',
-  objectFit: 'contain',
-  display: 'block',
-  marginInline: 'auto',
 })
 
 export const artifactPanZoomTab = style({
@@ -757,14 +673,6 @@ export const artifactPdfStage = style({
   backgroundColor: 'var(--faint)',
   border: '1px solid var(--border)',
   minHeight: '16rem',
-})
-
-export const artifactGraphCanvas = style({
-  display: 'block',
-  width: '100%',
-  minWidth: '20rem',
-  color: 'var(--foreground)',
-  fontFamily: 'inherit',
 })
 
 export const artifactCompareShell = style({

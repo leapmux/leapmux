@@ -8,18 +8,15 @@ import { readArtifactChart } from '~/components/chat/model/artifactChart'
 import { chartHasData } from '~/components/chat/model/chartResult'
 import { ChartResultBody } from '~/components/chat/results/chartResult'
 import { PanZoomImage } from '~/components/common/PanZoomImage'
-import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ArtifactChartSnapshotSchema, ArtifactReportSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactChartSnapshotSchema, ArtifactKind, ArtifactTableDataSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { formatBytes } from '~/lib/formatBytes'
 import { ArtifactDelimitedTable } from './ArtifactDelimited'
 import { ArtifactHtmlPreview } from './ArtifactHtmlPreview'
 import { ArtifactPdf } from './ArtifactPdf'
 import { ArtifactRaster } from './ArtifactRaster'
 import { inspectArtifactRaster } from './artifactRasterSource'
-import { ArtifactReportBody } from './ArtifactReportBody'
-import { artifactReportHasData, fencedArtifactMarkdown } from './artifactReportModel'
 import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
-import { artifactMarkdownViewContext, artifactViewState } from './artifactViewState'
+import { artifactViewState } from './artifactViewState'
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
@@ -27,13 +24,20 @@ export function artifactSourceText(bytes: Uint8Array): string {
   return decoder.decode(bytes)
 }
 
+// Pick a fence longer than any sequence in the source so the document remains
+// one diagram or carousel even when its text includes an example fence.
+export function fencedArtifactMarkdown(language: 'mermaid' | 'carousel', source: string): string {
+  if (/^\s*(?:`{3,}|~{3,})/.test(source))
+    return source
+  let length = 3
+  for (const marker of source.matchAll(/`+/g))
+    length = Math.max(length, marker[0].length + 1)
+  const fence = '`'.repeat(length)
+  return [fence + language, source, fence].join('\n')
+}
+
 function documentValue(body: ArtifactBody) {
   switch (body.revision.kind) {
-    case ArtifactKind.REPORT:
-      return {
-        kind: 'report',
-        value: fromJsonString(ArtifactReportSchema, artifactSourceText(body.bytes)),
-      } as const
     case ArtifactKind.CHART:
       return {
         kind: 'chart',
@@ -43,7 +47,7 @@ function documentValue(body: ArtifactBody) {
     case ArtifactKind.TSV:
       return {
         kind: 'table',
-        value: fromBinary(ArtifactReportTableSchema, body.bytes),
+        value: fromBinary(ArtifactTableDataSchema, body.bytes),
       } as const
     case ArtifactKind.MERMAID:
     case ArtifactKind.CAROUSEL: {
@@ -53,9 +57,7 @@ function documentValue(body: ArtifactBody) {
         : 'carousel'
       return {
         kind: 'markdown',
-        value: /^\s*(?:`{3,}|~{3,})/.test(source)
-          ? source
-          : fencedArtifactMarkdown(lang, source),
+        value: fencedArtifactMarkdown(lang, source),
       } as const
     }
     case ArtifactKind.TABLE:
@@ -91,16 +93,7 @@ export function readArtifactDocument(body: ArtifactBody): ArtifactDocumentValue 
 }
 
 export function artifactDocumentHasData(document: ArtifactDocumentValue | undefined): boolean {
-  switch (document?.kind) {
-    case 'table':
-      return true
-    case 'chart':
-      return chartHasData(document.value)
-    case 'report':
-      return artifactReportHasData(document.value)
-    default:
-      return false
-  }
+  return document?.kind === 'chart' && chartHasData(document.value)
 }
 
 export function ArtifactDocument(props: {
@@ -122,19 +115,6 @@ export function ArtifactDocument(props: {
     <Show when={props.document} keyed fallback={<p role="status">The saved artifact could not be read.</p>}>
       {document => (
         <Switch>
-          <Match when={document.kind === 'report' && document.value}>
-            {report => (
-              <ArtifactReportBody
-                report={report()}
-                revisionOrdinal={props.body.revision.ordinal}
-                visible={props.visible}
-                view={view()}
-                dataOnly={props.dataOnly === true}
-                inline={props.inline}
-                readiness={props.readiness}
-              />
-            )}
-          </Match>
           <Match when={document.kind === 'chart' && document.value}>
             {chart => <ChartResultBody source={chart()} sectionTitle={props.body.revision.title} dataOnly={props.dataOnly} />}
           </Match>
@@ -151,7 +131,10 @@ export function ArtifactDocument(props: {
               <MarkdownText
                 text={markdown().value}
                 context={{
-                  ...artifactMarkdownViewContext(view(), 'document', props.readiness),
+                  blockKeyPrefix: 'document:',
+                  getBlockUiState: key => view().getMarkdownBlockState(key),
+                  setBlockUiState: (key, value) => view().setMarkdownBlockState(key, value),
+                  readiness: props.readiness,
                   sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
                 }}
               />

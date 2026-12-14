@@ -1,13 +1,10 @@
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
-import { ArtifactReportTableSchema, ArtifactTimelineStepSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactTableDataSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { resolveArtifactQuoteContext } from './artifactQuoteContext'
 import { ArtifactTable } from './ArtifactTable'
-import { ArtifactTimeline } from './ArtifactTimeline'
-import { artifactViewState } from './artifactViewState'
 
 function selectionDestination() {
   const insert = vi.fn(() => true)
@@ -20,35 +17,17 @@ function selectionDestination() {
 
 describe('artifact selection toolbar', () => {
   it('quotes a stable table row selected after sorting without selecting text', () => {
-    const table = create(ArtifactReportTableSchema, {
-      id: 'timings',
+    const table = create(ArtifactTableDataSchema, {
       title: 'Tasks',
-      columns: [
-        { id: 'task', label: 'Task' },
-        { id: 'time', label: 'Time' },
-      ],
+      columns: ['Task', 'Time'],
       rows: [
         {
           id: 'row-2',
-          cells: [
-            {
-              value: { case: 'text', value: 'Verify' },
-            },
-            {
-              value: { case: 'number', value: 9 },
-            },
-          ],
+          cells: ['Verify', '9'],
         },
         {
           id: 'row-1',
-          cells: [
-            {
-              value: { case: 'text', value: 'Build' },
-            },
-            {
-              value: { case: 'number', value: 0 },
-            },
-          ],
+          cells: ['Build', '0'],
         },
       ],
     })
@@ -78,41 +57,6 @@ describe('artifact selection toolbar', () => {
     fireEvent.click(row)
     fireEvent.click(screen.getByRole('button', { name: 'Quote → Build agent' }))
     expect(destination.insert).toHaveBeenCalledExactlyOnceWith('At CI timings v2, row 1:\n\n> Build \\| 0\n\n')
-  })
-
-  it('refuses a timeline step that changed to another step with the same label', () => {
-    const steps = [
-      create(ArtifactTimelineStepSchema, {
-        id: 'assign-first',
-        label: 'Assign',
-        description: 'First runner',
-        durationMs: 100,
-      }),
-      create(ArtifactTimelineStepSchema, {
-        id: 'assign-next',
-        label: 'Assign',
-        description: 'Second runner',
-        durationMs: 100,
-      }),
-    ]
-    const [index, setIndex] = createSignal(0)
-    const destination = selectionDestination()
-    render(() => (
-      <SelectionQuotePopover resolveQuoteContext={resolveArtifactQuoteContext} destination={destination}>
-        <section data-artifact-revision="timeline" data-artifact-title="CI queue" data-artifact-ordinal="1">
-          <ArtifactTimeline steps={steps} index={index()} onStep={setIndex} playback={artifactViewState('worker', 'selection-timeline').playback} visible reducedMotion />
-        </section>
-      </SelectionQuotePopover>
-    ))
-    const step = screen.getByRole('button', { name: 'Select timeline step Assign' })
-    fireEvent.click(step)
-    setIndex(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Quote → Build agent' }))
-    expect(destination.insert).not.toHaveBeenCalled()
-
-    fireEvent.click(step)
-    fireEvent.click(screen.getByRole('button', { name: 'Quote → Build agent' }))
-    expect(destination.insert).toHaveBeenCalledExactlyOnceWith('At CI queue v1, Assign:\n\n> Second runner\n\n')
   })
 
   it('quotes text across revisions without an artifact context', () => {
@@ -152,5 +96,28 @@ describe('artifact selection toolbar', () => {
     fireEvent.mouseUp(screen.getByText('after'))
     fireEvent.click(screen.getByRole('button', { name: 'Quote → Build agent' }))
     expect(destination.insert).toHaveBeenCalledExactlyOnceWith('> before\n> \n> after\n\n')
+  })
+
+  it('refuses a reused row element whose data-artifact-element-id changed while keeping the same label', () => {
+    const host = document.createElement('section')
+    host.dataset.artifactRevision = 'rev-1'
+    host.dataset.artifactTitle = 'Metrics'
+    host.dataset.artifactOrdinal = '2'
+    const row = document.createElement('tr')
+    row.dataset.artifactElement = 'row 1'
+    row.dataset.artifactElementId = 'row-1'
+    row.textContent = 'Build | 12ms'
+    host.appendChild(row)
+    document.body.appendChild(host)
+    onTestFinished(() => host.remove())
+
+    const range = document.createRange()
+    range.selectNodeContents(row)
+    const ctx = resolveArtifactQuoteContext([range])
+    expect(ctx?.element).toBe('row 1')
+    expect(ctx?.isCurrent()).toBe(true)
+
+    row.dataset.artifactElementId = 'row-2'
+    expect(ctx?.isCurrent()).toBe(false)
   })
 })

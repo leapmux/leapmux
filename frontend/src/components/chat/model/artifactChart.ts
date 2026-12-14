@@ -1,7 +1,7 @@
 import type { ChartResult, ChartShape } from './chartResult'
-import type { ArtifactChartSnapshot } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import type { ArtifactChartSnapshot } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
-import { ArtifactChartShape, ArtifactChartSnapshotSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactChartShape, ArtifactChartSnapshotSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 
 import { chartSeriesId } from './chartResult'
 

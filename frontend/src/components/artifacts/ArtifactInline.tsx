@@ -15,12 +15,14 @@ import Layers from 'lucide-solid/icons/layers'
 import Table from 'lucide-solid/icons/table'
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { useRequestReadiness } from '~/components/chat/renderReadiness'
+import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { formatBytes } from '~/lib/formatBytes'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { extractUrlHost } from '~/lib/url'
+import { clippedText } from '~/styles/shared.css'
 import { ArtifactActions } from './ArtifactActions'
 import { peekCachedArtifactBody, readArtifactBody } from './artifactData'
 import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
@@ -35,7 +37,6 @@ import {
   artifactCardSummary,
   artifactCardText,
   artifactCardTitle,
-  artifactCardTitleText,
   artifactKindBadge,
   artifactKindBadgeAccent,
   artifactPanZoomInline,
@@ -48,7 +49,6 @@ function kindIcon(kind: ArtifactKind) {
   switch (kind) {
     case ArtifactKind.HTML:
       return Code
-    case ArtifactKind.REPORT:
     case ArtifactKind.MARKDOWN:
     case ArtifactKind.PDF:
       return FileText
@@ -216,7 +216,6 @@ export function ArtifactInline(props: {
   }
 
   const isAccentKind = () => props.publication.artifactKind === ArtifactKind.HTML
-    || props.publication.artifactKind === ArtifactKind.REPORT
     || props.publication.artifactKind === ArtifactKind.MARKDOWN
     || props.publication.artifactKind === ArtifactKind.PDF
   const subtitle = () => {
@@ -264,7 +263,12 @@ export function ArtifactInline(props: {
           </span>
           <div class={artifactCardText}>
             <h3 class={artifactCardTitle}>
-              <span class={artifactCardTitleText}>{props.publication.title}</span>
+              <Show
+                when={!props.measure}
+                fallback={<span class={clippedText}>{props.publication.title}</span>}
+              >
+                <ClippedText text={props.publication.title} focusWhenClipped />
+              </Show>
               {' '}
               <span class={artifactVersionBadge}>
                 v
@@ -279,7 +283,16 @@ export function ArtifactInline(props: {
               </Show>
             </h3>
             <Show when={subtitle()}>
-              {text => <p class={artifactCardSummary}>{text()}</p>}
+              {text => (
+                <p class={artifactCardSummary}>
+                  <Show
+                    when={!props.measure}
+                    fallback={<span class={clippedText}>{text()}</span>}
+                  >
+                    <ClippedText text={text()} focusWhenClipped />
+                  </Show>
+                </p>
+              )}
             </Show>
           </div>
         </div>

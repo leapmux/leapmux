@@ -772,4 +772,48 @@ describe('ArtifactRasterCompare', () => {
       setVisibility('visible')
     }
   })
+
+  it('caps zoom tighter for stacked dual-layer swipe/overlay modes than for a single image on high-DPI displays', async () => {
+    const originalDpr = window.devicePixelRatio
+    Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true })
+    const v1Bytes = pngWithSize(2000, 1500)
+    const v2Bytes = pngWithSize(2000, 1500)
+    const v1View = makeView('rev-cap-1', 1n, ArtifactKind.IMAGE, 'image/png', v1Bytes.length, 'shot-cap')
+    const v2View = makeView('rev-cap-2', 2n, ArtifactKind.IMAGE, 'image/png', v2Bytes.length, 'shot-cap')
+
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:cap-compare')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: v1Bytes,
+      totalSize: BigInt(v1Bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    try {
+      render(() => (
+        <ArtifactRasterCompare
+          workerId="w-1"
+          body={{
+            revision: v2View.revision!,
+            origin: undefined,
+            bytes: v2Bytes,
+            representation: ArtifactRepresentation.SOURCE,
+          }}
+          versions={[v2View, v1View]}
+          visible
+        />
+      ))
+
+      await screen.findByTestId('artifact-compare-swipe')
+      // Click "Actual size (100%)" — for 2 stacked 2000x1500 layers at 3x DPR,
+      // the dual-layer max is sqrt(25e6 / 2 / 2000 / 1500) / 3 ≈ 0.680 (68%),
+      // whereas a single layer would allow 96%.
+      fireEvent.click(screen.getByRole('button', { name: 'Actual size (100%)' }))
+      expect(screen.getByTestId('panzoom-label')).toHaveTextContent('68%')
+    }
+    finally {
+      Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true })
+    }
+  })
 })

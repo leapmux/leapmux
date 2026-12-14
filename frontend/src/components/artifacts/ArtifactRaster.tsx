@@ -130,6 +130,7 @@ export function ArtifactRaster(props: {
             zoom={zoom()}
             onZoomChange={setZoom}
             inline={props.inline}
+            checkerboard
             extraActions={extraActions()}
             class={props.inline
               ? artifactPanZoomInline
@@ -138,8 +139,8 @@ export function ArtifactRaster(props: {
             <img
               src={imageUrl()}
               alt={props.title}
+              class={panZoomStyles.imageFrame}
               draggable={false}
-              class={panZoomStyles.imageCheckerboard}
               style={contentSize()
                 ? {
                     width: `${contentSize()!.w}px`,

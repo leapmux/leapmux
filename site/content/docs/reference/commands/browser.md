@@ -522,9 +522,9 @@ leapmux browser screenshot --full-page --jpeg --out page.jpg
 
 ### `leapmux browser report`
 
-Capture a self-contained diagnostic ArtifactReport from the browser tab: summary metrics, an optional screenshot, and filterable Console, Network (sanitized metadata only), and Activity tables without advancing console or network read cursors.
+Capture a self-contained diagnostic Markdown report from the browser tab: summary metrics, an optional screenshot, and Console, Network (sanitized metadata only), and Activity tables without advancing console or network read cursors.
 
-Pass `--publish` to create a new report artifact or `--revise` &lt;artifactId&gt; to add a new revision of an existing report artifact.
+Pass `--publish` to create a new Markdown artifact or `--revise` &lt;artifactId&gt; to add a new revision of an existing Markdown artifact.
 
 _Mutates state._
 

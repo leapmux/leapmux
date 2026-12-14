@@ -197,11 +197,11 @@ func TestArtifactReadPagesNormalizedDelimitedTable(t *testing.T) {
 		pageCount++
 	}
 	assert.Greater(t, pageCount, 1)
-	var table leapmuxv1.ArtifactReportTable
+	var table leapmuxv1.ArtifactTableData
 	require.NoError(t, proto.Unmarshal(body, &table))
 	require.Len(t, table.GetRows(), 80)
 	assert.Equal(t, "row-80", table.GetRows()[79].GetId())
-	assert.Equal(t, "0002", table.GetRows()[79].GetCells()[1].GetText())
+	assert.Equal(t, "0002", table.GetRows()[79].GetCells()[1])
 	assert.Equal(t, raw, readArtifactTestSource(t, dispatcher, owner, address).GetChunk())
 	var preview leapmuxv1.GetArtifactResponse
 	callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure,

@@ -1,14 +1,15 @@
 import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPublication'
 import type { GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { create } from '@bufbuild/protobuf'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
-import { ArtifactKind, ArtifactRepresentation, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
+import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { installControllableResizeObserver, triggerResizeObservers } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
 import { ArtifactInline } from './ArtifactInline'
@@ -19,13 +20,26 @@ const publication: ArtifactPublicationRow = {
   artifactId: 'artifact-1',
   revisionId: 'revision-1',
   ordinal: 2,
-  artifactKind: ArtifactKind.REPORT,
-  title: 'Queue report',
-  summary: 'Metrics and graph',
+  artifactKind: ArtifactKind.CSV,
+  title: 'Queue timings',
+  summary: 'Metrics table',
   inline: true,
-  mediaType: 'application/json',
-  fileName: '',
+  mediaType: 'text/csv',
+  fileName: 'queue.csv',
   sourceSize: 42,
+}
+
+function makeTableBytes(label: string, value: string) {
+  return toBinary(ArtifactTableDataSchema, create(ArtifactTableDataSchema, {
+    title: 'Data',
+    columns: ['Metric'],
+    rows: [
+      {
+        id: 'row-1',
+        cells: [`${label} ${value}`],
+      },
+    ],
+  }))
 }
 
 afterEach(() => {
@@ -55,7 +69,7 @@ describe('ArtifactInline', () => {
       />
     ))
 
-    expect(screen.getByRole('heading', { name: 'Queue report v2' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Queue timings v2' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open in tab' })).not.toBeInTheDocument()
     expect(request).not.toHaveBeenCalled()
   })
@@ -63,23 +77,13 @@ describe('ArtifactInline', () => {
   it('reserves the measured preview height after the card loses visibility', async () => {
     const originalObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
-    const content = new TextEncoder().encode(JSON.stringify({
-      version: 1,
-      title: publication.title,
-      blocks: [
-        {
-          id: 'completed',
-          title: 'Build count',
-          metric: { label: 'Completed', value: '12' },
-        },
-      ],
-    }))
+    const content = makeTableBytes('Completed', '12')
     const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       view: {
         revision: {
           ref: { artifactId: publication.artifactId, revisionId: publication.revisionId },
           title: publication.title,
-          kind: ArtifactKind.REPORT,
+          kind: ArtifactKind.CSV,
           ordinal: 2n,
           sourceSize: BigInt(content.length),
         },
@@ -89,7 +93,7 @@ describe('ArtifactInline', () => {
       },
       chunk: content,
       totalSize: BigInt(content.length),
-      representation: ArtifactRepresentation.SOURCE,
+      representation: ArtifactRepresentation.DELIMITED_TABLE,
     }))
     const [visible, setVisible] = createSignal(true)
     const rendered = render(() => (
@@ -378,17 +382,7 @@ describe('ArtifactInline', () => {
     const pending = deferred<GetArtifactResponse>()
     vi.spyOn(workerArtifact, 'getArtifact').mockReturnValue(pending.promise)
     const scope = createRenderReadinessScope()
-    const content = new TextEncoder().encode(JSON.stringify({
-      version: 1,
-      title: publication.title,
-      blocks: [
-        {
-          id: 'm1',
-          title: 'Metric',
-          metric: { label: 'Queued', value: '3' },
-        },
-      ],
-    }))
+    const content = makeTableBytes('Queued', '3')
 
     render(() => (
       <ArtifactInline
@@ -413,7 +407,7 @@ describe('ArtifactInline', () => {
         revision: {
           ref: { artifactId: publication.artifactId, revisionId: 'rev-readiness' },
           title: publication.title,
-          kind: ArtifactKind.REPORT,
+          kind: ArtifactKind.CSV,
           ordinal: 2n,
           sourceSize: BigInt(content.length),
         },
@@ -423,7 +417,7 @@ describe('ArtifactInline', () => {
       },
       chunk: content,
       totalSize: BigInt(content.length),
-      representation: ArtifactRepresentation.SOURCE,
+      representation: ArtifactRepresentation.DELIMITED_TABLE,
     }))
 
     expect(await screen.findByText('Queued 3')).toBeVisible()
@@ -433,23 +427,13 @@ describe('ArtifactInline', () => {
   it('persists measured preview height and cached body across unmount/remount and premeasure', async () => {
     const originalObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
-    const content = new TextEncoder().encode(JSON.stringify({
-      version: 1,
-      title: publication.title,
-      blocks: [
-        {
-          id: 'm2',
-          title: 'Metric',
-          metric: { label: 'Cached', value: '99' },
-        },
-      ],
-    }))
+    const content = makeTableBytes('Cached', '99')
     const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       view: {
         revision: {
           ref: { artifactId: 'artifact-cache', revisionId: 'rev-cache' },
           title: publication.title,
-          kind: ArtifactKind.REPORT,
+          kind: ArtifactKind.CSV,
           ordinal: 2n,
           sourceSize: BigInt(content.length),
         },
@@ -459,7 +443,7 @@ describe('ArtifactInline', () => {
       },
       chunk: content,
       totalSize: BigInt(content.length),
-      representation: ArtifactRepresentation.SOURCE,
+      representation: ArtifactRepresentation.DELIMITED_TABLE,
     }))
 
     const cachedPub: ArtifactPublicationRow = {
@@ -555,23 +539,13 @@ describe('ArtifactInline', () => {
   })
 
   it('preloads inline body while mounted in overscan even when not yet intersecting the viewport', async () => {
-    const content = new TextEncoder().encode(JSON.stringify({
-      version: 1,
-      title: publication.title,
-      blocks: [
-        {
-          id: 'm3',
-          title: 'Metric',
-          metric: { label: 'Overscan', value: '7' },
-        },
-      ],
-    }))
+    const content = makeTableBytes('Overscan', '7')
     const request = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       view: {
         revision: {
           ref: { artifactId: 'artifact-overscan', revisionId: 'rev-overscan' },
           title: publication.title,
-          kind: ArtifactKind.REPORT,
+          kind: ArtifactKind.CSV,
           ordinal: 2n,
           sourceSize: BigInt(content.length),
         },
@@ -581,7 +555,7 @@ describe('ArtifactInline', () => {
       },
       chunk: content,
       totalSize: BigInt(content.length),
-      representation: ArtifactRepresentation.SOURCE,
+      representation: ArtifactRepresentation.DELIMITED_TABLE,
     }))
 
     render(() => (
@@ -688,5 +662,45 @@ describe('ArtifactInline', () => {
 
     render(() => <ArtifactInline publication={browserPub} measure />)
     expect(screen.getByTestId('artifact-inline-browser-provenance')).toHaveTextContent('localhost:5173')
+  })
+
+  it('shows tooltips on clipped inline titles and summaries in live mode but skips Tooltip in measure mode', () => {
+    const longPub = {
+      ...publication,
+      inline: false,
+      title: 'Very long inline artifact title that truncates in narrow transcripts',
+      summary: 'Very long inline artifact summary that truncates in narrow transcripts',
+    }
+    const live = render(() => <ArtifactInline publication={longPub} />)
+    const titleSpan = screen.getByText(longPub.title)
+    const summarySpan = screen.getByText(longPub.summary)
+
+    vi.useFakeTimers()
+    try {
+      stubFitting(titleSpan)
+      expect(hoverForTooltip(titleSpan)).toBeNull()
+      stubClipped(titleSpan)
+      expect(hoverForTooltip(titleSpan)?.textContent).toBe(longPub.title)
+      unhoverTooltip(titleSpan)
+
+      stubFitting(summarySpan)
+      expect(hoverForTooltip(summarySpan)).toBeNull()
+      stubClipped(summarySpan)
+      expect(hoverForTooltip(summarySpan)?.textContent).toBe(longPub.summary)
+      unhoverTooltip(summarySpan)
+
+      live.unmount()
+
+      render(() => <ArtifactInline publication={longPub} measure />)
+      const measuredTitle = screen.getByText(longPub.title)
+      const measuredSummary = screen.getByText(longPub.summary)
+      stubClipped(measuredTitle)
+      expect(hoverForTooltip(measuredTitle)).toBeNull()
+      stubClipped(measuredSummary)
+      expect(hoverForTooltip(measuredSummary)).toBeNull()
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })

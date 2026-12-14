@@ -1,5 +1,5 @@
 import type { PanzoomEventDetail, PanzoomObject } from '@panzoom/panzoom'
-import type { Size2D, ViewportPadding, ZoomMode } from './panZoomMath'
+import type { Size2D, ViewportPadding, ZoomMode, ZoomRange } from './panZoomMath'
 import Panzoom from '@panzoom/panzoom'
 import { prefersReducedMotion } from '../../lib/prefersReducedMotion'
 import { createRafResizeObserver } from '../../lib/resizeObserver'
@@ -10,6 +10,7 @@ import {
   computeFitScale,
   effectiveZoomRange,
   normalizeWheelDelta,
+  readDevicePixelRatio,
   wheelZoomScale,
   ZOOM_STEP,
   zoomIn,
@@ -324,18 +325,24 @@ export interface PanZoomControllerOptions {
   initialZoom?: ZoomMode | undefined
   getControlledZoom?: (() => ZoomMode | undefined) | undefined
   contentSize: Size2D | null
+  layerCount?: number | undefined
   onZoomChange?: ((mode: ZoomMode) => void) | undefined
   onFitScaleChange?: ((fitScale: number | null) => void) | undefined
+  onZoomRangeChange?: ((range: ZoomRange) => void) | undefined
   onInteract?: (() => void) | undefined
 }
 
 export interface PanZoomController {
   setZoom: (mode: ZoomMode, opts?: { forceRefit?: boolean }) => void
+  zoomIn: () => void
+  zoomOut: () => void
   setContentSize: (size: Size2D | null) => void
+  setLayerCount: (layerCount: number) => void
   setAllowTextSelection: (allow: boolean) => void
   setInline: (inline: boolean) => void
   getZoom: () => ZoomMode
   getFitScale: () => number | null
+  getZoomRange: () => ZoomRange
   destroy: () => void
 }
 
@@ -358,15 +365,19 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
 
   let destroyed = false
   let contentSize: Size2D | null = options.contentSize
+  let layerCount = Number.isFinite(options.layerCount) && (options.layerCount ?? 1) > 1
+    ? options.layerCount!
+    : 1
   let allowTextSelection = Boolean(options.allowTextSelection)
   let inline = Boolean(options.inline)
   let internalZoom: ZoomMode = options.initialZoom ?? 'fit'
   let viewportSize: Size2D = { w: 0, h: 0 }
   let stagePadding: ViewportPadding = defaultViewportPadding
   let currentFitScale: number | null = null
-  let currentZoomRange = effectiveZoomRange(null)
+  let currentZoomRange = effectiveZoomRange(null, contentSize, readDevicePixelRatio(), layerCount)
   let pz: PanzoomObject | undefined
   let surfaceToken: symbol | undefined
+  let lastWrittenTransform: { x: number, y: number, scale: number } | undefined
 
   // Shared controlled-zoom sync guard across `panzoomzoom` (touch pinch) and
   // `Ctrl/Meta+wheel` so a reactive parent echo does not re-zoom away from the
@@ -434,84 +445,20 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     instance.reset({ animate: animate && !prefersReducedMotion(), force: true })
   }
 
-  const updateMetrics = (
-    nextViewportSize: Size2D,
-    nextStagePadding: ViewportPadding,
-    opts?: { applyFitOnChange?: boolean, notifyInitial?: boolean },
-  ) => {
-    viewportSize = nextViewportSize
-    stagePadding = nextStagePadding
-    const nextFit = computeFitScale(contentSize, viewportSize, stagePadding)
-    const fitChanged = !sameFitScale(nextFit, currentFitScale)
-    currentFitScale = nextFit
-    currentZoomRange = effectiveZoomRange(nextFit)
-    if (pz) {
+  const refreshZoomRange = (notify?: boolean): ZoomRange => {
+    const nextRange = effectiveZoomRange(currentFitScale, contentSize, readDevicePixelRatio(), layerCount)
+    const changed = Math.abs(nextRange.min - currentZoomRange.min) > SCALE_EPSILON
+      || Math.abs(nextRange.max - currentZoomRange.max) > SCALE_EPSILON
+    currentZoomRange = nextRange
+    if (pz && changed) {
       pz.setOptions({
         minScale: currentZoomRange.min,
         maxScale: currentZoomRange.max,
       })
     }
-    if (fitChanged || opts?.notifyInitial)
-      options.onFitScaleChange?.(currentFitScale)
-    if (pz && getZoom() === 'fit' && opts?.applyFitOnChange && fitChanged)
-      applyFit(pz, false)
-    syncTouchAction()
-  }
-
-  const applyZoom = (mode: ZoomMode, opts?: { forceRefit?: boolean }) => {
-    if (!pz) {
-      if (!isControlled())
-        internalZoom = mode
-      return
-    }
-
-    if (typeof mode === 'number' && syncedNumericScale !== undefined && Math.abs(mode - syncedNumericScale) <= SCALE_EPSILON) {
-      syncedNumericScale = undefined
-      appliedZoomMode = mode
-      hasAppliedInitialZoom = true
-      if (!isControlled())
-        internalZoom = mode
-      return
-    }
-    syncedNumericScale = undefined
-
-    const forceRefit = Boolean(opts?.forceRefit)
-    if (!forceRefit && sameZoomMode(appliedZoomMode, mode)) {
-      if (!isControlled())
-        internalZoom = mode
-      return
-    }
-
-    const isInitial = !hasAppliedInitialZoom
-    const animate = !isInitial && !prefersReducedMotion()
-    hasAppliedInitialZoom = true
-
-    if (mode === 'fit') {
-      const animateFit = !isInitial && (forceRefit || appliedZoomMode !== 'fit')
-      appliedZoomMode = mode
-      if (!isControlled())
-        internalZoom = mode
-      applyFit(pz, animateFit)
-      syncTouchAction()
-      return
-    }
-
-    appliedZoomMode = mode
-    if (!isControlled())
-      internalZoom = mode
-    if (mode === 'actual') {
-      pz.zoom(1, { animate, force: true })
-      clampPan(pz)
-      syncTouchAction()
-      return
-    }
-
-    pz.zoom(clampZoomScale(mode, currentZoomRange.min, currentZoomRange.max), {
-      animate,
-      force: true,
-    })
-    clampPan(pz)
-    syncTouchAction()
+    if (changed || notify)
+      options.onZoomRangeChange?.(currentZoomRange)
+    return currentZoomRange
   }
 
   const notifyNumericScale = (scale: number) => {
@@ -536,6 +483,107 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
         appliedZoomMode = undefined
       }
     }
+  }
+
+  const clampLiveScaleToRange = () => {
+    if (!pz)
+      return
+    const mode = getZoom()
+    if (mode === 'fit')
+      return
+    const liveScale = pz.getScale()
+    const clamped = clampZoomScale(liveScale, currentZoomRange.min, currentZoomRange.max)
+    if (Math.abs(clamped - liveScale) > SCALE_EPSILON) {
+      pz.zoom(clamped, { animate: false, force: true })
+      clampPan(pz)
+      if (typeof mode === 'number')
+        notifyNumericScale(clamped)
+    }
+  }
+
+  const updateMetrics = (
+    nextViewportSize: Size2D,
+    nextStagePadding: ViewportPadding,
+    opts?: { applyFitOnChange?: boolean, notifyInitial?: boolean },
+  ) => {
+    viewportSize = nextViewportSize
+    stagePadding = nextStagePadding
+    const nextFit = computeFitScale(contentSize, viewportSize, stagePadding)
+    const fitChanged = !sameFitScale(nextFit, currentFitScale)
+    currentFitScale = nextFit
+    refreshZoomRange(opts?.notifyInitial)
+    if (fitChanged || opts?.notifyInitial)
+      options.onFitScaleChange?.(currentFitScale)
+    if (pz) {
+      if (getZoom() === 'fit') {
+        if (opts?.applyFitOnChange && fitChanged)
+          applyFit(pz, false)
+      }
+      else {
+        clampLiveScaleToRange()
+      }
+    }
+    syncTouchAction()
+  }
+
+  const applyZoom = (mode: ZoomMode, opts?: { forceRefit?: boolean }) => {
+    refreshZoomRange()
+    const normalizedMode: ZoomMode = typeof mode === 'number'
+      ? clampZoomScale(mode, currentZoomRange.min, currentZoomRange.max)
+      : mode
+    if (!pz) {
+      if (!isControlled())
+        internalZoom = normalizedMode
+      return
+    }
+
+    if (typeof normalizedMode === 'number' && syncedNumericScale !== undefined && Math.abs(normalizedMode - syncedNumericScale) <= SCALE_EPSILON) {
+      syncedNumericScale = undefined
+      appliedZoomMode = normalizedMode
+      hasAppliedInitialZoom = true
+      if (!isControlled())
+        internalZoom = normalizedMode
+      return
+    }
+    syncedNumericScale = undefined
+
+    const forceRefit = Boolean(opts?.forceRefit)
+    if (!forceRefit && sameZoomMode(appliedZoomMode, normalizedMode)) {
+      if (!isControlled())
+        internalZoom = normalizedMode
+      return
+    }
+
+    const isInitial = !hasAppliedInitialZoom
+    const animate = !isInitial && !prefersReducedMotion()
+    hasAppliedInitialZoom = true
+
+    if (normalizedMode === 'fit') {
+      const animateFit = !isInitial && (forceRefit || appliedZoomMode !== 'fit')
+      appliedZoomMode = normalizedMode
+      if (!isControlled())
+        internalZoom = normalizedMode
+      applyFit(pz, animateFit)
+      syncTouchAction()
+      return
+    }
+
+    appliedZoomMode = normalizedMode
+    if (!isControlled())
+      internalZoom = normalizedMode
+    if (normalizedMode === 'actual') {
+      pz.zoom(clampZoomScale(1, currentZoomRange.min, currentZoomRange.max), { animate, force: true })
+      clampPan(pz)
+      syncTouchAction()
+      return
+    }
+
+    pz.zoom(normalizedMode, {
+      animate,
+      force: true,
+    })
+    clampPan(pz)
+    syncTouchAction()
   }
 
   const requestKeyZoom = (next: ZoomMode) => {
@@ -610,6 +658,29 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
             elem.style.transition = ''
           return
         }
+        // Coalesce same-frame zoom+clampPan or rapid pinch bursts: skip writing
+        // superseded intermediate transforms that no longer match live state.
+        if (pz) {
+          const liveScale = pz.getScale()
+          const livePan = pz.getPan()
+          if (
+            Math.abs(value.scale - liveScale) > SCALE_EPSILON
+            || Math.abs(value.x - livePan.x) > SCALE_EPSILON
+            || Math.abs(value.y - livePan.y) > SCALE_EPSILON
+          ) {
+            return
+          }
+        }
+        if (
+          lastWrittenTransform !== undefined
+          && elem.style.transform !== ''
+          && Math.abs(value.scale - lastWrittenTransform.scale) <= SCALE_EPSILON
+          && Math.abs(value.x - lastWrittenTransform.x) <= SCALE_EPSILON
+          && Math.abs(value.y - lastWrittenTransform.y) <= SCALE_EPSILON
+        ) {
+          return
+        }
+        lastWrittenTransform = { x: value.x, y: value.y, scale: value.scale }
         Panzoom.defaultOptions.setTransform?.(elem, value, panzoomOpts)
       },
     })
@@ -650,12 +721,13 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
       options.onInteract?.()
 
       if (isZoomGesture) {
+        const range = refreshZoomRange()
         const toScale = wheelZoomScale(
           pz.getScale(),
           event.deltaY,
           event.deltaMode,
-          currentZoomRange.min,
-          currentZoomRange.max,
+          range.min,
+          range.max,
           viewportSize.h,
         )
         if (hasPositiveStageEffectiveArea(stageEl)) {
@@ -699,11 +771,13 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
         case '+':
         case '=':
           event.preventDefault()
-          requestKeyZoom(zoomIn(getZoom(), currentFitScale))
+          refreshZoomRange()
+          requestKeyZoom(zoomIn(getZoom(), currentFitScale, contentSize, readDevicePixelRatio(), layerCount))
           break
         case '-':
           event.preventDefault()
-          requestKeyZoom(zoomOut(getZoom(), currentFitScale))
+          refreshZoomRange()
+          requestKeyZoom(zoomOut(getZoom(), currentFitScale, contentSize, readDevicePixelRatio(), layerCount))
           break
         case '0':
           event.preventDefault()
@@ -739,13 +813,25 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
       }
     }
 
+    // Prevent WebKit's native Safari/iOS pinch-magnification gesture from
+    // fighting Panzoom when pinching over the viewport.
+    const onWebKitGesture = (event: Event) => {
+      if (isExcludedTarget(event.target))
+        return
+      event.preventDefault()
+    }
+
     viewportEl.addEventListener('wheel', onWheel, { passive: false })
+    viewportEl.addEventListener('gesturestart', onWebKitGesture, { passive: false })
+    viewportEl.addEventListener('gesturechange', onWebKitGesture, { passive: false })
     surfaceEl.addEventListener('panzoomzoom', onPanzoomZoom)
     keyboardTargetEl.addEventListener('keydown', onKeyDown)
 
     detachConnectedListeners = () => {
       detachDragSession()
       viewportEl.removeEventListener('wheel', onWheel)
+      viewportEl.removeEventListener('gesturestart', onWebKitGesture)
+      viewportEl.removeEventListener('gesturechange', onWebKitGesture)
       surfaceEl.removeEventListener('panzoomzoom', onPanzoomZoom)
       keyboardTargetEl.removeEventListener('keydown', onKeyDown)
     }
@@ -757,11 +843,34 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
         return
       applyZoom(mode, opts)
     },
+    zoomIn: () => {
+      if (destroyed)
+        return
+      refreshZoomRange()
+      requestKeyZoom(zoomIn(getZoom(), currentFitScale, contentSize, readDevicePixelRatio(), layerCount))
+    },
+    zoomOut: () => {
+      if (destroyed)
+        return
+      refreshZoomRange()
+      requestKeyZoom(zoomOut(getZoom(), currentFitScale, contentSize, readDevicePixelRatio(), layerCount))
+    },
     setContentSize: (size) => {
       if (destroyed || sameSize(contentSize, size))
         return
       contentSize = size
       updateMetrics(viewportSize, stagePadding, { applyFitOnChange: true })
+    },
+    setLayerCount: (nextLayerCount) => {
+      const normalized = Number.isFinite(nextLayerCount) && nextLayerCount > 1
+        ? nextLayerCount
+        : 1
+      if (destroyed || layerCount === normalized)
+        return
+      layerCount = normalized
+      refreshZoomRange()
+      clampLiveScaleToRange()
+      syncTouchAction()
     },
     setAllowTextSelection: (allow) => {
       if (destroyed || allowTextSelection === allow)
@@ -778,6 +887,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     },
     getZoom,
     getFitScale: () => currentFitScale,
+    getZoomRange: () => refreshZoomRange(),
     destroy: () => {
       if (destroyed)
         return

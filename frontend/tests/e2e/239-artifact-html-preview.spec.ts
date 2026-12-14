@@ -274,9 +274,7 @@ test('runs a local HTML preview only on request and retires a timer after a refu
   const initialTiles = await tabLists.count()
   await bubble.locator('[data-local-link="./queue.html"]').click()
   const file = page.getByTestId('file-viewer-content').and(page.locator(':visible'))
-  await expect(file.getByRole('radio', { name: 'Source', exact: true })).toHaveAttribute('aria-checked', 'true')
-  expect(wasmRequests).toHaveLength(0)
-  await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+  await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toHaveAttribute('aria-checked', 'true')
   const preview = file.getByRole('region', { name: 'HTML preview' })
   await expect(preview.getByText('Static result')).toBeVisible()
   expect(wasmRequests).toHaveLength(0)
@@ -306,14 +304,12 @@ test('runs a local HTML preview only on request and retires a timer after a refu
   const replacement = await stat(queuePath)
   expect(replacement.size).toBe(sourceFile.size)
   expect(replacement.mtimeMs).toBe(sourceFile.mtimeMs)
-  await expect(file.getByRole('radio', { name: 'Source', exact: true })).toHaveAttribute('aria-checked', 'true')
   await closedAfterReplacement
-  await expect(preview).toHaveCount(0)
-  await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+  await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toHaveAttribute('aria-checked', 'true')
   await expect(preview.getByRole('heading', { name: 'Replacement report' })).toBeVisible()
   await agentTabs(page).first().click()
   await bubble.locator('[data-local-link="./fallback.htm"]').click()
-  await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+  await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toHaveAttribute('aria-checked', 'true')
   await expect(preview.getByRole('heading', { name: 'Static summary' })).toBeVisible()
   await expect(file.getByRole('status').filter({ hasText: 'Line 2' })).toBeVisible()
   await expect(file.getByRole('button', { name: 'Run preview' })).toHaveCount(0)
@@ -445,8 +441,7 @@ test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async
         version,
       ])
     }
-    await expect(mode('Source')).toHaveAttribute('aria-checked', 'true')
-    await mode('Preview').click()
+    await expect(mode('Preview')).toHaveAttribute('aria-checked', 'true')
     await expect(preview.getByRole('heading', { name: label, exact: true })).toBeVisible()
     const downloadedPath = await downloadFile(page)
     expect(await readFile(downloadedPath, 'utf8')).toBe(bytes)
@@ -475,12 +470,11 @@ test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async
     '--view-mode',
     'working',
   ])
-  await expect(mode('Source')).toHaveAttribute('aria-checked', 'true')
+  await expect(mode('Preview')).toHaveAttribute('aria-checked', 'true')
   expect(await readFile(await downloadFile(page), 'utf8')).toBe(movedStage)
 
   await open('large.html', 'head')
-  await expect(mode('Preview')).toBeEnabled()
-  await mode('Preview').click()
+  await expect(mode('Preview')).toHaveAttribute('aria-checked', 'true')
   await expect(preview.getByRole('heading', { name: 'Large committed copy', exact: true })).toBeVisible()
   expect(await readFile(await downloadFile(page), 'utf8')).toBe(largerSource)
 
@@ -509,7 +503,7 @@ test('enforces packaged preview limits while processing report controls', async 
   const open = async (link: string) => {
     await agentTabs(page).first().click()
     await bubble.getByRole('button', { name: link, exact: true }).click()
-    await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+    await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toHaveAttribute('aria-checked', 'true')
   }
 
   await open('Report operations')
@@ -645,8 +639,7 @@ test('refuses a moved Git ref after the first downloaded page at the negotiated 
           'staged',
         ])
         await expect(file).not.toContainText('Working draft')
-        await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toBeEnabled()
-        await file.getByRole('radio', { name: 'Preview', exact: true }).click()
+        await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toHaveAttribute('aria-checked', 'true')
         await expect(file.getByRole('region', { name: 'HTML preview' }).getByRole('heading', { name: 'Updated staged copy', exact: true })).toBeVisible()
         expect(await readFile(await downloadFile(page), 'utf8')).toBe(changed)
       }
@@ -663,10 +656,9 @@ test('interrupts the shipped Worker when a timer calculation exceeds the time li
     prompt: 'Show the calculation report.',
     answer: 'Open the [calculation report](./scheduled.html).',
   })
+  const waitingWorker = page.waitForEvent('worker', worker => packedWorkerURL(worker.url()))
   await assistantBubbles(page).filter({ hasText: 'calculation report' }).getByRole('button', { name: 'calculation report' }).click()
   const file = visibleOnly(page.getByTestId('file-viewer-content'))
-  const waitingWorker = page.waitForEvent('worker', worker => packedWorkerURL(worker.url()))
-  await file.getByRole('radio', { name: 'Preview', exact: true }).click()
   const worker = await waitingWorker
   const preview = file.getByRole('region', { name: 'HTML preview' })
   await file.getByRole('button', { name: 'Run preview' }).click()
@@ -718,7 +710,6 @@ test('paces consecutive timer batches from the shipped preview Worker', async ({
   })
   await assistantBubbles(page).filter({ hasText: 'progress report' }).getByRole('button', { name: 'progress report' }).click()
   const file = visibleOnly(page.getByTestId('file-viewer-content'))
-  await file.getByRole('radio', { name: 'Preview', exact: true }).click()
   await file.getByRole('button', { name: 'Run preview' }).click()
   await expect(file.getByText('Preview running.')).toBeVisible()
   const preview = file.getByRole('region', { name: 'HTML preview' })

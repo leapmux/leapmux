@@ -79,8 +79,7 @@ describe('FileViewer HTML', () => {
       .mockRejectedValueOnce(new ChannelError('rpc', 'Worker temporarily unavailable', { code: Code.Unavailable }))
       .mockResolvedValue(workingPreview(markup, 'current'))
     render(() => <FileViewer workerId="w1" filePath="/repo/index.html" visible />)
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true'))
     const preview = screen.getByRole('status')
 
     await vi.advanceTimersByTimeAsync(2000)
@@ -89,7 +88,7 @@ describe('FileViewer HTML', () => {
     expect(screen.getByRole('status')).toBe(preview)
   })
 
-  it('retires the old Working preview when the same path changes and opens the new bytes in Source', async () => {
+  it('retires the old Working preview when the same path changes and opens the new bytes in static Preview', async () => {
     vi.useFakeTimers()
     const oldMarkup = '<p>old bytes</p>'
     const newMarkup = '<p>new bytes</p>'
@@ -97,8 +96,7 @@ describe('FileViewer HTML', () => {
       .mockResolvedValueOnce(workingPreview(oldMarkup, 'same'))
       .mockResolvedValue(workingPreview(newMarkup, 'same'))
     render(() => <FileViewer workerId="w1" filePath="/repo/index.html" visible />)
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true'))
     expect(screen.getByRole('status')).toHaveTextContent(oldMarkup)
 
     await vi.advanceTimersByTimeAsync(1000)
@@ -110,10 +108,38 @@ describe('FileViewer HTML', () => {
       signal: expect.any(AbortSignal),
     }))
     expect(retirePreview).toHaveBeenCalledOnce()
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'Source' })).toHaveAttribute('aria-checked', 'true'))
-    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
-    expect(screen.getByRole('status')).toHaveTextContent(newMarkup)
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(newMarkup))
+    expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true')
     expect(workerFile.readFile).toHaveBeenCalledTimes(3)
+  })
+
+  it('preserves Source mode across Working HTML reloads and resets to Preview for a new file path', async () => {
+    vi.useFakeTimers()
+    const oldMarkup = '<p>old source</p>'
+    const newMarkup = '<p>updated source</p>'
+    const otherMarkup = '<p>other file</p>'
+    vi.mocked(workerFile.readFile)
+      .mockResolvedValueOnce(workingPreview(oldMarkup, 'v1'))
+      .mockResolvedValueOnce(workingPreview(newMarkup, 'v2'))
+      .mockResolvedValueOnce(workingPreview(newMarkup, 'v2'))
+      .mockResolvedValue(workingPreview(otherMarkup, 'v1'))
+    const [filePath, setFilePath] = createSignal('/repo/index.html')
+    render(() => <FileViewer workerId="w1" filePath={filePath()} visible />)
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true'))
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    expect(screen.getByRole('radio', { name: 'Source' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText(oldMarkup)).toBeVisible()
+
+    // A Working-file update reloads the bytes while staying in Source mode.
+    await vi.advanceTimersByTimeAsync(1000)
+    await waitFor(() => expect(screen.getByText(newMarkup)).toBeVisible())
+    expect(screen.getByRole('radio', { name: 'Source' })).toHaveAttribute('aria-checked', 'true')
+
+    // Opening a different HTML file resets back to Preview.
+    setFilePath('/repo/other.html')
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true'))
+    expect(screen.getByRole('status')).toHaveTextContent(otherMarkup)
   })
 
   it('keeps checking a visible Working file after it disappears', async () => {
@@ -134,8 +160,7 @@ describe('FileViewer HTML', () => {
         }),
       }))
     render(() => <FileViewer workerId="w1" filePath="/repo/index.html" visible />)
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true'))
     expect(screen.getByRole('status')).toHaveTextContent(oldMarkup)
 
     await vi.advanceTimersByTimeAsync(1000)
@@ -145,9 +170,8 @@ describe('FileViewer HTML', () => {
     expect(workerFile.readFile).toHaveBeenCalledTimes(3)
     await vi.advanceTimersByTimeAsync(1000)
     expect(workerFile.statFile).toHaveBeenCalledTimes(2)
-    expect(screen.getByRole('radio', { name: 'Source' })).toHaveAttribute('aria-checked', 'true')
-    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
-    expect(screen.getByRole('status')).toHaveTextContent(newMarkup)
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(newMarkup))
+    expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true')
     expect(workerFile.readFile).toHaveBeenCalledTimes(4)
   })
 
@@ -177,10 +201,9 @@ describe('FileViewer HTML', () => {
       ['staged', staged],
     ] as const) {
       setMode(ref)
-      await waitFor(() => expect(screen.getByRole('radio', { name: 'Source' })).toHaveAttribute('aria-checked', 'true'))
+      await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true'))
       expect(screen.queryByText('Working file is missing')).toBeNull()
       expect(screen.getByTestId('file-actions-trigger')).toBeVisible()
-      fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
       expect(screen.getByRole('status')).toHaveTextContent(markup)
     }
   })

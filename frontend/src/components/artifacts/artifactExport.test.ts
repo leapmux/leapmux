@@ -1,29 +1,26 @@
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { ArtifactKind, ArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ArtifactReportCellSchema, ArtifactReportColumnSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import {
+  ArtifactKind,
+  ArtifactRevisionSchema,
+  ArtifactTableDataSchema,
+} from '~/generated/proto/leapmux/v1/artifact_pb'
 import { renderPlainOrSource } from '~/lib/markdownProcessor'
 import { collectRenderedMarkdownHtml } from '~/lib/markdownSegments'
 import {
   artifactDownloadName,
   artifactHtmlExportName,
-  artifactTableDownloadName,
   canExportArtifactHtml,
   copyGfmTable,
-  exportArtifactTableCsv,
 } from './artifactExport'
 
 describe('copyGfmTable', () => {
   it('keeps addresses as literal cell text without creating GFM links', () => {
     const cells = ['https://example.com/path', 'www.example.com \\| label', ' status@example.com ']
-    const table = create(ArtifactReportTableSchema, {
-      columns: cells.map(label => create(ArtifactReportColumnSchema, { label })),
+    const table = create(ArtifactTableDataSchema, {
+      columns: cells,
       rows: [
-        {
-          cells: cells.map(value => create(ArtifactReportCellSchema, {
-            value: { case: 'text', value },
-          })),
-        },
+        { cells },
       ],
     })
     const html = collectRenderedMarkdownHtml(renderPlainOrSource(copyGfmTable(table)).document).join('')
@@ -34,21 +31,11 @@ describe('copyGfmTable', () => {
   })
 
   it('keeps literal text in the correct cells when the Markdown is read back', () => {
-    const table = create(ArtifactReportTableSchema, {
-      columns: [
-        { label: 'A | B' },
-        { label: '' },
-      ],
+    const table = create(ArtifactTableDataSchema, {
+      columns: ['A | B', ''],
       rows: [
         {
-          cells: [
-            {
-              value: { case: 'text', value: '0003 \\ | **literal**\nsecond line' },
-            },
-            {
-              value: { case: 'text', value: '=1+2 <script>' },
-            },
-          ],
+          cells: ['0003 \\ | **literal**\nsecond line', '=1+2 <script>'],
         },
       ],
     })
@@ -74,14 +61,10 @@ describe('copyGfmTable', () => {
       '\tmeasurement\u000B ',
       '',
     ]
-    const table = create(ArtifactReportTableSchema, {
-      columns: text.map(label => create(ArtifactReportColumnSchema, { label })),
+    const table = create(ArtifactTableDataSchema, {
+      columns: text,
       rows: [
-        {
-          cells: text.map(value => create(ArtifactReportCellSchema, {
-            value: { case: 'text', value },
-          })),
-        },
+        { cells: text },
       ],
     })
     const host = document.createElement('div')
@@ -143,11 +126,10 @@ describe('artifactDownloadName', () => {
     })
     expect(artifactHtmlExportName(rev)).toBe('docs_plan-v3.html')
 
-    const fromTitle = create(ArtifactRevisionSchema, { kind: ArtifactKind.REPORT, title: 'CI Queue', ordinal: 2n })
+    const fromTitle = create(ArtifactRevisionSchema, { kind: ArtifactKind.MARKDOWN, title: 'CI Queue', ordinal: 2n })
     expect(artifactHtmlExportName(fromTitle)).toBe('CI Queue-v2.html')
 
     for (const kind of [
-      ArtifactKind.REPORT,
       ArtifactKind.MARKDOWN,
       ArtifactKind.MERMAID,
       ArtifactKind.CAROUSEL,
@@ -175,43 +157,10 @@ describe('artifactDownloadName', () => {
     const label = '😀測定'.repeat(42)
     const ordinal = 18446744073709551615n
     const revision = create(ArtifactRevisionSchema, { kind: ArtifactKind.CSV, title: label, ordinal })
-    const table = create(ArtifactReportTableSchema, { title: label })
-    for (const name of [
-      artifactDownloadName(revision),
-      artifactTableDownloadName(table, ordinal),
-    ]) {
-      expect(name).toMatch(/-v18446744073709551615\.csv$/u)
-      expect(name).not.toContain('\uFFFD')
-      expect(new TextEncoder().encode(`${name}.leapmux.tmp`).length).toBeLessThanOrEqual(255)
-      expect(label.startsWith(name.split('-v')[0]!)).toBe(true)
-    }
-  })
-})
-
-describe('exportArtifactTableCsv', () => {
-  it('preserves numeric values and escapes formula-like text and CSV separators', () => {
-    const table = create(ArtifactReportTableSchema, {
-      columns: [
-        { label: '＝column' },
-        { label: 'Value' },
-        { label: 'Note' },
-      ],
-      rows: [
-        {
-          cells: [
-            {
-              value: { case: 'text', value: '  =1 + 2' },
-            },
-            {
-              value: { case: 'number', value: -12 },
-            },
-            {
-              value: { case: 'text', value: 'line, with "quotes"\nand another line' },
-            },
-          ],
-        },
-      ],
-    })
-    expect(exportArtifactTableCsv(table)).toBe(`"'＝column","Value","Note"\r\n"'  =1 + 2","-12","line, with ""quotes""\nand another line"\r\n`)
+    const name = artifactDownloadName(revision)
+    expect(name).toMatch(/-v18446744073709551615\.csv$/u)
+    expect(name).not.toContain('\uFFFD')
+    expect(new TextEncoder().encode(`${name}.leapmux.tmp`).length).toBeLessThanOrEqual(255)
+    expect(label.startsWith(name.split('-v')[0]!)).toBe(true)
   })
 })

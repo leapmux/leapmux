@@ -7,6 +7,7 @@ interface DeferredRender {
   pageNum: number
   scale: number
   canvas: HTMLCanvasElement
+  transform?: number[] | undefined
   resolve: () => void
   reject: (err: unknown) => void
   cancelled: boolean
@@ -25,6 +26,8 @@ const pdfMockState = vi.hoisted(() => ({
   holdRenders: false,
   failWith: null as Error | null,
   numPages: 3,
+  pageWidth: 400,
+  pageHeight: 600,
 }))
 
 vi.mock('~/lib/pdfWorkerClient', () => ({
@@ -71,10 +74,10 @@ vi.mock('pdfjs-dist', () => {
               destroy: vi.fn().mockResolvedValue(undefined),
               getPage: vi.fn(async (pageNum: number) => ({
                 getViewport: ({ scale }: { scale: number }) => ({
-                  width: 400 * scale,
-                  height: 600 * scale,
+                  width: pdfMockState.pageWidth * scale,
+                  height: pdfMockState.pageHeight * scale,
                 }),
-                render: ({ canvas, viewport }: { canvas: HTMLCanvasElement, viewport: { width: number } }) => {
+                render: ({ canvas, viewport, transform }: { canvas: HTMLCanvasElement, viewport: { width: number }, transform?: number[] }) => {
                   const active = pdfMockState.inFlightOnCanvas.get(canvas) ?? 0
                   if (active > 0)
                     pdfMockState.overlapDetected = true
@@ -97,8 +100,9 @@ vi.mock('pdfjs-dist', () => {
 
                   const entry: DeferredRender = {
                     pageNum,
-                    scale: viewport.width / 400,
+                    scale: viewport.width / pdfMockState.pageWidth,
                     canvas,
+                    transform,
                     cancelled: false,
                     resolve: () => {
                       release()
@@ -158,6 +162,8 @@ afterEach(() => {
   pdfMockState.holdRenders = false
   pdfMockState.failWith = null
   pdfMockState.numPages = 3
+  pdfMockState.pageWidth = 400
+  pdfMockState.pageHeight = 600
 })
 
 describe('ArtifactPdf', () => {
@@ -300,5 +306,36 @@ describe('ArtifactPdf', () => {
 
     view.unmount()
     await waitFor(() => expect(pdfMockState.workersCreated[0]?.terminate).toHaveBeenCalledOnce())
+  })
+
+  it('caps the canvas backing store for large high-DPI pages while keeping CSS layout size', async () => {
+    const originalDpr = globalThis.devicePixelRatio
+    Object.defineProperty(globalThis, 'devicePixelRatio', { value: 2, configurable: true })
+    pdfMockState.pageWidth = 2000
+    pdfMockState.pageHeight = 3000
+    try {
+      const bytes = new TextEncoder().encode('%PDF-1.7\nlarge-sheet\n%%EOF\n')
+      render(() => <ArtifactPdf bytes={bytes} title="Large Sheet" visible />)
+      await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(1))
+
+      // Step zoom up to 3x (6000x9000 CSS px; uncapped at 2x DPR would allocate 12000x18000 = 216 MP).
+      const zoomInBtn = screen.getByRole('button', { name: 'Zoom in' })
+      for (let i = 0; i < 8; i++)
+        fireEvent.click(zoomInBtn)
+      expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('300%')
+
+      await waitFor(() => expect(pdfMockState.deferredRenders.at(-1)?.scale).toBeCloseTo(3, 2))
+      const last = pdfMockState.deferredRenders.at(-1)!
+      expect(last.canvas.style.width).toBe('6000px')
+      expect(last.canvas.style.height).toBe('9000px')
+      expect(last.canvas.width).toBeLessThanOrEqual(8192)
+      expect(last.canvas.height).toBeLessThanOrEqual(8192)
+      expect(last.canvas.width * last.canvas.height).toBeLessThanOrEqual(16_000_000)
+      expect(last.transform?.[0]).toBeLessThan(1)
+      expect(last.transform?.[0]).toBeCloseTo(last.canvas.width / 6000, 2)
+    }
+    finally {
+      Object.defineProperty(globalThis, 'devicePixelRatio', { value: originalDpr, configurable: true })
+    }
   })
 })

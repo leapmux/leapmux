@@ -1196,4 +1196,161 @@ describe('createPanZoomController', () => {
     controller.destroy()
     expect(viewportEl.style.touchAction).toBe('')
   })
+
+  it('caps pinch/wheel scale for large high-DPI images, coalesces same-frame transform writes, and prevents Safari/iOS gesture events', async () => {
+    const originalDpr = window.devicePixelRatio
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+    try {
+      const { viewportEl, stageEl, surfaceEl } = mountStage()
+      stubBoundingRect(viewportEl, 390, 384)
+      stubBoundingRect(stageEl, 390, 384)
+      stubBoundingRect(surfaceEl, 390, 384)
+
+      const controller = createPanZoomController({
+        viewportEl,
+        stageEl,
+        surfaceEl,
+        excludeClass: PANZOOM_EXCLUDE_CLASS,
+        defaultViewportPadding: DEFAULT_PADDING,
+        inline: true,
+        contentSize: { w: 2880, h: 1800 },
+      })
+      await flushAnimationFrames()
+
+      // Track every DOM transform write during a burst of rapid pinch wheel events in one frame.
+      const transformWrites: string[] = []
+      const originalSetProperty = surfaceEl.style.setProperty.bind(surfaceEl.style)
+      const originalGetPropertyValue = surfaceEl.style.getPropertyValue.bind(surfaceEl.style)
+      Object.defineProperty(surfaceEl.style, 'transform', {
+        configurable: true,
+        get: () => originalGetPropertyValue('transform'),
+        set: (value: string) => {
+          transformWrites.push(value)
+          originalSetProperty('transform', value)
+        },
+      })
+
+      // Queue requestAnimationFrame like a real browser frame (vitest.setup.ts
+      // runs rAF synchronously by default) so the burst lands within one frame.
+      const queuedFrames: FrameRequestCallback[] = []
+      const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+        queuedFrames.push(cb)
+        return queuedFrames.length
+      })
+      try {
+        for (let i = 0; i < 8; i++) {
+          viewportEl.dispatchEvent(new WheelEvent('wheel', {
+            ctrlKey: true,
+            deltaY: -240,
+            clientX: 195,
+            clientY: 192,
+            bubbles: true,
+            cancelable: true,
+          }))
+        }
+        while (queuedFrames.length > 0)
+          queuedFrames.shift()!(performance.now())
+      }
+      finally {
+        rafSpy.mockRestore()
+      }
+
+      const finalScale = parseTransform(surfaceEl).scale
+      // 2880x1800 at 3x DPR must stay capped well below ZOOM_MAX (5) to avoid WebKit Jetsam OOM.
+      expect(finalScale).toBeLessThan(1)
+      expect(finalScale).toBeGreaterThan(0.5)
+      // Same-frame burst must coalesce to a single DOM transform write (not 8-16 writes).
+      expect(transformWrites).toHaveLength(1)
+
+      // Safari / iOS gesturestart and gesturechange events are prevented on the viewport,
+      // while gestures originating on .panzoom-exclude controls are left untouched.
+      const gestureStart = new Event('gesturestart', { bubbles: true, cancelable: true })
+      viewportEl.dispatchEvent(gestureStart)
+      expect(gestureStart.defaultPrevented).toBe(true)
+
+      const gestureChange = new Event('gesturechange', { bubbles: true, cancelable: true })
+      viewportEl.dispatchEvent(gestureChange)
+      expect(gestureChange.defaultPrevented).toBe(true)
+
+      const excludedBtn = document.createElement('button')
+      excludedBtn.className = PANZOOM_EXCLUDE_CLASS
+      viewportEl.appendChild(excludedBtn)
+      const excludedGesture = new Event('gesturestart', { bubbles: true, cancelable: true })
+      excludedBtn.dispatchEvent(excludedGesture)
+      expect(excludedGesture.defaultPrevented).toBe(false)
+
+      // Actual-size ('actual' / key '1') still clamps to the high-DPI backing-store maxScale.
+      controller.setZoom('actual')
+      await flushAnimationFrames()
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(finalScale, 4)
+
+      controller.destroy()
+    }
+    finally {
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDpr })
+    }
+  })
+
+  it('re-clamps active non-fit scale when contentSize arrives, clamps stored numeric zoom, and refreshes live DPR', async () => {
+    const originalDpr = window.devicePixelRatio
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+    try {
+      const { viewportEl, stageEl, surfaceEl } = mountStage()
+      stubBoundingRect(viewportEl, 390, 384)
+      stubBoundingRect(stageEl, 390, 384)
+      stubBoundingRect(surfaceEl, 390, 384)
+
+      const changes: ZoomMode[] = []
+      const controller = createPanZoomController({
+        viewportEl,
+        stageEl,
+        surfaceEl,
+        excludeClass: PANZOOM_EXCLUDE_CLASS,
+        defaultViewportPadding: DEFAULT_PADDING,
+        initialZoom: 2,
+        contentSize: null,
+        onZoomChange: mode => changes.push(mode),
+      })
+      await flushAnimationFrames()
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(2, 4)
+
+      // Once large contentSize arrives asynchronously, active scale must clamp into the 3x DPR budget.
+      controller.setContentSize({ w: 2880, h: 1800 })
+      await flushAnimationFrames()
+      const maxAt3x = parseTransform(surfaceEl).scale
+      expect(maxAt3x).toBeLessThan(1)
+      expect(controller.getZoom()).toBeCloseTo(maxAt3x, 4)
+
+      // Attempting to set an out-of-range numeric zoom must store the clamped value, not 5.
+      controller.setZoom(5)
+      await flushAnimationFrames()
+      expect(controller.getZoom()).toBeCloseTo(maxAt3x, 4)
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(maxAt3x, 4)
+
+      // Moving the window to a 1x display without resizing must refresh DPR live for zoomIn/setZoom.
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1 })
+      controller.setZoom(1.5)
+      await flushAnimationFrames()
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(1.5, 4)
+      expect(controller.getZoom()).toBeCloseTo(1.5, 4)
+
+      // Increasing layerCount on a high-DPI display tightens zoomRange and re-clamps the live scale immediately.
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+      controller.setContentSize({ w: 2000, h: 1500 })
+      controller.setZoom(0.9)
+      await flushAnimationFrames()
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(0.9, 4)
+      controller.setLayerCount(2)
+      await flushAnimationFrames()
+      const dualMax = controller.getZoomRange().max
+      expect(dualMax).toBeLessThan(0.75)
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(dualMax, 4)
+      expect(controller.getZoom()).toBeCloseTo(dualMax, 4)
+
+      controller.destroy()
+    }
+    finally {
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDpr })
+    }
+  })
 })

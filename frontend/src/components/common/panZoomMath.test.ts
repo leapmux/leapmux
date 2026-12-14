@@ -5,6 +5,7 @@ import {
   computeFitScale,
   effectiveZoomRange,
   normalizeWheelDelta,
+  readDevicePixelRatio,
   wheelZoomScale,
   zoomIn,
   zoomLabel,
@@ -213,6 +214,76 @@ describe('effectiveZoomRange', () => {
     expect(effectiveZoomRange(1)).toEqual({ min: 0.25, max: 5 })
     expect(effectiveZoomRange(0.08)).toEqual({ min: 0.08, max: 5 })
     expect(effectiveZoomRange(8)).toEqual({ min: 0.25, max: 8 })
+  })
+
+  it('caps max scale for large images on high-DPI displays so the scaled backing store stays capped', () => {
+    // 2880x1800 Retina screenshot on a 3x iOS display: 5x would exceed 43,000x27,000 device px (~4.6 GB).
+    const iosRetina = effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 3)
+    expect(iosRetina.min).toBeCloseTo(0.12, 4)
+    expect(iosRetina.max).toBeLessThan(1)
+    expect(iosRetina.max).toBeGreaterThan(0.5)
+    expect(2880 * iosRetina.max * 3).toBeLessThanOrEqual(8192 + 1)
+    expect((2880 * iosRetina.max * 3) * (1800 * iosRetina.max * 3)).toBeLessThanOrEqual(25_000_000 + 1)
+
+    // Small images keep full 5x zoom even on 3x displays.
+    expect(effectiveZoomRange(0.5, { w: 300, h: 200 }, 3)).toEqual({ min: 0.25, max: 5 })
+
+    // fitScale always stays reachable even if an image already exceeds the backing-store budget.
+    const huge = effectiveZoomRange(0.05, { w: 8192, h: 8192 }, 3)
+    expect(huge.min).toBeCloseTo(0.05, 4)
+    expect(huge.max).toBeGreaterThanOrEqual(0.05)
+    expect(huge.max).toBeLessThan(0.35)
+
+    // Invalid contentSize or sub-1/non-finite DPR falls back safely.
+    expect(effectiveZoomRange(0.5, { w: 0, h: 100 }, 3)).toEqual({ min: 0.25, max: 5 })
+    expect(effectiveZoomRange(0.5, { w: -10, h: 200 }, 3)).toEqual({ min: 0.25, max: 5 })
+    expect(effectiveZoomRange(0.5, { w: Number.NaN, h: 100 }, 3)).toEqual({ min: 0.25, max: 5 })
+    expect(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 0)).toEqual(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 1))
+    expect(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, Number.NaN)).toEqual(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 1))
+
+    // Extreme dimensions whose w*h*dpr*dpr overflows float64 must still cap max to floor rather than returning ZOOM_MAX (5).
+    const overflow = effectiveZoomRange(0.1, { w: 1e160, h: 1e160 }, 2)
+    expect(overflow).toEqual({ min: 0.1, max: 0.1 })
+
+    // Dual-layer stages (such as swipe/overlay compare) split the pixel budget across both stacked layers.
+    const single = effectiveZoomRange(0.12, { w: 2000, h: 1500 }, 3, 1)
+    const dual = effectiveZoomRange(0.12, { w: 2000, h: 1500 }, 3, 2)
+    expect(dual.max).toBeLessThan(single.max)
+    expect(2 * (2000 * dual.max * 3) * (1500 * dual.max * 3)).toBeLessThanOrEqual(25_000_000 + 1)
+    expect(effectiveZoomRange(0.12, { w: 2000, h: 1500 }, 3, 0)).toEqual(single)
+    expect(effectiveZoomRange(0.12, { w: 2000, h: 1500 }, 3, Number.NaN)).toEqual(single)
+  })
+
+  it('caps zoomIn and zoomOut to the high-DPI backing-store max and clamps readDevicePixelRatio', () => {
+    const range = effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 3)
+    const { max } = range
+    expect(zoomIn(0.6, 0.12, { w: 2880, h: 1800 }, 3)).toBeCloseTo(max, 4)
+    expect(zoomOut(max, 0.12, { w: 2880, h: 1800 }, 3)).toBeLessThan(max)
+    // Zooming out from 'actual' when max < 1 must step down below max on the very first click.
+    const outFromActual = zoomOut('actual', 0.12, { w: 2880, h: 1800 }, 3)
+    expect(typeof outFromActual).toBe('number')
+    expect(outFromActual as number).toBeLessThan(max - 0.1)
+    // Label for 'actual' reflects the capped scale when zoomRange.max < 1.
+    expect(zoomLabel('actual', 0.12, range)).toBe(`${Math.round(max * 100)}%`)
+
+    const originalDpr = globalThis.window?.devicePixelRatio
+    const hadWindow = 'window' in globalThis
+    if (!hadWindow) {
+      expect(readDevicePixelRatio()).toBe(1)
+    }
+    else {
+      try {
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+        expect(readDevicePixelRatio()).toBe(3)
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 0.5 })
+        expect(readDevicePixelRatio()).toBe(1)
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: Number.NaN })
+        expect(readDevicePixelRatio()).toBe(1)
+      }
+      finally {
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDpr })
+      }
+    }
   })
 })
 

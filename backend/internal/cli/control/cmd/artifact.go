@@ -56,8 +56,7 @@ func parseArtifactKindToken(kindText string) (leapmuxv1.ArtifactKind, error) {
 func newArtifactCommand() *cobra.Command {
 	group := cli.Group("artifact", "Publish, download, and manage saved artifacts",
 		newArtifactPublishCommand(), newArtifactReviseCommand(), newArtifactGetCommand(),
-		newArtifactListCommand(), newArtifactHideCommand(),
-		newArtifactReportSchemaCommand(), newArtifactCloseViewCommand())
+		newArtifactListCommand(), newArtifactHideCommand(), newArtifactCloseViewCommand())
 	group.Long = "Publish artifacts through an active agent tab or workspace terminal tab's local control socket, list or hide library artifacts, and download revisions."
 	return group
 }
@@ -95,7 +94,7 @@ Pass either a positional [file] path or --input (use --input - for stdin).
 --kind defaults to the base kind and --request-id is auto-generated when omitted.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact revise a1 updated-plan.md --json"},
-			{Command: "leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report.json --request-id run-2 --json"},
+			{Command: "leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report.html --request-id run-2 --json"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addArtifactPublicationFlags(fs)
@@ -204,7 +203,7 @@ func (e *artifactHintWrapper) Error() string      { return e.err.Error() }
 func (e *artifactHintWrapper) Unwrap() error      { return e.err }
 func (e *artifactHintWrapper) CLIHints() []string { return e.hints }
 
-func artifactHintError(inv *cli.Invocation, err error, kind leapmuxv1.ArtifactKind) error {
+func artifactHintError(inv *cli.Invocation, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -216,14 +215,6 @@ func artifactHintError(inv *cli.Invocation, err error, kind leapmuxv1.ArtifactKi
 	case connect.CodeAlreadyExists:
 		if inv.Changed(requestIDFlag) {
 			return withRequestIDHint(err, stringFlag(inv, requestIDFlag))
-		}
-		return err
-	case connect.CodeInvalidArgument:
-		if kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT || kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART {
-			return &artifactHintWrapper{
-				err:   err,
-				hints: []string{`run "leapmux artifact report-schema" to inspect the required JSON schema`},
-			}
 		}
 		return err
 	case connect.CodeNotFound, connect.CodeAborted:
@@ -246,12 +237,12 @@ func resolveArtifactHead(
 	call func(ctx context.Context, method string, req, resp proto.Message) error,
 	artifactID string,
 	source *leapmuxv1.ArtifactSource,
-) (string, leapmuxv1.ArtifactKind, error) {
+) (string, error) {
 	head, err := resolveArtifactHeadRevision(ctx, call, artifactID, source)
 	if err != nil {
-		return "", leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
+		return "", err
 	}
-	return head.GetRef().GetRevisionId(), head.GetKind(), nil
+	return head.GetRef().GetRevisionId(), nil
 }
 
 func resolveArtifactHeadRevision(
@@ -471,20 +462,18 @@ func publishBrowserCaptureOrInline(
 
 	var base *leapmuxv1.ArtifactAddress
 	title := opts.title
-	hintKind := leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED
 	if opts.reviseID != "" {
 		src := &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}}
 		head, headErr := resolveArtifactHeadRevision(ctx, func(ctx context.Context, method string, req, resp proto.Message) error {
 			return callInnerRPC(ctx, peer, "", method, req, resp)
 		}, opts.reviseID, src)
 		if headErr != nil {
-			return browserArtifactPublishResult{}, artifactHintError(inv, headErr, hintKind)
+			return browserArtifactPublishResult{}, artifactHintError(inv, headErr)
 		}
 		base = &leapmuxv1.ArtifactAddress{
 			Ref:    &leapmuxv1.ArtifactRef{ArtifactId: opts.reviseID, RevisionId: head.GetRef().GetRevisionId()},
 			Source: src,
 		}
-		hintKind = head.GetKind()
 		if title == "" {
 			title = head.GetTitle()
 		}
@@ -528,9 +517,6 @@ func publishBrowserCaptureOrInline(
 		if pubReq.Summary == "" {
 			pubReq.Summary = remote.summary
 		}
-		if hintKind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
-			hintKind = remote.kind
-		}
 	}
 
 	var result leapmuxv1.ArtifactRevisionView
@@ -540,7 +526,6 @@ func publishBrowserCaptureOrInline(
 		if !errors.As(err, &rpcErr) || rpcErr.Domain != leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER {
 			pubReq.Kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY
 			pubReq.MediaType = ""
-			hintKind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY
 			result = leapmuxv1.ArtifactRevisionView{}
 			err = callInnerRPC(ctx, peer, "", leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, pubReq, &result, untimedIPCLane)
 		}
@@ -550,7 +535,7 @@ func publishBrowserCaptureOrInline(
 		if errors.As(err, &rpcErr) && rpcErr.Domain == leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER {
 			return browserArtifactPublishResult{}, browserWorkerError(err)
 		}
-		return browserArtifactPublishResult{}, artifactHintError(inv, err, hintKind)
+		return browserArtifactPublishResult{}, artifactHintError(inv, err)
 	}
 	receipt, err := artifactCLIReceiptFromView(&result)
 	if err != nil {
@@ -598,7 +583,7 @@ func publishBrowserCaptureOrInline(
 				return &resp, err
 			})
 			if readErr != nil {
-				return browserArtifactPublishResult{}, artifactHintError(inv, readErr, revision.GetKind())
+				return browserArtifactPublishResult{}, artifactHintError(inv, readErr)
 			}
 			out.bytes = fetched
 		}
@@ -627,7 +612,7 @@ func withArtifactWorker(inv *cli.Invocation, fn func(ctx context.Context, worker
 	if err := withWorkerChannel(sess.ctx, sess.c, workerID, func(worker workerCall) error {
 		return fn(sess.ctx, worker)
 	}); err != nil {
-		return artifactHintError(inv, err, leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED)
+		return artifactHintError(inv, err)
 	}
 	return sess.ctx.Err()
 }
@@ -692,18 +677,14 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 	}
 	ctx, cancel := rpcDeadline(inv.Context)
 	defer cancel()
-	hintKind := kind
 	if base != nil && base.GetRef().GetRevisionId() == "" {
-		headID, headKind, headErr := resolveArtifactHead(ctx, func(ctx context.Context, method string, req, resp proto.Message) error {
+		headID, headErr := resolveArtifactHead(ctx, func(ctx context.Context, method string, req, resp proto.Message) error {
 			return callInnerRPC(ctx, peer, "", method, req, resp)
 		}, base.GetRef().GetArtifactId(), base.GetSource())
 		if headErr != nil {
-			return nil, artifactHintError(inv, headErr, kind)
+			return nil, artifactHintError(inv, headErr)
 		}
 		base.Ref.RevisionId = headID
-		if hintKind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED && headKind != leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
-			hintKind = headKind
-		}
 	}
 	var result leapmuxv1.ArtifactRevisionView
 	if err := callInnerRPC(ctx, peer, "", leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
@@ -711,7 +692,7 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 		MediaType: stringFlag(inv, "media-type"), Title: stringFlag(inv, "title"), Summary: stringFlag(inv, "summary"),
 		SourcePath: sourcePath,
 	}, &result); err != nil {
-		return nil, artifactHintError(inv, err, hintKind)
+		return nil, artifactHintError(inv, err)
 	}
 	return artifactCLIReceiptFromView(&result)
 }
@@ -777,7 +758,7 @@ The command reads every page of the source before writing any bytes. A successfu
 --output path replaces that file. Use --output - for raw bytes on stdout.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact get a1 --output report.md"},
-			{Command: "leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.json"},
+			{Command: "leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.html"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("revision", "", "exact revision ID (defaults to current head)")
@@ -801,7 +782,7 @@ func runArtifactGet(inv *cli.Invocation) (any, error) {
 	var data []byte
 	if err := withArtifactWorker(inv, func(ctx context.Context, worker workerCall) error {
 		if address.GetRef().GetRevisionId() == "" {
-			headID, _, headErr := resolveArtifactHead(ctx, worker.Call, address.GetRef().GetArtifactId(), address.GetSource())
+			headID, headErr := resolveArtifactHead(ctx, worker.Call, address.GetRef().GetArtifactId(), address.GetSource())
 			if headErr != nil {
 				return headErr
 			}

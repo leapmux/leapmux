@@ -1,4 +1,4 @@
-import { create } from '@bufbuild/protobuf'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,12 +10,14 @@ import {
   ArtifactKind,
   ArtifactRepresentation,
   ArtifactRevisionSchema,
+  ArtifactTableDataSchema,
   GetArtifactResponseSchema,
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import * as clipboard from '~/lib/clipboard'
 import * as fileDownload from '~/lib/fileDownload'
 import * as systemInfo from '~/lib/systemInfo'
+import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { parseArtifactLinkHash } from './artifactLinks'
 import { ArtifactTabView } from './ArtifactTabView'
@@ -49,41 +51,21 @@ afterEach(() => {
 })
 
 describe('ArtifactTabView', () => {
-  it.each([
-    {
-      content: { markdown: 'The queue is ready.' },
-      name: 'Markdown',
-    },
-    {
-      content: {
-        metric: { label: 'Queued jobs', value: '4' },
-      },
-      name: 'metric',
-    },
-  ])('opens Preview when a $name report has no Data view', async ({ content }) => {
+  it('opens Preview when a Markdown artifact has no Data view', async () => {
     const address = create(ArtifactAddressSchema, {
-      ref: { artifactId: 'reports', revisionId: 'one' },
+      ref: { artifactId: 'notes', revisionId: 'one' },
       source: {
-        reference: { case: 'tabId', value: 'report-viewer' },
+        reference: { case: 'tabId', value: 'notes-viewer' },
       },
     })
-    const bytes = new TextEncoder().encode(JSON.stringify({
-      version: 1,
-      title: 'Queue report',
-      blocks: [
-        {
-          id: 'one',
-          title: 'Queue summary',
-          ...content,
-        },
-      ],
-    }))
+    const bytes = new TextEncoder().encode('# Queue notes\n\nThe queue is ready.\n')
     vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       view: {
         revision: {
           ref: address.ref,
-          title: 'Queue report',
-          kind: ArtifactKind.REPORT,
+          title: 'Queue notes',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
           ordinal: 1n,
           sourceSize: BigInt(bytes.length),
         },
@@ -105,59 +87,54 @@ describe('ArtifactTabView', () => {
       />
     ))
 
-    await screen.findByRole('heading', { name: 'Queue report' })
+    await screen.findByRole('heading', { name: 'Queue notes' })
     expect(screen.queryByRole('radio', { name: 'Data' })).not.toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('region', { name: 'Queue summary' })).toBeVisible()
   })
 
-  it('opens structured report data from the Source view', async () => {
+  it('opens structured delimited preview from Source view without showing a duplicate Data pill', async () => {
     const address = create(ArtifactAddressSchema, {
-      ref: { artifactId: 'reports', revisionId: 'table' },
+      ref: { artifactId: 'workers-csv', revisionId: 'table' },
       source: {
-        reference: { case: 'tabId', value: 'report-viewer' },
+        reference: { case: 'tabId', value: 'csv-viewer' },
       },
     })
-    const source = JSON.stringify({
-      version: 1,
-      title: 'Worker queue',
-      tables: [
+    const source = 'Name\nRunner A\n'
+    const sourceBytes = new TextEncoder().encode(source)
+    const tableBytes = toBinary(ArtifactTableDataSchema, create(ArtifactTableDataSchema, {
+      title: 'Workers',
+      columns: ['Name'],
+      rows: [
         {
-          id: 'workers',
-          title: 'Workers',
-          columns: [
-            { id: 'name', label: 'Name' },
-          ],
-          rows: [
-            {
-              id: 'runner',
-              cells: [
-                { text: 'Runner A' },
-              ],
-            },
-          ],
+          id: 'runner',
+          cells: ['Runner A'],
         },
       ],
-      blocks: [
-        { id: 'summary', title: 'Queue summary', markdown: 'Runner A is ready.' },
-      ],
-    })
-    const bytes = new TextEncoder().encode(source)
-    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
-      view: {
-        revision: {
-          ref: address.ref,
-          title: 'Worker queue',
-          kind: ArtifactKind.REPORT,
-          ordinal: 2n,
-          sourceSize: BigInt(bytes.length),
-        },
-        source: address.source,
-      },
-      totalSize: BigInt(bytes.length),
-      representation: ArtifactRepresentation.SOURCE,
-      chunk: bytes,
     }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_workerId, req) => {
+      const isSource = req.representation === ArtifactRepresentation.SOURCE
+      const bytes = isSource
+        ? sourceBytes
+        : tableBytes
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: address.ref,
+            title: 'Worker queue',
+            kind: ArtifactKind.CSV,
+            mediaType: 'text/csv',
+            ordinal: 2n,
+            sourceSize: BigInt(sourceBytes.length),
+          },
+          source: address.source,
+        },
+        totalSize: BigInt(bytes.length),
+        representation: isSource
+          ? ArtifactRepresentation.SOURCE
+          : ArtifactRepresentation.DELIMITED_TABLE,
+        chunk: bytes,
+      })
+    })
     const [view, setView] = createSignal<'preview' | 'source' | 'data'>('source')
     render(() => (
       <ArtifactTabView
@@ -172,12 +149,12 @@ describe('ArtifactTabView', () => {
       />
     ))
 
-    expect(await screen.findByText(source)).toBeVisible()
-    fireEvent.click(screen.getByRole('radio', { name: 'Data' }))
+    expect(await screen.findByText(/Runner A/)).toBeVisible()
+    expect(screen.queryByRole('radio', { name: 'Data' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
     expect(await screen.findByRole('table', { name: 'Workers' })).toBeVisible()
     expect(screen.getByRole('cell', { name: 'Runner A' })).toBeVisible()
-    expect(screen.getByRole('radio', { name: 'Data' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.queryByRole('region', { name: 'Queue summary' })).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('copies a link to the connected Hub from a remote desktop', async () => {
@@ -613,24 +590,19 @@ describe('ArtifactTabView', () => {
 
   it('keeps top controls in the pinned header separate from the scrollable content pane', async () => {
     const address = create(ArtifactAddressSchema, {
-      ref: { artifactId: 'reports', revisionId: 'scrollable' },
+      ref: { artifactId: 'notes', revisionId: 'scrollable' },
       source: {
-        reference: { case: 'tabId', value: 'report-viewer' },
+        reference: { case: 'tabId', value: 'notes-viewer' },
       },
     })
-    const bytes = new TextEncoder().encode(JSON.stringify({
-      version: 1,
-      title: 'Long report',
-      blocks: [
-        { id: 'one', title: 'Section one', markdown: 'Scrollable body text.' },
-      ],
-    }))
+    const bytes = new TextEncoder().encode('# Section one\n\nScrollable body text.\n')
     vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       view: {
         revision: {
           ref: address.ref,
-          title: 'Long report',
-          kind: ArtifactKind.REPORT,
+          title: 'Long notes',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
           ordinal: 2n,
           sourceSize: BigInt(bytes.length),
         },
@@ -652,23 +624,24 @@ describe('ArtifactTabView', () => {
       />
     ))
 
-    const heading = await screen.findByRole('heading', { name: 'Long report' })
+    const heading = await screen.findByRole('heading', { name: 'Long notes' })
     const header = screen.getByTestId('artifact-tab-header')
     const content = screen.getByTestId('artifact-tab-content')
-    const section = screen.getByRole('region', { name: 'Long report' })
-    const block = screen.getByRole('region', { name: 'Section one' })
+    const section = screen.getByRole('region', { name: 'Long notes' })
+    await settleWorkerReplies()
+    const bodyText = await screen.findByText('Scrollable body text.')
 
     expect(section).toContainElement(header)
     expect(section).toContainElement(content)
     expect(header).toContainElement(heading)
     expect(header).toContainElement(screen.getByRole('button', { name: 'Back to message' }))
     expect(header).toContainElement(screen.getByRole('radio', { name: 'Preview' }))
-    expect(header).not.toContainElement(block)
-    expect(content).toContainElement(block)
+    expect(header).not.toContainElement(bodyText)
+    expect(content).toContainElement(bodyText)
 
     fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     expect(header).toContainElement(await screen.findByRole('button', { name: 'Copy source' }))
-    expect(content).toContainElement(screen.getByText(/"Section one"/))
+    expect(content).toContainElement(screen.getByText(/# Section one/))
   })
 
   it('renders a markdown document artifact in Preview and raw markdown in Source', async () => {
@@ -769,53 +742,48 @@ describe('ArtifactTabView', () => {
     }))
   })
 
-  it('exports portable HTML from Source and Data views and shows a warning toast on failure', async () => {
+  it('exports portable HTML from Source and Preview views and shows a warning toast on failure', async () => {
     const address = create(ArtifactAddressSchema, {
-      ref: { artifactId: 'reports', revisionId: 'export-rev' },
+      ref: { artifactId: 'queue-csv', revisionId: 'export-rev' },
       source: {
         reference: { case: 'tabId', value: 'export-viewer' },
       },
     })
-    const source = JSON.stringify({
-      version: 1,
-      title: 'Exported Queue',
-      tables: [
+    const sourceBytes = new TextEncoder().encode('Name\nBuild\n')
+    const tableBytes = toBinary(ArtifactTableDataSchema, create(ArtifactTableDataSchema, {
+      title: 'Jobs',
+      columns: ['Name'],
+      rows: [
         {
-          id: 'jobs',
-          title: 'Jobs',
-          columns: [
-            { id: 'name', label: 'Name' },
-          ],
-          rows: [
-            {
-              id: 'r1',
-              cells: [
-                { text: 'Build' },
-              ],
-            },
-          ],
+          id: 'r1',
+          cells: ['Build'],
         },
       ],
-      blocks: [
-        { id: 'b1', title: 'Table', tableId: 'jobs' },
-      ],
-    })
-    const bytes = new TextEncoder().encode(source)
-    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
-      view: {
-        revision: {
-          ref: address.ref,
-          title: 'Exported Queue',
-          kind: ArtifactKind.REPORT,
-          ordinal: 2n,
-          sourceSize: BigInt(bytes.length),
-        },
-        source: address.source,
-      },
-      totalSize: BigInt(bytes.length),
-      representation: ArtifactRepresentation.SOURCE,
-      chunk: bytes,
     }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_workerId, req) => {
+      const isSource = req.representation === ArtifactRepresentation.SOURCE
+      const bytes = isSource
+        ? sourceBytes
+        : tableBytes
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: address.ref,
+            title: 'Exported Queue',
+            kind: ArtifactKind.CSV,
+            mediaType: 'text/csv',
+            ordinal: 2n,
+            sourceSize: BigInt(sourceBytes.length),
+          },
+          source: address.source,
+        },
+        totalSize: BigInt(bytes.length),
+        representation: isSource
+          ? ArtifactRepresentation.SOURCE
+          : ArtifactRepresentation.DELIMITED_TABLE,
+        chunk: bytes,
+      })
+    })
     const saveSpy = vi.spyOn(fileDownload, 'saveBytesFile').mockResolvedValue(null)
     const warnSpy = vi.spyOn(toast, 'showWarnToast').mockImplementation(() => {})
 
@@ -842,8 +810,8 @@ describe('ArtifactTabView', () => {
     expect(decoded).toContain('script-src \'none\'')
     expect(decoded).toContain('<td>Build</td>')
 
-    // Also works when invoked from the Data tab.
-    fireEvent.click(screen.getByRole('radio', { name: 'Data' }))
+    // Also works when invoked from the Preview tab.
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
     fireEvent.click(screen.getByRole('button', { name: 'Export as HTML' }))
     await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(2))
 
@@ -1560,5 +1528,76 @@ describe('ArtifactTabView', () => {
     expect(workerArtifact.getArtifact).toHaveBeenCalledOnce()
     expect(screen.queryByRole('radio', { name: 'Source' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy source' })).toBeNull()
+  })
+
+  it('shows tooltips on clipped tab titles and renamed version titles', async () => {
+    const title = 'Architecture specification for distributed artifact synchronization'
+    const oldTitle = 'Initial architecture draft with a very long title'
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'clipped-doc', revisionId: 'rev-2' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const bytes = new TextEncoder().encode('# Architecture')
+    const rev2 = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'clipped-doc', revisionId: 'rev-2' },
+      title,
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 2n,
+      sourceSize: BigInt(bytes.length),
+    })
+    const rev1 = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'clipped-doc', revisionId: 'rev-1' },
+      title: oldTitle,
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 1n,
+      sourceSize: BigInt(bytes.length),
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: rev2, source: address.source },
+        { revision: rev1, source: address.source },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision: rev2, source: address.source },
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        viewMode="preview"
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { level: 2, name: title })
+    const titleSpan = screen.getByText(title)
+    const renamedSpan = screen.getByText(oldTitle)
+
+    vi.useFakeTimers()
+    try {
+      stubFitting(titleSpan)
+      expect(hoverForTooltip(titleSpan)).toBeNull()
+      stubClipped(titleSpan)
+      expect(hoverForTooltip(titleSpan)?.textContent).toBe(title)
+      unhoverTooltip(titleSpan)
+
+      stubFitting(renamedSpan)
+      expect(hoverForTooltip(renamedSpan)).toBeNull()
+      stubClipped(renamedSpan)
+      expect(hoverForTooltip(renamedSpan)?.textContent).toBe(oldTitle)
+      unhoverTooltip(renamedSpan)
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -14,6 +14,7 @@ import Globe from 'lucide-solid/icons/globe'
 import Link2 from 'lucide-solid/icons/link-2'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
@@ -155,9 +156,9 @@ export function ArtifactTabView(props: {
     if (loaded === undefined)
       return undefined
     // A Source request for a non-text revision displays Preview from the same
-    // bytes. Reports and charts also use their original bytes in both views.
+    // bytes. Charts also use their original bytes in both views.
     const loadedKind = loaded.revision.kind
-    if (!supportsSource(loadedKind) || loadedKind === ArtifactKind.REPORT || loadedKind === ArtifactKind.CHART
+    if (!supportsSource(loadedKind) || loadedKind === ArtifactKind.CHART
       || representation() === ArtifactRepresentation.PREVIEW) {
       return readArtifactDocument(loaded)
     }
@@ -174,10 +175,11 @@ export function ArtifactTabView(props: {
         ? previous
         : undefined
     }
-    const kind = loaded.revision.kind
-    const delimitedSource = (kind === ArtifactKind.CSV || kind === ArtifactKind.TSV)
-      && representation() === ArtifactRepresentation.SOURCE
-    return { workerId, revisionId, available: delimitedSource || artifactDocumentHasData(document()) }
+    return {
+      workerId,
+      revisionId,
+      available: artifactDocumentHasData(document()),
+    }
   })
   const showsData = () => dataAvailability()?.available === true
   const viewOptions = createMemo<PillOptions<ArtifactViewMode>>(() => {
@@ -527,7 +529,9 @@ export function ArtifactTabView(props: {
       >
         <header class={artifactReaderHeader} data-testid="artifact-tab-header">
           <div class={artifactHeaderLeading}>
-            <h2 class={artifactHeaderTitle}>{title()}</h2>
+            <h2 class={artifactHeaderTitle}>
+              <ClippedText text={title()} focusWhenClipped />
+            </h2>
             <Show when={revision()}>
               {metadata => (
                 <ArtifactVersionMenu

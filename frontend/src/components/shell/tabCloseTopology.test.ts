@@ -11,7 +11,7 @@ import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { deferred, settle } from '~/test-support/async'
 import { installTestBridge } from '~/test-support/crdtBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { commitTabTopology, reportCloseRequest, startCheckoutRemoval } from './tabCloseTopology'
+import { commitTabTopology, reportCloseRequest, startCheckoutRemoval, tabParticipatesInCheckoutClose } from './tabCloseTopology'
 
 vi.mock('~/api/workerRpc', () => ({
   workerGit: {
@@ -25,6 +25,22 @@ vi.mock('~/components/common/Toast', () => ({
   showInfoToast: mockShowInfoToast,
   showWarnToast: (...args: unknown[]) => mockShowWarnToast(...args),
 }))
+
+describe('tabParticipatesInCheckoutClose', () => {
+  it('excludes non-Git viewer tabs that own no checkout while keeping all other tab types', () => {
+    expect(tabParticipatesInCheckoutClose(TabType.ARTIFACT)).toBe(false)
+    expect(tabParticipatesInCheckoutClose(TabType.ARTIFACTS)).toBe(false)
+    expect(tabParticipatesInCheckoutClose(TabType.IMAGE)).toBe(false)
+    for (const type of [
+      TabType.UNSPECIFIED,
+      TabType.AGENT,
+      TabType.TERMINAL,
+      TabType.BROWSER,
+      TabType.FILE,
+    ])
+      expect(tabParticipatesInCheckoutClose(type)).toBe(true)
+  })
+})
 
 describe('commitTabTopology', () => {
   // The local cleanup of a native view runs after the Hub committed the close.

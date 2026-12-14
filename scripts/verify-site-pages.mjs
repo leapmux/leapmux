@@ -643,8 +643,8 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
 
   for (const path of [ARTIFACT_GUIDE, ARTIFACT_COMMANDS, ARTIFACT_SKILL_REFERENCE]) {
     const file = resolve(publicDir, path)
-    if (!existsSync(file) || !readFileSync(file, 'utf8').includes('leapmux artifact report-schema'))
-      errors.push(`${path}: missing artifact report schema command`)
+    if (!existsSync(file) || !readFileSync(file, 'utf8').includes('leapmux artifact publish'))
+      errors.push(`${path}: missing artifact publish command`)
   }
 
   const llmsFullPath = resolve(publicDir, 'llms-full.txt')

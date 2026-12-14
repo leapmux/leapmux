@@ -6,9 +6,9 @@ describe('parseDelimitedTable', () => {
   it('parses CSV preserving leading zeros, quoted commas, and escaped quotes', () => {
     const table = parseDelimitedTable('csv', 'Task,Seconds,Note\nPackage,0042,"a, ""quoted""\nline"\n')
     expect(table).toBeDefined()
-    expect(table!.columns.map(column => column.label)).toEqual(['Task', 'Seconds', 'Note'])
+    expect(table!.columns).toEqual(['Task', 'Seconds', 'Note'])
     expect(table!.rows).toHaveLength(1)
-    expect(table!.rows[0]!.cells.map(cell => cell.value.value)).toEqual([
+    expect(table!.rows[0]!.cells).toEqual([
       'Package',
       '0042',
       'a, "quoted"\nline',
@@ -18,8 +18,8 @@ describe('parseDelimitedTable', () => {
   it('parses TSV with UTF-8 BOM and CRLF line endings', () => {
     const table = parseDelimitedTable('tsv', '\uFEFFName\tValue\r\nAlpha\t007\r\nBeta\t=SUM(A1:A2)\r\n')
     expect(table).toBeDefined()
-    expect(table!.columns.map(column => column.label)).toEqual(['Name', 'Value'])
-    expect(table!.rows.map(row => row.cells.map(cell => cell.value.value))).toEqual([
+    expect(table!.columns).toEqual(['Name', 'Value'])
+    expect(table!.rows.map(row => row.cells)).toEqual([
       ['Alpha', '007'],
       ['Beta', '=SUM(A1:A2)'],
     ])
@@ -36,7 +36,7 @@ describe('parseDelimitedTable', () => {
   it('accepts a header-only table, skips blank lines, and enforces column and size limits', () => {
     const headerOnly = parseDelimitedTable('csv', '\n\nCol1,Col2\n\n')
     expect(headerOnly).toBeDefined()
-    expect(headerOnly!.columns.map(column => column.label)).toEqual(['Col1', 'Col2'])
+    expect(headerOnly!.columns).toEqual(['Col1', 'Col2'])
     expect(headerOnly!.rows).toHaveLength(0)
 
     const withBlankLine = parseDelimitedTable('csv', 'A,B\n\n1,2\r\n\r\n3,4\n')

@@ -159,15 +159,14 @@ test.describe('browser tabs and artifacts integration', () => {
     const reportRegion = visibleOnly(page.locator('section[data-artifact-origin-kind="browser"]'))
     await expect(reportRegion).toBeVisible()
     await expect(reportRegion).toHaveAttribute('data-artifact-origin-url', /\/form\.html$/u)
-    const screenshotBlock = reportRegion.getByRole('region', { name: 'Page screenshot' })
-    await expect(screenshotBlock).toBeVisible()
-    await expect(screenshotBlock.locator('img[src^="blob:"]')).toBeVisible()
-    const consoleTable = reportRegion.getByRole('table', { name: 'Console' })
+    await expect(reportRegion.getByRole('heading', { name: 'Page screenshot' })).toBeVisible()
+    await expect(reportRegion.locator('img[src^="data:image/"]')).toBeVisible()
+    await expect(reportRegion.getByRole('heading', { name: /^Console \(/u })).toBeVisible()
+    const consoleTable = reportRegion.locator('table', { hasText: diagConsoleMsg })
     await expect(consoleTable).toBeVisible()
-    await expect(consoleTable).toContainText(diagConsoleMsg)
-    const networkTable = reportRegion.getByRole('table', { name: 'Network' })
+    await expect(reportRegion.getByRole('heading', { name: /^Network \(/u })).toBeVisible()
+    const networkTable = reportRegion.locator('table', { hasText: diagFetchUrl })
     await expect(networkTable).toBeVisible()
-    await expect(networkTable).toContainText(diagFetchUrl)
 
     const exportDownloadPromise = page.waitForEvent('download')
     await reportRegion.getByRole('button', { name: 'Export as HTML' }).click()
@@ -182,12 +181,12 @@ test.describe('browser tabs and artifacts integration', () => {
     expect(exportedHtml).toContain(diagFetchUrl)
 
     // Exercise non-chat text quoting on this browser-origin artifact and assert untrusted-data framing in the chat draft.
-    const summaryPara = reportRegion.getByRole('region', { name: 'Page snapshot' }).locator('p')
-    await expect(summaryPara).toBeVisible()
+    const viewportRow = reportRegion.locator('table tr', { hasText: 'Viewport' }).first()
+    await expect(viewportRow).toBeVisible()
     const quoteBtn = page.getByTestId('quote-selection-button')
     await expect(async () => {
       if (!await quoteBtn.isVisible()) {
-        await summaryPara.evaluate((element) => {
+        await viewportRow.evaluate((element) => {
           const range = document.createRange()
           range.selectNodeContents(element)
           const selection = window.getSelection()!

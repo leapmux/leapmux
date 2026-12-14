@@ -390,10 +390,6 @@ export const sectionRowTitle = style({
   fontSize: 'var(--text-8)',
   fontWeight: 500,
   color: 'var(--foreground)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  minWidth: 0,
 })
 
 export const sectionRowTitleRow = style({
@@ -459,8 +455,5 @@ export const sectionRowWorkerBadge = style([
 export const sectionRowMeta = style({
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
   fontVariantNumeric: 'tabular-nums',
 })

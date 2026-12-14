@@ -2,7 +2,7 @@ import type { JSX } from 'solid-js'
 import type { Size2D, ZoomMode } from './panZoomMath'
 import { createMemo, createRenderEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { PanZoomViewport } from './PanZoomViewport'
-import * as styles from './PanZoomViewport.css'
+import * as panZoomStyles from './PanZoomViewport.css'
 
 export interface PanZoomImageProps {
   content: Uint8Array
@@ -142,13 +142,14 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
         zoom={props.zoom}
         onZoomChange={props.onZoomChange}
         inline={props.inline}
+        checkerboard
         class={props.class}
       >
         <img
           src={blobUrl()}
           alt={props.name || 'Image'}
+          class={panZoomStyles.imageFrame}
           draggable={false}
-          class={styles.imageCheckerboard}
           style={naturalSize()
             ? {
                 width: `${naturalSize()!.w}px`,

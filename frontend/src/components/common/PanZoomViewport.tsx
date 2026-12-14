@@ -1,6 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { PanZoomController } from './panZoomController'
-import type { Size2D, ViewportPadding, ZoomMode } from './panZoomMath'
+import type { Size2D, ViewportPadding, ZoomMode, ZoomRange } from './panZoomMath'
 import { createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js'
 import { joinClassNames } from '~/lib/classNames'
 import { floatingToolbarClearancePx } from '~/styles/tokens'
@@ -20,11 +20,15 @@ const DEFAULT_VIEWPORT_PADDING: ViewportPadding = {
 
 export interface PanZoomViewportProps {
   contentSize: Size2D | null
+  /** Number of full-stage stacked composited layers scaled together (e.g. 2 for swipe/overlay comparison). */
+  layerCount?: number | undefined
   zoom?: ZoomMode | undefined
   onZoomChange?: ((mode: ZoomMode) => void) | undefined
   allowTextSelection?: boolean | undefined
   /** Embedded inside a scrollable container (e.g. chat transcript): lets plain wheel and unzoomed vertical touch scroll pass through. */
   inline?: boolean | undefined
+  /** Paint a transparency checkerboard on the unscaled stage behind raster/SVG images. */
+  checkerboard?: boolean | undefined
   extraActions?: JSX.Element | undefined
   class?: string | undefined
   children: JSX.Element
@@ -43,6 +47,7 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
 
   const [internalZoom, setInternalZoom] = createSignal<ZoomMode>('fit')
   const [fitScale, setFitScale] = createSignal<number | null>(null)
+  const [zoomRange, setZoomRange] = createSignal<ZoomRange | null>(null)
 
   const activeZoom = () => props.zoom ?? internalZoom()
 
@@ -73,8 +78,10 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
       initialZoom: activeZoom(),
       getControlledZoom: () => untrack(activeZoom),
       contentSize: props.contentSize,
+      layerCount: props.layerCount,
       onZoomChange: handleControllerZoomChange,
       onFitScaleChange: setFitScale,
+      onZoomRangeChange: setZoomRange,
       onInteract: dismissActiveTooltip,
     })
     onCleanup(() => {
@@ -89,6 +96,10 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
 
   createEffect(() => {
     controller?.setContentSize(props.contentSize)
+  })
+
+  createEffect(() => {
+    controller?.setLayerCount(props.layerCount ?? 1)
   })
 
   createEffect(() => {
@@ -108,12 +119,23 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
       <PanZoomToolbar
         zoom={activeZoom()}
         fitScale={fitScale()}
+        zoomRange={zoomRange()}
+        contentSize={props.contentSize}
+        layerCount={props.layerCount}
         onZoomChange={handleToolbarZoomChange}
+        onZoomIn={() => {
+          dismissActiveTooltip()
+          controller?.zoomIn()
+        }}
+        onZoomOut={() => {
+          dismissActiveTooltip()
+          controller?.zoomOut()
+        }}
         extraActions={props.extraActions}
       />
       <div
         ref={stageEl}
-        class={styles.stage}
+        class={joinClassNames(styles.stage, props.checkerboard && styles.stageCheckerboard)}
         data-panzoom-stage=""
       >
         <div

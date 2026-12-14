@@ -40,19 +40,18 @@ service WorkerArtifactService {
 
 enum ArtifactKind {
   ARTIFACT_KIND_UNSPECIFIED = 0;
-  ARTIFACT_KIND_REPORT = 1;
-  ARTIFACT_KIND_HTML = 2;
-  ARTIFACT_KIND_MERMAID = 3;
-  ARTIFACT_KIND_CAROUSEL = 4;
-  ARTIFACT_KIND_TABLE = 5;
-  ARTIFACT_KIND_CHART = 6;
-  ARTIFACT_KIND_IMAGE = 7;
-  ARTIFACT_KIND_BINARY = 8;
-  ARTIFACT_KIND_CSV = 9;
-  ARTIFACT_KIND_TSV = 10;
-  ARTIFACT_KIND_MARKDOWN = 11;
-  ARTIFACT_KIND_SVG = 12;
-  ARTIFACT_KIND_PDF = 13;
+  ARTIFACT_KIND_HTML = 1;
+  ARTIFACT_KIND_MERMAID = 2;
+  ARTIFACT_KIND_CAROUSEL = 3;
+  ARTIFACT_KIND_TABLE = 4;
+  ARTIFACT_KIND_CHART = 5;
+  ARTIFACT_KIND_IMAGE = 6;
+  ARTIFACT_KIND_BINARY = 7;
+  ARTIFACT_KIND_CSV = 8;
+  ARTIFACT_KIND_TSV = 9;
+  ARTIFACT_KIND_MARKDOWN = 10;
+  ARTIFACT_KIND_SVG = 11;
+  ARTIFACT_KIND_PDF = 12;
 }
 
 enum ArtifactBrowserCaptureKind {
@@ -292,3 +291,55 @@ message UnhideArtifactRequest {
   string artifact_id = 1;
 }
 message UnhideArtifactResponse {}
+
+message ArtifactTableRow {
+  string id = 1;
+  repeated string cells = 2;
+}
+message ArtifactTableData {
+  string title = 1;
+  repeated string columns = 2;
+  repeated ArtifactTableRow rows = 3;
+}
+
+enum ArtifactChartShape {
+  ARTIFACT_CHART_SHAPE_UNSPECIFIED = 0;
+  ARTIFACT_CHART_SHAPE_BAR = 1;
+  ARTIFACT_CHART_SHAPE_LINE = 2;
+  ARTIFACT_CHART_SHAPE_AREA = 3;
+  ARTIFACT_CHART_SHAPE_PIE = 4;
+  ARTIFACT_CHART_SHAPE_DOUGHNUT = 5;
+  ARTIFACT_CHART_SHAPE_SCATTER = 6;
+  ARTIFACT_CHART_SHAPE_BUBBLE = 7;
+  ARTIFACT_CHART_SHAPE_RADAR = 8;
+  ARTIFACT_CHART_SHAPE_POLAR_AREA = 9;
+}
+message ArtifactChartPoint {
+  double x = 1;
+  double y = 2;
+  optional double radius = 3;
+}
+message ArtifactChartValues {
+  repeated double values = 1;
+}
+message ArtifactChartPoints {
+  repeated ArtifactChartPoint points = 1;
+}
+message ArtifactChartSeries {
+  string id = 1;
+  string label = 2;
+  ArtifactChartShape shape = 3;
+  oneof data {
+    ArtifactChartValues values = 4;
+    ArtifactChartPoints points = 5;
+  }
+}
+message ArtifactChartSnapshot {
+  ArtifactChartShape shape = 1;
+  string title = 2;
+  string description = 3;
+  repeated string labels = 4;
+  repeated ArtifactChartSeries series = 5;
+  string error = 6;
+  bool truncated = 7;
+}

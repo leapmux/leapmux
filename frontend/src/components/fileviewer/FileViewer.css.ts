@@ -29,6 +29,10 @@ export const htmlControls = style({
   padding: 'var(--space-2) var(--space-3)',
 })
 
+export const htmlPreviewBody = style({
+  padding: '0 var(--space-3) var(--space-3)',
+})
+
 // Marker class applied to `content` when an outer floating toolbar is visible.
 export const hasFloatingToolbar = style({})
 
