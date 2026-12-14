@@ -2,7 +2,7 @@ import type { ArtifactBody } from './artifactData'
 import type { ArtifactSort } from './ArtifactTable'
 import type { artifactViewState } from './artifactViewState'
 import type { ChartResult } from '~/components/chat/model/chartResult'
-import type { ArtifactTableData, ArtifactTableRow } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactTableData } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { MarkdownRichSlot, MarkdownSegment, MarkdownSlideSegment, RenderedMarkdown } from '~/lib/markdownSegments'
 import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
@@ -31,8 +31,7 @@ import { computeDiagramPaletteVars, DIAGRAM_POLARITY_VARS } from '~/styles/diagr
 import { defaultTheme } from '~/styles/themes/default'
 import { artifactSourceText, fencedArtifactMarkdown } from './ArtifactDocument'
 import { canExportArtifactHtml } from './artifactExport'
-import { artifactCellValue, sortTableRows } from './ArtifactTable'
-import { artifactViewKey } from './artifactViewState'
+import { sortTableRows } from './ArtifactTable'
 import { parseDelimitedTable } from './parseDelimitedTable'
 
 const EXPORT_CSP = 'default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src \'none\'; script-src \'none\';'
@@ -162,31 +161,6 @@ header.export-header h1 {
 .export-section h2, .export-section h3 {
   margin: 0;
 }
-.export-metric {
-  margin: 0;
-  font-size: 1.05rem;
-}
-.export-metric strong {
-  font-size: 1.25rem;
-  color: var(--foreground);
-}
-.export-metric-detail {
-  color: var(--muted-foreground);
-  margin-left: 0.5rem;
-}
-.export-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  font-size: 0.85rem;
-}
-.export-filter-pill {
-  background: var(--faint);
-  border: 1px solid var(--border);
-  border-radius: ${DESIGN_TOKENS.radii.full};
-  padding: 0.15rem 0.65rem;
-  color: var(--muted-foreground);
-}
 .export-table-wrap {
   overflow-x: auto;
 }
@@ -240,13 +214,13 @@ blockquote {
   border: 1px solid var(--border);
   overflow-x: auto;
 }
-.export-diagram svg, .export-chart-svg, .export-graph-svg {
+.export-diagram svg, .export-chart-svg {
   display: block;
   max-width: 100%;
   height: auto;
   margin: 0 auto;
 }
-.export-figure img {
+.export-figure img, .export-section img {
   display: block;
   max-width: 100%;
   height: auto;
@@ -404,17 +378,16 @@ async function renderMarkdownString(markdown: string, signal?: AbortSignal): Pro
 
 function renderTableHtml(
   table: ArtifactTableData,
-  rows: readonly ArtifactTableRow[],
   sort: ArtifactSort | undefined,
 ): string {
-  const ordered = sortTableRows(rows, sort)
+  const ordered = sortTableRows(table.rows, sort)
   const head = table.columns
-    .map((col, idx) => `<th scope="col">${escapeHtml(col.label || `Column ${idx + 1}`)}</th>`)
+    .map((col, idx) => `<th scope="col">${escapeHtml(col || `Column ${idx + 1}`)}</th>`)
     .join('')
   const body = ordered
     .map((row) => {
       const cells = table.columns
-        .map((_, idx) => `<td>${escapeHtml(String(artifactCellValue(row.cells[idx]) ?? ''))}</td>`)
+        .map((_, idx) => `<td>${escapeHtml(row.cells[idx] ?? '')}</td>`)
         .join('')
       return `<tr>${cells}</tr>`
     })
@@ -547,10 +520,7 @@ export async function buildPortableArtifactHtml(opts: {
       const language = revision.kind === ArtifactKind.MERMAID
         ? 'mermaid'
         : 'carousel'
-      const md = /^\s*(?:`{3,}|~{3,})/.test(raw)
-        ? raw
-        : fencedArtifactMarkdown(language, raw)
-      const html = await renderMarkdownString(md, signal)
+      const html = await renderMarkdownString(fencedArtifactMarkdown(language, raw), signal)
       contentHtml = `<section class="export-section">${html}</section>`
       break
     }
@@ -562,8 +532,7 @@ export async function buildPortableArtifactHtml(opts: {
     case ArtifactKind.CSV:
     case ArtifactKind.TSV: {
       const table = decodeDelimitedTable(body)
-      const sort = view?.state.sorts[artifactViewKey(table.id)]
-      contentHtml = `<section class="export-section">${renderTableHtml(table, table.rows, sort)}</section>`
+      contentHtml = `<section class="export-section">${renderTableHtml(table, view?.state.tableSort)}</section>`
       break
     }
     case ArtifactKind.IMAGE:

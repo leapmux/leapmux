@@ -16,7 +16,7 @@ import {
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
-import { hoverForTooltip, stubClipped, stubFitting } from '~/test-support/clipStub'
+import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { artifactEntryKey } from './artifactCatalog'
 import { ArtifactsSection } from './ArtifactsSection'
 
@@ -543,6 +543,7 @@ describe('ArtifactsSection', () => {
     ))
 
     const titleEl = await screen.findByText(title)
+    const metaEl = screen.getByText(/Markdown · v1/u)
     vi.useFakeTimers()
     try {
       stubFitting(titleEl)
@@ -550,6 +551,14 @@ describe('ArtifactsSection', () => {
 
       stubClipped(titleEl)
       expect(hoverForTooltip(titleEl)?.textContent).toBe(title)
+      unhoverTooltip(titleEl)
+
+      stubFitting(metaEl)
+      expect(hoverForTooltip(metaEl)).toBeNull()
+
+      stubClipped(metaEl)
+      expect(hoverForTooltip(metaEl)?.textContent).toBe(metaEl.textContent)
+      unhoverTooltip(metaEl)
     }
     finally {
       vi.useRealTimers()

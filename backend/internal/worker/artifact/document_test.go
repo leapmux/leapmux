@@ -71,6 +71,15 @@ func TestValidateSourceRejectsOversizedDecodedChart(t *testing.T) {
 	doc, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART, chartSource, "", "")
 	require.NoError(t, err)
 	assert.True(t, doc.Inline)
+
+	// A compact JSON chart (< 10 MiB) whose decoded protobuf exceeds 10 MiB is rejected before per-series validation.
+	oversizedValues := "0" + strings.Repeat(",0", 1_400_000)
+	oversizedChart := []byte(`{"shape":"ARTIFACT_CHART_SHAPE_BAR","series":[{"id":"s1","values":{"values":[` + oversizedValues + `]}}]}`)
+	require.Less(t, len(oversizedChart), contracts.MaxArtifactSourceBytes)
+	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART, oversizedChart, "", "")
+	var inputErr *InputError
+	require.ErrorAs(t, err, &inputErr)
+	assert.ErrorContains(t, err, "decoded chart exceeds")
 }
 
 func TestValidateSourceSVGAndPDF(t *testing.T) {

@@ -201,18 +201,15 @@ function publish(kind, title, data, id) {
   execFileSync(cli, ['artifact', 'publish', '--kind', kind, '--title', title, '--input', '-', '--request-id', id], { input: data, stdio: ['pipe', 'ignore', 'inherit'] });
   if (!id.startsWith('archived-')) sampleSizes[title] = Buffer.byteLength(data);
 }
-function report(size) {
-  const rows = Array.from({ length: size }, (_, i) => ({ id: 'r' + i, cells: [{ text: 'build-' + i }, { number: i }] }));
-  const graph = {
-    selectionTableId: 'table',
-    nodes: [{ id: 'queue', label: 'Queue' }, { id: 'runner', label: 'Runner' }],
-    edges: [{ id: 'assign', from: 'queue', to: 'runner' }],
-    steps: [
-      { id: 'enqueue', label: 'Enqueue', durationMs: 500, description: 'The job enters the queue.', nodeIds: ['queue'], rowId: 'r0' },
-      { id: 'assign', label: 'Assign', durationMs: 500, description: 'A runner claims the queued job.', nodeIds: ['runner'], edgeIds: ['assign'], rowId: 'r1' },
-    ],
-  };
-  return JSON.stringify({ version: 1, title: 'Timings ' + size, tables: [{ id: 'table', title: 'Build timings', columns: [{ id: 'build', label: 'Build' }, { id: 'duration', label: 'Duration' }], rows }], blocks: [{ id: 'chart', title: 'Build duration', chart: { table: { tableId: 'table', labelColumnId: 'build', seriesColumnIds: ['duration'], shape: 'ARTIFACT_CHART_SHAPE_BAR' } } }, { id: 'data', title: 'Build records', tableId: 'table' }, { id: 'flow', title: 'Queue flow', graph }] });
+function chart(size) {
+  const labels = Array.from({ length: size }, (_, i) => 'build-' + i);
+  const values = Array.from({ length: size }, (_, i) => i);
+  return JSON.stringify({
+    title: 'Build duration',
+    shape: 'ARTIFACT_CHART_SHAPE_BAR',
+    labels,
+    series: [{ id: 'duration', label: 'Duration', values: { values } }],
+  });
 }
 function pngChunk(type, data) {
   const header = Buffer.alloc(8); header.writeUInt32BE(data.length); header.write(type, 4);
@@ -235,7 +232,7 @@ for (let i = 0; i < 95; i++) {
   else if (i === 76) publish('html', ${JSON.stringify(PREMEASURE_HTML_TITLE)}, ${JSON.stringify(PREMEASURE_HTML)}, 'archived-html');
   else publish('binary', 'Archived timing ' + i, Buffer.from([i]), 'archived-' + i);
 }
-for (const count of [50, 2000]) publish('report', 'Timings ' + count, report(count), 'report-' + count);
+for (const count of [50, 2000]) publish('chart', 'Timings ' + count, chart(count), 'chart-' + count);
 publish('image', 'High entropy image', image(512, 512), 'image');
 publish('binary', 'Four MiB binary', randomBytes(4 * 1024 * 1024), 'binary');
 for (let i = 0; i < 5; i++) publish('binary', 'Tail card ' + i, Buffer.from([i]), 'archived-tail-' + i);
@@ -285,15 +282,25 @@ console.log('Artifact sample sizes: ' + JSON.stringify(sampleSizes));
       })
       premeasure = await observation()
       expect(premeasure.renderedImageInCopy).toBe(false)
-      expect(artifactReads(output.since(initialMark))).toHaveLength(0)
+      // Mounted overscan may preload the small set of inline artifacts near the tail,
+      // but non-inline artifacts (including the 4 MiB binary and off-screen history) stay unread.
+      const initialReadResponses = output.since(initialMark).split('\n').filter(line =>
+        line.includes('private response') && line.includes('WorkerArtifactService/GetArtifact'),
+      )
+      expect(initialReadResponses.length).toBeLessThanOrEqual(4)
+      for (const line of initialReadResponses) {
+        const size = Number(/"bytes":(\d+)/u.exec(line)?.[1])
+        expect(size).toBeLessThan(sourceSizes['Four MiB binary']!)
+      }
       expect(previewWorkers).toEqual([])
       bundles = await resourceSizes(page)
       expect(bundles.filter(entry => /artifactHtmlWorker|artifactHtmlGuest|emscripten/iu.test(entry.name ?? ''))).toHaveLength(0)
       const artifactTabs = page.locator('[data-testid="tab"][data-tab-type="artifact"]')
       const reference = visibleOnly(page.getByRole('region', { name: 'Reference artifact' }))
+      const referenceMark = output.mark()
       await reference.getByRole('button', { name: 'Open in tab' }).click()
       await expect(visibleOnly(page.getByRole('region', { name: 'Reference artifact' })).getByRole('heading', { name: 'Reference artifact', exact: true })).toBeVisible()
-      expect(artifactReads(output.since(initialMark))).toHaveLength(1)
+      expect(artifactReads(output.since(referenceMark))).toHaveLength(1)
       expect((await observation()).renderedImageInCopy).toBe(false)
       await agentTabs(page).first().click()
       for (const title of [
@@ -324,12 +331,7 @@ console.log('Artifact sample sizes: ' + JSON.stringify(sampleSizes));
           await openButton.click()
           await expect(viewer.getByRole('heading', { name: title, exact: true })).toBeVisible()
           if (title.startsWith('Timings')) {
-            await expect(viewer.getByRole('button', {
-              name: title.endsWith('2000')
-                ? 'build-1999'
-                : 'build-49',
-              exact: true,
-            })).toBeAttached()
+            await expect(viewer.getByRole('img', { name: 'Build duration' })).toBeVisible()
           }
           else if (title.includes('image')) {
             await expect(viewer.getByRole('img')).toBeVisible()
@@ -337,19 +339,9 @@ console.log('Artifact sample sizes: ' + JSON.stringify(sampleSizes));
           firstOpenMs = Date.now() - start
           await expect(artifactTabs).toHaveCount(2)
           if (title.startsWith('Timings')) {
-            const chart = viewer.getByRole('group', { name: /^Build duration\./u })
-            await chart.tap()
-            await expect(chart).toHaveAccessibleName(/Selected build-\d+/u)
-            await chart.focus()
-            await expect(chart).toBeFocused()
-            await page.keyboard.press('Home')
-            await expect(chart).toHaveAccessibleName('Build duration. Selected build-0.')
-            const graph = viewer.getByRole('region', { name: 'Queue flow' })
-            const next = graph.getByRole('button', { name: 'Next', exact: true })
-            await next.scrollIntoViewIfNeeded()
             const sampling = frameIntervals(page)
-            await next.click()
-            await expect(graph.getByRole('status')).toHaveText('Assign A runner claims the queued job.')
+            await viewer.getByRole('radio', { name: 'Data' }).click()
+            await expect(viewer.getByRole('rowheader', { name: 'build-0', exact: true })).toBeVisible()
             frames = await sampling
           }
         })
@@ -389,6 +381,7 @@ console.log('Artifact sample sizes: ' + JSON.stringify(sampleSizes));
           frameIntervalsMs: frames,
         })
         const measuredTab = artifactTabs.filter({ hasText: title })
+        await measuredTab.click()
         await measuredTab.getByTestId('tab-close').click()
         await expect(artifactTabs).toHaveCount(1)
       }

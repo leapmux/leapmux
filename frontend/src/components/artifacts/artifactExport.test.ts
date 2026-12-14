@@ -3,8 +3,6 @@ import { describe, expect, it } from 'vitest'
 import {
   ArtifactKind,
   ArtifactRevisionSchema,
-  ArtifactTableCellSchema,
-  ArtifactTableColumnSchema,
   ArtifactTableDataSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { renderPlainOrSource } from '~/lib/markdownProcessor'
@@ -20,13 +18,9 @@ describe('copyGfmTable', () => {
   it('keeps addresses as literal cell text without creating GFM links', () => {
     const cells = ['https://example.com/path', 'www.example.com \\| label', ' status@example.com ']
     const table = create(ArtifactTableDataSchema, {
-      columns: cells.map(label => create(ArtifactTableColumnSchema, { label })),
+      columns: cells,
       rows: [
-        {
-          cells: cells.map(value => create(ArtifactTableCellSchema, {
-            value: { case: 'text', value },
-          })),
-        },
+        { cells },
       ],
     })
     const html = collectRenderedMarkdownHtml(renderPlainOrSource(copyGfmTable(table)).document).join('')
@@ -38,20 +32,10 @@ describe('copyGfmTable', () => {
 
   it('keeps literal text in the correct cells when the Markdown is read back', () => {
     const table = create(ArtifactTableDataSchema, {
-      columns: [
-        { label: 'A | B' },
-        { label: '' },
-      ],
+      columns: ['A | B', ''],
       rows: [
         {
-          cells: [
-            {
-              value: { case: 'text', value: '0003 \\ | **literal**\nsecond line' },
-            },
-            {
-              value: { case: 'text', value: '=1+2 <script>' },
-            },
-          ],
+          cells: ['0003 \\ | **literal**\nsecond line', '=1+2 <script>'],
         },
       ],
     })
@@ -78,13 +62,9 @@ describe('copyGfmTable', () => {
       '',
     ]
     const table = create(ArtifactTableDataSchema, {
-      columns: text.map(label => create(ArtifactTableColumnSchema, { label })),
+      columns: text,
       rows: [
-        {
-          cells: text.map(value => create(ArtifactTableCellSchema, {
-            value: { case: 'text', value },
-          })),
-        },
+        { cells: text },
       ],
     })
     const host = document.createElement('div')

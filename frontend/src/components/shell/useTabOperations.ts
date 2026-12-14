@@ -47,7 +47,7 @@ import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/s
 import { isPayloadBackedTabType } from '~/stores/tab.types'
 import { emitRemoveTab, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { lastTabStatus } from './lastTabStatus'
-import { commitTabTopology, refreshCloseState } from './tabCloseTopology'
+import { commitTabTopology, refreshCloseState, tabParticipatesInCheckoutClose } from './tabCloseTopology'
 import { focusTile, removeEmptyFloatingWindow } from './tileLifecycle'
 import { usePayloadTabOpen } from './usePayloadTabOpen'
 import { useTabTreeClose } from './useTabTreeClose'
@@ -672,54 +672,6 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         removeClosingTabKey(key)
       }
     }
-    const commitTopologyClose = async (
-      closeTopology: NonNullable<typeof topology>,
-      worktreeChoice: WorktreeCloseChoice,
-      afterCommit?: (outcome: Extract<Awaited<ReturnType<typeof commitTabTopology>>, { status: 'committed' }>) => Promise<void> | void,
-    ): Promise<boolean> => {
-      const accompanying = closeTopology.native.flatMap((record) => {
-        const viewTab = view.getById(record.tabType, record.tabId)
-        return viewTab
-          ? [viewTab]
-          : []
-      })
-      addClosingTabKey(key)
-      let outcome: Awaited<ReturnType<typeof commitTabTopology>>
-      let retryFresh: Awaited<ReturnType<typeof refreshCloseState>>
-      try {
-        outcome = await commitTabTopology(topologyDeps, closeTopology, [tab, ...accompanying], undefined, worktreeChoice)
-        if (outcome.status === 'stale') {
-          retryFresh = await refreshCloseState([tab.workspaceId])
-          if (!retryFresh) {
-            showWarnToast('The Hub could not check the current tab set. Try closing the tab again.')
-            return false
-          }
-        }
-      }
-      finally {
-        removeClosingTabKey(key)
-      }
-      if (outcome.status === 'stale')
-        return treeClose.closeTabTree([tab], undefined, true, retryFresh)
-      if (outcome.status !== 'committed') {
-        showWarnToast(outcome.error)
-        return false
-      }
-      await afterCommit?.(outcome)
-      return true
-    }
-    if (tab.type === TabType.IMAGE || tab.type === TabType.ARTIFACTS) {
-      if (topology)
-        return commitTopologyClose(topology, KEEP_WORKTREE)
-      addClosingTabKey(key)
-      try {
-        await closeTabWithAction(tab, KEEP_WORKTREE)
-        return true
-      }
-      finally {
-        removeClosingTabKey(key)
-      }
-    }
     const record = state?.tabs[tab.id]
     if (state && record?.nativeRootAgentId?.value)
       return treeClose.closeNativeView(tab, record, state)
@@ -735,13 +687,12 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         removeClosingTabKey(key)
       }
     }
-    addClosingTabKey(key)
 
-    // Decide phase: the tab stays visible (with a spinner) while we
-    // await the worker's last-tab inspection and, if needed, the user's
-    // dialog choice. This is the only phase that awaits; the commit
-    // phase below mutates stores synchronously and fires the worker
-    // close + hub unregister RPCs as fire-and-forget.
+    // Decide phase (checkout-backed tabs only): the tab stays visible (with a
+    // spinner) while we await the worker's last-tab inspection and, if needed,
+    // the user's dialog choice. Viewer-only tabs (`IMAGE`, `ARTIFACTS`) skip
+    // this phase and flow straight into the shared Hub-retirement + Worker-close
+    // commit tail below.
     //
     // Unreachable-worker fallback: when the worker referenced by the tab no
     // longer exists, isn't reachable, or is merely OFFLINE, the inspection RPC
@@ -768,88 +719,91 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     let removalPath: string | undefined
     let trackedAtInspect = false
     const workerId = tab.workerId ?? ''
-    const scratchLookup = reportScratch && opts.workerOnlineState(workerId) === true
-      ? retainedScratchPath(tab)
-      : undefined
-    try {
-      // Concurrent, because the two probes are independent reads and a serial
-      // second round trip would double the click-to-dialog latency on every
-      // terminal close. The busy probe fails open on its own, so it needs no
-      // branch in the catch below.
-      const [status, busyReason, retained] = await Promise.all([
-        workerGit.inspectLastTabClose(workerId, {
-          tab: { tabType: tab.type, tabId: tab.id },
-        }),
-        closeOpts?.skipBusyConfirm
-          ? Promise.resolve(null)
-          : opts.busyProbe.probe(tab),
-        scratchLookup,
-      ])
-      scratchPath ??= retained
-      trackedAtInspect = Boolean(status.worktreeId)
-      // The two prompts are mutually exclusive, and the worktree one wins: a
-      // single click must not answer two dialogs. But it wins by ABSORBING the
-      // busy fact, not by dropping it -- the busy reason goes into that dialog,
-      // which otherwise offers "Delete worktree" while saying nothing about the
-      // process still writing into that directory.
-      if (!status.shouldPrompt && busyReason && !await askBusyTabConfirmation(tab, busyReason))
-        return false
-      if (status.shouldPrompt) {
-        const choice = await askLastTabConfirmation(workerId, tab.type, tab.id, status, busyReason)
-        if (choice.kind === 'cancel') {
+    if (tabParticipatesInCheckoutClose(tab.type)) {
+      addClosingTabKey(key)
+      const scratchLookup = reportScratch && opts.workerOnlineState(workerId) === true
+        ? retainedScratchPath(tab)
+        : undefined
+      try {
+        // Concurrent, because the two probes are independent reads and a serial
+        // second round trip would double the click-to-dialog latency on every
+        // terminal close. The busy probe fails open on its own, so it needs no
+        // branch in the catch below.
+        const [status, busyReason, retained] = await Promise.all([
+          workerGit.inspectLastTabClose(workerId, {
+            tab: { tabType: tab.type, tabId: tab.id },
+          }),
+          closeOpts?.skipBusyConfirm
+            ? Promise.resolve(null)
+            : opts.busyProbe.probe(tab),
+          scratchLookup,
+        ])
+        scratchPath ??= retained
+        trackedAtInspect = Boolean(status.worktreeId)
+        // The two prompts are mutually exclusive, and the worktree one wins: a
+        // single click must not answer two dialogs. But it wins by ABSORBING the
+        // busy fact, not by dropping it -- the busy reason goes into that dialog,
+        // which otherwise offers "Delete worktree" while saying nothing about the
+        // process still writing into that directory.
+        if (!status.shouldPrompt && busyReason && !await askBusyTabConfirmation(tab, busyReason))
           return false
-        }
-        if (choice.kind === 'schedule-delete') {
-          removalPath = status.worktreePath
-          worktree = {
-            action: WorktreeAction.REMOVE,
-            expectedHeadCommit: choice.expectedHeadCommit,
-            force: choice.force,
-            reviewedForceReasons: choice.reviewedForceReasons,
+        if (status.shouldPrompt) {
+          const choice = await askLastTabConfirmation(workerId, tab.type, tab.id, status, busyReason)
+          if (choice.kind === 'cancel') {
+            return false
+          }
+          if (choice.kind === 'schedule-delete') {
+            removalPath = status.worktreePath
+            worktree = {
+              action: WorktreeAction.REMOVE,
+              expectedHeadCommit: choice.expectedHeadCommit,
+              force: choice.force,
+              reviewedForceReasons: choice.reviewedForceReasons,
+            }
           }
         }
+        else if (status.errorHint) {
+          // The worker let the close proceed without a prompt only because
+          // git was unavailable (worktree dir gone, transient git failure,
+          // corrupt repo) — see InspectLastTabCloseResponse.error_hint. The
+          // close still wins (we fall through to commit), but warn the user
+          // that the usual uncommitted/unpushed-work check was skipped, so a
+          // broken repo doesn't silently swallow the safety dialog. The hint
+          // IS the user-facing message (a complete sentence), so it goes in
+          // the toast directly rather than as an error attachment.
+          showWarnToast(status.errorHint)
+        }
       }
-      else if (status.errorHint) {
-        // The worker let the close proceed without a prompt only because
-        // git was unavailable (worktree dir gone, transient git failure,
-        // corrupt repo) — see InspectLastTabCloseResponse.error_hint. The
-        // close still wins (we fall through to commit), but warn the user
-        // that the usual uncommitted/unpushed-work check was skipped, so a
-        // broken repo doesn't silently swallow the safety dialog. The hint
-        // IS the user-facing message (a complete sentence), so it goes in
-        // the toast directly rather than as an error attachment.
-        showWarnToast(status.errorHint)
+      catch (err) {
+        if (!isWorkerUnreachable(err, opts.workerOnlineState(tab.workerId ?? ''))) {
+          showWarnToast('Failed to prepare tab close', err)
+          return false
+        }
+        // The worker list positively reports this worker offline. We can't ask
+        // it about worktree state, so skip the dialog and fall through to
+        // commit. The downstream worker CloseTab RPC is already
+        // fire-and-forget — it will fail the
+        // same way, get caught, and just toast. The CRDT tombstone still runs
+        // and removes the row; the worker's orphan reconciler stops the process
+        // when it next learns the tab is gone.
+        if (topology?.ordinary.length && tab.workerId && opts.workerOnlineState(tab.workerId) === true && await treeClose.workerMissing(tab.workerId))
+          return treeClose.reviewLostWorkerTab(tab)
+        showInfoToast('Worker is unreachable; removing the tab without closing it.')
+        // A REMOVE cannot be honoured with nothing to run `git worktree remove`,
+        // so report the downgrade and pin KEEP. Both statements are guards: the
+        // only route into this catch today is a rejected inspect, which is
+        // reached before the prompt can raise the action above KEEP. Stating the
+        // invariant here is what keeps that true if an await is ever added after
+        // the prompt.
+        //
+        // Offline reconciliation also preserves Git artifacts. It closes the tab and removes its link.
+        // Dead-link cleanup never deletes the worktree directory or branch.
+        warnWorktreeUnreachable(worktree.action)
+        worktree = KEEP_WORKTREE
       }
-    }
-    catch (err) {
-      if (!isWorkerUnreachable(err, opts.workerOnlineState(tab.workerId ?? ''))) {
-        showWarnToast('Failed to prepare tab close', err)
-        return false
+      finally {
+        removeClosingTabKey(key)
       }
-      // The worker list positively reports this worker offline. We can't ask
-      // it about worktree state, so skip the dialog and fall through to
-      // commit. The downstream worker CloseTab RPC is already
-      // fire-and-forget — it will fail the
-      // same way, get caught, and just toast. The CRDT tombstone still runs
-      // and removes the row; the worker's orphan reconciler stops the process
-      // when it next learns the tab is gone.
-      if (topology?.ordinary.length && tab.workerId && opts.workerOnlineState(tab.workerId) === true && await treeClose.workerMissing(tab.workerId))
-        return treeClose.reviewLostWorkerTab(tab)
-      showInfoToast('Worker is unreachable; removing the tab without closing it.')
-      // A REMOVE cannot be honoured with nothing to run `git worktree remove`,
-      // so report the downgrade and pin KEEP. Both statements are guards: the
-      // only route into this catch today is a rejected inspect, which is
-      // reached before the prompt can raise the action above KEEP. Stating the
-      // invariant here is what keeps that true if an await is ever added after
-      // the prompt.
-      //
-      // Offline reconciliation also preserves Git artifacts. It closes the tab and removes its link.
-      // Dead-link cleanup never deletes the worktree directory or branch.
-      warnWorktreeUnreachable(worktree.action)
-      worktree = KEEP_WORKTREE
-    }
-    finally {
-      removeClosingTabKey(key)
     }
 
     function reportRemoval(result: TabCloseOutcome | undefined) {
@@ -861,15 +815,42 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     }
 
     if (topology) {
-      return commitTopologyClose(topology, worktree, async (outcome) => {
-        if (outcome.isCurrent() && scratchPath && tab.workerId)
-          opts.onScratchClosed?.(tab.workspaceId, tab.workerId, scratchPath)
-        if (worktree.action === WorktreeAction.REMOVE) {
-          const result = await outcome.results.get(tab.id)
-          if (outcome.isCurrent())
-            reportRemoval(result)
-        }
+      const accompanying = topology.native.flatMap((record) => {
+        const viewTab = view.getById(record.tabType, record.tabId)
+        return viewTab
+          ? [viewTab]
+          : []
       })
+      addClosingTabKey(key)
+      let outcome: Awaited<ReturnType<typeof commitTabTopology>>
+      let retryFresh: Awaited<ReturnType<typeof refreshCloseState>>
+      try {
+        outcome = await commitTabTopology(topologyDeps, topology, [tab, ...accompanying], undefined, worktree)
+        if (outcome.status === 'stale') {
+          retryFresh = await refreshCloseState([tab.workspaceId])
+          if (!retryFresh) {
+            showWarnToast('The Hub could not check the current tab set. Try closing the tab again.')
+            return false
+          }
+        }
+      }
+      finally {
+        removeClosingTabKey(key)
+      }
+      if (outcome.status === 'stale')
+        return treeClose.closeTabTree([tab], undefined, true, retryFresh)
+      if (outcome.status !== 'committed') {
+        showWarnToast(outcome.error)
+        return false
+      }
+      if (outcome.isCurrent() && scratchPath && tab.workerId)
+        opts.onScratchClosed?.(tab.workspaceId, tab.workerId, scratchPath)
+      if (worktree.action === WorktreeAction.REMOVE) {
+        const result = await outcome.results.get(tab.id)
+        if (outcome.isCurrent())
+          reportRemoval(result)
+      }
+      return true
     }
 
     // Commit phase: synchronous UI mutations first so the tab

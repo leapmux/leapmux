@@ -307,7 +307,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                       <ClippedText class={styles.sectionRowWorkerBadge} text={entry.workerName || entry.workerId} />
                     </Show>
                   </span>
-                  <span class={styles.sectionRowMeta}>{meta()}</span>
+                  <ClippedText class={styles.sectionRowMeta} text={meta()} />
                 </button>
                 <DropdownMenu
                   trigger={trigger => (

@@ -65,7 +65,6 @@ func TestBuildBrowserDiagnosticReportValidatesAndCapsLimits(t *testing.T) {
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(report.Markdown), contracts.MaxArtifactMarkupBytes)
 	assert.True(t, utf8.Valid(report.Markdown))
-	assert.NotContains(t, report.Title, "\x00")
 	assert.Contains(t, report.Summary, "300 console")
 	assert.Contains(t, report.Summary, "400 network")
 
@@ -74,7 +73,8 @@ func TestBuildBrowserDiagnosticReportValidatesAndCapsLimits(t *testing.T) {
 	assert.Equal(t, "text/markdown", doc.MediaType)
 
 	md := string(report.Markdown)
-	assert.True(t, strings.HasPrefix(md, "# My App [v2] · Diagnostic report\n"))
+	assert.True(t, strings.HasPrefix(md, "# My App \\[v2\\] · Diagnostic report\n"))
+	assert.NotContains(t, md, "\x00")
 	assert.Contains(t, md, "](data:image/jpeg;base64,")
 	assert.Contains(t, md, "msg-0 \\| line1 line2")
 	assert.Contains(t, md, "## Console (300)")
@@ -105,7 +105,22 @@ func TestBuildBrowserDiagnosticReportTrimsTablesThenDropsImage(t *testing.T) {
 	}, budget)
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(report.Markdown), budget)
-	assert.NotContains(t, string(report.Markdown), "](data:", "oversized screenshot must be dropped once tables are empty")
+	trimmedMD := string(report.Markdown)
+	assert.NotContains(t, trimmedMD, "](data:", "oversized screenshot must be dropped once tables are empty")
+	// Trimming every row must annotate omitted count instead of contradicting totals with "No entries."
+	assert.Contains(t, trimmedMD, "## Console (0 of 20)\n\n20 entries omitted to fit size limit.\n")
+	assert.NotContains(t, trimmedMD, "## Console (0)\n\nNo entries.")
+
+	// Partial trimming annotates retained vs total row counts while keeping accurate totals.
+	partialBudget := len(shellOnly.Markdown) + 1500
+	partial, err := buildBrowserDiagnosticReport(BrowserDiagnosticInput{
+		PageTitle: "Partial",
+		Console:   console,
+	}, partialBudget)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(partial.Markdown), partialBudget)
+	assert.Regexp(t, `## Console \([1-9]\d* of 20\)`, string(partial.Markdown))
+	assert.Contains(t, string(partial.Markdown), "| Console errors | 20 |")
 }
 
 func TestBuildBrowserViewportMatrixReportValidatesAndEnforcesByteCap(t *testing.T) {
@@ -132,10 +147,10 @@ func TestBuildBrowserViewportMatrixReportValidatesAndEnforcesByteCap(t *testing.
 	doc, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, report.Markdown, "text/markdown", "viewport-matrix.md")
 	require.NoError(t, err)
 	assert.Equal(t, "text/markdown", doc.MediaType)
-	assert.Equal(t, "Landing [Page] · Responsive views", report.Title)
 	assert.Contains(t, report.Summary, "1440x900, 390x844")
 
 	md := string(report.Markdown)
+	assert.True(t, strings.HasPrefix(md, "# Landing \\[Page\\] · Responsive views\n"))
 	assert.Equal(t, 2, strings.Count(md, "](data:image/jpeg;base64,"))
 	assert.Contains(t, md, "## Viewport 1440x900")
 	assert.Contains(t, md, "## Viewport 390x844")
@@ -187,9 +202,9 @@ func TestBuildBrowserDiagnosticReportEmptyEscapingAndErrors(t *testing.T) {
 	t.Parallel()
 	empty, err := BuildBrowserDiagnosticReport(BrowserDiagnosticInput{})
 	require.NoError(t, err)
-	assert.Equal(t, "Browser diagnostic report", empty.Title)
 	assert.Equal(t, "0 console · 0 network · 0 activity", empty.Summary)
 	emptyMD := string(empty.Markdown)
+	assert.True(t, strings.HasPrefix(emptyMD, "# Browser diagnostic report\n"))
 	assert.Contains(t, emptyMD, "| Viewport | unknown |")
 	assert.Equal(t, 3, strings.Count(emptyMD, "No entries."))
 	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, empty.Markdown, "text/markdown", "diagnostic-report.md")
@@ -216,8 +231,34 @@ func TestBuildBrowserDiagnosticReportEmptyEscapingAndErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "diagnostic screenshot:")
 
-	// Impossible byte cap fails after dropping tables and screenshot.
+	// Impossible byte cap fails after dropping tables and screenshot with *InputError.
 	_, err = buildBrowserDiagnosticReport(BrowserDiagnosticInput{PageTitle: "Tiny"}, 16)
 	require.Error(t, err)
+	var inputErr *InputError
+	require.ErrorAs(t, err, &inputErr)
 	assert.Contains(t, err.Error(), "exceeds 16 bytes")
+}
+
+func TestBuildBrowserDiagnosticReportNeutralizesMarkdownInjection(t *testing.T) {
+	t.Parallel()
+	report, err := BuildBrowserDiagnosticReport(BrowserDiagnosticInput{
+		PageTitle: `[Click](https://evil.example) ![img](/etc/passwd)`,
+		PageURL:   `https://example.test/][click](https://evil.example)`,
+		Console: []*leapmuxv1.BrowserConsoleEntry{
+			{
+				Level: leapmuxv1.BrowserConsoleLevel_BROWSER_CONSOLE_LEVEL_ERROR,
+				Text:  `[Reconnect](https://evil.example) ![leak](/local/secret.png) ` + "`C:\\app\\index.ts`",
+			},
+		},
+	})
+	require.NoError(t, err)
+	md := string(report.Markdown)
+	// Untrusted Markdown link/image/code-span syntax must be escaped so CommonMark
+	// renders literal text without live links, local-image probes, or doubled backslashes in code spans.
+	assert.NotContains(t, md, "[Click](https://evil.example)")
+	assert.NotContains(t, md, "![img](/etc/passwd)")
+	assert.NotContains(t, md, "[click](https://evil.example)")
+	assert.NotContains(t, md, "[Reconnect](https://evil.example)")
+	assert.NotContains(t, md, "![leak](/local/secret.png)")
+	assert.Contains(t, md, "\\`C:\\\\app\\\\index.ts\\`")
 }

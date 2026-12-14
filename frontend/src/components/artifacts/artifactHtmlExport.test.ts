@@ -16,7 +16,7 @@ import * as markdownWorkerClient from '~/lib/markdownWorkerClient'
 import * as mermaidWorkerClient from '~/lib/mermaidWorkerClient'
 import { _resetSyntaxStyleClassesForTest, recordSyntaxStyle } from '~/lib/syntaxStyleClass'
 import { buildPortableArtifactHtml } from './artifactHtmlExport'
-import { artifactViewKey, createArtifactViewState } from './artifactViewState'
+import { createArtifactViewState } from './artifactViewState'
 
 function makeBody(
   kind: ArtifactKind,
@@ -183,39 +183,21 @@ describe('buildPortableArtifactHtml', () => {
 
     // TSV from DELIMITED_TABLE representation with active sort.
     const protoTable = create(ArtifactTableDataSchema, {
-      id: 'data',
       title: 'Data',
-      columns: [
-        { id: 'c1', label: 'Name' },
-        { id: 'c2', label: 'Val' },
-      ],
+      columns: ['Name', 'Val'],
       rows: [
         {
           id: 'row-1',
-          cells: [
-            {
-              value: { case: 'text', value: 'A' },
-            },
-            {
-              value: { case: 'number', value: 1 },
-            },
-          ],
+          cells: ['A', '1'],
         },
         {
           id: 'row-2',
-          cells: [
-            {
-              value: { case: 'text', value: 'B' },
-            },
-            {
-              value: { case: 'number', value: 9 },
-            },
-          ],
+          cells: ['B', '9'],
         },
       ],
     })
     const tsvView = createArtifactViewState()
-    tsvView.setState('sorts', artifactViewKey('data'), { column: 1, direction: 'descending' })
+    tsvView.setState('tableSort', { column: 1, direction: 'descending' })
     const tsvHtml = await buildPortableArtifactHtml({
       body: makeBody(ArtifactKind.TSV, toBinary(ArtifactTableDataSchema, protoTable), {
         title: 'TSV',
@@ -229,6 +211,7 @@ describe('buildPortableArtifactHtml', () => {
       body: makeBody(ArtifactKind.IMAGE, Uint8Array.of(137, 80, 78, 71), { title: 'Shot', mediaType: 'image/png' }),
     })
     expect(imgHtml).toContain('src="data:image/png;base64,')
+    expect(imgHtml).toContain('.export-figure img, .export-section img')
 
     const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>evil()</script></svg>')
     const svgHtml = await buildPortableArtifactHtml({

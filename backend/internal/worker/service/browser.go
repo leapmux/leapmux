@@ -326,17 +326,18 @@ func (svc *Service) refuseBrowsersDisabled(sender channel.ResponseWriter) bool {
 //   - Aborted: an action that ran and failed
 func browserErrorCode(err error) codes.Code {
 	var (
-		argument    *browser.ArgumentError
-		notFound    *browser.NotFoundError
-		forbidden   *browser.ForbiddenError
-		refused     *browser.RefusedError
-		limit       *browser.LimitError
-		unavailable *browser.UnavailableError
-		route       *browser.RouteError
-		action      *browser.ActionError
+		argument      *browser.ArgumentError
+		artifactInput *artifact.InputError
+		notFound      *browser.NotFoundError
+		forbidden     *browser.ForbiddenError
+		refused       *browser.RefusedError
+		limit         *browser.LimitError
+		unavailable   *browser.UnavailableError
+		route         *browser.RouteError
+		action        *browser.ActionError
 	)
 	switch {
-	case errors.As(err, &argument), errors.Is(err, browser.ErrURLNotAllowed):
+	case errors.As(err, &argument), errors.As(err, &artifactInput), errors.Is(err, browser.ErrURLNotAllowed):
 		return codes.InvalidArgument
 	case errors.As(err, &forbidden):
 		return codes.PermissionDenied

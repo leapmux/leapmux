@@ -292,26 +292,14 @@ message UnhideArtifactRequest {
 }
 message UnhideArtifactResponse {}
 
-message ArtifactTableColumn {
-  string id = 1;
-  string label = 2;
-}
-message ArtifactTableCell {
-  oneof value {
-    string text = 1;
-    double number = 2;
-    bool boolean = 3;
-  }
-}
 message ArtifactTableRow {
   string id = 1;
-  repeated ArtifactTableCell cells = 2;
+  repeated string cells = 2;
 }
 message ArtifactTableData {
-  string id = 1;
-  string title = 2;
-  repeated ArtifactTableColumn columns = 3;
-  repeated ArtifactTableRow rows = 4;
+  string title = 1;
+  repeated string columns = 2;
+  repeated ArtifactTableRow rows = 3;
 }
 
 enum ArtifactChartShape {

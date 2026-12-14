@@ -17,24 +17,9 @@ const (
 
 var stableID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-func indexByID[T interface{ GetId() string }](entries []T, field string) (map[string]T, error) {
-	index := make(map[string]T, len(entries))
-	for _, entry := range entries {
-		id := entry.GetId()
-		if !stableID.MatchString(id) {
-			return nil, invalid("%s ID must have 1 to 64 ASCII letters, digits, underscores, or hyphens", field)
-		}
-		if _, exists := index[id]; exists {
-			return nil, invalid("%s has duplicate ID %q", field, id)
-		}
-		index[id] = entry
-	}
-	return index, nil
-}
-
-func validateDecodedSize(message proto.Message, field string) error {
-	if proto.Size(message) > contracts.MaxArtifactMarkupBytes {
-		return invalid("decoded %s exceeds %d bytes", field, contracts.MaxArtifactMarkupBytes)
+func validateDecodedChartSize(chart *leapmuxv1.ArtifactChartSnapshot) error {
+	if proto.Size(chart) > contracts.MaxArtifactMarkupBytes {
+		return invalid("decoded chart exceeds %d bytes", contracts.MaxArtifactMarkupBytes)
 	}
 	return nil
 }
@@ -68,15 +53,23 @@ func chartShapeFamily(shape leapmuxv1.ArtifactChartShape) int {
 	}
 }
 
-func validateChart(chart *leapmuxv1.ArtifactChartSnapshot, field string) error {
+func validateChart(chart *leapmuxv1.ArtifactChartSnapshot) error {
 	if !chartShapeIsValid(chart.GetShape()) {
-		return invalid("%s requires a supported shape", field)
+		return invalid("chart requires a supported shape")
 	}
 	if len(chart.Series) > maxChartSeries || len(chart.Labels) > contracts.MaxArtifactRows {
-		return invalid("%s allows at most %d labels and %d series", field, contracts.MaxArtifactRows, maxChartSeries)
+		return invalid("chart allows at most %d labels and %d series", contracts.MaxArtifactRows, maxChartSeries)
 	}
-	if _, err := indexByID(chart.Series, field+" series"); err != nil {
-		return err
+	seenIDs := make(map[string]struct{}, len(chart.Series))
+	for _, series := range chart.Series {
+		id := series.GetId()
+		if !stableID.MatchString(id) {
+			return invalid("chart series ID must have 1 to 64 ASCII letters, digits, underscores, or hyphens")
+		}
+		if _, exists := seenIDs[id]; exists {
+			return invalid("chart series has duplicate ID %q", id)
+		}
+		seenIDs[id] = struct{}{}
 	}
 	for _, series := range chart.Series {
 		shape := series.Shape
@@ -84,17 +77,17 @@ func validateChart(chart *leapmuxv1.ArtifactChartSnapshot, field string) error {
 			shape = chart.Shape
 		}
 		if !chartShapeIsValid(shape) || chartShapeFamily(shape) != chartShapeFamily(chart.Shape) {
-			return invalid("%s series %s has an incompatible shape", field, series.Id)
+			return invalid("chart series %s has an incompatible shape", series.Id)
 		}
-		if err := validateChartSeries(series, shape, field); err != nil {
+		if err := validateChartSeries(series, shape); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateChartSeries(series *leapmuxv1.ArtifactChartSeries, shape leapmuxv1.ArtifactChartShape, field string) error {
-	field += " series " + series.Id
+func validateChartSeries(series *leapmuxv1.ArtifactChartSeries, shape leapmuxv1.ArtifactChartShape) error {
+	field := "chart series " + series.Id
 	switch data := series.Data.(type) {
 	case *leapmuxv1.ArtifactChartSeries_Values:
 		if coordinateChart(shape) || data.Values == nil {

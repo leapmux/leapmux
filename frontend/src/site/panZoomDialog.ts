@@ -2,7 +2,7 @@ import type { PanZoomController } from '../components/common/panZoomController'
 import type { Size2D } from '../components/common/panZoomMath'
 import { richCard } from '../../../contracts/design-tokens.json'
 import { createPanZoomController, PANZOOM_EXCLUDE_CLASS } from '../components/common/panZoomController'
-import { zoomIn, zoomLabel, zoomOut } from '../components/common/panZoomMath'
+import { zoomLabel } from '../components/common/panZoomMath'
 import { classifySiteDiagramHref } from '../lib/mermaidSanitizeCore'
 import { downloadResolvedSvgBlob } from '../lib/mermaidSvgExport'
 import { MERMAID_CARD_ICONS } from './mermaidIcons'
@@ -142,6 +142,7 @@ export function createPanZoomDialog(deps: PanZoomDialogDeps): SharedDialogHandle
     labelEl.textContent = zoomLabel(
       activeSession.controller.getZoom(),
       activeSession.controller.getFitScale(),
+      activeSession.controller.getZoomRange(),
     )
   }
 
@@ -202,8 +203,8 @@ export function createPanZoomDialog(deps: PanZoomDialogDeps): SharedDialogHandle
 
   closeBtn.addEventListener('click', () => closeDialog())
 
-  bindZoomButton(zoomOutBtn, controller => controller.setZoom(zoomOut(controller.getZoom(), controller.getFitScale())))
-  bindZoomButton(zoomInBtn, controller => controller.setZoom(zoomIn(controller.getZoom(), controller.getFitScale())))
+  bindZoomButton(zoomOutBtn, controller => controller.zoomOut())
+  bindZoomButton(zoomInBtn, controller => controller.zoomIn())
   bindZoomButton(fitBtn, controller => controller.setZoom('fit', { forceRefit: true }))
   bindZoomButton(actualBtn, controller => controller.setZoom('actual'))
 

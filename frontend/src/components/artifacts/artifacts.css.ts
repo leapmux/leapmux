@@ -78,13 +78,6 @@ export const artifactCardTitle = style({
   minWidth: 0,
 })
 
-export const artifactCardTitleText = style({
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  minWidth: 0,
-})
-
 export const artifactVersionBadge = style({
   display: 'inline-flex',
   alignItems: 'center',
@@ -101,12 +94,11 @@ export const artifactVersionBadge = style({
 })
 
 export const artifactCardSummary = style({
+  display: 'flex',
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
   margin: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
+  minWidth: 0,
 })
 
 export const artifactCardActions = style({
@@ -348,15 +340,13 @@ export const artifactHeaderLeading = style({
 })
 
 export const artifactHeaderTitle = style({
+  display: 'flex',
   fontSize: 'var(--text-6)',
   fontWeight: 600,
   lineHeight: 1.25,
   color: 'var(--foreground)',
   margin: 0,
   minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
 })
 
 export const artifactHeaderControls = style({
@@ -531,9 +521,6 @@ export const artifactVersionOptionTitle = style({
   fontSize: 'var(--text-8)',
   fontWeight: 500,
   color: 'var(--foreground)',
-  whiteSpace: 'nowrap',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
 })
 
 export const artifactVersionOptionSummary = style({
@@ -581,14 +568,6 @@ export const artifactSource = style({
   margin: 0,
   minWidth: 0,
   overflowX: 'auto',
-})
-
-export const artifactTitle = style({
-  fontSize: 'var(--text-6)',
-  fontWeight: 600,
-  color: 'var(--foreground)',
-  margin: 0,
-  overflowWrap: 'anywhere',
 })
 
 export const artifactToolbar = style({
@@ -642,30 +621,6 @@ export const artifactTableSortButton = style([
       outline: '2px solid var(--ring)',
       outlineOffset: '2px',
       borderRadius: 'var(--radius-small)',
-    },
-  },
-])
-
-export const artifactTableRowButton = style([
-  controlReset,
-  {
-    'display': 'inline-flex',
-    'alignItems': 'center',
-    'maxWidth': '100%',
-    'font': 'inherit',
-    'fontWeight': 500,
-    'color': 'var(--foreground)',
-    'textAlign': 'left',
-    'cursor': 'pointer',
-    'borderRadius': 'var(--radius-small)',
-    ':hover': {
-      color: 'var(--primary)',
-      textDecoration: 'underline',
-      textUnderlineOffset: '2px',
-    },
-    ':focus-visible': {
-      outline: '2px solid var(--ring)',
-      outlineOffset: '2px',
     },
   },
 ])

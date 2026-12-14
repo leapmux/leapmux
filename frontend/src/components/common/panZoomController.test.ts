@@ -1290,4 +1290,67 @@ describe('createPanZoomController', () => {
       Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDpr })
     }
   })
+
+  it('re-clamps active non-fit scale when contentSize arrives, clamps stored numeric zoom, and refreshes live DPR', async () => {
+    const originalDpr = window.devicePixelRatio
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+    try {
+      const { viewportEl, stageEl, surfaceEl } = mountStage()
+      stubBoundingRect(viewportEl, 390, 384)
+      stubBoundingRect(stageEl, 390, 384)
+      stubBoundingRect(surfaceEl, 390, 384)
+
+      const changes: ZoomMode[] = []
+      const controller = createPanZoomController({
+        viewportEl,
+        stageEl,
+        surfaceEl,
+        excludeClass: PANZOOM_EXCLUDE_CLASS,
+        defaultViewportPadding: DEFAULT_PADDING,
+        initialZoom: 2,
+        contentSize: null,
+        onZoomChange: mode => changes.push(mode),
+      })
+      await flushAnimationFrames()
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(2, 4)
+
+      // Once large contentSize arrives asynchronously, active scale must clamp into the 3x DPR budget.
+      controller.setContentSize({ w: 2880, h: 1800 })
+      await flushAnimationFrames()
+      const maxAt3x = parseTransform(surfaceEl).scale
+      expect(maxAt3x).toBeLessThan(1)
+      expect(controller.getZoom()).toBeCloseTo(maxAt3x, 4)
+
+      // Attempting to set an out-of-range numeric zoom must store the clamped value, not 5.
+      controller.setZoom(5)
+      await flushAnimationFrames()
+      expect(controller.getZoom()).toBeCloseTo(maxAt3x, 4)
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(maxAt3x, 4)
+
+      // Moving the window to a 1x display without resizing must refresh DPR live for zoomIn/setZoom.
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1 })
+      controller.setZoom(1.5)
+      await flushAnimationFrames()
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(1.5, 4)
+      expect(controller.getZoom()).toBeCloseTo(1.5, 4)
+
+      // Increasing layerCount on a high-DPI display tightens zoomRange and re-clamps the live scale immediately.
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+      controller.setContentSize({ w: 2000, h: 1500 })
+      controller.setZoom(0.9)
+      await flushAnimationFrames()
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(0.9, 4)
+      controller.setLayerCount(2)
+      await flushAnimationFrames()
+      const dualMax = controller.getZoomRange().max
+      expect(dualMax).toBeLessThan(0.75)
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(dualMax, 4)
+      expect(controller.getZoom()).toBeCloseTo(dualMax, 4)
+
+      controller.destroy()
+    }
+    finally {
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDpr })
+    }
+  })
 })

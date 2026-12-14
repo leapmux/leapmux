@@ -2,6 +2,7 @@ import type { JSX } from 'solid-js'
 import type { Size2D, ZoomMode } from './panZoomMath'
 import { createMemo, createRenderEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { PanZoomViewport } from './PanZoomViewport'
+import * as panZoomStyles from './PanZoomViewport.css'
 
 export interface PanZoomImageProps {
   content: Uint8Array
@@ -147,6 +148,7 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
         <img
           src={blobUrl()}
           alt={props.name || 'Image'}
+          class={panZoomStyles.imageFrame}
           draggable={false}
           style={naturalSize()
             ? {

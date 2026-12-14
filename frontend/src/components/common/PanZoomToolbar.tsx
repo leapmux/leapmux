@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js'
-import type { Size2D, ZoomMode } from './panZoomMath'
+import type { Size2D, ZoomMode, ZoomRange } from './panZoomMath'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import ZoomIn from 'lucide-solid/icons/zoom-in'
 import ZoomOut from 'lucide-solid/icons/zoom-out'
@@ -13,8 +13,12 @@ import * as styles from './PanZoomViewport.css'
 export interface PanZoomToolbarProps {
   zoom: ZoomMode
   fitScale?: number | null | undefined
+  zoomRange?: ZoomRange | null | undefined
   contentSize?: Size2D | null | undefined
+  layerCount?: number | undefined
   onZoomChange: (mode: ZoomMode) => void
+  onZoomIn?: (() => void) | undefined
+  onZoomOut?: (() => void) | undefined
   extraActions?: JSX.Element | undefined
 }
 
@@ -30,19 +34,29 @@ export function PanZoomToolbar(props: PanZoomToolbarProps): JSX.Element {
         <button
           type="button"
           class={styles.toolbarButton}
-          onClick={() => props.onZoomChange(zoomOut(props.zoom, props.fitScale, props.contentSize, readDevicePixelRatio()))}
+          onClick={() => {
+            if (props.onZoomOut)
+              props.onZoomOut()
+            else
+              props.onZoomChange(zoomOut(props.zoom, props.fitScale, props.contentSize, readDevicePixelRatio(), props.layerCount))
+          }}
         >
           <Icon icon={ZoomOut} size="sm" />
         </button>
       </Tooltip>
       <span class={styles.toolbarLabel} data-testid="panzoom-label">
-        {zoomLabel(props.zoom, props.fitScale)}
+        {zoomLabel(props.zoom, props.fitScale, props.zoomRange)}
       </span>
       <Tooltip text="Zoom in" ariaLabel>
         <button
           type="button"
           class={styles.toolbarButton}
-          onClick={() => props.onZoomChange(zoomIn(props.zoom, props.fitScale, props.contentSize, readDevicePixelRatio()))}
+          onClick={() => {
+            if (props.onZoomIn)
+              props.onZoomIn()
+            else
+              props.onZoomChange(zoomIn(props.zoom, props.fitScale, props.contentSize, readDevicePixelRatio(), props.layerCount))
+          }}
         >
           <Icon icon={ZoomIn} size="sm" />
         </button>

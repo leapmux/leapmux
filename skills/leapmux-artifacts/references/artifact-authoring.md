@@ -106,7 +106,7 @@ leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/login-after.png" \
 
 # Or pass an explicit --base-revision and --request-id for deterministic retry
 leapmux artifact revise "$ARTIFACT_ID" --base-revision "$REVISION_ID" \
-  --source-message "$MESSAGE_ID" --input "$LEAPMUX_DIR/tmp/ci-report-v2.json" \
+  --source-message "$MESSAGE_ID" --input "$LEAPMUX_DIR/tmp/ci-report-v2.html" \
   --request-id ci-run-second --json
 
 # List, download, and soft-hide artifacts on the current Worker

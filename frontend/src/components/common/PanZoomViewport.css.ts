@@ -161,3 +161,10 @@ export const stageCheckerboard = style({
   backgroundSize: '16px 16px',
   backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0',
 })
+
+// Hairline frame around the rendered <img> so transparent or edge-blending
+// rasters and SVGs remain distinct from the full-stage checkerboard without
+// putting a gradient background on the scaled image layer.
+export const imageFrame = style({
+  border: '1px solid var(--border)',
+})

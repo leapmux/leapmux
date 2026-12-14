@@ -1418,7 +1418,7 @@ func TestPublishArtifactBrowserCapture_PrevalidatesBaseAndPersistsImageDimension
 	require.Len(t, w.errors, 1)
 	assert.EqualValues(t, codes.Aborted, w.errors[0].code)
 
-	// 3. Wrong-kind base (IMAGE base for REPORT capture) on DiagnosticReport fails BEFORE capturing.
+	// 3. Wrong-kind base (IMAGE base for MARKDOWN capture) on DiagnosticReport fails BEFORE capturing.
 	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
 		RequestId: "wrong-kind-diag",
 		Base: &leapmuxv1.ArtifactAddress{

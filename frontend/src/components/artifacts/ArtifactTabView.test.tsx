@@ -17,6 +17,7 @@ import {
 import * as clipboard from '~/lib/clipboard'
 import * as fileDownload from '~/lib/fileDownload'
 import * as systemInfo from '~/lib/systemInfo'
+import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { parseArtifactLinkHash } from './artifactLinks'
 import { ArtifactTabView } from './ArtifactTabView'
@@ -91,7 +92,7 @@ describe('ArtifactTabView', () => {
     expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('opens structured delimited data from the Source view', async () => {
+  it('opens structured delimited preview from Source view without showing a duplicate Data pill', async () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'workers-csv', revisionId: 'table' },
       source: {
@@ -101,19 +102,12 @@ describe('ArtifactTabView', () => {
     const source = 'Name\nRunner A\n'
     const sourceBytes = new TextEncoder().encode(source)
     const tableBytes = toBinary(ArtifactTableDataSchema, create(ArtifactTableDataSchema, {
-      id: 'workers',
       title: 'Workers',
-      columns: [
-        { id: 'name', label: 'Name' },
-      ],
+      columns: ['Name'],
       rows: [
         {
           id: 'runner',
-          cells: [
-            {
-              value: { case: 'text', value: 'Runner A' },
-            },
-          ],
+          cells: ['Runner A'],
         },
       ],
     }))
@@ -156,10 +150,11 @@ describe('ArtifactTabView', () => {
     ))
 
     expect(await screen.findByText(/Runner A/)).toBeVisible()
-    fireEvent.click(screen.getByRole('radio', { name: 'Data' }))
+    expect(screen.queryByRole('radio', { name: 'Data' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
     expect(await screen.findByRole('table', { name: 'Workers' })).toBeVisible()
     expect(screen.getByRole('cell', { name: 'Runner A' })).toBeVisible()
-    expect(screen.getByRole('radio', { name: 'Data' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('copies a link to the connected Hub from a remote desktop', async () => {
@@ -747,7 +742,7 @@ describe('ArtifactTabView', () => {
     }))
   })
 
-  it('exports portable HTML from Source and Data views and shows a warning toast on failure', async () => {
+  it('exports portable HTML from Source and Preview views and shows a warning toast on failure', async () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'queue-csv', revisionId: 'export-rev' },
       source: {
@@ -756,19 +751,12 @@ describe('ArtifactTabView', () => {
     })
     const sourceBytes = new TextEncoder().encode('Name\nBuild\n')
     const tableBytes = toBinary(ArtifactTableDataSchema, create(ArtifactTableDataSchema, {
-      id: 'jobs',
       title: 'Jobs',
-      columns: [
-        { id: 'name', label: 'Name' },
-      ],
+      columns: ['Name'],
       rows: [
         {
           id: 'r1',
-          cells: [
-            {
-              value: { case: 'text', value: 'Build' },
-            },
-          ],
+          cells: ['Build'],
         },
       ],
     }))
@@ -822,8 +810,8 @@ describe('ArtifactTabView', () => {
     expect(decoded).toContain('script-src \'none\'')
     expect(decoded).toContain('<td>Build</td>')
 
-    // Also works when invoked from the Data tab.
-    fireEvent.click(screen.getByRole('radio', { name: 'Data' }))
+    // Also works when invoked from the Preview tab.
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
     fireEvent.click(screen.getByRole('button', { name: 'Export as HTML' }))
     await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(2))
 
@@ -1540,5 +1528,76 @@ describe('ArtifactTabView', () => {
     expect(workerArtifact.getArtifact).toHaveBeenCalledOnce()
     expect(screen.queryByRole('radio', { name: 'Source' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy source' })).toBeNull()
+  })
+
+  it('shows tooltips on clipped tab titles and renamed version titles', async () => {
+    const title = 'Architecture specification for distributed artifact synchronization'
+    const oldTitle = 'Initial architecture draft with a very long title'
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'clipped-doc', revisionId: 'rev-2' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const bytes = new TextEncoder().encode('# Architecture')
+    const rev2 = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'clipped-doc', revisionId: 'rev-2' },
+      title,
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 2n,
+      sourceSize: BigInt(bytes.length),
+    })
+    const rev1 = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'clipped-doc', revisionId: 'rev-1' },
+      title: oldTitle,
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 1n,
+      sourceSize: BigInt(bytes.length),
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: rev2, source: address.source },
+        { revision: rev1, source: address.source },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision: rev2, source: address.source },
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        viewMode="preview"
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { level: 2, name: title })
+    const titleSpan = screen.getByText(title)
+    const renamedSpan = screen.getByText(oldTitle)
+
+    vi.useFakeTimers()
+    try {
+      stubFitting(titleSpan)
+      expect(hoverForTooltip(titleSpan)).toBeNull()
+      stubClipped(titleSpan)
+      expect(hoverForTooltip(titleSpan)?.textContent).toBe(title)
+      unhoverTooltip(titleSpan)
+
+      stubFitting(renamedSpan)
+      expect(hoverForTooltip(renamedSpan)).toBeNull()
+      stubClipped(renamedSpan)
+      expect(hoverForTooltip(renamedSpan)?.textContent).toBe(oldTitle)
+      unhoverTooltip(renamedSpan)
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })

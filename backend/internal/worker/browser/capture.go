@@ -270,7 +270,7 @@ type ViewportShot struct {
 }
 
 // ViewportMatrixData holds the structured viewport captures collected by
-// Session.CaptureViewportMatrixImages for downstream HTML report assembly.
+// Session.CaptureViewportMatrixImages for downstream Markdown report assembly.
 type ViewportMatrixData struct {
 	Target  *leapmuxv1.BrowserTargetInfo
 	PageURL string
@@ -288,7 +288,7 @@ func defaultViewportMatrixPresets() []*leapmuxv1.BrowserViewport {
 // CaptureViewportMatrixImages resizes the target page through each requested
 // viewport, captures a screenshot at each size, restores the original viewport
 // under an uncanceled context, and returns structured image captures for
-// downstream HTML report assembly.
+// downstream Markdown report assembly.
 func (s *Session) CaptureViewportMatrixImages(
 	ctx context.Context,
 	pageID string,

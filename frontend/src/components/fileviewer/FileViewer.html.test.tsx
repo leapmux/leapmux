@@ -2,7 +2,7 @@ import type { FileViewMode } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, onCleanup } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
@@ -111,6 +111,35 @@ describe('FileViewer HTML', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(newMarkup))
     expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true')
     expect(workerFile.readFile).toHaveBeenCalledTimes(3)
+  })
+
+  it('preserves Source mode across Working HTML reloads and resets to Preview for a new file path', async () => {
+    vi.useFakeTimers()
+    const oldMarkup = '<p>old source</p>'
+    const newMarkup = '<p>updated source</p>'
+    const otherMarkup = '<p>other file</p>'
+    vi.mocked(workerFile.readFile)
+      .mockResolvedValueOnce(workingPreview(oldMarkup, 'v1'))
+      .mockResolvedValueOnce(workingPreview(newMarkup, 'v2'))
+      .mockResolvedValueOnce(workingPreview(newMarkup, 'v2'))
+      .mockResolvedValue(workingPreview(otherMarkup, 'v1'))
+    const [filePath, setFilePath] = createSignal('/repo/index.html')
+    render(() => <FileViewer workerId="w1" filePath={filePath()} visible />)
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true'))
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    expect(screen.getByRole('radio', { name: 'Source' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText(oldMarkup)).toBeVisible()
+
+    // A Working-file update reloads the bytes while staying in Source mode.
+    await vi.advanceTimersByTimeAsync(1000)
+    await waitFor(() => expect(screen.getByText(newMarkup)).toBeVisible())
+    expect(screen.getByRole('radio', { name: 'Source' })).toHaveAttribute('aria-checked', 'true')
+
+    // Opening a different HTML file resets back to Preview.
+    setFilePath('/repo/other.html')
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true'))
+    expect(screen.getByRole('status')).toHaveTextContent(otherMarkup)
   })
 
   it('keeps checking a visible Working file after it disappears', async () => {

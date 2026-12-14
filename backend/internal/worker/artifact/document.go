@@ -156,11 +156,11 @@ func validateText(kind leapmuxv1.ArtifactKind, data []byte, doc *Document) error
 		if err := protojson.Unmarshal(data, &chart); err != nil {
 			return invalid("invalid chart: %v", err)
 		}
-		if err := validateDecodedSize(&chart, "chart"); err != nil {
+		if err := validateDecodedChartSize(&chart); err != nil {
 			return err
 		}
 		doc.MediaType, doc.Inline = "application/json", true
-		return validateChart(&chart, "chart")
+		return validateChart(&chart)
 	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV:
 		_, err := ParseDelimitedTable(kind, data)
 		doc.MediaType, doc.Inline = "text/csv", true

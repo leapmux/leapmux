@@ -85,12 +85,12 @@ service WorkerBrowserService {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
   }
   // Builds a diagnostic report payload for a browser tab so cross-Worker
-  // callers can publish it as a report artifact.
+  // callers can publish it as a Markdown artifact.
   rpc CaptureBrowserReport(CaptureBrowserReportRequest) returns (CaptureBrowserReportResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_READ };
   }
   // Captures a multi-viewport screenshot matrix payload for a browser tab so
-  // cross-Worker callers can publish it as a report artifact.
+  // cross-Worker callers can publish it as a Markdown artifact.
   rpc CaptureBrowserViewportMatrix(CaptureBrowserViewportMatrixRequest) returns (CaptureBrowserViewportMatrixResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_BROWSER_WRITE };
   }

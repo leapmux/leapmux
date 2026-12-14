@@ -9,6 +9,7 @@ import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
+import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { installControllableResizeObserver, triggerResizeObservers } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
 import { ArtifactInline } from './ArtifactInline'
@@ -30,19 +31,12 @@ const publication: ArtifactPublicationRow = {
 
 function makeTableBytes(label: string, value: string) {
   return toBinary(ArtifactTableDataSchema, create(ArtifactTableDataSchema, {
-    id: 'data',
     title: 'Data',
-    columns: [
-      { id: 'col-1', label: 'Metric' },
-    ],
+    columns: ['Metric'],
     rows: [
       {
         id: 'row-1',
-        cells: [
-          {
-            value: { case: 'text', value: `${label} ${value}` },
-          },
-        ],
+        cells: [`${label} ${value}`],
       },
     ],
   }))
@@ -668,5 +662,45 @@ describe('ArtifactInline', () => {
 
     render(() => <ArtifactInline publication={browserPub} measure />)
     expect(screen.getByTestId('artifact-inline-browser-provenance')).toHaveTextContent('localhost:5173')
+  })
+
+  it('shows tooltips on clipped inline titles and summaries in live mode but skips Tooltip in measure mode', () => {
+    const longPub = {
+      ...publication,
+      inline: false,
+      title: 'Very long inline artifact title that truncates in narrow transcripts',
+      summary: 'Very long inline artifact summary that truncates in narrow transcripts',
+    }
+    const live = render(() => <ArtifactInline publication={longPub} />)
+    const titleSpan = screen.getByText(longPub.title)
+    const summarySpan = screen.getByText(longPub.summary)
+
+    vi.useFakeTimers()
+    try {
+      stubFitting(titleSpan)
+      expect(hoverForTooltip(titleSpan)).toBeNull()
+      stubClipped(titleSpan)
+      expect(hoverForTooltip(titleSpan)?.textContent).toBe(longPub.title)
+      unhoverTooltip(titleSpan)
+
+      stubFitting(summarySpan)
+      expect(hoverForTooltip(summarySpan)).toBeNull()
+      stubClipped(summarySpan)
+      expect(hoverForTooltip(summarySpan)?.textContent).toBe(longPub.summary)
+      unhoverTooltip(summarySpan)
+
+      live.unmount()
+
+      render(() => <ArtifactInline publication={longPub} measure />)
+      const measuredTitle = screen.getByText(longPub.title)
+      const measuredSummary = screen.getByText(longPub.summary)
+      stubClipped(measuredTitle)
+      expect(hoverForTooltip(measuredTitle)).toBeNull()
+      stubClipped(measuredSummary)
+      expect(hoverForTooltip(measuredSummary)).toBeNull()
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })

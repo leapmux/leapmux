@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"unicode/utf8"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -44,12 +43,9 @@ func ParseDelimitedTable(kind leapmuxv1.ArtifactKind, data []byte) (*leapmuxv1.A
 			contracts.MaxArtifactDelimitedColumns+1, contracts.MaxArtifactDelimitedColumns)
 	}
 
-	table := &leapmuxv1.ArtifactTableData{Id: "data", Title: "Data"}
-	for index, label := range header {
-		table.Columns = append(table.Columns, &leapmuxv1.ArtifactTableColumn{
-			Id:    "col-" + strconv.Itoa(index+1),
-			Label: label,
-		})
+	table := &leapmuxv1.ArtifactTableData{
+		Title:   "Data",
+		Columns: append([]string(nil), header...),
 	}
 	for record := 1; ; record++ {
 		cells, err := reader.Read()
@@ -70,15 +66,9 @@ func ParseDelimitedTable(kind leapmuxv1.ArtifactKind, data []byte) (*leapmuxv1.A
 			field := contracts.MaxArtifactDelimitedCells - (record-1)*len(header) + 1
 			return nil, invalid("delimited record %d, field %d: exceeds the limit of %d cells", record+1, field, contracts.MaxArtifactDelimitedCells)
 		}
-		row := &leapmuxv1.ArtifactTableRow{
+		table.Rows = append(table.Rows, &leapmuxv1.ArtifactTableRow{
 			Id:    fmt.Sprintf("row-%d", record),
-			Cells: make([]*leapmuxv1.ArtifactTableCell, 0, len(cells)),
-		}
-		for _, cell := range cells {
-			row.Cells = append(row.Cells, &leapmuxv1.ArtifactTableCell{
-				Value: &leapmuxv1.ArtifactTableCell_Text{Text: cell},
-			})
-		}
-		table.Rows = append(table.Rows, row)
+			Cells: append([]string(nil), cells...),
+		})
 	}
 }

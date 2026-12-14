@@ -26,14 +26,12 @@ func TestParseDelimitedTablePreservesText(t *testing.T) {
 			input += "0001" + tc.sep + "\"one" + tc.sep + "two\r\n\"\"three\"\"\"" + tc.sep + "=1+2\r\n"
 			table, err := ParseDelimitedTable(tc.kind, []byte(input))
 			require.NoError(t, err)
-			assert.Equal(t, "col-1", table.Columns[0].Id)
-			assert.Equal(t, "Label", table.Columns[1].Label)
-			assert.Empty(t, table.Columns[2].Label)
+			assert.Equal(t, []string{"Label", "Label", ""}, table.Columns)
 			require.Len(t, table.Rows, 1)
 			assert.Equal(t, "row-1", table.Rows[0].Id)
-			assert.Equal(t, "0001", table.Rows[0].Cells[0].GetText())
-			assert.Equal(t, "one"+tc.sep+"two\n\"three\"", table.Rows[0].Cells[1].GetText())
-			assert.Equal(t, "=1+2", table.Rows[0].Cells[2].GetText())
+			assert.Equal(t, "0001", table.Rows[0].Cells[0])
+			assert.Equal(t, "one"+tc.sep+"two\n\"three\"", table.Rows[0].Cells[1])
+			assert.Equal(t, "=1+2", table.Rows[0].Cells[2])
 		})
 	}
 }

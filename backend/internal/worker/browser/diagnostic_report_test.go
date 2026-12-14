@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -203,8 +204,9 @@ func TestBuildDiagnosticReportCapsRowsCellsAndScreenshotBytes(t *testing.T) {
 	assert.Equal(t, "jpeg", allShots[0].Format)
 	assert.Less(t, allShots[1].Clip.Scale, allShots[0].Clip.Scale)
 
-	assert.LessOrEqual(t, utf8.RuneCountInString(report.Title), contracts.MaxArtifactTitleChars)
 	md := string(report.Markdown)
+	firstLine, _, _ := strings.Cut(md, "\n")
+	assert.LessOrEqual(t, utf8.RuneCountInString(strings.TrimPrefix(firstLine, "# ")), contracts.MaxArtifactTitleChars)
 	assert.Contains(t, md, fmt.Sprintf("## Console (%d)", consoleRingSize))
 	assert.Contains(t, md, fmt.Sprintf("## Network (%d)", networkRingSize))
 	assert.Contains(t, md, fmt.Sprintf("## Activity (%d)", contracts.MaxArtifactRows-consoleRingSize-networkRingSize))
@@ -215,7 +217,14 @@ func TestBuildDiagnosticReportCapsRowsCellsAndScreenshotBytes(t *testing.T) {
 	// Oversized console message is truncated to cellCap.
 	assert.Contains(t, md, strings.Repeat("m", cellCap)+" |")
 	assert.NotContains(t, md, strings.Repeat("m", cellCap+1))
-	assert.Contains(t, md, "](data:image/jpeg;base64,")
+	const jpegPrefix = "](data:image/jpeg;base64,"
+	_, rest, ok := strings.Cut(md, jpegPrefix)
+	require.True(t, ok, "expected embedded JPEG data URI in diagnostic report")
+	b64, _, ok := strings.Cut(rest, ")")
+	require.True(t, ok, "expected closing parenthesis after embedded JPEG data URI")
+	decodedShot, err := base64.StdEncoding.DecodeString(b64)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(decodedShot), diagnosticScreenshotMaxBytes)
 }
 
 func TestCaptureViewportMatrix_DefaultsValidationAndRestore(t *testing.T) {
@@ -621,16 +630,16 @@ func TestDiagnosticReportAndViewportMatrixStripNULFromTitle(t *testing.T) {
 	diagReport, target, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{})
 	require.NoError(t, err)
 	assert.NotContains(t, target.GetTitle(), "\x00")
-	assert.NotContains(t, diagReport.Title, "\x00")
-	assert.Contains(t, diagReport.Title, "AppTitle")
+	assert.NotContains(t, string(diagReport.Markdown), "\x00")
+	assert.Contains(t, string(diagReport.Markdown), "# AppTitle")
 
 	matrixReport, matrixTarget, err := captureViewportMatrixForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserViewportMatrixQuery{
 		Viewports: []*leapmuxv1.BrowserViewport{{Width: 800, Height: 600, DeviceScaleFactor: 1}},
 	})
 	require.NoError(t, err)
 	assert.NotContains(t, matrixTarget.GetTitle(), "\x00")
-	assert.NotContains(t, matrixReport.Title, "\x00")
-	assert.Contains(t, matrixReport.Title, "AppTitle")
+	assert.NotContains(t, string(matrixReport.Markdown), "\x00")
+	assert.Contains(t, string(matrixReport.Markdown), "# AppTitle")
 
 	assert.Equal(t, "SaveButton", axText(&accessibility.Value{
 		Type:  accessibility.ValueTypeString,

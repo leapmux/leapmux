@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -779,11 +780,15 @@ func TestBrowserTerminalUploads(t *testing.T) {
 
 func TestBrowserErrorCode(t *testing.T) {
 	t.Parallel()
+	_, artifactErr := artifact.BuildBrowserViewportMatrixReport(artifact.BrowserViewportMatrixInput{})
+	require.Error(t, artifactErr)
 	for _, tc := range []struct {
 		err  error
 		code codes.Code
 	}{
 		{&browser.ArgumentError{Message: "x"}, codes.InvalidArgument},
+		{artifactErr, codes.InvalidArgument},
+		{fmt.Errorf("assemble report: %w", artifactErr), codes.InvalidArgument},
 		{browser.ErrURLNotAllowed, codes.InvalidArgument},
 		{&browser.NotFoundError{Message: "x"}, codes.NotFound},
 		{browser.ErrStaleRef, codes.NotFound},

@@ -455,8 +455,5 @@ export const sectionRowWorkerBadge = style([
 export const sectionRowMeta = style({
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
   fontVariantNumeric: 'tabular-nums',
 })

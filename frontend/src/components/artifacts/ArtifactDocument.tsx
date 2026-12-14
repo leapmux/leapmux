@@ -16,7 +16,7 @@ import { ArtifactPdf } from './ArtifactPdf'
 import { ArtifactRaster } from './ArtifactRaster'
 import { inspectArtifactRaster } from './artifactRasterSource'
 import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
-import { artifactMarkdownViewContext, artifactViewState } from './artifactViewState'
+import { artifactViewState } from './artifactViewState'
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
@@ -27,6 +27,8 @@ export function artifactSourceText(bytes: Uint8Array): string {
 // Pick a fence longer than any sequence in the source so the document remains
 // one diagram or carousel even when its text includes an example fence.
 export function fencedArtifactMarkdown(language: 'mermaid' | 'carousel', source: string): string {
+  if (/^\s*(?:`{3,}|~{3,})/.test(source))
+    return source
   let length = 3
   for (const marker of source.matchAll(/`+/g))
     length = Math.max(length, marker[0].length + 1)
@@ -55,9 +57,7 @@ function documentValue(body: ArtifactBody) {
         : 'carousel'
       return {
         kind: 'markdown',
-        value: /^\s*(?:`{3,}|~{3,})/.test(source)
-          ? source
-          : fencedArtifactMarkdown(lang, source),
+        value: fencedArtifactMarkdown(lang, source),
       } as const
     }
     case ArtifactKind.TABLE:
@@ -93,14 +93,7 @@ export function readArtifactDocument(body: ArtifactBody): ArtifactDocumentValue 
 }
 
 export function artifactDocumentHasData(document: ArtifactDocumentValue | undefined): boolean {
-  switch (document?.kind) {
-    case 'table':
-      return true
-    case 'chart':
-      return chartHasData(document.value)
-    default:
-      return false
-  }
+  return document?.kind === 'chart' && chartHasData(document.value)
 }
 
 export function ArtifactDocument(props: {
@@ -138,7 +131,10 @@ export function ArtifactDocument(props: {
               <MarkdownText
                 text={markdown().value}
                 context={{
-                  ...artifactMarkdownViewContext(view(), 'document', props.readiness),
+                  blockKeyPrefix: 'document:',
+                  getBlockUiState: key => view().getMarkdownBlockState(key),
+                  setBlockUiState: (key, value) => view().setMarkdownBlockState(key, value),
+                  readiness: props.readiness,
                   sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
                 }}
               />

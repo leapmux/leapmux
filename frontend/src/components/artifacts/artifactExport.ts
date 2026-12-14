@@ -99,8 +99,8 @@ function escapeGfmCell(text: string): string {
 export function copyGfmTable(table: ArtifactTableData): string {
   const row = (cells: readonly string[]) => `| ${cells.map(escapeGfmCell).join(' | ')} |`
   return [
-    row(table.columns.map(column => column.label)),
+    row(table.columns),
     row(table.columns.map(() => '---')),
-    ...table.rows.map(item => row(table.columns.map((_, index) => String(item.cells[index]?.value.value ?? '')))),
+    ...table.rows.map(item => row(table.columns.map((_, index) => item.cells[index] ?? ''))),
   ].join('\n')
 }

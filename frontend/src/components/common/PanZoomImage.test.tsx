@@ -28,9 +28,11 @@ describe('PanZoomImage', () => {
     // Must never mount inline SVG content into the document (only toolbar icons are SVGs).
     expect(img.closest('[data-panzoom-surface]')?.querySelector('svg')).toBeNull()
     expect(view.container.querySelector('.custom-panzoom-pane')).not.toBeNull()
-    // Checkerboard lives on the unscaled stage rather than on the scaled <img>.
+    // Checkerboard lives on the unscaled stage rather than on the scaled <img>;
+    // the <img> keeps only a lightweight frame border.
     expect(view.container.querySelector('[data-panzoom-stage]')).toHaveClass(panZoomStyles.stageCheckerboard)
-    expect(img.className).toBe('')
+    expect(img).toHaveClass(panZoomStyles.imageFrame)
+    expect(img).not.toHaveClass(panZoomStyles.stageCheckerboard)
 
     // Simulate WebKit/jsdom reporting zero natural dimensions for a viewBox-only SVG.
     Object.defineProperty(img, 'naturalWidth', { value: 0, configurable: true })

@@ -70,15 +70,23 @@ function resolvePaddingAxes(padding: ViewportPadding | number): { padX: number, 
   return { padX, padY }
 }
 
+function normalizeLayerCount(layerCount?: number): number {
+  return isPositiveFinite(layerCount) && layerCount > 1
+    ? layerCount
+    : 1
+}
+
 /**
  * Return the active `[min, max]` zoom limits, widened to include `fitScale`
- * when valid and capped for large `contentSize` / high `devicePixelRatio` so
- * the scaled composited layer stays within GPU memory limits.
+ * when valid and capped for large `contentSize`, high `devicePixelRatio`, and
+ * stacked `layerCount` so the scaled composited backing store stays within GPU
+ * memory limits.
  */
 export function effectiveZoomRange(
   fitScale?: number | null,
   contentSize?: Size2D | null,
   devicePixelRatio = 1,
+  layerCount = 1,
 ): ZoomRange {
   const min = isPositiveFinite(fitScale)
     ? Math.min(ZOOM_MIN, fitScale)
@@ -90,10 +98,11 @@ export function effectiveZoomRange(
     const dpr = isPositiveFinite(devicePixelRatio) && devicePixelRatio > 1
       ? devicePixelRatio
       : 1
-    const maxByDim = MAX_SCALED_LAYER_DIMENSION_PX / (Math.max(contentSize.w, contentSize.h) * dpr)
-    const maxByArea = Math.sqrt(MAX_SCALED_LAYER_PIXELS / (contentSize.w * contentSize.h * dpr * dpr))
+    const layers = normalizeLayerCount(layerCount)
+    const maxByDim = MAX_SCALED_LAYER_DIMENSION_PX / Math.max(contentSize.w, contentSize.h) / dpr
+    const maxByArea = Math.sqrt(MAX_SCALED_LAYER_PIXELS / layers / contentSize.w / contentSize.h) / dpr
     const safeMax = Math.min(maxByDim, maxByArea)
-    if (isPositiveFinite(safeMax)) {
+    if (Number.isFinite(safeMax) && safeMax >= 0) {
       const floor = isPositiveFinite(fitScale)
         ? Math.max(min, fitScale)
         : min
@@ -113,17 +122,21 @@ export function clampZoomScale(scale: number, minScale = ZOOM_MIN, maxScale = ZO
 }
 
 /** Format the active zoom mode for the toolbar percentage readout. */
-export function zoomLabel(mode: ZoomMode, fitScale?: number | null): string {
+export function zoomLabel(mode: ZoomMode, fitScale?: number | null, zoomRange?: ZoomRange | null): string {
   if (mode === 'fit') {
     if (isPositiveFinite(fitScale))
       return `${Number.parseFloat((fitScale * 100).toFixed(1))}%`
     return 'Fit'
   }
-  if (mode === 'actual')
-    return '100%'
-  if (!Number.isFinite(mode))
+  const raw = mode === 'actual'
+    ? 1
+    : mode
+  if (!Number.isFinite(raw))
     return 'Fit'
-  return `${Math.round(mode * 100)}%`
+  const display = zoomRange
+    ? clampZoomScale(raw, zoomRange.min, zoomRange.max)
+    : raw
+  return `${Math.round(display * 100)}%`
 }
 
 function stepZoom(
@@ -132,18 +145,19 @@ function stepZoom(
   fitScale?: number | null,
   contentSize?: Size2D | null,
   devicePixelRatio = 1,
+  layerCount = 1,
 ): ZoomMode {
+  const { min, max } = effectiveZoomRange(fitScale, contentSize, devicePixelRatio, layerCount)
   const rawScale = current === 'fit'
     ? (isPositiveFinite(fitScale)
         ? fitScale
         : 1)
     : current === 'actual'
-      ? 1
+      ? clampZoomScale(1, min, max)
       : current
   const scale = Number.isFinite(rawScale)
-    ? rawScale
-    : 1
-  const { min, max } = effectiveZoomRange(fitScale, contentSize, devicePixelRatio)
+    ? Math.min(rawScale, max)
+    : clampZoomScale(1, min, max)
   const next = Math.round((scale + delta) * 100) / 100
   return clampZoomScale(next, min, max)
 }
@@ -154,8 +168,9 @@ export function zoomIn(
   fitScale?: number | null,
   contentSize?: Size2D | null,
   devicePixelRatio = 1,
+  layerCount = 1,
 ): ZoomMode {
-  return stepZoom(current, ZOOM_STEP, fitScale, contentSize, devicePixelRatio)
+  return stepZoom(current, ZOOM_STEP, fitScale, contentSize, devicePixelRatio, layerCount)
 }
 
 /** Step zoom down by `ZOOM_STEP`, rounding away binary float drift. */
@@ -164,8 +179,9 @@ export function zoomOut(
   fitScale?: number | null,
   contentSize?: Size2D | null,
   devicePixelRatio = 1,
+  layerCount = 1,
 ): ZoomMode {
-  return stepZoom(current, -ZOOM_STEP, fitScale, contentSize, devicePixelRatio)
+  return stepZoom(current, -ZOOM_STEP, fitScale, contentSize, devicePixelRatio, layerCount)
 }
 
 /** Normalize a `WheelEvent` delta into CSS pixels across pixel, line, and page modes. */

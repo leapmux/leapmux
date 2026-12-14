@@ -10,7 +10,7 @@ import { copyTextToClipboard } from '~/lib/clipboard'
 import { copyGfmTable } from './artifactExport'
 import { artifactActionGhost, artifactActionOutline } from './artifacts.css'
 import { ArtifactTable } from './ArtifactTable'
-import { artifactViewKey, artifactViewState } from './artifactViewState'
+import { artifactViewState } from './artifactViewState'
 import { parseDelimitedTable } from './parseDelimitedTable'
 import { useArtifactBody } from './useArtifactBody'
 
@@ -70,8 +70,8 @@ export function ArtifactDelimitedTable(props: {
     <>
       <ArtifactTable
         table={props.table}
-        sort={view().state.sorts[artifactViewKey(props.table.id)]}
-        onSort={sort => view().setState('sorts', artifactViewKey(props.table.id), sort)}
+        sort={view().state.tableSort}
+        onSort={sort => view().setState('tableSort', sort)}
         inline={props.inline}
         nonInteractive={props.nonInteractive}
       />

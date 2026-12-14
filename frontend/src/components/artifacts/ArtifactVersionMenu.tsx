@@ -1,6 +1,7 @@
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import Check from 'lucide-solid/icons/check'
 import { For, Show } from 'solid-js'
+import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { formatCompactAge, formatLocalDateTime } from '~/lib/dateFormat'
@@ -106,7 +107,7 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
                         </Show>
                       </span>
                       <Show when={renamedTitle()}>
-                        {title => <span class={artifactVersionOptionTitle}>{title()}</span>}
+                        {title => <ClippedText class={artifactVersionOptionTitle} text={title()} />}
                       </Show>
                       <Show when={summary()}>
                         {text => <span class={artifactVersionOptionSummary}>{text()}</span>}

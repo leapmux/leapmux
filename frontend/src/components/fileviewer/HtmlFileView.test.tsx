@@ -13,6 +13,19 @@ vi.mock('~/components/common/Toast', () => ({
 let latestOnAnchorHandle: ((handle: HtmlPreviewAnchorHandle) => void) | undefined
 let latestTextTarget: FileNavigationTarget | undefined
 let latestTextConsume: ((nonce: number) => void) | undefined
+let previewMountCount = 0
+let parse5CallCount = 0
+
+vi.mock('parse5', async () => {
+  const actual = await vi.importActual<typeof import('parse5')>('parse5')
+  return {
+    ...actual,
+    parse: (...args: Parameters<typeof actual.parse>) => {
+      parse5CallCount += 1
+      return actual.parse(...args)
+    },
+  }
+})
 
 vi.mock('~/components/artifacts/ArtifactHtmlPreview', async () => {
   const actual = await vi.importActual<typeof import('~/components/artifacts/ArtifactHtmlPreview')>('~/components/artifacts/ArtifactHtmlPreview')
@@ -23,6 +36,7 @@ vi.mock('~/components/artifacts/ArtifactHtmlPreview', async () => {
       visible: boolean
       onAnchorHandle?: (handle: HtmlPreviewAnchorHandle) => void
     }) => {
+      previewMountCount += 1
       createEffect(() => {
         latestOnAnchorHandle = props.onAnchorHandle
       })
@@ -74,6 +88,8 @@ afterEach(() => {
   latestOnAnchorHandle = undefined
   latestTextTarget = undefined
   latestTextConsume = undefined
+  previewMountCount = 0
+  parse5CallCount = 0
 })
 
 describe('HtmlFileView', () => {
@@ -363,7 +379,9 @@ describe('HtmlFileView', () => {
     expect(onConsumed).toHaveBeenCalledWith(2)
     expect(screen.getByRole('radio', { name: 'Preview' })).toBeChecked()
 
-    // Source-only `<a name="legacy">` switches to Source instead of warning `Anchor not found`.
+    // Source-only `<a name="legacy">` switches to Source instead of warning `Anchor not found`,
+    // and reuses the single parse5 lookup instead of parsing the HTML document twice.
+    parse5CallCount = 0
     setTarget({ fragment: 'legacy', nonce: 3 })
     expect(showWarnToastMock).toHaveBeenCalledTimes(1)
     expect(onConsumed).not.toHaveBeenCalledWith(3)
@@ -372,6 +390,7 @@ describe('HtmlFileView', () => {
       lineRange: { startLine: 2, endLine: 2 },
       nonce: 3,
     })
+    expect(parse5CallCount).toBe(1)
 
     // Pure `lineRange` target in Preview switches to Source immediately even while handle is `'loading'`.
     fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
@@ -392,5 +411,27 @@ describe('HtmlFileView', () => {
     expect(onConsumed).not.toHaveBeenCalledWith(5)
     expect(screen.getByRole('radio', { name: 'Source' })).toBeChecked()
     expect(latestTextTarget).toEqual({ fragment: 'L2', nonce: 5 })
+  })
+
+  it('opens directly in Source without mounting ArtifactHtmlPreview when given a pure lineRange target', () => {
+    const html = new TextEncoder().encode('<p>Line 1</p>\n<p>Line 2</p>')
+    render(() => (
+      <HtmlFileView
+        bytes={html}
+        totalSize={html.length}
+        filePath="/work/doc.html"
+        visible
+        navigationTarget={{
+          lineRange: { startLine: 2, endLine: 2 },
+          nonce: 1,
+        }}
+      />
+    ))
+    expect(previewMountCount).toBe(0)
+    expect(screen.getByRole('radio', { name: 'Source' })).toBeChecked()
+    expect(latestTextTarget).toEqual({
+      lineRange: { startLine: 2, endLine: 2 },
+      nonce: 1,
+    })
   })
 })

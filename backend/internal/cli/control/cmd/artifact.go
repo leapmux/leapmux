@@ -237,12 +237,12 @@ func resolveArtifactHead(
 	call func(ctx context.Context, method string, req, resp proto.Message) error,
 	artifactID string,
 	source *leapmuxv1.ArtifactSource,
-) (string, leapmuxv1.ArtifactKind, error) {
+) (string, error) {
 	head, err := resolveArtifactHeadRevision(ctx, call, artifactID, source)
 	if err != nil {
-		return "", leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
+		return "", err
 	}
-	return head.GetRef().GetRevisionId(), head.GetKind(), nil
+	return head.GetRef().GetRevisionId(), nil
 }
 
 func resolveArtifactHeadRevision(
@@ -678,7 +678,7 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 	ctx, cancel := rpcDeadline(inv.Context)
 	defer cancel()
 	if base != nil && base.GetRef().GetRevisionId() == "" {
-		headID, _, headErr := resolveArtifactHead(ctx, func(ctx context.Context, method string, req, resp proto.Message) error {
+		headID, headErr := resolveArtifactHead(ctx, func(ctx context.Context, method string, req, resp proto.Message) error {
 			return callInnerRPC(ctx, peer, "", method, req, resp)
 		}, base.GetRef().GetArtifactId(), base.GetSource())
 		if headErr != nil {
@@ -782,7 +782,7 @@ func runArtifactGet(inv *cli.Invocation) (any, error) {
 	var data []byte
 	if err := withArtifactWorker(inv, func(ctx context.Context, worker workerCall) error {
 		if address.GetRef().GetRevisionId() == "" {
-			headID, _, headErr := resolveArtifactHead(ctx, worker.Call, address.GetRef().GetArtifactId(), address.GetSource())
+			headID, headErr := resolveArtifactHead(ctx, worker.Call, address.GetRef().GetArtifactId(), address.GetSource())
 			if headErr != nil {
 				return headErr
 			}

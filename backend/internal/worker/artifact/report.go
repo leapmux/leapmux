@@ -21,10 +21,9 @@ const (
 )
 
 // BrowserMarkdownReport holds a generated self-contained Markdown artifact
-// along with its default title and summary metadata.
+// along with its summary metadata.
 type BrowserMarkdownReport struct {
 	Markdown []byte
-	Title    string
 	Summary  string
 }
 
@@ -60,19 +59,89 @@ type BrowserViewportMatrixInput struct {
 }
 
 type markdownTableSection struct {
-	title   string
-	headers []string
-	rows    [][]string
+	title       string
+	headerBlock string
+	rows        []string
+	totalRows   int
+	rowsBytes   int
 }
 
-func (s *markdownTableSection) estimatedBytes() int {
-	total := 0
-	for _, row := range s.rows {
-		for _, cell := range row {
-			total += len(cell) + 4
-		}
+func newMarkdownTableSection(title string, headers []string, rawRows [][]string) *markdownTableSection {
+	var hdr bytes.Buffer
+	writeMarkdownTableRow(&hdr, headers)
+	hdr.WriteByte('|')
+	for range headers {
+		hdr.WriteString(" --- |")
 	}
-	return total
+	hdr.WriteByte('\n')
+
+	rendered := make([]string, 0, len(rawRows))
+	total := 0
+	var rowBuf bytes.Buffer
+	for _, row := range rawRows {
+		rowBuf.Reset()
+		writeMarkdownTableRow(&rowBuf, row)
+		line := rowBuf.String()
+		rendered = append(rendered, line)
+		total += len(line)
+	}
+	return &markdownTableSection{
+		title:       title,
+		headerBlock: hdr.String(),
+		rows:        rendered,
+		totalRows:   len(rendered),
+		rowsBytes:   total,
+	}
+}
+
+func (s *markdownTableSection) countLabel() string {
+	if len(s.rows) < s.totalRows {
+		return fmt.Sprintf("%d of %d", len(s.rows), s.totalRows)
+	}
+	return strconv.Itoa(len(s.rows))
+}
+
+func (s *markdownTableSection) omittedBody() string {
+	return fmt.Sprintf("%d entries omitted to fit size limit.\n\n", s.totalRows)
+}
+
+func (s *markdownTableSection) exactBytes() int {
+	// "## <title> (<count>)\n\n"
+	n := len("## ") + len(s.title) + len(" (") + len(s.countLabel()) + len(")\n\n")
+	if len(s.rows) == 0 {
+		if s.totalRows > 0 {
+			return n + len(s.omittedBody())
+		}
+		return n + len("No entries.\n\n")
+	}
+	// headerBlock + rows + "\n"
+	return n + len(s.headerBlock) + s.rowsBytes + 1
+}
+
+type markdownImageSection struct {
+	heading string
+	mime    string
+	data    []byte
+	alt     string
+	caption string
+}
+
+func newMarkdownImageSection(heading, mime string, data []byte, alt, caption string) markdownImageSection {
+	return markdownImageSection{
+		heading: escapeMarkdownInline(heading),
+		mime:    mime,
+		data:    data,
+		alt:     escapeMarkdownImageAlt(alt),
+		caption: escapeMarkdownInline(caption),
+	}
+}
+
+func (s markdownImageSection) exactBytes() int {
+	// "## <heading>\n\n![<alt>](data:<mime>;base64,<b64>)\n\n<caption>\n\n"
+	return len("## ") + len(s.heading) + len("\n\n![") + len(s.alt) +
+		len("](data:") + len(s.mime) + len(";base64,") +
+		base64.StdEncoding.EncodedLen(len(s.data)) +
+		len(")\n\n") + len(s.caption) + len("\n\n")
 }
 
 // BuildBrowserDiagnosticReport assembles a self-contained Markdown diagnostic
@@ -185,21 +254,9 @@ func buildBrowserDiagnosticReport(in BrowserDiagnosticInput, maxBytes int) (Brow
 	}
 
 	tables := []*markdownTableSection{
-		{
-			title:   "Console",
-			headers: []string{"Level", "Time", "Message", "Source"},
-			rows:    consoleRows,
-		},
-		{
-			title:   "Network",
-			headers: []string{"Status", "Method", "URL", "Type", "Duration (ms)", "Bytes", "Failure"},
-			rows:    networkRows,
-		},
-		{
-			title:   "Activity",
-			headers: []string{"Time", "Actor", "Command", "Target", "Result"},
-			rows:    activityRows,
-		},
+		newMarkdownTableSection("Console", []string{"Level", "Time", "Message", "Source"}, consoleRows),
+		newMarkdownTableSection("Network", []string{"Status", "Method", "URL", "Type", "Duration (ms)", "Bytes", "Failure"}, networkRows),
+		newMarkdownTableSection("Activity", []string{"Time", "Actor", "Command", "Target", "Result"}, activityRows),
 	}
 
 	title := "Browser diagnostic report"
@@ -213,97 +270,73 @@ func buildBrowserDiagnosticReport(in BrowserDiagnosticInput, maxBytes int) (Brow
 	summary := strings.TrimSpace(truncateReportRunes(stripReportNUL(summaryText), contracts.MaxArtifactSummaryChars))
 
 	var (
-		shotBytes   []byte
-		shotMIME    string
-		shotAlt     string
-		shotCaption string
+		shotSection markdownImageSection
+		hasImage    bool
 	)
 	if shot := in.Screenshot; shot != nil && len(shot.GetImage()) > 0 {
 		mimeType, err := inspectRaster(shot.GetImage())
 		if err != nil {
 			return BrowserMarkdownReport{}, fmt.Errorf("diagnostic screenshot: %w", err)
 		}
-		shotBytes = shot.GetImage()
-		shotMIME = mimeType
 		alt := "Diagnostic screenshot"
 		caption := fmt.Sprintf("Captured %dx%d", shot.GetWidth(), shot.GetHeight())
 		if sanitizedPageURL != "" {
 			alt = "Diagnostic screenshot of " + sanitizedPageURL
 			caption = fmt.Sprintf("Captured at %s (%dx%d)", sanitizedPageURL, shot.GetWidth(), shot.GetHeight())
 		}
-		shotAlt = truncateReportRunes(alt, maxMarkdownImageAlt)
-		shotCaption = truncateReportRunes(caption, maxMarkdownImageCaption)
+		shotSection = newMarkdownImageSection(
+			"Page screenshot",
+			mimeType,
+			shot.GetImage(),
+			truncateReportRunes(alt, maxMarkdownImageAlt),
+			truncateReportRunes(caption, maxMarkdownImageCaption),
+		)
+		hasImage = true
 	}
+
+	var prefix bytes.Buffer
+	writeMarkdownReportHeader(&prefix, escapeMarkdownInline(title), escapeMarkdownInline(summary))
+	prefix.WriteString("| Metric | Value |\n| --- | --- |\n")
+	writeMarkdownTableRow(&prefix, []string{"Viewport", vpLabel})
+	writeMarkdownTableRow(&prefix, []string{"Console errors", strconv.Itoa(errorCount)})
+	writeMarkdownTableRow(&prefix, []string{"Failed requests", strconv.Itoa(failedCount)})
+	writeMarkdownTableRow(&prefix, []string{"Actions", strconv.Itoa(len(activityEntries))})
+	prefix.WriteByte('\n')
 
 	trimLargestTable := func() bool {
 		var largest *markdownTableSection
-		largestBytes := 0
 		for _, tbl := range tables {
 			if len(tbl.rows) == 0 {
 				continue
 			}
-			if n := tbl.estimatedBytes(); largest == nil || n > largestBytes {
+			if largest == nil || tbl.rowsBytes > largest.rowsBytes {
 				largest = tbl
-				largestBytes = n
 			}
 		}
 		if largest == nil {
 			return false
 		}
 		keep := len(largest.rows) / 2
-		largest.rows = largest.rows[len(largest.rows)-keep:]
+		drop := len(largest.rows) - keep
+		for _, row := range largest.rows[:drop] {
+			largest.rowsBytes -= len(row)
+		}
+		largest.rows = largest.rows[drop:]
 		return true
 	}
 
-	renderDoc := func(includeImage bool) []byte {
-		var buf bytes.Buffer
-		buf.WriteString("# ")
-		buf.WriteString(escapeMarkdownSingleLine(title))
-		buf.WriteString("\n\n")
-		buf.WriteString(escapeMarkdownSingleLine(summary))
-		buf.WriteString("\n\n")
-
-		buf.WriteString("| Metric | Value |\n| --- | --- |\n")
-		writeMarkdownTableRow(&buf, []string{"Viewport", vpLabel})
-		writeMarkdownTableRow(&buf, []string{"Console errors", strconv.Itoa(errorCount)})
-		writeMarkdownTableRow(&buf, []string{"Failed requests", strconv.Itoa(failedCount)})
-		writeMarkdownTableRow(&buf, []string{"Actions", strconv.Itoa(len(activityEntries))})
-		buf.WriteByte('\n')
-
-		if includeImage && len(shotBytes) > 0 {
-			buf.WriteString("## Page screenshot\n\n")
-			writeMarkdownDataImage(&buf, shotMIME, shotBytes, shotAlt)
-			buf.WriteString("\n\n")
-			buf.WriteString(escapeMarkdownSingleLine(shotCaption))
-			buf.WriteString("\n\n")
-		}
-
-		for _, tbl := range tables {
-			writeMarkdownTableSection(&buf, tbl)
-		}
-		return buf.Bytes()
-	}
-
-	// Trim tables before base64-encoding a large screenshot so large captures
-	// avoid repeated base64 passes.
-	if len(shotBytes) > 0 {
-		imgOverhead := base64.StdEncoding.EncodedLen(len(shotBytes)) + len(shotMIME) + len(shotAlt) + len(shotCaption) + 64
-		for {
-			rawNoImage := renderDoc(false)
-			if len(rawNoImage)+imgOverhead <= maxBytes {
-				break
-			}
-			if !trimLargestTable() {
-				break
-			}
-		}
-	}
-
-	includeImage := len(shotBytes) > 0
+	includeImage := hasImage
+	totalBytes := 0
 	for {
-		raw := renderDoc(includeImage)
-		if len(raw) <= maxBytes {
-			return BrowserMarkdownReport{Markdown: raw, Title: title, Summary: summary}, nil
+		totalBytes = prefix.Len()
+		if includeImage {
+			totalBytes += shotSection.exactBytes()
+		}
+		for _, tbl := range tables {
+			totalBytes += tbl.exactBytes()
+		}
+		if totalBytes <= maxBytes {
+			break
 		}
 		if trimLargestTable() {
 			continue
@@ -312,14 +345,24 @@ func buildBrowserDiagnosticReport(in BrowserDiagnosticInput, maxBytes int) (Brow
 			includeImage = false
 			continue
 		}
-		return BrowserMarkdownReport{}, fmt.Errorf("diagnostic report exceeds %d bytes even after trimming", maxBytes)
+		return BrowserMarkdownReport{}, invalid("diagnostic report exceeds %d bytes even after trimming", maxBytes)
 	}
+
+	var buf bytes.Buffer
+	buf.Grow(totalBytes)
+	buf.Write(prefix.Bytes())
+	if includeImage {
+		writeMarkdownImageSection(&buf, shotSection)
+	}
+	for _, tbl := range tables {
+		writeMarkdownTableSection(&buf, tbl)
+	}
+	return BrowserMarkdownReport{Markdown: buf.Bytes(), Summary: summary}, nil
 }
 
 // BuildBrowserViewportMatrixReport assembles a multi-viewport self-contained
 // Markdown document, enforces MaxBrowserViewportMatrixCount and
-// MaxArtifactMarkupBytes, and returns the Markdown plus default title and
-// summary.
+// MaxArtifactMarkupBytes, and returns the Markdown plus summary metadata.
 func BuildBrowserViewportMatrixReport(in BrowserViewportMatrixInput) (BrowserMarkdownReport, error) {
 	return buildBrowserViewportMatrixReport(in, contracts.MaxArtifactMarkupBytes)
 }
@@ -332,15 +375,7 @@ func buildBrowserViewportMatrixReport(in BrowserViewportMatrixInput, maxBytes in
 		return BrowserMarkdownReport{}, invalid("viewport matrix report accepts at most %d viewports", MaxBrowserViewportMatrixCount)
 	}
 
-	type encodedShot struct {
-		heading string
-		mime    string
-		data    []byte
-		alt     string
-		caption string
-	}
-
-	shots := make([]encodedShot, 0, len(in.Shots))
+	shots := make([]markdownImageSection, 0, len(in.Shots))
 	sizeLabels := make([]string, 0, len(in.Shots))
 	sanitizedURL := stripReportNUL(in.PageURL)
 	for i, item := range in.Shots {
@@ -365,13 +400,13 @@ func buildBrowserViewportMatrixReport(in BrowserViewportMatrixInput, maxBytes in
 		if shotURL != "" {
 			caption = fmt.Sprintf("%s · %s", shotURL, caption)
 		}
-		shots = append(shots, encodedShot{
-			heading: fmt.Sprintf("Viewport %s", label),
-			mime:    mimeType,
-			data:    shot.GetImage(),
-			alt:     truncateReportRunes(fmt.Sprintf("Screenshot at %s", label), maxMarkdownImageAlt),
-			caption: truncateReportRunes(caption, maxMarkdownImageCaption),
-		})
+		shots = append(shots, newMarkdownImageSection(
+			fmt.Sprintf("Viewport %s", label),
+			mimeType,
+			shot.GetImage(),
+			truncateReportRunes(fmt.Sprintf("Screenshot at %s", label), maxMarkdownImageAlt),
+			truncateReportRunes(caption, maxMarkdownImageCaption),
+		))
 	}
 
 	title := "Responsive views"
@@ -384,57 +419,70 @@ func buildBrowserViewportMatrixReport(in BrowserViewportMatrixInput, maxBytes in
 	}
 	summary := strings.TrimSpace(truncateReportRunes(stripReportNUL(summaryText), contracts.MaxArtifactSummaryChars))
 
-	var buf bytes.Buffer
-	buf.WriteString("# ")
-	buf.WriteString(escapeMarkdownSingleLine(title))
-	buf.WriteString("\n\n")
-	buf.WriteString(escapeMarkdownSingleLine(summary))
-	buf.WriteString("\n\n")
+	escapedTitle := escapeMarkdownInline(title)
+	escapedSummary := escapeMarkdownInline(summary)
+	totalBytes := markdownReportHeaderBytes(escapedTitle, escapedSummary)
 	for _, s := range shots {
-		buf.WriteString("## ")
-		buf.WriteString(escapeMarkdownSingleLine(s.heading))
-		buf.WriteString("\n\n")
-		writeMarkdownDataImage(&buf, s.mime, s.data, s.alt)
-		buf.WriteString("\n\n")
-		buf.WriteString(escapeMarkdownSingleLine(s.caption))
-		buf.WriteString("\n\n")
+		totalBytes += s.exactBytes()
 	}
-
-	raw := buf.Bytes()
-	if len(raw) > maxBytes {
+	if totalBytes > maxBytes {
 		return BrowserMarkdownReport{}, invalid("viewport matrix report exceeds %d bytes", maxBytes)
 	}
-	return BrowserMarkdownReport{Markdown: raw, Title: title, Summary: summary}, nil
+
+	var buf bytes.Buffer
+	buf.Grow(totalBytes)
+	writeMarkdownReportHeader(&buf, escapedTitle, escapedSummary)
+	for _, s := range shots {
+		writeMarkdownImageSection(&buf, s)
+	}
+	return BrowserMarkdownReport{Markdown: buf.Bytes(), Summary: summary}, nil
 }
 
-func writeMarkdownDataImage(buf *bytes.Buffer, mimeType string, data []byte, alt string) {
-	buf.WriteString("![")
-	buf.WriteString(escapeMarkdownImageAlt(alt))
+func markdownReportHeaderBytes(escapedTitle, escapedSummary string) int {
+	return len("# ") + len(escapedTitle) + len("\n\n") + len(escapedSummary) + len("\n\n")
+}
+
+func writeMarkdownReportHeader(buf *bytes.Buffer, escapedTitle, escapedSummary string) {
+	buf.WriteString("# ")
+	buf.WriteString(escapedTitle)
+	buf.WriteString("\n\n")
+	buf.WriteString(escapedSummary)
+	buf.WriteString("\n\n")
+}
+
+func writeMarkdownImageSection(buf *bytes.Buffer, section markdownImageSection) {
+	buf.WriteString("## ")
+	buf.WriteString(section.heading)
+	buf.WriteString("\n\n![")
+	buf.WriteString(section.alt)
 	buf.WriteString("](data:")
-	buf.WriteString(mimeType)
+	buf.WriteString(section.mime)
 	buf.WriteString(";base64,")
-	buf.WriteString(base64.StdEncoding.EncodeToString(data))
-	buf.WriteByte(')')
+	enc := base64.NewEncoder(base64.StdEncoding, buf)
+	_, _ = enc.Write(section.data)
+	_ = enc.Close()
+	buf.WriteString(")\n\n")
+	buf.WriteString(section.caption)
+	buf.WriteString("\n\n")
 }
 
 func writeMarkdownTableSection(buf *bytes.Buffer, tbl *markdownTableSection) {
 	buf.WriteString("## ")
 	buf.WriteString(tbl.title)
 	buf.WriteString(" (")
-	buf.WriteString(strconv.Itoa(len(tbl.rows)))
+	buf.WriteString(tbl.countLabel())
 	buf.WriteString(")\n\n")
 	if len(tbl.rows) == 0 {
-		buf.WriteString("No entries.\n\n")
+		if tbl.totalRows > 0 {
+			buf.WriteString(tbl.omittedBody())
+		} else {
+			buf.WriteString("No entries.\n\n")
+		}
 		return
 	}
-	writeMarkdownTableRow(buf, tbl.headers)
-	buf.WriteByte('|')
-	for range tbl.headers {
-		buf.WriteString(" --- |")
-	}
-	buf.WriteByte('\n')
+	buf.WriteString(tbl.headerBlock)
 	for _, row := range tbl.rows {
-		writeMarkdownTableRow(buf, row)
+		buf.WriteString(row)
 	}
 	buf.WriteByte('\n')
 }
@@ -450,12 +498,27 @@ func writeMarkdownTableRow(buf *bytes.Buffer, cells []string) {
 }
 
 var (
-	markdownSingleLineReplacer = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
-	markdownTableCellReplacer  = strings.NewReplacer(
+	// Escaping backticks alongside Markdown punctuation prevents CommonMark
+	// code spans from disabling backslash escapes (which would otherwise double
+	// backslashes) and neutralizes injected links, images, HTML tags, fences,
+	// and emphasis in untrusted page metadata and console/network output.
+	markdownInlineReplacer = strings.NewReplacer(
 		"\r\n", " ",
 		"\r", " ",
 		"\n", " ",
 		"\\", "\\\\",
+		"`", "\\`",
+		"[", "\\[",
+		"]", "\\]",
+		"(", "\\(",
+		")", "\\)",
+		"!", "\\!",
+		"<", "\\<",
+		">", "\\>",
+		"*", "\\*",
+		"_", "\\_",
+		"~", "\\~",
+		"#", "\\#",
 		"|", "\\|",
 	)
 	markdownImageAltReplacer = strings.NewReplacer(
@@ -463,17 +526,18 @@ var (
 		"\r", " ",
 		"\n", " ",
 		"\\", "\\\\",
+		"`", "\\`",
 		"[", "\\[",
 		"]", "\\]",
 	)
 )
 
-func escapeMarkdownSingleLine(s string) string {
-	return markdownSingleLineReplacer.Replace(stripReportNUL(s))
+func escapeMarkdownInline(s string) string {
+	return markdownInlineReplacer.Replace(stripReportNUL(s))
 }
 
 func escapeMarkdownTableCell(s string) string {
-	return markdownTableCellReplacer.Replace(stripReportNUL(s))
+	return markdownInlineReplacer.Replace(stripReportNUL(s))
 }
 
 func escapeMarkdownImageAlt(s string) string {

@@ -18,34 +18,16 @@ function selectionDestination() {
 describe('artifact selection toolbar', () => {
   it('quotes a stable table row selected after sorting without selecting text', () => {
     const table = create(ArtifactTableDataSchema, {
-      id: 'timings',
       title: 'Tasks',
-      columns: [
-        { id: 'task', label: 'Task' },
-        { id: 'time', label: 'Time' },
-      ],
+      columns: ['Task', 'Time'],
       rows: [
         {
           id: 'row-2',
-          cells: [
-            {
-              value: { case: 'text', value: 'Verify' },
-            },
-            {
-              value: { case: 'number', value: 9 },
-            },
-          ],
+          cells: ['Verify', '9'],
         },
         {
           id: 'row-1',
-          cells: [
-            {
-              value: { case: 'text', value: 'Build' },
-            },
-            {
-              value: { case: 'number', value: 0 },
-            },
-          ],
+          cells: ['Build', '0'],
         },
       ],
     })
@@ -114,5 +96,28 @@ describe('artifact selection toolbar', () => {
     fireEvent.mouseUp(screen.getByText('after'))
     fireEvent.click(screen.getByRole('button', { name: 'Quote → Build agent' }))
     expect(destination.insert).toHaveBeenCalledExactlyOnceWith('> before\n> \n> after\n\n')
+  })
+
+  it('refuses a reused row element whose data-artifact-element-id changed while keeping the same label', () => {
+    const host = document.createElement('section')
+    host.dataset.artifactRevision = 'rev-1'
+    host.dataset.artifactTitle = 'Metrics'
+    host.dataset.artifactOrdinal = '2'
+    const row = document.createElement('tr')
+    row.dataset.artifactElement = 'row 1'
+    row.dataset.artifactElementId = 'row-1'
+    row.textContent = 'Build | 12ms'
+    host.appendChild(row)
+    document.body.appendChild(host)
+    onTestFinished(() => host.remove())
+
+    const range = document.createRange()
+    range.selectNodeContents(row)
+    const ctx = resolveArtifactQuoteContext([range])
+    expect(ctx?.element).toBe('row 1')
+    expect(ctx?.isCurrent()).toBe(true)
+
+    row.dataset.artifactElementId = 'row-2'
+    expect(ctx?.isCurrent()).toBe(false)
   })
 })

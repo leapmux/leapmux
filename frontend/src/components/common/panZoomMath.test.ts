@@ -216,7 +216,7 @@ describe('effectiveZoomRange', () => {
     expect(effectiveZoomRange(8)).toEqual({ min: 0.25, max: 8 })
   })
 
-  it('caps max scale for large images on high-DPI displays so the scaled backing store stays bounded', () => {
+  it('caps max scale for large images on high-DPI displays so the scaled backing store stays capped', () => {
     // 2880x1800 Retina screenshot on a 3x iOS display: 5x would exceed 43,000x27,000 device px (~4.6 GB).
     const iosRetina = effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 3)
     expect(iosRetina.min).toBeCloseTo(0.12, 4)
@@ -240,12 +240,31 @@ describe('effectiveZoomRange', () => {
     expect(effectiveZoomRange(0.5, { w: Number.NaN, h: 100 }, 3)).toEqual({ min: 0.25, max: 5 })
     expect(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 0)).toEqual(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 1))
     expect(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, Number.NaN)).toEqual(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 1))
+
+    // Extreme dimensions whose w*h*dpr*dpr overflows float64 must still cap max to floor rather than returning ZOOM_MAX (5).
+    const overflow = effectiveZoomRange(0.1, { w: 1e160, h: 1e160 }, 2)
+    expect(overflow).toEqual({ min: 0.1, max: 0.1 })
+
+    // Dual-layer stages (such as swipe/overlay compare) split the pixel budget across both stacked layers.
+    const single = effectiveZoomRange(0.12, { w: 2000, h: 1500 }, 3, 1)
+    const dual = effectiveZoomRange(0.12, { w: 2000, h: 1500 }, 3, 2)
+    expect(dual.max).toBeLessThan(single.max)
+    expect(2 * (2000 * dual.max * 3) * (1500 * dual.max * 3)).toBeLessThanOrEqual(25_000_000 + 1)
+    expect(effectiveZoomRange(0.12, { w: 2000, h: 1500 }, 3, 0)).toEqual(single)
+    expect(effectiveZoomRange(0.12, { w: 2000, h: 1500 }, 3, Number.NaN)).toEqual(single)
   })
 
   it('caps zoomIn and zoomOut to the high-DPI backing-store max and clamps readDevicePixelRatio', () => {
-    const { max } = effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 3)
+    const range = effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 3)
+    const { max } = range
     expect(zoomIn(0.6, 0.12, { w: 2880, h: 1800 }, 3)).toBeCloseTo(max, 4)
     expect(zoomOut(max, 0.12, { w: 2880, h: 1800 }, 3)).toBeLessThan(max)
+    // Zooming out from 'actual' when max < 1 must step down below max on the very first click.
+    const outFromActual = zoomOut('actual', 0.12, { w: 2880, h: 1800 }, 3)
+    expect(typeof outFromActual).toBe('number')
+    expect(outFromActual as number).toBeLessThan(max - 0.1)
+    // Label for 'actual' reflects the capped scale when zoomRange.max < 1.
+    expect(zoomLabel('actual', 0.12, range)).toBe(`${Math.round(max * 100)}%`)
 
     const originalDpr = globalThis.window?.devicePixelRatio
     const hadWindow = 'window' in globalThis

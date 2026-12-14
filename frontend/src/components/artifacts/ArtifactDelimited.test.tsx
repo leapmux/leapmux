@@ -127,18 +127,11 @@ describe('ArtifactDelimited', () => {
     selection.addRange(range)
 
     const remoteTable = create(ArtifactTableDataSchema, {
-      id: 'remote',
-      columns: [
-        { id: 'job', label: 'Job' },
-      ],
+      columns: ['Job'],
       rows: [
         {
           id: 'row-1',
-          cells: [
-            {
-              value: { case: 'text', value: 'Package' },
-            },
-          ],
+          cells: ['Package'],
         },
       ],
     })
@@ -177,26 +170,15 @@ describe('ArtifactDelimited', () => {
 describe('ArtifactDelimitedTable', () => {
   it('keeps a sort for one revision across inline and expanded remounts', () => {
     const table = create(ArtifactTableDataSchema, {
-      id: 'data',
-      columns: [
-        { id: 'source', label: 'Source' },
-      ],
+      columns: ['Source'],
       rows: [
         {
           id: 'row-1',
-          cells: [
-            {
-              value: { case: 'text', value: 'second' },
-            },
-          ],
+          cells: ['second'],
         },
         {
           id: 'row-2',
-          cells: [
-            {
-              value: { case: 'text', value: 'first' },
-            },
-          ],
+          cells: ['first'],
         },
       ],
     })
@@ -216,17 +198,10 @@ describe('ArtifactDelimitedTable', () => {
 
   it('caps tall inline tables to 12 rows without a vertical scrollbar and toggles all rows on click', () => {
     const table = create(ArtifactTableDataSchema, {
-      id: 'long-data',
-      columns: [
-        { id: 'name', label: 'Name' },
-      ],
+      columns: ['Name'],
       rows: Array.from({ length: 16 }, (_, i) => ({
         id: `row-${i + 1}`,
-        cells: [
-          {
-            value: { case: 'text' as const, value: `Item ${i + 1}` },
-          },
-        ],
+        cells: [`Item ${i + 1}`],
       })),
     })
 

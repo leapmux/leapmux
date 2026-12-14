@@ -187,14 +187,23 @@ export function buildWorktreeTabReview(
   }
 }
 
+/**
+ * Whether a tab type participates in Git worktree/checkout inspection and
+ * live-process busy confirmation on close. Viewer-only tabs (`ARTIFACT`,
+ * `ARTIFACTS`, `IMAGE`) never own a worktree or running process.
+ */
+export function tabParticipatesInCheckoutClose(type: TabType): boolean {
+  return type !== TabType.ARTIFACT && type !== TabType.ARTIFACTS && type !== TabType.IMAGE
+}
+
 export async function inspectCheckoutSet(tabs: readonly Tab[], prepareCheckoutActions: boolean) {
   const byWorker = new Map<string, Tab[]>()
   const hints: string[] = []
   for (const tab of tabs) {
-    // Non-Git viewer tabs (ARTIFACT, ARTIFACTS, IMAGE) never own a git worktree
-    // or checkout reference; sending them to InspectTabsClose causes the Worker
-    // to mark them unmatched and block worktree removal on a parent tab.
-    if (tab.type === TabType.ARTIFACT || tab.type === TabType.ARTIFACTS || tab.type === TabType.IMAGE)
+    // Non-Git viewer tabs never own a git worktree or checkout reference;
+    // sending them to InspectTabsClose causes the Worker to mark them
+    // unmatched and block worktree removal on a parent tab.
+    if (!tabParticipatesInCheckoutClose(tab.type))
       continue
     if (!tab.workerId) {
       hints.push(`The Worker for ${tabDisplayLabel(tab)} could not be reached.`)

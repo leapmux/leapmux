@@ -139,6 +139,7 @@ export function ArtifactRaster(props: {
             <img
               src={imageUrl()}
               alt={props.title}
+              class={panZoomStyles.imageFrame}
               draggable={false}
               style={contentSize()
                 ? {

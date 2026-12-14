@@ -118,17 +118,11 @@ export function parseDelimitedTable(kind: 'csv' | 'tsv', raw: string): ArtifactT
     return undefined
 
   return create(ArtifactTableDataSchema, {
-    id: 'data',
     title: 'Data',
-    columns: header.map((label, colIndex) => ({
-      id: `col-${colIndex + 1}`,
-      label,
-    })),
+    columns: header,
     rows: records.slice(1).map((cells, rowIndex) => ({
       id: `row-${rowIndex + 1}`,
-      cells: cells.map(cell => ({
-        value: { case: 'text' as const, value: cell },
-      })),
+      cells,
     })),
   })
 }

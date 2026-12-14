@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js'
-import type { ArtifactTableCell, ArtifactTableData, ArtifactTableRow } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactTableData, ArtifactTableRow } from '~/generated/proto/leapmux/v1/artifact_pb'
 import ListChecks from 'lucide-solid/icons/list-checks'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
@@ -7,38 +7,23 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { base as iconButtonBase } from '~/components/common/IconButton.css'
 import { selectElement } from '~/components/common/selectionIntent'
-import { artifactActionOutline, artifactScroll, artifactScrollX, artifactSelectedRow, artifactTableCell, artifactTableCellWithAction, artifactTableRowButton, artifactTableSortButton } from './artifacts.css'
+import { artifactActionOutline, artifactScroll, artifactScrollX, artifactSelectedRow, artifactTableCell, artifactTableCellWithAction, artifactTableSortButton } from './artifacts.css'
 
 const INLINE_TABLE_ROW_LIMIT = 12
 
-export type ArtifactCellValue = string | number | boolean | undefined
 export interface ArtifactSort {
   column: number
   direction: 'ascending' | 'descending'
 }
 
-function cellTypeOrder(value: ArtifactCellValue): number {
-  switch (typeof value) {
-    case 'number': return 0
-    case 'string': return 1
-    case 'boolean': return 2
-    default: return 3
-  }
-}
-
-export function artifactCellValue(cell: ArtifactTableCell | undefined): ArtifactCellValue {
-  return cell?.value.value
-}
-
-export function compareArtifactCells(a: ArtifactCellValue, b: ArtifactCellValue): number {
-  const typeOrder = cellTypeOrder(a) - cellTypeOrder(b)
-  if (typeOrder !== 0)
-    return typeOrder
-  if (typeof a === 'number' && typeof b === 'number')
-    return a - b
-  if (typeof a === 'string' && typeof b === 'string')
-    return a.localeCompare(b, undefined, { sensitivity: 'base' })
-  return Number(a === true) - Number(b === true)
+function compareTableCells(a: string | undefined, b: string | undefined): number {
+  if (a === undefined && b === undefined)
+    return 0
+  if (a === undefined)
+    return 1
+  if (b === undefined)
+    return -1
+  return a.localeCompare(b, undefined, { sensitivity: 'base' })
 }
 
 export function sortTableRows(
@@ -50,32 +35,26 @@ export function sortTableRows(
   const direction = sort.direction === 'descending'
     ? -1
     : 1
-  return rows.toSorted((a, b) => direction * compareArtifactCells(
-    artifactCellValue(a.cells[sort.column]),
-    artifactCellValue(b.cells[sort.column]),
+  return rows.toSorted((a, b) => direction * compareTableCells(
+    a.cells[sort.column],
+    b.cells[sort.column],
   ))
 }
 
 export function ArtifactTable(props: {
   table: ArtifactTableData
-  rows?: readonly ArtifactTableRow[] | undefined
-  selected?: string | undefined
-  onSelect?: ((id: string) => void) | undefined
   sort?: ArtifactSort | undefined
   onSort?: ((sorting: ArtifactSort) => void) | undefined
   inline?: boolean | undefined
   nonInteractive?: boolean | undefined
 }): JSX.Element {
-  const [localSelected, setLocalSelected] = createSignal<string>()
+  const [selected, setSelected] = createSignal<string>()
   const [expanded, setExpanded] = createSignal(false)
-  const selected = () => props.onSelect === undefined
-    ? localSelected()
-    : props.selected
   const [localSort, setLocalSort] = createSignal<ArtifactSort>()
   const sort = () => props.onSort === undefined
     ? localSort()
     : props.sort
-  const rows = createMemo(() => sortTableRows(props.rows ?? props.table.rows, sort()))
+  const rows = createMemo(() => sortTableRows(props.table.rows, sort()))
   const canExpand = () => props.inline === true && rows().length > INLINE_TABLE_ROW_LIMIT
   const visibleRows = createMemo(() => (canExpand() && !expanded()
     ? rows().slice(0, INLINE_TABLE_ROW_LIMIT)
@@ -109,12 +88,12 @@ export function ArtifactTable(props: {
                       when={props.nonInteractive}
                       fallback={(
                         <button type="button" class={artifactTableSortButton} onClick={() => sortBy(index())}>
-                          {column.label || `Column ${index() + 1}`}
+                          {column || `Column ${index() + 1}`}
                         </button>
                       )}
                     >
                       <span class={artifactTableSortButton}>
-                        {column.label || `Column ${index() + 1}`}
+                        {column || `Column ${index() + 1}`}
                       </span>
                     </Show>
                   </th>
@@ -128,9 +107,8 @@ export function ArtifactTable(props: {
                 const label = row.id.replace(/^row-(\d+)$/, 'row $1')
                 let element!: HTMLTableRowElement
                 const selectRow = (trigger: HTMLButtonElement) => {
-                  const update = props.onSelect ?? setLocalSelected
-                  update(row.id)
-                  const excerpt = row.cells.map(cell => String(artifactCellValue(cell) ?? '')).join(' | ')
+                  setSelected(row.id)
+                  const excerpt = row.cells.join(' | ')
                   selectElement(trigger, element, excerpt)
                 }
                 return (
@@ -141,54 +119,34 @@ export function ArtifactTable(props: {
                     data-artifact-element-id={row.id}
                   >
                     <For each={row.cells}>
-                      {(cell, index) => {
-                        const value = String(artifactCellValue(cell) ?? '')
-                        return (
-                          <td class={artifactTableCell}>
-                            <Show when={index() === 0} fallback={value}>
-                              <Show
-                                when={!props.nonInteractive}
-                                fallback={props.onSelect
-                                  ? <span class={artifactTableRowButton}>{value || 'Select row'}</span>
-                                  : (
-                                      <span class={artifactTableCellWithAction}>
-                                        <span>{value}</span>
-                                        <span class={iconButtonBase} aria-hidden="true">
-                                          <Icon icon={ListChecks} size="sm" />
-                                        </span>
-                                      </span>
-                                    )}
-                              >
-                                <Show
-                                  when={props.onSelect}
-                                  fallback={(
-                                    <span class={artifactTableCellWithAction}>
-                                      <span>{value}</span>
-                                      <IconButton
-                                        icon={ListChecks}
-                                        title={`Select ${label}`}
-                                        aria-pressed={selected() === row.id}
-                                        data-selection-skip
-                                        onClick={event => selectRow(event.currentTarget)}
-                                      />
-                                    </span>
-                                  )}
-                                >
-                                  <button
-                                    type="button"
-                                    class={artifactTableRowButton}
-                                    aria-pressed={selected() === row.id}
-                                    aria-description={`Select ${label} for Quote, Copy, or Paste into chat.`}
-                                    onClick={event => selectRow(event.currentTarget)}
-                                  >
-                                    {value || 'Select row'}
-                                  </button>
-                                </Show>
-                              </Show>
+                      {(cell, index) => (
+                        <td class={artifactTableCell}>
+                          <Show when={index() === 0} fallback={cell}>
+                            <Show
+                              when={!props.nonInteractive}
+                              fallback={(
+                                <span class={artifactTableCellWithAction}>
+                                  <span>{cell}</span>
+                                  <span class={iconButtonBase} aria-hidden="true">
+                                    <Icon icon={ListChecks} size="sm" />
+                                  </span>
+                                </span>
+                              )}
+                            >
+                              <span class={artifactTableCellWithAction}>
+                                <span>{cell}</span>
+                                <IconButton
+                                  icon={ListChecks}
+                                  title={`Select ${label}`}
+                                  aria-pressed={selected() === row.id}
+                                  data-selection-skip
+                                  onClick={event => selectRow(event.currentTarget)}
+                                />
+                              </span>
                             </Show>
-                          </td>
-                        )
-                      }}
+                          </Show>
+                        </td>
+                      )}
                     </For>
                   </tr>
                 )
