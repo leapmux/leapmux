@@ -12,8 +12,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
+	workerdbqueries "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
@@ -266,8 +269,20 @@ func TestHubDeletionClearsAllRegistrationMaterial(t *testing.T) {
 			env, cfg := registerThroughEnv(t)
 			state, err := cfg.LoadState()
 			require.NoError(t, err)
-			database := []byte("retain application data")
-			require.NoError(t, os.WriteFile(cfg.DBPath(), database, 0o600))
+			// Seed a real migrated Worker DB so clearing registration material
+			// and re-registering (which opens worker.db to clear stale names)
+			// both exercise the real database contract and preserve app data.
+			seedDB, err := workerdb.Open(cfg.DBPath(), sqlitedb.Config{})
+			require.NoError(t, err)
+			require.NoError(t, workerdb.Migrate(t.Context(), seedDB))
+			require.NoError(t, workerdbqueries.New(seedDB).InsertScratchFolder(t.Context(), workerdbqueries.InsertScratchFolderParams{
+				OwnerUserID:  "owner-1",
+				ScratchID:    "retained-folder",
+				IdentityJson: `{"retained":true}`,
+			}))
+			require.NoError(t, seedDB.Close())
+			database, err := os.ReadFile(cfg.DBPath())
+			require.NoError(t, err)
 			require.NoError(t, cfg.SavePendingRegistration(&config.PendingRegistration{AttemptID: "interrupted-attempt", HubURL: env.url, RegKey: env.key, KeyMaterial: state.KeyMaterial}))
 			for _, path := range []string{cfg.StatePath(), cfg.PendingPath()} {
 				require.NoError(t, atomicfile.WriteFileDurable(path+".tmp-interrupted", []byte("credential copy"), 0o600))
@@ -297,6 +312,15 @@ func TestHubDeletionClearsAllRegistrationMaterial(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, replacement.Registered())
 			assert.NotEqual(t, state.WorkerID, replacement.WorkerID)
+			reopenedDB, err := workerdb.Open(cfg.DBPath(), sqlitedb.Config{})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = reopenedDB.Close() })
+			retained, err := workerdbqueries.New(reopenedDB).GetScratchFolder(t.Context(), workerdbqueries.GetScratchFolderParams{
+				OwnerUserID: "owner-1",
+				ScratchID:   "retained-folder",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, `{"retained":true}`, retained.IdentityJson)
 		})
 	}
 }
