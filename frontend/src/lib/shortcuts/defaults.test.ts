@@ -113,9 +113,10 @@ describe('default keybindings', () => {
     ])
   })
 
-  it('maps $mod+Shift+t to app.reopenClosedTab when !dialogOpen and removes app.undoDraftDiscard', () => {
+  it('maps $mod+Shift+t and $mod+Shift+n to app.reopenClosedTab when !dialogOpen and removes app.undoDraftDiscard', () => {
     expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.reopenClosedTab')).toEqual([
       { key: '$mod+Shift+t', command: 'app.reopenClosedTab', when: '!dialogOpen' },
+      { key: '$mod+Shift+n', command: 'app.reopenClosedTab', when: '!dialogOpen' },
     ])
     expect(ALL_DEFAULTS.filter(b => b.command === 'app.undoDraftDiscard')).toEqual([])
   })

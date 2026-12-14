@@ -1100,7 +1100,7 @@ describe('useShortcuts', () => {
     dialog.remove()
   })
 
-  it('binds $mod+Shift+t to app.reopenClosedTab across focus states when !dialogOpen and does not register hasUndoableDraftDiscard', () => {
+  it('binds $mod+Shift+t and $mod+Shift+n to app.reopenClosedTab across focus states when !dialogOpen and does not register hasUndoableDraftDiscard', () => {
     const onReopenClosedTab = vi.fn()
     const props = {
       ...makeProps(),
@@ -1114,10 +1114,10 @@ describe('useShortcuts', () => {
       ? { metaKey: true }
       : { ctrlKey: true }
 
-    const dispatchReopen = () => {
+    const dispatchReopen = (key: 'T' | 'N' = 'T') => {
       window.dispatchEvent(new KeyboardEvent('keydown', {
-        key: 'T',
-        code: 'KeyT',
+        key,
+        code: `Key${key}`,
         shiftKey: true,
         ...mod,
         bubbles: true,
@@ -1125,9 +1125,11 @@ describe('useShortcuts', () => {
       }))
     }
 
-    // Works from document body.
-    dispatchReopen()
+    // Works from document body for both $mod+Shift+t and $mod+Shift+n.
+    dispatchReopen('T')
     expect(onReopenClosedTab).toHaveBeenCalledTimes(1)
+    dispatchReopen('N')
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(2)
 
     // Works from inside a text input / ProseMirror editor.
     const editor = document.createElement('div')
@@ -1135,8 +1137,9 @@ describe('useShortcuts', () => {
     editor.contentEditable = 'true'
     document.body.appendChild(editor)
     editor.focus()
-    dispatchReopen()
-    expect(onReopenClosedTab).toHaveBeenCalledTimes(2)
+    dispatchReopen('T')
+    dispatchReopen('N')
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(4)
     editor.remove()
 
     // Works from inside a focused terminal.
@@ -1145,16 +1148,18 @@ describe('useShortcuts', () => {
     term.tabIndex = 0
     document.body.appendChild(term)
     term.focus()
-    dispatchReopen()
-    expect(onReopenClosedTab).toHaveBeenCalledTimes(3)
+    dispatchReopen('T')
+    dispatchReopen('N')
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(6)
     term.remove()
 
     // Blocked while a modal dialog is open.
     const dialog = document.createElement('dialog')
     dialog.setAttribute('open', '')
     document.body.appendChild(dialog)
-    dispatchReopen()
-    expect(onReopenClosedTab).toHaveBeenCalledTimes(3)
+    dispatchReopen('T')
+    dispatchReopen('N')
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(6)
     dialog.remove()
   })
 

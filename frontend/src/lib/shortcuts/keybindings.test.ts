@@ -126,6 +126,19 @@ describe('mergeKeybindings', () => {
     expect(paletteBindings).toHaveLength(2)
   })
 
+  it('replaces all default entries once when overriding a command with multiple defaults', () => {
+    const multiDefaults: Keybinding[] = [
+      { key: '$mod+Shift+t', command: 'app.reopenClosedTab', when: '!dialogOpen' },
+      { key: '$mod+Shift+n', command: 'app.reopenClosedTab', when: '!dialogOpen' },
+    ]
+    const result = mergeKeybindings(multiDefaults, [
+      { key: '$mod+Alt+t', command: 'app.reopenClosedTab' },
+    ])
+    expect(result).toEqual([
+      { key: '$mod+Alt+t', command: 'app.reopenClosedTab', when: '!dialogOpen' },
+    ])
+  })
+
   it('does not mutate the defaults array', () => {
     const original = DEFAULTS.map(b => ({ ...b }))
     mergeKeybindings(DEFAULTS, [

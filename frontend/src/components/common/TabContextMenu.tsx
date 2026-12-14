@@ -3,7 +3,7 @@ import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import { Show } from 'solid-js'
 import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { optionalProp } from '~/lib/optionalProp'
-import { getShortcutHintsText } from '~/lib/shortcuts/display'
+import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
 import { dangerMenuItem } from '~/styles/shared.css'
 
 /**
@@ -121,7 +121,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
                 props.onReopenClosedTab!()
             }}
           >
-            <DropdownMenuItemContent label="Reopen closed tab" {...optionalProp('detail', getShortcutHintsText('app.reopenClosedTab'))} />
+            <DropdownMenuItemContent label="Reopen closed tab" {...optionalProp('detail', getPrimaryShortcutHintText('app.reopenClosedTab'))} />
           </button>
         </Show>
 

@@ -52,7 +52,7 @@ The tab strip includes local drafts. Use the arrow keys, **Home** or **End** to 
 Lost a launch reply? Open Pending launches in the launcher and choose Retry same launch without repeating input.
 {{< /tip-of-the-day >}}
 
-Drafts belong to this browser profile and persist across reloads in browser storage. They keep your text and choices when you switch tabs, workspaces, or modes. A draft tab displays a dynamic title (the first line of its prompt, its URL host, or its chosen folder) along with an edited indicator dot once modified. Attached binary files stay in memory and are not persisted across reloads, so LeapMux warns before leaving the page while attachments are unsent. Closing a dirty draft (with **×**, middle-click, or `⌘W` / `Ctrl+W`) discards it immediately and shows a 5-second **Undo** toast; you can also reopen it at any time from the tab bar menu or with `⇧⌘T` / `Ctrl+Shift+T`. Opening a tab can discard edits in its other modes, so review the confirmation first.
+Drafts belong to this browser profile and persist across reloads in browser storage. They keep your text and choices when you switch tabs, workspaces, or modes. A draft tab displays a dynamic title (the first line of its prompt, its URL host, or its chosen folder) along with an edited indicator dot once modified. Attached binary files stay in memory and are not persisted across reloads, so LeapMux warns before leaving the page while attachments are unsent. Closing a dirty draft (with **×**, middle-click, or `⌘W` / `Ctrl+W`) discards it immediately and shows a 5-second **Undo** toast; you can also reopen it at any time from the tab bar menu or with `⇧⌘T` / `⇧⌘N` (`Ctrl+Shift+T` / `Ctrl+Shift+N`). Opening a tab can discard edits in its other modes, so review the confirmation first.
 
 A split or grid keeps drafts with the original content. When closing a tile or floating window, move edited drafts to a surviving tile, discard them or cancel. If another device closes the tile, review the new destination before launching.
 
@@ -97,7 +97,13 @@ If a single tab has no descendants and its Worker is offline, LeapMux closes the
 
 Closing an artifact or image tab releases that view's reference after the close is confirmed. A retained chat message or another view can still keep the revision available. Neither artifact nor image tabs hold a git worktree reference. See [Saved artifacts and HTML](/docs/admin/security-and-auth/#saved-artifacts-and-html).
 
-**Reopening closed tabs:** LeapMux records closed tabs and dirty drafts in a per-workspace stack (up to 20 entries per workspace, persisted per account in browser storage) across every tab kind. Press `⇧⌘T` / `Ctrl+Shift+T`, click **Undo** on the 5-second close toast, or choose **Reopen closed tab** from the tab bar menu or a tab's right-click menu. Subtree or group closes reopen together with parent-child links restored. Tabs whose Git worktree was deleted on close are omitted so LeapMux never attempts to reopen a removed directory. Because web browsers intercept `⇧⌘T` / `Ctrl+Shift+T` for browser tabs, web users can recover tabs through the **Undo** toast or the tab bar menus.
+### Reopening closed tabs
+
+{{< tip-of-the-day >}}
+Press [[cmd:app.reopenClosedTab]] or click Undo on the close toast to reopen recently closed tabs and dirty drafts.
+{{< /tip-of-the-day >}}
+
+LeapMux records closed tabs and dirty drafts in a per-workspace stack (up to 20 entries per workspace, persisted per account in browser storage) across every tab kind. Press `⇧⌘T` or `⇧⌘N` (`Ctrl+Shift+T` or `Ctrl+Shift+N`), click **Undo** on the 5-second close toast, or choose **Reopen closed tab** from the tab bar menu or a tab's right-click menu. Subtree or group closes reopen together with parent-child links restored. Tabs whose Git worktree was deleted on close are omitted so LeapMux never attempts to reopen a removed directory. Because web browsers intercept `⇧⌘T` / `Ctrl+Shift+T` (reopen browser tab) and `⇧⌘N` / `Ctrl+Shift+N` (new private/incognito window or undo close window), web users can recover tabs through the **Undo** toast or the tab bar menus.
 
 ### Moving and reordering tabs
 

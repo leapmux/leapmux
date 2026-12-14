@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
+import { formatShortcut } from '~/lib/shortcuts/display'
+import { activateBindings } from '~/lib/shortcuts/keybindings'
 import { TabContextMenu } from './TabContextMenu'
 
 /** Records what the mocked DropdownMenu last received for `contextMenuFor`. */
@@ -182,5 +185,18 @@ describe('TabContextMenu', () => {
       <TabContextMenu onReopenClosedTab={onReopen} canReopenClosedTab onClose={() => {}} />
     ))
     expect(reopenAndClose.querySelectorAll('hr')).toHaveLength(1)
+  })
+
+  it('shows only the primary Reopen closed tab shortcut hint in menus when alias bindings exist', () => {
+    activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
+    try {
+      render(() => <TabContextMenu onReopenClosedTab={() => {}} canReopenClosedTab />)
+      const reopenBtn = screen.getByTestId('tab-menu-reopen-closed')
+      expect(reopenBtn.textContent).toContain(formatShortcut('$mod+Shift+t'))
+      expect(reopenBtn.textContent).not.toContain(formatShortcut('$mod+Shift+n'))
+    }
+    finally {
+      activateBindings([], 'workspace')
+    }
   })
 })

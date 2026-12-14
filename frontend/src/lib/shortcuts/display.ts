@@ -108,6 +108,17 @@ export function getShortcutHintsText(commandId: string, separator = ' / '): stri
     : undefined
 }
 
+/**
+ * Formatted primary (first) shortcut for a command, for compact menu items
+ * when a command carries alias bindings. Returns undefined when unbound.
+ */
+export function getPrimaryShortcutHintText(commandId: string): string | undefined {
+  const first = getBindingsForCommand(commandId)[0]
+  return first !== undefined
+    ? formatShortcut(first)
+    : undefined
+}
+
 /** Append a keyboard shortcut hint to text, e.g. "New Agent (⌘N)". */
 export function shortcutHint(text: string, commandId: string): string {
   const hints = getShortcutHintsText(commandId)

@@ -48,7 +48,7 @@ Press [[cmd:app.refreshNewTab]] on the New Tab view to refresh Workers, the sele
 | New Agent | `⌘N` | `Ctrl+N` | Shows the Agent launcher (or switches an open draft to Agent mode). |
 | New Terminal | `⌘T` | `Ctrl+T` | Shows the Terminal launcher with an optional initial command (or switches an open draft to Terminal mode). For an instant shell without leaving your current tab, use ``⌃` `` / ``Ctrl+` `` ([Quake-mode terminal](/docs/using/terminals/#quake-mode-terminal)). |
 | Close Active Tab | `⌘W` | `Ctrl+W` | Closes the displayed tab or local draft. |
-| Reopen Closed Tab | `⇧⌘T` | `Ctrl+Shift+T` | Reopens the most recently closed tab or dirty draft in the active workspace (up to 20 entries per workspace). |
+| Reopen Closed Tab | `⇧⌘T` or `⇧⌘N` | `Ctrl+Shift+T` or `Ctrl+Shift+N` | Reopens the most recently closed tab or dirty draft in the active workspace (up to 20 entries per workspace). |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Shows the Browser launcher (or switches an open draft to Browser mode). |
 | Refresh New Tab | `⌘R` or `F5` | `Ctrl+R` or `F5` | Refreshes Workers, providers, the selected provider's models, shells, Git info, and the Files sidebar while a New Tab draft is active (outside browsers, and outside focused terminals on Windows and Linux). |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Pops the active tab into a floating window, or docks a focused floating tab back into the main canvas. |
