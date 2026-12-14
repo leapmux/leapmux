@@ -19,6 +19,8 @@ export interface VisibleCountScope {
 /** The record that the recorder keeps on `window`, under its own key. */
 interface VisibleCountRecord {
   max: number
+  /** Re-sample the settled DOM when reading the final max after navigation. */
+  sample?: () => void
 }
 
 /**
@@ -37,7 +39,6 @@ interface VisibleCountRecord {
  */
 export function installVisibleCountRecorder(scope: VisibleCountScope, key: string): void {
   const record: VisibleCountRecord = { max: 0 }
-  Object.defineProperty(window, key, { value: record, configurable: true })
   const visible = (element: Element) => element.checkVisibility({ visibilityProperty: true })
   const count = () => {
     for (const container of document.querySelectorAll(scope.container)) {
@@ -51,6 +52,8 @@ export function installVisibleCountRecorder(scope: VisibleCountScope, key: strin
       record.max = Math.max(record.max, items)
     }
   }
+  record.sample = count
+  Object.defineProperty(window, key, { value: record, configurable: true })
   new MutationObserver(count).observe(document, {
     subtree: true,
     childList: true,
@@ -78,6 +81,11 @@ export async function maxVisibleCountDuring(page: Page, scope: VisibleCountScope
     await navigate()
     return await page.evaluate((name) => {
       const record: unknown = Reflect.get(window, name)
+      if (typeof record === 'object' && record !== null) {
+        const sample: unknown = Reflect.get(record, 'sample')
+        if (typeof sample === 'function')
+          (sample as () => void)()
+      }
       const max: unknown = typeof record === 'object' && record !== null
         ? Reflect.get(record, 'max')
         : undefined

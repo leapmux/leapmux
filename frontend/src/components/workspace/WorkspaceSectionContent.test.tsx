@@ -8,7 +8,7 @@ import { createSignal, onCleanup, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { onStorageAccountChange, sessionStorageClearForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { KEY_EXPANDED_WORKSPACES, localStorageSet, onStorageAccountChange, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, settle } from '~/test-support/async'
@@ -311,7 +311,7 @@ function expandedState(workspaceId: string): string | null {
 
 describe('WorkspaceSectionContent active workspace expansion', () => {
   beforeEach(() => {
-    sessionStorageClearForTests()
+    resetBrowserStorageForTests()
     setStorageAccountForTests('u-1')
     resetExpandedWorkspacesForTests()
   })
@@ -470,6 +470,27 @@ describe('WorkspaceSectionContent active workspace expansion', () => {
     // expands again.
     setActive('ws-1')
     expect(expandedState('ws-1')).toBe('true')
+  })
+
+  it('keeps an already-expanded non-active workspace expanded when the active workspace mounts', () => {
+    localStorageSet(KEY_EXPANDED_WORKSPACES, ['ws-1', 'ws-2'])
+    resetExpandedWorkspacesForTests()
+    const store = createTabStore({
+      'ws-1': [
+        agentTab('a-1', 'ws-1'),
+      ],
+      'ws-2': [
+        agentTab('b-1', 'ws-2'),
+      ],
+    })
+    renderContent({
+      workspaceIds: ['ws-1', 'ws-2'],
+      activeWorkspaceId: () => 'ws-1',
+      getTabsForWorkspace: store.getTabsForWorkspace,
+    })
+
+    expect(expandedState('ws-1')).toBe('true')
+    expect(expandedState('ws-2')).toBe('true')
   })
 
   it('expands nothing when no workspace is active', () => {

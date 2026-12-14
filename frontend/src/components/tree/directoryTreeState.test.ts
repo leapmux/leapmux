@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
-  deserializeState,
+  deserializeCache,
+  deserializeExpandedPaths,
   DIRECTORY_TREE_STATE_VERSION,
   formatTruncationNotice,
   isDescendantPath,
   samePath,
   sameTreeEntries,
-  serializeState,
+  serializeCache,
+  serializeExpandedPaths,
   visibleSortedChildren,
 } from './directoryTreeState'
 
@@ -107,7 +109,33 @@ describe('sameTreeEntries', () => {
   })
 })
 
-describe('serializeState and deserializeState', () => {
+describe('serializeExpandedPaths and deserializeExpandedPaths', () => {
+  it('round-trips sorted expanded paths and skips falsy/empty entries', () => {
+    const serialized = serializeExpandedPaths({
+      '/a/z': true,
+      '/a': true,
+      '/a/closed': false,
+      '': true,
+    })
+    expect(serialized).toEqual(['/a', '/a/z'])
+    expect(deserializeExpandedPaths(serialized)).toEqual({
+      '/a': true,
+      '/a/z': true,
+    })
+  })
+
+  it('preserves an explicitly collapsed root as an empty map while rejecting non-arrays', () => {
+    expect(deserializeExpandedPaths([])).toEqual({})
+    expect(deserializeExpandedPaths(undefined)).toBeNull()
+    expect(deserializeExpandedPaths({ '/a': true })).toBeNull()
+    expect(deserializeExpandedPaths(['/a', '', 42, '/b'])).toEqual({
+      '/a': true,
+      '/b': true,
+    })
+  })
+})
+
+describe('serializeCache and deserializeCache', () => {
   const state = {
     expandedPaths: { '/a': true },
     childrenCache: {
@@ -119,26 +147,26 @@ describe('serializeState and deserializeState', () => {
   }
 
   it('round-trips a payload at the current version', () => {
-    expect(deserializeState(serializeState(state, '', 'posix')))
-      .toEqual(state)
+    expect(deserializeCache(serializeCache(state, '', 'posix')))
+      .toEqual({
+        childrenCache: state.childrenCache,
+        truncatedDirs: state.truncatedDirs,
+      })
   })
 
-  // A version mismatch discards EVERYTHING, expansion included: a partial
-  // restore would have to prove, per key, that the old shape still reads
-  // correctly under the new code.
   it('discards a payload stamped with another version', () => {
-    const stored = serializeState(state, '', 'posix')
-    expect(deserializeState({ ...stored, v: DIRECTORY_TREE_STATE_VERSION + 1 })).toBeNull()
+    const stored = serializeCache(state, '', 'posix')
+    expect(deserializeCache({ ...stored, v: DIRECTORY_TREE_STATE_VERSION + 1 })).toBeNull()
     // An absent `v` and an explicit `v: undefined` read the same in the version
     // check, and the typed shape can only express the absent form.
     const { v, ...unstamped } = stored
     expect(v).toBe(DIRECTORY_TREE_STATE_VERSION)
-    expect(deserializeState(unstamped)).toBeNull()
-    expect(deserializeState(undefined)).toBeNull()
+    expect(deserializeCache(unstamped)).toBeNull()
+    expect(deserializeCache(undefined)).toBeNull()
   })
 
   it('keeps the listings of expanded directories only', () => {
-    const stored = serializeState({
+    const stored = serializeCache({
       expandedPaths: { '/a': true, '/a/open': true },
       childrenCache: {
         '/a': [
@@ -156,13 +184,12 @@ describe('serializeState and deserializeState', () => {
     }, '', 'posix')
     expect(Object.keys(stored.childrenCache)).toEqual(['/a', '/a/open'])
     expect(stored.truncatedDirs).toEqual({ '/a/open': 900 })
-    expect(stored.expandedPaths).toEqual({ '/a': true, '/a/open': true })
   })
 
   // A reveal lists its target without expanding it, so a restore without that
   // listing would fetch it again.
   it('keeps the listing of the reveal target beside the expanded ones', () => {
-    const stored = serializeState({
+    const stored = serializeCache({
       expandedPaths: { '/a': true },
       childrenCache: {
         '/a': [
@@ -177,14 +204,12 @@ describe('serializeState and deserializeState', () => {
     }, '/a/target', 'posix')
     expect(Object.keys(stored.childrenCache)).toEqual(['/a', '/a/target'])
     expect(stored.truncatedDirs).toEqual({ '/a/target': 400 })
-    // The target stays closed: the payload lists it, and does not expand it.
-    expect(stored.expandedPaths).toEqual({ '/a': true })
   })
 
   // The cache spells a path as the worker lists it, and a typed target need
   // not match that spelling.
   it('finds the listing of a reveal target spelled another way on win32', () => {
-    const stored = serializeState({
+    const stored = serializeCache({
       expandedPaths: { 'C:\\': true },
       childrenCache: {
         'C:\\': [
@@ -201,7 +226,7 @@ describe('serializeState and deserializeState', () => {
 
   // `/A` and `/a` are two directories on posix.
   it('matches the reveal target byte for byte on posix', () => {
-    const stored = serializeState({
+    const stored = serializeCache({
       expandedPaths: { '/a': true },
       childrenCache: {
         '/a': [],
@@ -213,7 +238,7 @@ describe('serializeState and deserializeState', () => {
   })
 
   it('keeps no extra listing for a reveal target that the cache does not hold', () => {
-    const stored = serializeState({
+    const stored = serializeCache({
       expandedPaths: { '/a': true },
       childrenCache: {
         '/a': [],
@@ -226,7 +251,7 @@ describe('serializeState and deserializeState', () => {
 
   // An expanded target is kept once, not twice.
   it('keeps an expanded reveal target once', () => {
-    const stored = serializeState({
+    const stored = serializeCache({
       expandedPaths: { '/a': true, '/a/target': true },
       childrenCache: {
         '/a': [],
@@ -238,7 +263,7 @@ describe('serializeState and deserializeState', () => {
   })
 
   it('stores no listing for an expanded directory that has none yet', () => {
-    const stored = serializeState({
+    const stored = serializeCache({
       expandedPaths: { '/a': true },
       childrenCache: {},
       truncatedDirs: {},
@@ -250,9 +275,8 @@ describe('serializeState and deserializeState', () => {
   // The version answers "is this shape current"; this answers "is this value
   // well formed" -- for a hand edit, or a truncated write.
   it('drops a malformed directory but keeps the rest', () => {
-    const restored = deserializeState({
+    const restored = deserializeCache({
       v: DIRECTORY_TREE_STATE_VERSION,
-      expandedPaths: { '/a': true },
       childrenCache: {
         '/a': [
           node('/a/x'),

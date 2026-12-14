@@ -55,30 +55,22 @@ export function sameTreeEntries(a: readonly TreeNodeData[], b: readonly TreeNode
 }
 
 // -------------------------------------------------------------------------
-// Serialization helpers for sessionStorage
+// Serialization helpers for IndexedDB (expandedPaths) and sessionStorage (cache)
 // -------------------------------------------------------------------------
 
 /**
- * Schema version for the persisted tree state.
+ * Schema version for the session-cached directory listings.
  *
- * Bump this whenever the SHAPE of anything in the payload changes -- a field
- * added to or removed from `TreeNodeData`, or a change to how the two path maps
- * are keyed. The next load then discards the whole payload and re-fetches,
- * instead of hydrating a shape the current code misreads.
- *
- * A version, not a per-field probe: the probe this replaced tested two of
- * `TreeNodeData`'s six fields and could not reach `expandedPaths` or
- * `truncatedDirs` at all, so the next field added here would have needed
- * someone to remember to extend it. Same mechanism as
- * `STORED_ROW_HEIGHTS_VERSION` in the chat's row-height cache.
+ * Bump this whenever the shape of `TreeNodeData` or the cache maps changes.
+ * The next load discards the cached listings and re-fetches, while leaving
+ * `expandedPaths` in IndexedDB intact.
  *
  * 1: entries carry `size` and `modTime`, so the sidebar can sort by them.
  */
 export const DIRECTORY_TREE_STATE_VERSION = 1
 
-export interface DirectoryTreeStateJSON {
+export interface DirectoryTreeCacheJSON {
   v?: number
-  expandedPaths: Record<string, boolean>
   childrenCache: Record<string, TreeNodeData[]>
   truncatedDirs?: Record<string, number>
 }
@@ -91,23 +83,47 @@ export interface PersistedTreeState {
 }
 
 /**
- * The stored shape, as an OBJECT.
+ * Serialize expanded directory paths for IndexedDB (`PREFIX_DIRECTORY_TREE_EXPANDED`).
  *
- * Not a string: `sessionStorageSet` serializes whatever it is handed, so a
- * pre-stringified payload is stringified a second time -- once to build it,
- * once to escape every quotation mark of it inside the wrapper. A `/`-rooted
- * tree caches many more directory listings than a home-rooted one did.
+ * Sorted so `localStorageSetIfChanged` can compare arrays by value and skip
+ * redundant IndexedDB writes when only the listing cache changed.
+ */
+export function serializeExpandedPaths(expandedPaths: Record<string, boolean>): string[] {
+  return Object.keys(expandedPaths)
+    .filter(path => expandedPaths[path] === true && path.length > 0)
+    .sort()
+}
+
+/**
+ * Restore expanded directory paths from IndexedDB, or null when missing/corrupt.
  *
- * It keeps the listings of two kinds of directory only:
+ * An empty array restores `{}` (all subdirectories collapsed; `DirectoryTree`
+ * keeps the chevron-less root path open when applying the restored map).
+ */
+export function deserializeExpandedPaths(raw: unknown): Record<string, boolean> | null {
+  if (!Array.isArray(raw))
+    return null
+  const expanded: Record<string, boolean> = {}
+  for (const item of raw) {
+    if (typeof item === 'string' && item.length > 0)
+      expanded[item] = true
+  }
+  return expanded
+}
+
+/**
+ * The session-cached listings shape, as an OBJECT.
+ *
+ * Keeps only the listings of two kinds of directory:
  * - each expanded directory
  * - the reveal target, which a reveal lists without expanding it. A restore
  *   without that listing would fetch it again.
  *
- * The cache never drops a listing, so a payload with every listing grows with
- * each directory the user ever opened, and so does the tree that a restore
- * mounts. A collapsed directory lists again when it opens.
+ * Stored in `sessionStorage` so tab/workspace switches avoid re-fetching while
+ * fresh tabs and Desktop restarts fetch current directory entries from the
+ * Worker for the expanded paths restored from IndexedDB.
  */
-export function serializeState(state: PersistedTreeState, revealTarget: string, flavor: PathFlavor): DirectoryTreeStateJSON {
+export function serializeCache(state: PersistedTreeState, revealTarget: string, flavor: PathFlavor): DirectoryTreeCacheJSON {
   const { expandedPaths, childrenCache, truncatedDirs } = state
   const listedPaths = Object.keys(expandedPaths)
   if (revealTarget) {
@@ -129,26 +145,19 @@ export function serializeState(state: PersistedTreeState, revealTarget: string, 
   }
   return {
     v: DIRECTORY_TREE_STATE_VERSION,
-    expandedPaths,
     childrenCache: keptListings,
     truncatedDirs: keptTruncation,
   }
 }
 
-/**
- * Restores the persisted tree state, or null when the payload is unusable.
- *
- * A version mismatch discards EVERYTHING, expansion included. That costs a
- * collapsed tree once per bump, and it buys the one rule that covers every key
- * in the payload: a partial restore would have to prove, for each surviving
- * key, that the old shape still reads correctly under the new code.
- */
-export function deserializeState(json: DirectoryTreeStateJSON | undefined): PersistedTreeState | null {
+/** Restores the session-cached directory listings, or null when unusable. */
+export function deserializeCache(
+  json: DirectoryTreeCacheJSON | undefined,
+): Pick<PersistedTreeState, 'childrenCache' | 'truncatedDirs'> | null {
   try {
     if (!json || typeof json !== 'object' || json.v !== DIRECTORY_TREE_STATE_VERSION)
       return null
     return {
-      expandedPaths: json.expandedPaths ?? {},
       // Still filtered, for a payload that is the right VERSION but corrupt --
       // a hand edit, or a truncated write. The version answers "is this shape
       // current"; this answers "is this value well formed".

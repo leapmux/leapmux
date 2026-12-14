@@ -30,6 +30,7 @@ import {
 const EMPTY_FILTERS: ReadonlyMap<string, string> = new Map()
 
 const sort = createAccountScopedSignal<WorkspaceSortOrder>(DEFAULT_WORKSPACE_SORT_ORDER, {
+  storageKey: KEY_WORKSPACE_SORT,
   read: () => parseWorkspaceSortOrder(localStorageGet(KEY_WORKSPACE_SORT)),
   write: order => localStorageSet(KEY_WORKSPACE_SORT, order),
 })

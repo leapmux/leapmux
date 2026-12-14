@@ -38,10 +38,30 @@ func TestAdditionalRootBlocksRemoval(t *testing.T) {
 			n, err := svc.Queries.SetAgentDirectories(t.Context(), db.SetAgentDirectoriesParams{ID: "agent", AdditionalDirs: string(data)})
 			require.NoError(t, err)
 			require.Equal(t, int64(1), n)
+			liveCount, err := svc.countLiveTabsInWorktree(t.Context(), wt)
+			require.NoError(t, err)
+			require.Zero(t, liveCount, "secondary-only additional-directory agents must not count as primary live tabs in the worktree")
 			dispatch(d, rpc.WorkerGitServiceRemoveGitWorktreeProcedure, &pb.RemoveGitWorktreeRequest{Path: wt, Force: force}, w)
 			require.DirExists(t, wt)
-			requireRejection(t, w, codes.FailedPrecondition)
+			rej := requireRejection(t, w, codes.FailedPrecondition)
+			require.Contains(t, rej.message, secondaryCheckoutBlock)
 			require.True(t, localBranchExists(t, repo, "extra"))
+
+			// Even when a primary live tab also occupies wt, the secondary-only
+			// additional-directory block still takes precedence.
+			createTerminalForPath(t, svc, "term-primary", wt)
+			wBoth := newTestWriter()
+			dispatch(d, rpc.WorkerGitServiceRemoveGitWorktreeProcedure, &pb.RemoveGitWorktreeRequest{Path: wt, Force: force}, wBoth)
+			rejBoth := requireRejection(t, wBoth, codes.FailedPrecondition)
+			require.Contains(t, rejBoth.message, secondaryCheckoutBlock)
+
+			// Once the secondary agent closes, removal reports the remaining primary live tab.
+			_, err = svc.Queries.CloseAgent(t.Context(), "agent")
+			require.NoError(t, err)
+			wPrimary := newTestWriter()
+			dispatch(d, rpc.WorkerGitServiceRemoveGitWorktreeProcedure, &pb.RemoveGitWorktreeRequest{Path: wt, Force: force}, wPrimary)
+			rejPrimary := requireRejection(t, wPrimary, codes.FailedPrecondition)
+			require.Contains(t, rejPrimary.message, "1 live tab(s)")
 		})
 	}
 }
@@ -189,6 +209,18 @@ func TestWorktreeLiveTabsReportsRetiringAdditionalRoot(t *testing.T) {
 	require.Contains(t, reply.BlockedReason, "still stopping")
 	require.Len(t, reply.LiveTabs, 1)
 	require.Equal(t, fx.tabID, reply.LiveTabs[0].TabId)
+
+	// Closing the primary tab leaves only the retiring secondary-only agent;
+	// RemoveGitWorktree must still refuse with "still stopping" under both force modes.
+	_, err = fx.svc.Queries.CloseAgent(ctx, fx.tabID)
+	require.NoError(t, err)
+	for _, force := range []bool{false, true} {
+		wRm := newTestWriter()
+		dispatch(fx.d, rpc.WorkerGitServiceRemoveGitWorktreeProcedure, &pb.RemoveGitWorktreeRequest{Path: fx.wtDir, Force: force}, wRm)
+		rej := requireRejection(t, wRm, codes.FailedPrecondition)
+		require.Contains(t, rej.message, "still stopping")
+		require.DirExists(t, fx.wtDir)
+	}
 }
 
 func TestAdditionalRootAdmittedAfterReviewedProof(t *testing.T) {

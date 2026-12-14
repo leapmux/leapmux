@@ -61,6 +61,9 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
           || !!launch.draft.origin.exact
           || hasMeaningfulFormContent(launch.draft.forms, launch.draft.origin, launch.mode)
       },
+      suggestDefaultDir: () => form.directoryChoice === 'suggested'
+        && !(launch.mode === 'agent' && launch.form.scratch)
+        && !launch.draft.origin.showInventory,
       ...(opts.fixedWorkerId
         ? { fixedWorkerId: opts.fixedWorkerId }
         : {}),
@@ -72,12 +75,11 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
           gitMode: { initialIntent: form.git },
         }
       : {}),
-    pathInfo: initialPathInfoSeed
-      ? { seed: initialPathInfoSeed }
-      : {
-          remapWorktreeRoot: true,
-          canRemapWorktreeRoot: () => form.directoryChoice === 'suggested',
-        },
+    ...(initialPathInfoSeed
+      ? {
+          pathInfo: { seed: initialPathInfoSeed },
+        }
+      : {}),
   })
   const { submit: { submitting, pending, error, setError, run }, gitMode, pathInfo } = dialog
   const worker = useLaunchLocation(launch, dialog)

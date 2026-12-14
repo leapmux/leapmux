@@ -89,6 +89,34 @@ describe('installVisibleCountRecorder', () => {
     expect(recordedMax('__visible_start')).toBe(1)
   })
 
+  it('samples the settled DOM when reading max so CSS-only visibility changes still count', async () => {
+    installVisibleCountRecorder(SCOPE, '__visible_settled')
+    const list = add(document.body, 'list', false)
+    add(list, 'leaf')
+    await observed()
+    expect(recordedMax('__visible_settled')).toBe(0)
+
+    // Flip visibility without triggering a DOM mutation (models a CSS transition settling).
+    const originalCheck = Element.prototype.checkVisibility
+    Object.defineProperty(Element.prototype, 'checkVisibility', {
+      configurable: true,
+      value() {
+        return true
+      },
+    })
+    try {
+      const record = Reflect.get(window, '__visible_settled') as { max: number, sample: () => void }
+      record.sample()
+      expect(record.max).toBe(1)
+    }
+    finally {
+      Object.defineProperty(Element.prototype, 'checkVisibility', {
+        configurable: true,
+        value: originalCheck,
+      })
+    }
+  })
+
   it('runs from its own source text, as the init script runs it', async () => {
     // eslint-disable-next-line no-new-func -- the page runs exactly this text, so the test runs it the same way
     new Function(`(${installVisibleCountRecorder.toString()})(${JSON.stringify(SCOPE)}, "__visible_source")`)()

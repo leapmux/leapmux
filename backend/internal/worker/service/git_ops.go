@@ -423,11 +423,14 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 	unlock := svc.worktreeLifecycle.remove(canonicalPath)
 	defer unlock()
 
-	if inUseCount, refErr := svc.countLiveTabsInWorktree(ctx, canonicalPath); refErr != nil {
+	if usage, refErr := svc.liveWorktreeUsage(ctx, canonicalPath); refErr != nil {
 		sendInternalError(sender, fmt.Sprintf("check live tabs in worktree: %v", refErr))
 		return
-	} else if inUseCount > 0 {
-		sendFailedPrecondition(sender, fmt.Sprintf("cannot remove worktree %s: %d live tab(s) still use it; close those tabs first", canonicalPath, inUseCount))
+	} else if usage.secondaryOnly > 0 {
+		sendFailedPrecondition(sender, secondaryCheckoutBlock)
+		return
+	} else if usage.primary > 0 {
+		sendFailedPrecondition(sender, fmt.Sprintf("cannot remove worktree %s: %d live tab(s) still use it; close those tabs first", canonicalPath, usage.primary))
 		return
 	}
 
@@ -436,10 +439,10 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		sendInternalError(sender, err.Error())
 		return
 	}
-	if n, err := countWorktreeUsers(retiring, canonicalPath); err != nil {
+	if retiringUsage, err := classifyWorktreeUsers(retiring, canonicalPath); err != nil {
 		sendInternalError(sender, err.Error())
 		return
-	} else if n != 0 {
+	} else if retiringUsage.primary > 0 || retiringUsage.secondaryOnly > 0 {
 		sendFailedPrecondition(sender, "a tab in this worktree is still stopping")
 		return
 	}
@@ -557,38 +560,77 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 	sendProtoResponse(sender, &leapmuxv1.RemoveGitWorktreeResponse{BranchCleanup: branchCleanup})
 }
 
-// countLiveTabsInWorktree checks canonical directory containment for legacy removal.
+type worktreeTabUsage struct {
+	primary       int
+	secondaryOnly int
+}
+
+// countLiveTabsInWorktree counts live tabs whose primary or link directory is
+// inside canonicalTop. Tabs that use canonicalTop only through additionalDirs
+// are excluded here and reported as secondaryOnly by liveWorktreeUsage.
 func (svc *Service) countLiveTabsInWorktree(ctx context.Context, canonicalTop string) (int, error) {
+	usage, err := svc.liveWorktreeUsage(ctx, canonicalTop)
+	if err != nil {
+		return 0, err
+	}
+	return usage.primary, nil
+}
+
+// liveWorktreeUsage classifies live tabs using canonicalTop into primary
+// occupants and secondary-only additional-directory users.
+func (svc *Service) liveWorktreeUsage(ctx context.Context, canonicalTop string) (worktreeTabUsage, error) {
 	if svc.Queries == nil {
-		return 0, nil
+		return worktreeTabUsage{}, nil
 	}
 	top, err := canonicalGitDirectory(canonicalTop)
 	if err != nil {
-		return 0, err
+		return worktreeTabUsage{}, err
 	}
 	tabs, err := svc.liveWorktreeTabs(ctx)
 	if err != nil {
-		return 0, err
+		return worktreeTabUsage{}, err
 	}
-	return countWorktreeUsers(tabs, top)
+	return classifyWorktreeUsers(tabs, top)
 }
 
-func countWorktreeUsers(tabs []liveWorktreeTab, top string) (int, error) {
-	counted := make(map[ownedTabKey]bool)
+func classifyWorktreeUsers(tabs []liveWorktreeTab, top string) (worktreeTabUsage, error) {
+	primary := make(map[ownedTabKey]bool)
+	secondary := make(map[ownedTabKey]bool)
 	for _, tab := range tabs {
 		if tab.err != nil {
-			return 0, tab.err
+			return worktreeTabUsage{}, tab.err
 		}
-		for _, dir := range tab.referenceDirs() {
+		primaryDirs := []string{tab.workingDir}
+		if tab.linkDir != tab.workingDir {
+			primaryDirs = append(primaryDirs, tab.linkDir)
+		}
+		for _, dir := range primaryDirs {
 			candidate, err := worktreeDirectoryCandidate(dir, top)
 			if err != nil {
-				return 0, err
+				return worktreeTabUsage{}, err
 			}
 			if candidate != "" {
-				counted[tab.key] = true
-				break
+				primary[tab.key] = true
+			}
+		}
+		for _, dir := range tab.additionalDirs {
+			candidate, err := worktreeDirectoryCandidate(dir, top)
+			if err != nil {
+				return worktreeTabUsage{}, err
+			}
+			if candidate != "" {
+				secondary[tab.key] = true
 			}
 		}
 	}
-	return len(counted), nil
+	secondaryOnly := 0
+	for key := range secondary {
+		if !primary[key] {
+			secondaryOnly++
+		}
+	}
+	return worktreeTabUsage{
+		primary:       len(primary),
+		secondaryOnly: secondaryOnly,
+	}, nil
 }

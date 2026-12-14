@@ -1,10 +1,12 @@
 import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
+import { accountStorageKey, KEY_EXPANDED_WORKSPACES, KEY_SIDEBAR, PREFIX_TAB_TREE, storageAccountFor } from '../../src/lib/browserStorage'
 import { test } from './fixtures'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './helpers/drag'
 import { selectedAgentTab } from './helpers/nativeScenario'
-import { agentTabs, collapseWorkspaceRow, expandWorkspaceRow, expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeaves, waitForLayoutSave, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { readEntry, webStorageKeys } from './helpers/storage'
+import { agentTabs, collapseWorkspaceRow, expandWorkspaceRow, expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeaves, waitForLayoutSave, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { maxVisibleCountDuring } from './helpers/visibleCountRecorder'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
@@ -162,6 +164,101 @@ test.describe('Multi-Workspace', () => {
     // the expanded bit alone would survive with an empty subtree.
     await expect(ws2Row).toHaveAttribute('data-expanded', 'true')
     await expect(ws2Leaf).toBeVisible()
+  })
+
+  test('non-active workspace expansion, tab-tree collapse, and sidebar sections persist in IndexedDB across reload and a fresh tab', async ({ page, leapmuxServer }) => {
+    const { workspaceId: ws1 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist Active')
+    const { workspaceId: ws2 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist NonActive')
+
+    await loginViaToken(page, leapmuxServer.adminToken)
+    await openWorkspace(page, ws1)
+    await agentTabs(page).first().waitFor()
+
+    // Ensure non-active ws2 is expanded while ws1 stays active.
+    await collapseWorkspaceRow(page, ws2)
+    await expandWorkspaceRow(page, ws2)
+    await expect(sidebarLeaves(page, ws2)).toBeVisible()
+
+    // Collapse the group inside active ws1's tab tree.
+    const ws1GroupToggle = workspaceChildren(page, ws1).locator('button[aria-label="Toggle group"]:visible').first()
+    await expect(ws1GroupToggle).toHaveAttribute('aria-expanded', 'true')
+    await ws1GroupToggle.click()
+    await expect(ws1GroupToggle).toHaveAttribute('aria-expanded', 'false')
+
+    // Open the Archived section (closed by default) to prove DesktopLayout
+    // persists sidebar section state under account-scoped KEY_SIDEBAR.
+    const archivedSection = page.locator('[data-testid="section-header-workspaces_archived"]:visible').first()
+    await expect(archivedSection).toHaveAttribute('data-closed', '')
+    await archivedSection.locator('[data-testid="section-header-workspaces_archived-summary"]').click()
+    await expect(archivedSection).not.toHaveAttribute('data-closed')
+
+    // Confirm all three keys committed under account-scoped IndexedDB keys
+    // and none were written to sessionStorage or localStorage.
+    const account = storageAccountFor(new URL(leapmuxServer.hubUrl).origin, leapmuxServer.adminUserId)
+    const expandedKey = accountStorageKey(account, KEY_EXPANDED_WORKSPACES)
+    const tabTreeKey = accountStorageKey(account, `${PREFIX_TAB_TREE}${ws1}`)
+    const sidebarKey = accountStorageKey(account, KEY_SIDEBAR)
+    await expect.poll(async () => {
+      const [expandedRow, tabTreeRow, sidebarRow] = await Promise.all([
+        readEntry(page, expandedKey),
+        readEntry(page, tabTreeKey),
+        readEntry(page, sidebarKey),
+      ])
+      const expandedIds = Array.isArray(expandedRow?.v)
+        ? expandedRow.v
+        : []
+      const tabTreeMap = (tabTreeRow?.v && typeof tabTreeRow.v === 'object')
+        ? tabTreeRow.v as Record<string, unknown>
+        : {}
+      const sidebarState = (sidebarRow?.v && typeof sidebarRow.v === 'object')
+        ? sidebarRow.v as { leftOpenSections?: Record<string, boolean> }
+        : {}
+      return expandedIds.includes(ws1)
+        && expandedIds.includes(ws2)
+        && Object.values(tabTreeMap).includes(true)
+        && Object.values(sidebarState.leftOpenSections ?? {}).some(Boolean)
+    }, 'IndexedDB keys must commit before reloading').toBe(true)
+
+    const sessionKeys = await webStorageKeys(page, 'session')
+    expect(sessionKeys).not.toContain(expandedKey)
+    expect(sessionKeys).not.toContain(tabTreeKey)
+    expect(sessionKeys).not.toContain(sidebarKey)
+
+    // 1. Reload the same tab: non-active ws2 must stay expanded, ws1's group
+    //    must stay collapsed, and Archived must stay open.
+    await page.reload()
+    await waitForWorkspaceReady(page)
+    await agentTabs(page).first().waitFor()
+
+    await expect(workspaceRow(page, ws1)).toHaveAttribute('data-active', 'true')
+    await expect(workspaceRow(page, ws2)).toHaveAttribute('data-active', 'false')
+    await expect(workspaceRow(page, ws2)).toHaveAttribute('data-expanded', 'true')
+    await expect(sidebarLeaves(page, ws2)).toBeVisible()
+    await expect(workspaceChildren(page, ws1).locator('button[aria-label="Toggle group"]:visible').first()).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('[data-testid="section-header-workspaces_archived"]:visible').first()).not.toHaveAttribute('data-closed')
+
+    // 2. Open a fresh browser tab (empty sessionStorage, shared IndexedDB):
+    //    all persisted tree/section states must restore there as well.
+    const second = await page.context().newPage()
+    try {
+      await second.goto('/')
+      await waitForWorkspaceReady(second)
+      await agentTabs(second).first().waitFor()
+
+      await expect(workspaceRow(second, ws1)).toHaveAttribute('data-active', 'true')
+      await expect(workspaceRow(second, ws2)).toHaveAttribute('data-active', 'false')
+      await expect(workspaceRow(second, ws2)).toHaveAttribute('data-expanded', 'true')
+      await expect(sidebarLeaves(second, ws2)).toBeVisible()
+      await expect(workspaceChildren(second, ws1).locator('button[aria-label="Toggle group"]:visible').first()).toHaveAttribute('aria-expanded', 'false')
+      await expect(second.locator('[data-testid="section-header-workspaces_archived"]:visible').first()).not.toHaveAttribute('data-closed')
+
+      // 3. Cross-tab sync: collapsing ws2 in tab 1 updates tab 2 without a reload.
+      await collapseWorkspaceRow(page, ws2)
+      await expect(workspaceRow(second, ws2)).toHaveAttribute('data-expanded', 'false')
+    }
+    finally {
+      await second.close()
+    }
   })
 
   test('clicking non-active workspace tab switches workspace', async ({ page, leapmuxServer }) => {

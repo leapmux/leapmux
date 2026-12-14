@@ -8,6 +8,8 @@ import { workerClient } from '~/api/clients'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createWorkerDialogContext } from '~/hooks/createWorkerDialogContext'
+import { PREFIX_LAUNCH_DIRECTORY, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { rememberLastWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import { settle } from '~/test-support/async'
 
 vi.mock('~/api/clients', () => ({
@@ -28,11 +30,17 @@ function setFetchWorkerInfo(impl: (id: string) => Promise<unknown>) {
 // from the others (otherwise tests that exercise the guard order-
 // dependently start failing depending on which tests ran first).
 const prefetchedOnlineIds = new Set<string>()
+const [homeDirs, setHomeDirs] = createSignal<Record<string, string>>({})
 vi.mock('~/stores/workerInfo.store', () => ({
   workerInfoStore: {
     fetchWorkerInfo: vi.fn((id: string) => fetchWorkerInfoImpl(id)),
     workerInfo: () => null,
-    getHomeDir: () => '/home/u',
+    getHomeDir: (id: string) => {
+      const overrides = homeDirs()
+      return id in overrides
+        ? overrides[id]
+        : '/home/u'
+    },
     getOs: () => undefined,
   },
   resetOnlinePrefetch: () => prefetchedOnlineIds.clear(),
@@ -66,6 +74,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetBrowserStorageForTests()
+  setStorageAccountForTests('worker-dialog-user')
+  setHomeDirs({})
   fetchWorkerInfoImpl = async () => null
   // Reset the shared prefetch guard so each test exercises the
   // first-call-fans-out behavior from a clean slate.
@@ -149,8 +160,10 @@ describe('createWorkerDialogContext worker auto-selection', () => {
   // The worker and the directory are ONE choice. A caller that gives both means
   // "this directory ON THAT MACHINE", so substituting the machine must not keep
   // the path: an absolute path is a different place elsewhere, and the worse
-  // case is that it exists there and is the wrong tree.
-  it('drops the working directory when it substitutes a worker for an offline preselect', async () => {
+  // case is that it exists there and is the wrong tree. Instead, select the
+  // substituted Worker's remembered directory or home directory.
+  it('replaces the offline preselect directory with the substituted worker home directory (or remembered directory)', async () => {
+    setHomeDirs({ 'w-1': '/home/w1' })
     mockWorkers([
       { id: 'w-1', online: true },
       { id: 'w-2', online: false },
@@ -159,6 +172,115 @@ describe('createWorkerDialogContext worker auto-selection', () => {
       const state = createWorkerDialogContext({
         preselectedWorkerId: 'w-2',
         defaultWorkingDir: '/home/me/on-the-other-machine',
+      })
+      await settle()
+      expect(state.workerId()).toBe('w-1')
+      expect(state.workingDir()).toBe('/home/w1')
+      dispose()
+    })
+
+    // When the substituted Worker has a remembered last directory, prefer it over homeDir.
+    rememberLastWorkerDirectory('w-1', '/work/w1-project')
+    mockWorkers([
+      { id: 'w-1', online: true },
+      { id: 'w-2', online: false },
+    ])
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext({
+        preselectedWorkerId: 'w-2',
+        defaultWorkingDir: '/home/me/on-the-other-machine',
+      })
+      await settle()
+      expect(state.workerId()).toBe('w-1')
+      expect(state.workingDir()).toBe('/work/w1-project')
+      dispose()
+    })
+  })
+
+  it('defaults untargeted opens to remembered per-worker directory, else worker home directory (including async resolution)', async () => {
+    setHomeDirs({ 'w-1': '', 'w-2': '/home/bob' })
+    mockWorkers([
+      { id: 'w-1', online: true },
+      { id: 'w-2', online: true },
+    ])
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext({ preselectedWorkerId: 'w-1' })
+      await settle()
+      expect(state.workerId()).toBe('w-1')
+      expect(state.workingDir()).toBe('')
+
+      // Once workerInfoStore resolves w-1's homeDir, it is selected automatically.
+      setHomeDirs({ 'w-1': '/home/alice', 'w-2': '/home/bob' })
+      expect(state.workingDir()).toBe('/home/alice')
+      dispose()
+    })
+
+    // Switching to another account isolates remembered directories.
+    rememberLastWorkerDirectory('w-1', '/work/alice-repo')
+    setStorageAccountForTests('other-user')
+    setHomeDirs({ 'w-1': '/home/other' })
+    mockWorkers([
+      { id: 'w-1', online: true },
+    ])
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext({ preselectedWorkerId: 'w-1' })
+      await settle()
+      expect(state.workingDir()).toBe('/home/other')
+      expect(PREFIX_LAUNCH_DIRECTORY).toBe('launch-directory:')
+      dispose()
+    })
+  })
+
+  it('updates workingDir on manual worker switch and onSshWorkerConnected, and restores in-dialog choices on switch-back', async () => {
+    setHomeDirs({ 'w-1': '/home/w1', 'w-2': '/home/w2', 'w-ssh': '/home/ssh-user' })
+    rememberLastWorkerDirectory('w-2', '/srv/w2-app')
+    mockWorkers([
+      { id: 'w-1', online: true },
+      { id: 'w-2', online: true },
+    ])
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext({ preselectedWorkerId: 'w-1', defaultWorkingDir: '/w1/custom' })
+      await settle()
+      expect(state.workerId()).toBe('w-1')
+      expect(state.workingDir()).toBe('/w1/custom')
+
+      // Switch to w-2: never retain w-1's path; restore w-2's remembered directory.
+      state.setWorkerId('w-2')
+      expect(state.workerId()).toBe('w-2')
+      expect(state.workingDir()).toBe('/srv/w2-app')
+
+      // User picks a different folder on w-2, then switches back to w-1 -> restores /w1/custom.
+      state.setWorkingDir('/srv/w2-other')
+      state.setWorkerId('w-1')
+      expect(state.workingDir()).toBe('/w1/custom')
+
+      // Switch back to w-2 -> restores the in-dialog pick (/srv/w2-other).
+      state.setWorkerId('w-2')
+      expect(state.workingDir()).toBe('/srv/w2-other')
+
+      // SSH worker connects -> switches to w-ssh's homeDir (no remembered dir).
+      mockWorkers([
+        { id: 'w-1', online: true },
+        { id: 'w-2', online: true },
+        { id: 'w-ssh', online: true },
+      ])
+      await state.onSshWorkerConnected('w-ssh')
+      expect(state.workerId()).toBe('w-ssh')
+      expect(state.workingDir()).toBe('/home/ssh-user')
+      dispose()
+    })
+  })
+
+  it('respects suggestDefaultDir=false so Scratch or explicitly cleared drafts stay empty', async () => {
+    setHomeDirs({ 'w-1': '/home/w1' })
+    rememberLastWorkerDirectory('w-1', '/work/saved')
+    mockWorkers([
+      { id: 'w-1', online: true },
+    ])
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext({
+        preselectedWorkerId: 'w-1',
+        suggestDefaultDir: false,
       })
       await settle()
       expect(state.workerId()).toBe('w-1')

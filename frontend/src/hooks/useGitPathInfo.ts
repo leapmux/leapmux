@@ -14,15 +14,6 @@ const EMPTY_PROBE_KEY: readonly [string, string] = ['', '']
 
 export interface UseGitPathInfoOptions {
   /**
-   * Opt-in: invoked once with the real main checkout root the first time the
-   * probe resolves to a worktree root. Lets callers reroute their
-   * `path` signal from a worktree-root default to the parent repo so
-   * GitOptions presents branch operations against the repo. The hook
-   * never writes back into the path signal it reads from, so callers
-   * own the setter.
-   */
-  remapWorktreeRoot?: (repoRoot: string) => void
-  /**
    * Pre-fill the snapshot with values the caller already knows so
    * GitOptionsLoader can render children synchronously instead of
    * blocking on the spinner. The probe still runs in the background to
@@ -113,30 +104,11 @@ export function useGitPathInfo(
   // `info().X`, so SolidJS only triggers a single update when the probe
   // lands (no batch() ceremony, no setter fan-out).
   const [info, setInfo] = createSignal<GitInfoFields>(buildInfo(options.seed))
-  // One-shot gate for `remapWorktreeRoot`, scoped per (workerId, path)
-  // pair. A plain boolean since callers don't observe it.
-  //
-  // Reset when:
-  //   - workerId/path cycle to empty (clearing and re-entering counts as
-  //     a fresh first probe — see `fetch()` below);
-  //   - workerId changes to a different non-empty value (a worker swap
-  //     in useWorkerDialog-wrapped dialogs may resolve the same path to
-  //     a brand-new worktree root, and the new worker deserves its own
-  //     remap-on-first-probe).
-  //
-  // A path change on the SAME worker leaves the flag set: the user is
-  // navigating around within the same worker's filesystem, and re-
-  // remapping their explicit subdir-pick back to the repo root every
-  // time would yank focus out of their input.
-  let firstProbeSeen = false
-  let firstProbeWorkerId = ''
 
   // Whether ANY probe has answered for this hook, success or failure.
   //
-  // Distinct from `firstProbeSeen`, which is a per-(worker, path) gate that
-  // `fetch()` deliberately rewinds when either goes empty. This one only ever
-  // goes true, and it is what tells a seed that is still the caller's best
-  // knowledge from one that a real answer already replaced.
+  // Tells a seed that is still the caller's best knowledge from one that a
+  // real answer already replaced.
   let probeAnswered = false
 
   // Memo so downstream `on()` effects don't refire when info() updates
@@ -160,14 +132,6 @@ export function useGitPathInfo(
     fetch: ({ wid, p }, signal) => workerGit.getGitInfo(wid, { path: p }, { signal }),
     applySuccess: (resp, args) => {
       probeAnswered = true
-      if (!firstProbeSeen) {
-        firstProbeSeen = true
-        firstProbeWorkerId = args.wid
-        if (resp.isWorktreeRoot && resp.mainWorktreeRoot)
-          options.remapWorktreeRoot?.(resp.mainWorktreeRoot)
-      }
-      // Publish only if the callback kept this probe's target. A real remap
-      // must not expose the worktree branch before the new root probe lands.
       if (workerId() !== args.wid || path() !== args.p)
         return
       const next: GitInfoFields = {
@@ -188,18 +152,10 @@ export function useGitPathInfo(
       if (!shallowEqual(info(), next))
         setInfo(next)
     },
-    onError: (err, args) => {
+    onError: (err) => {
       log.warn('Failed to get git info', err)
       resetToEmpty()
-      // Flip the first-probe gate on failure too — the doc-comment on
-      // `firstProbeSeen` calls for one remap "on first encounter," not
-      // "first SUCCESSFUL encounter." If the first attempt fails (ctx
-      // cancel, transient network) and the user manually navigates to
-      // a canonical path before the next probe lands, we shouldn't
-      // remap them out of their explicit choice.
       probeAnswered = true
-      firstProbeSeen = true
-      firstProbeWorkerId = args.wid
     },
     // Skip the spinner when transitioning between known git repos — the
     // previous data is good enough as a placeholder until the new probe
@@ -228,19 +184,8 @@ export function useGitPathInfo(
       // repository is no longer what the form is about.
       if (!options.seed || probeAnswered)
         resetToEmpty()
-      firstProbeSeen = false
-      firstProbeWorkerId = ''
       await fetcher.run(null)
       return
-    }
-    // Worker swap: a non-empty workerId change resolves the same path
-    // against a brand-new worker. The new worker may resolve the path
-    // to a worktree root that the old worker didn't, and the user has
-    // NOT manually adjusted the path (they swapped workers, not paths)
-    // — so reset the remap gate. A path change on the same worker
-    // keeps the flag (see the field's doc above).
-    if (firstProbeSeen && firstProbeWorkerId !== wid) {
-      firstProbeSeen = false
     }
     await fetcher.run({ wid, p })
   }

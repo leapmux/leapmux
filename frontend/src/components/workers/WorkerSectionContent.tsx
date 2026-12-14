@@ -45,6 +45,7 @@ import {
 } from '~/lib/sshGateways'
 import { cleanName } from '~/lib/validate'
 import { errorText, srOnly } from '~/styles/shared.css'
+import { isWorkerCollapsed, toggleWorkerCollapsed } from './collapsedWorkers'
 import {
   formatSshProgress,
   formatSshTargetSummary,
@@ -238,7 +239,6 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   // The tunnels that processes in tabs opened, in the browser and the desktop
   // app alike.
   const tabTunnels = useTabTunnels()
-  const [collapsedIds, setCollapsedIds] = createSignal<Set<string>>(new Set())
   const [renamingKey, setRenamingKey] = createSignal<string | null>(null)
   const isRenamingRow = createSelector(renamingKey)
   const [renameValue, setRenameValue] = createSignal('')
@@ -417,18 +417,11 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   })
 
   function isExpanded(id: string): boolean {
-    return !collapsedIds().has(id)
+    return !isWorkerCollapsed(id)
   }
 
   function toggleExpanded(id: string) {
-    setCollapsedIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id))
-        next.delete(id)
-      else
-        next.add(id)
-      return next
-    })
+    toggleWorkerCollapsed(id)
   }
 
   function tunnelLabel(t: TunnelInfo): string {
@@ -802,6 +795,9 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   class={listStyles.item}
                   data-testid="worker-row"
                   data-worker-id={workerId}
+                  data-expanded={isExpanded(workerId)
+                    ? 'true'
+                    : 'false'}
                   data-ssh-host-key={linkedHostKey()}
                   data-ssh-host-id={linkedSsh()?.host.id}
                   onClick={() => {

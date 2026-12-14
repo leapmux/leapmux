@@ -2,7 +2,7 @@ import type { AsyncLocalKey, StorageAccount, SyncLocalKey } from '~/lib/browserS
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { batchBrowserPrefWrites, loadBrowserPrefs, updateBrowserPref } from '~/lib/browserPreferences'
-import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_CLIENT_ID, KEY_EXPANDED_WORKSPACES, KEY_MRU_AGENT_PROVIDERS, loadCrdtOutboxBatches, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_CRDT_OUTBOX_BATCH, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_CLIENT_ID, KEY_MRU_AGENT_PROVIDERS, loadCrdtOutboxBatches, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_CRDT_OUTBOX_BATCH, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { readKvRow, updateKvTransaction } from '~/lib/browserStorageDb'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -278,10 +278,10 @@ describe('browserStorage', () => {
         expect(() => localStorageHas(KEY_BROWSER_PREFS)).toThrow(/No storage account is set/)
         expect(() => localStorageSet(KEY_BROWSER_PREFS, {})).toThrow(/No storage account is set/)
         expect(() => localStorageRemove(KEY_BROWSER_PREFS)).toThrow(/No storage account is set/)
-        expect(() => sessionStorageGet(KEY_EXPANDED_WORKSPACES)).toThrow(/No storage account is set/)
-        expect(() => sessionStorageSet(KEY_EXPANDED_WORKSPACES, {})).toThrow(/No storage account is set/)
-        expect(() => sessionStorageHas(KEY_EXPANDED_WORKSPACES)).toThrow(/No storage account is set/)
-        expect(() => sessionStorageRemove(KEY_EXPANDED_WORKSPACES)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageGet(KEY_CLIENT_ID)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageSet(KEY_CLIENT_ID, {})).toThrow(/No storage account is set/)
+        expect(() => sessionStorageHas(KEY_CLIENT_ID)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageRemove(KEY_CLIENT_ID)).toThrow(/No storage account is set/)
       })
 
       // The relay marks fence a process-wide sidecar, and the desktop allocates
@@ -586,10 +586,10 @@ describe('browserStorage', () => {
         throw new DOMException('quota', 'QuotaExceededError')
       })
       try {
-        expect(() => sessionStorageSet(KEY_EXPANDED_WORKSPACES, {})).not.toThrow()
+        expect(() => sessionStorageSet(KEY_CLIENT_ID, {})).not.toThrow()
 
         expect(warn).toHaveBeenCalledTimes(1)
-        expect(String(warn.mock.calls[0])).toMatch(/sessionStorage write failed for "expandedWorkspaces"/)
+        expect(String(warn.mock.calls[0])).toMatch(/sessionStorage write failed for "client-id"/)
       }
       finally {
         setItem.mockRestore()
@@ -629,10 +629,10 @@ describe('browserStorage', () => {
   // this module for the half it does not offer.
   describe('the test-only clears', () => {
     it('clears sessionStorage through the module', () => {
-      sessionStorageSet(KEY_EXPANDED_WORKSPACES, { a: 1 })
-      expect(sessionStorageHas(KEY_EXPANDED_WORKSPACES)).toBe(true)
+      sessionStorageSet(KEY_CLIENT_ID, { a: 1 })
+      expect(sessionStorageHas(KEY_CLIENT_ID)).toBe(true)
       sessionStorageClearForTests()
-      expect(sessionStorageHas(KEY_EXPANDED_WORKSPACES)).toBe(false)
+      expect(sessionStorageHas(KEY_CLIENT_ID)).toBe(false)
     })
   })
 })

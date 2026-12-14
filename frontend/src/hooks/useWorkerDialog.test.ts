@@ -79,7 +79,6 @@ describe('useWorkerDialog', () => {
           singleWorkerId: 'w1',
           get exact() { return exact },
         },
-        pathInfo: { remapWorktreeRoot: true },
       })
       exact = true
       worker.setWorkingDir('/selected')
@@ -162,22 +161,25 @@ describe('useWorkerDialog', () => {
     })
   })
 
-  it('reroutes the working dir on the first worktree-root probe when pathInfo.remapWorktreeRoot=true', async () => {
+  it('does not auto-remap a worktree root to the main repo root', async () => {
     getGitInfo.mockResolvedValueOnce(gitResp({
       isGitRepo: true,
       isRepoRoot: false,
       isWorktreeRoot: true,
       repoRoot: '/parent',
+      mainWorktreeRoot: '/parent',
       repoDirName: 'parent',
     }))
     await createRoot(async (dispose) => {
       onTestFinished(dispose)
-      const { worker } = useWorkerDialog({
+      const { worker, pathInfo } = useWorkerDialog({
         worker: { singleWorkerId: 'w1', defaultWorkingDir: '/wt' },
-        pathInfo: { remapWorktreeRoot: true },
       })
       await settle()
-      expect(worker.workingDir()).toBe('/parent')
+      expect(worker.workingDir()).toBe('/wt')
+      expect(pathInfo.info().isWorktreeRoot).toBe(true)
+      expect(pathInfo.info().repoRoot).toBe('/parent')
+      expect(pathInfo.showGitOptions()).toBe(true)
     })
   })
 
@@ -251,7 +253,7 @@ describe('useWorkerDialog', () => {
     })
   })
 
-  it('leaves the working dir pinned to the caller-provided path when pathInfo.remapWorktreeRoot=false', async () => {
+  it('leaves the working dir pinned to the caller-provided worktree path', async () => {
     getGitInfo.mockResolvedValueOnce(gitResp({
       isGitRepo: true,
       isRepoRoot: false,
@@ -263,7 +265,6 @@ describe('useWorkerDialog', () => {
       onTestFinished(dispose)
       const { worker } = useWorkerDialog({
         worker: { singleWorkerId: 'w1', defaultWorkingDir: '/wt' },
-        // Default: no remap.
       })
       await settle()
       expect(worker.workingDir()).toBe('/wt')

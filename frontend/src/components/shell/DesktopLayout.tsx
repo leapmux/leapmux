@@ -8,7 +8,7 @@ import type { TabView } from '~/stores/tabView'
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { ChatDropZone } from '~/components/chat/ChatDropZone'
 import { useShortcutContext } from '~/hooks/useShortcutContext'
-import { PREFIX_SIDEBAR, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
+import { flushStorageWrites, hasStorageAccount, KEY_SIDEBAR, localStorageGet, localStorageSet } from '~/lib/browserStorage'
 import { trailingDebounce } from '~/lib/debounce'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import * as styles from './AppShell.css'
@@ -221,7 +221,7 @@ function useSidebarDrag(opts: {
  * instead of mirroring every signal/handler per side.
  *
  * `onSave` is invoked whenever side state changes; the caller owns
- * the cross-side serialization (sessionStorage payload includes both
+ * the cross-side serialization (the IndexedDB payload includes both
  * sides' fields together) so the hook does not directly touch
  * storage.
  */
@@ -305,11 +305,10 @@ export function useSidebarSide(opts: {
 }
 
 export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
-  // Read saved sidebar state (read-once at mount time).
-  // eslint-disable-next-line solid/reactivity -- read-once at mount time
-  const wsId = props.activeWorkspaceId
-  const savedSidebar: SidebarState | null = wsId
-    ? sessionStorageGet<SidebarState>(`${PREFIX_SIDEBAR}${wsId}`) ?? null
+  // Read saved account-scoped sidebar state (read-once at mount time; the
+  // IndexedDB sync mirror is already hydrated before AppShell mounts).
+  const savedSidebar: SidebarState | null = hasStorageAccount()
+    ? localStorageGet<SidebarState>(KEY_SIDEBAR) ?? null
     : null
 
   // Sidebar widths stored as pixels. Clamp to minimum.
@@ -327,8 +326,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
   let leftSide!: ReturnType<typeof useSidebarSide>
   let rightSide!: ReturnType<typeof useSidebarSide>
   const doSaveSidebarState = () => {
-    const id = props.activeWorkspaceId
-    if (!id)
+    if (!hasStorageAccount())
       return
     const state: SidebarState = {
       leftSize: leftSide.collapsed()
@@ -346,10 +344,8 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
       rightOpenSections,
       rightSectionSizes,
     }
-    sessionStorageSet(`${PREFIX_SIDEBAR}${id}`, state)
+    localStorageSet(KEY_SIDEBAR, state)
   }
-  // trailingDebounce reads signals at fire time; the lint can't see through it.
-  // eslint-disable-next-line solid/reactivity
   const saveSidebarState = trailingDebounce(doSaveSidebarState, 300)
 
   leftSide = useSidebarSide({
@@ -412,9 +408,22 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
     })
   }
 
+  const flushForUnload = () => {
+    saveSidebarState.flush()
+    void flushStorageWrites()
+  }
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === 'hidden')
+      flushForUnload()
+  }
+
   window.addEventListener('resize', handleViewportResize)
+  window.addEventListener('pagehide', flushForUnload)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
   onCleanup(() => {
     window.removeEventListener('resize', handleViewportResize)
+    window.removeEventListener('pagehide', flushForUnload)
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
     if (resizeRafId !== null)
       cancelAnimationFrame(resizeRafId)
     saveSidebarState.flush()

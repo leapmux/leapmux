@@ -1,5 +1,5 @@
 import { createAccountScopedSignal } from '~/lib/accountScopedSignal'
-import { KEY_EXPANDED_WORKSPACES, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
+import { KEY_EXPANDED_WORKSPACES, localStorageGet, localStorageSet } from '~/lib/browserStorage'
 
 /**
  * Which workspace rows have their tab tree expanded, for the WHOLE app.
@@ -24,13 +24,14 @@ import { KEY_EXPANDED_WORKSPACES, sessionStorageGet, sessionStorageSet } from '~
 const EMPTY: ReadonlySet<string> = new Set()
 
 const expanded = createAccountScopedSignal<ReadonlySet<string>>(EMPTY, {
+  storageKey: KEY_EXPANDED_WORKSPACES,
   read: () => {
-    const stored = sessionStorageGet<string[]>(KEY_EXPANDED_WORKSPACES)
-    return stored
-      ? new Set(stored)
+    const stored = localStorageGet<string[]>(KEY_EXPANDED_WORKSPACES)
+    return Array.isArray(stored)
+      ? new Set(stored.filter((id): id is string => typeof id === 'string'))
       : EMPTY
   },
-  write: current => sessionStorageSet(KEY_EXPANDED_WORKSPACES, [...current]),
+  write: current => localStorageSet(KEY_EXPANDED_WORKSPACES, [...current]),
 })
 
 /** Whether `workspaceId`'s tab tree is expanded. Reactive. */
@@ -79,7 +80,7 @@ export function setWorkspacesExpanded(workspaceIds: readonly string[], expandedS
 /**
  * Drop the in-memory mirror. FOR TESTS ONLY.
  *
- * A suite that swaps the storage account, or that seeds sessionStorage after
+ * A suite that swaps the storage account, or that seeds IndexedDB after
  * this module already read it, needs the next access to read again.
  */
 export function resetExpandedWorkspacesForTests(): void {

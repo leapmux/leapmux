@@ -85,8 +85,17 @@ export const childrenWrapper = style({
 })
 
 export const childrenWrapperExpanded = style({
-  gridTemplateRows: '1fr',
-  visibility: 'visible',
+  'gridTemplateRows': '1fr',
+  'visibility': 'visible',
+  // Reveal immediately on open so newly expanded rows are visible from frame 0
+  // while `grid-template-rows` animates open. Closing inherits `childrenWrapper`'s
+  // visibility transition so rows stay visible until the collapse ends.
+  'transition': `grid-template-rows ${CHILDREN_TRANSITION_MS}ms cubic-bezier(0.4, 0, 0.2, 1), visibility 0ms`,
+  '@media': {
+    '(prefers-reduced-motion: reduce)': {
+      transition: 'none',
+    },
+  },
 })
 
 export const childrenInner = style({

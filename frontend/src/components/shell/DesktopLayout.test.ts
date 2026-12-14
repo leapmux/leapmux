@@ -1,7 +1,16 @@
 import type { AutoCollapseInput } from './DesktopLayout'
-import { createRoot } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
-import { decideAutoCollapse, useSidebarSide } from './DesktopLayout'
+import { createComponent, createRoot } from 'solid-js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  KEY_SIDEBAR,
+  localStorageGet,
+  resetBrowserStorageForTests,
+  setStorageAccountForTests,
+} from '~/lib/browserStorage'
+import { decideAutoCollapse, DesktopLayout, useSidebarSide } from './DesktopLayout'
+
+type DesktopLayoutProps = Parameters<typeof DesktopLayout>[0]
+type SidebarFactoryOpts = Parameters<DesktopLayoutProps['createLeftSidebar']>[0]
 
 function input(overrides: Partial<AutoCollapseInput> = {}): AutoCollapseInput {
   return {
@@ -201,5 +210,88 @@ describe('useSidebarSide', () => {
 
       dispose()
     })
+  })
+})
+
+describe('DesktopLayout sidebar persistence', () => {
+  beforeEach(() => {
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('sidebar-u-1')
+  })
+
+  afterEach(() => {
+    resetBrowserStorageForTests()
+  })
+
+  function mountDesktopLayout(overrides: Partial<DesktopLayoutProps> = {}) {
+    let leftOpts: SidebarFactoryOpts | undefined
+    let rightOpts: SidebarFactoryOpts | undefined
+    const props = {
+      activeWorkspaceId: null,
+      layoutStore: {
+        state: { root: null },
+      },
+      centerReady: true,
+      centerNoWorkspace: false,
+      bootstrapTimedOut: false,
+      launcher: {},
+      view: {},
+      repoGitStore: {},
+      activity: () => undefined,
+      getInProgressSectionId: () => null,
+      setCenterPanelHeight: () => {},
+      renderTile: () => document.createElement('div'),
+      onRatioChange: () => {},
+      createLeftSidebar: (opts: SidebarFactoryOpts) => {
+        leftOpts = opts
+        return document.createElement('div')
+      },
+      createRightSidebar: (opts: SidebarFactoryOpts) => {
+        rightOpts = opts
+        return document.createElement('div')
+      },
+      editorPanel: false,
+      ...overrides,
+    } as unknown as DesktopLayoutProps
+
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      createComponent(DesktopLayout, props)
+    })
+    return {
+      get leftOpts() { return leftOpts! },
+      get rightOpts() { return rightOpts! },
+      dispose,
+    }
+  }
+
+  it('persists open sections and widths in account-scoped IndexedDB and restores when activeWorkspaceId is null at mount', () => {
+    const first = mountDesktopLayout({ activeWorkspaceId: null })
+    first.leftOpts.onStateChange?.({ archived: true, workers: false }, { archived: 0.4, in_progress: 0.6 })
+    first.rightOpts.onStateChange?.({ files: false }, { files: 1 })
+    first.dispose()
+
+    expect(localStorageGet(KEY_SIDEBAR)).toMatchObject({
+      leftOpenSections: { archived: true, workers: false },
+      leftSectionSizes: { archived: 0.4, in_progress: 0.6 },
+      rightOpenSections: { files: false },
+      rightSectionSizes: { files: 1 },
+    })
+
+    // Remounting with activeWorkspaceId === null (the real reload boot path) restores saved state.
+    const second = mountDesktopLayout({ activeWorkspaceId: null })
+    expect(second.leftOpts.initialOpenSections).toEqual({ archived: true, workers: false })
+    expect(second.leftOpts.initialSectionSizes).toEqual({ archived: 0.4, in_progress: 0.6 })
+    expect(second.rightOpts.initialOpenSections).toEqual({ files: false })
+    expect(second.rightOpts.initialSectionSizes).toEqual({ files: 1 })
+    second.dispose()
+
+    // A second account sees no saved sidebar state from the first account.
+    setStorageAccountForTests('sidebar-u-2')
+    const otherAccount = mountDesktopLayout({ activeWorkspaceId: null })
+    expect(otherAccount.leftOpts.initialOpenSections).toBeUndefined()
+    expect(otherAccount.rightOpts.initialOpenSections).toBeUndefined()
+    otherAccount.dispose()
   })
 })

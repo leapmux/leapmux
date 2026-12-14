@@ -9,10 +9,12 @@ import { ListScratchFoldersResponseSchema } from '~/generated/proto/leapmux/v1/w
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { GitMode } from '~/hooks/useGitModeState'
 import { useWorkerDialog } from '~/hooks/useWorkerDialog'
-import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { splitPathTail, splitQuickFolderLabel } from '~/lib/paths'
+import { rememberLastWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import { isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred } from '~/test-support/async'
 import { testLaunch } from '~/test-support/launch'
 import { changeDirectories, LaunchDirectories, QUICK_FOLDER_PREVIEW_LIMIT, useLaunchLocation } from './LaunchDirectories'
@@ -522,6 +524,7 @@ describe('LaunchDirectories', () => {
       isEditing: editing,
       confirm: (_msg: string, accept: () => void) => { pendingConfirm = accept },
     }
+    launch.edit({ directoryChoice: 'selected' }, false)
     const view = render(() => (
       <LaunchDirectories
         binding={launch}
@@ -633,5 +636,108 @@ describe('LaunchDirectories', () => {
     // Initial load failed (error set, inventory still undefined); refreshScratchRef must retry it.
     await refreshScratch?.()
     expect(listScratch).toHaveBeenCalledTimes(2)
+  })
+
+  it('switches to remembered directory or Worker homeDir on Worker switch and restores in-session pick on return', () => {
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('launch-dir-user')
+    rememberLastWorkerDirectory('w-remembered', '/srv/remembered-repo')
+    using homeSpy = vi.spyOn(workerInfoStore, 'getHomeDir').mockImplementation((id: string) => {
+      if (id === 'w-home')
+        return '/home/worker-user'
+      if (id === 'w-remembered')
+        return '/home/remembered-user'
+      return '/home/first-user'
+    })
+    const binding = {
+      ...testLaunch('agent', 'w-first', ''),
+      confirm: vi.fn(),
+    }
+    binding.edit({ directoryChoice: 'suggested' }, false)
+    const registry = {
+      workers: () => [],
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn(),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+    let location!: ReturnType<typeof useLaunchLocation>
+    function Harness() {
+      const dialog = useWorkerDialog({
+        worker: {
+          exact: true,
+          preselectedWorkerId: 'w-first',
+          defaultWorkingDir: '',
+          suggestDefaultDir: () => binding.form.directoryChoice === 'suggested' && !binding.form.scratch,
+        },
+      })
+      location = useLaunchLocation(binding, dialog)
+      return null
+    }
+    try {
+      render(() => (
+        <WorkerRegistryProvider registry={registry}>
+          <Harness />
+        </WorkerRegistryProvider>
+      ))
+      // No remembered folder for w-first -> defaults to w-first's home directory.
+      expect(binding.form.workingDir).toBe('/home/first-user')
+      expect(homeSpy).toHaveBeenCalled()
+
+      // Switch to w-remembered -> picks its remembered directory instead of w-first's path.
+      location.setWorkerId('w-remembered', () => true)
+      expect(binding.form.workerId).toBe('w-remembered')
+      expect(binding.form.workingDir).toBe('/srv/remembered-repo')
+
+      // Switch to w-home (no remembered directory) -> picks w-home's home directory.
+      location.setWorkerId('w-home', () => true)
+      expect(binding.form.workerId).toBe('w-home')
+      expect(binding.form.workingDir).toBe('/home/worker-user')
+
+      // Pick a custom folder on w-home, switch away, and switch back -> restores custom pick.
+      location.setLocation('/home/worker-user/project')
+      location.setWorkerId('w-remembered', () => true)
+      // Confirmation requested because w-home was explicitly selected.
+      expect(binding.confirm).toHaveBeenCalledOnce()
+      const accept = (binding.confirm as ReturnType<typeof vi.fn>).mock.calls[0]![1] as () => void
+      accept()
+      expect(binding.form.workerId).toBe('w-remembered')
+      expect(binding.form.workingDir).toBe('/srv/remembered-repo')
+
+      location.setWorkerId('w-home', () => true)
+      expect(binding.form.workerId).toBe('w-home')
+      expect(binding.form.workingDir).toBe('/home/worker-user/project')
+    }
+    finally {
+      resetStorageAccountForTests()
+    }
+  })
+
+  it('switches to Scratch without confirmation when the folder is only a suggested default', () => {
+    const confirm = vi.fn()
+    const launch = {
+      ...testLaunch('agent', 'host', '/home/worker-user'),
+      confirm,
+    }
+    launch.edit({ directoryChoice: 'suggested' }, false)
+    render(() => (
+      <LaunchDirectories
+        binding={launch}
+        location={{
+          workerId: () => 'host',
+          setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent
+        additionalDirectoryCapability="supported"
+      />
+    ))
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
+    expect(confirm).not.toHaveBeenCalled()
+    expect(launch.form).toMatchObject({ scratch: true, workingDir: '' })
   })
 })

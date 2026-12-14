@@ -29,6 +29,7 @@ import {
   SshHostStatusSchema,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { KEY_COLLAPSED_WORKERS, localStorageGet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { clippedText } from '~/styles/shared.css'
 import { deferred, settle } from '~/test-support/async'
@@ -37,6 +38,7 @@ import { classSelector } from '~/test-support/composedClass'
 import { testKeyPinHex } from '~/test-support/keyPins'
 import { makeTabTunnel } from '~/test-support/tabTunnels'
 import { testTunnelKeyApproval as approve } from '~/test-support/workerTrust'
+import { resetCollapsedWorkersForTests } from './collapsedWorkers'
 import { WorkerKeyPinMissingError } from './verifyWorkerKey'
 import { WorkerSectionContent } from './WorkerSectionContent'
 
@@ -100,6 +102,8 @@ vi.mock('~/context/AuthContext', async () => {
 
 beforeEach(() => {
   authState.setUserId?.('user-1')
+  setStorageAccountForTests('user-1')
+  resetCollapsedWorkersForTests()
   vi.mocked(isTunnelAvailable).mockReturnValue(false)
 })
 
@@ -218,7 +222,7 @@ function renderSection(opts?: {
     Object.defineProperty(tunnelStore, 'removeAllForWorker', { value: opts.removeAllForWorker })
   }
 
-  const { container } = render(() => (
+  const { container, unmount } = render(() => (
     <TunnelProvider store={tunnelStore}>
       <TabTunnelProvider actions={opts?.tabTunnels ?? NO_TAB_TUNNELS}>
         <TestSection
@@ -231,7 +235,12 @@ function renderSection(opts?: {
     </TunnelProvider>
   ))
 
-  return { onAddTunnel, onDeregister, container }
+  return {
+    onAddTunnel,
+    onDeregister,
+    container,
+    unmount,
+  }
 }
 
 describe('WorkerSectionContent', () => {
@@ -1036,6 +1045,46 @@ describe('WorkerSectionContent tab tunnel rows', () => {
     // A second click expands the worker again.
     fireEvent.click(container.querySelectorAll<HTMLElement>('[data-testid="worker-row"]')[1]!)
     expect(expanded(1)).toBe(whenExpanded)
+  })
+
+  it('persists collapsed worker state in IndexedDB across remounts and isolates per account', () => {
+    const first = renderSection({
+      workers: [
+        makeWorker('w1'),
+        makeWorker('w2'),
+      ],
+      tabTunnels: actionsFor([
+        makeTabTunnel({ sessionId: 's1', targetWorkerId: 'w2' }),
+      ]),
+      browser: true,
+    })
+
+    const secondRow = first.container.querySelectorAll<HTMLElement>('[data-testid="worker-row"]')[1]!
+    expect(secondRow).toHaveAttribute('data-expanded', 'true')
+    fireEvent.click(secondRow)
+    expect(secondRow).toHaveAttribute('data-expanded', 'false')
+    expect(localStorageGet<string[]>(KEY_COLLAPSED_WORKERS)).toEqual(['w2'])
+    first.unmount()
+
+    // Simulate a fresh mount/reload reading from the persisted IndexedDB mirror.
+    resetCollapsedWorkersForTests()
+    const second = renderSection({
+      workers: [
+        makeWorker('w1'),
+        makeWorker('w2'),
+      ],
+      tabTunnels: actionsFor([
+        makeTabTunnel({ sessionId: 's1', targetWorkerId: 'w2' }),
+      ]),
+      browser: true,
+    })
+    const rows = second.container.querySelectorAll<HTMLElement>('[data-testid="worker-row"]')
+    expect(rows[0]).toHaveAttribute('data-expanded', 'true')
+    expect(rows[1]).toHaveAttribute('data-expanded', 'false')
+
+    // Another account must not inherit user-1's collapsed worker state.
+    setStorageAccountForTests('user-2')
+    expect(rows[1]).toHaveAttribute('data-expanded', 'true')
   })
 
   it('renders no tab tunnel row when no session reaches the worker', () => {
