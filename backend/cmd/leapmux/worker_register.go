@@ -6,14 +6,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
-	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/config"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
-	workerdbqueries "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/huburl"
@@ -128,6 +127,14 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 			registerSucceeded = true
 			return regRes, nil
 		},
+		BeforePendingCleanup: func(hookCtx context.Context, _ *config.State, _ hub.DurableRegistrationOutcome) error {
+			saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(hookCtx), 10*time.Second)
+			defer cancelSave()
+			if commandOptions.name != "" {
+				return workerdb.SaveDisplayName(saveCtx, cfg.DBPath(), commandOptions.name)
+			}
+			return workerdb.ClearDisplayName(saveCtx, cfg.DBPath())
+		},
 	})
 	if err != nil {
 		if registerFailed {
@@ -149,28 +156,11 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	switch res.Outcome {
 	case hub.DurableOutcomeReusedState:
 		return nil, alreadyRegisteredError(res.State)
-	case hub.DurableOutcomeFinishedCleanup:
-		if commandOptions.name != "" {
-			if err := saveRegisteredWorkerName(ctx, cfg, commandOptions.name); err != nil {
-				return nil, err
-			}
-		}
+	case hub.DurableOutcomeFinishedCleanup, hub.DurableOutcomeRecoveredPending, hub.DurableOutcomeRegistered:
 		printWorkerRegistration(out, cfg, commandOptions.name)
-		return &workerRegisterResult{
-			Status:    "registered",
-			WorkerID:  res.State.WorkerID,
-			Name:      commandOptions.name,
-			HubURL:    res.State.HubURL,
-			StatePath: cfg.StatePath(),
-		}, nil
-	case hub.DurableOutcomeRecoveredPending, hub.DurableOutcomeRegistered:
-		if commandOptions.name != "" {
-			if err := saveRegisteredWorkerName(ctx, cfg, commandOptions.name); err != nil {
-				return nil, err
-			}
+		if res.Outcome != hub.DurableOutcomeFinishedCleanup {
+			printWorkerNextCommands(out, cfg, commandOptions.configFile, []string{"start", "status"}, nil)
 		}
-		printWorkerRegistration(out, cfg, commandOptions.name)
-		printWorkerNextCommands(out, cfg, commandOptions.configFile, []string{"start", "status"}, nil)
 		return &workerRegisterResult{
 			Status:    "registered",
 			WorkerID:  res.State.WorkerID,
@@ -181,25 +171,6 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	default:
 		return nil, fmt.Errorf("unexpected registration outcome %d", res.Outcome)
 	}
-}
-
-func saveRegisteredWorkerName(ctx context.Context, cfg *config.Config, name string) (result error) {
-	sqlDB, err := workerdb.Open(cfg.DBPath(), sqlitedb.Config{})
-	if err != nil {
-		return fmt.Errorf("open worker db to save name: %w", err)
-	}
-	defer func() {
-		if closeErr := sqlDB.Close(); closeErr != nil {
-			result = errors.Join(result, fmt.Errorf("close worker db after saving name: %w", closeErr))
-		}
-	}()
-	if err := workerdb.Migrate(ctx, sqlDB); err != nil {
-		return fmt.Errorf("migrate worker db to save name: %w", err)
-	}
-	if err := workerdbqueries.New(sqlDB).SetWorkerDisplayName(ctx, name); err != nil {
-		return fmt.Errorf("save worker display name: %w", err)
-	}
-	return nil
 }
 
 func printWorkerRegistration(w io.Writer, cfg *config.Config, name string) {

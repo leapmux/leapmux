@@ -157,9 +157,10 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 			NoSandbox:   cfg.BrowserNoSandbox,
 			Window:      browserWindow,
 		},
-		ControlCLI:    controlCLIExecutable(),
-		OnDeregister:  func() error { return clearDeletedWorkerState(cfg) },
-		ReconnectWake: runtime.ReconnectSignal(),
+		ControlCLI:           controlCLIExecutable(),
+		OnDeregister:         func() error { return clearDeletedWorkerState(cfg) },
+		ReconnectWake:        runtime.ReconnectSignal(),
+		OnDisplayNameHandler: runtime.SetDisplayNameHandler,
 	})
 	return reregistrationAdvice(err)
 }

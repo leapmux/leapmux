@@ -156,6 +156,11 @@ type RunConfig struct {
 	// ReconnectWake lets a launcher skip a pending Hub retry delay. Signals
 	// sent during a dial or live stream do not carry to the next wait.
 	ReconnectWake <-chan struct{}
+	// OnDisplayNameHandler, when non-nil, receives a bound callback once the
+	// Worker service is ready so the launcher's control endpoint (/v1/reconnect)
+	// can persist and apply an updated display name atomically while the Worker
+	// is running. Passed nil during shutdown before the database closes.
+	OnDisplayNameHandler func(fn func(context.Context, string) error)
 }
 
 // ConnectionState is one Hub-connection transition a launcher observes.
@@ -401,6 +406,21 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 			defer cancelLinked()
 			return wiring.Service.InspectBusyWork(linkedCtx)
 		})
+	}
+
+	if cfg.OnDisplayNameHandler != nil {
+		cfg.OnDisplayNameHandler(func(reqCtx context.Context, name string) error {
+			release, ok := inspectGate.Begin(nil)
+			if !ok {
+				return lifecycle.ErrInstanceStopping
+			}
+			defer release()
+			linkedCtx, cancelLinked := ctxutil.WithLinkedCancel(inspectCtx, reqCtx)
+			defer cancelLinked()
+			_, err := wiring.Service.RenameDisplayName(linkedCtx, name)
+			return err
+		})
+		defer cfg.OnDisplayNameHandler(nil)
 	}
 
 	// Local readiness: the database is open, migrated, and wired. A

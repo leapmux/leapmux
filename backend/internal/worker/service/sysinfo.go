@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"runtime"
 	"time"
@@ -38,25 +39,52 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerDevtools(d, svc)
 }
 
-func (svc *Service) handleRenameWorker(ctx context.Context, caller channel.Caller, req *leapmuxv1.RenameWorkerRequest, sender channel.ResponseWriter) {
+// ErrEmptyDisplayName reports a rename request whose cleaned display name is empty.
+var ErrEmptyDisplayName = errors.New("worker name cannot be empty")
+
+// ErrWorkerDBUnavailable reports that worker.db queries are not configured on the Service.
+var ErrWorkerDBUnavailable = errors.New("worker database is not configured")
+
+// RenameDisplayName validates, persists, and applies name under svc.renameMu
+// and broadcasts WorkerRenamed to connected clients of the Worker's owner.
+func (svc *Service) RenameDisplayName(ctx context.Context, name string) (string, error) {
 	if svc.Queries == nil {
-		sendFailedPrecondition(sender, "worker database is not configured")
-		return
+		return "", ErrWorkerDBUnavailable
 	}
-	name := validate.CleanName(req.GetName())
-	if name == "" {
-		sendInvalidArgument(sender, "worker name cannot be empty")
-		return
+	cleaned := validate.CleanName(name)
+	if cleaned == "" {
+		return "", ErrEmptyDisplayName
 	}
 	svc.renameMu.Lock()
 	defer svc.renameMu.Unlock()
-	if err := svc.Queries.SetWorkerDisplayName(ctx, name); err != nil {
-		sendInternalError(sender, "failed to save worker name")
+	if err := svc.Queries.SetWorkerDisplayName(ctx, cleaned); err != nil {
+		return "", err
+	}
+	svc.setDisplayName(cleaned)
+	if owner := svc.RegisteredBy(); !owner.IsZero() {
+		svc.PrivateEvents.PublishWorkerRenamed(owner, cleaned)
+	}
+	return cleaned, nil
+}
+
+func (svc *Service) handleRenameWorker(ctx context.Context, _ channel.Caller, req *leapmuxv1.RenameWorkerRequest, sender channel.ResponseWriter) {
+	cleaned, err := svc.RenameDisplayName(ctx, req.GetName())
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrWorkerDBUnavailable):
+			sendFailedPrecondition(sender, err.Error())
+		case errors.Is(err, ErrEmptyDisplayName):
+			sendInvalidArgument(sender, err.Error())
+		case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
+			_ = sender.SendError(int32(codes.Canceled), "worker rename was canceled")
+		case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+			_ = sender.SendError(int32(codes.DeadlineExceeded), "worker rename timed out")
+		default:
+			sendInternalError(sender, "failed to save worker name")
+		}
 		return
 	}
-	svc.SetDisplayName(name)
-	svc.PrivateEvents.PublishWorkerRenamed(caller.UserID, name)
-	sendProtoResponse(sender, &leapmuxv1.RenameWorkerResponse{Name: name})
+	sendProtoResponse(sender, &leapmuxv1.RenameWorkerResponse{Name: cleaned})
 }
 
 const browserAvailabilityTimeout = 10 * time.Second

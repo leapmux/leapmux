@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -45,8 +46,9 @@ type StopResponse struct {
 
 // ReconnectRequest is the body posted to /v1/reconnect.
 type ReconnectRequest struct {
-	InstanceID string `json:"instance_id"`
-	AttemptID  string `json:"attempt_id"`
+	InstanceID  string `json:"instance_id"`
+	AttemptID   string `json:"attempt_id"`
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 // ReconnectResponse is the JSON reply from /v1/reconnect.
@@ -61,6 +63,14 @@ type ReconnectResponse struct {
 // to wake their Hub reconnect loop immediately.
 type ReconnectRequester interface {
 	RequestReconnect() bool
+}
+
+// ReconnectDisplayNameHandler is an optional interface implemented by Worker
+// runtimes to persist and apply an updated display name delivered on
+// /v1/reconnect (for example when an SSH gateway reconnects after an offline
+// rename).
+type ReconnectDisplayNameHandler interface {
+	ApplyDisplayName(ctx context.Context, name string) error
 }
 
 // controlServer serves the private local control endpoint of one
@@ -139,20 +149,20 @@ func (s *controlServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 // parseControlAttemptRequest enforces bearer auth, POST method, body size
 // limits, JSON decoding, and instance/attempt identity match for control
 // mutation endpoints.
-func (s *controlServer) parseControlAttemptRequest(w http.ResponseWriter, r *http.Request, action string) (attemptID string, ok bool) {
+func (s *controlServer) parseControlAttemptRequest(w http.ResponseWriter, r *http.Request, action string) (attemptID string, body []byte, ok bool) {
 	if !s.authorize(r) {
 		controlRefuse(w, http.StatusUnauthorized, "a valid bearer token is required")
-		return "", false
+		return "", nil, false
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		controlRefuse(w, http.StatusMethodNotAllowed, action+" requires POST")
-		return "", false
+		return "", nil, false
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, controlMaxBody+1))
 	if err != nil || len(body) > controlMaxBody {
 		controlRefuse(w, http.StatusBadRequest, "a "+action+" request must contain at most 4096 bytes")
-		return "", false
+		return "", nil, false
 	}
 	var req struct {
 		InstanceID string `json:"instance_id"`
@@ -160,20 +170,20 @@ func (s *controlServer) parseControlAttemptRequest(w http.ResponseWriter, r *htt
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		controlRefuse(w, http.StatusBadRequest, "a "+action+" request must contain one JSON object")
-		return "", false
+		return "", nil, false
 	}
 	if req.InstanceID != s.liveID.InstanceID || req.AttemptID != s.liveID.AttemptID {
 		controlRefuse(w, http.StatusConflict,
 			"the request identifies another attempt; the inspected process was replaced")
-		return "", false
+		return "", nil, false
 	}
-	return req.AttemptID, true
+	return req.AttemptID, body, true
 }
 
 // handleStop authenticates, then matches the request's instance and
 // attempt against the live runtime before any shutdown call happens.
 func (s *controlServer) handleStop(w http.ResponseWriter, r *http.Request) {
-	attemptID, ok := s.parseControlAttemptRequest(w, r, "stop")
+	attemptID, _, ok := s.parseControlAttemptRequest(w, r, "stop")
 	if !ok {
 		return
 	}
@@ -185,16 +195,39 @@ func (s *controlServer) handleStop(w http.ResponseWriter, r *http.Request) {
 
 // handleReconnect authenticates, validates instance/attempt identity, rejects
 // non-worker roles with 501, rejects stopping workers with 409 (Accepted=false),
-// and wakes a live Worker's Hub reconnect loop immediately.
+// optionally persists and applies an updated display name, and wakes a live
+// Worker's Hub reconnect loop immediately.
 func (s *controlServer) handleReconnect(w http.ResponseWriter, r *http.Request) {
-	attemptID, ok := s.parseControlAttemptRequest(w, r, "reconnect")
+	attemptID, body, ok := s.parseControlAttemptRequest(w, r, "reconnect")
 	if !ok {
+		return
+	}
+	var req ReconnectRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		controlRefuse(w, http.StatusBadRequest, "a reconnect request must contain one JSON object")
 		return
 	}
 	requester, ok := s.reporter.(ReconnectRequester)
 	if !ok || s.liveID.Mode != RoleWorker {
 		controlRefuse(w, http.StatusNotImplemented, "reconnect is supported only on worker instances")
 		return
+	}
+	if req.DisplayName != "" {
+		if handler, hasHandler := s.reporter.(ReconnectDisplayNameHandler); hasHandler {
+			if err := handler.ApplyDisplayName(r.Context(), req.DisplayName); err != nil {
+				if errors.Is(err, ErrInstanceStopping) {
+					writeControlJSON(w, http.StatusConflict, ReconnectResponse{
+						Accepted:  false,
+						Stopping:  true,
+						AttemptID: attemptID,
+						Error:     ErrInstanceStopping.Error(),
+					})
+					return
+				}
+				controlRefuse(w, http.StatusInternalServerError, fmt.Sprintf("apply display name: %v", err))
+				return
+			}
+		}
 	}
 	if !requester.RequestReconnect() {
 		writeControlJSON(w, http.StatusConflict, ReconnectResponse{

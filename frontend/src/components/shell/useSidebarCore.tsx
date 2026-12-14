@@ -224,6 +224,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get localSolo() { return props.localSolo },
     get localWorkerId() { return props.localWorkerId },
     workerInfoFn: props.workerInfoFn,
+    get workerNameFn() { return props.workerNameFn },
     isWorkerStreamOnline: props.isWorkerStreamOnline,
     onAddTunnel: props.onAddTunnel,
     onDeregisterWorker: props.onDeregisterWorker,

@@ -402,7 +402,7 @@ export function childTabBackgroundTask(
     rowKey: `tab:${tab.id}`,
     kind: 'subagent',
     childTabId: tab.id,
-    title: tab.title || 'Agent',
+    title: tab.title || tab.cachedTitle || 'Agent',
     childState,
     status: childState === 'Failed'
       ? BACKGROUND_TASK_STATUS_TOKEN.Failed

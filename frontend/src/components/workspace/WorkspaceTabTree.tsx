@@ -56,6 +56,7 @@ import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { diffStatsFromRepo, repoKey } from '~/stores/repoGit'
 import { canCloseTab, canRenameTab, isSubagentTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
 import { canParentTab, isAgentTab, isImageTab } from '~/stores/tab.types'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { terminalStatusClassList } from '../shell/terminalStatus'
 import { RowLabelWithStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
@@ -1187,6 +1188,9 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       return [...ids].sort().map(id => ({
         id,
         info: fn(id),
+        cachedName: fn === workerInfoStore.workerInfo
+          ? (workerInfoStore.getName(id) || undefined)
+          : undefined,
       }))
     },
     [],

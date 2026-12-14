@@ -94,7 +94,16 @@ func stopWithRequester(ctx context.Context, role Role, dataDirectory string, req
 // and returns (false, ErrInstanceStopping) if the instance is already shutting
 // down.
 func Reconnect(ctx context.Context, role Role, dataDirectory string) (bool, error) {
-	return reconnectWithRequester(ctx, role, dataDirectory, RequestReconnect)
+	return ReconnectWithOptions(ctx, role, dataDirectory, ReconnectOptions{})
+}
+
+// ReconnectWithOptions discovers a live Worker instance in dataDirectory via
+// its runtime lock, applies opts (such as an updated display name), and wakes
+// its Hub reconnect loop immediately.
+func ReconnectWithOptions(ctx context.Context, role Role, dataDirectory string, opts ReconnectOptions) (bool, error) {
+	return reconnectWithRequester(ctx, role, dataDirectory, func(reqCtx context.Context, record RuntimeRecord) (ReconnectResponse, error) {
+		return RequestReconnectWithOptions(reqCtx, record, opts)
+	})
 }
 
 func reconnectWithRequester(ctx context.Context, role Role, dataDirectory string, request func(context.Context, RuntimeRecord) (ReconnectResponse, error)) (bool, error) {

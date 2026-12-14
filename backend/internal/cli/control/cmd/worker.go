@@ -609,7 +609,18 @@ func (r workerRenameResult) QuietLines() []string {
 	return []string{r.SshHostID}
 }
 
-func updateManagedSshHostDisplayName(ctx context.Context, peer control.Peer, entry managedSshHost, newName string) error {
+func renameOnlineWorker(ctx context.Context, peer control.Peer, workerID, newName string) (string, error) {
+	var resp leapmuxv1.RenameWorkerResponse
+	if err := callInnerRPC(ctx, peer, workerID, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{Name: newName}, &resp); err != nil {
+		return "", err
+	}
+	if resp.GetName() != "" {
+		return resp.GetName(), nil
+	}
+	return newName, nil
+}
+
+func updateManagedSshHostDisplayName(ctx context.Context, hc *control.HubClient, localMgr **control.LocalSshManager, entry managedSshHost, newName string) error {
 	if entry.Gateway.WorkerID != "" {
 		cfg := proto.CloneOf(entry.Host.GetConfig())
 		if cfg == nil {
@@ -617,22 +628,43 @@ func updateManagedSshHostDisplayName(ctx context.Context, peer control.Peer, ent
 		}
 		cfg.DisplayName = newName
 		var resp leapmuxv1.UpdateSshHostResponse
-		return callInnerRPC(ctx, peer, entry.Gateway.WorkerID, leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, &leapmuxv1.UpdateSshHostRequest{
+		return callInnerRPC(ctx, hc, entry.Gateway.WorkerID, leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, &leapmuxv1.UpdateSshHostRequest{
 			Id:         entry.Host.GetId(),
 			Config:     cfg,
 			ConnectNow: false,
 		}, &resp)
 	}
-	hc, ok := peer.(*control.HubClient)
-	if !ok {
-		return cli.Newf(cli.CodeConflict, "no online SSH gateway Worker is available to update SSH host %q", entry.Host.GetId())
+	if *localMgr == nil {
+		mgr, err := control.NewLocalSshManager(hc, nil)
+		if err != nil {
+			return err
+		}
+		*localMgr = mgr
 	}
-	mgr, err := control.NewLocalSshManager(hc, nil)
-	if err != nil {
-		return err
-	}
-	_, err = mgr.UpdateDisplayName(ctx, entry.Host.GetId(), newName)
+	_, err := (*localMgr).UpdateDisplayName(ctx, entry.Host.GetId(), newName)
 	return err
+}
+
+func updateManagedSshHostsDisplayName(ctx context.Context, hc *control.HubClient, entries []managedSshHost, newName string) error {
+	var localMgr *control.LocalSshManager
+	type appliedUpdate struct {
+		entry    managedSshHost
+		prevName string
+	}
+	applied := make([]appliedUpdate, 0, len(entries))
+	for _, entry := range entries {
+		prevName := entry.Host.GetConfig().GetDisplayName()
+		if err := updateManagedSshHostDisplayName(ctx, hc, &localMgr, entry, newName); err != nil {
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			for i := len(applied) - 1; i >= 0; i-- {
+				_ = updateManagedSshHostDisplayName(rollbackCtx, hc, &localMgr, applied[i].entry, applied[i].prevName)
+			}
+			cancel()
+			return err
+		}
+		applied = append(applied, appliedUpdate{entry: entry, prevName: prevName})
+	}
+	return nil
 }
 
 func runWorkerRename(inv *cli.Invocation) (any, error) {
@@ -645,18 +677,26 @@ func runWorkerRename(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("worker name cannot be empty")
 	}
 
-	s, err := openSession(inv)
+	// RenameWorker and UpdateSshHost require SCOPE_WORKER_ADMIN, and ssh:
+	// targets must be resolved read-only without dialing or bootstrapping.
+	s, c, err := openDirectHubSession(inv)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close()
 
+	viaRef, viaChanged := explicitViaWorker(inv.Command)
+	var (
+		workerID      string
+		linkedEntries []managedSshHost
+		onlineByID    map[string]bool
+	)
+
 	if sshTarget, isSsh := resolve.StripSshPrefix(workerArg); isSsh {
 		if sshTarget == "" {
 			return nil, cli.Usagef(`"ssh:" needs an SSH target after the colon`)
 		}
-		viaRef, viaChanged := explicitViaWorker(inv.Command)
-		entries, _, workers, lErr := listManagedSshHosts(s.ctx, s.c, viaRef, viaChanged)
+		entries, _, workers, lErr := listManagedSshHosts(s.ctx, c, viaRef, viaChanged)
 		if lErr != nil {
 			return nil, lErr
 		}
@@ -664,37 +704,19 @@ func runWorkerRename(inv *cli.Invocation) (any, error) {
 		if rErr != nil {
 			return nil, rErr
 		}
-		if err := updateManagedSshHostDisplayName(s.ctx, s.c, entry, newName); err != nil {
-			return nil, err
+		onlineByID = workerOnlineStatusMap(workers)
+		workerID = strings.TrimSpace(entry.Host.GetWorkerId())
+		linkedEntries = []managedSshHost{entry}
+	} else {
+		target, rErr := s.resolveOne(resolve.KindWorker, workerArg)
+		if rErr != nil {
+			return nil, rErr
 		}
-		workerID := strings.TrimSpace(entry.Host.GetWorkerId())
-		finalName := newName
-		if workerID != "" && workerOnlineStatusMap(workers)[workerID] {
-			var resp leapmuxv1.RenameWorkerResponse
-			if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{Name: newName}, &resp); err != nil {
-				return nil, err
-			}
-			if resp.GetName() != "" {
-				finalName = resp.GetName()
-			}
+		workerID = target.ID
+		entries, _, workers, lErr := listManagedSshHosts(s.ctx, c, viaRef, viaChanged)
+		if lErr != nil {
+			return nil, lErr
 		}
-		return workerRenameResult{
-			ID:        workerID,
-			Name:      finalName,
-			SshHostID: entry.Host.GetId(),
-		}, nil
-	}
-
-	target, err := s.resolveOne(resolve.KindWorker, workerArg)
-	if err != nil {
-		return nil, err
-	}
-	workerID := target.ID
-
-	// Keep any linked SSH host entry in sync with the Worker's display name.
-	var linkedEntries []managedSshHost
-	var onlineByID map[string]bool
-	if entries, _, workers, lErr := listManagedSshHosts(s.ctx, s.c, "", false); lErr == nil {
 		onlineByID = workerOnlineStatusMap(workers)
 		for _, entry := range entries {
 			if strings.TrimSpace(entry.Host.GetWorkerId()) == workerID {
@@ -703,21 +725,19 @@ func runWorkerRename(inv *cli.Invocation) (any, error) {
 		}
 	}
 
+	finalName := newName
 	if len(linkedEntries) > 0 {
-		for _, entry := range linkedEntries {
-			if err := updateManagedSshHostDisplayName(s.ctx, s.c, entry, newName); err != nil {
-				return nil, err
+		// Rename the online remote Worker before mutating SSH host metadata so a
+		// rejected or unreachable remote RPC never leaves gateway metadata ahead.
+		if workerID != "" && onlineByID[workerID] {
+			renamed, rErr := renameOnlineWorker(s.ctx, c, workerID, newName)
+			if rErr != nil {
+				return nil, rErr
 			}
+			finalName = renamed
 		}
-		finalName := newName
-		if onlineByID[workerID] {
-			var resp leapmuxv1.RenameWorkerResponse
-			if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{Name: newName}, &resp); err != nil {
-				return nil, err
-			}
-			if resp.GetName() != "" {
-				finalName = resp.GetName()
-			}
+		if uErr := updateManagedSshHostsDisplayName(s.ctx, c, linkedEntries, finalName); uErr != nil {
+			return nil, uErr
 		}
 		return workerRenameResult{
 			ID:        workerID,
@@ -726,19 +746,20 @@ func runWorkerRename(inv *cli.Invocation) (any, error) {
 		}, nil
 	}
 
-	if online, known := onlineByID[workerID]; known && !online {
-		return nil, cli.Newf(cli.CodeWorkerOffline, "worker %s is offline", workerID)
-	}
-	if err := maybePreflightWorker(s.ctx, s.c, workerID); err != nil {
+	if online, known := onlineByID[workerID]; known {
+		if !online {
+			return nil, cli.Newf(cli.CodeWorkerOffline, "worker %s is offline", workerID)
+		}
+	} else if err := maybePreflightWorker(s.ctx, c, workerID); err != nil {
 		return nil, err
 	}
-	var resp leapmuxv1.RenameWorkerResponse
-	if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{Name: newName}, &resp); err != nil {
+	renamed, err := renameOnlineWorker(s.ctx, c, workerID, newName)
+	if err != nil {
 		return nil, err
 	}
 	return workerRenameResult{
 		ID:   workerID,
-		Name: resp.GetName(),
+		Name: renamed,
 	}, nil
 }
 

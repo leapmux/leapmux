@@ -576,5 +576,19 @@ describe('RegisterWorkerDialog', () => {
     })
     expect(screen.queryByTestId('email-registration-sent')).not.toBeInTheDocument()
     expect(screen.getByTestId('email-registration-instructions')).not.toBeDisabled()
+
+    // Editing the name while an email send is in flight prevents marking the edited command as sent.
+    let resolveInflight!: () => void
+    mockEmail.mockImplementationOnce(() => new Promise<void>((r) => {
+      resolveInflight = r
+    }))
+    fireEvent.click(screen.getByTestId('email-registration-instructions'))
+    await waitFor(() => expect(mockEmail).toHaveBeenCalledTimes(2))
+    fireEvent.input(input, {
+      target: { value: 'GPU Box 3' },
+    })
+    resolveInflight()
+    await waitFor(() => expect(screen.getByTestId('email-registration-instructions')).not.toBeDisabled())
+    expect(screen.queryByTestId('email-registration-sent')).not.toBeInTheDocument()
   })
 })

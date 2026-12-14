@@ -1818,5 +1818,21 @@ describe('tabPayloadMetadata', () => {
       expect(m.getCachedTitle('b-host')).toBeUndefined()
       expect(localStorageHas(KEY_TAB_TITLES)).toBe(false)
     })
+
+    it('preserves cached title on empty non-browser hydration and ignores prototype keys', () => {
+      setStorageAccountForTests('user-artifact-hydrate')
+      localStorageSet(KEY_TAB_TITLES, { 'art-1': 'Saved Report' })
+      const m = createTabMetadataStore()
+
+      // Background Artifact / Terminal hydration with no title must not wipe KEY_TAB_TITLES.
+      m.patch('art-1', { hydrated: true })
+      expect(m.getCachedTitle('art-1')).toBe('Saved Report')
+      expect(localStorageGet<Record<string, string>>(KEY_TAB_TITLES)).toEqual({
+        'art-1': 'Saved Report',
+      })
+
+      expect(m.getCachedTitle('toString')).toBeUndefined()
+      expect(m.getCachedTitle('constructor')).toBeUndefined()
+    })
   })
 })

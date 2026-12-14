@@ -197,7 +197,7 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 
 #### `worker register`, `worker deregister`, `worker cross-worker-pins`, and `worker browser`
 
-- **`daemon worker register --hub <url> --registration-key <key> [--timeout 5m] [--data-dir] [--config]`** — registers and saves credentials without starting (`--hub` accepts `http[s]://`, `unix:`, `npipe:`; flags only). Re-running with identical values resumes an interrupted registration; existing credentials are refused.
+- **`daemon worker register --hub <url> --registration-key <key> [--name <name>] [--timeout 5m] [--data-dir] [--config]`** — registers and saves credentials without starting (`--hub` accepts `http[s]://`, `unix:`, `npipe:`; flags only; optional `--name` persists the initial display name in `worker.db`). Re-running with identical values resumes an interrupted registration; existing credentials are refused.
 - **`daemon worker deregister [--timeout 30s] [--data-dir] [--config]`** — deletes Worker on Hub and removes `state.json` (keeps `worker.db`). Stop Worker first; credentials remain if deletion cannot be confirmed.
 - **`daemon worker cross-worker-pins <list|get <id>|remove <id>> [--data-dir] [--config]`** — local-only sibling-Worker TOFU pins (no running Worker). `get`/`remove` exit `4` (`not_found`) when absent; `--json` emits `{"data": {"pins": [...]}}` or `{"data": {"removed": "<id>"}}`.
 - **`daemon worker browser <install|deps|check> [--data-dir] [--config]`** — local-only commands for the browser of browser tabs (no running Worker):

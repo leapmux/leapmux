@@ -193,6 +193,16 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
     : props.workerAction
   const hasComposer = useContext(ContextSelectionComposer) !== undefined
   const showsMention = () => Boolean(props.workerMention) && hasComposer
+  const hasInfo = () => infoRows().length > 0
+  const hasBeforeRename = () => !showsMention() && hasInfo()
+  const hasBeforeDevtools = () => !props.onRename && hasBeforeRename()
+  const hasBeforeRetry = () => !props.worker?.onDevtools && hasBeforeDevtools()
+  const hasPrimaryItems = () =>
+    Boolean(clientAction() || props.worker?.onDevtools || props.onRename || showsMention() || hasInfo())
+  const hasTunnelItems = () =>
+    Boolean(isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker)
+  const hasBeforeTunnels = () => canManageSsh() || hasPrimaryItems()
+  const hasBeforeDeregister = () => hasPrimaryItems() || hasTunnelItems()
 
   return (
     <DropdownMenu
@@ -211,14 +221,14 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           <MentionInChatMenuItem
             text={() => escapeMarkdownProse(reference())}
             testId="worker-mention-button"
-            separatorBefore={infoRows().length > 0}
+            separatorBefore={hasInfo()}
           />
         )}
       </Show>
       <Show when={props.onRename}>
         {onRename => (
           <>
-            <Show when={!showsMention() && infoRows().length > 0}>
+            <Show when={hasBeforeRename()}>
               <hr />
             </Show>
             <button
@@ -235,7 +245,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={props.worker?.onDevtools && props.worker}>
         {worker => (
           <>
-            <Show when={!props.onRename && !showsMention() && infoRows().length > 0}>
+            <Show when={hasBeforeDevtools()}>
               <hr />
             </Show>
             <button
@@ -251,7 +261,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={clientAction()}>
         {action => (
           <>
-            <Show when={!props.worker?.onDevtools && !props.onRename && !showsMention() && infoRows().length > 0}>
+            <Show when={hasBeforeRetry()}>
               <hr />
             </Show>
             <button
@@ -270,7 +280,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={canManageSsh() && props.sshHost}>
         {host => (
           <>
-            <Show when={clientAction() || props.worker?.onDevtools || Boolean(props.onRename) || showsMention() || infoRows().length > 0}>
+            <Show when={hasPrimaryItems()}>
               <hr />
             </Show>
             <Show when={props.gatewayUnavailableReason === 'offline'}>
@@ -316,10 +326,10 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           </>
         )}
       </Show>
-      <Show when={isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker}>
+      <Show when={hasTunnelItems() && props.worker}>
         {worker => (
           <>
-            <Show when={canManageSsh() || clientAction() || Boolean(props.worker?.onDevtools) || Boolean(props.onRename) || showsMention() || infoRows().length > 0}>
+            <Show when={hasBeforeTunnels()}>
               <hr />
             </Show>
             <Show when={worker().online}>
@@ -339,7 +349,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         when={canManageSsh() && props.sshHost}
         fallback={(
           <Show when={props.worker && (!props.worker.autoRegistered || !props.worker.online)}>
-            <Show when={clientAction() || props.worker?.onDevtools || Boolean(props.onRename) || showsMention() || infoRows().length > 0 || (isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels))}>
+            <Show when={hasBeforeDeregister()}>
               <hr />
             </Show>
             <button role="menuitem" class={dangerMenuItem} onClick={() => props.worker?.onDeregister()}>

@@ -315,9 +315,8 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
         ? 'No workers online'
         : 'Select a worker'
     }
-    const info = workerInfoStore.workerInfo(id)
     const sshHost = sshHostByWorkerId().get(id)?.host
-    return sshHost?.config?.displayName || info?.name || workerInfoStore.getName(id) || sshHost?.config?.target || id
+    return sshHost?.config?.displayName || workerInfoStore.getName(id) || sshHost?.config?.target || id
   })
 
   return (

@@ -626,3 +626,35 @@ func TestWorkerRegisterRejectsEmptyNameFlag(t *testing.T) {
 		require.ErrorContains(t, err, "--name is empty")
 	}
 }
+
+func TestWorkerRegisterWithoutNameClearsStalePersistedName(t *testing.T) {
+	t.Parallel()
+	env := startRegisterEnv(t)
+	dataDir := t.TempDir()
+	cfg := workerConfigOf(t, dataDir)
+
+	// Simulate an earlier installation that saved a custom display name before deregistering.
+	require.NoError(t, workerdb.SaveDisplayName(t.Context(), cfg.DBPath(), "Stale Box"))
+
+	var buf bytes.Buffer
+	printer := &cli.Printer{Format: cli.FormatJSON, Out: &buf, Err: &bytes.Buffer{}}
+	cmdCfg, options, err := loadWorkerRegisterCommand([]string{
+		"--hub", env.url,
+		"--registration-key", env.key,
+		"--data-dir", dataDir,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, options.name)
+
+	res, err := registerWorker(t.Context(), printer, cmdCfg, options, configuredWorkerRegistrationFiles(cmdCfg), func(string) {})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Empty(t, res.Name)
+
+	sqlDB, err := workerdb.Open(cfg.DBPath(), sqlitedb.Config{})
+	require.NoError(t, err)
+	defer func() { _ = sqlDB.Close() }()
+
+	_, err = workerdbqueries.New(sqlDB).GetWorkerDisplayName(t.Context())
+	require.Error(t, err)
+}

@@ -4,6 +4,7 @@ import type { RepoGitStore, RepoKey } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { tildifyForWorker } from '~/lib/workerPaths'
 import { repoGitView, repoKey } from '~/stores/repoGit'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { compositeKey, repoKeyAndLabel, tabGitToplevelForKey } from './branchKeys'
 
 /**
@@ -200,7 +201,11 @@ function labelCheckouts(
   const baseLabel = (c: Checkout): string => {
     if (!multiWorker)
       return c.repoLabel
-    const name = workerInfoFn?.(c.workerId)?.name || c.workerId
+    const name = workerInfoFn?.(c.workerId)?.name
+      || (workerInfoFn === workerInfoStore.workerInfo
+        ? workerInfoStore.getName(c.workerId)
+        : '')
+      || c.workerId
     return `${name} · ${c.repoLabel}`
   }
 

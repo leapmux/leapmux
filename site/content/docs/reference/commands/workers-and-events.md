@@ -132,6 +132,24 @@ leapmux worker shell name:gpu-box --dir ~/src/app --command 'git status'
 leapmux worker shell --keep
 ```
 
+### `leapmux worker rename`
+
+Rename a worker.
+
+_Mutates state._
+
+```text
+leapmux worker rename <worker> <name> [flags]
+```
+
+_Common: `<worker>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux worker rename self "Work Laptop"
+leapmux worker rename name:old-box "GPU Box"
+leapmux worker rename ssh:gpu-box "GPU Box"
+```
+
 ### `leapmux worker deregister`
 
 Deregister one of your workers from the hub.

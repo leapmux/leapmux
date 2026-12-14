@@ -113,6 +113,8 @@ export interface SidebarSharedOptionalProps {
   onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
   onOpenArtifactsLibrary?: ((workerId: string, workingDir: string) => void) | undefined
   onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => void | Promise<boolean>) | undefined
+  /** Cached display-name lookup for Workers before full `WorkerInfo` hydrates. */
+  workerNameFn?: ((id: string) => string) | undefined
   /** Rename a Worker or SSH host inline from the Workers sidebar section. */
   onRenameWorker?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
 }

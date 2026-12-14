@@ -2139,5 +2139,93 @@ describe('useWorkerSection', () => {
         dispose()
       })
     })
+
+    it('does not update gateway SSH host when renaming an online linked worker fails', async () => {
+      mockUpdateSshHost.mockReset().mockResolvedValue({})
+      mockRenameWorker.mockReset().mockRejectedValueOnce(new Error('remote rejected'))
+      mockApplyRenamed.mockReset()
+      mockShowWarnToast.mockReset()
+
+      const sshEntry = {
+        gatewayWorkerId: 'gw-1',
+        host: create(SshHostSchema, {
+          id: 'ssh-fail',
+          workerId: 'w-ssh-fail',
+          config: create(SshHostConfigSchema, { target: 'alice@gpu', displayName: 'Old GPU' }),
+          status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+        }),
+      }
+
+      await createRoot(async (dispose) => {
+        const s = mount(() => 'u1')
+        await flush()
+
+        await s.renameWorker({
+          kind: 'worker',
+          worker: worker('w-ssh-fail', true),
+          name: 'New GPU',
+          sshHost: sshEntry,
+        })
+
+        expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith('w-ssh-fail', { name: 'New GPU' })
+        expect(mockUpdateSshHost).not.toHaveBeenCalled()
+        expect(mockApplyRenamed).not.toHaveBeenCalled()
+        expect(mockShowWarnToast).toHaveBeenCalledOnce()
+        dispose()
+      })
+    })
+
+    it('fans out worker inline rename across all online gateways linked to the worker and warns on sibling failure', async () => {
+      mockUpdateSshHost.mockReset().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('gw-2 busy'))
+      mockRenameWorker.mockReset().mockResolvedValueOnce({ name: 'Multi GPU' })
+      mockApplyRenamed.mockReset()
+      mockShowWarnToast.mockReset()
+
+      const primaryEntry = {
+        gatewayWorkerId: 'gw-1',
+        host: create(SshHostSchema, {
+          id: 'ssh-primary',
+          workerId: 'w-multi',
+          config: create(SshHostConfigSchema, { target: 'alice@gpu', displayName: 'Old GPU' }),
+          status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+        }),
+      }
+      const siblingEntry = {
+        gatewayWorkerId: 'gw-2',
+        host: create(SshHostSchema, {
+          id: 'ssh-sibling',
+          workerId: 'w-multi',
+          config: create(SshHostConfigSchema, { target: 'alice@gpu', displayName: 'Old GPU' }),
+          status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+        }),
+      }
+      sshHostsStore.setGatewayHosts('gw-1', [primaryEntry.host])
+      sshHostsStore.setGatewayHosts('gw-2', [siblingEntry.host])
+
+      await createRoot(async (dispose) => {
+        try {
+          const s = mount(() => 'u1')
+          await flush()
+
+          await s.renameWorker({
+            kind: 'worker',
+            worker: worker('w-multi', true),
+            name: 'Multi GPU',
+            sshHost: primaryEntry,
+          })
+
+          expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith('w-multi', { name: 'Multi GPU' })
+          expect(mockUpdateSshHost).toHaveBeenCalledTimes(2)
+          expect(mockUpdateSshHost.mock.calls[0]?.[0]).toMatchObject({ gatewayWorkerId: 'gw-1', id: 'ssh-primary' })
+          expect(mockUpdateSshHost.mock.calls[1]?.[0]).toMatchObject({ gatewayWorkerId: 'gw-2', id: 'ssh-sibling' })
+          expect(mockApplyRenamed).toHaveBeenCalledExactlyOnceWith('w-multi', 'Multi GPU')
+          expect(mockShowWarnToast).toHaveBeenCalledOnce()
+        }
+        finally {
+          sshHostsStore.reset()
+          dispose()
+        }
+      })
+    })
   })
 })

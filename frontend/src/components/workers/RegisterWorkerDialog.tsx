@@ -14,6 +14,7 @@ import { workerClient } from '~/api/clients'
 import { getCapabilities } from '~/api/platformBridge'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
+import { LabeledField } from '~/components/common/LabeledField'
 import { PillGroup } from '~/components/common/PillGroup'
 import { Tooltip } from '~/components/common/Tooltip'
 import { useAuth } from '~/context/AuthContext'
@@ -205,13 +206,16 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
         registrationKey: k,
         command,
       })
-      setEmailSent(true)
+      if (!disposed && commands()?.register === command)
+        setEmailSent(true)
     }
     catch (e) {
-      setError(`Failed to send email: ${e}`)
+      if (!disposed)
+        setError(`Failed to send email: ${e}`)
     }
     finally {
-      setEmailing(false)
+      if (!disposed)
+        setEmailing(false)
     }
   }
 
@@ -241,14 +245,10 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
           </p>
         </div>
 
-        <div class={styles.nameField}>
-          <label class={styles.nameLabel} for="register-worker-name">
-            Worker name
-          </label>
+        <LabeledField label="Worker name">
           <input
-            id="register-worker-name"
             type="text"
-            class={styles.nameInput}
+            aria-label="Worker name"
             placeholder="Optional (defaults to hostname)"
             maxLength={128}
             value={workerName()}
@@ -259,14 +259,18 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
                 setEmailSent(false)
             }}
           />
-        </div>
+        </LabeledField>
 
         <Show when={registrationKey()} fallback={<Show when={!error()}><p class={styles.hint}>Generating registration key…</p></Show>}>
           <div class={styles.shellRow} role="radiogroup" aria-label="Shell">
             <PillGroup
               label="Shell"
               selectedKey={shell()}
-              onSelect={setShell}
+              onSelect={(next) => {
+                setShell(next)
+                if (emailSent())
+                  setEmailSent(false)
+              }}
               options={shellOptions}
             />
           </div>

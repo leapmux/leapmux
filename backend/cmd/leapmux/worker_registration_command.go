@@ -121,8 +121,8 @@ registration usable.`,
 }
 
 // workerRegisterFlags is what the registration of `leapmux daemon worker register`
-// binds: the flags every credential command takes, plus the Hub URL and the
-// registration key.
+// binds: the flags every credential command takes, plus the Hub URL, the
+// registration key, and the optional Worker display name.
 type workerRegisterFlags struct {
 	credential      *workerCredentialFlags
 	hubURL          string

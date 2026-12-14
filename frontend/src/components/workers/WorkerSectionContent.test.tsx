@@ -2429,5 +2429,36 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         name: 'New Staging',
       })
     })
+
+    it('ignores Enter and Escape while an IME composition is active', () => {
+      const onRename = vi.fn().mockResolvedValue(undefined)
+      const online = create(WorkerSchema, { id: 'w-ime', online: true })
+      const localTunnelStore = createTunnelStore(authState.scope!)
+
+      render(() => (
+        <TunnelProvider store={localTunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <TestSection
+              workers={[online]}
+              workerInfo={() => ({ ...defaultWorkerInfo, name: 'Before IME' })}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              onRename={onRename}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+
+      fireEvent.dblClick(screen.getByTestId('worker-row'))
+      const input = screen.getByTestId('worker-rename-input') as HTMLInputElement
+      fireEvent.input(input, {
+        target: { value: 'Composing' },
+      })
+      fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+      fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+
+      expect(onRename).not.toHaveBeenCalled()
+      expect(screen.getByTestId('worker-rename-input')).toBeInTheDocument()
+    })
   })
 })

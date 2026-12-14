@@ -1886,8 +1886,9 @@ func (svc *Service) DisplayName() string {
 	return svc.Name
 }
 
-// SetDisplayName updates the Worker's in-memory display name.
-func (svc *Service) SetDisplayName(name string) {
+// setDisplayName updates the Worker's in-memory display name. Callers must hold
+// svc.renameMu and persist the name to worker_settings before calling this.
+func (svc *Service) setDisplayName(name string) {
 	svc.nameMu.Lock()
 	svc.displayName = name
 	svc.nameMu.Unlock()

@@ -360,3 +360,16 @@ func TestRenameWorkerConcurrentCallsStayConsistent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, persisted, svc.DisplayName())
 }
+
+func TestRenameWorkerReturnsCanceledWhenContextCanceled(t *testing.T) {
+	t.Parallel()
+
+	_, d, w := setupTestService(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	dispatchWithContext(d, ctx, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{
+		Name: "Canceled Box",
+	}, w)
+	requireRejection(t, w, codes.Canceled)
+}

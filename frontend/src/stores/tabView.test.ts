@@ -1956,7 +1956,7 @@ describe('tabView', () => {
     })
   })
 
-  it('exposes cachedTitle while unhydrated and drops it once metadata hydrates', () => {
+  it('exposes cachedTitle on unhydrated and empty-hydrated tabs while tabDisplayLabel prefers live titles', () => {
     setStorageAccountForTests('user-tabview-cache')
     localStorageSet(KEY_TAB_TITLES, { 't-cached': 'Cached Shell' })
     withTestBridge((harness) => {
@@ -1972,8 +1972,11 @@ describe('tabView', () => {
 
         expect(view.getTerminalTab('t-cached')?.cachedTitle).toBe('Cached Shell')
 
-        metadata.patch('t-cached', { hydrated: true, ptyTitle: 'Live Shell' })
-        expect(view.getTerminalTab('t-cached')?.cachedTitle).toBeUndefined()
+        // Hydrating without a live title keeps cachedTitle available for background/exited tabs.
+        metadata.patch('t-cached', { hydrated: true })
+        expect(view.getTerminalTab('t-cached')?.cachedTitle).toBe('Cached Shell')
+
+        metadata.patch('t-cached', { ptyTitle: 'Live Shell' })
         expect(view.getTerminalTab('t-cached')?.ptyTitle).toBe('Live Shell')
         dispose()
       })

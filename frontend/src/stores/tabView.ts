@@ -412,9 +412,7 @@ export function createTabView(opts: CreateTabViewOpts) {
       parentTabId: r.parentTabId,
       nativeRootAgentId: r.nativeRootAgentId,
       title: m.title,
-      cachedTitle: m.hydrated
-        ? undefined
-        : opts.metadata.getCachedTitle(r.tabId),
+      cachedTitle: opts.metadata.getCachedTitle(r.tabId),
       hasNotification: attentionEvent !== undefined,
       attentionEvent,
       mru: m.mru,

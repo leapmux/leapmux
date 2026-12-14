@@ -19,7 +19,15 @@ export function resolveGatewayName(
   gatewayWorkerId: string,
   workerInfo: (id: string) => WorkerInfo | null,
 ): string {
-  return workerInfo(gatewayWorkerId)?.name || gatewayWorkerId
+  const fromInfo = workerInfo(gatewayWorkerId)?.name
+  if (fromInfo)
+    return fromInfo
+  if (workerInfo === workerInfoStore.workerInfo) {
+    const cached = workerInfoStore.getName(gatewayWorkerId)
+    if (cached)
+      return cached
+  }
+  return gatewayWorkerId
 }
 
 /**
@@ -217,6 +225,9 @@ export function deriveWorkerSetupState(input: DeriveWorkerSetupStateInput): Work
       if (input.purpose === 'ssh' && info?.sshHostsEnabled === false)
         continue
       const name = info?.name?.trim()
+        || (input.workerInfo === workerInfoStore.workerInfo
+          ? workerInfoStore.getName(w.id).trim()
+          : '')
       if (name)
         offlineWorkerNames.push(name)
     }

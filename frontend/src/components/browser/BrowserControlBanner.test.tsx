@@ -81,6 +81,22 @@ describe('browserActorLabel', () => {
   it('names nothing for no tab', () => {
     expect(browserActorLabel(undefined)).toBeUndefined()
   })
+
+  it('falls back to cachedTitle for unhydrated agent and terminal tabs', () => {
+    expect(browserActorLabel({
+      type: TabType.AGENT,
+      id: 'a-cached',
+      workspaceId: 'ws',
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      cachedTitle: 'Offline Agent',
+    })).toBe('Claude Code · Offline Agent')
+    expect(browserActorLabel({
+      type: TabType.TERMINAL,
+      id: 't-cached',
+      workspaceId: 'ws',
+      cachedTitle: 'cached-shell',
+    })).toBe('Terminal · cached-shell')
+  })
 })
 
 describe('BrowserControlBanner', () => {

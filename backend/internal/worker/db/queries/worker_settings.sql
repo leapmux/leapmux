@@ -9,3 +9,7 @@ VALUES (1, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ON CONFLICT(singleton) DO UPDATE SET
   display_name = excluded.display_name,
   updated_at = excluded.updated_at;
+
+-- name: DeleteWorkerDisplayName :exec
+DELETE FROM worker_settings
+WHERE singleton = 1;

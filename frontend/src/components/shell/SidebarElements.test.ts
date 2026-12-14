@@ -64,6 +64,7 @@ const STATIC_PASSTHROUGHS = new Set([
   'termOps',
   'gitStatusStore',
   'workerInfoFn',
+  'workerNameFn',
   'onAddTunnel',
   'onDeregisterWorker',
   'onRenameWorker',

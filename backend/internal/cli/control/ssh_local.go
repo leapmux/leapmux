@@ -262,14 +262,16 @@ func (s *LocalSshHostStore) Upsert(hubOrigin, userID string, cfg *leapmuxv1.SshH
 	return result, err
 }
 
-// SetDisplayName updates the display_name for id in (hubOrigin, userID).
-func (s *LocalSshHostStore) SetDisplayName(hubOrigin, userID, id, displayName string) (*leapmuxv1.SshHost, error) {
+func (s *LocalSshHostStore) updateHostLocked(
+	hubOrigin, userID, id string,
+	errOnMissing bool,
+	mutate func(host *PersistedLocalSshHost, now int64),
+) (*leapmuxv1.SshHost, error) {
 	hubOrigin = CanonicalHubURL(hubOrigin)
 	userID = strings.TrimSpace(userID)
 	if hubOrigin == "" || userID == "" {
 		return nil, errors.New("hubOrigin and userID are required to update a local SSH host")
 	}
-	cleaned := validate.CleanName(displayName)
 	var updated *leapmuxv1.SshHost
 	err := s.withLock(func() error {
 		doc, err := s.loadLocked()
@@ -281,8 +283,8 @@ func (s *LocalSshHostStore) SetDisplayName(hubOrigin, userID, id, displayName st
 			if doc.Hosts[i].ID == id && entryMatchesScope(doc.Hosts[i], doc, hubOrigin, userID) {
 				doc.Hosts[i].HubOrigin = hubOrigin
 				doc.Hosts[i].UserID = userID
-				doc.Hosts[i].Config.DisplayName = cleaned
 				doc.Hosts[i].UpdatedAtMs = now
+				mutate(&doc.Hosts[i], now)
 				if err := s.saveLocked(doc); err != nil {
 					return err
 				}
@@ -290,38 +292,31 @@ func (s *LocalSshHostStore) SetDisplayName(hubOrigin, userID, id, displayName st
 				return nil
 			}
 		}
-		return cli.Newf(cli.CodeNotFound, "local SSH host %q not found", id)
+		if errOnMissing {
+			return cli.Newf(cli.CodeNotFound, "local SSH host %q not found", id)
+		}
+		return nil
 	})
 	return updated, err
 }
 
+// SetDisplayName updates the display_name for id in (hubOrigin, userID).
+func (s *LocalSshHostStore) SetDisplayName(hubOrigin, userID, id, displayName string) (*leapmuxv1.SshHost, error) {
+	cleaned := validate.CleanName(displayName)
+	return s.updateHostLocked(hubOrigin, userID, id, true, func(host *PersistedLocalSshHost, _ int64) {
+		host.Config.DisplayName = cleaned
+	})
+}
+
 // SetWorkerID updates the linked Worker ID and last_connected_at_ms for id.
 func (s *LocalSshHostStore) SetWorkerID(hubOrigin, userID, id, workerID string) error {
-	hubOrigin = CanonicalHubURL(hubOrigin)
-	userID = strings.TrimSpace(userID)
-	if hubOrigin == "" || userID == "" {
-		return errors.New("hubOrigin and userID are required to update a local SSH host")
-	}
-	return s.withLock(func() error {
-		doc, err := s.loadLocked()
-		if err != nil {
-			return err
+	_, err := s.updateHostLocked(hubOrigin, userID, id, false, func(host *PersistedLocalSshHost, now int64) {
+		host.WorkerID = workerID
+		if workerID != "" {
+			host.LastConnectedMs = now
 		}
-		now := time.Now().UnixMilli()
-		for i := range doc.Hosts {
-			if doc.Hosts[i].ID == id && entryMatchesScope(doc.Hosts[i], doc, hubOrigin, userID) {
-				doc.Hosts[i].HubOrigin = hubOrigin
-				doc.Hosts[i].UserID = userID
-				doc.Hosts[i].WorkerID = workerID
-				doc.Hosts[i].UpdatedAtMs = now
-				if workerID != "" {
-					doc.Hosts[i].LastConnectedMs = now
-				}
-				return s.saveLocked(doc)
-			}
-		}
-		return nil
 	})
+	return err
 }
 
 // Delete removes the host matching id for (hubOrigin, userID) and returns it.

@@ -18,7 +18,7 @@ import {
   disconnectSshHost,
   updateSshHost,
 } from '~/api/sshHosts'
-import { channelManager, setConfirmKeyPin, workerSystem } from '~/api/workerRpc'
+import { channelManager, setConfirmKeyPin } from '~/api/workerRpc'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { AddTunnelDialog } from '~/components/workers/AddTunnelDialog'
@@ -38,6 +38,7 @@ import { listAllWorkers } from '~/lib/listAllWorkers'
 import { createLogger } from '~/lib/logger'
 import { deriveCurrentSshGatewayWorkers, isCurrentLocalWorker } from '~/lib/sshGateways'
 import { cleanName } from '~/lib/validate'
+import { syncRemoteWorkerName } from '~/lib/workerRename'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -519,51 +520,90 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     const cleaned = cleanName(target.name)
     if (!cleaned)
       return
-    try {
-      if (target.sshHost) {
-        const sshHost = target.sshHost
-        const existingCfg = sshHost.host.config
-        if (!existingCfg)
-          throw new Error('SSH host configuration is missing.')
-        await updateSshHost({
-          gatewayWorkerId: sshHost.gatewayWorkerId,
-          id: sshHost.host.id,
-          config: {
-            target: existingCfg.target,
-            displayName: cleaned,
-            user: existingCfg.user,
-            port: existingCfg.port,
-            identityFile: existingCfg.identityFile,
-            proxyJump: existingCfg.proxyJump,
-            remoteDataDir: existingCfg.remoteDataDir,
-            binarySource: existingCfg.binarySource,
-            transportMode: existingCfg.transportMode,
-            autoConnect: existingCfg.autoConnect,
-            forwardAgent: existingCfg.forwardAgent,
-            nonInteractiveOnly: existingCfg.nonInteractiveOnly,
-            extraSshOptions: [...existingCfg.extraSshOptions],
-          },
-          connectNow: false,
-          isLocalGateway: isCurrentLocalWorker(workers(), sshHost.gatewayWorkerId),
-        })
-        if (target.kind === 'worker') {
-          if (target.worker.online) {
-            const resp = await workerSystem.renameWorker(target.worker.id, { name: cleaned })
-            workerInfoStore.applyRenamed(target.worker.id, resp.name || cleaned)
-          }
-          else {
-            workerInfoStore.applyRenamed(target.worker.id, cleaned)
-          }
+    const scope = opts.workerTrustScope()
+    const isCurrent = () => isScopeLive(scope)
+    const currentWorkers = workers()
+    const updateSshDisplayName = async (sshHost: ManagedSshHost, displayName: string) => {
+      const existingCfg = sshHost.host.config
+      if (!existingCfg)
+        throw new Error('SSH host configuration is missing.')
+      await updateSshHost({
+        gatewayWorkerId: sshHost.gatewayWorkerId,
+        id: sshHost.host.id,
+        config: {
+          ...existingCfg,
+          displayName,
+        },
+        connectNow: false,
+        isLocalGateway: isCurrentLocalWorker(currentWorkers, sshHost.gatewayWorkerId),
+      })
+    }
+
+    const updateSiblingSshHosts = async (primary: ManagedSshHost | undefined, workerId: string, displayName: string) => {
+      const siblings = sshHostsStore.hosts().filter(entry =>
+        entry.host.workerId === workerId
+        && (primary === undefined || entry.gatewayWorkerId !== primary.gatewayWorkerId || entry.host.id !== primary.host.id),
+      )
+      if (siblings.length === 0)
+        return
+      const failures: unknown[] = []
+      await Promise.all(siblings.map(async (entry) => {
+        try {
+          await updateSshDisplayName(entry, displayName)
         }
+        catch (err) {
+          failures.push(err)
+        }
+      }))
+      if (failures.length > 0 && isCurrent()) {
+        showWarnToast(
+          'Renamed worker, but some SSH gateway copies did not update',
+          formatErrorMessage(failures[0], 'Could not update all linked SSH gateway entries.'),
+        )
+      }
+    }
+
+    try {
+      if (target.kind === 'sshHost') {
+        await updateSshDisplayName(target.sshHost, cleaned)
         return
       }
-      if (target.kind !== 'worker')
+      if (target.sshHost) {
+        if (target.worker.online) {
+          // Rename the remote Worker before mutating SSH host metadata so a
+          // rejected or failed remote RPC never leaves the sidebar row ahead.
+          const finalName = await syncRemoteWorkerName({
+            workerId: target.worker.id,
+            name: cleaned,
+            online: true,
+            isCurrent,
+          })
+          const appliedName = finalName || cleaned
+          await updateSshDisplayName(target.sshHost, appliedName)
+          await updateSiblingSshHosts(target.sshHost, target.worker.id, appliedName)
+          return
+        }
+        await updateSshDisplayName(target.sshHost, cleaned)
+        await syncRemoteWorkerName({
+          workerId: target.worker.id,
+          name: cleaned,
+          online: false,
+          isCurrent,
+        })
+        await updateSiblingSshHosts(target.sshHost, target.worker.id, cleaned)
         return
-      const resp = await workerSystem.renameWorker(target.worker.id, { name: cleaned })
-      workerInfoStore.applyRenamed(target.worker.id, resp.name || cleaned)
+      }
+      const finalName = await syncRemoteWorkerName({
+        workerId: target.worker.id,
+        name: cleaned,
+        online: true,
+        isCurrent,
+      })
+      await updateSiblingSshHosts(undefined, target.worker.id, finalName || cleaned)
     }
     catch (err) {
-      showWarnToast('Failed to rename worker', formatErrorMessage(err, 'Could not rename worker.'))
+      if (isCurrent())
+        showWarnToast('Failed to rename worker', formatErrorMessage(err, 'Could not rename worker.'))
     }
   }
 

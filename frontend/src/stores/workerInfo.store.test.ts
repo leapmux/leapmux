@@ -921,5 +921,36 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
         dispose()
       })
     })
+
+    it('keeps a live rename when an earlier in-flight fetchWorkerInfo resolves and clears info on removeName', async () => {
+      await createRoot(async (dispose) => {
+        const id = uniqueWorkerId()
+        setStorageAccountForTests('user-inflight-rename')
+        let resolveRpc!: (v: ReturnType<typeof makeRespFor>) => void
+        mockGetWorkerSystemInfo.mockImplementationOnce(() => new Promise((r) => {
+          resolveRpc = r
+        }))
+
+        const store = createWorkerInfoStore()
+        const pending = store.fetchWorkerInfo(id, { force: true })
+        await vi.waitFor(() => {
+          expect(resolveRpc).toBeTypeOf('function')
+        })
+        store.applyRenamed(id, 'Renamed In Flight')
+        resolveRpc(makeRespFor(id, { name: 'Old RPC Name', os: 'darwin' }))
+        const fetched = await pending
+
+        expect(fetched?.name).toBe('Renamed In Flight')
+        expect(fetched?.os).toBe('darwin')
+        expect(store.getName(id)).toBe('Renamed In Flight')
+        expect(store.workerInfo(id)?.name).toBe('Renamed In Flight')
+
+        store.removeName(id)
+        expect(store.getName(id)).toBe('')
+        expect(store.workerInfo(id)).toBeNull()
+        expect(store.getName('toString')).toBe('')
+        dispose()
+      })
+    })
   })
 })

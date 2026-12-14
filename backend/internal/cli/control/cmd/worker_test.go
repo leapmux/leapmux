@@ -1009,6 +1009,8 @@ func TestWorkerRename_SshLinkedWorkers(t *testing.T) {
 
 		gw.mu.Lock()
 		assert.Equal(t, 1, gw.updateCalls)
+		assert.Equal(t, 0, gw.ensureCalls)
+		assert.Equal(t, 0, gw.connectCalls)
 		assert.Equal(t, "New GPU", gw.lastUpdateReq.GetConfig().GetDisplayName())
 		assert.False(t, gw.lastUpdateReq.GetConnectNow())
 		gw.mu.Unlock()
@@ -1056,6 +1058,8 @@ func TestWorkerRename_SshLinkedWorkers(t *testing.T) {
 
 		gw.mu.Lock()
 		assert.Equal(t, 1, gw.updateCalls)
+		assert.Equal(t, 0, gw.ensureCalls)
+		assert.Equal(t, 0, gw.connectCalls)
 		assert.Equal(t, "Staging Box", gw.lastUpdateReq.GetConfig().GetDisplayName())
 		assert.False(t, gw.lastUpdateReq.GetConnectNow())
 		gw.mu.Unlock()
@@ -1077,6 +1081,8 @@ func TestWorkerRename_SshLinkedWorkers(t *testing.T) {
 
 		gw.mu.Lock()
 		assert.Equal(t, 1, gw.updateCalls)
+		assert.Equal(t, 0, gw.ensureCalls)
+		assert.Equal(t, 0, gw.connectCalls)
 		assert.Equal(t, "Awake Soon", gw.lastUpdateReq.GetConfig().GetDisplayName())
 		gw.mu.Unlock()
 	})
