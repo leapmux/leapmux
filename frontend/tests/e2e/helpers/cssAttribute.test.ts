@@ -22,6 +22,7 @@ describe('cssAttributeValue', () => {
 
   it.each([
     'live-child-read',
+    '7split-child',
     'Run"Shell\\Command__1',
     'call|fc_1/x:y',
     'line\nbreak',

@@ -163,6 +163,8 @@ func OpAffectsTabProjection(op *leapmuxv1.CrdtOp) bool {
 		return false
 	}
 	switch body := op.GetBody().(type) {
+	case *leapmuxv1.CrdtOp_AddCheckoutPin, *leapmuxv1.CrdtOp_RemoveCheckoutPin:
+		return false
 	case *leapmuxv1.CrdtOp_SetTabRegister:
 		switch body.SetTabRegister.GetField().(type) {
 		case *leapmuxv1.SetTabRegisterOp_TileId, *leapmuxv1.SetTabRegisterOp_WorkerId:

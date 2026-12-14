@@ -77,6 +77,9 @@ service WorkerAgentService {
   rpc ListAvailableProviders(ListAvailableProvidersRequest) returns (ListAvailableProvidersResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
+  rpc RefreshProviderOptionCatalog(RefreshProviderOptionCatalogRequest) returns (RefreshProviderOptionCatalogResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
   rpc ListAgentSessions(ListAgentSessionsRequest) returns (ListAgentSessionsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
@@ -280,7 +283,7 @@ message AgentForkSource {
 message OpenAgentRequest {
   // The channel identifies the Worker. Creation carries public placement intent;
   // the Worker persists the resource and asks the Hub to publish its tab.
-  string working_dir = 1;       // Working directory on the worker (required)
+  string working_dir = 1;       // Omit for Scratch or the Worker default.
 
   // Agent configuration.
   AgentProvider agent_provider = 2; // Coding agent provider (default: CLAUDE_CODE)
@@ -311,8 +314,9 @@ message OpenAgentRequest {
   TabCreation creation = 7;
   // If present, queue this message in the same transaction as the new agent.
   optional string initial_message = 8;
-  // Optional client-chosen input ID for initial_message. Requires initial_message
-  // when non-blank. When absent or blank, the Worker generates an ID.
+  // Optional client-chosen input ID for the initial message or initial
+  // attachments. Requires initial_message or initial_attachments when non-blank.
+  // When absent or blank, the Worker generates an ID.
   optional string initial_message_id = 9;
   // Mutually exclusive session-origin options. Absent starts a fresh session.
   oneof session_source {
@@ -331,6 +335,12 @@ message OpenAgentRequest {
   // ordinary launch options if the preset is unavailable or conflicts with an
   // explicit option. Mutually exclusive with permission_preset.
   PermissionPresetKind preferred_permission_preset = 13;
+  bool scratch = 14;
+  repeated string additional_dirs = 15;
+  string checkout_pin_id = 16;
+  // Optional attachments queued atomically with initial_message (or alone as
+  // an attachment-only first input) in the same transaction as the new agent.
+  repeated Attachment initial_attachments = 17;
 }
 
 message OpenAgentResponse {
@@ -529,6 +539,8 @@ message AgentInfo {
   // prompts on virtual child agents and post-turn background-task prompts even
   // when activity_state is not AGENT_ACTIVITY_STATE_WAITING_FOR_USER.
   int32 pending_control_requests = 32;
+  string scratch_id = 33;
+  repeated string additional_dirs = 34;
 }
 
 // AgentStartupPrompt describes a one-time user confirmation that a provider
@@ -1695,11 +1707,36 @@ message ListAvailableProvidersResponse {
   repeated AvailableAgentProvider providers = 1;
 }
 
+// RefreshProviderOptionCatalog probes one provider's live model, effort, and
+// mode catalog on demand, updates the Worker's persisted cache, and returns the
+// refreshed provider record in the same shape as ListAvailableProviders.
+message RefreshProviderOptionCatalogRequest {
+  AgentProvider provider = 1;
+}
+
+message RefreshProviderOptionCatalogResponse {
+  AvailableAgentProvider provider = 1;
+}
+
 message AvailableAgentProvider {
   AgentProvider provider = 1;
-  // Preset kinds registered by the provider. Native session policy can narrow
-  // which values the provider can select at startup.
-  repeated PermissionPresetKind permission_presets = 2;
+  // Presets registered by the provider, with their resolved option deltas so
+  // callers can inspect kinds and apply or detect non-default overrides before
+  // startup. Native session policy can narrow which values apply at startup.
+  repeated PermissionPreset permission_presets = 2;
+  bool supports_additional_dirs = 3;
+  bool checks_additional_dirs_at_start = 4;
+  bool supports_additional_dirs_on_resume = 5;
+  bool supports_additional_dirs_on_fork = 6;
+  // Pre-launch option-group catalog for this provider: the Worker's most
+  // recently observed live catalog persisted for this provider, falling back
+  // to static registry defaults. Each group's current_value reflects the
+  // resolved fresh-session launch default (empty for unset effort).
+  repeated AvailableOptionGroup option_groups = 7;
+  // True when the Worker can probe this provider on demand for a live model,
+  // effort, or mode catalog. False for static-only providers (such as Amp and
+  // fast-agent) that report no dynamic catalog.
+  bool supports_catalog_refresh = 8;
 }
 
 // ListAgentSessions offers the sessions a user can resume in one working

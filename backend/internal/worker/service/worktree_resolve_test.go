@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
@@ -32,6 +35,16 @@ func TestReadTabWorktreeSelectionRefusesAZeroOwner(t *testing.T) {
 	selection, err := svc.readTabWorktreeSelection(t.Context(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, "terminal", userid.UserID{})
 	require.ErrorIs(t, err, errCreationOwnerMissing)
 	assert.Nil(t, selection)
+}
+
+func TestOpenGitWorkingDirWhitespaceAndErrorField(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	resolved, err := svc.openGitWorkingDir("   ", nil, channel.Caller{})
+	require.NoError(t, err)
+	assert.Equal(t, svc.HomeDir, resolved)
+	_, err = svc.openGitWorkingDir("relative/path", nil, channel.Caller{})
+	require.ErrorContains(t, err, "working_dir")
 }
 
 func TestResolveGitWorktreeMatchesAnExactAttachedBranchInOneRepo(t *testing.T) {
@@ -269,4 +282,168 @@ func TestTerminalLaunchRechecksTheSelectedWorktreeBranch(t *testing.T) {
 			assert.Contains(t, row.StartupError, `branch "wanted" is no longer checked out there`)
 		})
 	}
+}
+
+func TestOpenTabPreservesAnExplicitWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL} {
+		for _, pathKind := range []string{"trailing space", "omitted"} {
+			t.Run(kind.String()+"/"+pathKind, func(t *testing.T) {
+				t.Parallel()
+				svc, dispatcher, writer := setupTestService(t)
+				defer drainAllInFlight(svc)
+				svc.HomeDir = pathutil.Canonicalize(t.TempDir())
+				workingDir, want := "", svc.HomeDir
+				if pathKind == "trailing space" {
+					if runtime.GOOS == "windows" {
+						t.Skip("Win32 path components cannot end in a space")
+					}
+					sibling := filepath.Join(svc.HomeDir, "docs")
+					workingDir = sibling + " "
+					require.NoError(t, os.Mkdir(sibling, 0o700))
+					require.NoError(t, os.Mkdir(workingDir, 0o700))
+					want = workingDir
+				}
+				started := make(chan string, 2)
+				svc.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+					started <- opts.WorkingDir
+					return nil, errors.New("the test captures the agent startup directory")
+				}
+				svc.startTerminalFn = func(_ context.Context, opts terminal.Options, _ terminal.OutputHandler, _ terminal.ExitHandler) error {
+					started <- opts.WorkingDir
+					return errors.New("the test captures the terminal startup directory")
+				}
+				const tabID = "literal-working-directory"
+				method, request := creationRequestForTest(t, kind, tabID, workingDir)
+				dispatch(dispatcher, method, request, writer)
+				requireNoRejection(t, writer)
+				var stored string
+				if kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
+					svc.AgentStartup.WaitForInFlight()
+					row, err := svc.Queries.GetAgentByID(t.Context(), tabID)
+					require.NoError(t, err)
+					stored = row.WorkingDir
+				} else {
+					svc.TerminalStartup.WaitForInFlight()
+					row, err := svc.Queries.GetTerminal(t.Context(), tabID)
+					require.NoError(t, err)
+					stored = row.WorkingDir
+				}
+				require.Len(t, started, 1)
+				assert.Equal(t, want, stored)
+				assert.Equal(t, want, <-started)
+			})
+		}
+	}
+}
+
+func TestOpenAgentInNewWorktreeKeepsAdditionalDirectory(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"unchanged", "retargeted", "removed", "replaced at the same path"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			if runtime.GOOS == "windows" {
+				t.Skip("the test requires permission to create directory symlinks")
+			}
+			svc, dispatcher, writer := setupTestService(t)
+			defer drainAllInFlight(svc)
+			repository := initRepo(t)
+			root := pathutil.Canonicalize(t.TempDir())
+			extra := filepath.Join(root, "extra ")
+			alias := filepath.Join(root, "extra-alias")
+			require.NoError(t, os.Mkdir(extra, 0o700))
+			require.NoError(t, os.Symlink(extra, alias))
+			replacement := t.TempDir()
+			if scenario != "unchanged" {
+				svc.PublishTab = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+					if err := os.Rename(extra, extra+"-old"); err != nil {
+						return nil, err
+					}
+					switch scenario {
+					case "retargeted":
+						if err := os.Symlink(replacement, extra); err != nil {
+							return nil, err
+						}
+					case "replaced at the same path":
+						if err := os.Mkdir(extra, 0o700); err != nil {
+							return nil, err
+						}
+					}
+					return fixturePublishTab(ctx, publication)
+				}
+			}
+			started := make(chan agent.Options, 2)
+			svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+				started <- opts
+				return svc.Agents.StartAgentWith(ctx, opts, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+					return newNativeRestartProbeAgent(opts.AgentID), nil
+				})
+			}
+			const tabID = "new-worktree-with-extra"
+			const branch = "with-extra"
+			setup := createWorktreeSetup(branch, "")
+			plan, err := svc.validateGitMode(t.Context(), repository, setup)
+			require.NoError(t, err)
+			dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+				Creation: creationIntent(tabID), WorkingDir: repository, GitSetup: setup, AdditionalDirs: []string{alias},
+			}, writer)
+			requireNoRejection(t, writer)
+			svc.AgentStartup.WaitForInFlight()
+			row, err := svc.Queries.GetAgentByID(t.Context(), tabID)
+			require.NoError(t, err)
+			switch scenario {
+			case "retargeted":
+				require.Contains(t, row.StartupError, "an additional agent directory changed")
+			case "removed":
+				require.Contains(t, row.StartupError, extra)
+			case "replaced at the same path":
+				require.Contains(t, row.StartupError, "the selected launch directory changed")
+			}
+			if scenario != "unchanged" {
+				require.Empty(t, started)
+				return
+			}
+			require.Len(t, started, 1)
+			options := <-started
+			require.Equal(t, plan.PlannedWorkingDir, options.WorkingDir)
+			require.Equal(t, branch, currentBranchName(t, options.WorkingDir))
+			require.Equal(t, []string{extra}, options.AdditionalDirs)
+			require.Equal(t, options.WorkingDir, row.WorkingDir)
+			dirs, err := decodeAdditionalDirs(row.AdditionalDirs)
+			require.NoError(t, err)
+			require.Equal(t, options.AdditionalDirs, dirs)
+		})
+	}
+}
+
+func TestTabCreationRefusesChangedWorktreeSelection(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	repo := initRepo(t)
+	path := filepath.Join(t.TempDir(), "checkout")
+	run(t, repo, "git", "worktree", "add", "-b", "selected", path)
+	// Keep the original repository's registration pointing at the selected
+	// path while a different, valid checkout now occupies it.
+	require.NoError(t, os.Rename(path, path+"-old"))
+	replacement := initRepo(t)
+	require.NoError(t, os.Rename(replacement, path))
+	setup := &leapmuxv1.GitSetup{Mode: &leapmuxv1.GitSetup_UseWorktree{UseWorktree: &leapmuxv1.GitWorktreeSelector{Selector: &leapmuxv1.GitWorktreeSelector_Path{Path: path}}}}
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL} {
+		t.Run(kind.String(), func(t *testing.T) {
+			method, request := creationRequestForTest(t, kind, "changed-selection", repo)
+			switch request := request.(type) {
+			case *leapmuxv1.OpenAgentRequest:
+				request.GitSetup = setup
+			case *leapmuxv1.OpenTerminalRequest:
+				request.GitSetup = setup
+			}
+			writer := newTestWriter()
+			dispatch(dispatcher, method, request, writer)
+			rejection := requireRejection(t, writer, codes.FailedPrecondition)
+			require.Contains(t, rejection.message, "selected Git worktree changed")
+			require.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED, rejection.reason)
+		})
+	}
+	require.Zero(t, countAgentRows(t, svc))
+	require.Zero(t, countTerminalRows(t, svc))
 }

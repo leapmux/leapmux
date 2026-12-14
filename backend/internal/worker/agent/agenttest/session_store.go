@@ -3,6 +3,7 @@ package agenttest
 import (
 	"context"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -24,10 +25,19 @@ type sessionStoreFixture func(t *testing.T, home, workingDir string) string
 // reports whether a plugin declared ListStoredSessions or inherited it.
 func RequireReadsSessionStore(t *testing.T, plugin agent.Provider, seed sessionStoreFixture) {
 	t.Helper()
+	checkSessionDirectory(t, plugin, seed, "project")
+	if runtime.GOOS != "windows" {
+		// Win32 removes trailing spaces from ordinary path components.
+		checkSessionDirectory(t, plugin, seed, "project ")
+	}
+}
+
+func checkSessionDirectory(t *testing.T, plugin agent.Provider, seed sessionStoreFixture, project string) {
+	t.Helper()
 	home := t.TempDir()
 	// Under the temp home, never the developer's real one: this walks provider
 	// stores, and a test must not read a person's history.
-	dir := filepath.Join(home, "workspace", "project")
+	dir := filepath.Join(home, "workspace", project)
 	want := seed(t, home, dir)
 
 	got, err := plugin.ListStoredSessions(context.Background(), agent.StoredSessionQuery{

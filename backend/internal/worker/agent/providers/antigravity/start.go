@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
@@ -21,25 +22,98 @@ import (
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
 
 const antigravityStopSignal = syscall.SIGTERM
+
+// ProbeCatalog launches `agy acp`, discovers the language server and loads the
+// live model catalog, then stops without starting a persistent cascade.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	a, capability, _, err := connectAntigravity(ctx, opts, agent.NewProbeProviderServices())
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		a.Stop()
+		_ = a.Wait()
+	}()
+	a.Mu.Lock()
+	a.autoSettingsPath = capability.path
+	a.Mu.Unlock()
+	return a.OptionGroups(), nil
+}
 
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
 	mode := opts.PermissionMode()
 	if mode != "" && !validAntigravityMode(mode) {
 		return nil, fmt.Errorf("permission mode %q is not valid for Antigravity", mode)
 	}
+	a, capability, fail, err := connectAntigravity(ctx, opts, sink)
+	if err != nil {
+		return nil, err
+	}
+	if mode == contracts.AntigravityModeAuto {
+		if capability.err != nil {
+			return nil, fail("permission mode", capability.err)
+		}
+		if _, err := readAutoPermissionSettings(capability.path); err != nil {
+			return nil, fail("permission mode", fmt.Errorf("%w: %w", agent.ErrPermissionPresetUnavailable, err))
+		}
+	} else if capability.err != nil && !errors.Is(capability.err, agent.ErrPermissionPresetUnavailable) {
+		slog.Warn("Antigravity could not confirm Auto availability", "agent_id", opts.AgentID, "error", capability.err)
+	}
+	a.Mu.Lock()
+	a.autoSettingsPath = capability.path
+	if mode != "" {
+		a.mode = mode
+	}
+	a.Mu.Unlock()
+	resumeID := opts.Session.ResumeID()
+	sessionID := resumeID
+	if sessionID == "" {
+		sessionID, err = a.rpc.startCascade(ctx, a.workingDir)
+		if err != nil {
+			return nil, fail("session", err)
+		}
+	}
+	a.Mu.Lock()
+	root := a.installRoot(sessionID, resumeID != "")
+	a.Mu.Unlock()
+	if resumeID != "" {
+		if err := a.seedStepCount(ctx, root); err != nil {
+			return nil, fail("resume step count", providerkit.ResumeFailedError(resumeID, err))
+		}
+	}
+	a.loadSlashCommands(ctx)
+	a.startCascadeStream(root)
+	if err := a.waitForRoot(ctx, root, opts.EffectiveStartupTimeout()); err != nil {
+		return nil, fail("event stream", err)
+	}
+	if resumeID != "" {
+		a.adoptStoredSwarmWorkers(ctx, root)
+	}
+	a.sink.UpdateSessionID(sessionID)
+	a.sink.BroadcastStatusActive(sessionID)
+	a.PublishTurnActive()
+	return a, nil
+}
+
+func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (*Agent, autoCapability, func(string, error) error, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	registration := Registration()
 	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, autoCapability{}, nil, err
+	}
+	if opts.AgentDirs == nil {
+		cancel()
+		return nil, autoCapability{}, nil, fmt.Errorf("antigravity requires the Worker's private agent directories")
 	}
 	directory, err := opts.AgentDirs.New(ctx, agentdir.Spec{Prefix: "antigravity"})
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, autoCapability{}, nil, err
 	}
 	logPath := filepath.Join(directory.Path(), "acp.log")
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
@@ -49,7 +123,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil {
 		providerkit.RemoveAgentDir("antigravity", opts.AgentID, directory)
 		cancel()
-		return nil, err
+		return nil, autoCapability{}, nil, err
 	}
 	prepared.Cmd.Env = providerkit.FinalizeAgentEnv(prepared.Cmd.Environ(), opts)
 
@@ -57,7 +131,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil {
 		providerkit.RemoveAgentDir("antigravity", opts.AgentID, directory)
 		cancel()
-		return nil, err
+		return nil, autoCapability{}, nil, err
 	}
 	a := newAgentState(sink, antigravityRPC{timeout: opts.EffectiveAPITimeout()}, opts.WorkingDir, quartz.NewReal())
 	a.JSONRPCProcess = providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{
@@ -82,80 +156,38 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err := a.StartCmd(); err != nil {
 		providerkit.RemoveAgentDir("antigravity", opts.AgentID, directory)
 		cancel()
-		return nil, err
+		return nil, autoCapability{}, nil, err
 	}
 	a.DrainStderr(pipes.Stderr())
 	go a.ReadOutputLoop(a.NewOutputScanner(pipes.Stdout()), a.RefuseUnsupportedRequest)
 	resumeID := opts.Session.ResumeID()
-	cleanup := func(stage string, cause error) (agent.Agent, error) {
+	fail := func(stage string, cause error) error {
 		logTail := lastLogLines(logPath, 20)
 		a.Stop()
 		_ = a.Wait()
 		cause = a.FinalizeStartupCause(cause)
 		if resumeID != "" && !errors.Is(cause, errAntigravitySignIn) {
-			return nil, cause
+			return cause
 		}
 		if logTail != "" {
 			cause = fmt.Errorf("%w\nLast Antigravity log lines:\n%s", cause, logTail)
 		}
-		return nil, a.FormatStartupError(stage, cause)
+		return a.FormatStartupError(stage, cause)
 	}
 	if err := a.initializeACP(ctx); err != nil {
-		return cleanup("initialize", err)
+		return nil, autoCapability{}, nil, fail("initialize", err)
 	}
 	if err := a.bootstrapBackend(ctx); err != nil {
-		return cleanup("session", err)
+		return nil, autoCapability{}, nil, fail("session", err)
 	}
 	if err := a.discoverLSPort(ctx, opts.EffectiveStartupTimeout()); err != nil {
-		return cleanup("language server", err)
+		return nil, autoCapability{}, nil, fail("language server", err)
 	}
 	capability, catalogErr := a.probeAutoAndLoadCatalog(ctx)
 	if catalogErr != nil {
-		return cleanup("model catalog", catalogErr)
+		return nil, autoCapability{}, nil, fail("model catalog", catalogErr)
 	}
-	if mode == contracts.AntigravityModeAuto {
-		if capability.err != nil {
-			return cleanup("permission mode", capability.err)
-		}
-		if _, err := readAutoPermissionSettings(capability.path); err != nil {
-			return cleanup("permission mode", fmt.Errorf("%w: %w", agent.ErrPermissionPresetUnavailable, err))
-		}
-	} else if capability.err != nil && !errors.Is(capability.err, agent.ErrPermissionPresetUnavailable) {
-		slog.Warn("Antigravity could not confirm Auto availability", "agent_id", opts.AgentID, "error", capability.err)
-	}
-	a.Mu.Lock()
-	a.autoSettingsPath = capability.path
-	if mode != "" {
-		a.mode = mode
-	}
-	a.Mu.Unlock()
-	sessionID := resumeID
-	if sessionID == "" {
-		sessionID, err = a.rpc.startCascade(ctx, a.workingDir)
-		if err != nil {
-			return cleanup("session", err)
-		}
-	}
-	a.Mu.Lock()
-	root := a.installRoot(sessionID, resumeID != "")
-	a.Mu.Unlock()
-	if resumeID != "" {
-		if err := a.seedStepCount(ctx, root); err != nil {
-			return cleanup("resume step count", providerkit.ResumeFailedError(resumeID, err))
-		}
-	}
-	a.loadSlashCommands(ctx)
-	a.startCascadeStream(root)
-	if err := a.waitForRoot(ctx, root, opts.EffectiveStartupTimeout()); err != nil {
-		return cleanup("event stream", err)
-	}
-	if resumeID != "" {
-		a.adoptStoredSwarmWorkers(ctx, root)
-	}
-	a.sink.UpdateSessionID(sessionID)
-	a.sink.BroadcastStatusActive(sessionID)
-	a.PublishTurnActive()
-	return a, nil
+	return a, capability, fail, nil
 }
 
 // autoCapability is the result of the Auto permission probe: the path of the

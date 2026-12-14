@@ -1,5 +1,21 @@
 -- +goose Up
 
+CREATE TABLE checkout_pin_payloads (
+    owner_user_id TEXT NOT NULL,
+    pin_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    identity_json TEXT NOT NULL CHECK (json_valid(identity_json)),
+    PRIMARY KEY (owner_user_id, pin_id)
+);
+
+CREATE TABLE scratch_folders (
+    scratch_id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    identity_json TEXT NOT NULL CHECK (json_valid(identity_json)),
+    created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX idx_scratch_owner ON scratch_folders(owner_user_id, scratch_id);
+
 -- Agents. No workspace_id: which workspace a tab lives in is CRDT state the
 -- Hub owns, derived from the tab's tile at projection time. A copy here would
 -- be a second source of truth that goes stale on every cross-workspace move,
@@ -8,6 +24,9 @@
 CREATE TABLE agents (
     id               TEXT PRIMARY KEY,
     working_dir      TEXT NOT NULL DEFAULT '',
+    scratch_id TEXT NOT NULL DEFAULT '',
+    additional_dirs TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(additional_dirs) AND json_type(additional_dirs) = 'array')
+        CHECK (scratch_id = '' OR additional_dirs = '[]'),
     plan_file_path           TEXT    NOT NULL DEFAULT '',
     plan_title               TEXT    NOT NULL DEFAULT '',
     title            TEXT NOT NULL DEFAULT '',
@@ -1224,7 +1243,21 @@ CREATE UNIQUE INDEX idx_ssh_hosts_worker
     ON ssh_hosts(owner_user_id, hub_url, worker_id)
     WHERE worker_id <> '';
 
+-- Latest observed live option-group catalog per AgentProvider, used to populate
+-- pre-launch Model, Effort, and Mode controls in ListAvailableProviders before
+-- an agent starts.
+-- TestEnumColumnChecksMatchTheirProtoRanges pins the agent_provider range.
+CREATE TABLE provider_option_catalogs (
+    agent_provider INTEGER PRIMARY KEY NOT NULL
+        CHECK (typeof(agent_provider) = 'integer')
+        CHECK (agent_provider BETWEEN 1 AND 31),
+    option_groups  TEXT NOT NULL DEFAULT '[]'
+        CHECK (json_valid(option_groups) AND json_type(option_groups) = 'array'),
+    updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 -- +goose Down
+DROP TABLE IF EXISTS provider_option_catalogs;
 DROP TABLE IF EXISTS artifact_publication_receipts;
 DROP TABLE IF EXISTS artifact_tab_refs;
 DROP TABLE IF EXISTS artifact_discovery_identities;
@@ -1277,3 +1310,5 @@ DROP TRIGGER IF EXISTS trg_messages_seq_hwm_update;
 DROP TRIGGER IF EXISTS trg_messages_seq_hwm_insert;
 DROP TABLE IF EXISTS messages;
 DROP TABLE IF EXISTS agents;
+DROP TABLE IF EXISTS scratch_folders;
+DROP TABLE IF EXISTS checkout_pin_payloads;

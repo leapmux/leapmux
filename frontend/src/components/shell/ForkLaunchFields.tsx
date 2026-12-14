@@ -1,0 +1,200 @@
+import type { Component } from 'solid-js'
+import type { LaunchBinding, LaunchEligibilityCheck } from './useLauncher'
+import type { AgentCreationSubmission } from './useTabCreation'
+import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { createRepoGitStore } from '~/stores/repoGit.store'
+import type { AgentTab, Tab } from '~/stores/tab.types'
+import GitFork from 'lucide-solid/icons/git-fork'
+import { createEffect, createMemo, createSignal, on, untrack } from 'solid-js'
+import { workerAgent } from '~/api/workerRpc'
+import { Icon } from '~/components/common/Icon'
+import { PillGroup } from '~/components/common/PillGroup'
+import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { createGuardedFetch } from '~/hooks/createGuardedFetch'
+import { shallowEqual } from '~/lib/shallowEqual'
+import { activityInterruptsWork } from '~/stores/agentActivity.store'
+import { tabDisplayLabel } from '~/stores/tab.helpers'
+import { canParentTab } from '~/stores/tab.types'
+import { AgentLaunchFields } from './AgentLaunchFields'
+import { useActionRef } from './launcherHelpers'
+import * as css from './TabLauncher.css'
+
+export interface ForkLaunchFieldsProps {
+  launch: LaunchBinding<'agent'>
+  blockedReason?: () => string | undefined
+  editorDisabled?: boolean | undefined
+  editorDisabledPlaceholder?: string | undefined
+  suppressAutoFocus?: (() => boolean) | undefined
+  focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
+  submitRef?: ((submit: (() => void) | undefined) => void) | undefined
+  refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
+  onPickerClose?: (() => void) | undefined
+  source: AgentTab
+  sourceActivity: AgentActivityState | undefined
+  tabs: () => readonly Tab[]
+  focusedTabId?: string | undefined
+  repoGitStore: ReturnType<typeof createRepoGitStore>
+  onCreate: (input: AgentCreationSubmission, validate: LaunchEligibilityCheck, options?: { stickyGitKey?: string }) => Promise<boolean>
+}
+
+export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
+  const sourceProbe = createMemo(() => ({
+    id: props.source.id,
+    workerId: props.source.workerId,
+    status: props.source.agentStatus,
+    resumeHandle: props.source.resumeHandle,
+    publishedActivity: props.sourceActivity,
+  }), undefined, { equals: shallowEqual })
+  type SourceProbe = ReturnType<typeof sourceProbe>
+  const [snapshot, setSnapshot] = createSignal<{ probe: SourceProbe, info: AgentInfo | null }>()
+  const info = () => {
+    const latest = snapshot()
+    const source = sourceProbe()
+    return latest?.probe.id === source.id && latest.probe.workerId === source.workerId
+      ? latest.info
+      : null
+  }
+  const load = createGuardedFetch<SourceProbe, AgentInfo | null>({
+    fetch: async ({ id, workerId }, signal) => {
+      if (!workerId)
+        return null
+      const response = await workerAgent.listAgents(workerId, {
+        tabIds: [id],
+      }, { signal })
+      return response.agents.find(agent => agent.id === id && agent.workerId === workerId) ?? null
+    },
+    applySuccess: (info, probe) => setSnapshot({ probe, info }),
+    onError: (_error, probe) => setSnapshot({ probe, info: null }),
+  })
+  createEffect(on(sourceProbe, probe => void load.run(probe)))
+  let refreshAgentFields: (() => Promise<void>) | undefined
+  useActionRef(() => props.refreshRef, async () => {
+    const tasks: Promise<unknown>[] = [
+      load.run(untrack(sourceProbe)),
+    ]
+    if (refreshAgentFields)
+      tasks.push(refreshAgentFields())
+    await Promise.allSettled(tasks)
+  })
+  const [copy, setCopy] = createSignal<'history' | 'settings'>(untrack(() => props.launch.form.history ? 'history' : 'settings'))
+  const initialOptions = createMemo(() => {
+    const source = info()
+    return source
+      ? Object.fromEntries(source.optionGroups
+          .filter(group => group.id && group.currentValue)
+          .map(group => [group.id, group.currentValue]))
+      : props.source.optionValues
+  })
+  const historyBlocked = createMemo(() => {
+    const probe = sourceProbe()
+    if (!probe.workerId)
+      return 'The source agent is unavailable.'
+    if (probe.status === AgentStatus.STARTING)
+      return 'Wait for the source agent to finish its work before copying history.'
+    const latest = snapshot()
+    if (latest?.probe !== probe || load.loading())
+      return 'Checking the source agent’s current activity.'
+    const source = latest.info
+    if (!source)
+      return 'The source agent is unavailable.'
+    if (!source.supportsFork)
+      return 'This agent does not support conversation-history forks.'
+    if (source.status === AgentStatus.STARTING || activityInterruptsWork(source.activityState))
+      return 'Wait for the source agent to finish its work before copying history.'
+    if (source.activityState !== AgentActivityState.IDLE)
+      return 'The source agent’s current activity is unavailable.'
+    return undefined
+  })
+  const blockedReason = () => props.blockedReason?.() || (copy() === 'history'
+    ? historyBlocked()
+    : (!info()
+        ? 'The source settings could not be loaded.'
+        : undefined))
+  const defaultParentId = () => {
+    if (props.focusedTabId) {
+      const focused = props.tabs().find(tab => tab.id === props.focusedTabId)
+      if (focused && canParentTab(focused))
+        return focused.id
+    }
+    return props.source.id
+  }
+  return (
+    <AgentLaunchFields
+      launch={props.launch}
+      editorDisabled={props.editorDisabled}
+      editorDisabledPlaceholder={props.editorDisabledPlaceholder}
+      suppressAutoFocus={props.suppressAutoFocus}
+      focusPromptRef={props.focusPromptRef}
+      submitRef={props.submitRef}
+      refreshRef={(fn) => { refreshAgentFields = fn }}
+      onPickerClose={props.onPickerClose}
+      defaultAgentProvider={info()?.agentProvider ?? props.source.agentProvider}
+      initialOptions={initialOptions()}
+      repoGitStore={props.repoGitStore}
+      blockedReason={blockedReason}
+      fixedWorkerId={() => copy() === 'history'
+        ? props.source.workerId
+        : undefined}
+      parentOptions={{
+        tabs: props.tabs,
+        get defaultParentId() { return defaultParentId() },
+      }}
+      forkHeader={(
+        <section class={css.forkCard}>
+          <p class={css.forkTitle}>
+            <Icon icon={GitFork} size="xs" />
+            {`Fork from · ${tabDisplayLabel(props.source)}`}
+          </p>
+          <PillGroup<'history' | 'settings'>
+            label="Copy"
+            options={[
+              {
+                key: 'history',
+                label: 'Conversation history',
+                ...(historyBlocked()
+                  ? {
+                      disabledReason: historyBlocked()!,
+                    }
+                  : {}),
+              },
+              { key: 'settings', label: 'Settings only' },
+            ]}
+            selectedKey={copy()}
+            onSelect={(value) => {
+              props.launch.edit({
+                history: value === 'history',
+                additionalDirs: [],
+                scratch: false,
+                resume: '',
+              })
+              setCopy(value)
+            }}
+          />
+        </section>
+      )}
+      onCreate={(input, validate, opts) => {
+        const source = info()
+        if (blockedReason())
+          return Promise.resolve(false)
+        const payload = {
+          ...input,
+          request: {
+            ...input.request,
+            ...(source
+              ? { agentProvider: source.agentProvider }
+              : {}),
+            sessionSource: copy() === 'history'
+              ? {
+                  case: 'forkSource' as const,
+                  value: { sourceAgentId: props.source.id },
+                }
+              : { case: undefined },
+          },
+        }
+        return opts?.stickyGitKey
+          ? props.onCreate(payload, validate, { stickyGitKey: opts.stickyGitKey })
+          : props.onCreate(payload, validate)
+      }}
+    />
+  )
+}

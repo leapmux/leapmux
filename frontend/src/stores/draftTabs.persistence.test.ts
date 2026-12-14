@@ -1,0 +1,431 @@
+import { createRoot } from 'solid-js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { GitMode } from '~/hooks/useGitModeState'
+import * as storage from '~/lib/browserStorage'
+import {
+  createDraftTabsPersistence,
+  deserializeDraftTabs,
+  serializeDraftTabs,
+  useDraftBeforeUnloadGuard,
+} from './draftTabs.persistence'
+import { createDraftTabStore, hasMeaningfulFormContent, isDraftDirty } from './draftTabs.store'
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+describe('draftTabs.persistence', () => {
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    await storage.resetBrowserStorageForTests()
+    storage.setStorageAccountForTests('user-a')
+  })
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    await storage.resetBrowserStorageForTests()
+  })
+
+  it('round-trips CreateWorktree branch fields as string GitModeToken and falls back on unrecognized tokens', () => {
+    const drafts = createDraftTabStore()
+    const d = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
+    drafts.edit(d.id, {
+      prompt: 'Add OAuth tests',
+      provider: AgentProvider.CLAUDE_CODE,
+      options: { model: 'claude-opus-4-6', effort: 'high' },
+      startupOptions: { sandbox: 'workspace-write' },
+      attachments: [
+        {
+          id: 'a1',
+          filename: 'img.png',
+          mimeType: 'image/png',
+          size: 42,
+        },
+      ],
+      initialGitMode: GitMode.CreateWorktree,
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'feat/draft-persist',
+        worktreeBranchError: null,
+        worktreeBaseBranch: 'main',
+      },
+    })
+
+    const serialized = serializeDraftTabs(drafts, 1700000000000)
+    expect(serialized.items).toHaveLength(1)
+    const form = serialized.items[0]!.forms.agent
+    expect(form.initialGitMode).toBe('create-worktree')
+    expect(form.git).toEqual({
+      mode: 'create-worktree',
+      worktreeBranch: 'feat/draft-persist',
+      worktreeBranchError: null,
+      worktreeBaseBranch: 'main',
+    })
+    expect('attachments' in form).toBe(false)
+    expect('error' in form).toBe(false)
+
+    const restored = deserializeDraftTabs(serialized)
+    expect(restored.items).toHaveLength(1)
+    const restoredForm = restored.items[0]!.forms.agent
+    expect(restoredForm.initialGitMode).toBe(GitMode.CreateWorktree)
+    expect(restoredForm.git).toEqual({
+      mode: GitMode.CreateWorktree,
+      worktreeBranch: 'feat/draft-persist',
+      worktreeBranchError: null,
+      worktreeBaseBranch: 'main',
+    })
+    expect(restoredForm.attachments).toEqual([])
+    expect(restoredForm.options).toEqual({ model: 'claude-opus-4-6', effort: 'high' })
+    expect(restoredForm.startupOptions).toEqual({ sandbox: 'workspace-write' })
+
+    // Unrecognized token falls back safely to GitMode.Current.
+    const corrupted = structuredClone(serialized) as unknown as Record<string, unknown>
+    const item0 = (corrupted.items as Record<string, unknown>[])[0]!
+    const forms0 = item0.forms as Record<string, Record<string, unknown>>
+    forms0.agent!.initialGitMode = 'nonexistent-mode'
+    forms0.agent!.git = { mode: 'future-mode' }
+    const fallback = deserializeDraftTabs(corrupted)
+    expect(fallback.items[0]!.forms.agent.initialGitMode).toBe(GitMode.Current)
+    expect(fallback.items[0]!.forms.agent.git).toEqual({ mode: GitMode.Current })
+  })
+
+  it('schedules persistence for pre-hydration edits immediately once localStorageLoad resolves undefined and suppresses pre-hydration drops', async () => {
+    const loadGate = deferred<unknown>()
+    vi.spyOn(storage, 'localStorageLoad').mockReturnValue(loadGate.promise as Promise<never>)
+    const storeSpy = vi.spyOn(storage, 'localStorageStore')
+    const dropSpy = vi.spyOn(storage, 'localStorageDrop')
+
+    const drafts = createDraftTabStore()
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      createDraftTabsPersistence(drafts, {
+        onAccountEnd: () => () => {},
+      })
+    })
+
+    // Open and edit while load is still in flight; neither store nor drop may run yet.
+    const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' })
+    drafts.edit(draft.id, { prompt: 'Typed before hydration' })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(storeSpy).not.toHaveBeenCalled()
+    expect(dropSpy).not.toHaveBeenCalled()
+
+    // Now resolve load as undefined: reactive hydrated signal must schedule the write.
+    loadGate.resolve(undefined)
+    await Promise.resolve()
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(350)
+
+    expect(storeSpy).toHaveBeenCalledWith(storage.KEY_DRAFT_TABS, expect.objectContaining({
+      items: [
+        expect.objectContaining({ id: draft.id }),
+      ],
+    }))
+    dispose()
+  })
+
+  it('flushes immediately on pagehide within 50ms of an edit', async () => {
+    vi.spyOn(storage, 'localStorageLoad').mockResolvedValue(undefined)
+    const storeSpy = vi.spyOn(storage, 'localStorageStore')
+    const flushSpy = vi.spyOn(storage, 'flushStorageWrites')
+
+    const drafts = createDraftTabStore()
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      createDraftTabsPersistence(drafts, {
+        onAccountEnd: () => () => {},
+      })
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' })
+    drafts.edit(draft.id, { prompt: 'Flush on pagehide' })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(storeSpy).not.toHaveBeenCalled()
+
+    window.dispatchEvent(new Event('pagehide'))
+    expect(storeSpy).toHaveBeenCalledWith(storage.KEY_DRAFT_TABS, expect.objectContaining({
+      items: [
+        expect.objectContaining({ id: draft.id }),
+      ],
+    }))
+    expect(flushSpy).toHaveBeenCalled()
+    dispose()
+  })
+
+  it('drops persisted drafts on sign-out when the last draft was closed within 50ms', async () => {
+    const seedStore = createDraftTabStore()
+    const savedDraft = seedStore.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' })
+    seedStore.edit(savedDraft.id, { prompt: 'Existing saved draft' })
+    const initialSnapshot = serializeDraftTabs(seedStore)
+
+    vi.spyOn(storage, 'localStorageLoad').mockResolvedValue(initialSnapshot)
+    const dropSpy = vi.spyOn(storage, 'localStorageDrop')
+    const flushSpy = vi.spyOn(storage, 'flushStorageWrites')
+
+    let endAccount: (() => void) | undefined
+    const drafts = createDraftTabStore()
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      createDraftTabsPersistence(drafts, {
+        onAccountEnd: (fn) => {
+          endAccount = fn
+          return () => {}
+        },
+      })
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(drafts.get(savedDraft.id)?.forms.agent.prompt).toBe('Existing saved draft')
+
+    // Close the last draft and sign out before the 300ms debounce fires.
+    drafts.closeDraft(savedDraft.id)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(dropSpy).not.toHaveBeenCalled()
+
+    endAccount?.()
+    expect(dropSpy).toHaveBeenCalledWith(storage.KEY_DRAFT_TABS)
+    expect(flushSpy).toHaveBeenCalled()
+    expect(drafts.all()).toEqual([])
+    dispose()
+  })
+
+  it('cancels pending Account A debounces and drops stale Account A loads on account switch', async () => {
+    const loadA = deferred<unknown>()
+    const loadB = deferred<unknown>()
+    const loadSpy = vi.spyOn(storage, 'localStorageLoad')
+      .mockReturnValueOnce(loadA.promise as Promise<never>)
+      .mockReturnValueOnce(loadB.promise as Promise<never>)
+    const storeSpy = vi.spyOn(storage, 'localStorageStore')
+
+    const drafts = createDraftTabStore()
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      createDraftTabsPersistence(drafts, {
+        onAccountEnd: () => () => {},
+      })
+    })
+
+    // Resolve Account A load and edit a draft (arming the 300ms debounce).
+    loadA.resolve(undefined)
+    await Promise.resolve()
+    await Promise.resolve()
+    const draftA = drafts.openDraft({ workspaceId: 'ws-a', tileId: 'tile-a' })
+    drafts.edit(draftA.id, { prompt: 'Account A secret' })
+    await vi.advanceTimersByTimeAsync(50)
+
+    // Switch to Account B mid-debounce.
+    storage.setStorageAccountForTests('user-b')
+
+    await vi.advanceTimersByTimeAsync(400)
+    expect(storeSpy).not.toHaveBeenCalled()
+    expect(drafts.all()).toEqual([])
+    expect(loadSpy).toHaveBeenCalledTimes(2)
+
+    loadB.resolve(undefined)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(drafts.all()).toEqual([])
+    dispose()
+  })
+
+  it('ignores a stale Account A localStorageLoad that resolves after switching to Account B', async () => {
+    const seedA = createDraftTabStore()
+    const staleA = seedA.openDraft({ workspaceId: 'ws-a', tileId: 'tile-a' })
+    seedA.edit(staleA.id, { prompt: 'Stale Account A draft' })
+    const snapshotA = serializeDraftTabs(seedA)
+
+    const loadA = deferred<unknown>()
+    const loadB = deferred<unknown>()
+    vi.spyOn(storage, 'localStorageLoad')
+      .mockReturnValueOnce(loadA.promise as Promise<never>)
+      .mockReturnValueOnce(loadB.promise as Promise<never>)
+
+    const drafts = createDraftTabStore()
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      createDraftTabsPersistence(drafts, {
+        onAccountEnd: () => () => {},
+      })
+    })
+
+    // Switch to Account B before Account A's load resolves.
+    storage.setStorageAccountForTests('user-b')
+    loadA.resolve(snapshotA)
+    loadB.resolve(undefined)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(drafts.all()).toEqual([])
+    dispose()
+  })
+
+  it('preserves a user tile selection made while hydration is in flight', async () => {
+    const seedStore = createDraftTabStore()
+    const saved = seedStore.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' })
+    seedStore.edit(saved.id, { prompt: 'Restored draft' })
+    const snapshot = serializeDraftTabs(seedStore)
+
+    const loadGate = deferred<unknown>()
+    vi.spyOn(storage, 'localStorageLoad').mockReturnValue(loadGate.promise as Promise<never>)
+
+    const drafts = createDraftTabStore()
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      createDraftTabsPersistence(drafts, {
+        onAccountEnd: () => () => {},
+      })
+    })
+
+    // User selects a real tab in tile-1 before hydration resolves.
+    drafts.selectReal('tile-1')
+    loadGate.resolve(snapshot)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(drafts.get(saved.id)).toBeDefined()
+    expect(drafts.selected('tile-1')).toBeUndefined()
+    dispose()
+  })
+
+  it('keeps an untouched Terminal draft with an auto-loaded default shell clean across reload while keeping explicit shell overrides dirty', () => {
+    const store = createDraftTabStore()
+    const clean = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'terminal' })
+    // Simulate Worker default shell arrival (`markDirty = false`), which sets shell + initialShell.
+    store.edit(clean.id, { shell: '/bin/zsh' }, false)
+    expect(isDraftDirty(store.get(clean.id)!)).toBe(false)
+    expect(hasMeaningfulFormContent(store.get(clean.id)!.forms, store.get(clean.id)!.origin, 'terminal')).toBe(false)
+
+    const overridden = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-2', mode: 'terminal' })
+    store.edit(overridden.id, { shell: '/bin/zsh' }, false)
+    store.edit(overridden.id, { shell: '/opt/homebrew/bin/fish' })
+    expect(isDraftDirty(store.get(overridden.id)!)).toBe(true)
+
+    const snapshot = serializeDraftTabs(store)
+    const restored = deserializeDraftTabs(snapshot)
+    const restoredClean = restored.items.find(d => d.id === clean.id)!
+    const restoredOverridden = restored.items.find(d => d.id === overridden.id)!
+    expect(isDraftDirty(restoredClean)).toBe(false)
+    expect(hasMeaningfulFormContent(restoredClean.forms, restoredClean.origin, 'terminal')).toBe(false)
+    expect(isDraftDirty(restoredOverridden)).toBe(true)
+    expect(restoredOverridden.forms.terminal.shell).toBe('/opt/homebrew/bin/fish')
+  })
+
+  it('guards beforeunload only for unsaved attachments or pending launches, never for text-only drafts', () => {
+    const drafts = createDraftTabStore()
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      useDraftBeforeUnloadGuard(drafts)
+    })
+
+    const fireBeforeUnload = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+
+    const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' })
+    drafts.edit(draft.id, { prompt: 'Persisted text draft' })
+    expect(fireBeforeUnload()).toBe(false)
+
+    drafts.edit(draft.id, {
+      attachments: [
+        {
+          id: 'a1',
+          filename: 'shot.png',
+          mimeType: 'image/png',
+          size: 12,
+        },
+      ],
+    })
+    expect(fireBeforeUnload()).toBe(true)
+
+    drafts.edit(draft.id, { attachments: [] })
+    expect(fireBeforeUnload()).toBe(false)
+
+    drafts.update(draft.id, { phase: 'sending' })
+    expect(fireBeforeUnload()).toBe(true)
+
+    dispose()
+  })
+
+  it('cancels a pending debounce when a draft returns to empty before the timer fires', async () => {
+    vi.useFakeTimers()
+    try {
+      const storageMod = await import('~/lib/browserStorage')
+      const dropSpy = vi.spyOn(storageMod, 'localStorageDrop')
+      const drafts = createDraftTabStore()
+      let dispose!: () => void
+      createRoot((d) => {
+        dispose = d
+        createDraftTabsPersistence(drafts, {
+          debounceMs: 250,
+          onAccountEnd: () => () => {},
+        })
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      dropSpy.mockClear()
+
+      const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' })
+      drafts.edit(draft.id, { prompt: 'temporary' })
+      drafts.edit(draft.id, { prompt: '' })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(dropSpy).not.toHaveBeenCalled()
+      dispose()
+      dropSpy.mockRestore()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves unavailable parent status on both sharedParent and form.parent across reload', () => {
+    const store = createDraftTabStore()
+    const shared = store.openDraft({
+      workspaceId: 'ws-1',
+      tileId: 'tile-1',
+      mode: 'agent',
+      parentTabId: 'parent-gone',
+    })
+    store.update(shared.id, {
+      sharedParent: { placement: 'child', status: 'unavailable' },
+    })
+
+    const ordinary = store.openDraft({
+      workspaceId: 'ws-1',
+      tileId: 'tile-2',
+      mode: 'terminal',
+    })
+    store.editForm(ordinary.id, 'terminal', {
+      parent: { placement: 'child', status: 'unavailable' },
+    })
+
+    const snapshot = serializeDraftTabs(store)
+    expect('file' in snapshot.items[0]!.forms).toBe(false)
+    const restored = deserializeDraftTabs(snapshot)
+    const restoredShared = restored.items.find(d => d.id === shared.id)!
+    const restoredOrdinary = restored.items.find(d => d.id === ordinary.id)!
+    expect(restoredShared.sharedParent).toEqual({ placement: 'child', status: 'unavailable' })
+    expect(isDraftDirty(restoredShared)).toBe(true)
+    expect(restoredOrdinary.forms.terminal.parent).toEqual({ placement: 'child', status: 'unavailable' })
+    expect(restoredOrdinary.forms.terminal.optionsOpen).toBe(true)
+    expect(isDraftDirty(restoredOrdinary)).toBe(true)
+  })
+})

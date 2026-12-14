@@ -202,6 +202,35 @@ describe('pathInput submission', () => {
     expect(onSubmit).toHaveBeenCalledWith('/home/alice/proj')
   })
 
+  it('preserves the trailing space of an absolute directory through Enter and blur', () => {
+    const onSubmit = vi.fn()
+    renderInput({ ...posixProps, onSubmit })
+    const input = pathInput()
+    fireEvent.input(input, {
+      target: { value: '/repo/docs ' },
+    })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(onSubmit).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.blur(input)
+    expect(onSubmit).toHaveBeenLastCalledWith('/repo/docs ')
+  })
+
+  it('preserves the exact selected path and typed tilde-rooted directory on Enter', () => {
+    const onSubmit = vi.fn()
+    renderInput({ ...posixProps, selectedPath: '/home/alice/docs ', onSubmit })
+    const input = pathInput()
+    expect(input).toHaveValue('~/docs ')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSubmit).toHaveBeenLastCalledWith('/home/alice/docs ')
+
+    fireEvent.input(input, {
+      target: { value: '~/other ' },
+    })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSubmit).toHaveBeenLastCalledWith('/home/alice/other ')
+  })
+
   it('ignores keys other than Enter', () => {
     const onSubmit = vi.fn()
     renderInput({ ...posixProps, onSubmit })

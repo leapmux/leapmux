@@ -50,6 +50,7 @@ export interface UseCrdtRuntimeOpts {
   onAccountEnd: (listener: (account: StorageAccount) => void) => () => void
   /** Which workspace new ops are attributed to. Read live by the bridge. */
   getWorkspaceId: () => string | null
+  canWriteWorkspace?: (workspaceId: string) => boolean
   /**
    * Per-(workspace_id) active-client tracker, fed by PresenceUpdate events off
    * this same subscription. Owned by the caller because the turn-end ding gate
@@ -69,6 +70,8 @@ export interface UseCrdtRuntimeOpts {
 }
 
 export interface CrdtRuntime {
+  retryablePinEdits: ReturnType<typeof createOpsSubmitter>['retryablePinEdits']
+  retryPinEdit: ReturnType<typeof createOpsSubmitter>['retryPinEdit']
   /** Raw user-wide CRDT state. `equals: false` — see the note above. */
   crdtState: () => UserCrdtState | null
   /** The projection derived from it, covering every workspace at once. */
@@ -209,16 +212,6 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
     if (uid)
       void settled.then(() => clearCheckpointAndOpLog(uid))
   }
-
-  const stopAccountEnd = opts.onAccountEnd((account) => {
-    if (lastResumeUid !== account)
-      return
-    setPendingMgr(null)
-    setHydrated(false)
-    disposeRecorderAndClear(account)
-    lastResumeUid = null
-  })
-  onCleanup(stopAccountEnd)
 
   /**
    * Deadline on the persisted-checkpoint read. Generous -- this is a
@@ -645,6 +638,27 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
     pending: () => pendingMgr(),
     storageAccount: opts.storageAccount,
     reconnect: () => userEvents.reconnect(),
+    ...(opts.canWriteWorkspace && { canWriteWorkspace: opts.canWriteWorkspace }),
+  })
+
+  const stopAccountEnd = opts.onAccountEnd((account) => {
+    if (lastResumeUid !== account)
+      return
+    opsSubmitter.endAccount()
+    setPendingMgr(null)
+    setHydrated(false)
+    disposeRecorderAndClear(account)
+    lastResumeUid = null
+  })
+  onCleanup(stopAccountEnd)
+
+  // The hydrated checkpoint can predate another window's edit. Wait for
+  // the live bootstrap before deciding which stored pins are superseded.
+  createEffect(() => {
+    const manager = pendingMgr()
+    const account = opts.storageAccount()
+    if (manager && account && userEvents.bootstrapped())
+      void opsSubmitter.restoreCheckoutPinBatches()
   })
 
   // Wire the global CRDT bridge so the imperative stores can emit op
@@ -695,6 +709,8 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
   })
   return {
     crdtState,
+    retryablePinEdits: opsSubmitter.retryablePinEdits,
+    retryPinEdit: opsSubmitter.retryPinEdit,
     projection,
     userEvents,
     effectiveClientId,

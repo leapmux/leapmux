@@ -62,6 +62,7 @@ func integerEnumColumns() []integerEnumColumn {
 		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?1, cancel_mode = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
 		{"tab_creations.cancel_mode", "UPDATE tab_creations SET cancel_mode = ?1, cancel_action = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_mode), cancel_mode FROM tab_creations", 1, 3, nil, true},
 		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, int64(len(leapmuxv1.AgentProvider_name) - 1), nil, false},
+		{"provider_option_catalogs.agent_provider", "UPDATE provider_option_catalogs SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM provider_option_catalogs", 1, int64(len(leapmuxv1.AgentProvider_name) - 1), nil, false},
 		{"agents.goal_status", "UPDATE agents SET goal_status = ?", "SELECT typeof(goal_status), goal_status FROM agents", 0, 5, nil, false},
 		{"agents.pending_permission_preset", "UPDATE agents SET pending_permission_preset = ?", "SELECT typeof(pending_permission_preset), pending_permission_preset FROM agents", 1, int64(len(leapmuxv1.PermissionPresetKind_name) - 1), nil, true},
 		{"messages.content_compression", "UPDATE messages SET content_compression = ?", "SELECT typeof(content_compression), content_compression FROM messages", 1, 2, nil, false},
@@ -120,6 +121,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO semantic_event_tails (tab_type, tab_id, tab_stream_id, high_sequence, floor_sequence, last_observed_unix_millis) VALUES (1, 'enum-tail-only', 'enum-stream-only', 0, 0, 1)",
 		"INSERT INTO semantic_event_entries (tab_type, tab_id, sequence, feed_sequence, observed_unix_millis, fact, gap_reason) VALUES (1, 'enum-tab', 1, 1, 1, X'', 2)",
 		"INSERT INTO ssh_hosts (id, owner_user_id, hub_url, target_hash, config_payload) VALUES ('enum-ssh', 'enum-user', 'https://hub.example', 'hash-1', '{}')",
+		"INSERT INTO provider_option_catalogs (agent_provider) VALUES (1)",
 	} {
 		_, err := store.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
@@ -588,6 +590,14 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 				snapshot, after, found := strings.Cut(snapshot, "\n);")
 				require.True(t, found)
 				assert.Equal(t, 1, strings.Count(snapshot, c.check))
+				declarations = before + after
+			}
+			if c.column == "agents.agent_provider" {
+				before, catalog, found := strings.Cut(sql, "CREATE TABLE provider_option_catalogs (")
+				require.True(t, found)
+				catalog, after, found := strings.Cut(catalog, "\n);")
+				require.True(t, found)
+				assert.Equal(t, 1, strings.Count(catalog, c.check))
 				declarations = before + after
 			}
 			assert.Equalf(t, 1, strings.Count(declarations, c.check),

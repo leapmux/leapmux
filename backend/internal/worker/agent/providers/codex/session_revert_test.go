@@ -64,7 +64,7 @@ func TestCodexPendingRevertKeepsItsIdentityAndQueueHold(t *testing.T) {
 					replyReady <- reply
 					return
 				case "thread/start":
-					reply(agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread","historyMode":"paginated","ephemeral":false},"model":"gpt-5.6"}`)})
+					reply(agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread","historyMode":"paginated","ephemeral":false},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.6"}`)})
 					return
 				case "turn/start":
 					feedCodexLines(a, fmt.Sprintf(`{"method":"turn/started","params":{"threadId":%q,"turn":{"id":"turn-2"}}}`, request.Params["threadId"]))
@@ -148,7 +148,7 @@ func TestCodexRetryRequiresAConfirmedDurablePaginatedStart(t *testing.T) {
 					feedCodexLines(a, `{"method":"turn/started","params":{"threadId":"main-thread","turn":{"id":"turn-1"}}}`)
 					return agenttest.RPCReply{Result: json.RawMessage(`{"turn":{"id":"turn-1","status":"inProgress","items":[]}}`)}
 				}
-				return agenttest.RPCReply{Result: json.RawMessage(fmt.Sprintf(`{"thread":{"id":"main-thread",%s},"model":"gpt-5.4"}`, test.metadata))}
+				return agenttest.RPCReply{Result: json.RawMessage(fmt.Sprintf(`{"thread":{"id":"main-thread",%s},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`, test.metadata))}
 			})
 			resumeID := ""
 			if test.method == "thread/resume" {

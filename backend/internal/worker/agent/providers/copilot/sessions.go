@@ -60,8 +60,8 @@ func copilotHome(q agent.StoredSessionQuery) string {
 // newest-first stat sort puts the plausible candidates first, and the read
 // stops once `limit` matching sessions are found.
 func copilotStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
-	if workingDir == "" {
+	workingDir := q.WorkingDir
+	if strings.TrimSpace(workingDir) == "" {
 		return nil, nil
 	}
 	home := copilotHome(q)

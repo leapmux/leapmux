@@ -1,10 +1,12 @@
 import type { Component, JSX } from 'solid-js'
+import type { DraftTabStore } from '~/stores/draftTabs.store'
 import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import type { GridAxis } from '~/stores/layout.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { For } from 'solid-js'
 import { ChatDropZone } from '~/components/chat/ChatDropZone'
+import { draftTabLabel } from '~/stores/draftTabs.store'
 import { FloatingWindowContainer } from './FloatingWindowContainer'
 import * as styles from './FloatingWindowContainer.css'
 import { TilingLayout } from './TilingLayout'
@@ -13,6 +15,7 @@ interface FloatingWindowLayerProps {
   floatingWindowStore: FloatingWindowStoreType
   view: TabView
   selection: TabSelectionStore
+  drafts?: DraftTabStore
   renderTile: (tileId: string) => JSX.Element
   onRatioChange: (windowId: string, splitId: string, ratios: number[]) => void
   onGridRatiosChange?: (windowId: string, gridId: string, axis: GridAxis, ratios: number[]) => void
@@ -38,7 +41,13 @@ export const FloatingWindowLayer: Component<FloatingWindowLayerProps> = (props) 
     const win = props.floatingWindowStore.getWindow(windowId)
     if (!win?.focusedTileId)
       return 'Window'
-    return props.selection.activeTabForTile(win.focusedTileId)?.title || 'Window'
+    const active = props.selection.activeTabForTile(win.focusedTileId)
+    const displayed = props.drafts
+      ? props.drafts.displayedItem(win.focusedTileId, active, props.view.forTile(win.focusedTileId))
+      : undefined
+    if (displayed?.kind === 'draft')
+      return draftTabLabel(displayed.draft)
+    return active?.title || 'Window'
   }
 
   return (

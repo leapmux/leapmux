@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envprobe"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
@@ -18,7 +20,10 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
 
 var zcodeBuiltinEnvObservation = envprobe.Request{
 	PathVariables: map[string]string{
@@ -26,8 +31,34 @@ var zcodeBuiltinEnvObservation = envprobe.Request{
 	},
 }
 
-// Start starts a ZCode app-server and performs the startup handshake.
-func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+// ProbeCatalog starts an ephemeral ZCode app-server, pushes the provider
+// registry, opens a session to observe live models and thought levels, and
+// exits without installing tool-transcript watchers, mutating startup settings,
+// or subscribing to live session events.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	p, err := prepareZCodeAgent(ctx, opts, agent.NewProbeProviderServices())
+	if err != nil {
+		return nil, err
+	}
+	cleanup, err := connectZCodeSession(ctx, p.agent, p.stdout, p.stderr, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	return p.agent.OptionGroups(), nil
+}
+
+type preparedZCode struct {
+	agent               *Agent
+	launchRequest       zcodeSettingsRequest
+	launchSpec          shellwrap.Spec
+	reusableEnvironment []string
+	stdout              io.ReadCloser
+	stderr              io.ReadCloser
+	abortBeforeStart    func() error
+}
+
+func prepareZCodeAgent(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (*preparedZCode, error) {
 	ctx, cancel := context.WithCancel(ctx)
 
 	// Resolve the launch FIRST so a machine with no ZCode installation fails
@@ -57,7 +88,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		cancel()
 		return nil, err
 	}
-	abortPreparation := func(err error) (agent.Agent, error) {
+	abortPreparation := func(err error) (*preparedZCode, error) {
 		cancel()
 		return nil, errors.Join(err, prepared.Close())
 	}
@@ -99,13 +130,6 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil && !errors.Is(err, errZCodeConfigMissing) && !errors.Is(err, errZCodeConfigUnusable) {
 		return abortPreparation(err)
 	}
-	storeLocation, err := zcodeToolStorePaths(ctx, agent.StoredSessionQuery{
-		HomeDir: opts.HomeDir, WorkingDir: opts.WorkingDir, EnvEntries: reusableEnvironment,
-		Shell: opts.Shell, LoginShell: opts.LoginShell,
-	}, newZCodeStorageQuery(&spec))
-	if err != nil {
-		return abortPreparation(fmt.Errorf("resolve the ZCode native store: %w", err))
-	}
 
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
@@ -136,14 +160,6 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.sink = agent.DecorateProviderServices(agent.NewModelProgressResetSink(a.sink), func(direct agent.ProviderServices) agent.ProviderServices {
 		return zcodeProgressSink{ProviderServices: direct}
 	})
-	a.toolTranscript = newZCodeToolTranscript(ctx, a.sink, func() zcodeToolStoreLocation {
-		a.Mu.Lock()
-		defer a.Mu.Unlock()
-		location := storeLocation
-		location.sessionID = a.sessionID
-		return location
-	}, &zcodeToolTranscriptPolicy{canFinalizeRoot: a.canFinalizeZCodeTools, canFinalizeChild: a.canFinalizeZCodeChildTools})
-	a.sink = a.toolTranscript
 	a.model = catalog.launchModel(opts.Model())
 	// No goroutine reads the agent yet. The lock is the contract of the three helpers.
 	a.Mu.Lock()
@@ -157,6 +173,21 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	launchRequest := zcodeSettingsRequest{Model: a.model, ThoughtLevel: a.thoughtLevelAxisLocked(), Mode: a.permissionModeLocked()}
 	a.Mu.Unlock()
 
+	return &preparedZCode{
+		agent:               a,
+		launchRequest:       launchRequest,
+		launchSpec:          spec,
+		reusableEnvironment: reusableEnvironment,
+		stdout:              stdout,
+		stderr:              stderrPipe,
+		abortBeforeStart: func() error {
+			cancel()
+			return pipes.Close()
+		},
+	}, nil
+}
+
+func connectZCodeSession(ctx context.Context, a *Agent, stdout, stderrPipe io.ReadCloser, opts agent.Options) (func(), error) {
 	if err := a.StartCmd(); err != nil {
 		return nil, err
 	}
@@ -195,12 +226,43 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		cleanup()
 		return nil, a.FormatStartupError("session open", err)
 	}
+	return cleanup, nil
+}
+
+// Start starts a ZCode app-server and performs the startup handshake.
+func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	p, err := prepareZCodeAgent(ctx, opts, sink)
+	if err != nil {
+		return nil, err
+	}
+	a := p.agent
+	storeLocation, err := zcodeToolStorePaths(ctx, agent.StoredSessionQuery{
+		HomeDir: a.homeDir, WorkingDir: opts.WorkingDir, EnvEntries: p.reusableEnvironment,
+		Shell: opts.Shell, LoginShell: opts.LoginShell,
+	}, newZCodeStorageQuery(&p.launchSpec))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("resolve the ZCode native store: %w", err), p.abortBeforeStart())
+	}
+	a.toolTranscript = newZCodeToolTranscript(ctx, a.sink, func() zcodeToolStoreLocation {
+		a.Mu.Lock()
+		defer a.Mu.Unlock()
+		location := storeLocation
+		location.sessionID = a.sessionID
+		return location
+	}, &zcodeToolTranscriptPolicy{canFinalizeRoot: a.canFinalizeZCodeTools, canFinalizeChild: a.canFinalizeZCodeChildTools})
+	a.sink = a.toolTranscript
+
+	cleanup, err := connectZCodeSession(ctx, a, p.stdout, p.stderr, opts)
+	if err != nil {
+		return nil, err
+	}
+	timeout := opts.EffectiveStartupTimeout()
 
 	// Model, thought level and mode are applied AFTER the session exists, and each
 	// setter reports the value the app-server settled on rather than the requested
 	// one. A failure here is not fatal: the session runs on the app-server's own
 	// choice, which the snapshot already recorded, and the user can change it.
-	a.applyStartupSettings(launchRequest, timeout)
+	a.applyStartupSettings(p.launchRequest, timeout)
 
 	if err := a.subscribe(timeout); err != nil {
 		cleanup()

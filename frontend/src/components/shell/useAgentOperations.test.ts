@@ -182,11 +182,8 @@ function setup(storeWorkspaceId: string = 'ws-1', getWorkerId: () => string = ()
       workerId: getWorkerId(),
       workingDir: '/tmp',
     }),
-    newAgentDialog: {
-      open: vi.fn(),
-      close: vi.fn(),
-      value: () => null,
-    },
+    isWorkerAvailableForLaunch: () => true,
+    openAgentDraft: vi.fn(),
     setNewAgentLoadingProvider: vi.fn(),
     releaseAgentComposerActionState,
   })
@@ -494,7 +491,7 @@ describe('useAgentOperations', () => {
      * the dialog. `setup()` above pins its context at w-1 / /tmp, and both
      * dialog cases below need one that resolves no complete pair.
      */
-    function opsWithContext(ctx: { workerId: string, workingDir: string }) {
+    function opsWithContext(ctx: { workerId: string, workingDir: string }, online = true) {
       const newAgentDialog = {
         open: vi.fn(),
         close: vi.fn(),
@@ -527,12 +524,45 @@ describe('useAgentOperations', () => {
         isActiveWorkspaceMutatable: () => true,
         activeWorkspace: () => ({ id: 'ws-1' } as Workspace),
         getCurrentTabContext: () => ctx,
-        newAgentDialog,
+        isWorkerAvailableForLaunch: () => online,
+        openAgentDraft: newAgentDialog.open,
         setNewAgentLoadingProvider: vi.fn(),
         releaseAgentComposerActionState: vi.fn(),
       })
       return { ops, newAgentDialog }
     }
+
+    it('preserves an offline quick launch target in configuration and refuses a nonselecting open', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, newAgentDialog } = opsWithContext({ workerId: 'offline', workingDir: '/saved/checkout' }, false)
+          const provider = AgentProvider.CODEX
+          await expect(ops.handleOpenAgent(provider, undefined, { select: false })).resolves.toBeUndefined()
+          expect(newAgentDialog.open).not.toHaveBeenCalled()
+
+          await expect(ops.handleOpenAgent(provider)).resolves.toBeUndefined()
+          expect(newAgentDialog.open).toHaveBeenCalledExactlyOnceWith({
+            workerId: 'offline',
+            workingDir: '/saved/checkout',
+            provider,
+          })
+          expect(mockOpenAgent).not.toHaveBeenCalled()
+        }
+        finally { dispose() }
+      })
+    })
+
+    it('never opens on another Worker with the directory from the current tab', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, newAgentDialog } = opsWithContext({ workerId: 'original', workingDir: '/private/current' })
+          await ops.handleOpenAgent(AgentProvider.CODEX, { workerId: 'second' })
+          expect(mockOpenAgent).not.toHaveBeenCalled()
+          expect(newAgentDialog.open).toHaveBeenCalledExactlyOnceWith({ workerId: 'second', provider: AgentProvider.CODEX })
+        }
+        finally { dispose() }
+      })
+    })
 
     it('opens the dialog when the working directory is unknown', async () => {
       await createRoot(async (dispose) => {

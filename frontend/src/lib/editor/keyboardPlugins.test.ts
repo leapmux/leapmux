@@ -517,7 +517,7 @@ describe('createSendOnEnterPlugin', () => {
   }
 
   /** Press Enter with the modifiers, and report whether a plugin handled it. */
-  function pressEnter(modifiers: { altKey?: boolean, ctrlKey?: boolean, metaKey?: boolean, shiftKey?: boolean } = {}): boolean {
+  function pressEnter(modifiers: { altKey?: boolean, ctrlKey?: boolean, metaKey?: boolean, shiftKey?: boolean, isComposing?: boolean, keyCode?: number } = {}): boolean {
     let handled = false
     editor?.action((ctx) => {
       const view = ctx.get(editorViewCtx)
@@ -600,6 +600,13 @@ describe('createSendOnEnterPlugin', () => {
     // The editor's own Enter keymap still splits the block, so whether a
     // plugin handled the key says nothing here. Only the send spy does.
     pressEnter()
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing during IME composition', async () => {
+    const onSend = await makeSendEditor('enter-sends')
+    pressEnter({ isComposing: true })
+    pressEnter({ keyCode: 229 })
     expect(onSend).not.toHaveBeenCalled()
   })
 })

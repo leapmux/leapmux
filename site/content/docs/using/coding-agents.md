@@ -11,6 +11,10 @@ For provider-by-provider capabilities — including approvals, native context re
 
 ## Supported providers
 
+{{< tip-of-the-day >}}
+Update coding-agent CLIs between sessions; LeapMux disables built-in self-updaters while a conversation runs.
+{{< /tip-of-the-day >}}
+
 LeapMux integrates {{< agent-provider-count >}} coding-agent providers and detects installed CLIs on each Worker automatically.
 
 {{< agent-logos >}}
@@ -19,23 +23,39 @@ Every provider supports live chat and streamed tool calls. LeapMux disables buil
 
 ## Opening an agent
 
-{{< screenshot src="new-agent-dialog" alt="LeapMux New agent dialog showing Placement, Worker, Agent Provider, Title, Working Directory, Resume session, and Create new worktree Git options" caption="The New agent dialog sets placement, provider, working directory, and Git options. It can also resume an existing session." >}}
+{{< tip-of-the-day >}}
+Press [[cmd:app.newAgent]] to launch an agent in the active folder, or [[cmd:app.configureAgentTab]] to pick options first.
+{{< /tip-of-the-day >}}
 
-Press `⌘N` / `Ctrl+N` (or click a provider button in the tab bar) to quick-open an agent in the active tab's Worker and directory using your most recent provider. Press `⇧⌘N` / `Ctrl+Shift+N` (or double-click empty space in the tab bar) to open the full **New agent** dialog.
+Click **+** and choose **Agent**, or press `⇧⌘N` / `Ctrl+Shift+N`. The focused tile of an empty workspace — and the welcome screen when no workspace exists — already shows the launcher. Type your opening prompt into the Markdown composer, or attach images and files by clicking the attach button, pasting from the clipboard, or dropping files onto the editor.
 
-| Field | What it does |
-| --- | --- |
-| **Worker** | Selects the machine that runs the agent and supplies its installed providers and filesystem. |
-| **Agent Provider** | Picks the CLI backend. LeapMux remembers and pre-selects your most recently used provider on that Worker. |
-| **Working Directory** | Browses the Worker's filesystem or accepts a typed path, with a **Go to home directory** button and a drive selector on Windows Workers. |
-| **Provider startup options** | Shown for providers that expose launch-time choices (for example, Muse Code's **Workspace trust**). |
-| **Resume an existing session** | Optional. Picks an earlier session for the selected provider and directory, or **Enter a session ID…** to paste a handle directly. Leave on **Start a new session** for a clean conversation. |
-| **Title** | Pre-filled with a random `Agent <Name>`; click the refresh icon for another suggestion or type your own. |
-| **Git options** | Shown inside git repositories to keep the current branch, switch branches, or create a branch or linked worktree. See [Worktrees & Branches](/docs/using/worktrees-and-branches/). |
+{{< screenshot src="new-agent-dialog" alt="Agent launcher with a prompt-first Markdown composer, provider/model and option chips, and Worker/folder context bar" caption="Write a first message, tune model and permission options before launch, or open an agent with an empty prompt." >}}
 
-{{< callout type="info" >}}
-Model, reasoning effort, and permission mode are not in the **New agent** dialog. New sessions inherit your CLI's defaults and start in a safe approval mode; change them anytime from the composer status bar after launch.
-{{< /callout >}}
+Use the composer footer to pick a **provider and model** across installed providers, set **reasoning effort**, **mode**, and **permission presets** before launch, or toggle **Create more** (also triggered by `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple agents in the background while keeping the draft open. **Send** (or `⌘Enter` / `Ctrl+Enter`) starts the agent with your prompt and attachments; leave both empty to choose **Open without sending**. For a quick launch in the active tab's directory, use a provider button or `⌘N` / `Ctrl+N`.
+
+{{< screenshot src="launcher-model-picker" alt="Searchable cross-provider model picker popover open from the Agent launcher composer footer" caption="Switch providers and models before launch from one searchable picker in the composer footer." >}}
+
+Above the composer, use the context chip bar to pick an online **Worker**, a **folder** (from Pinned and Recent suggestions, the directory browser, **Use Scratch folder**, or **`+`** to add another folder), and [Git options](/docs/using/worktrees-and-branches/). Review the suggested path, especially after switching Workers. Expand **Options** to set a custom title, choose a parent tab, adjust provider startup options (such as workspace trust), or resume an existing session.
+
+### Working folders
+
+{{< tip-of-the-day >}}
+Use Add folder in the agent launcher to add extra directories, and Make primary to swap the main working directory.
+{{< /tip-of-the-day >}}
+
+Choose **`+`** (**Add folder**) next to the folder chip to request access to another directory. One folder is always **Primary**. It determines the working directory, Git actions, session list and sidebar row. **Make primary** exchanges two roles. Make another folder primary before removing the current primary.
+
+{{< screenshot src="agent-directories" alt="Primary and additional folders with Make primary and Remove controls" caption="Check the full path of every folder before giving it to an agent." >}}
+
+Support can differ for a new session, a resumed session and a fork. Some providers check support at startup. If a provider cannot accept the folders, choose another provider or **Use primary only**. Permissions still apply. A provider can ask before reading an additional folder or refuse a write.
+
+### Scratch folders
+
+{{< tip-of-the-day >}}
+Pick Scratch in the launcher for a new folder on a Worker, and reopen its files later via Previous Scratch folders.
+{{< /tip-of-the-day >}}
+
+Open the folder picker and choose **Use Scratch folder** to start in a new folder on this Worker. Switching to Scratch clears the selected folders after confirmation. You cannot combine it with Git setup, resume or a history fork. Files stay on the Worker after you close the agent or delete its workspace. Use **View folders** in the close notice or **Previous Scratch folders** in the folder picker to reopen a folder. Use **Files** to save a copy elsewhere.
 
 ### Resuming sessions
 
@@ -45,15 +65,23 @@ Most resumption happens automatically: tabs and transcripts survive Hub restarts
 
 ### Forking sessions
 
-Open the source tab's context menu and choose **Fork agent…**. Choose **Conversation history** when the source supports native forks and its work has settled. Choose **Settings only** for a fresh session. The parent chooser is independent of the fork source.
+{{< tip-of-the-day >}}
+Choose Fork agent… on an agent’s menu to branch its history and prompt cache, or Settings only for a fresh session.
+{{< /tip-of-the-day >}}
+
+Open the source agent's menu and choose **Fork agent…**. **Conversation history** requires a supported, idle source on the same Worker. **Settings only** starts a fresh session. Select any additional directories explicitly. A fork cannot also resume another session. Choose the parent separately.
 
 Run `leapmux agent fork <agent>` to branch a conversation into a new agent tab. On providers that support native session forking (see [Supported Agents & Feature Matrix](/docs/reference/supported-agents/)), LeapMux clones both the provider's native session history and the Worker transcript so the new tab keeps the conversation context and prompt cache.
 
 Pass `--fresh` to copy only the provider, model, startup options, and working directory into a clean empty session instead of cloning history. Because `--fresh` does not clone native session state, it works across Workers (`--worker`) and while the source agent is mid-turn.
 
-Session forking is currently available through the CLI (`leapmux agent fork`). See [Control Command Reference — Agents](/docs/reference/commands/agents/) for all flags, including `--worktree` and `--message`.
+For every CLI flag, including `--worktree`, `--add-dir` and `--message`, see [Control Command Reference — Agents](/docs/reference/commands/agents/).
 
 ## Chatting with an agent
+
+{{< tip-of-the-day >}}
+Paste or drag files straight into the Markdown composer, and send with [[key:$mod+Enter]] by default.
+{{< /tip-of-the-day >}}
 
 Ask for a visual directly in Chat. LeapMux detects supported diagrams, carousels, and tables in the reply. See [Interactive Artifacts](/docs/using/interactive-artifacts/) to open a revision, quote a selection, or publish a complete report.
 
@@ -72,6 +100,10 @@ The composer below the transcript is a single-box Markdown editor. It starts one
 - **Interrupting a turn:** While the agent works with no pending approval prompt, click the square **Interrupt** button to stop the turn cleanly via the provider's native interrupt signal. When a permission or question prompt is active, answer or reject the prompt instead.
 
 ## Input queue, scheduling, and steering
+
+{{< tip-of-the-day >}}
+During a turn with an empty composer, press [[cmd:chat.advanceInputQueue]] to resume the queue and steer the first item.
+{{< /tip-of-the-day >}}
 
 {{< screenshot src="input-queue" alt="LeapMux agent input queue stacked above the composer while a turn runs, showing immediate queued rows with reorder, edit, delete, and Steer buttons, a scheduled row with local timestamp, and Pause Queue" caption="Messages sent during a turn stack in the Worker-backed input queue with Steer or Preempt, reorder, edit, schedule, and Pause Queue controls." >}}
 
@@ -98,6 +130,10 @@ Immediate items always deliver ahead of scheduled items, and scheduled items del
 
 ### Queue controls
 
+{{< tip-of-the-day >}}
+Click Pause Queue to hold pending prompts, drag rows to reorder them, or click Edit to revise text or schedule.
+{{< /tip-of-the-day >}}
+
 | Control | What it does |
 | --- | --- |
 | **Move up** / **Move down** (or drag grip) | Reorders waiting items within the same group (immediate items, or scheduled items sharing one timestamp). |
@@ -118,13 +154,25 @@ When another agent sends a message via `leapmux agent send`, the Worker derives 
 
 ## Reading tool calls, goals, and subagents
 
+{{< tip-of-the-day >}}
+Click any subagent in the Background tasks sidebar to inspect its live transcript without interrupting it.
+{{< /tip-of-the-day >}}
+
 As an agent works, the transcript streams assistant text, optional thinking blocks, and paired tool calls and results — file reads, inline diffs (with a **split / unified** toggle), shell commands, searches, web fetches, and Model Context Protocol (MCP) tool calls. Long outputs collapse behind **Expand**, and row headers offer **Copy**, **Quote** (inserts a quoted reply into the composer), **Copy Markdown**, and **Copy Raw JSON**.
 
 ### Images in tool results
 
+{{< tip-of-the-day >}}
+Click an inline image in any agent tool result to open it in a zoomable image tab or at full source resolution.
+{{< /tip-of-the-day >}}
+
 When a tool returns an image (such as a browser screenshot or image file read), LeapMux renders it inline and lets you click it to open a zoomable image tab (or the source file at full resolution when known). Images larger than about 5 MB show a placeholder, and external image URLs render as clickable links rather than auto-fetching remote hosts.
 
 ### Goals & To-dos sidebar
+
+{{< tip-of-the-day >}}
+Open Goals & To-dos (or the thinking chip) to track live checklists and set, pause, or clear a Session goal.
+{{< /tip-of-the-day >}}
 
 {{< screenshot src="agent-goals-subagents" alt="LeapMux Goals and To-dos right sidebar section displaying the Session Goal card and completed, in-progress, and pending checklist items" caption="The Goals & To-dos sidebar tracks the session goal and live agent checklist items in the right sidebar." >}}
 
@@ -143,6 +191,10 @@ prompts. Click a row to focus the same open tab in its tile.
 
 ## Permission and approval prompts
 
+{{< tip-of-the-day >}}
+Type feedback into the composer before denying an approval prompt to send your reason straight to the agent.
+{{< /tip-of-the-day >}}
+
 When an agent needs approval to run a command, edit a file, execute a plan, or ask a question, a **control request** banner appears directly above the composer. The provider supplies the available choices (such as one-time approval, session-wide approval, or saved rules). Typing into the composer while denying sends your text as the rejection reason.
 
 - **Agent Client Protocol (ACP) fallbacks:** If an ACP provider exposes no refusal option, LeapMux adds **Cancel** to refuse the call and end the turn.
@@ -155,6 +207,10 @@ When an agent needs approval to run a command, edit a file, execute a plan, or a
 LeapMux deduplicates prompts across reconnects and discards stale answers if the agent replaces a prompt before you submit. Answered prompts remain in the transcript with a consistent summary of your decision and any feedback you sent.
 
 ## Changing settings mid-session
+
+{{< tip-of-the-day >}}
+Press `Shift+Tab` inside the composer to toggle plan mode, or click status chips to change model and effort live.
+{{< /tip-of-the-day >}}
 
 {{< screenshot src="composer-plus-menu" alt="LeapMux composer plus menu open above the status bar chips, showing Attach file, Model, Effort, Permission Mode, git branch, Agent info, Smart and Bypass permissions, and Enter-key send toggles" caption="Use the status bar chips or the composer [+] menu to switch model, effort, permission mode, branch, or Enter-key behavior mid-session." >}}
 

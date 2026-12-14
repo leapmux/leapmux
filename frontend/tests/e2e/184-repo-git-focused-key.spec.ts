@@ -7,11 +7,14 @@ import { WorkerAgentService } from '../../src/generated/proto/leapmux/v1/agent_p
 import { WorkerGitService } from '../../src/generated/proto/leapmux/v1/git_pb'
 import { procedureOf } from '../../src/lib/rpcProcedure'
 import { test } from './fixtures'
+import { openAgentViaAPI } from './helpers/api'
 import { sentRpcMethods } from './helpers/notificationCopy'
 import { installRpcListeners } from './helpers/timingFixture'
 import {
   branchGroupRow,
   clickBranchMenuItem,
+  createAndReopenEmptyWorkspace,
+  openAppAs,
   pickMenuOption,
   renameTabViaUI,
   tabById,
@@ -27,10 +30,12 @@ test.describe('Repo git focused key alignment', () => {
     const repoDir = createGitRepo(dataDir, 'rename-git-status')
     commitFile(repoDir, 'tracked.txt', 'original\n', 'add tracked file')
     writeFileSync(join(repoDir, 'tracked.txt'), 'changed\n')
-    const { workspaceId, agentIds: [agentId] } = await showWorkspaceWithAgents(page, leapmuxServer, 'Rename Git status', { workingDir: repoDir })
+    await openAppAs(page, adminToken)
+    const workspaceId = await createAndReopenEmptyWorkspace(page, 'Rename Git status')
+    const agentId = await openAgentViaAPI(leapmuxServer, workspaceId, repoDir)
     await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
     await expect(visibleOnly(page.getByTestId('files-filter-tab-bar')).first()).toBeVisible()
-    const tab = visibleOnly(tabById(page, agentId!))
+    const tab = visibleOnly(tabById(page, agentId))
     await expect(tab).toHaveAttribute('aria-selected', 'true')
 
     async function expectRpcSuccess(method: string) {
@@ -73,7 +78,7 @@ test.describe('Repo git focused key alignment', () => {
     await clickBranchMenuItem(page, branchGroupRow(page), 'Switch to branch...')
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('heading', { name: 'Change branch' })).toBeVisible()
-    await dialog.getByText('Switch to branch', { exact: true }).click()
+    await dialog.getByRole('radio', { name: 'Switch to branch', exact: true }).click()
     await pickMenuOption(dialog, 'branch-select-menu', 'feature')
     await dialog.getByRole('button', { name: 'Apply' }).click()
     await expect(dialog.getByRole('heading', { name: 'Change branch' })).not.toBeVisible()

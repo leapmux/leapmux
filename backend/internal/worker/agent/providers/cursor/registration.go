@@ -46,9 +46,11 @@ var cursorLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Agen
 // of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Directories:      agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true},
 		Provider:         leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
 		Plugin:           cursorProvider{},
 		Start:            Start,
+		ProbeCatalog:     ProbeCatalog,
 		Locator:          cursorLocator,
 		DefaultModels:    cursorCLIAvailableModels,
 		OptionGroups:     cursorStaticOptionGroups,

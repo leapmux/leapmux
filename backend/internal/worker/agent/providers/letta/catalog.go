@@ -18,7 +18,12 @@ type lettaCatalogPending struct {
 // loadModelCatalog reads the native model handles before the settings menu
 // receives its first snapshot.
 func (a *Agent) loadModelCatalog(timeout time.Duration) error {
+	return a.loadModelCatalogForce(timeout, false)
+}
+
+func (a *Agent) loadModelCatalogForce(timeout time.Duration, force bool) error {
 	command := newLettaCommand("list_models", a.nextRequestID())
+	command.Force = force
 	pending := &lettaCatalogPending{requestID: command.RequestID, waiter: newRuntimeWaiter()}
 	a.Mu.Lock()
 	a.catalogPending = pending

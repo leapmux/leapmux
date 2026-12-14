@@ -103,6 +103,15 @@ var PersistentEncryptedTables = []EncryptedTableSpec{
 		},
 	},
 	{
+		Table:      "workspace_creation_requests",
+		Label:      "workspace creation requests",
+		PrimaryKey: []KeyColumnSpec{{Name: "owner_user_id", Kind: KeyKindString}, {Name: "request_id", Kind: KeyKindString}},
+		AADColumns: []KeyColumnSpec{{Name: "workspace_id", Kind: KeyKindString}},
+		Columns: []EncryptedColumnSpec{
+			{Name: "original_title", AADFunc: func(k []any) []byte { return WorkspaceCreationTitleAAD(k[0].(string)) }},
+		},
+	},
+	{
 		Table:      "workspace_sections",
 		Label:      "workspace sections",
 		PrimaryKey: []KeyColumnSpec{{Name: "id", Kind: KeyKindString}},

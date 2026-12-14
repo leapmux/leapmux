@@ -3,6 +3,7 @@ import type { AgentComposerActionStateStore } from './agentComposerActionState'
 import type { SteerRequest } from './agentInputQueuePolicy'
 import type { FileAttachment, PendingAttachmentFile } from './attachments'
 import type { ControlAnswerHandler, EditorContentRef } from './controls/types'
+import type { EditorFocusRequest } from './markdownEditor/MarkdownEditor'
 import type { PermissionPresetController, ProviderSettingChangeHandler } from './providerSettings'
 import type { BeginQueueEdit } from './queueEditSession'
 import type { WorkingTreeInfo } from '~/components/common/WorkingTree'
@@ -129,7 +130,7 @@ export interface AgentEditorPanelProps {
   onPreemptQueueItem?: (agentId: string, item: QueuedAgentInput) => Promise<void>
   onSetQueuePaused?: (agentId: string, paused: boolean) => Promise<void>
   onRecoverInputProcess?: (recovery: AgentInputProcessRecovery) => void
-  focusRef?: (focus: () => void) => void
+  focusRef?: (focus: EditorFocusRequest) => void
   controlRequests?: ControlRequest[]
   /** Whether the reader opened this agent's non-blocking questions. */
   questionsOpen?: boolean

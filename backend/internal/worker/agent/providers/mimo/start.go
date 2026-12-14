@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -18,6 +19,19 @@ import (
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog launches `mimo serve`, authenticates, loads the model/mode
+// catalog, and stops without opening the SSE event stream or creating a session
+// in MiMo's SQLite database.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	a, cleanup, err := launchMimoServer(ctx, opts, agent.NewProbeProviderServices())
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	return a.OptionGroups(), nil
+}
 
 // mimoServeArgs start MiMo's server on a loopback port the server picks.
 var mimoServeArgs = []string{"serve", "--hostname", "127.0.0.1", "--port", "0"}
@@ -38,84 +52,14 @@ var errCredentialRefused = errors.New("MiMo refused LeapMux's server credential.
 // The event stream opens before the session exists, so it can receive every session event.
 // The catalog loads before settings resolve because the catalog validates a requested model.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-	ctx, cancel := context.WithCancel(ctx)
-
-	registration := Registration()
-	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	secret, err := providerkit.NewServerSecret()
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-
-	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
-		Shell:        opts.Shell,
-		LoginShell:   opts.LoginShell,
-		Launch:       spec,
-		StripEnvKeys: mimoStripEnvKeys,
-		SetEnv:       []string{mimoDisableAutoUpdateEnv},
-		BaseArgs:     mimoServeArgs,
-		WorkingDir:   opts.WorkingDir,
-	})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	cmd := prepared.Cmd
-
-	cmd.Env = mimoLaunchEnv(cmd.Environ(), secret, opts)
-
-	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
+	a, cleanup, err := launchMimoServer(ctx, opts, sink)
 	if err != nil {
 		return nil, err
-	}
-	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
-	a := newAgentState(sink, mimoRPC{timeout: opts.EffectiveAPITimeout()}, opts.WorkingDir, quartz.NewReal())
-	a.Process = providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: mimoBinaryName, ShutdownGrace: registration.ShutdownGrace, StopSignal: mimoStopSignal}, pipes, ctx, cancel)
-	if err := a.StartCmd(); err != nil {
-		return nil, err
-	}
-	a.DrainStderr(stderrPipe)
-
-	listening := providerkit.NewListenWaiter(mimoListenPattern)
-	go a.ReadLines(a.NewOutputScanner(stdout), func(line []byte) {
-		if !listening.Observe(line) {
-			slog.Debug("mimo stdout", "agent_id", a.AgentID(), "line", string(line))
-		}
-	})
-
-	cleanup := func() {
-		a.Stop()
-		_ = a.Wait()
 	}
 	timeout := opts.EffectiveStartupTimeout()
-	address, err := listening.Wait(ctx, a.Clock(), a.ProcessDone(), timeout)
-	if err != nil {
-		cleanup()
-		return nil, a.FormatStartupError("listen", err)
-	}
-	endpoint, err := providerkit.NewHTTPEndpoint(address, providerkit.BasicAuth(serverUser, secret))
-	if err != nil {
-		cleanup()
-		return nil, a.FormatStartupError("listen", err)
-	}
-	a.rpc.endpoint = endpoint.WithHeader(directoryHeader, opts.WorkingDir)
-
-	if err := a.checkCredential(ctx); err != nil {
-		cleanup()
-		return nil, a.FormatStartupError("connect", err)
-	}
 	if err := a.openEventStream(ctx, timeout); err != nil {
 		cleanup()
 		return nil, a.FormatStartupError("event stream", err)
-	}
-	if err := a.loadCatalog(ctx); err != nil {
-		cleanup()
-		return nil, a.FormatStartupError("model catalog", err)
 	}
 	resumeID := opts.Session.ResumeID()
 	session, err := a.openSession(ctx, resumeID)
@@ -141,6 +85,85 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.sink.UpdateSessionID(session.ID)
 	a.sink.BroadcastStatusActive(session.ID)
 	return a, nil
+}
+
+func launchMimoServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (*Agent, func(), error) {
+	ctx, cancel := context.WithCancel(ctx)
+
+	registration := Registration()
+	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	secret, err := providerkit.NewServerSecret()
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
+		Shell:        opts.Shell,
+		LoginShell:   opts.LoginShell,
+		Launch:       spec,
+		StripEnvKeys: mimoStripEnvKeys,
+		SetEnv:       []string{mimoDisableAutoUpdateEnv},
+		BaseArgs:     mimoServeArgs,
+		WorkingDir:   opts.WorkingDir,
+	})
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	cmd := prepared.Cmd
+
+	cmd.Env = mimoLaunchEnv(cmd.Environ(), secret, opts)
+
+	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
+	if err != nil {
+		return nil, nil, err
+	}
+	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
+	a := newAgentState(sink, mimoRPC{timeout: opts.EffectiveAPITimeout()}, opts.WorkingDir, quartz.NewReal())
+	a.Process = providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: mimoBinaryName, ShutdownGrace: registration.ShutdownGrace, StopSignal: mimoStopSignal}, pipes, ctx, cancel)
+	if err := a.StartCmd(); err != nil {
+		return nil, nil, err
+	}
+	a.DrainStderr(stderrPipe)
+
+	listening := providerkit.NewListenWaiter(mimoListenPattern)
+	go a.ReadLines(a.NewOutputScanner(stdout), func(line []byte) {
+		if !listening.Observe(line) {
+			slog.Debug("mimo stdout", "agent_id", a.AgentID(), "line", string(line))
+		}
+	})
+
+	cleanup := func() {
+		a.Stop()
+		_ = a.Wait()
+	}
+	timeout := opts.EffectiveStartupTimeout()
+	address, err := listening.Wait(ctx, a.Clock(), a.ProcessDone(), timeout)
+	if err != nil {
+		cleanup()
+		return nil, nil, a.FormatStartupError("listen", err)
+	}
+	endpoint, err := providerkit.NewHTTPEndpoint(address, providerkit.BasicAuth(serverUser, secret))
+	if err != nil {
+		cleanup()
+		return nil, nil, a.FormatStartupError("listen", err)
+	}
+	a.rpc.endpoint = endpoint.WithHeader(directoryHeader, opts.WorkingDir)
+
+	if err := a.checkCredential(ctx); err != nil {
+		cleanup()
+		return nil, nil, a.FormatStartupError("connect", err)
+	}
+	if err := a.loadCatalog(ctx); err != nil {
+		cleanup()
+		return nil, nil, a.FormatStartupError("model catalog", err)
+	}
+	return a, cleanup, nil
 }
 
 // checkCredential asks the server for its health with the worker's credential.

@@ -20,6 +20,7 @@ function stubGitInfo(opts: {
     loading: opts.loading,
     showGitOptions: opts.showGitOptions,
     info: opts.info ?? (() => EMPTY_INFO),
+    refresh: () => Promise.resolve(),
   }
 }
 
@@ -127,5 +128,33 @@ describe('GitOptionsLoader', () => {
 
     expect(screen.queryByText(/Loading branch info/)).toBeNull()
     expect(screen.getByTestId('body')).toBeInTheDocument()
+  })
+
+  it('uses compact chip styling for loading and error states when chip is set', () => {
+    const loadingInfo = stubGitInfo({
+      loading: () => true,
+      showGitOptions: () => false,
+    })
+    const { container: chipLoading } = render(() => (
+      <GitOptionsLoader gitInfo={loadingInfo} chip>{() => <div />}</GitOptionsLoader>
+    ))
+    const { container: inlineLoading } = render(() => (
+      <GitOptionsLoader gitInfo={loadingInfo}>{() => <div />}</GitOptionsLoader>
+    ))
+    expect(chipLoading.firstElementChild?.className).not.toBe(inlineLoading.firstElementChild?.className)
+    expect(chipLoading.textContent).toContain('Git…')
+
+    const errorInfo = stubGitInfo({
+      loading: () => false,
+      showGitOptions: () => false,
+      info: () => ({ ...EMPTY_INFO, errorHint: 'permission denied' }),
+    })
+    const { container: chipError } = render(() => (
+      <GitOptionsLoader gitInfo={errorInfo} chip>{() => <div />}</GitOptionsLoader>
+    ))
+    const { container: inlineError } = render(() => (
+      <GitOptionsLoader gitInfo={errorInfo}>{() => <div />}</GitOptionsLoader>
+    ))
+    expect(chipError.firstElementChild?.className).not.toBe(inlineError.firstElementChild?.className)
   })
 })

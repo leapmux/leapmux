@@ -19,11 +19,61 @@ import (
 // StartFunc starts one agent of a provider.
 type StartFunc func(ctx context.Context, opts Options, sink ProviderServices) (Agent, error)
 
+// CatalogProbeFunc discovers a provider's live option-group catalog without
+// leaving a persistent session behind.
+type CatalogProbeFunc func(ctx context.Context, opts Options) ([]*leapmuxv1.AvailableOptionGroup, error)
+
+// DirectorySupport reports the operations that can carry additional roots.
+// CheckAtStart requires verification by the running provider.
+// NoCommaOrOuterSpace rejects paths containing commas or surrounding whitespace
+// for providers whose CLI flag splits comma-separated lists.
+type DirectorySupport struct {
+	Fresh, Resume, Fork, CheckAtStart, NoCommaOrOuterSpace bool
+}
+
+// Validate rejects unsupported grants before publication and again on process restart.
+func (s DirectorySupport) Validate(kind SessionInitKind, dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	supported := (kind == SessionInitFresh && s.Fresh) ||
+		(kind == SessionInitResume && s.Resume) ||
+		(kind == SessionInitFork && s.Fork)
+	if !supported {
+		return errors.New("the selected provider does not support additional directories for this launch")
+	}
+	if s.NoCommaOrOuterSpace {
+		for _, dir := range dirs {
+			if strings.Contains(dir, ",") || strings.TrimSpace(dir) != dir {
+				return errors.New("this provider cannot preserve an additional directory with commas or surrounding whitespace")
+			}
+		}
+	}
+	return nil
+}
+
+// IncludeDirectoryArgs validates comma/outer-whitespace constraints and appends
+// repeated `--include-directories` flag pairs for providers that split comma lists.
+func IncludeDirectoryArgs(provider string, dirs []string) ([]string, error) {
+	if len(dirs) == 0 {
+		return nil, nil
+	}
+	args := make([]string, 0, len(dirs)*2)
+	for _, dir := range dirs {
+		if strings.Contains(dir, ",") || strings.TrimSpace(dir) != dir {
+			return nil, fmt.Errorf("%s cannot preserve an additional directory with commas or surrounding whitespace", provider)
+		}
+		args = append(args, "--include-directories", dir)
+	}
+	return args, nil
+}
+
 // Registration is everything the worker knows about one provider before any of
 // its agents runs: how to find and start its program, its wire-format plugin, its
 // static catalog, and its option policy. Each provider states one Registration,
 // and NewRegistry collects them; nothing mutates a Registration after that.
 type Registration struct {
+	Directories DirectorySupport
 	// ShutdownGrace permits the native relay to drain before forced process cleanup.
 	// Zero selects the common process grace.
 	ShutdownGrace time.Duration
@@ -33,6 +83,14 @@ type Registration struct {
 	Plugin Provider
 	// Start starts one agent of the provider.
 	Start StartFunc
+	// ProbeCatalog discovers the provider's live option-group catalog without
+	// leaving a persistent session behind. When nil (and StaticCatalogOnly is
+	// false), Manager.ProbeProviderOptionCatalog runs an ephemeral Start +
+	// OptionGroups + Stop cycle in an empty temp directory.
+	ProbeCatalog CatalogProbeFunc
+	// StaticCatalogOnly marks a provider whose option catalog is entirely
+	// static (no live models or options to probe on demand).
+	StaticCatalogOnly bool
 	// Locator supplies a shared candidate list or resolver for availability and launch.
 	Locator launch.Locator
 	// DefaultModels is the static model catalog served before a running agent
@@ -193,6 +251,7 @@ type Registry struct {
 //   - a second Registration for the same Provider;
 //   - a nil Plugin or a nil Start;
 //   - a Locator that states no way, or two ways, to find the program;
+//   - StaticCatalogOnly combined with a non-nil ProbeCatalog;
 //   - FixedPermissionModes without a static permission-mode group;
 //   - a permission preset that validatePermissionPresets refuses;
 //   - a helper with a blank name or a nil HelperFunc;
@@ -243,6 +302,9 @@ func validateRegistration(reg Registration) error {
 	}
 	if !reg.Locator.Valid() {
 		errs = append(errs, errors.New("the Locator states no single way to find the program"))
+	}
+	if reg.StaticCatalogOnly && reg.ProbeCatalog != nil {
+		errs = append(errs, errors.New("StaticCatalogOnly cannot be combined with ProbeCatalog"))
 	}
 	if reg.FixedPermissionModes && optionids.GroupByID(reg.OptionGroups, OptionIDPermissionMode) == nil {
 		errs = append(errs, errors.New("FixedPermissionModes with no static permission-mode group"))

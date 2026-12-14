@@ -93,6 +93,7 @@ type lettaCommand struct {
 	Mode               string         `json:"mode,omitempty"`
 	CommandID          string         `json:"command_id,omitempty"`
 	Args               string         `json:"args,omitempty"`
+	Force              bool           `json:"force,omitempty"`
 }
 
 // newLettaCommand builds a command with the correlation fields the envelope

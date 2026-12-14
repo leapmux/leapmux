@@ -1,9 +1,11 @@
+import type { Launcher } from './useLauncher'
 import type { StructuralClose } from './useTabOperations'
 import type { ChatScrollApi } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { ImperativeRef } from '~/lib/imperativeRef'
+import type { DraftTab } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
@@ -29,6 +31,7 @@ import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createTabTaskScope } from '~/stores/chatBackgroundTasks'
 import { createControlStore } from '~/stores/control.store'
+import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
@@ -173,6 +176,12 @@ vi.mock('~/components/chat/AgentEditorPanel', async (importOriginal) => {
   }
 })
 
+vi.mock('./TabLauncher', () => ({
+  TabLauncher: (props: { draft: DraftTab }) => (
+    <div data-testid="tab-launcher" role="tabpanel" id={`launcher-${props.draft.id}`} aria-label={draftTabLabel(props.draft)} />
+  ),
+}))
+
 vi.mock('./agentInputQueueOperations', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./agentInputQueueOperations')>()
   return {
@@ -316,6 +325,7 @@ type RendererSetup = ReturnType<typeof createTestTabStores> & {
 }
 
 interface RenderRendererOptions {
+  launcher?: Launcher
   onOpenArtifact?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifact']>
   onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
   onOpenBrowserTab?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenBrowserTab']>
@@ -464,19 +474,14 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         closingTabKeys: () => new Set(),
       },
       newTab: {
+        ...(options.launcher
+          ? { launcher: options.launcher }
+          : {}),
         newAgentLoadingProvider: () => null,
         newTerminalLoading: () => false,
         newShellLoading: () => false,
-        newAgentDialog: {
-          open: options.onNewAgentAdvanced ?? (() => {}),
-          close: () => {},
-          value: () => null,
-        },
-        newTerminalDialog: {
-          open: options.onNewTerminalAdvanced ?? (() => {}),
-          close: () => {},
-          value: () => null,
-        },
+        openAgentDraft: options.onNewAgentAdvanced ?? (() => {}),
+        openTerminalDraft: options.onNewTerminalAdvanced ?? (() => {}),
         openBrowser: options.onNewBrowser ?? (() => {}),
         ...(options.onlineWorkerIds
           ? { onlineWorkerIds: options.onlineWorkerIds }
@@ -1061,14 +1066,100 @@ describe('TileRenderer browser panes', () => {
     expect(onNewBrowser).toHaveBeenCalledOnce()
   })
 
-  it('opens a Browser tab from an empty tile', async () => {
+  it('leaves a real terminal mounted and inert while a draft is selected', () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
-    const onNewBrowser = vi.fn()
-    renderRenderer(s, tileId, { onNewBrowser })
-    fireEvent.click(await screen.findByTestId('empty-tile-open-browser'))
-    expect(onNewBrowser).toHaveBeenCalledOnce()
-    expect(s.layoutStore.focusedTileId()).toBe(tileId)
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    const tab = s.addTerminal('terminal', tileId)
+    s.selection.setActive(tab)
+    const launcher = {
+      drafts,
+      blocked: () => undefined,
+      bind: vi.fn(),
+      confirmation: () => undefined,
+      workspaceLabel: (id: string) => id,
+      workspaceBlock: () => undefined,
+    } as unknown as Launcher
+    renderRenderer(s, tileId, {
+      launcher,
+      handleTabSelect: (tab) => {
+        drafts.selectReal(tileId)
+        s.selection.setActive(tab)
+      },
+    })
+    const terminal = screen.getByTestId('terminal-view')
+    drafts.openDraft({ workspaceId: s.workspaceId, tileId })
+    expect(terminal.isConnected).toBe(true)
+    expect(terminal.closest('[hidden]')).toHaveAttribute('inert')
+    expect(screen.getByTestId('tab-launcher')).toBeInTheDocument()
+    const realRow = within(screen.getByTestId('tab-list')).getByRole('tab', { name: 'Terminal' })
+    realRow.focus()
+    fireEvent.click(realRow)
+    expect(realRow).toHaveFocus()
+    expect(realRow).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('terminal-view')).toBe(terminal)
+    expect(terminal.closest('[hidden]')).toBeNull()
+  })
+
+  it('displays the canonical terminal when its publication arrives before the launch reply', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    const old = s.addTerminal('old', tileId)
+    s.selection.setActive(old)
+    const launcher = {
+      drafts,
+      blocked: () => undefined,
+      bind: vi.fn(),
+      confirmation: () => undefined,
+      workspaceLabel: (id: string) => id,
+      workspaceBlock: () => undefined,
+    } as unknown as Launcher
+    renderRenderer(s, tileId, { launcher })
+    const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId })
+    drafts.originFor(draft).onPrepared('early', TabType.TERMINAL, 'worker-1', vi.fn())
+    emitAddTab({
+      type: TabType.TERMINAL,
+      id: 'early',
+      tileId,
+      position: 'z',
+      workerId: 'worker-1',
+    })
+    expect(screen.getByTestId('terminal-view').closest('[hidden]')).toBeNull()
+    expect(screen.queryByTestId('tab-launcher')).toBeNull()
+    expect(drafts.pending()).toHaveLength(1)
+    expect(s.selection.activeTabForTile(tileId)?.id).toBe('old')
+  })
+
+  it('associates inactive terminals and drafts with mounted hidden panels', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    s.addTerminal('first', tileId, 'First terminal')
+    const last = s.addTerminal('last', tileId, 'Last terminal')
+    const launcher = {
+      drafts,
+      blocked: () => undefined,
+      bind: vi.fn(),
+      confirmation: () => undefined,
+      workspaceLabel: (id: string) => id,
+      workspaceBlock: () => undefined,
+    } as unknown as Launcher
+    renderRenderer(s, tileId, { launcher })
+    const seed = { workspaceId: s.workspaceId, tileId }
+    const first = drafts.openDraft(seed, s.view.forTile(tileId), last.id)
+    drafts.edit(first.id, { prompt: 'first draft' })
+    drafts.openDraft(seed, s.view.forTile(tileId), last.id)
+    for (const row of screen.getAllByRole('tab')) {
+      const panel = document.getElementById(row.getAttribute('aria-controls') ?? '')
+      expect(panel).toHaveAttribute('role', 'tabpanel')
+      expect(panel).toHaveAttribute('aria-label', row.getAttribute('aria-label') ?? row.textContent?.trim())
+      if (row.getAttribute('aria-selected') !== 'true')
+        expect(panel?.closest('[hidden]')).not.toBeNull()
+    }
   })
 
   it('tells the pane that an archived workspace takes no action', async () => {
@@ -1346,6 +1437,113 @@ describe('TileRenderer close-tile flow', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('close-tile')).toBeNull()
     })
+  })
+
+  it.each(['move', 'commit', 'discard', 'refuse'] as const)('keeps dirty text and a pending attempt through floating-window close review with %s', async (outcome) => {
+    const s = createSetup()
+    const mainTileId = s.layoutStore.focusedTileId()!
+    const { windowId, tileId } = s.floatingWindowStore.addWindow()!
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    const pending = drafts.openDraft({ workspaceId: s.workspaceId, tileId })
+    const retry = vi.fn(async () => false)
+    drafts.originFor(pending).onPrepared('unconfirmed-tab', TabType.AGENT, 'worker-1', retry)
+    drafts.fail(pending.id, 'Connection lost', false)
+    const edited = drafts.openDraft({ workspaceId: s.workspaceId, tileId })
+    const text = 'Keep the floating draft'
+    drafts.edit(edited.id, { prompt: text })
+    const disposition = deferred<void>()
+    const closeTabTree = vi.fn(async (_tabs: readonly Tab[], structure: StructuralClose) => {
+      await disposition.promise
+      if (outcome === 'refuse')
+        return false
+      if (outcome === 'move') {
+        structure.onMove?.()
+        return true
+      }
+      const bridge = getCRDTBridge()!
+      const plan = structure.build(ctxFromBridge(bridge), bridge.speculativeState()!)
+      expect(plan?.target).toEqual({ case: 'floatingWindowId', value: windowId })
+      // The submitter projects the Hub receipt before the close waiter runs.
+      s.floatingWindowStore.removeWindow(windowId)
+      drafts.reconcileDrafts(s.workspaceId, [mainTileId], () => undefined)
+      plan?.onCommitted?.()
+      return true
+    })
+    const removeWindowImpl = s.floatingWindowStore.removeWindow
+    const removeWindow = vi.spyOn(s.floatingWindowStore, 'removeWindow').mockImplementation((...args) => {
+      if (outcome === 'move') {
+        expect(drafts.get(edited.id)?.tileId).toBe(mainTileId)
+        expect(drafts.get(pending.id)?.hidden).toBe(true)
+      }
+      return removeWindowImpl(...args)
+    })
+    let renderer!: ReturnType<typeof createTileRenderer>
+    renderRenderer(s, tileId, {
+      launcher: {
+        drafts,
+        blocked: () => undefined,
+        bind: vi.fn(),
+        workspaceBlock: () => undefined,
+      } as unknown as Launcher,
+      onRenderer: (value) => { renderer = value },
+      closeTabTree,
+    })
+    renderer.requestCloseFloatingWindow(windowId)
+    expect(closeTabTree).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', {
+      name: outcome === 'discard'
+        ? 'Discard edited drafts'
+        : 'Move drafts to surviving tile',
+    }))
+    expect(closeTabTree).toHaveBeenCalledOnce()
+    expect(drafts.get(edited.id)).toMatchObject({
+      tileId,
+      forms: {
+        agent: { prompt: text },
+      },
+    })
+    expect(drafts.get(pending.id)).toMatchObject({ hidden: false, phase: 'pending' })
+    expect(s.floatingWindowStore.getWindow(windowId)).toBeDefined()
+
+    disposition.resolve()
+    await closeTabTree.mock.results[0]?.value
+    if (outcome === 'refuse') {
+      expect(drafts.get(edited.id)).toMatchObject({
+        tileId,
+        forms: {
+          agent: { prompt: text },
+        },
+      })
+      expect(drafts.get(pending.id)).toMatchObject({ tileId, hidden: false, phase: 'pending' })
+      expect(drafts.selected(tileId)).toBe(edited)
+      expect(s.floatingWindowStore.getWindow(windowId)).toBeDefined()
+    }
+    else {
+      if (outcome === 'discard') {
+        expect(drafts.get(edited.id)).toBeUndefined()
+      }
+      else {
+        expect(drafts.get(edited.id)).toMatchObject({
+          tileId: mainTileId,
+          review: '',
+          forms: {
+            agent: { prompt: text },
+          },
+        })
+      }
+      expect(drafts.get(pending.id)).toMatchObject({
+        hidden: true,
+        phase: 'pending',
+        preparedTabId: 'unconfirmed-tab',
+        tileId: mainTileId,
+        review: '',
+      })
+      expect(removeWindow).toHaveBeenCalledOnce()
+      expect(s.floatingWindowStore.getWindow(windowId)).toBeNull()
+      await drafts.recoverAttempt(pending.id)
+      expect(retry).toHaveBeenCalledOnce()
+    }
   })
 
   it('submits every displayed tab in a floating tile through the guarded close', async () => {

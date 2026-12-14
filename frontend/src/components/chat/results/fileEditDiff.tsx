@@ -6,15 +6,15 @@ import type { DiffRenderActions, ToolResultRenderContext } from '../renderContex
 import { createMemo, Show } from 'solid-js'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
 import { memoizeByObject } from '~/lib/memoizeByObject'
-import { relativizePath } from '~/lib/paths'
 import { diffStatsFromHunks, DiffView } from '../diff'
 import { computedPatchDiff, replacedWholeHunks } from '../diff/diffCompute'
 import { requestComputedDiff } from '../diff/diffWorkerClient'
 import { fileEditDiffInput, fileEditOldStr } from '../model/fileEditDiff'
 import { useRenderReadiness } from '../renderReadiness'
-import { toolInputPath, toolInputText, toolResultPrompt } from '../toolStyles.css'
+import { toolInputText, toolResultPrompt } from '../toolStyles.css'
 import { SKELETON_LINE_PITCH_PX, SkeletonLines } from '../widgets/ChatRowSkeleton'
 import { fileEditStats, fileEditTitle } from './fileEditDiff.css'
+import { ToolPath } from './tools/titleParts'
 
 const patchDiff = memoizeByObject(computedPatchDiff)
 
@@ -75,7 +75,6 @@ const NO_STATS = { added: 0, deleted: 0 }
 
 /** Show the paths and statistics of the actual file change. */
 export function FileEditDiffTitle(props: { source: FileEditDiff, context?: ToolResultRenderContext }): JSX.Element {
-  const path = (value: string) => relativizePath(value, props.context?.workingDir, props.context?.homeDir)
   // A patch states its own counts. Two sides state none while the worker computes
   // their diff, nor for a diff that replaces the whole old text, whose counts would
   // state every line as changed. The badge draws zero counts as nothing.
@@ -92,15 +91,11 @@ export function FileEditDiffTitle(props: { source: FileEditDiff, context?: ToolR
     <span class={fileEditTitle}>
       <Show when={props.source.previousPath && props.source.previousPath !== props.source.filePath}>
         <>
-          <span class={toolInputPath}>
-            {path(props.source.previousPath!)}
-            {' '}
-            →
-          </span>
-          {' '}
+          <ToolPath path={props.source.previousPath!} cwd={props.context?.workingDir} homeDir={props.context?.homeDir} />
+          <span class={toolInputText}>{' → '}</span>
         </>
       </Show>
-      <span class={toolInputPath}>{path(props.source.filePath)}</span>
+      <ToolPath path={props.source.filePath} cwd={props.context?.workingDir} homeDir={props.context?.homeDir} />
       <Show when={props.source.operation === 'delete'}>
         {' '}
         <span class={toolInputText}>(deleted)</span>

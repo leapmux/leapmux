@@ -152,7 +152,9 @@ describe('callWorker retries an Unavailable reply', () => {
         providers: [
           {
             provider: 1,
-            permissionPresets: [1],
+            permissionPresets: [
+              { kind: 1, options: {} },
+            ],
           },
         ],
       })
@@ -163,7 +165,9 @@ describe('callWorker retries an Unavailable reply', () => {
       providers: [
         {
           provider: 1,
-          permissionPresets: [1],
+          permissionPresets: [
+            { kind: 1, options: {} },
+          ],
         },
       ],
     })

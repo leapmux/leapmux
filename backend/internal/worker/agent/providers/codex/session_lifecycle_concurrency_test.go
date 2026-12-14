@@ -178,7 +178,7 @@ func TestCodexThreadPublicationUsesTheReplacementSession(t *testing.T) {
 	t.Parallel()
 	a, base, _ := newCodexAgentForRPC(t, func(method string) agenttest.RPCReply {
 		if method == "thread/start" {
-			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread"},"model":"gpt-5.4"}`)}
+			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}
 		}
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
@@ -310,7 +310,7 @@ func TestCodexRetryNeverSendsInputToAThreadThatAClearRetired(t *testing.T) {
 	a, base, requests := newCodexAgentForRPC(t, retryResponder(&a, func(method string) (agenttest.RPCReply, bool) {
 		switch method {
 		case "thread/start":
-			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread"},"model":"gpt-5.4"}`)}, true
+			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}, true
 		case "turn/start":
 			return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32602,"message":"the thread is retired"}`)}, true
 		default:
@@ -357,7 +357,7 @@ func TestCodexRetryFailureCannotEnterAReplacementSession(t *testing.T) {
 			close(started)
 			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}, true
 		case "thread/start":
-			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread"},"model":"gpt-5.4"}`)}, true
+			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}, true
 		}
 		return agenttest.RPCReply{}, false
 	}))
@@ -400,7 +400,7 @@ func TestCodexClearReturnsBeforeRetiredThreadCleanup(t *testing.T) {
 	defer close(release)
 	a, _, requests := newCodexAgentForRPCWithClock(t, clock, func(method string) agenttest.RPCReply {
 		if method == "thread/start" {
-			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread"},"model":"gpt-5.4"}`)}
+			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-thread"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}
 		}
 		if method == "thread/unsubscribe" {
 			close(entered)

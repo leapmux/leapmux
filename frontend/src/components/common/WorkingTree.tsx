@@ -6,6 +6,7 @@ import type { DiffStats } from '~/stores/repoGit'
 import GitBranch from 'lucide-solid/icons/git-branch'
 import { Show, splitProps } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
+import { PathTail } from '~/components/common/PathTail'
 import { SvgIconFrame } from '~/components/common/SvgIconFrame'
 import { Tooltip } from '~/components/common/Tooltip'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
@@ -213,7 +214,15 @@ export interface WorkingTreeInfo extends WorkingTreeKind {
   stats?: DiffStats | null
 }
 
-export type WorkingTreeRowsProps = WorkingTreeInfo
+export interface WorkingTreeRowsProps extends WorkingTreeInfo {
+  /**
+   * Render both the branch name and directory rows on single lines using
+   * prefix-first `<PathTail>` truncation with hover `<Tooltip>`s. Enable in
+   * dialog bodies; omit inside `WorkingTreeTooltip`, where long text must wrap
+   * and nested tooltips are unreachable.
+   */
+  singleLine?: boolean | undefined
+}
 
 /**
  * The labelled rows that state which kind of checkout this is, which branch it
@@ -227,11 +236,12 @@ export type WorkingTreeRowsProps = WorkingTreeInfo
  * checkout. In the main checkout the label is plain `Branch`. The directory
  * is the row below.
  *
- * It renders NO interactive child and NO nested `Tooltip`. Most callers pass it
- * as `Tooltip`'s `content`, and a tooltip's portal sets `pointer-events: none`
- * over everything inside it -- so a button or a nested tooltip there can never
- * be reached. A caller that wants a copy affordance builds its own rows; see
- * `AgentInfoCard`, which keeps its three-column grid for exactly that reason.
+ * By default (`singleLine` omitted), it renders NO interactive child and NO
+ * nested `Tooltip`, because most callers pass it as `Tooltip`'s `content` where
+ * `pointer-events: none` makes nested tooltips unreachable and long values must
+ * wrap. Dialog callers pass `singleLine` to opt into `<PathTail tooltip />`. A
+ * caller that wants a copy affordance builds its own rows; see `AgentInfoCard`,
+ * which keeps its three-column grid for exactly that reason.
  */
 export const WorkingTreeRows: Component<WorkingTreeRowsProps> = props => (
   <div class={styles.rows} data-testid="working-tree-rows">
@@ -241,15 +251,39 @@ export const WorkingTreeRows: Component<WorkingTreeRowsProps> = props => (
           is where a reader learns which glyph the row it hovered uses. It
           needs no `label`, because the column beside it prints the noun. */}
       <WorkingTreeIcon isWorktree={props.isWorktree} size="xs" />
-      <span class={styles.nameValue} data-testid="working-tree-name">{props.name}</span>
+      <Show
+        when={props.singleLine}
+        fallback={<span class={styles.nameValue} data-testid="working-tree-name">{props.name}</span>}
+      >
+        <PathTail
+          path={props.name}
+          class={styles.nameValue}
+          tooltip
+          data-testid="working-tree-name"
+        />
+      </Show>
       <Show when={props.stats}>
         {s => <DiffStatsBadge stats={s()} />}
       </Show>
     </span>
     <span class={styles.label}>Directory</span>
-    <span class={styles.pathValue} data-testid="working-tree-directory">
-      {tildify(props.directory, props.homeDir, props.flavor)}
-    </span>
+    <Show
+      when={props.singleLine}
+      fallback={(
+        <span class={styles.pathValue} data-testid="working-tree-directory">
+          {tildify(props.directory, props.homeDir, props.flavor)}
+        </span>
+      )}
+    >
+      <PathTail
+        path={tildify(props.directory, props.homeDir, props.flavor)}
+        class={styles.pathValue}
+        mutedPrefix
+        strongName
+        tooltip={props.directory}
+        data-testid="working-tree-directory"
+      />
+    </Show>
     <Show when={props.worker}>
       {name => (
         <>

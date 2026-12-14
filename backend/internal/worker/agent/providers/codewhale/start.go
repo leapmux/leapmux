@@ -11,11 +11,49 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog launches a disposable Codewhale runtime backed by a temporary
+// store directory, discovers the active provider's model catalog, stops the
+// runtime, and deletes the temporary store so nothing leaks into
+// codewhaleStoresRoot.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	storeRoot, err := os.MkdirTemp("", "leapmux-codewhale-probe-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temporary Codewhale store root: %w", err)
+	}
+	defer func() {
+		_ = os.RemoveAll(storeRoot)
+	}()
+	store, err := newCodewhaleStore(storeRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer discardFreshStore(true, store)
+	a, _, cleanup, err := launchAndOpenCodewhaleThread(ctx, opts, agent.NewProbeProviderServices(), store, true, quartz.NewReal())
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	a.Mu.Lock()
+	a.settings.defaultModel = a.settings.model
+	provider, providerID := a.settings.provider, a.settings.providerID
+	a.Mu.Unlock()
+	if provider != "" {
+		models, err := a.listProviderModels(provider, providerID)
+		if err != nil {
+			return nil, a.FormatStartupError("model catalog", err)
+		}
+		a.applyModelCatalog(models)
+	}
+	return a.OptionGroups(), nil
+}
 
 // Start runs one Codewhale runtime for the agent and opens its thread.
 //
@@ -34,10 +72,6 @@ func startWith(ctx context.Context, opts agent.Options, sink agent.ProviderServi
 	}
 	opts.Options = opts.Options.Clone()
 	opts.Options[OptionOutputStyle] = style
-	spec, err := providerkit.ResolveLaunch(ctx, opts, Registration())
-	if err != nil {
-		return nil, err
-	}
 	root := codewhaleStoresRoot(agent.StoredSessionQuery{HomeDir: opts.HomeDir})
 
 	resumeID := opts.Session.ResumeID()
@@ -60,40 +94,11 @@ func startWith(ctx context.Context, opts agent.Options, sink agent.ProviderServi
 		}
 	}
 
-	token, err := providerkit.NewServerSecret()
+	a, detail, _, err := launchAndOpenCodewhaleThread(ctx, opts, sink, store, fresh, clock)
 	if err != nil {
 		return nil, err
-	}
-	launched, err := launchRuntime(ctx, sink, runtimeLaunch{opts: opts, spec: spec, store: store, token: token, clock: clock})
-	if err != nil {
-		discardFreshStore(fresh, store)
-		return nil, err
-	}
-	a := launched.agent
-	cleanup := func() {
-		a.Stop()
-		_ = a.Wait()
-	}
-
-	slog.Debug("codewhale runtime ready", "agent_id", a.AgentID(), "store", store.dir)
-
-	thread, err := a.openThread(opts)
-	if err != nil {
-		cleanup()
-		if fresh {
-			discardFreshStore(fresh, store)
-			return nil, a.FormatStartupError("thread open", err)
-		}
-		return nil, providerkit.ResumeFailedError(resumeID, err)
-	}
-	detail, err := a.readThread(thread.ID)
-	if err != nil {
-		cleanup()
-		return nil, a.FormatStartupError("thread read", err)
 	}
 	a.Mu.Lock()
-	a.threadID = thread.ID
-	a.applyThreadRecordLocked(detail.Thread)
 	if fresh && agent.UsesAccountDefaultModel(opts.Model()) {
 		// The runtime chose the model, so the thread's model is the provider's
 		// default.
@@ -108,21 +113,74 @@ func startWith(ctx context.Context, opts agent.Options, sink agent.ProviderServi
 			a.turnID = turn.ID
 		}
 	}
+	threadID := a.threadID
 	a.Mu.Unlock()
 
 	// Everything below reads the runtime, and no failure in it fails the start.
 	a.refreshModelCatalog()
 	if !fresh {
-		a.syncGoalSnapshot(thread.ID)
+		a.syncGoalSnapshot(threadID)
 	}
 
 	a.startEventStream(a.Context())
-	a.sink.UpdateSessionID(thread.ID)
-	a.sink.BroadcastStatusActive(thread.ID)
+	a.sink.UpdateSessionID(threadID)
+	a.sink.BroadcastStatusActive(threadID)
 	a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
 	a.PublishTurnActive()
 	a.refreshContextUsage()
 	return a, nil
+}
+
+func launchAndOpenCodewhaleThread(
+	ctx context.Context,
+	opts agent.Options,
+	sink agent.ProviderServices,
+	store codewhaleStore,
+	fresh bool,
+	clock quartz.Clock,
+) (*Agent, threadDetail, func(), error) {
+	spec, err := providerkit.ResolveLaunch(ctx, opts, Registration())
+	if err != nil {
+		discardFreshStore(fresh, store)
+		return nil, threadDetail{}, nil, err
+	}
+	token, err := providerkit.NewServerSecret()
+	if err != nil {
+		discardFreshStore(fresh, store)
+		return nil, threadDetail{}, nil, err
+	}
+	launched, err := launchRuntime(ctx, sink, runtimeLaunch{opts: opts, spec: spec, store: store, token: token, clock: clock})
+	if err != nil {
+		discardFreshStore(fresh, store)
+		return nil, threadDetail{}, nil, err
+	}
+	a := launched.agent
+	cleanup := func() {
+		a.Stop()
+		_ = a.Wait()
+	}
+
+	slog.Debug("codewhale runtime ready", "agent_id", a.AgentID(), "store", store.dir)
+
+	thread, err := a.openThread(opts)
+	if err != nil {
+		cleanup()
+		if fresh {
+			discardFreshStore(fresh, store)
+			return nil, threadDetail{}, nil, a.FormatStartupError("thread open", err)
+		}
+		return nil, threadDetail{}, nil, providerkit.ResumeFailedError(opts.Session.ResumeID(), err)
+	}
+	detail, err := a.readThread(thread.ID)
+	if err != nil {
+		cleanup()
+		return nil, threadDetail{}, nil, a.FormatStartupError("thread read", err)
+	}
+	a.Mu.Lock()
+	a.threadID = thread.ID
+	a.applyThreadRecordLocked(detail.Thread)
+	a.Mu.Unlock()
+	return a, detail, cleanup, nil
 }
 
 // newAgent builds an agent that has no process yet.

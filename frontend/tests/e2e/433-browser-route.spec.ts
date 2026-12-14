@@ -20,6 +20,7 @@ import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
 import { createServerOutput } from './helpers/serverOutput'
+import { PLATFORM_MOD, waitForActiveTabContext } from './helpers/ui'
 
 /** The name of the second Worker, which the pane states when it goes offline. */
 const NETWORK_WORKER_NAME = 'route-net'
@@ -29,20 +30,20 @@ interface NetworkList {
 }
 
 /**
- * Open a Browser tab through the New browser tab dialog, which the Browser item opens while two Workers are online:
- * the suite Worker runs it, the second Worker is its network.
+ * Open a Browser tab through the launcher with two online Workers.
+ * The suite Worker runs the browser and the second Worker supplies its network.
  */
-async function openRoutedTabViaDialog(page: Page, networkWorkerId: string, url: string): Promise<string> {
+async function openRoutedTabViaLauncher(page: Page, networkWorkerId: string, url: string): Promise<string> {
   const before = new Set(await browserPaneIds(page))
   await openNewBrowserTabMenu(page)
-  const dialog = page.getByTestId('new-browser-tab-dialog')
-  await expect(dialog).toBeVisible()
-  await dialog.getByTestId('new-browser-tab-network-trigger').click()
+  const launcher = page.locator('[data-testid="tab-launcher"]:visible')
+  await expect(launcher).toBeVisible()
+  await launcher.getByTestId('new-browser-tab-network-trigger').click()
   await page.getByTestId(`loading-menu-option-${networkWorkerId}`).click()
-  await expect(dialog.getByTestId('new-browser-tab-network-note')).toContainText(`The URL resolves on ${NETWORK_WORKER_NAME}`)
-  await dialog.getByTestId('new-browser-tab-url').fill(url)
+  await expect(launcher.getByTestId('new-browser-tab-network-note')).toContainText(`The URL resolves on ${NETWORK_WORKER_NAME}`)
+  await launcher.getByTestId('new-browser-tab-url').fill(url)
   await page.getByRole('button', { name: 'Open', exact: true }).click()
-  return waitForNewBrowserPaneId(page, before, 'the dialog opens a Browser tab')
+  return waitForNewBrowserPaneId(page, before, 'the launcher opens a Browser tab')
 }
 
 /** The title of the active page of the Browser tab `tabId`, as the user reads it. */
@@ -70,8 +71,8 @@ test.describe('a Browser tab that reaches another Worker\'s network', () => {
       })
       networkWorkerId = network.workerId
 
-      // The dialog opens the tab on the suite Worker, with the second Worker as its network.
-      routedTab = await openRoutedTabViaDialog(page, network.workerId, testPages.url('form.html'))
+      // The launcher opens the tab on the suite Worker, with the second Worker as its network.
+      routedTab = await openRoutedTabViaLauncher(page, network.workerId, testPages.url('form.html'))
       await waitForBrowserFrame(page, routedTab, 0)
       await expect.poll(() => pageTitle(cli, routedTab), 'the routed tab loads the form').toBe('Test form')
       const { requests } = await browserCLI(cli, ['network', '--tab', routedTab]) as NetworkList
@@ -144,5 +145,30 @@ test.describe('a Browser tab that reaches another Worker\'s network', () => {
         await deregisterWorkerViaAPI(hubUrl, adminToken, networkWorkerId).catch(() => {})
       rmSync(dataDir, { recursive: true, force: true })
     })
+  })
+
+  test('opens URL-first Browser draft with $mod+Shift+b and launches on Enter', async ({ page, authenticatedWorkspace, testPages }) => {
+    void authenticatedWorkspace
+    await waitForActiveTabContext(page)
+    const before = new Set(await browserPaneIds(page))
+
+    await page.keyboard.press(`${PLATFORM_MOD}+Shift+b`)
+    const launcher = page.locator('[data-testid="tab-launcher"]:visible')
+    await expect(launcher).toBeVisible()
+    const urlInput = launcher.getByTestId('new-browser-tab-url')
+    await expect(urlInput).toBeFocused()
+
+    // URL renders above Host and Network menus.
+    const hostTrigger = launcher.getByTestId('new-browser-tab-host-trigger')
+    const urlBox = await urlInput.boundingBox()
+    const hostBox = await hostTrigger.boundingBox()
+    expect(urlBox).not.toBeNull()
+    expect(hostBox).not.toBeNull()
+    expect(urlBox!.y).toBeLessThan(hostBox!.y)
+
+    await urlInput.fill(testPages.url('form.html'))
+    await urlInput.press('Enter')
+    const tabId = await waitForNewBrowserPaneId(page, before, '$mod+Shift+b opens a Browser tab on Enter')
+    await waitForBrowserFrame(page, tabId, 0)
   })
 })

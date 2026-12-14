@@ -17,6 +17,7 @@ import { GitCheckoutDiscovery, InspectTabsCloseResponseSchema, ReviewedWorktreeR
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { tombstoneTab } from '~/lib/crdt/ops'
 import { createChatStore } from '~/stores/chat.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { emitAddTab } from '~/stores/tabOps'
@@ -86,9 +87,6 @@ vi.mock('~/components/terminal/TerminalView', () => ({
 
 function makeDialogs(): AppShellDialogStates {
   return {
-    newAgent: createDialogState(),
-    newTerminal: createDialogState(),
-    newBrowserTab: createDialogState(),
     newWorkspace: createDialogState(),
     confirmDeleteWs: createDialogState(),
     confirmArchiveWs: createDialogState(),
@@ -175,6 +173,7 @@ function mountReviewedDialog() {
   createRoot((dispose) => {
     disposeOperations = dispose
     ops = useTabOperations({
+      openBrowserDraft: vi.fn(),
       view,
       metadata,
       selection,
@@ -196,7 +195,6 @@ function mountReviewedDialog() {
         probe: async () => null,
         checkMany,
       },
-      onlineWorkerIds: () => ['w-1'],
       workerOnlineState: () => true,
       creation,
     })
@@ -225,6 +223,7 @@ function mountReviewedDialog() {
   return {
     dialogs,
     commit,
+    publisher,
     handleAgentClose,
     open: () => dialogs.deleteBranch.open({
       ...state,
@@ -273,13 +272,25 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
     mockRemoveReviewedWorktree.mockReturnValue(removal.promise)
     const mounted = mountReviewedDialog()
     try {
+      const { publisher } = mounted
+      publisher.publish(TabType.AGENT, 'unplaced', { workerId: 'w-1', nativeRootAgentId: TAB_ID, tileId: 'absent' })
+      mounted.commit.mockImplementationOnce(async (batch) => {
+        expect(batch.ops.flatMap(({ body }) => body.case === 'tombstoneTab'
+          ? [body.value.tab?.tabId]
+          : [])).toEqual([TAB_ID, 'unplaced'])
+        // A peer can close this native view before the Hub acknowledges the batch.
+        publisher.deliver([
+          tombstoneTab(publisher.context, TabType.AGENT, 'unplaced'),
+        ])
+        return { kind: 'committed' as const }
+      })
       mounted.open()
       await confirmDelete()
 
       await waitFor(() => expect(mockRemoveReviewedWorktree).toHaveBeenCalledOnce())
       await waitFor(() => expect(mounted.dialogs.deleteBranch.value()).toBeNull())
       // The close reports at the commit. The removal reports only with its reply.
-      expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Closed 1 tab.')
+      expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('The Hub confirmed a close request for 2 tabs.')
 
       removal.resolve({
         outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED,

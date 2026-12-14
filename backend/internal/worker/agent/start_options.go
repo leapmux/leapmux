@@ -148,8 +148,10 @@ func (s SessionInit) Validate() error {
 
 // Options configures one agent process start.
 type Options struct {
-	AgentID    string
-	WorkingDir string
+	AgentID        string
+	WorkingDir     string
+	AdditionalDirs []string
+	ScratchID      string
 	// Session specifies whether this launch starts fresh, resumes an existing
 	// native session, or forks conversation history from one.
 	Session SessionInit

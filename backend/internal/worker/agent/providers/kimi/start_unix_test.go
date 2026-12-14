@@ -229,6 +229,17 @@ func TestKimiStartRefusesAServerWithNoModel(t *testing.T) {
 	require.ErrorContains(t, err, errKimiNoModel.Error())
 }
 
+func TestKimiProbeCatalogRefusesAServerWithNoModel(t *testing.T) {
+	installFakeKimi(t, kimiHelperScenarioEnv+"=no-models")
+	_, err := ProbeCatalog(t.Context(), agent.Options{
+		AgentID:    "kimi-probe-no-models",
+		WorkingDir: t.TempDir(),
+		Shell:      testutil.TestShell(),
+		LoginShell: false,
+	})
+	require.ErrorContains(t, err, errKimiNoModel.Error())
+}
+
 // TestHelperProcessKimi is the fake `kimi`. It does nothing in the test process
 // itself.
 func TestHelperProcessKimi(t *testing.T) {

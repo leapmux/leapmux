@@ -89,10 +89,11 @@ func codebuddyEffortGroup(current string) *leapmuxv1.AvailableOptionGroup {
 // any of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEBUDDY,
-		Plugin:   codebuddyProvider{},
-		Start:    Start,
-		Locator:  codebuddyLocator,
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEBUDDY,
+		Plugin:       codebuddyProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      codebuddyLocator,
 		// CodeBuddy reports no static model catalog: the account and the
 		// models.json custom-local tier decide which models exist, so the running
 		// session reports them through get_available_models.

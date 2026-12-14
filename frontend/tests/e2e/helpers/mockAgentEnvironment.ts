@@ -383,7 +383,7 @@ export async function createMockAgentEnvironment(
       no_proxy: LOOPBACK_NO_PROXY,
       // The mock is also the HTTPS proxy of the `leapmux dev` process, and so of
       // the hub, the worker, the terminal shells and every agent. It refuses
-      // tunnels except Qoder's two startup hosts, which it serves from the local TLS mock.
+      // tunnels except Qoder's startup hosts, which it serves from the local TLS mock.
       // Kiro needs this: its engine opens remote sessions on Kiro's own
       // host, and no setting moves that request.
       //
@@ -611,7 +611,7 @@ export async function createMockAgentEnvironment(
 }
 
 /** The XDG base directories that the isolated HOME implies. */
-function xdgBaseDirectories(homeDir: string): Record<'XDG_CONFIG_HOME' | 'XDG_DATA_HOME' | 'XDG_CACHE_HOME' | 'XDG_STATE_HOME', string> {
+export function xdgBaseDirectories(homeDir: string): Record<'XDG_CONFIG_HOME' | 'XDG_DATA_HOME' | 'XDG_CACHE_HOME' | 'XDG_STATE_HOME', string> {
   return {
     XDG_CONFIG_HOME: join(homeDir, '.config'),
     XDG_DATA_HOME: join(homeDir, '.local', 'share'),

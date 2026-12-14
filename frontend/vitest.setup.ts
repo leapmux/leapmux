@@ -192,7 +192,8 @@ function installJsdomPatches(): void {
   }
 
   // jsdom doesn't recognize the :popover-open pseudo-class; intercept
-  // matches() to handle it via the data-attribute the stubs above set.
+  // matches() and document.querySelector() to handle it via the
+  // data-attribute the stubs above set.
   const originalMatches = HTMLElement.prototype.matches
   // Cast because lib.dom declares `matches` as a set of overloads whose tag-name
   // forms are TYPE PREDICATES (`selectors: K): this is HTMLElementTagNameMap[K]`),
@@ -204,6 +205,14 @@ function installJsdomPatches(): void {
       return this.hasAttribute('data-popover-open')
     return originalMatches.call(this, selector)
   } as typeof HTMLElement.prototype.matches
+
+  const originalQuerySelector = Document.prototype.querySelector
+  Document.prototype.querySelector = function querySelector(this: Document, selector: string): Element | null {
+    const normalized = selector.includes(':popover-open')
+      ? selector.replaceAll(':popover-open', '[data-popover-open]')
+      : selector
+    return originalQuerySelector.call(this, normalized)
+  } as typeof Document.prototype.querySelector
 
   // jsdom doesn't implement the native <dialog> API; provide stubs so
   // components that wrap <dialog> (Dialog, ConfirmDialog, CloseGridDialog)

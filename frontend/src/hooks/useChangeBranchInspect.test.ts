@@ -4,6 +4,7 @@ import { createRoot, onCleanup } from 'solid-js'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { useChangeBranchInspect } from '~/hooks/useChangeBranchInspect'
+import { deferred } from '~/test-support/async'
 
 vi.mock('~/api/workerRpc', () => ({
   workerGit: {
@@ -33,6 +34,30 @@ async function flushMicrotasks() {
 describe('useChangeBranchInspect', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('does not apply a held pinned inspection after the dialog is disposed', async () => {
+    const pending = deferred<InspectBranchChangeResponse>()
+    vi.mocked(workerGit.inspectBranchChange).mockReturnValue(pending.promise)
+    const { inspect, dispose } = createRoot(dispose => ({
+      dispose,
+      inspect: useChangeBranchInspect({
+        workerId: 'w1',
+        gitToplevel: '/repo',
+        branchName: 'feature',
+        checkoutPinId: 'captured-pin',
+      }),
+    }))
+    await flushMicrotasks()
+    const [workerId, request, options] = vi.mocked(workerGit.inspectBranchChange).mock.calls[0]!
+    expect(workerId).toBe('w1')
+    expect(request).toEqual({ path: '/repo', checkoutPinId: 'captured-pin' })
+    dispose()
+    expect(options?.signal?.aborted).toBe(true)
+    pending.resolve(makeResp({ currentBranch: 'stale' }))
+    await flushMicrotasks()
+    expect(inspect.pathInfo.info().currentBranch).toBe('feature')
+    expect(inspect.branches()).toBeNull()
   })
 
   it('seeds gitInfo from props.branchName synchronously (showGitOptions=true on first read)', async () => {

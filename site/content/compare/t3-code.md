@@ -24,7 +24,8 @@ LeapMux is built around many agents on one screen. Tabs tile into splits, grids,
 - You want remote access with nothing to host. T3 Connect needs an account, and it is free for up to three machines.
 - You want to review, merge, and track pull requests and issues in the same app as your agents.
 - You want to change the model or the agent in the middle of one thread, or let one agent hand a task to another.
-- You build web or mobile apps, and you want a preview browser and live device simulators beside the conversation.
+- You build web or mobile apps, and you want live iOS and Android device simulators or local browser cookie import beside the conversation. Both T3 Code and LeapMux offer embedded agent-driven browser tabs.
+- You want to migrate a live thread with its unpushed commits and uncommitted edits across machines, or expose your server as a remote OAuth MCP endpoint.
 - You need an open-source license. T3 Code uses the MIT license, and LeapMux is source-available under FSL-1.1-ALv2.
 
 ## Choose LeapMux when
@@ -32,7 +33,7 @@ LeapMux is built around many agents on one screen. Tabs tile into splits, grids,
 - You want a relay that you host yourself and that cannot read your chats, your terminal output, or your files.
 - You want many agents on one screen, in a tiling layout that is the same on each device.
 - You want several people on one relay server, each with private workspaces and their own sign-in. One T3 Code server acts as one operating system user.
-- You want a support matrix for {{< agent-provider-count >}} agents that an automated test suite produces.
+- You want a support matrix for {{< agent-provider-count >}} agents that an automated test suite produces, plus versioned interactive artifacts.
 - You want a new session to start in a safe approval mode. A new T3 Code thread starts with full access by default.
 
 ## Move from T3 Code

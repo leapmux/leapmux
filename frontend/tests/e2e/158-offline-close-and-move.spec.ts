@@ -2,11 +2,12 @@ import { expect } from '@playwright/test'
 import { openAgentViaAPI } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
+import { openLocalDraft } from './helpers/localDraft'
 import { nativeAgentsByIds } from './helpers/nativeScenario'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabbarLabels } from './helpers/tabLabels'
 import { clearRecordedToasts, expectToastRecorded } from './helpers/toast'
-import { expandWorkspaceRow, expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeafIds, tabById, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeafIds, tabById, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 import { ensureWorkerOnline, restartWorker, stopWorker, processTest as test, waitForWorkerOffline } from './process-control-fixtures'
 
@@ -77,6 +78,7 @@ test.describe('Offline close and cross-workspace move', () => {
           expect(await openAgentIds([closedAgentId, movedAgentId]))
             .toEqual([closedAgentId, movedAgentId].sort())
 
+          const local = await openLocalDraft(page, 'Keep this local draft through offline close and move')
           // ─── Take the Worker offline ────────────────────────────────────────
           await stopWorker(separateHubWorker)
           await waitForWorkerOffline(separateHubWorker)
@@ -108,9 +110,12 @@ test.describe('Offline close and cross-workspace move', () => {
 
           // wsA is left empty and wsB gained the tab, without a Worker round-trip.
           await expectAgentTabCount(page, 0)
+          await expect(local).toHaveCount(1)
+          await expect(page.locator('[data-testid="launcher-editor"]:visible .ProseMirror')).toHaveText('Keep this local draft through offline close and move')
           await workspaceRowTitle(page, wsB).click()
           await waitForWorkspaceReady(page)
           await expectAgentTabCount(page, 1)
+          await expect(local).toHaveCount(0)
 
           // ─── 3. Both edits are durable, not just optimistic UI ──────────────
           //
@@ -121,9 +126,8 @@ test.describe('Offline close and cross-workspace move', () => {
           await waitForWorkspaceReady(page)
           await expectAgentTabCount(page, 1)
           await expect.poll(() => sidebarLeafIds(page, wsB)).toEqual([movedAgentId])
-          // Expand wsA so its (now empty) section mounts. wsA was active
-          // before the reload, so it can already be expanded.
-          await expandWorkspaceRow(page, wsA)
+          // Empty workspaces have no disclosure. Wait for the confirmed projection.
+          await expect(workspaceRow(page, wsA).getByText('Empty', { exact: true })).toBeVisible()
           await expect.poll(() => sidebarLeafIds(page, wsA)).toEqual([])
 
           // ─── 4. The Worker converges on reconnect ───────────────────────────

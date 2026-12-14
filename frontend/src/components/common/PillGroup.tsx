@@ -28,10 +28,19 @@ interface SelectionMetrics {
   right: number
 }
 
+function isIconOnlyPill(icon: LucideIcon | undefined, showLabel: boolean | undefined): boolean {
+  return icon !== undefined && showLabel !== true
+}
+
 /** The content shared by a radio and its selection-overlay copy. */
-const PillOptionContent: Component<Pick<PillOptionSpec<unknown>, 'label' | 'icon'>> = props => (
+const PillOptionContent: Component<{ label: string, icon?: LucideIcon | undefined, showLabel?: boolean | undefined }> = props => (
   <Show when={props.icon} fallback={props.label}>
-    {icon => <Icon icon={icon()} size={OPTION_ICON_SIZE} />}
+    {icon => (
+      <>
+        <Icon icon={icon()} size={OPTION_ICON_SIZE} />
+        <Show when={props.showLabel}>{props.label}</Show>
+      </>
+    )}
   </Show>
 )
 
@@ -45,13 +54,15 @@ function PillOption(props: {
   separated: boolean
   small: boolean
   label: string
-  icon?: LucideIcon
+  icon?: LucideIcon | undefined
+  showLabel?: boolean | undefined
   onClick: () => void
   onFocus: () => void
   ref: (element: HTMLButtonElement) => void
 }) {
   const optionRefused = () => props.state.kind === 'option-refused'
   const groupRefused = () => props.state.kind === 'group-refused'
+  const iconOnly = () => isIconOnlyPill(props.icon, props.showLabel)
   /**
    * What the tooltip says: the reason this option refuses selection, else the
    * option's own name.
@@ -60,28 +71,28 @@ function PillOption(props: {
     ? props.state.reason
     : props.label)
   /**
-   * Show the tooltip on every hover for an icon option or a refused option.
+   * Show the tooltip on every hover for an icon-only option or a refused option.
    * Their labels or refusal reasons are not otherwise visible.
-   * A text option shows the tooltip only when the group clips it.
+   * A labeled option shows the tooltip only when the group clips it.
    * The group uses overflow:hidden, so a narrow row can hide its last labels.
    * Those labels can include the host or command that distinguishes an option.
    */
   const tooltipShowWhen = (): 'always' | 'clipped' =>
-    (props.state.kind === 'option-refused' || props.icon !== undefined
+    (props.state.kind === 'option-refused' || iconOnly()
       ? 'always'
       : 'clipped')
   /**
-   * Pass an icon option's label as its accessible name.
+   * Pass an icon-only option's label as its accessible name.
    * Keep that name when the tooltip also reports a refusal reason.
    * Tooltip exposes the different refusal text as a description.
    *
-   * A text option uses its visible text as its accessible name.
+   * A labeled option uses its visible text as its accessible name.
    * Do not repeat it through aria-label.
    * A repeated aria-label creates another by-label match, which can collide with a form field such as Password.
    */
-  const tooltipName = () => (props.icon === undefined
-    ? undefined
-    : props.label)
+  const tooltipName = () => (iconOnly()
+    ? props.label
+    : undefined)
   const pill = () => (
     <button
       type="button"
@@ -94,6 +105,7 @@ function PillOption(props: {
         [styles.pillOptionDimmed]: optionRefused() && !props.selected,
         [styles.pillOptionSeparated]: props.separated,
         [styles.pillOptionSmall]: props.small,
+        [styles.pillOptionSmallIcon]: props.small && iconOnly(),
         [styles.pillOptionUnavailable]: optionRefused(),
       }}
       role="radio"
@@ -111,9 +123,8 @@ function PillOption(props: {
     >
       <PillOptionContent
         label={props.label}
-        {...(props.icon !== undefined
-          ? { icon: props.icon }
-          : {})}
+        icon={props.icon}
+        showLabel={props.showLabel}
       />
     </button>
   )
@@ -151,6 +162,8 @@ export function PillGroup<K>(props: {
   disabled?: boolean
   /** Draw the group at the shared compact-control metrics. */
   small?: boolean
+  /** Use a quiet neutral selection fill instead of the primary accent fill. */
+  subtle?: boolean
   /** Explanation that assistive technology associates with the radio group. */
   description?: string
 }) {
@@ -387,7 +400,10 @@ export function PillGroup<K>(props: {
         })
       }}
       class={styles.pillGroup}
-      classList={{ [styles.pillGroupDisabled]: props.disabled === true }}
+      classList={{
+        [styles.pillGroupDisabled]: props.disabled === true,
+        [styles.pillGroupSubtle]: props.subtle === true,
+      }}
       role="radiogroup"
       aria-label={props.label}
       aria-describedby={props.description ? descriptionId : undefined}
@@ -431,14 +447,14 @@ export function PillGroup<K>(props: {
                         classList={{
                           [styles.pillOptionSeparated]: index() > 0,
                           [styles.pillOptionSmall]: props.small === true,
+                          [styles.pillOptionSmallIcon]: props.small === true && isIconOnlyPill(option().icon, option().showLabel),
                         }}
                         data-label={option().label}
                       >
                         <PillOptionContent
                           label={option().label}
-                          {...(option().icon !== undefined
-                            ? { icon: option().icon }
-                            : {})}
+                          icon={option().icon}
+                          showLabel={option().showLabel}
                         />
                       </span>
                     )}
@@ -462,9 +478,8 @@ export function PillGroup<K>(props: {
                 separated={index() > 0}
                 small={props.small === true}
                 label={option().label}
-                {...(option().icon !== undefined
-                  ? { icon: option().icon }
-                  : {})}
+                icon={option().icon}
+                showLabel={option().showLabel}
                 onClick={() => select(key)}
                 onFocus={() => setFocusedKey({ value: key })}
                 ref={(element) => {

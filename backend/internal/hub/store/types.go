@@ -1008,6 +1008,21 @@ type ListRegistrationKeysAdminParams struct {
 	IDPrefix       string // When non-empty, matches by exact id (full length) or primary-key prefix range ordered by id ASC.
 }
 
+type WorkspaceCreationRequest struct {
+	OwnerUserID   userid.UserID
+	RequestID     string
+	WorkspaceID   string
+	SectionID     string
+	OriginalTitle string
+}
+
+type PinReservation struct {
+	OwnerUserID userid.UserID
+	WorkerID    string
+	PinID       string
+	ExpiresMS   int64
+}
+
 type CreateWorkspaceParams struct {
 	ID          string
 	OwnerUserID userid.UserID

@@ -296,6 +296,12 @@ func Wire(p Params) *Wiring {
 		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
 			return p.Client.CancelTabPublication(ctx, p.AuthToken, request, mode)
 		},
+		ReserveCheckoutPin: func(ctx context.Context) (*leapmuxv1.ReserveCheckoutPinResponse, error) {
+			return p.Client.ReserveCheckoutPin(ctx, p.AuthToken)
+		},
+		CheckPinRetirement: func(ctx context.Context, ids []string) (*leapmuxv1.CheckPinRetirementResponse, error) {
+			return p.Client.CheckPinRetirement(ctx, p.AuthToken, ids)
+		},
 		CheckTabRetirement: func(ctx context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
 			return p.Client.CheckTabRetirement(ctx, p.AuthToken, tabs)
 		},
@@ -610,6 +616,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 			// Clean dead tab links. Preserve every Git directory and branch.
 			CleanupWorktreeLinks:   svc.CleanupOrphanWorktreeLinks,
 			DrainTabTeardowns:      svc.DrainPendingTabTeardowns,
+			ReconcileCheckoutPins:  svc.ReconcileCheckoutPins,
 			BeginTabReconciliation: svc.BeginTabReconciliation,
 			ListOpenQuakeTerminals: svc.QuakeTerminals.ListOpen,
 

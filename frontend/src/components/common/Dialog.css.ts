@@ -567,27 +567,23 @@ globalStyle(`${standard} > .${body} > form > section > .vstack :has(> .${treeCon
 })
 
 export const pathPreview = style({
+  display: 'flex',
+  alignItems: 'baseline',
+  gap: 'var(--space-1)',
+  minWidth: 0,
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
-  wordBreak: 'break-all',
 })
 
-export const radioGroup = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-3)',
+export const pathPreviewLabel = style({
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
 })
 
-export const radioRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  cursor: 'pointer',
-})
-
-export const radioSubContent = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-2)',
-  paddingLeft: 'var(--space-6)',
+export const pathPreviewCode = style({
+  fontFamily: 'var(--font-mono)',
+  color: 'var(--foreground)',
+  backgroundColor: 'var(--secondary)',
+  borderRadius: 'var(--radius-small)',
+  padding: '1px var(--space-1)',
 })

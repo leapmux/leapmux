@@ -1,13 +1,20 @@
 import type { GridNode, LayoutNodeLocal, LeafNode, SplitNode, SplitOrientation, TilePredicates } from '~/stores/layout.store'
+import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
+import { BatchRejectionSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { getCRDTBridge } from '~/lib/crdt/bridge'
 import {
   buildTilePredicateMap,
+  createLayoutStore,
   findGridById,
   findHeirTileId,
   getAllTileIds,
   MAX_DEPTH,
   sameLayoutNode,
 } from '~/stores/layout.store'
+import { withTestBridge } from '~/test-support/crdtBridge'
+import { projectionMemo } from '~/test-support/tabStores'
+import { createDraftTabStore } from './draftTabs.store'
 
 // Pure-utility tests for the surviving exports of `~/stores/layout.store`.
 // The legacy local-tree mutators (`splitTileInTree`, `makeGridInTree`,
@@ -392,4 +399,43 @@ describe('sameLayoutNode', () => {
     expect(sameLayoutNode(nest('C'), nest('C'))).toBe(true)
     expect(sameLayoutNode(nest('C'), nest('D'))).toBe(false)
   })
+})
+
+describe('local draft layout', () => {
+  it('restores a draft on its original leaf when the Hub rejects a split', () => withTestBridge(async ({ workspaceId, rootTileId }) => {
+    const drafts = createDraftTabStore()
+    const layout = createLayoutStore({
+      getWorkspaceId: () => workspaceId,
+      projection: projectionMemo().projection,
+      drafts,
+    })
+    const draft = drafts.openDraft({ workspaceId, tileId: rootTileId })
+    const bridge = getCRDTBridge()!
+    bridge.commit = async () => ({
+      kind: 'rejected',
+      rejection: create(BatchRejectionSchema),
+    })
+    layout.splitTile(rootTileId, 'vertical')
+    expect(draft.tileId).not.toBe(rootTileId)
+    await Promise.resolve()
+    expect(drafts.selected(rootTileId)?.id).toBe(draft.id)
+  }))
+
+  it('maps to child A and cell zero without emitting a draft operation', () => withTestBridge(({ workspaceId, rootTileId, pending }) => {
+    const drafts = createDraftTabStore()
+    const layout = createLayoutStore({
+      getWorkspaceId: () => workspaceId,
+      projection: projectionMemo().projection,
+      drafts,
+    })
+    const draft = drafts.openDraft({ workspaceId, tileId: rootTileId })
+    drafts.edit(draft.id, { prompt: 'private prompt' })
+    const second = layout.splitTile(rootTileId, 'horizontal')
+    expect(draft.tileId).not.toBe(rootTileId)
+    expect(draft.tileId).not.toBe(second)
+    const grid = layout.makeGrid(draft.tileId, 2, 2)
+    expect(draft.tileId).toBe(grid.cellTileIds[0])
+    expect(pending.state.pendingBatches).toHaveLength(2)
+    expect(pending.state.pendingBatches.flatMap(b => b.ops).every(op => op.body.case === 'setNodeRegister')).toBe(true)
+  }))
 })

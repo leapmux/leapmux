@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -14,6 +15,7 @@ import (
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
 
 // Start launches `letta server --listen`, waits for the WebSocket ready line,
 // and opens the agent's conversation.
@@ -24,6 +26,26 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		return nil, err
 	}
 	return startServer(ctx, opts, sink, spec, registration.ShutdownGrace)
+}
+
+// ProbeCatalog launches `letta server --listen`, queries `list_models` with
+// `force: true`, and stops immediately without calling `runtime_start` so no
+// persistent Letta agent or conversation is created.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	registration := Registration()
+	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	if err != nil {
+		return nil, err
+	}
+	a, cleanup, err := connectServer(ctx, opts, agent.NewProbeProviderServices(), spec, registration.ShutdownGrace)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	if err := a.loadModelCatalogForce(opts.EffectiveStartupTimeout(), true); err != nil {
+		return nil, a.FormatStartupError("model catalog", err)
+	}
+	return a.OptionGroups(), nil
 }
 
 // lettaDisableAutoUpdaterEnv turns off the update that Letta Code starts from its
@@ -39,6 +61,20 @@ const lettaDisableAutoUpdaterEnv = "DISABLE_AUTOUPDATER=1"
 
 // startServer runs the App Server and completes the protocol_v2 handshake.
 func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration) (agent.Agent, error) {
+	a, cleanup, err := connectServer(ctx, opts, sink, spec, shutdownGrace)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.openConversation(opts); err != nil {
+		cleanup()
+		return nil, a.FormatStartupError("session setup", err)
+	}
+	return a, nil
+}
+
+// connectServer launches `letta server --listen`, waits for its WebSocket URL,
+// and dials the protocol_v2 socket without creating an agent or conversation.
+func connectServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration) (*Agent, func(), error) {
 	ctx, cancel := context.WithCancel(ctx)
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:      opts.Shell,
@@ -50,7 +86,7 @@ func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	})
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	cmd := prepared.Cmd
 
@@ -59,7 +95,7 @@ func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
@@ -73,7 +109,7 @@ func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	}
 	if err := a.StartCmd(); err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	a.DrainStderr(stderrPipe)
 
@@ -94,25 +130,20 @@ func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	if err != nil {
 		cleanup()
 		if err == providerkit.ErrServerExited {
-			return nil, a.FormatStartupError("server start", fmt.Errorf("%w; the program named `letta` must be Letta Code 0.33 or later", err))
+			return nil, nil, a.FormatStartupError("server start", fmt.Errorf("%w; the program named `letta` must be Letta Code 0.33 or later", err))
 		}
-		return nil, a.FormatStartupError("server start", err)
+		return nil, nil, a.FormatStartupError("server start", err)
 	}
 	a.wsURL = url
 
 	conn, err := dial(ctx, url)
 	if err != nil {
 		cleanup()
-		return nil, a.FormatStartupError("websocket connect", err)
+		return nil, nil, a.FormatStartupError("websocket connect", err)
 	}
 	a.ws = conn
 	go a.readLoop(ctx, conn)
-
-	if err := a.openConversation(opts); err != nil {
-		cleanup()
-		return nil, a.FormatStartupError("session setup", err)
-	}
-	return a, nil
+	return a, cleanup, nil
 }
 
 // lettaReadyReader observes the WebSocket ready line.

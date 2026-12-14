@@ -3,7 +3,7 @@ import type { Keybinding, UserKeybindingOverride } from './types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerCommand, resetCommands } from './commands'
 import { resetContext, setContext } from './context'
-import { activateBindings, groupBindings, mergeKeybindings, resolve, unbindAll } from './keybindings'
+import { activateBindings, getBindingsForCommand, groupBindings, mergeKeybindings, resolve, unbindAll } from './keybindings'
 
 afterEach(() => {
   resetContext()
@@ -661,5 +661,26 @@ describe('activateBindings (IME composition)', () => {
         args: undefined,
       },
     ])
+  })
+})
+
+describe('getBindingsForCommand', () => {
+  afterEach(() => {
+    unbindAll()
+    resetContext()
+  })
+
+  it('filters out bindings incompatible with fixedContext while keeping transient-when bindings', () => {
+    activateBindings([
+      { key: '$mod+ArrowLeft', command: 'terminal.lineStart', when: 'terminalFocused && platform == "mac"' },
+      { key: '$mod+Shift+e', command: 'app.openInExternalApp', when: '!dialogOpen && isDesktop' },
+      { key: '$mod+Alt+o', command: 'chat.toggleOutline', when: 'activeTabType == "agent" && !dialogOpen' },
+    ], 'workspace')
+
+    expect(getBindingsForCommand('terminal.lineStart', { platform: 'mac', isDesktop: false })).toEqual(['$mod+ArrowLeft'])
+    expect(getBindingsForCommand('terminal.lineStart', { platform: 'linux', isDesktop: false })).toEqual([])
+    expect(getBindingsForCommand('app.openInExternalApp', { platform: 'mac', isDesktop: true })).toEqual(['$mod+Shift+e'])
+    expect(getBindingsForCommand('app.openInExternalApp', { platform: 'mac', isDesktop: false })).toEqual([])
+    expect(getBindingsForCommand('chat.toggleOutline', { platform: 'linux', isDesktop: false })).toEqual(['$mod+Alt+o'])
   })
 })

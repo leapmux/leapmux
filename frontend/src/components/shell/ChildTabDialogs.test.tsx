@@ -7,7 +7,7 @@ import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { NewChildTabDialog, OpenChildArtifactDialog, OpenChildFileDialog } from './ChildTabDialogs'
+import { OpenChildArtifactDialog, OpenChildFileDialog } from './ChildTabDialogs'
 
 const parent = {
   type: TabType.TERMINAL,
@@ -17,18 +17,52 @@ const parent = {
   parentTabId: '',
 } as const
 
-describe('NewChildTabDialog', () => {
-  it('continues to the file form when the user chooses File', () => {
-    const open = vi.fn()
-    render(() => <NewChildTabDialog parent={parent} onOpen={open} onCancel={vi.fn()} />)
-
-    fireEvent.click(screen.getByRole('radio', { name: 'File' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(open).toHaveBeenCalledExactlyOnceWith('file')
-  })
-})
-
 describe('OpenChildFileDialog', () => {
+  it('keeps the seeded Worker through offline recovery after switching to top-level placement', () => {
+    const online = create(WorkerSchema, { id: 'other', online: true })
+    const offline = create(WorkerSchema, { id: 'worker', online: false })
+    const [workers, setWorkers] = createSignal([online, offline])
+    const open = vi.fn().mockResolvedValue(true)
+    const registry: WorkerRegistry = {
+      workers,
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn().mockResolvedValue(undefined),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+    using _fetchWorkerInfo = vi.spyOn(workerInfoStore, 'fetchWorkerInfo').mockResolvedValue(null)
+    render(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <OpenChildFileDialog
+          path="README.md"
+          workerId="worker"
+          workingDir="/repo"
+          tabs={() => [parent]}
+          initialPlacement="top-level"
+          exactWorker
+          unresolved={() => false}
+          onOpen={open}
+          onRetry={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      </WorkerRegistryProvider>
+    ))
+    const submit = screen.getByRole('button', { name: 'Open file' })
+    expect(screen.getByRole('radio', { name: 'Top-level' })).toHaveAttribute('aria-checked', 'true')
+    expect(submit).toBeDisabled()
+    fireEvent.click(submit)
+    expect(open).not.toHaveBeenCalled()
+    setWorkers([
+      online,
+      create(WorkerSchema, { id: 'worker', online: true }),
+    ])
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+    expect(open).toHaveBeenCalledExactlyOnceWith('/repo/README.md', 'all', 'worker', '/repo', expect.objectContaining({ parentTabId: undefined }))
+  })
+
   function renderFileDialog() {
     const [workingDir, setWorkingDir] = createSignal('')
     const [workerError, setWorkerError] = createSignal<string | null>(null)

@@ -239,7 +239,9 @@ describe('close-tile rendered outcome', () => {
     expect(renderedTileOf(state, 'X')).toBe('A_left')
 
     // Close the empty half. The parent undo-splits back to a LEAF.
-    applyBuiltOps(state, buildCloseTileOps(ctx, state, 'A_right'))
+    const promoted = new Map<string, string>()
+    applyBuiltOps(state, buildCloseTileOps(ctx, state, 'A_right', undefined, promoted))
+    expect(promoted.get('A_left')).toBe('A')
 
     const leaves = renderedLeaves(state, 'w1')
     expect(leaves, 'the split collapsed back to one tile').toHaveLength(1)

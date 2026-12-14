@@ -10,6 +10,7 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { openLocalDraft } from './helpers/localDraft'
 import { activeWorkspaceId, sidebarLeafIds, tabById, workspaceRow } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
@@ -39,6 +40,7 @@ test.describe('control CLI tab reveal', () => {
       await expect.poll(() => sidebarLeafIds(page, other), { message: 'the sidebar lists the new terminal' }).toContain(opened.id)
       expect(await activeWorkspaceId(page)).toBe(home)
 
+      const local = await openLocalDraft(page, 'Keep text during CLI reveal')
       await runCLI(cli, ['tab', 'reveal', opened.id])
 
       await expect(workspaceRow(page, other)).toHaveAttribute('data-active', 'true')
@@ -50,6 +52,13 @@ test.describe('control CLI tab reveal', () => {
 
       await expect(workspaceRow(page, home)).toHaveAttribute('data-active', 'true')
       await expect(tabById(page, authenticatedWorkspace.agentId)).toHaveAttribute('aria-selected', 'true')
+
+      // Revealing the same stored real key must clear an active draft override.
+      await local.getByRole('tab').click()
+      await expect(local.getByRole('tab')).toHaveAttribute('aria-selected', 'true')
+      await runCLI(cli, ['tab', 'reveal', authenticatedWorkspace.agentId])
+      await expect(tabById(page, authenticatedWorkspace.agentId)).toHaveAttribute('aria-selected', 'true')
+      await expect(local.getByRole('tab')).toHaveAttribute('aria-selected', 'false')
 
       // Negative guard: revealing an unknown tab ID must fail cleanly without changing active selection.
       await expect(runCLI(cli, ['tab', 'reveal', 'nonexistent-tab-id-e2e'])).rejects.toMatchObject({ code: 'not_found' })

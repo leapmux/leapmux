@@ -55,7 +55,7 @@ export function markTerminalExited(
   })
   if (!opts?.live)
     return
-  if (badgeDeps && isWorkspaceActiveTerminal(terminalId, badgeDeps.selection, badgeDeps.getActiveWorkspaceId, badgeDeps.view, badgeDeps.isDetachedOnScreen))
+  if (badgeDeps && isWorkspaceActiveTerminal(terminalId, badgeDeps.selection, badgeDeps.getActiveWorkspaceId, badgeDeps.view, badgeDeps.isDetachedOnScreen, badgeDeps.isTileCoveredByDraft))
     return
   recordTabAttentionEvent(metadata, terminalId, {
     kind: 'exit',
@@ -156,7 +156,7 @@ export function applyTerminalStatusChange(
         startupError: sc.startupError ?? '',
         startupMessage: '',
       })
-      if (liveFailure && (!badgeDeps || !isWorkspaceActiveTerminal(terminalId, badgeDeps.selection, badgeDeps.getActiveWorkspaceId, badgeDeps.view, badgeDeps.isDetachedOnScreen))) {
+      if (liveFailure && (!badgeDeps || !isWorkspaceActiveTerminal(terminalId, badgeDeps.selection, badgeDeps.getActiveWorkspaceId, badgeDeps.view, badgeDeps.isDetachedOnScreen, badgeDeps.isTileCoveredByDraft))) {
         recordTabAttentionEvent(metadata, terminalId, {
           kind: 'error',
           at: Date.now(),
@@ -181,6 +181,7 @@ function isWorkspaceActiveTerminal(
   // explicitly undefined (the proto convention), so the view param admits it.
   view?: { getTerminalTab: (id: string) => { tileId?: string | undefined, workspaceId?: string | undefined } | undefined },
   isDetachedOnScreen?: (terminalId: string) => boolean,
+  isTileCoveredByDraft?: (tileId: string) => boolean,
 ): boolean {
   // Asked FIRST, because a quake terminal has no tile and would otherwise
   // fall to the workspace-key branch below, which can never match an id that is
@@ -201,7 +202,9 @@ function isWorkspaceActiveTerminal(
         id: terminalId,
       },
       getActiveWorkspaceId(),
-      tileId => selection.activeKeyForTile(tileId),
+      tileId => (isTileCoveredByDraft?.(tileId)
+        ? null
+        : selection.activeKeyForTile(tileId)),
     )
   }
   // No tile placement yet — fall back to the workspace-active key.
@@ -213,6 +216,7 @@ export interface TerminalBadgeDeps {
   selection: TabSelectionStore
   getActiveWorkspaceId: () => string | null
   view?: { getTerminalTab: (id: string) => { tileId?: string | undefined, workspaceId?: string | undefined } | undefined }
+  isTileCoveredByDraft?: (tileId: string) => boolean
   /**
    * Whether a terminal with no tab is on screen: the quake shell behind an open
    * panel whose working directory the focused tab shares.
@@ -255,7 +259,7 @@ function terminalBadgeTabId(terminalId: string, deps: TerminalBadgeDeps): string
  * on-screen predicate. Both the bell and notification arms share this prelude.
  */
 function badgeTerminalIfNotOnScreen(terminalId: string, deps: TerminalBadgeDeps): boolean {
-  const active = isWorkspaceActiveTerminal(terminalId, deps.selection, deps.getActiveWorkspaceId, deps.view, deps.isDetachedOnScreen)
+  const active = isWorkspaceActiveTerminal(terminalId, deps.selection, deps.getActiveWorkspaceId, deps.view, deps.isDetachedOnScreen, deps.isTileCoveredByDraft)
   if (!active) {
     recordTabAttentionEvent(deps.metadata, terminalBadgeTabId(terminalId, deps), {
       kind: 'activity',

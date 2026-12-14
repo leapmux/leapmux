@@ -67,6 +67,23 @@ func TestOpenAgent_Validate_BranchNameSyntax(t *testing.T) {
 	assert.Zero(t, countAgentRows(t, svc), "no DB row on validation failure")
 }
 
+func TestOpenAgentRefusesMixedScratchIntent(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	for _, req := range []*leapmuxv1.OpenAgentRequest{
+		{WorkingDir: t.TempDir()}, {AdditionalDirs: []string{t.TempDir()}}, {CheckoutPinId: "pin"}, {GitSetup: createBranchSetup("x", "")},
+		{SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "session"}},
+		{SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}}},
+	} {
+		req.Scratch = true
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, req, w)
+		requireInvalidArgument(t, w)
+		require.Zero(t, countAgentRows(t, svc))
+	}
+	require.NoDirExists(t, filepath.Join(svc.DataDir, "scratch"))
+}
+
 func TestOpenAgent_Validate_WorkingDirNotGitRepo(t *testing.T) {
 	t.Parallel()
 

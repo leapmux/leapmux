@@ -1,3 +1,4 @@
+import type { DraftTabStore } from '~/stores/draftTabs.store'
 import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { Tab } from '~/stores/tab.types'
@@ -24,6 +25,7 @@ export interface UseFloatingWindowOpsArgs {
   floatingWindowStore: FloatingWindowStoreType
   view: TabView
   selection: TabSelectionStore
+  drafts?: DraftTabStore
 }
 
 export interface FloatingWindowOps {
@@ -34,7 +36,7 @@ export interface FloatingWindowOps {
 }
 
 export function useFloatingWindowOps(args: UseFloatingWindowOpsArgs): FloatingWindowOps {
-  const { layoutStore, floatingWindowStore, view, selection } = args
+  const { layoutStore, floatingWindowStore, view, selection, drafts } = args
   const tileMove = useTileMove({
     view,
     selection,
@@ -59,6 +61,7 @@ export function useFloatingWindowOps(args: UseFloatingWindowOpsArgs): FloatingWi
     // multiple tiles — a popped-out tab leaves a hole otherwise.
     if (sourceTileId
       && view.forTile(sourceTileId).length === 0
+      && !drafts?.hasLiveDraftsOnTile(sourceTileId)
       && layoutStore.hasMultipleTiles()) {
       layoutStore.closeTile(sourceTileId)
     }
@@ -80,9 +83,15 @@ export function useFloatingWindowOps(args: UseFloatingWindowOpsArgs): FloatingWi
     const tileId = layoutStore.focusedTileId()
     if (!tileId)
       return
-    const tab = selection.activeTabForTile(tileId)
-    if (!tab)
+    const active = selection.activeTabForTile(tileId)
+    const displayed = drafts
+      ? drafts.displayedItem(tileId, active, view.forTile(tileId))
+      : (active
+          ? { kind: 'crdt' as const, tab: active }
+          : undefined)
+    if (displayed?.kind !== 'crdt')
       return
+    const tab = displayed.tab
     if (floatingWindowStore.getWindowForTile(tileId))
       handleAttachTab(tab)
     else

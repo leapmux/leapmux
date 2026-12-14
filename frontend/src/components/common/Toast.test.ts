@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
-import { ACTION_TOAST_MS, dismissNotificationToast, NOTIFICATION_TOAST_MS, showInfoToast, showNotificationToast, showStickyWarnToast, showWarnToast, showWarnToastUnlessDisconnected, showWarnToastWithLoggedCause } from './Toast'
+import { ACTION_TOAST_MS, dismissNotificationToast, NOTIFICATION_TOAST_MS, showInfoToast, showNotificationToast, showStickyWarnToast, showWarningNotificationToast, showWarnToast, showWarnToastUnlessDisconnected, showWarnToastWithLoggedCause } from './Toast'
 
 // The toast host is a runtime global the design system installs; jsdom has no
 // such thing, so stand in for it and record what each helper asked for.
@@ -247,6 +247,34 @@ describe('showStickyWarnToast', () => {
   })
 })
 
+describe('showWarningNotificationToast', () => {
+  it('keeps a retry action available and lets it report another failure', () => {
+    const retry = vi.fn()
+    const content = {
+      id: 'pin:workspace',
+      title: 'Could not pin this checkout',
+      body: 'The Worker is unavailable.',
+      sourceTabTitle: undefined,
+      destination: { label: 'Retry pin', run: retry },
+    }
+    retry.mockImplementation(() => showWarningNotificationToast(content))
+    showWarningNotificationToast(content)
+
+    const first = shown[0]!
+    expect(first.duration).toBe(0)
+    expect(first.el.dataset.variant).toBe('danger')
+    expect(first.el.dataset.notificationId).toBe(content.id)
+    const action = first.el.querySelector<HTMLButtonElement>('[data-toast-action]')!
+    action.click()
+    action.click()
+
+    expect(retry).toHaveBeenCalledOnce()
+    expect(first.el).toHaveAttribute('data-exiting')
+    expect(shown).toHaveLength(2)
+    expect(shown[1]!.duration).toBe(0)
+  })
+})
+
 describe('showNotificationToast', () => {
   it('shows the title, the body and the tab that sent it', () => {
     showNotificationToast({ title: 'Build failed', body: 'error: 3 tests failed\nFAIL ./cli', sourceTabTitle: 'Builder' })
@@ -388,5 +416,54 @@ describe('a missing toast host', () => {
 
     expect(() => showWarnToast('a problem nobody will see')).not.toThrow()
     expect(shown).toHaveLength(0)
+  })
+})
+
+describe('showInfoToast dismiss handle and options', () => {
+  it('returns a dismiss handle, respects custom durationMs, ignores fading close clicks, and does not run onDismiss on action click', () => {
+    const run = vi.fn()
+    const onDismiss = vi.fn()
+    const dismiss = showInfoToast('Draft discarded', { label: 'Undo', run }, { durationMs: 5000, onDismiss })
+
+    expect(shown).toHaveLength(1)
+    expect(shown[0]!.duration).toBe(5000)
+
+    // Clicking action runs action.run() and marks exiting without firing onDismiss.
+    const actionBtn = shown[0]!.el.querySelector<HTMLButtonElement>('[data-toast-action]')!
+    actionBtn.click()
+    expect(run).toHaveBeenCalledOnce()
+    expect(onDismiss).not.toHaveBeenCalled()
+
+    // Clicking [data-close] on a fading toast must be ignored.
+    const closeBtn = shown[0]!.el.querySelector<HTMLButtonElement>('[data-close]')!
+    closeBtn.click()
+    expect(onDismiss).not.toHaveBeenCalled()
+
+    // Clicking [data-close] on an active toast fires onDismiss once.
+    const onDismiss2 = vi.fn()
+    showInfoToast('Draft discarded', {
+      label: 'Undo',
+      run: vi.fn(),
+    }, { durationMs: 5000, onDismiss: onDismiss2 })
+    const closeBtn2 = shown[1]!.el.querySelector<HTMLButtonElement>('[data-close]')!
+    closeBtn2.click()
+    closeBtn2.click()
+    expect(onDismiss2).toHaveBeenCalledOnce()
+
+    // Returned dismiss() marks an active toast exiting without firing onDismiss.
+    const onDismiss3 = vi.fn()
+    const dismiss3 = showInfoToast('Draft discarded', {
+      label: 'Undo',
+      run: vi.fn(),
+    }, { durationMs: 5000, onDismiss: onDismiss3 })
+    dismiss3()
+    expect(shown[2]!.el).toHaveAttribute('data-exiting')
+    expect(onDismiss3).not.toHaveBeenCalled()
+
+    // Missing window.ot returns a safe no-op handle.
+    vi.stubGlobal('ot', undefined)
+    const noop = showInfoToast('Missing host')
+    expect(() => noop()).not.toThrow()
+    expect(() => dismiss()).not.toThrow()
   })
 })

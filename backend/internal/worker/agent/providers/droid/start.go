@@ -16,13 +16,37 @@ import (
 
 	"github.com/coder/quartz"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog launches `droid exec`, runs `initialize_session` to read the
+// live model and effort catalog, and exits without applying launch auto-effort
+// mutations.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	registration := Registration()
+	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	if err != nil {
+		return nil, err
+	}
+	a, err := startProcess(ctx, opts, agent.NewProbeProviderServices(), droidLaunch{spec: spec, shutdownGrace: registration.ShutdownGrace})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		a.Stop()
+		_ = a.Wait()
+	}()
+	return a.OptionGroups(), nil
+}
 
 // droidDisableAutoUpdateEnv turns off the update that Droid starts from its TUI,
 // its daemon and `droid update`: a download that replaces its own executable.

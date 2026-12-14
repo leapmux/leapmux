@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 
 	"github.com/leapmux/leapmux/internal/util/panicsafe"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -187,6 +188,7 @@ type SubmitInput struct {
 	// the same cross-machine reach service.WorkerReachAuthorizer refuses one
 	// layer over.
 	WorkerScope             func(workerID string) bool
+	CanEditCheckoutPins     bool
 	CanCloseArtifactViewers bool
 	TabAuthorization        *TabSubmitAuthorization
 	Internal                bool
@@ -1142,10 +1144,13 @@ func materializedFromState(state *leapmuxv1.UserCrdtState, filter SubscriberFilt
 		if !filter.IsAllowed(wsID) {
 			continue
 		}
-		out.Workspaces[wsID] = &leapmuxv1.WorkspaceContentsRecord{
-			WorkspaceId: ws.GetWorkspaceId(),
-			RootNodeId:  ws.GetRootNodeId(),
+		record := proto.CloneOf(ws)
+		for pinID, pin := range record.GetPins() {
+			if !HLCIsZero(pin.GetRemovedAt()) {
+				delete(record.Pins, pinID)
+			}
 		}
+		out.Workspaces[wsID] = record
 	}
 	for id, n := range state.GetNodes() {
 		if !HLCIsZero(n.GetTombstoneAt()) {
@@ -1281,6 +1286,15 @@ func (m *Manager) processBatch(ctx context.Context, in SubmitInput, batch *leapm
 		return rejectBatch(batch, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, ""), nil
 	}
 
+	if hasPinEdit(batch) {
+		if !in.CanEditCheckoutPins || !m.owner.Matches(in.PrincipalID) {
+			return rejectBatch(batch, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_FORBIDDEN_WORKSPACE, ""), nil
+		}
+		if !validPinBatch(batch) {
+			return rejectBatch(batch, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, ""), nil
+		}
+	}
+
 	// 2. Dedup by batch_id. With per-batch rows, a retry either fully
 	//    hits (same body, same principal, return cached canonical HLCs)
 	//    or misses; partial-hit no longer exists.
@@ -1348,6 +1362,9 @@ func (m *Manager) processBatch(ctx context.Context, in SubmitInput, batch *leapm
 	// 11. Commit: journal + tab index + state advance, all in one tx.
 	closePlacements, err := m.commit(ctx, in, batch, working, res)
 	if err != nil {
+		if errors.Is(err, ErrPinUnavailable) {
+			return rejectBatch(batch, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, ""), nil
+		}
 		if errors.Is(err, ErrArtifactViewerDenied) {
 			return rejectBatch(batch, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_FORBIDDEN_WORKSPACE, ""), nil
 		}

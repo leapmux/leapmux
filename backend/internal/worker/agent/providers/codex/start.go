@@ -4,9 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -77,6 +80,30 @@ var codexOptedOutNotificationMethods = []string{
 }
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog launches `codex app-server`, runs `initialize` + `model/list` +
+// permission discovery, and exits without calling `thread/start` so no empty
+// Codex session rollout is created.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	a, cleanup, modelCatalog, _, err := connectCodex(ctx, opts, agent.NewProbeProviderServices())
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	models := <-modelCatalog
+	if len(models) == 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("codex model discovery returned no models")
+	}
+	a.Mu.Lock()
+	a.availableModels = models
+	a.reconcileModelCatalog()
+	a.Mu.Unlock()
+	return a.OptionGroups(), nil
+}
 
 // codexInitializeParams builds the `initialize` request: the client identity
 // and the capabilities the worker opts into or out of.
@@ -92,105 +119,11 @@ func codexInitializeParams() map[string]interface{} {
 
 // Start starts a Codex agent process and performs the JSON-RPC handshake.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	if err := opts.ValidateSessionSource(); err != nil {
-		cancel()
-		return nil, err
-	}
-
-	// Codex doesn't have third-party provider detection or model/effort
-	// conditional args, so we pass empty modelEffortArgs for a simple command.
-	registration := Registration()
-	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
-		Shell:        opts.Shell,
-		LoginShell:   opts.LoginShell,
-		Launch:       launchSpec,
-		StripEnvKeys: []string{"CODEX_CI"},
-		// Enable the features that LeapMux requires for each app-server process.
-		// Code mode interruption must cancel nested tools as well as the model turn.
-		BaseArgs:   codexBaseArgs(),
-		WorkingDir: opts.WorkingDir,
-	})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	cmd := prepared.Cmd
-
-	cmd.Env = envutil.FilterEnv(cmd.Environ(), "CODEX_CI", "CODEX_THREAD_ID")
-	if opts.LoginShell {
-		cmd.Env = append(cmd.Env, "CODEX_CI=1")
-	}
-	cmd.Env = providerkit.FinalizeAgentEnv(cmd.Env, opts)
-
-	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
+	a, cleanup, modelCatalog, permissions, err := connectCodex(ctx, opts, sink)
 	if err != nil {
 		return nil, err
 	}
-	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
-
-	// Every setting that the reader reads is set here, before the reader starts. The
-	// reader reads the permission settings to decide a standing approval, so a write
-	// after `go ReadOutputLoop` would race it.
-	a := &Agent{
-		JSONRPCProcess:    providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "codex", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)},
-		model:             opts.Model(),
-		effort:            opts.Effort(),
-		workingDir:        opts.WorkingDir,
-		sink:              sink,
-		permissionMode:    cmp.Or(opts.PermissionMode(), DefaultPermissionMode),
-		permissionProfile: cmp.Or(opts.Options[contracts.CodexOptionPermissionProfile], contracts.CodexOptionDefaultPermissionProfile),
-		collaborationMode: cmp.Or(opts.Options[contracts.CodexOptionCollaborationMode], contracts.CodexOptionDefaultCollaborationMode),
-		serviceTier:       cmp.Or(opts.Options[contracts.CodexOptionServiceTier], contracts.CodexOptionDefaultServiceTier),
-	}
-	a.sink = agent.NewModelProgressResetSink(a.sink)
-
-	if err := a.StartCmd(); err != nil {
-		return nil, err
-	}
-
-	// Drain stderr in background.
-	a.DrainStderr(stderrPipe)
-
-	// Read stdout JSONL in background.
-	scanner := a.NewOutputScanner(stdout)
-	go a.ReadOutputLoop(scanner, a.handleOutput)
-
-	cleanup := func() {
-		a.Stop()
-		_ = a.Wait()
-	}
-
 	timeout := opts.EffectiveStartupTimeout()
-
-	// 1. Send "initialize" request.
-	initParams, err := json.Marshal(codexInitializeParams())
-	if err != nil {
-		cleanup()
-		return nil, fmt.Errorf("marshal initialize params: %w", err)
-	}
-	if _, err := a.SendRequest("initialize", json.RawMessage(initParams), timeout); err != nil {
-		cleanup()
-		return nil, a.FormatStartupError("initialize", err)
-	}
-
-	// 2. Send "initialized" notification.
-	if err := a.SendNotification("initialized", nil); err != nil {
-		cleanup()
-		return nil, a.FormatStartupError("initialized notification", err)
-	}
-	// Model discovery needs no thread. Its result can arrive during permission discovery or the thread handshake.
-	modelCatalog := make(chan []*agent.ModelInfo, 1)
-	go func() { modelCatalog <- a.queryAvailableModels(timeout) }()
-
-	// 3. Learn which permission profiles and modes Codex allows, and settle the stored
-	// values against them before thread/start sends them.
-	permissions := a.discoverPermissions(opts.WorkingDir, timeout)
 	a.Mu.Lock()
 	presetErr := opts.CheckRequiredPermissionPreset(a.selectablePermissionValueLocked(permissions))
 	a.Mu.Unlock()
@@ -287,6 +220,112 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.publishSettings()
 
 	return a, nil
+}
+
+// connectCodex launches `codex app-server`, runs `initialize`/`initialized`,
+// starts `model/list`, and discovers allowed permissions without opening a thread.
+func connectCodex(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (*Agent, func(), <-chan []*agent.ModelInfo, codexPermissionSettings, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	if err := opts.ValidateSessionSource(); err != nil {
+		cancel()
+		return nil, nil, nil, codexPermissionSettings{}, err
+	}
+
+	// Codex doesn't have third-party provider detection or model/effort
+	// conditional args, so we pass empty modelEffortArgs for a simple command.
+	registration := Registration()
+	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	if err != nil {
+		cancel()
+		return nil, nil, nil, codexPermissionSettings{}, err
+	}
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
+		Shell:        opts.Shell,
+		LoginShell:   opts.LoginShell,
+		Launch:       launchSpec,
+		StripEnvKeys: []string{"CODEX_CI"},
+		// Enable the features that LeapMux requires for each app-server process.
+		// Code mode interruption must cancel nested tools as well as the model turn.
+		BaseArgs:   codexBaseArgs(),
+		WorkingDir: opts.WorkingDir,
+	})
+	if err != nil {
+		cancel()
+		return nil, nil, nil, codexPermissionSettings{}, err
+	}
+	cmd := prepared.Cmd
+
+	cmd.Env = envutil.FilterEnv(cmd.Environ(), "CODEX_CI", "CODEX_THREAD_ID")
+	if opts.LoginShell {
+		cmd.Env = append(cmd.Env, "CODEX_CI=1")
+	}
+	cmd.Env = providerkit.FinalizeAgentEnv(cmd.Env, opts)
+
+	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
+	if err != nil {
+		return nil, nil, nil, codexPermissionSettings{}, err
+	}
+	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
+
+	// Every setting that the reader reads is set here, before the reader starts. The
+	// reader reads the permission settings to decide a standing approval, so a write
+	// after `go ReadOutputLoop` would race it.
+	a := &Agent{
+		JSONRPCProcess:    providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "codex", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)},
+		model:             opts.Model(),
+		effort:            opts.Effort(),
+		workingDir:        opts.WorkingDir,
+		additionalDirs:    slices.Clone(opts.AdditionalDirs),
+		sink:              sink,
+		permissionMode:    cmp.Or(opts.PermissionMode(), DefaultPermissionMode),
+		permissionProfile: cmp.Or(opts.Options[contracts.CodexOptionPermissionProfile], contracts.CodexOptionDefaultPermissionProfile),
+		collaborationMode: cmp.Or(opts.Options[contracts.CodexOptionCollaborationMode], contracts.CodexOptionDefaultCollaborationMode),
+		serviceTier:       cmp.Or(opts.Options[contracts.CodexOptionServiceTier], contracts.CodexOptionDefaultServiceTier),
+	}
+	a.sink = agent.NewModelProgressResetSink(a.sink)
+
+	if err := a.StartCmd(); err != nil {
+		return nil, nil, nil, codexPermissionSettings{}, err
+	}
+
+	// Drain stderr in background.
+	a.DrainStderr(stderrPipe)
+
+	// Read stdout JSONL in background.
+	scanner := a.NewOutputScanner(stdout)
+	go a.ReadOutputLoop(scanner, a.handleOutput)
+
+	cleanup := func() {
+		a.Stop()
+		_ = a.Wait()
+	}
+
+	timeout := opts.EffectiveStartupTimeout()
+
+	// 1. Send "initialize" request.
+	initParams, err := json.Marshal(codexInitializeParams())
+	if err != nil {
+		cleanup()
+		return nil, nil, nil, codexPermissionSettings{}, fmt.Errorf("marshal initialize params: %w", err)
+	}
+	if _, err := a.SendRequest("initialize", json.RawMessage(initParams), timeout); err != nil {
+		cleanup()
+		return nil, nil, nil, codexPermissionSettings{}, a.FormatStartupError("initialize", err)
+	}
+
+	// 2. Send "initialized" notification.
+	if err := a.SendNotification("initialized", nil); err != nil {
+		cleanup()
+		return nil, nil, nil, codexPermissionSettings{}, a.FormatStartupError("initialized notification", err)
+	}
+	// Model discovery needs no thread. Its result can arrive during permission discovery or the thread handshake.
+	modelCatalog := make(chan []*agent.ModelInfo, 1)
+	go func() { modelCatalog <- a.queryAvailableModels(timeout) }()
+
+	// 3. Learn which permission profiles and modes Codex allows, and settle the stored
+	// values against them before thread/start sends them.
+	permissions := a.discoverPermissions(opts.WorkingDir, timeout)
+	return a, cleanup, modelCatalog, permissions, nil
 }
 
 // codexBaseArgs launches one independently owned app-server process per

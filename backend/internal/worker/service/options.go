@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -229,4 +231,52 @@ func parseOptionGroups(raw string) []*leapmuxv1.AvailableOptionGroup {
 // marshalOptionGroups (protojson) emits.
 func optionGroupsEqual(a, b []*leapmuxv1.AvailableOptionGroup) bool {
 	return agent.OptionGroupSetEqualExact(a, b)
+}
+
+// recordProviderOptionCatalog sanitizes and saves the latest live option-group
+// catalog for provider on a best-effort basis so ListAvailableProviders can
+// serve learned models and option axes before an agent starts.
+func recordProviderOptionCatalog(ctx context.Context, queries *db.Queries, registry *agent.Registry, provider leapmuxv1.AgentProvider, groups []*leapmuxv1.AvailableOptionGroup) {
+	if queries == nil || registry == nil || provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || len(groups) == 0 {
+		return
+	}
+	sanitized := registry.SanitizeProviderOptionCatalog(provider, groups)
+	persistSanitizedProviderOptionCatalog(ctx, queries, provider, sanitized)
+}
+
+func persistSanitizedProviderOptionCatalog(ctx context.Context, queries *db.Queries, provider leapmuxv1.AgentProvider, sanitized []*leapmuxv1.AvailableOptionGroup) {
+	if queries == nil || provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || len(sanitized) == 0 {
+		return
+	}
+	catalog, err := marshalOptionGroups(sanitized)
+	if err != nil || catalog == "" || catalog == "[]" {
+		if err != nil {
+			slog.Warn("failed to marshal provider option-group catalog", "provider", provider, "error", err)
+		}
+		return
+	}
+	if err := queries.UpsertProviderOptionCatalog(ctx, db.UpsertProviderOptionCatalogParams{
+		AgentProvider: provider,
+		OptionGroups:  catalog,
+	}); err != nil {
+		slog.Warn("failed to persist provider option-group catalog", "provider", provider, "error", err)
+	}
+}
+
+func loadCachedProviderOptionCatalogs(ctx context.Context, queries *db.Queries) map[leapmuxv1.AgentProvider][]*leapmuxv1.AvailableOptionGroup {
+	cached := map[leapmuxv1.AgentProvider][]*leapmuxv1.AvailableOptionGroup{}
+	if queries == nil {
+		return cached
+	}
+	rows, err := queries.ListProviderOptionCatalogs(ctx)
+	if err != nil {
+		slog.Warn("failed to load cached provider option catalogs; falling back to static defaults", "error", err)
+		return cached
+	}
+	for _, row := range rows {
+		if groups := parseOptionGroups(row.OptionGroups); len(groups) > 0 {
+			cached[row.AgentProvider] = groups
+		}
+	}
+	return cached
 }

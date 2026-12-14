@@ -39,6 +39,7 @@ export type WorkerDialogPathInfoOptions
        * exclusive with `seed` — see the union doc above.
        */
       remapWorktreeRoot: true
+      canRemapWorktreeRoot?: () => boolean
       seed?: never
     }
 
@@ -91,7 +92,12 @@ export function useWorkerDialog(options: UseWorkerDialogOptions = {}) {
   const pi = options.pathInfo
   const pathInfo = useGitPathInfo(worker.workerId, worker.workingDir, {
     ...(pi?.remapWorktreeRoot === true
-      ? { remapWorktreeRoot: worker.setWorkingDir }
+      ? {
+          remapWorktreeRoot: (root: string) => {
+            if (pi.canRemapWorktreeRoot?.() ?? !options.worker?.exact)
+              worker.setWorkingDir(root)
+          },
+        }
       : {}),
     ...(pi?.seed !== undefined
       ? { seed: pi.seed }

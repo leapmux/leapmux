@@ -8,14 +8,16 @@ import { openPreferencesAs, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm, focusActiveTerminal, getTerminalRows, getTerminalText, terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { agentTabs, getBrowserPrefValue, openPreferencesDialog, openTerminalViaUI, setInitialBrowserPref, sidebarLeaves, terminalTabs, visibleOnly } from './helpers/ui'
+import { agentTabs, createAndReopenEmptyWorkspace, getBrowserPrefValue, openAppAs, openPreferencesDialog, openTerminalLauncher, openTerminalViaUI, setInitialBrowserPref, setWorkingDir, sidebarLeaves, terminalTabs, visibleOnly } from './helpers/ui'
 import { listTerminalsViaAPI, waitForTerminalExitViaAPI, waitForWorkerTabTitle } from './helpers/workerTabs'
 
 /** The notice that the Worker writes after a shell exits with code 0, through its closing bracket. */
 const EXITED_NOTICE = '[Terminal process exited (0) - Press Enter to restart]'
 
 test.describe('Terminal', () => {
-  test('applies the device font size to open and new terminals and clears the override', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  test('applies the device font size to open and new terminals and clears the override', async ({ page, leapmuxServer }) => {
+    await openAppAs(page, leapmuxServer.adminToken)
+    await createAndReopenEmptyWorkspace(page, 'Terminal font size')
     const dialog = page.getByRole('dialog', { name: 'Preferences' })
     await openPreferencesDialog(page, 'terminal')
     await expect(dialog.getByTestId('scope-chip-terminal.fontSize')).toHaveText('Account default')
@@ -30,8 +32,13 @@ test.describe('Terminal', () => {
     await dialog.getByRole('radio', { name: 'Canvas', exact: true }).click()
     await dialog.getByLabel('Close').click()
 
-    const terminalId = await openTerminalViaUI(page)
+    const launcher = await openTerminalLauncher(page)
+    await setWorkingDir(page, leapmuxServer.dataDir)
+    await launcher.getByTestId('launch-terminal').click()
     await waitForTerminalReady(page)
+    const terminalId = await terminalTabs(page).first().getAttribute('data-tab-id')
+    if (!terminalId)
+      throw new Error('The open terminal has no ID.')
     await typeInTerminal(page, 'echo FONT_SIZE_""MARKER')
     await waitForTerminalText(page, 'FONT_SIZE_MARKER')
     const rows = activeXterm(page).locator('.xterm-rows')

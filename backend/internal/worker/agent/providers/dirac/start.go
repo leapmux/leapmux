@@ -10,6 +10,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envprobe"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -26,6 +27,32 @@ const diracNoAutoUpdateEnv = "DIRAC_NO_AUTO_UPDATE=1"
 // Dirac uses each exported value exactly as the shell passes it to Node.
 var diracProfileProbe = envprobe.Request{
 	PathVariables: map[string]string{"DIRAC_DIR": "", "HOME": "", "USERPROFILE": ""},
+}
+
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog runs a Dirac ACP initialize + session/new handshake to read its
+// live model and option groups without applying startup mode mutations.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
+		Registration: Registration(),
+		ProviderName: "dirac",
+		BaseArgs:     []string{"--acp"},
+		PinnedEnv:    []string{diracNoAutoUpdateEnv},
+		ObserveEnvironment: &shellwrap.ObservationRequest{
+			PathVariables: diracProfileProbe.PathVariables,
+		},
+		NewAgent: func() *Agent {
+			return &Agent{root: diracHome(agent.StoredSessionQuery{HomeDir: opts.HomeDir})}
+		},
+		Base: func(a *Agent) *acp.Base { return &a.Base },
+		Configure: func(_ *Agent, _ agent.ProviderServices) acp.Hooks {
+			return acp.Hooks{
+				ModeChannel:    acp.ModeChannelPermissionMode,
+				EffortConfigID: contracts.DiracConfigReasoningEffort,
+			}
+		},
+	}, contracts.DiracModeAct)
 }
 
 // Start starts a Dirac ACP process and performs the handshake.
@@ -89,6 +116,7 @@ func (a *Agent) configure(clock quartz.Clock) acp.Hooks {
 		AdvertisedSteerMethod: func(response []byte) string {
 			return diracAdvertisedSteerMethod(response)
 		},
+		DeferredTool:           deferredPlan,
 		PromptParams:           diracPromptParams,
 		ExtraMethod:            a.handleExtraMethod,
 		SessionMetadataHandler: a.observeDiracNotice,

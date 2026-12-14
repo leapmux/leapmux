@@ -3,25 +3,14 @@ import type { FileAttachment, PendingAttachmentFile } from './attachments'
 import type { AttachmentCapabilities } from './providers/registry'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
-import { showWarnToast } from '~/components/common/Toast'
-import { formatBytes } from '~/lib/formatBytes'
+import { createAttachmentIngestion } from './attachmentIngestion'
 import {
   buildAcceptAttribute,
   clearAttachments,
-  collectDroppedAttachmentFiles,
-  describeUnsupportedAttachment,
   getAttachments,
-  inferAttachmentDetails,
-  isAttachmentSupported,
-  MAX_TOTAL_ATTACHMENT_SIZE,
-  nextPastedImageName,
-  readFileAsAttachment,
   setAttachments as setAttachmentsCache,
-  totalAttachmentSize,
 } from './attachments'
 import { providerFor } from './providers/registry'
-
-const ATTACHMENT_SIZE_WARNING = `One message accepts at most ${formatBytes(MAX_TOTAL_ATTACHMENT_SIZE)} of text and attachments`
 
 export interface UseChatAttachmentsOptions {
   agentId: Accessor<string>
@@ -96,91 +85,14 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
     return true
   }
 
-  const readFiles = async (
-    files: FileList | File[] | PendingAttachmentFile[],
-    draft: ReturnType<typeof captureDraft>,
-    options: { isPastedImage?: boolean | undefined, sizeLimitHit?: boolean },
-  ): Promise<number> => {
-    if (!ownsDraft(draft))
-      return 0
-    let currentSize = totalAttachmentSize(attachments())
-
-    const accepted: FileAttachment[] = []
-    const rejectionReasons = new Map<string, number>()
-    let sizeLimitHit = options.sizeLimitHit ?? false
-    // Read files in sequence to avoid a burst of I/O under the 10 MiB cap.
-    for (const item of [...files]) {
-      if (!ownsDraft(draft))
-        return 0
-      const file = item instanceof File
-        ? item
-        : item.file
-      if (currentSize + file.size > MAX_TOTAL_ATTACHMENT_SIZE) {
-        sizeLimitHit = true
-        break
-      }
-      const filename = options.isPastedImage
-        ? `${nextPastedImageName(draft.key)}.${file.type.split('/')[1] || 'png'}`
-        : (item instanceof File
-            ? undefined
-            : item.filename)
-      let attachment: FileAttachment
-      try {
-        attachment = await readFileAsAttachment(file, filename)
-      }
-      catch {
-        if (!ownsDraft(draft))
-          return 0
-        const reason = `Could not read attachment "${filename ?? file.name}"`
-        rejectionReasons.set(reason, (rejectionReasons.get(reason) ?? 0) + 1)
-        continue
-      }
-      if (!ownsDraft(draft))
-        return 0
-      const details = inferAttachmentDetails(attachment.filename, attachment.mimeType, attachment.data)
-      if (!isAttachmentSupported(details.kind, draft.capabilities, details.mimeType)) {
-        const reason = describeUnsupportedAttachment(details.kind, draft.providerLabel, draft.capabilities)
-        rejectionReasons.set(reason, (rejectionReasons.get(reason) ?? 0) + 1)
-        continue
-      }
-      accepted.push(attachment)
-      currentSize += file.size
-    }
-
-    if (!ownsDraft(draft))
-      return 0
-    // Another selection or removal can finish while these files are read.
-    // Commit against the current draft and check its aggregate size again.
-    const currentAttachments = attachments()
-    currentSize = totalAttachmentSize(currentAttachments)
-    const additions: FileAttachment[] = []
-    for (const attachment of accepted) {
-      if (currentSize + attachment.size > MAX_TOTAL_ATTACHMENT_SIZE) {
-        sizeLimitHit = true
-        break
-      }
-      additions.push(attachment)
-      currentSize += attachment.size
-    }
-    if (additions.length > 0 && !writeAttachments([
-      ...currentAttachments,
-      ...additions,
-    ], draft)) {
-      return 0
-    }
-
-    for (const [reason, count] of rejectionReasons) {
-      showWarnToast(count === 1
-        ? reason
-        : `${reason} (${count} files)`)
-    }
-    if (sizeLimitHit)
-      showWarnToast(ATTACHMENT_SIZE_WARNING)
-
-    return additions.length
-  }
-
-  const addFiles = (files: FileList | File[] | PendingAttachmentFile[], isPastedImage?: boolean) => readFiles(files, captureDraft(), { isPastedImage })
+  const { addFiles, addDroppedDataTransfer } = createAttachmentIngestion({
+    attachments,
+    capture: captureDraft,
+    owns: ownsDraft,
+    write: writeAttachments,
+    capabilities: draft => draft.capabilities,
+    providerLabel: draft => draft.providerLabel,
+  })
 
   const removeAttachment = (id: string) => {
     const updated = attachments().filter(a => a.id !== id)
@@ -207,33 +119,6 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
       addFiles(input.files)
       input.value = ''
     }
-  }
-
-  const addDroppedDataTransfer = async (dataTransfer: DataTransfer): Promise<number> => {
-    const draft = captureDraft()
-    if (!ownsDraft(draft))
-      return 0
-    let collected: Awaited<ReturnType<typeof collectDroppedAttachmentFiles>>
-    try {
-      collected = await collectDroppedAttachmentFiles(dataTransfer, totalAttachmentSize(attachments()))
-    }
-    catch {
-      if (ownsDraft(draft))
-        showWarnToast('Could not read the dropped files')
-      return 0
-    }
-    if (!ownsDraft(draft))
-      return 0
-    const { files, sizeLimitHit, failures } = collected
-    if (failures.length > 0) {
-      const paths = failures.flatMap(failure => failure.path === undefined
-        ? []
-        : [failure.path])
-      showWarnToast(`Could not read the dropped files${paths.length > 0
-        ? `: ${paths.join(', ')}`
-        : ''}`)
-    }
-    return readFiles(files, draft, { sizeLimitHit })
   }
 
   return {

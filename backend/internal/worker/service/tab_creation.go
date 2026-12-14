@@ -124,15 +124,16 @@ func (creationResponse) MaxPayloadBudget() int                              { re
 func (creationResponse) BindStream(channel.StreamController) (func(), bool) { return nil, false }
 
 type creationOperation struct {
-	coordinator *tabCreationCoordinator
-	caller      channel.Caller
-	request     proto.Message
-	publication *leapmuxv1.TabPublication
-	hash        []byte
-	record      *db.TabCreation
-	runtime     creationRuntime
-	admission   *creationStartupAdmission
-	persisted   bool
+	commitAttempted bool
+	coordinator     *tabCreationCoordinator
+	caller          channel.Caller
+	request         proto.Message
+	publication     *leapmuxv1.TabPublication
+	hash            []byte
+	record          *db.TabCreation
+	runtime         creationRuntime
+	admission       *creationStartupAdmission
+	persisted       bool
 }
 
 func (op *creationOperation) key() creationKey {
@@ -277,7 +278,13 @@ func (op *creationOperation) persistLocked(runtime creationRuntime, write func(c
 	}); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	// A failed Commit can still have made the inventory durable.
+	op.commitAttempted = true
+	commit := svc.commitCreationFn
+	if commit == nil {
+		commit = (*sql.Tx).Commit
+	}
+	if err := commit(tx); err != nil {
 		return err
 	}
 	op.persisted = true

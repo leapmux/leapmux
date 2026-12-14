@@ -36,6 +36,9 @@ type FamilySpec struct {
 	// only at start. The start pins them as it pins the flags above. An error
 	// refuses the start. It may be nil.
 	LaunchEnv func(opts agent.Options) ([]string, error)
+	// SkipQuestionBridge omits starting the daemon question-bridge scanner
+	// after handshake. Catalog probes set this to avoid background polling.
+	SkipQuestionBridge bool
 }
 
 // StartFamily starts one member of the OpenCode family and performs the
@@ -80,9 +83,11 @@ func StartFamily[T any](
 		},
 		AfterHandshake: func(a *T, handshake *acp.SessionResult, opts agent.Options) error {
 			f := family(a)
-			// The launched process is the shell, which a POSIX shell replaces with the
-			// daemon and PowerShell does not. Discovery walks below it for that case.
-			f.Questions.Begin(f.Context(), f.Clock(), f.AgentID(), f.Cmd().Process.Pid)
+			if !spec.SkipQuestionBridge {
+				// The launched process is the shell, which a POSIX shell replaces with the
+				// daemon and PowerShell does not. Discovery walks below it for that case.
+				f.Questions.Begin(f.Context(), f.Clock(), f.AgentID(), f.Cmd().Process.Pid)
+			}
 			return f.ApplyPrimaryAgentStartup(handshake, opts, spec.DefaultPrimaryAgent)
 		},
 	})

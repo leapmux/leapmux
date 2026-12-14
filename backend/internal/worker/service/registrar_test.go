@@ -545,3 +545,23 @@ func TestRegisterOwnerGuardedStream_InvalidPayloadAnswersStreamError(t *testing.
 	assert.Equal(t, "invalid request", frames[0].GetError().GetMessage())
 	assert.False(t, called, "the handler must never see a request that failed to decode")
 }
+
+func TestPrivateLocationLogs(t *testing.T) {
+	logs := testutil.CaptureDefaultLogger(t)
+	svc, _, _ := setupTestService(t)
+	d := channel.NewDispatcher()
+	o := newRegistrar(d, svc).ownerOnly()
+	const marker = "/private/location/marker"
+	for _, method := range []string{leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure, leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure} {
+		registerOwnerGuarded(o, method, dispatchPlain, func(_ context.Context, _ channel.Caller, r *leapmuxv1.PrepareCheckoutPinRequest, sender channel.ResponseWriter) {
+			require.Equal(t, marker, r.Path)
+			sendProtoResponse(sender, &leapmuxv1.ListScratchFoldersResponse{Folders: []*leapmuxv1.ScratchFolder{{Path: marker}}})
+		})
+		w := newTestWriter()
+		dispatch(d, method, &leapmuxv1.PrepareCheckoutPinRequest{Path: marker}, w)
+		requireNoRejection(t, w)
+		require.Contains(t, string(w.responsesSnapshot()[0].GetPayload()), marker)
+		require.Contains(t, logs.String(), method)
+		require.NotContains(t, logs.String(), marker)
+	}
+}

@@ -3,7 +3,8 @@ import type { ManagedSshHost } from '~/api/sshHosts'
 import type { LoadingMenuOption } from '~/components/common/LoadingMenu'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
-import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import Monitor from 'lucide-solid/icons/monitor'
+import { createMemo, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { LabeledField } from '~/components/common/LabeledField'
 import { LoadingMenu } from '~/components/common/LoadingMenu'
@@ -29,6 +30,8 @@ import {
 } from '~/lib/sshGateways'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { ContextChipMenu } from './ContextChipMenu'
+import * as contextCss from './LauncherContextBar.css'
 
 const SSH_CONNECT_NEW = '__ssh_connect_new__'
 export const SSH_CONNECT_PREFIX = '__ssh_connect__:'
@@ -84,10 +87,13 @@ export interface WorkerSelectorState {
 
 interface WorkerSelectorProps {
   state: WorkerSelectorState
+  variant?: 'field' | 'chip'
+  onClose?: () => void
 }
 
 export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
   const registry = useWorkerRegistry()
+  const sshErrorId = createUniqueId()
   let disposed = false
   onCleanup(() => {
     disposed = true
@@ -300,41 +306,103 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     props.state.setWorkerId(value)
   }
 
+  const chipLabel = createMemo(() => {
+    if (!workersLoaded())
+      return 'Loading workers…'
+    const id = props.state.workerId()
+    if (!id) {
+      return props.state.workers().length === 0
+        ? 'No workers online'
+        : 'Select a worker'
+    }
+    const info = workerInfoStore.workerInfo(id)
+    const sshHost = sshHostByWorkerId().get(id)?.host
+    return sshHost?.config?.displayName || info?.name || sshHost?.config?.target || id
+  })
+
   return (
     <>
-      <LabeledField
-        label="Worker"
-        actions={<RefreshButton onClick={props.state.refreshWorkers} disabled={props.state.workersRefreshing()} title="Refresh workers" />}
-        error={sshError()}
-        errorId="worker-selector-ssh-error"
+      <Show
+        when={props.variant === 'chip'}
+        fallback={(
+          <LabeledField
+            label="Worker"
+            actions={<RefreshButton onClick={props.state.refreshWorkers} loading={props.state.workersRefreshing()} title="Refresh workers" />}
+            error={sshError()}
+            errorId={sshErrorId}
+          >
+            <LoadingMenu
+              ariaLabel="Worker"
+              value={props.state.workerId()}
+              onChange={handleChange}
+              {...(!workersLoaded()
+                ? { loadingLabel: 'Loading workers...' }
+                : {})}
+              emptyLabel="No workers online"
+              placeholder="Select a worker"
+              options={options()}
+              onOpen={() => props.state.prefetchOnlineWorkerInfos()}
+              data-testid="worker-select-menu"
+            />
+            <Show when={connectingEntry()}>
+              {entry => (
+                <div data-testid="worker-selector-ssh-connecting">
+                  <Spinner size="xs" />
+                  {' '}
+                  {sshConnect.waitingHubOnline()
+                    ? 'Waiting for remote Worker to come online...'
+                    : formatSshProgress(entry().host, `Connecting to ${sshHostDisplayName(entry().host)}...`)}
+                </div>
+              )}
+            </Show>
+          </LabeledField>
+        )}
       >
-        <LoadingMenu
-          ariaLabel="Worker"
-          value={props.state.workerId()}
-          onChange={handleChange}
-          {...(!workersLoaded()
-            ? { loadingLabel: 'Loading workers...' }
-            : {})}
-          emptyLabel="No workers online"
-          placeholder="Select a worker"
-          options={options()}
-          onOpen={() => props.state.prefetchOnlineWorkerInfos()}
-          data-testid="worker-select-menu"
-        />
-        <Show when={connectingEntry()}>
-          {entry => (
-            <div data-testid="worker-selector-ssh-connecting">
-              <Spinner size="xs" />
-              {' '}
-              {sshConnect.waitingHubOnline()
-                ? 'Waiting for remote Worker to come online...'
-                : formatSshProgress(entry().host, `Connecting to ${sshHostDisplayName(entry().host)}...`)}
-            </div>
-          )}
-        </Show>
-      </LabeledField>
+        <div class={contextCss.chipSection}>
+          <ContextChipMenu
+            label="Worker"
+            icon={Monitor}
+            chipLabel={chipLabel()}
+            value={props.state.workerId()}
+            options={options()}
+            emptyLabel={workersLoaded()
+              ? 'No workers online'
+              : 'Loading workers…'}
+            onChange={handleChange}
+            onRefresh={props.state.refreshWorkers}
+            refreshing={props.state.workersRefreshing()}
+            refreshTitle="Refresh workers"
+            testId="worker-select-menu"
+            onOpen={() => props.state.prefetchOnlineWorkerInfos()}
+            invalid={Boolean(sshError())}
+            describedBy={sshErrorId}
+            {...(props.onClose
+              ? { onClose: props.onClose }
+              : {})}
+          />
+          <Show when={connectingEntry()}>
+            {entry => (
+              <div class={contextCss.inlineStatusChip} data-testid="worker-selector-ssh-connecting">
+                <Spinner size="xs" />
+                <span>
+                  {sshConnect.waitingHubOnline()
+                    ? 'Waiting for remote Worker to come online...'
+                    : formatSshProgress(entry().host, `Connecting to ${sshHostDisplayName(entry().host)}...`)}
+                </span>
+              </div>
+            )}
+          </Show>
+          <Show when={sshError()}>
+            {message => (
+              <p id={sshErrorId} role="alert" class={contextCss.attachedBanner}>
+                {message()}
+              </p>
+            )}
+          </Show>
+        </div>
+      </Show>
 
-      {/* Portal both dialogs out of WorkerDialogShell's <form>/<dialog> so
+      {/* Portal both dialogs outside the surrounding form so
           submitting SshHostDialog never bubbles into or nests inside the outer form. */}
       <Show when={showSshDialog()}>
         <Portal>

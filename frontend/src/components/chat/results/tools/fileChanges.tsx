@@ -8,12 +8,12 @@ import type { FileChangeRequest, FileChangeResult } from '../../model/tools/file
 import type { ToolResultRenderContext } from '../../renderContext'
 import type { ParsedCall, ToolKindMeta, ToolKindRenderer, ToolRowView } from './renderer'
 import { For, Show } from 'solid-js'
-import { relativizePath } from '~/lib/paths'
 import { fileEditCopyableText, fileEditHasDiff, requestedFileChangesCopyable } from '../../model/fileEditDiff'
 import { toolCallStatusOutcome } from '../../model/toolCallStatus'
 import { toolInputText, toolResultPrompt } from '../../toolStyles.css'
 import { fileEditCopyFinal, fileEditCopyHunks, FileEditDiffBody, FileEditDiffTitle } from '../fileEditDiff'
 import { RequestedFileChanges } from '../requestedFileChanges'
+import { ToolPath } from './titleParts'
 
 /**
  * The changes a call ASKED for.
@@ -119,7 +119,12 @@ export function fileChangesTitle(changes: FileEditDiff[], replaceAll: boolean | 
   // type-level guard alone.
   const first = changes[0]
   return paths.size === 1 && first !== undefined
-    ? `${changes.length} changes in ${relativizePath(first.filePath, context?.workingDir, context?.homeDir)}`
+    ? (
+        <>
+          <span class={toolInputText}>{`${changes.length} changes in `}</span>
+          <ToolPath path={first.filePath} cwd={context?.workingDir} homeDir={context?.homeDir} />
+        </>
+      )
     : `${paths.size} files changed`
 }
 

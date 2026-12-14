@@ -1492,7 +1492,55 @@ describe('validateCodingAgentMatrix', () => {
           counts[cell.support] += 1
       }
       // A deliberate change of a verdict changes these numbers. Update them with the checklist.
-      expect(counts).toEqual({ 'supported': 1252, 'agent-limit': 435, 'leapmux-limit': 18 })
+      expect(counts).toEqual({ 'supported': 1258, 'agent-limit': 447, 'leapmux-limit': 31 })
+      const supportedDirectoryProviders = [
+        'claude-code',
+        'codex',
+        'gemini-cli',
+        'junie',
+        'qwen-code',
+        'reasonix',
+      ]
+      for (const provider of supportedDirectoryProviders) {
+        expect(checklist.cells['agent-directories'][provider]).toMatchObject({
+          support: 'supported',
+          audit: 'covered',
+          testStatus: 'passed',
+          verified: true,
+          spec: `frontend/tests/e2e/${provider}/agent-directories.spec.ts`,
+        })
+      }
+      const leapmuxLimitDirectoryProviders = [
+        'antigravity-cli',
+        'codebuddy-code',
+        'codewhale',
+        'command-code',
+        'deepseek-harness',
+        'github-copilot',
+        'kimi-code',
+        'mimo-code',
+        'muse-code',
+        'oh-my-pi',
+        'opencode',
+        'qoder-cli',
+        'zcode',
+      ]
+      expect(
+        Object.entries(checklist.cells['agent-directories'])
+          .filter(([, cell]) => cell.support === 'leapmux-limit')
+          .map(([provider]) => provider)
+          .sort(),
+      ).toEqual(leapmuxLimitDirectoryProviders)
+      for (const [provider, cell] of Object.entries(checklist.cells['agent-directories'])) {
+        if (!supportedDirectoryProviders.includes(provider)) {
+          expect(cell).toMatchObject({
+            audit: 'refusal-covered',
+            testStatus: 'passed',
+            verified: true,
+            spec: `frontend/tests/e2e/${provider}/agent-directories.spec.ts`,
+          })
+        }
+      }
       for (const provider of [
         'claude-code',
         'codex',
@@ -1626,7 +1674,7 @@ describe('validateCodingAgentMatrix', () => {
     it('records the complete Reasonix 2.x audit and its native limits', () => {
       const { checklist } = readCodingAgentMatrix()
       const cells = Object.entries(checklist.cells).map(([feature, row]) => [feature, row.reasonix])
-      expect(cells).toHaveLength(55)
+      expect(cells).toHaveLength(56)
       for (const [feature, cell] of cells) {
         expect(cell).toMatchObject({ verified: true, testStatus: 'passed', spec: `frontend/tests/e2e/reasonix/${feature}.spec.ts` })
         expect(cell.detailNote).toMatch(/Reasonix v2\.\d+\.\d+/i)
@@ -1641,7 +1689,7 @@ describe('validateCodingAgentMatrix', () => {
         'output-file-paths',
       ])
         expect(checklist.cells[feature].reasonix).toMatchObject({ support: 'supported', audit: 'source-verified' })
-      expect(cells.filter(([, cell]) => cell.support === 'supported')).toHaveLength(41)
+      expect(cells.filter(([, cell]) => cell.support === 'supported')).toHaveLength(42)
       expect(cells.filter(([, cell]) => cell.support === 'leapmux-limit')).toEqual([])
       expect(cells.filter(([, cell]) => cell.support === 'agent-limit').map(([feature]) => feature).sort()).toEqual([
         'audio-attachments',
@@ -1870,6 +1918,7 @@ describe('validateCodingAgentMatrix', () => {
       ['permissions', 'permission-prompts'],
       ['permissions', 'smart-permissions-shortcut'],
       ['permissions', 'bypass-permissions-shortcut'],
+      ['permissions', 'agent-directories'],
       ['planning', 'plan-mode'],
       ['planning', 'plan-approval-banner'],
       ['planning', 'session-goal-set-and-clear'],

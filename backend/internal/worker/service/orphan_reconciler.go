@@ -32,15 +32,16 @@ import (
 // The reconciler runs every interval (default 1 hour) and on
 // explicit Trigger() calls (e.g. on worker reconnect).
 type OrphanReconciler struct {
-	drainTabTeardowns func(context.Context) error
-	queries           *db.Queries
-	listFn            func(ctx context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error)
-	now               func() time.Time
-	interval          time.Duration
-	trigger           chan struct{}
-	stop              chan struct{}
-	done              chan struct{}
-	logger            *slog.Logger
+	reconcileCheckoutPins func(context.Context) error
+	drainTabTeardowns     func(context.Context) error
+	queries               *db.Queries
+	listFn                func(ctx context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error)
+	now                   func() time.Time
+	interval              time.Duration
+	trigger               chan struct{}
+	stop                  chan struct{}
+	done                  chan struct{}
+	logger                *slog.Logger
 
 	// cleanupWorktreeLinks removes dead database links only. Nil disables this cleanup pass.
 	cleanupWorktreeLinks func(ctx context.Context, wt db.Worktree) error
@@ -50,7 +51,7 @@ type OrphanReconciler struct {
 	resumeAgents           func([]string)
 	listOpenQuakeTerminals func() []QuakeTerminal
 	onArchiveObserved      func()
-	// onConverged reports a CONVERGED pass to the caller. Nil disables the report.
+	// onConverged reports completed tab reconciliation and worktree link cleanup.
 	onConverged func()
 	// prevOrphanTabs maps a reconcilable tab to when it FIRST looked absent from
 	// the hub's owned-tab list. A tab must stay absent for tabGrace before any
@@ -67,10 +68,11 @@ type OrphanReconciler struct {
 // subprocess is part of the shared per-type teardown the Close*Tab hooks run, so
 // a caller cannot wire one without the other.
 type OrphanReconcilerOptions struct {
-	DrainTabTeardowns func(context.Context) error
-	Interval          time.Duration
-	Now               func() time.Time
-	Logger            *slog.Logger
+	ReconcileCheckoutPins func(context.Context) error
+	DrainTabTeardowns     func(context.Context) error
+	Interval              time.Duration
+	Now                   func() time.Time
+	Logger                *slog.Logger
 	// TabGrace overrides orphanTabGrace, the delay between a tab first looking
 	// absent from the hub and a case that tears it down. Zero selects the default.
 	// A negative value disables the grace, which only a test that drives the
@@ -94,7 +96,7 @@ type OrphanReconcilerOptions struct {
 	// OnArchiveObserved schedules boot recovery after an owner-scoped Hub list
 	// and its archive states are applied. Local teardown can still be pending.
 	OnArchiveObserved func()
-	// OnConverged reports every completed pass with no pending cleanup.
+	// OnConverged reports each completed pass with no pending tab or worktree link cleanup.
 	// Both hooks run on the reconciler goroutine and must return promptly.
 	OnConverged func()
 }
@@ -132,6 +134,7 @@ func NewOrphanReconciler(queries *db.Queries, listFn func(ctx context.Context) (
 		panic("service: NewOrphanReconciler requires a resume hook when it reads Hub tab state")
 	}
 	return &OrphanReconciler{
+		reconcileCheckoutPins:  opts.ReconcileCheckoutPins,
 		drainTabTeardowns:      opts.DrainTabTeardowns,
 		queries:                queries,
 		listFn:                 listFn,
@@ -186,7 +189,7 @@ const reconcileRetryBase = time.Second
 // Run blocks until ctx is cancelled or Stop is called. Run a single
 // pass on start, then run on each interval tick or Trigger().
 //
-// A pass whose hub branch failed is retried on a short backoff rather than left
+// A pass with incomplete cleanup is retried on a short backoff rather than left
 // until the next tick. Trigger() is fired on reconnect, which is exactly when
 // the hub RPC is most likely to be answered by a channel that has not settled
 // yet -- and dropping that one shot meant the reconnect converged nothing and
@@ -206,17 +209,9 @@ func (r *OrphanReconciler) Run(ctx context.Context) {
 		retryTimer *time.Timer
 		retryC     <-chan time.Time
 	)
-	// finishPass is the one helper for "the pass finished": it reports a
-	// convergence AND re-arms (or disarms) the retry from the outcome, so a
-	// wake-up source can never re-arm without reporting. Splitting the two is
-	// how the report would come to be missing from the retry case -- the case
-	// that fires after a hub failure, and so the one that carries the eventual
-	// convergence. It always stops the previous timer first, so a tick or a
-	// Trigger that lands mid-backoff cannot leave two pending retries behind.
+	// Stop the previous timer first. A tick or Trigger during backoff can
+	// complete a pass before the pending retry fires.
 	finishPass := func(converged bool) {
-		if converged && r.onConverged != nil {
-			r.onConverged()
-		}
 		if retryTimer != nil {
 			retryTimer.Stop()
 			retryTimer, retryC = nil, nil
@@ -285,25 +280,33 @@ func newOwnedTabKey(tabType leapmuxv1.TabType, tabID, userID string) ownedTabKey
 	return ownedTabKey{tabType: tabType, tabID: tabID, userID: worktreeTabUserID(tabType, userID)}
 }
 
-// reconcileOnce runs one pass and reports whether EVERY branch it attempted
-// actually completed. False means the pass learned less than it set out to --
-// the hub RPC failed, its response declared no owner scope, or a local SQLite
-// read failed -- so the caller retries on a backoff instead of leaving the
-// drift until the next interval tick. Having nothing to reconcile is not a
-// failure: an absent listFn and an idle worker both report true.
-//
-// The local passes count, not just the hub one. A read that fails is
-// indistinguishable at the row level from a table that is empty, so reporting
-// convergence on it would tell the caller "idle, all good" for a worker whose
-// DB was merely busy -- and busy is exactly the state the concurrency that
-// motivated this retry produces. The drift then sits for a full hour.
-func (r *OrphanReconciler) reconcileOnce(ctx context.Context) (converged bool) {
+// reconcileOnce reports tab convergence independently. Incomplete pin, tab,
+// or worktree link cleanup still requires a retry.
+func (r *OrphanReconciler) reconcileOnce(ctx context.Context) bool {
 	// Worktree GC is local-only (no hub dependency) and must run even when
 	// the hub list is unavailable or there are no live tab rows: a strand
 	// can outlive its tab row once the cleanup loop hard-deletes the closed
 	// agent/terminal, so it would be invisible to the hasAnyLocalRows
 	// short-circuit below.
-	converged = r.reconcileWorktrees(ctx)
+	worktreesConverged := r.reconcileWorktrees(ctx)
+	pinsConverged := true
+	if r.reconcileCheckoutPins != nil {
+		if err := r.reconcileCheckoutPins(ctx); err != nil {
+			r.logger.Warn("Could not reconcile checkout pins", "error", err)
+			pinsConverged = false
+		}
+	}
+	tabsConverged := r.reconcileTabs(ctx)
+	if tabsConverged && worktreesConverged && r.onConverged != nil {
+		r.onConverged()
+	}
+	return tabsConverged && worktreesConverged && pinsConverged
+}
+
+// reconcileTabs reports incomplete cleanup when a read fails or a teardown
+// remains pending. An idle Worker can converge without reading the Hub.
+func (r *OrphanReconciler) reconcileTabs(ctx context.Context) (converged bool) {
+	converged = true
 	if r.drainTabTeardowns != nil {
 		// An admitted teardown may wait for a process or for the Hub. Give
 		// active tabs their independent resume decision before joining it.

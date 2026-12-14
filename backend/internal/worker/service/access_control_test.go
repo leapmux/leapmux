@@ -464,6 +464,15 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure, leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure, func() proto.Message {
 			return &leapmuxv1.GetAgentLaunchStatusRequest{AttemptedAgentId: "agent"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure, leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure, func() proto.Message {
+			return &leapmuxv1.PrepareCheckoutPinRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, func() proto.Message {
+			return &leapmuxv1.ResolveCheckoutPinsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure, leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure, func() proto.Message {
+			return &leapmuxv1.ListScratchFoldersRequest{}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, func() proto.Message {
 			return &leapmuxv1.GetTabPayloadRequest{TabId: "tab-1"}
 		}},
@@ -602,6 +611,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, func() proto.Message {
 			return &leapmuxv1.ListAvailableProvidersRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure, leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure, func() proto.Message {
+			return &leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, func() proto.Message {
 			return &leapmuxv1.GetWorkerSystemInfoRequest{}
@@ -1017,7 +1029,10 @@ func TestListAvailableProvidersLetsTheOwnerRetryAnIncompleteScan(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(retried.responses[0].GetPayload(), &response))
 	require.Len(t, response.GetProviders(), 1)
 	assert.Equal(t, provider, response.GetProviders()[0].GetProvider())
-	assert.Equal(t, []leapmuxv1.PermissionPresetKind{agent.PermissionPresetSmart, agent.PermissionPresetBypass}, response.GetProviders()[0].GetPermissionPresets())
+	presets := response.GetProviders()[0].GetPermissionPresets()
+	require.Len(t, presets, 2)
+	assert.Equal(t, agent.PermissionPresetSmart, presets[0].GetKind())
+	assert.Equal(t, agent.PermissionPresetBypass, presets[1].GetKind())
 	assert.Equal(t, 2, probes)
 }
 

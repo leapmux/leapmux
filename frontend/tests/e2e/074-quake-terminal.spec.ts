@@ -11,7 +11,7 @@ import { setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { getTerminalRows, getTerminalText, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { agentTabs, composerEditor, getBrowserPrefValue, loginViaToken, openPreferencesDialog, openTerminalViaUI, openWorkspace, PLATFORM_MOD, setInitialBrowserPref, terminalTabs, visibleOnly, waitForActiveTabContext } from './helpers/ui'
+import { agentTabs, composerEditor, createAndReopenEmptyWorkspace, getBrowserPrefValue, loginViaToken, openAppAs, openPreferencesDialog, openTerminalViaUI, openWorkspace, PLATFORM_MOD, setInitialBrowserPref, tabById, terminalTabs, visibleOnly, waitForActiveTabContext } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
 declare global {
@@ -60,8 +60,12 @@ async function toggleQuake(page: Page) {
 
 const panel = (page: Page) => page.locator(PANEL)
 
-test('applies the device font size to an open Quake terminal', async ({ page, quakeServer }) => {
-  const { workingDir } = await openAgentTab(page, quakeServer)
+test('applies the device font size to an open Quake terminal', async ({ page, leapmuxServer: quakeServer }) => {
+  await openAppAs(page, quakeServer.adminToken)
+  const workspaceId = await createAndReopenEmptyWorkspace(page, 'Quake terminal font size')
+  const workingDir = freshDir()
+  const agentId = await openAgentViaAPI(quakeServer, workspaceId, workingDir)
+  await expect(tabById(page, agentId)).toBeVisible()
   const dialog = page.getByRole('dialog', { name: 'Preferences' })
   await openPreferencesDialog(page, 'terminal')
   await dialog.getByRole('radio', { name: 'Canvas', exact: true }).click()

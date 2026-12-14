@@ -109,6 +109,8 @@ func TestBridgeProxyAllowlistAndHeaders(t *testing.T) {
 			leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure,
 			leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure,
 			leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure,
+			leapmuxv1connect.WorkerConnectorServiceReserveCheckoutPinProcedure,
+			leapmuxv1connect.WorkerConnectorServiceCheckPinRetirementProcedure,
 			leapmuxv1connect.WorkerConnectorServicePlaceNativeAgentTabProcedure,
 			leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure,
 			leapmuxv1connect.WorkerConnectorServiceCheckNotificationWorkspaceProcedure,

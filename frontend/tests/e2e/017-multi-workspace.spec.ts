@@ -121,7 +121,10 @@ test.describe('Multi-Workspace', () => {
 
     // Drag the first leaf of ws2 onto the active tab bar. See `dragSidebarLeafTo`
     // for why a sidebar leaf takes synthetic pointer events.
-    await dragSidebarLeafTo(sidebarLeaves(page, ws2).first(), await boxCenter(agentTabs(page).first()))
+    // Hydration moves a pending leaf to its directory and replaces its drag registration.
+    const source = sidebarLeaves(page, ws2).first()
+    await expect(source).toHaveAccessibleName(/^Agent /)
+    await dragSidebarLeafTo(source, agentTabs(page).first())
 
     // ws1 should now have 2 agent tabs (the original + the moved one)
     await expectAgentTabCount(page, 2)

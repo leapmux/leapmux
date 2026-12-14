@@ -2094,7 +2094,7 @@ export function branchGroupRow(root: Page | Locator): Locator {
 }
 
 function branchMenuTrigger(row: Locator): Locator {
-  return row.locator('[aria-expanded]').first()
+  return row.locator('[data-dropdown-trigger]').first()
 }
 
 /**
@@ -2278,7 +2278,7 @@ export async function waitForWorkspaceReady(page: Page) {
     // Its current-tab chip proves that the workspace shell rendered the tabs.
     if (await isMaybeVisible(page.locator('[data-testid="tab-chip"]').first()))
       return true
-    if (await isMaybeVisible(page.locator('[data-testid="empty-tile-actions"]').first()))
+    if (await isMaybeVisible(page.locator('[data-testid="tab-launcher"]:visible').first()))
       return true
     return isMaybeVisible(page.locator('[data-testid="empty-tile-hint"]').first())
   }).toBe(true)
@@ -2473,6 +2473,19 @@ export async function gotoWorkspace(page: Page, token: string, workspaceId: stri
   await tiles(page).first().waitFor()
 }
 
+// The tab button owns selection and its accessible name. The row owns the
+// tab ID and the adjacent Close button.
+export function selectedTabRow(page: Page, name?: string): Locator {
+  return visibleOnly(page.getByTestId('tab')).filter({
+    has: page.getByRole('tab', {
+      selected: true,
+      ...(name === undefined
+        ? {}
+        : { name, exact: true }),
+    }),
+  })
+}
+
 /** Locate a tab by its hub-side `tab_id`. */
 export function tabById(page: Page, tabId: string): Locator {
   return page.locator(`[data-testid="tab"]${tabIdSelector(tabId)}`)
@@ -2544,8 +2557,11 @@ export async function pickMenuOption(scope: Locator, base: string, value: string
  */
 export async function openMenu(scope: Locator, base: string): Promise<void> {
   const trigger = scope.getByTestId(`${base}-trigger`)
-  if (await trigger.getAttribute('aria-expanded') !== 'true')
+  if (await trigger.getAttribute('aria-expanded') !== 'true') {
     await trigger.click()
+    // Wait for DropdownMenu's async `toggle` event handler (`applyCaps`, `reposition`, and `aria-expanded="true"`).
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  }
 }
 
 /**
@@ -2642,66 +2658,108 @@ export async function waitForAppPageReady(page: Page) {
  * would answer "not visible" every single time, send every caller down the
  * empty-state fallback, and time out wherever that button does not exist.
  *
- * The left sidebar may still be collapsed (rail mode), which hides the section
- * header entirely; the empty-state `create-workspace-button` is the fallback
- * for that.
+ * The left sidebar may still be collapsed (rail mode) or closed on mobile,
+ * which hides the section header; expand/toggle it before opening the menu.
  *
  * Open-and-click is retried as one unit, following `clickRowMenuItem`: the
  * sidebar re-renders on workspace, worker and todo changes, so the menu can
  * vanish between opening it and clicking inside it.
  */
 export async function openNewWorkspaceDialog(page: Page) {
-  const sectionMenu = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]')
-  const createBtn = page.locator('[data-testid="create-workspace-button"]')
-  await expectAnyVisible(sectionMenu, createBtn)
-  if (await isMaybeVisible(sectionMenu)) {
-    const item = page.locator('[data-testid="sidebar-new-workspace"]:visible')
-    await expect(async () => {
-      // Idempotent open, the way `ensureExpanded` does it: a second click on an
-      // already-open trigger CLOSES the menu, which is exactly what a naive
-      // retry would do.
-      if (!await item.isVisible())
-        await sectionMenu.click()
-      await expect(item).toBeVisible()
-      await item.click()
-    }).toPass()
+  const sectionMenu = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
+  if (!await isMaybeVisible(sectionMenu)) {
+    const toggle = page.locator('[aria-label="Toggle workspaces"]:visible, [data-testid="left-sidebar-expand"]:visible').first()
+    if (await isMaybeVisible(toggle))
+      await toggle.click()
   }
-  else {
-    await createBtn.click()
-  }
-  await expect(page.getByRole('heading', { name: 'New Workspace' })).toBeVisible()
+  await expect(sectionMenu).toBeVisible()
+  const item = page.locator('[data-testid="sidebar-new-workspace"]:visible')
+  await expect(async () => {
+    // Idempotent open, the way `ensureExpanded` does it: a second click on an
+    // already-open trigger CLOSES the menu, which is exactly what a naive
+    // retry would do.
+    if (!await item.isVisible())
+      await sectionMenu.click()
+    await expect(item).toBeVisible()
+    await item.click()
+  }).toPass()
+  await expect(page.getByRole('heading', { name: 'New workspace' })).toBeVisible()
 }
 
-/**
- * Open the "New Agent" dialog from within a workspace via the tab menu.
- */
-export async function openNewAgentDialog(page: Page) {
-  await openTabMenuDialog(page, 'New agent...', 'New Agent')
+export function visibleLauncher(page: Page): Locator {
+  return page.locator('[data-testid="tab-launcher"]:visible')
 }
 
-/**
- * Open the "New Terminal" dialog from within a workspace via the tab menu.
- */
-export async function openNewTerminalDialog(page: Page) {
-  await openTabMenuDialog(page, 'New terminal...', 'New Terminal')
+export function launcherPrompt(scope: Page | Locator): Locator {
+  return scope.locator('[data-testid="launcher-editor"] .ProseMirror')
 }
 
-/** Click one item of the tab bar's `+` menu, and wait for the heading of the dialog that it opens. */
-async function openTabMenuDialog(page: Page, item: string, heading: string): Promise<void> {
-  await page.locator('[data-testid="tab-more-menu"]').first().click()
+export async function selectScratchFolder(launcher: Locator, options?: { viaKeyboard?: boolean }): Promise<void> {
+  const scratchBtn = launcher.getByRole('button', { name: 'Use Scratch folder', exact: true })
+  if (!await scratchBtn.isVisible())
+    await launcher.getByTestId('choose-primary').click()
+  if (options?.viaKeyboard)
+    await scratchBtn.press('Enter')
+  else
+    await scratchBtn.click()
+}
+
+async function openTabLauncher(page: Page, item: string): Promise<Locator> {
+  await page.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first().click()
   await page.getByRole('menuitem', { name: item }).click()
-  await expect(page.getByRole('heading', { name: heading })).toBeVisible()
+  const launcher = visibleLauncher(page)
+  await expect(launcher).toBeVisible()
+  const options = launcher.getByTestId('launcher-options')
+  await expect(options).toBeAttached()
+  const isExpanded = await options.evaluate(el =>
+    el instanceof HTMLDetailsElement
+      ? el.open
+      : el.getAttribute('aria-expanded') === 'true',
+  )
+  if (!isExpanded) {
+    const summary = options.locator('summary').first()
+    if (await summary.count() > 0)
+      await summary.click()
+    else
+      await options.click()
+  }
+  return launcher
 }
 
-/**
- * Sign in, open the app home, open the New Workspace dialog, wait for a Worker, and set the working directory to
- * `dir`. The dialog then shows the git options of `dir`.
- */
-export async function openNewWorkspaceDialogAt(page: Page, token: string, dir: string): Promise<void> {
+export function openAgentLauncher(page: Page) {
+  return openTabLauncher(page, 'New agent...')
+}
+
+export function openTerminalLauncher(page: Page) {
+  return openTabLauncher(page, 'New terminal...')
+}
+
+export async function createEmptyWorkspaceViaUI(page: Page, title = 'Launcher workspace') {
+  await openNewWorkspaceDialog(page)
+  await fillWorkspaceTitle(page, title)
+  await submitNewWorkspaceDialog(page, title)
+  await expect(visibleLauncher(page)).toBeVisible()
+  await expect(page.getByTestId('tab')).toHaveCount(0)
+}
+
+export async function reopenEmptyWorkspace(page: Page, workspaceId: string) {
+  await reopenWorkspace(page, workspaceId)
+  await expect(visibleLauncher(page)).toBeVisible()
+  await expect(page.getByTestId('tab')).toHaveCount(0)
+}
+
+export async function createAndReopenEmptyWorkspace(page: Page, title: string) {
+  await createEmptyWorkspaceViaUI(page, title)
+  const workspaceId = await activeWorkspaceId(page)
+  await reopenEmptyWorkspace(page, workspaceId)
+  return workspaceId
+}
+
+export async function createWorkspaceAndOpenLauncherAt(page: Page, token: string, dir: string, title?: string): Promise<void> {
   await loginViaToken(page, token)
   await page.goto('/')
   await waitForAppPageReady(page)
-  await openNewWorkspaceDialog(page)
+  await createEmptyWorkspaceViaUI(page, title)
   await waitForWorker(page)
   await setWorkingDir(page, dir)
 }
@@ -2717,11 +2775,14 @@ export async function fillWorkspaceTitle(page: Page, title: string): Promise<voi
 }
 
 /**
- * Select one git mode of the open dialog by its label, such as "Create new worktree".
- * The options appear only after the Worker reports the git state of the working directory, so the label is awaited first.
+ * Select one git mode of the open launcher by its label, such as "Create new worktree".
+ * The menu trigger appears only after the Worker reports the git state of the working directory, so the trigger is awaited first.
  */
 export async function chooseGitMode(page: Page, label: string): Promise<void> {
-  const option = page.getByRole('dialog').getByText(label, { exact: true })
+  const trigger = visibleLauncher(page).getByTestId('git-mode-trigger')
+  await expect(trigger).toBeVisible()
+  await trigger.click()
+  const option = page.getByRole('menuitemradio', { name: label, exact: true })
   await expect(option).toBeVisible()
   await option.click()
 }
@@ -2740,12 +2801,11 @@ export async function submitNewWorkspaceDialog(page: Page, title: string): Promi
 
 /** Wait for a worker to be available (retry with backoff). */
 export async function waitForWorker(page: Page) {
-  const dialog = page.getByRole('dialog')
+  const dialog = visibleLauncher(page)
   // The worker picker is a menu. Its TRIGGER shows only the selected worker,
   // where the `<select>` this replaced held every option's text at once -- so
   // this reads the trigger, which is the worker the dialog would actually use.
   const workerSelect = dialog.getByTestId('worker-select-menu-trigger')
-  const refreshBtn = dialog.getByLabel('Refresh workers')
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
       await expect(workerSelect).toContainText('Local')
@@ -2754,7 +2814,14 @@ export async function waitForWorker(page: Page) {
     catch {
       if (attempt === 5)
         throw new Error('No online worker found')
+      let refreshBtn = dialog.getByLabel('Refresh workers')
+      if (!await refreshBtn.isVisible()) {
+        await workerSelect.click()
+        refreshBtn = page.getByLabel('Refresh workers')
+      }
       await refreshBtn.click()
+      if (await workerSelect.getAttribute('aria-expanded') === 'true')
+        await page.keyboard.press('Escape')
     }
   }
 }
@@ -2767,12 +2834,41 @@ export async function waitForWorker(page: Page) {
  * the SolidJS signal updates before pressing Enter.
  */
 export async function setWorkingDir(page: Page, dirPath: string) {
-  const dialog = page.getByRole('dialog')
+  const dialog = visibleLauncher(page)
   const pathInput = dialog.getByPlaceholder('Enter path...')
+  if (!await pathInput.isVisible()) {
+    const choosePrimary = dialog.getByTestId('choose-primary')
+    if (!await choosePrimary.isVisible())
+      await dialog.getByTestId('primary-directory').click()
+    await choosePrimary.click()
+  }
   await pathInput.click()
   await pathInput.evaluate((el: HTMLInputElement, value: string) => {
     el.value = value
     el.dispatchEvent(new InputEvent('input', { bubbles: true }))
   }, dirPath)
   await pathInput.press('Enter')
+  await dialog.getByRole('button', { name: 'Use folder', exact: true }).click()
+  await expectPrimaryDirectory(dialog, dirPath)
+}
+
+/** Read the full path from `primary-directory` (chip `data-full-path` or card text). */
+export async function primaryDirectoryPath(scope: Page | Locator): Promise<string> {
+  const primary = scope.getByTestId('primary-directory')
+  const fullPath = await primary.getAttribute('data-full-path')
+  return fullPath ?? (await primary.textContent())?.trim() ?? ''
+}
+
+/** Assert the full path held by `primary-directory` across both chip and card layouts. */
+export async function expectPrimaryDirectory(scope: Page | Locator, expected: string): Promise<void> {
+  await expect.poll(() => primaryDirectoryPath(scope)).toBe(expected)
+}
+
+/** Close the active draft tab via its tab-strip close button (or Escape fallback). */
+export async function closeDraftTab(page: Page): Promise<void> {
+  const closeBtn = page.locator('[data-testid="draft-tab"] [data-testid="tab-close"]:visible').first()
+  if (await closeBtn.count() > 0)
+    await closeBtn.click()
+  else
+    await page.keyboard.press('Escape')
 }

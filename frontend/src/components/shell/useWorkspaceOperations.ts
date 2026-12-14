@@ -261,8 +261,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * archive, an unarchive and a same-side move all send this one RPC. The
    * request also states the archive state that this client holds for the
    * workspace, and the Hub refuses the move with FailedPrecondition when its
-   * stored state differs. No event tells this client that another device
-   * archived, unarchived or moved a workspace, so the sidebar can be stale.
+   * stored state differs. A refresh can arrive after the user acts on stale state.
    * Without the stated state, a reorder on a stale sidebar would cross the
    * archive boundary with no confirmation, and a stale Unarchive would move a
    * workspace out of the custom section that another device placed it in.
@@ -281,78 +280,60 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         : WorkspaceArchiveState.ACTIVE,
     })
 
-  /**
-   * Send one workspace to `sectionId` through the Hub (`requestWorkspaceMove`),
-   * then write the same move into the local store. Each caller keeps its own
-   * loading state, toast and later steps.
-   *
-   * An absent `position` sends an empty one, so the Hub appends after the
-   * tail of the section. The local store then appends after its own tail.
-   * The store write waits for the RPC, so a refused move changes nothing
-   * here. The optimistic drag path in `handleWorkspaceDragEnd` writes first and
-   * stays separate.
-   */
-  const moveInHub = async (workspaceId: string, sectionId: string, position?: string) => {
-    await requestWorkspaceMove(workspaceId, sectionId, position ?? '')
-    store.moveWorkspace(workspaceId, sectionId, position ?? appendPosition(store.getItemsForSection(sectionId)))
-  }
-
-  const archiveWorkspace = async (workspaceId: string, target?: MoveTarget, refresh = true) => {
-    const archivedSection = target?.sectionId
-      ? store.state.sections.find(section => section.id === target.sectionId)
-      : store.getArchivedSection()
-    if (!archivedSection)
-      return
-    if (props.onConfirmArchive) {
-      const confirmed = await props.onConfirmArchive(workspaceId)
-      if (!confirmed)
-        return
-    }
+  // An authoritative read may race a move. Refresh after the commit if
+  // the read replaced the items before the reply arrived.
+  const moveInHub = async (
+    workspaceId: string,
+    target: { sectionId: string, position?: string },
+    action: 'archive' | 'unarchive' | 'move',
+    refresh: 'always' | 'if-stale' | 'bulk',
+  ) => {
+    const current = store.captureSectionAccount()
+    const fresh = store.captureItemsRevision()
     const done = startWorkspaceLoading(workspaceId)
     try {
-      // The Archived section decides the archive state. The Hub nudged every
-      // Worker that hosts one of this workspace's tabs inside the call, so
-      // those processes are already stopping when the local state applies:
-      // every surface treats the workspace as read-only while that happens.
-      await moveInHub(workspaceId, archivedSection.id, target?.position)
-      if (refresh)
+      try {
+        await requestWorkspaceMove(workspaceId, target.sectionId, target.position ?? '')
+      }
+      catch (err) {
+        if (!current())
+          return
+        showWarnToast(`Failed to ${action} workspace`, err)
+        if (refresh !== 'bulk')
+          await props.loadSections()
+        return
+      }
+      if (!current())
+        return
+      if (fresh())
+        store.moveWorkspace(workspaceId, target.sectionId, target.position ?? appendPosition(store.getItemsForSection(target.sectionId)))
+      if (refresh === 'always' || (refresh === 'if-stale' && !fresh()))
         await props.loadSections()
-      props.onPostArchiveWorkspace?.(workspaceId)
-    }
-    catch (err) {
-      showWarnToast('Failed to archive workspace', err)
-      // A refusal usually means that this sidebar is stale, so show the state
-      // the Hub holds. A bulk caller passes `refresh: false` and reloads once
-      // at the end, failures included.
-      if (refresh)
-        await props.loadSections()
+      if (current() && action === 'archive' && !store.state.loading && !store.state.error && isWorkspaceArchived(workspaceId))
+        props.onPostArchiveWorkspace?.(workspaceId)
     }
     finally {
       done()
     }
   }
 
-  const unarchiveWorkspace = async (workspaceId: string, target?: MoveTarget, refresh = true) => {
-    const inProgressSection = target?.sectionId
+  const archiveWorkspace = async (workspaceId: string, target?: MoveTarget) => {
+    const current = store.captureSectionAccount()
+    const archived = store.getArchivedSection()
+    if (!archived || (target && target.sectionId !== archived.id))
+      return
+    if (props.onConfirmArchive && !await props.onConfirmArchive(workspaceId))
+      return
+    if (current())
+      await moveInHub(workspaceId, target ?? { sectionId: archived.id }, 'archive', 'always')
+  }
+
+  const unarchiveWorkspace = async (workspaceId: string, target?: MoveTarget) => {
+    const section = target
       ? store.state.sections.find(section => section.id === target.sectionId)
       : store.getInProgressSection()
-    if (!inProgressSection)
-      return
-    const done = startWorkspaceLoading(workspaceId)
-    try {
-      await moveInHub(workspaceId, inProgressSection.id, target?.position)
-      if (refresh)
-        await props.loadSections()
-    }
-    catch (err) {
-      showWarnToast('Failed to unarchive workspace', err)
-      // The same reload as `archiveWorkspace`, for the same reason.
-      if (refresh)
-        await props.loadSections()
-    }
-    finally {
-      done()
-    }
+    if (section)
+      await moveInHub(workspaceId, target ?? { sectionId: section.id }, 'unarchive', 'always')
   }
 
   /**
@@ -387,17 +368,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       return
     }
     const position = dropPosition ?? appendPosition(store.getItemsForSection(sectionId))
-    const done = startWorkspaceLoading(workspaceId)
-    try {
-      await moveInHub(workspaceId, sectionId, position)
-    }
-    catch (err) {
-      showWarnToast('Failed to move workspace', err)
-      await props.loadSections()
-    }
-    finally {
-      done()
-    }
+    await moveInHub(workspaceId, { sectionId, position }, 'move', 'if-stale')
   }
 
   /**
@@ -490,15 +461,8 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   /**
    * Move every archived workspace back to In progress.
    *
-   * SEQUENTIAL, and that is still the whole implementation note, though the
-   * reason moved. The local `appendPosition` no longer collides -- it is
-   * computed beside the store write now -- but the HUB computes the stored rank
-   * inside `MoveWorkspace`, reading the destination's tail and
-   * writing `After(tail)`. Two of these overlapping at READ COMMITTED read the
-   * same tail. `appendPositionAfter` on the hub makes that collision
-   * impossible, so this loop is no longer the only thing standing between the
-   * user and a sidebar that reshuffles on every refresh; it stays sequential
-   * because the order the user sees should be the order they archived in.
+   * Move sequentially so the Hub appends the workspaces in archive order.
+   * A peer can move a later item while the current request is in flight.
    *
    * There is no transaction: each workspace is its own MoveWorkspace call, so
    * a failure part way through leaves the archive partly emptied. Each failed one
@@ -515,9 +479,15 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     const ids = archivedWorkspaceIds()
     if (ids.length === 0)
       return
-    for (const workspaceId of ids)
-      await unarchiveWorkspace(workspaceId, undefined, false)
-    await props.loadSections()
+    const current = store.captureSectionAccount()
+    for (const workspaceId of ids) {
+      if (!current())
+        return
+      if (isWorkspaceArchived(workspaceId))
+        await moveInHub(workspaceId, { sectionId: inProgressSection.id }, 'unarchive', 'bulk')
+    }
+    if (current())
+      await props.loadSections()
   }
 
   /**
@@ -673,11 +643,14 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
 
     // The request reads the archive state BEFORE the optimistic store write
     // below moves the workspace, so it states the side the drag started from.
+    const current = store.captureSectionAccount()
     const request = requestWorkspaceMove(wsId, targetSectionId, position)
     store.moveWorkspace(wsId, targetSectionId, position)
     const done = startWorkspaceLoading(wsId)
     request
       .catch((err) => {
+        if (!current())
+          return
         showWarnToast('Failed to reorder workspace', err)
         void props.loadSections()
       })

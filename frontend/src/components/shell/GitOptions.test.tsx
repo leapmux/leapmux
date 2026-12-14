@@ -108,6 +108,7 @@ function makeGitInfo(overrides: Partial<GitInfoFields> = {}): GitPathInfo {
     loading: () => false,
     info: () => info,
     showGitOptions: () => true,
+    refresh: () => Promise.resolve(),
   }
 }
 
@@ -148,6 +149,15 @@ function renderGitOptions(overrides: Partial<Parameters<typeof GitOptions>[0]> =
   ))
 }
 
+function modeOption(label: string) {
+  return screen.getByRole('menuitemradio', { name: label, hidden: true })
+}
+
+function selectMode(label: string) {
+  fireEvent.click(screen.getByTestId('git-mode-trigger'))
+  fireEvent.click(modeOption(label))
+}
+
 describe('GitOptions activeMode ownership', () => {
   beforeEach(prepareGitMocks)
 
@@ -155,7 +165,7 @@ describe('GitOptions activeMode ownership', () => {
     renderGitOptions()
     await settle()
     expect(workerGit.getGitWorkingTreeState).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByLabelText('Use existing worktree'))
+    selectMode('Use existing worktree')
     await settle()
     expect(workerGit.getGitWorkingTreeState).not.toHaveBeenCalled()
   })
@@ -166,7 +176,7 @@ describe('GitOptions activeMode ownership', () => {
       isDirty: true,
     })
     renderGitOptions()
-    fireEvent.click(screen.getByLabelText('Switch to branch'))
+    selectMode('Switch to branch')
     await waitFor(() => expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible())
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo' }, {
       signal: expect.any(AbortSignal),
@@ -196,12 +206,12 @@ describe('GitOptions activeMode ownership', () => {
         return path()
       },
     })
-    fireEvent.click(screen.getByLabelText('Switch to branch'))
+    selectMode('Switch to branch')
     await waitFor(() => expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1))
     setPath('/repo-b')
     old.resolve(workingTreeResponse(true))
     await settle()
-    fireEvent.click(screen.getByLabelText('Switch to branch'))
+    selectMode('Switch to branch')
     await settle()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(2)
     expect(workerGit.getGitWorkingTreeState).toHaveBeenLastCalledWith('w1', { path: '/repo-b' }, {
@@ -246,7 +256,7 @@ describe('GitOptions activeMode ownership', () => {
     await settle()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1)
     expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({ mode }))
-    fireEvent.click(screen.getByLabelText('Use current state'))
+    selectMode('Use current state')
     await settle()
     expect(screen.queryByText('Working-tree status is unavailable.')).not.toBeInTheDocument()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1)
@@ -355,7 +365,7 @@ describe('GitOptions activeMode ownership', () => {
     }, {
       signal: expect.any(AbortSignal),
     })
-    expect(screen.getByLabelText('Switch to branch')).toBeChecked()
+    expect(modeOption('Switch to branch')).toBeChecked()
     expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
     expect(workerGit.listGitBranches).not.toHaveBeenCalled()
   })
@@ -420,12 +430,12 @@ describe('GitOptions activeMode ownership', () => {
     else
       setWorkerId('w2')
     await settle()
-    expect(screen.getByLabelText('Use current state')).toBeChecked()
+    expect(modeOption('Use current state')).toBeChecked()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByLabelText('Use existing worktree'))
+    selectMode('Use existing worktree')
     await settle()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByLabelText('Switch to branch'))
+    selectMode('Switch to branch')
     await settle()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(2)
     expect(workerGit.getGitWorkingTreeState).toHaveBeenLastCalledWith(untrack(workerId), {
@@ -491,14 +501,14 @@ describe('GitOptions activeMode ownership', () => {
       'Use current state',
       'Switch to branch',
     ]) {
-      fireEvent.click(screen.getByLabelText(label))
+      selectMode(label)
     }
     await settle()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1)
     pending.resolve(workingTreeResponse(true))
     await settle()
     expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
-    fireEvent.click(screen.getByLabelText('Create new worktree'))
+    selectMode('Create new worktree')
     await settle()
     expect(screen.getByText(/will not be transferred to the new worktree/)).toBeVisible()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1)
@@ -538,7 +548,7 @@ describe('GitOptions activeMode ownership', () => {
     })
     await settle()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByLabelText('Create new branch'))
+    selectMode('Create new branch')
     await settle()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(2)
     expect(screen.queryByText(/Creating a new branch will include them/)).not.toBeInTheDocument()
@@ -587,7 +597,7 @@ describe('GitOptions activeMode ownership', () => {
     expect(rejectedOnAbort).toHaveBeenCalledTimes(1)
     if (action === 'path' || action === 'worker') {
       expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1)
-      fireEvent.click(screen.getByLabelText('Switch to branch'))
+      selectMode('Switch to branch')
       await settle()
     }
     if (action !== 'unmount') {
@@ -609,7 +619,7 @@ describe('GitOptions activeMode ownership', () => {
       onGitModeChange,
     })
 
-    await waitFor(() => expect(screen.getByLabelText('Switch to branch')).toBeChecked())
+    await waitFor(() => expect(modeOption('Switch to branch')).toBeChecked())
 
     setMode(GitMode.CreateBranch)
     // SolidJS flushes within a single microtask; two hops is enough
@@ -618,8 +628,8 @@ describe('GitOptions activeMode ownership', () => {
     await Promise.resolve()
     await Promise.resolve()
 
-    expect(screen.getByLabelText('Switch to branch')).toBeChecked()
-    expect(screen.getByLabelText('Create new branch')).not.toBeChecked()
+    expect(modeOption('Switch to branch')).toBeChecked()
+    expect(modeOption('Create new branch')).not.toBeChecked()
   })
 
   it('radio clicks update the internal active mode AND emit an intent (uni-directional)', async () => {
@@ -634,13 +644,13 @@ describe('GitOptions activeMode ownership', () => {
       onGitModeChange,
     })
 
-    await waitFor(() => expect(screen.getByLabelText('Switch to branch')).toBeChecked())
+    await waitFor(() => expect(modeOption('Switch to branch')).toBeChecked())
     onGitModeChange.mockClear()
 
-    fireEvent.click(screen.getByLabelText('Create new branch'))
+    selectMode('Create new branch')
 
-    await waitFor(() => expect(screen.getByLabelText('Create new branch')).toBeChecked())
-    expect(screen.getByLabelText('Switch to branch')).not.toBeChecked()
+    await waitFor(() => expect(modeOption('Create new branch')).toBeChecked())
+    expect(modeOption('Switch to branch')).not.toBeChecked()
 
     // The emit runs through a reactive effect. Wait for the assertion before
     // checking its calls.
@@ -692,7 +702,7 @@ describe('GitOptions activeMode ownership', () => {
     // And the radio is rendered (proves the fallback list reached the
     // render loop). Use a generic label that DEFAULT_GIT_MODES always
     // includes.
-    expect(screen.getByLabelText('Use current state')).toBeInTheDocument()
+    expect(modeOption('Use current state')).toBeInTheDocument()
   })
 
   it('clamps a seed mode that is not in the enabled set', async () => {
@@ -711,7 +721,7 @@ describe('GitOptions activeMode ownership', () => {
     })
 
     // The first enabled mode, because Current is not enabled either.
-    await waitFor(() => expect(screen.getByLabelText('Switch to branch')).toBeChecked())
+    await waitFor(() => expect(modeOption('Switch to branch')).toBeChecked())
     await waitFor(() => expect(onGitModeChange).toHaveBeenCalled())
     const firstIntent = onGitModeChange.mock.calls[0]?.[0] as { mode: GitMode }
     expect(firstIntent.mode).toBe(GitMode.SwitchBranch)
@@ -727,8 +737,8 @@ describe('GitOptions activeMode ownership', () => {
       modes: [GitMode.Current, GitMode.SwitchBranch],
     })
 
-    await waitFor(() => expect(screen.getByLabelText('Use current state')).toBeChecked())
-    expect(screen.getByLabelText('Switch to branch')).not.toBeChecked()
+    await waitFor(() => expect(modeOption('Use current state')).toBeChecked())
+    expect(modeOption('Switch to branch')).not.toBeChecked()
   })
 
   it('passes a seed that IS in the enabled set through unchanged', async () => {
@@ -743,7 +753,7 @@ describe('GitOptions activeMode ownership', () => {
       modes: [GitMode.SwitchBranch, GitMode.CreateBranch, GitMode.CreateWorktree],
     })
 
-    await waitFor(() => expect(screen.getByLabelText('Create new worktree')).toBeChecked())
+    await waitFor(() => expect(modeOption('Create new worktree')).toBeChecked())
   })
 
   // The active mode is DERIVED from the enabled set, not repaired when the set
@@ -765,16 +775,16 @@ describe('GitOptions activeMode ownership', () => {
       },
     })
 
-    await waitFor(() => expect(screen.getByLabelText('Use current state')).toBeChecked())
+    await waitFor(() => expect(modeOption('Use current state')).toBeChecked())
     // CreateBranch, not SwitchBranch: the narrowed set's DEFAULT is
     // SwitchBranch, so picking that would pass either way.
-    fireEvent.click(screen.getByLabelText('Create new branch'))
-    await waitFor(() => expect(screen.getByLabelText('Create new branch')).toBeChecked())
+    selectMode('Create new branch')
+    await waitFor(() => expect(modeOption('Create new branch')).toBeChecked())
 
     setModes([GitMode.SwitchBranch, GitMode.CreateBranch])
 
-    await waitFor(() => expect(screen.getByLabelText('Create new branch')).toBeChecked())
-    expect(screen.getByLabelText('Switch to branch')).not.toBeChecked()
+    await waitFor(() => expect(modeOption('Create new branch')).toBeChecked())
+    expect(modeOption('Switch to branch')).not.toBeChecked()
   })
 
   // The other half: a narrowing that EXCLUDES the pick re-derives to the
@@ -791,11 +801,11 @@ describe('GitOptions activeMode ownership', () => {
       },
     })
 
-    await waitFor(() => expect(screen.getByLabelText('Use current state')).toBeChecked())
+    await waitFor(() => expect(modeOption('Use current state')).toBeChecked())
 
     setModes([GitMode.SwitchBranch, GitMode.CreateBranch])
 
-    await waitFor(() => expect(screen.getByLabelText('Switch to branch')).toBeChecked())
+    await waitFor(() => expect(modeOption('Switch to branch')).toBeChecked())
   })
 
   it('honours a seed inside DEFAULT_GIT_MODES when modes is the empty array', async () => {
@@ -810,7 +820,7 @@ describe('GitOptions activeMode ownership', () => {
       modes: [],
     })
 
-    await waitFor(() => expect(screen.getByLabelText('Use existing worktree')).toBeChecked())
+    await waitFor(() => expect(modeOption('Use existing worktree')).toBeChecked())
   })
 
   it('resets the mode to the default when the selected path changes', async () => {
@@ -828,14 +838,14 @@ describe('GitOptions activeMode ownership', () => {
       onGitModeChange,
     })
 
-    fireEvent.click(screen.getByLabelText('Create new branch'))
-    await waitFor(() => expect(screen.getByLabelText('Create new branch')).toBeChecked())
+    selectMode('Create new branch')
+    await waitFor(() => expect(modeOption('Create new branch')).toBeChecked())
     onGitModeChange.mockClear()
 
     setPath('/other-repo')
 
-    await waitFor(() => expect(screen.getByLabelText('Use current state')).toBeChecked())
-    expect(screen.getByLabelText('Create new branch')).not.toBeChecked()
+    await waitFor(() => expect(modeOption('Use current state')).toBeChecked())
+    expect(modeOption('Create new branch')).not.toBeChecked()
     // The parent is told, not left believing the old mode still applies.
     await waitFor(() => {
       const intents = onGitModeChange.mock.calls.map(c => (c[0] as { mode: GitMode }).mode)
@@ -852,7 +862,7 @@ describe('GitOptions activeMode ownership', () => {
         return path()
       },
     })
-    fireEvent.click(screen.getByLabelText('Switch to branch'))
+    selectMode('Switch to branch')
     await waitFor(() => expect(workerGit.listGitBranches).toHaveBeenCalledTimes(1))
     setPath('/repo-b')
     old.resolve({
@@ -865,7 +875,7 @@ describe('GitOptions activeMode ownership', () => {
     })
     await Promise.resolve()
     await Promise.resolve()
-    fireEvent.click(screen.getByLabelText('Switch to branch'))
+    selectMode('Switch to branch')
     await waitFor(() => expect(workerGit.listGitBranches).toHaveBeenCalledTimes(2))
     expect(workerGit.listGitBranches).toHaveBeenLastCalledWith('w1', { path: '/repo-b' })
     expect(screen.queryByText('old-branch')).not.toBeInTheDocument()
@@ -887,14 +897,14 @@ describe('GitOptions activeMode ownership', () => {
       onGitModeChange,
     })
 
-    fireEvent.click(screen.getByLabelText('Create new branch'))
-    await waitFor(() => expect(screen.getByLabelText('Create new branch')).toBeChecked())
+    selectMode('Create new branch')
+    await waitFor(() => expect(modeOption('Create new branch')).toBeChecked())
 
     setPath('/repo')
     await Promise.resolve()
     await Promise.resolve()
 
-    expect(screen.getByLabelText('Create new branch')).toBeChecked()
+    expect(modeOption('Create new branch')).toBeChecked()
   })
 })
 
@@ -914,7 +924,7 @@ describe('GitOptions branch name field', () => {
       modes: [GitMode.CreateBranch],
     })
 
-    await waitFor(() => expect(screen.getByLabelText('Create new branch')).toBeChecked())
+    await waitFor(() => expect(modeOption('Create new branch')).toBeChecked())
 
     const input = screen.getByPlaceholderText('feature-branch') as HTMLInputElement
     // Seeded with a non-empty random slug.
@@ -948,7 +958,7 @@ describe('GitOptions branch name field', () => {
       modes: [GitMode.CreateBranch],
     })
 
-    await waitFor(() => expect(screen.getByLabelText('Create new branch')).toBeChecked())
+    await waitFor(() => expect(modeOption('Create new branch')).toBeChecked())
 
     const input = screen.getByPlaceholderText('feature-branch') as HTMLInputElement
     expect(input.value).toBe('first-branch')
@@ -1369,6 +1379,7 @@ describe('GitOptions attached branch identity', () => {
         info: snapshot,
         loading: () => false,
         showGitOptions: () => true,
+        refresh: () => Promise.resolve(),
       },
       preloadedBranches: () => branches,
       onGitModeChange,
@@ -1436,5 +1447,281 @@ describe('GitOptions automatic base selection', () => {
     setRefresh(1)
     await waitFor(() => expect(workerGit.listGitBranches).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({ createBranchBase: '' })))
+  })
+
+  it('renders a DropdownMenu trigger in chip variant and a PillGroup in inline variant', () => {
+    const onChipChange = vi.fn()
+    const onInlineChange = vi.fn()
+    render(() => (
+      <>
+        <GitOptions
+          workerId="w1"
+          selectedPath="/repo-a"
+          gitInfo={makeGitInfo({ currentBranch: 'main', attachedBranch: 'main' })}
+          gitMode={() => GitMode.Current}
+          onGitModeChange={onChipChange}
+        />
+        <GitOptions
+          variant="inline"
+          workerId="w1"
+          selectedPath="/repo-b"
+          gitInfo={makeGitInfo({ currentBranch: 'a1b2c3d', attachedBranch: '' })}
+          gitMode={() => GitMode.SwitchBranch}
+          modes={[GitMode.SwitchBranch, GitMode.CreateBranch, GitMode.CreateWorktree]}
+          onGitModeChange={onInlineChange}
+        />
+      </>
+    ))
+
+    // Default chip variant renders a compact DropdownMenu trigger with branch and mode labels.
+    const trigger = screen.getByTestId('git-mode-trigger')
+    expect(trigger).toHaveTextContent('main')
+    expect(trigger).toHaveTextContent('Use current state')
+    expect(trigger).toHaveAttribute('data-customized', 'false')
+
+    selectMode('Create new branch')
+    expect(trigger).toHaveTextContent('Create new branch')
+    expect(trigger).toHaveAttribute('data-customized', 'true')
+
+    // Inline variant renders PillGroup radios and omits the repeated chip branch label.
+    expect(screen.getByRole('radiogroup', { name: 'Git options' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Switch to branch' })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
+    expect(screen.getByRole('radio', { name: 'Create new worktree' })).toBeChecked()
+    expect(screen.queryByText(/Detached HEAD: a1b2c3d/)).toBeNull()
+  })
+
+  it('owns mode menuitemradios inside role="menu" and emits unique branch error IDs per instance', () => {
+    prepareGitMocks()
+    render(() => (
+      <>
+        <GitOptions
+          workerId="w1"
+          selectedPath="/repo-1"
+          gitInfo={makeGitInfo()}
+          gitMode={() => GitMode.CreateBranch}
+          onGitModeChange={() => {}}
+        />
+        <GitOptions
+          workerId="w1"
+          selectedPath="/repo-2"
+          gitInfo={makeGitInfo()}
+          gitMode={() => GitMode.CreateBranch}
+          onGitModeChange={() => {}}
+        />
+      </>
+    ))
+    const radios = screen.getAllByRole('menuitemradio', { name: 'Use current state', hidden: true })
+    expect(radios[0]!.closest('[role="menu"]')).not.toBeNull()
+
+    const inputs = screen.getAllByLabelText('Branch Name')
+    fireEvent.input(inputs[0]!, {
+      target: { value: '' },
+    })
+    fireEvent.input(inputs[1]!, {
+      target: { value: '' },
+    })
+    const id0 = inputs[0]!.getAttribute('aria-describedby')
+    const id1 = inputs[1]!.getAttribute('aria-describedby')
+    expect(id0).toBeTruthy()
+    expect(id1).toBeTruthy()
+    expect(id0).not.toBe(id1)
+  })
+
+  it('re-rolls the branch name and emits an updated intent when branchResetNonce increments', async () => {
+    prepareGitMocks()
+    vi.mocked(generateSlug)
+      .mockReturnValueOnce('first-branch')
+      .mockReturnValueOnce('second-branch')
+    const [nonce, setNonce] = createSignal(0)
+    const intents: { mode: GitMode, worktreeBranch?: string }[] = []
+    render(() => (
+      <GitOptions
+        workerId="w1"
+        selectedPath="/repo"
+        gitInfo={makeGitInfo()}
+        gitMode={() => GitMode.CreateWorktree}
+        onGitModeChange={intent => intents.push(intent as { mode: GitMode, worktreeBranch?: string })}
+        branchResetNonce={nonce}
+      />
+    ))
+    const input = screen.getByLabelText('Branch Name') as HTMLInputElement
+    expect(input.value).toBe('first-branch')
+
+    setNonce(1)
+    expect(input.value).toBe('second-branch')
+    expect(intents[intents.length - 1]?.worktreeBranch).toBe('second-branch')
+  })
+
+  it('renders chip variant with branch + mode label, hides sub-panel in Current, shows it on non-Current, and fires onClose', () => {
+    prepareGitMocks()
+    const [mode, setMode] = createSignal(GitMode.Current)
+    const onClose = vi.fn()
+    render(() => (
+      <GitOptions
+        variant="chip"
+        workerId="w1"
+        selectedPath="/repo"
+        gitInfo={makeGitInfo({ currentBranch: 'feature/chips' })}
+        gitMode={mode}
+        onGitModeChange={intent => setMode(intent.mode)}
+        onClose={onClose}
+      />
+    ))
+    const trigger = screen.getByTestId('git-mode-trigger')
+    expect(trigger).toHaveTextContent('feature/chips')
+    expect(trigger).toHaveTextContent('Use current state')
+    expect(screen.queryByLabelText('Branch Name')).toBeNull()
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Create new branch', hidden: true }))
+    expect(trigger).toHaveTextContent('Create new branch')
+    expect(screen.getByLabelText('Branch Name')).toBeInTheDocument()
+
+    // Closing the mode popover notifies onClose for focus restoration.
+    const menu = document.querySelector<HTMLElement>('[popover]')
+    expect(menu).not.toBeNull()
+    menu!.showPopover()
+    menu!.hidePopover()
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('shows Detached HEAD with data-detached="true" in chip variant when HEAD is detached', () => {
+    prepareGitMocks()
+    render(() => (
+      <GitOptions
+        variant="chip"
+        workerId="w1"
+        selectedPath="/repo"
+        gitInfo={makeGitInfo({ currentBranch: 'a1b2c3d', attachedBranch: '' })}
+        gitMode={() => GitMode.Current}
+        onGitModeChange={vi.fn()}
+      />
+    ))
+    const trigger = screen.getByTestId('git-mode-trigger')
+    expect(trigger).toHaveTextContent('Detached HEAD: a1b2c3d')
+    expect(trigger.querySelector('[data-detached="true"]')).not.toBeNull()
+  })
+
+  it('forwards onClose from nested BranchSelect and WorktreeSelect popovers', async () => {
+    prepareGitMocks()
+    vi.mocked(workerGit.listGitWorktrees).mockResolvedValue({
+      $typeName: 'leapmux.v1.ListGitWorktreesResponse',
+      worktrees: [
+        {
+          $typeName: 'leapmux.v1.GitWorktreeEntry',
+          path: '/repo-wt',
+          branch: 'feat',
+          isMain: false,
+          locked: false,
+          lockReason: '',
+        },
+      ],
+    })
+    const onClose = vi.fn()
+    render(() => (
+      <GitOptions
+        variant="chip"
+        workerId="w1"
+        selectedPath="/repo"
+        gitInfo={makeGitInfo()}
+        gitMode={() => GitMode.SwitchBranch}
+        preloadedBranches={() => [
+          entry('main'),
+        ]}
+        onGitModeChange={vi.fn()}
+        onClose={onClose}
+      />
+    ))
+    const branchPanel = document.querySelector<HTMLElement>('[data-testid="branch-select-menu"]')
+    expect(branchPanel).not.toBeNull()
+    branchPanel!.showPopover()
+    branchPanel!.hidePopover()
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use existing worktree', hidden: true }))
+    await waitFor(() => expect(document.querySelector('[data-testid="worktree-select-menu"]')).not.toBeNull())
+    const wtPanel = document.querySelector<HTMLElement>('[data-testid="worktree-select-menu"]')
+    wtPanel!.showPopover()
+    wtPanel!.hidePopover()
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes the active mode via refreshRef and invalidates cached inactive-mode lists', async () => {
+    prepareGitMocks()
+    vi.mocked(workerGit.listGitBranches)
+      .mockResolvedValueOnce({
+        $typeName: 'leapmux.v1.ListGitBranchesResponse',
+        branches: [
+          entry('main'),
+          entry('old-branch'),
+        ],
+        currentBranch: 'main',
+        attachedBranch: 'main',
+      })
+      .mockResolvedValueOnce({
+        $typeName: 'leapmux.v1.ListGitBranchesResponse',
+        branches: [
+          entry('main'),
+          entry('fresh-branch'),
+        ],
+        currentBranch: 'main',
+        attachedBranch: 'main',
+      })
+    vi.mocked(workerGit.listGitWorktrees)
+      .mockResolvedValueOnce({
+        $typeName: 'leapmux.v1.ListGitWorktreesResponse',
+        worktrees: [
+          {
+            $typeName: 'leapmux.v1.GitWorktreeEntry',
+            path: '/repo-wt-1',
+            branch: 'wt-old',
+            isMain: false,
+            locked: false,
+            lockReason: '',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        $typeName: 'leapmux.v1.ListGitWorktreesResponse',
+        worktrees: [
+          {
+            $typeName: 'leapmux.v1.GitWorktreeEntry',
+            path: '/repo-wt-2',
+            branch: 'wt-fresh',
+            isMain: false,
+            locked: false,
+            lockReason: '',
+          },
+        ],
+      })
+
+    const [mode, setMode] = createSignal(GitMode.SwitchBranch)
+    let refresh: (() => Promise<void>) | undefined
+    render(() => (
+      <GitOptions
+        variant="chip"
+        workerId="w1"
+        selectedPath="/repo"
+        gitInfo={makeGitInfo()}
+        gitMode={mode}
+        onGitModeChange={intent => setMode(intent.mode)}
+        refreshRef={(fn) => { refresh = fn }}
+      />
+    ))
+
+    await waitFor(() => expect(workerGit.listGitBranches).toHaveBeenCalledTimes(1))
+    // Switch to existing-worktree so worktrees get cached, then back to switch-branch.
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use existing worktree', hidden: true }))
+    await waitFor(() => expect(workerGit.listGitWorktrees).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Switch to branch', hidden: true }))
+
+    // Refresh while in SwitchBranch refreshes branches immediately and invalidates cached worktrees.
+    await refresh?.()
+    expect(workerGit.listGitBranches).toHaveBeenCalledTimes(2)
+    expect(workerGit.listGitWorktrees).toHaveBeenCalledTimes(1)
+
+    // Returning to UseWorktree fetches fresh worktrees instead of serving the stale cache.
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use existing worktree', hidden: true }))
+    await waitFor(() => expect(workerGit.listGitWorktrees).toHaveBeenCalledTimes(2))
   })
 })

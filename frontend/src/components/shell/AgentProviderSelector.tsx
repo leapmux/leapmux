@@ -1,12 +1,11 @@
 import type { Accessor } from 'solid-js'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import Bot from 'lucide-solid/icons/bot'
-import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { createMemo, For, Show } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ClippedText } from '~/components/common/ClippedText'
-import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { LabeledField } from '~/components/common/LabeledField'
 import { RefreshButton } from '~/components/common/RefreshButton'
@@ -42,15 +41,16 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
     <LabeledField
       label="Agent Provider"
       actions={props.onRefresh && (
-        <RefreshButton onClick={() => props.onRefresh?.()} disabled={props.loading ?? false} title="Refresh available providers" />
+        <RefreshButton onClick={() => props.onRefresh?.()} loading={props.loading ?? false} title="Refresh available providers" />
       )}
     >
       <Show
-        when={currentProvider()}
+        when={providers().length}
         fallback={(
           <button
             type="button"
             class={`${styles.trigger} ${styles.triggerDisabled}`}
+            aria-label="Agent Provider"
             disabled
             data-testid="agent-provider-selector-trigger"
           >
@@ -61,51 +61,50 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
           </button>
         )}
       >
-        {selection => (
-          <DropdownMenu
-            class={styles.menu}
-            data-testid="agent-provider-selector-menu"
-            trigger={triggerProps => (
-              <button
-                type="button"
-                aria-expanded={triggerProps['aria-expanded']}
-                ref={triggerProps.ref}
-                onPointerDown={triggerProps.onPointerDown}
-                onClick={triggerProps.onClick}
-                class={styles.trigger}
-                data-testid="agent-provider-selector-trigger"
-              >
-                <span class={styles.triggerValue}>
-                  <AgentProviderIcon provider={selection()} size={16} />
-                  <ClippedText text={agentProviderLabel(selection())} />
-                </span>
-                <ChevronDown size={16} class={fieldTriggerChevron} />
-              </button>
-            )}
-          >
+        <DropdownMenu
+          as="div"
+          class={styles.menu}
+          data-testid="agent-provider-selector-menu"
+          trigger={triggerProps => (
+            <button
+              type="button"
+              aria-label="Agent Provider"
+              aria-expanded={triggerProps['aria-expanded']}
+              ref={triggerProps.ref}
+              onPointerDown={triggerProps.onPointerDown}
+              onClick={triggerProps.onClick}
+              class={styles.trigger}
+              data-testid="agent-provider-selector-trigger"
+            >
+              <span class={styles.triggerValue}>
+                <Show when={currentProvider()} fallback={<ClippedText text="Select an agent provider" />}>
+                  {selection => (
+                    <>
+                      <AgentProviderIcon provider={selection()} size={16} />
+                      <ClippedText text={agentProviderLabel(selection())} />
+                    </>
+                  )}
+                </Show>
+              </span>
+              <Icon icon={ChevronDown} size="xs" class={fieldTriggerChevron} />
+            </button>
+          )}
+        >
+          <div role="menu" aria-label="Agent Provider">
             <For each={providers()}>
               {provider => (
-                <button
-                  type="button"
-                  role="menuitem"
-                  class={`${styles.menuItem}${provider === currentProvider()
-                    ? ` ${styles.menuItemSelected}`
-                    : ''}`}
+                <DropdownMenuCheckableItem
+                  kind="radio"
+                  label={agentProviderLabel(provider)}
+                  leading={<AgentProviderIcon provider={provider} size={16} />}
+                  checked={provider === currentProvider()}
                   data-testid={`agent-provider-option-${provider}`}
-                  onClick={() => props.onChange(provider)}
-                >
-                  <span class={styles.menuItemValue}>
-                    <AgentProviderIcon provider={provider} size={16} />
-                    <span>{agentProviderLabel(provider)}</span>
-                  </span>
-                  <Show when={provider === currentProvider()}>
-                    <Check size={14} class={styles.check} />
-                  </Show>
-                </button>
+                  onSelect={() => props.onChange(provider)}
+                />
               )}
             </For>
-          </DropdownMenu>
-        )}
+          </div>
+        </DropdownMenu>
       </Show>
     </LabeledField>
   )

@@ -19,7 +19,7 @@ interface PushBranchButtonProps {
    * one the inspect response echoed back), so the push depends on no worker row
    * at all. The worker still refuses a dir the caller has no open tab in.
    */
-  workingDir: string
+  workingDir: string | (() => string)
   /**
    * Fresh inspect snapshot. Drives the button label only
    * ("Commit and Push" vs. "Push"). The server-side push always re-probes
@@ -50,11 +50,17 @@ export const PushBranchButton: Component<PushBranchButtonProps> = (props) => {
   const handleClick = () => {
     if (props.disabled)
       return
+    const resolveWorkingDir = props.workingDir
+    const workingDir = typeof resolveWorkingDir === 'function'
+      ? resolveWorkingDir()
+      : resolveWorkingDir
+    if (!workingDir)
+      return
     void run(async () => {
       const setPending = props.onPendingChange
       setPending?.(true)
       try {
-        await workerGit.pushBranch(props.workerId, { workingDir: props.workingDir })
+        await workerGit.pushBranch(props.workerId, { workingDir })
         await props.onPushed()
         showInfoToast('Branch pushed successfully')
       }

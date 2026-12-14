@@ -415,6 +415,38 @@ describe('applyTerminalData delta overlap', () => {
     }
   })
 
+  it.each(['delta', 'snapshot'] as const)('replaces an unparsed %s when the restored screen arrives', async (kind) => {
+    const { instance } = recordingInstance()
+    try {
+      const encode = (value: string) => new TextEncoder().encode(value)
+      const screen = encode('output\r\n[Worker disconnected - Press Enter to restart]\r\n')
+      const earlier = vi.fn(() => [instance.suppressInput, instance.lastParsedOffset])
+      const prior = { data: screen, endOffset: screen.length, onParsed: earlier }
+      applyTerminalData(instance, kind === 'delta'
+        ? { ...prior, kind, currentOffset: 0 }
+        : { ...prior, kind })
+      applyTerminalData(instance, { kind: 'snapshot', data: screen, endOffset: screen.length })
+      const next = encode('next')
+      applyTerminalData(instance, {
+        kind: 'delta',
+        data: next,
+        currentOffset: screen.length,
+        endOffset: screen.length + next.length,
+      })
+      await new Promise<void>(resolve => instance.terminal.write('', resolve))
+      const buffer = instance.terminal.buffer.active
+      const lines = Array.from({ length: buffer.length }, (_, index) => buffer.getLine(index)?.translateToString(true))
+      expect(lines.filter(Boolean)).toEqual(['output', '[Worker disconnected - Press Enter to restart]', 'next'])
+      // The previous screen still owns its parsed offset until the queued reset runs.
+      expect(earlier).toHaveReturnedWith([true, screen.length])
+      expect(instance.suppressInput).toBe(false)
+      expect(instance.lastParsedOffset).toBe(screen.length + next.length)
+    }
+    finally {
+      instance.dispose()
+    }
+  })
+
   it('treats a snapshot as authoritative regardless of the current offset', async () => {
     // After overlapping live deltas, a snapshot (the worker rebuilt the
     // screen because the cursor fell outside the retained ring) resets the

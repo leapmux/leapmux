@@ -89,6 +89,8 @@ describe('createRepoGitStore', () => {
       store.upsert(repoKey('w1', '/a'), { workerId: 'w1', toplevel: '/a' })
       store.upsert(repoKey('w2', '/b'), { workerId: 'w2', toplevel: '/b' })
       store.clearAll()
+      expect(store.peek(repoKey('w1', '/a'))).toBeUndefined()
+      expect(store.repos()).toEqual({})
       expect(store.keysForWorker('w1')).toEqual([])
       expect(store.keysForWorker('w2')).toEqual([])
     })

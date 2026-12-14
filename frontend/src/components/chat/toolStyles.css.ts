@@ -1,4 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
+import { pathTail } from '~/components/common/PathTail.css'
 import { codeTypography, codeWrap } from '~/styles/codeBlock'
 import { fadeMaskBottom } from '~/styles/fadeMask'
 import { clippedText, controlReset } from '~/styles/shared.css'
@@ -77,6 +78,10 @@ globalStyle(`${toolUseHeader} .${toolUseTitleExpanded} *`, {
   overflowWrap: 'anywhere',
   overflow: 'visible',
   textOverflow: 'clip',
+})
+
+globalStyle(`${toolUseHeader} .${toolUseTitleExpanded} .${pathTail}`, {
+  display: 'inline',
 })
 
 // Icon styling — also used on the wrapper <span> so it acts as a line-height

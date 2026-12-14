@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -176,4 +177,28 @@ func jsonEscape(t *testing.T, text string) string {
 	encoded, err := json.Marshal(text)
 	require.NoError(t, err)
 	return string(encoded)[1 : len(encoded)-1]
+}
+
+func TestDiracDeferredPlanDoesNotKeepWorkActive(t *testing.T) {
+	t.Parallel()
+	a, sink := newDiracNoticeAgent(t)
+	*a.HooksForTest() = a.configure(quartz.NewReal())
+	call := func(id, tool, operation string) {
+		a.HandleOutput(diracFrame(t, map[string]any{
+			"sessionUpdate": "tool_call", "toolCallId": id, "title": "Proposed Plan",
+			"kind": "other", "status": "pending",
+			"rawInput": map[string]string{"tool": tool, "operation": operation, "text": "Inspect the file."},
+		}))
+	}
+	call("plan", "respond", "plan")
+	require.Len(t, sink.Messages(), 1)
+	assert.Empty(t, sink.OpenSpans(), "a proposed plan waits for the next prompt")
+	call("other", "other", "plan")
+	call("question", "respond", "question")
+	require.Len(t, sink.OpenSpans(), 2)
+	a.HandleOutput(diracFrame(t, map[string]any{
+		"sessionUpdate": "tool_call_update", "toolCallId": "plan", "status": "completed",
+	}))
+	require.Len(t, sink.Messages(), 4)
+	assert.Len(t, sink.OpenSpans(), 2)
 }

@@ -99,8 +99,8 @@ func kiroWorkspaceKey(workingDir string) string {
 
 // kiroStoredSessions is Kiro's Provider.ListStoredSessions.
 func kiroStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
-	if workingDir == "" {
+	workingDir := q.WorkingDir
+	if strings.TrimSpace(workingDir) == "" {
 		return nil, nil
 	}
 	home := q.Home()

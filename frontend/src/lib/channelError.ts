@@ -1,3 +1,4 @@
+import type { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 /**
  * Structured error for encrypted-channel operations.
  *
@@ -24,6 +25,7 @@ export type ChannelErrorSource = 'transport' | 'stream' | 'rpc' | 'client'
 export interface ChannelErrorOpts {
   /** See ChannelError.code. */
   code?: number
+  reason?: RpcErrorReason
   /** See ChannelError.fatal. */
   fatal?: boolean
   /** See ChannelError.disconnected. */
@@ -34,6 +36,7 @@ export class ChannelError extends Error {
   readonly source: ChannelErrorSource
   /** The peer's own error code, when the peer supplied one. Zero otherwise. */
   readonly code: number
+  readonly reason: RpcErrorReason | undefined
   /**
    * The hub refused this connection outright and redialing cannot change that
    * (auth expiry/revocation, or the per-user connection cap).
@@ -66,6 +69,7 @@ export class ChannelError extends Error {
     this.name = 'ChannelError'
     this.source = source
     this.code = opts.code ?? 0
+    this.reason = opts.reason
     this.fatal = opts.fatal ?? false
     this.disconnected = opts.disconnected ?? source === 'transport'
   }

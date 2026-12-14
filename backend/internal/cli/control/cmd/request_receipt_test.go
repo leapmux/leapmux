@@ -445,6 +445,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				"worker":             "emitted from the frozen resolved placement",
 				"tile":               "emitted from the frozen resolved placement",
 				"dir":                "emitted from the frozen resolved working directory",
+				"scratch":            "exclusive with the frozen directory, covered by TestAgentOpenReceiptFreezesResolvedPlacementAndProvider",
 				"before":             "emitted from the frozen resolved anchor position",
 				"after":              "emitted from the frozen resolved anchor position",
 				"parent":             "emitted from the frozen resolved parent",
@@ -454,9 +455,8 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			build: func(inv *cli.Invocation) string {
 				return formatAgentOpenRetryCmd(inv, "req-open", &launchReplayPlacement{
 					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
-					dir:       "/repo",
-					provider:  "claude",
-					hash:      "hash-open",
+					dir:       "/repo", additionalDirs: inv.StringArray("add-dir"), provider: "claude",
+					hash: "hash-open",
 				})
 			},
 		},
@@ -474,6 +474,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				"worker":             "emitted from the frozen resolved placement",
 				"tile":               "emitted from the frozen resolved placement",
 				"dir":                "emitted from the frozen resolved working directory",
+				"scratch":            "exclusive with the frozen directory, covered by TestAgentOpenReceiptFreezesResolvedPlacementAndProvider",
 				"before":             "emitted from the frozen resolved anchor position",
 				"after":              "emitted from the frozen resolved anchor position",
 				"parent":             "emitted from the frozen resolved parent",
@@ -484,8 +485,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				return formatAgentForkRetryCmd(inv, "req-fork", &launchReplayPlacement{
 					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
 					sourceID:  "ag-src",
-					dir:       "/repo",
-					hash:      "hash-fork",
+					dir:       "/repo", additionalDirs: inv.StringArray("add-dir"), hash: "hash-fork",
 				})
 			},
 		},
@@ -1403,6 +1403,15 @@ func TestAgentOpenReceiptFreezesResolvedPlacementAndProvider(t *testing.T) {
 	assert.NotContains(t, failed.Receipt.QueryCommand, os.Getenv(controlenv.TokenVariable))
 	assert.NotContains(t, failed.Receipt.RetryCommand, os.Getenv(controlenv.TokenVariable))
 
+	extra := []string{"/src/ui kit", "/src/it’s,here "}
+	failed = runControl(t, append(args, "--add-dir", extra[0], "--add-dir", extra[1])...).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failed.Receipt)
+	require.Contains(t, failed.Receipt.RetryCommand, "--dir /repo --add-dir "+shellquote.POSIX.Arg(extra[0])+" --add-dir "+shellquote.POSIX.Arg(extra[1]))
+	failed = runControl(t, append(args[:len(args)-2:len(args)-2], "--scratch")...).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failed.Receipt)
+	require.Contains(t, failed.Receipt.RetryCommand, "--scratch")
+	require.NotContains(t, failed.Receipt.RetryCommand, "--dir")
+
 	promptFile := filepath.Join(t.TempDir(), "prompt.txt")
 	require.NoError(t, os.WriteFile(promptFile, []byte("original input"), 0600))
 	failed = runControl(t, append(args, "--file", promptFile)...).requireFailure(t, cli.CodeUnavailable)
@@ -1599,4 +1608,31 @@ func TestLaunchReceipt_RefusesChangedWaitedPromptBeforeOpening(t *testing.T) {
 		requireFailure(t, cli.CodeConflict)
 	opens, _ := worker.recorded()
 	require.Len(t, opens, 1)
+}
+
+func TestLaunchReceipt_ReplaysAnEmptyDirectoryFromInsideATab(t *testing.T) {
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+	hub := &recordingHub{materialized: state, workers: workerRows("worker-A"), canonicalPlacement: true}
+	worker := &launchRecoveryWorker{}
+	harness := startLocalHubChannelHarness(t, hub, worker)
+	t.Setenv(controlenv.WorkerIDVariable, "")
+	t.Setenv(controlenv.WorkingDirVariable, "")
+	failure := runControl(t, "agent", "open", "--workspace", "id:ws-1", "--tile", "id:root-1",
+		"--provider", "claude", "--worker", "id:worker-A", "--request-id", "same-attempt",
+		"--hub", harness.url).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failure.Receipt)
+	opens, _ := worker.recorded()
+	require.Len(t, opens, 1)
+	require.Empty(t, opens[0].GetWorkingDir())
+
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	t.Setenv(controlenv.WorkingDirVariable, "/ambient")
+	args := strings.Fields(failure.Receipt.RetryCommand)
+	require.NotEmpty(t, args)
+	require.Equal(t, "leapmux", args[0])
+	replayed := runControl(t, args[1:]...).Data(t)
+	assert.Equal(t, opens[0].GetCreation().GetTabId(), replayed["id"])
+	opens, _ = worker.recorded()
+	require.Len(t, opens, 2)
+	require.True(t, proto.Equal(opens[0], opens[1]), "replay changed the published request")
 }

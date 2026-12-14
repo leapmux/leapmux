@@ -1,3 +1,4 @@
+import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
@@ -5,11 +6,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { WorkspaceContextMenu } from '~/components/workspace/WorkspaceContextMenu'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionSchema, SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
+import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { stubWorkspaceStartActions } from '~/test-support/branchMenu'
 import { withPreferences } from '~/test-support/preferencesProvider'
-import { isWorkspaceTreeRowCollapsed } from './workspaceTabTreeCollapse'
+import { checkoutPlaceKey } from './branchKeys'
+import { isWorkspaceTreeRowCollapsed, workspaceTreeCollapsed } from './workspaceTabTreeCollapse'
 
 const copyTextMock = vi.hoisted(() => vi.fn())
 vi.mock('~/lib/clipboard', async importOriginal => ({
@@ -74,7 +77,7 @@ function tabsAndStore(seeds: readonly RepoSeed[]) {
 
 function noop() {}
 
-function renderMenu(overrides: Partial<Parameters<typeof WorkspaceContextMenu>[0]> = {}) {
+function renderMenu(overrides: Partial<Parameters<typeof WorkspaceContextMenu>[0]> = {}, pins?: CheckoutPinsStore) {
   const { store, tabs } = tabsAndStore([])
   const props = {
     workspaceId: 'ws-1',
@@ -95,7 +98,13 @@ function renderMenu(overrides: Partial<Parameters<typeof WorkspaceContextMenu>[0
     onDelete: noop,
     ...overrides,
   }
-  render(withPreferences(() => <WorkspaceContextMenu {...props} />))
+  render(withPreferences(() => pins
+    ? (
+        <CheckoutPinsContext.Provider value={pins}>
+          <WorkspaceContextMenu {...props} />
+        </CheckoutPinsContext.Provider>
+      )
+    : <WorkspaceContextMenu {...props} />))
   return props
 }
 
@@ -707,6 +716,49 @@ describe('WorkspaceContextMenu', () => {
     openMenu()
     expect(screen.getByTestId('workspace-collapse-all-groups')).not.toBeDisabled()
     expect(screen.getByTestId('workspace-expand-all-groups')).toBeDisabled()
+  })
+
+  it('changes collapse state only for places with tabs when the workspace also has pinned places', () => {
+    const path = '/checkout'
+    const workspaceId = 'ws-mixed-pins'
+    const { store, tabs } = tabsAndStore([
+      { workerId: 'live-worker', toplevel: path },
+    ])
+    const pins = {
+      forWorkspace: () => [
+        {
+          pinId: 'live-pin',
+          workerId: 'live-worker',
+          path,
+          gitToplevel: path,
+          state: 'ready',
+        },
+        {
+          pinId: 'other-pin',
+          workerId: 'other-worker',
+          path,
+          gitToplevel: path,
+          state: 'ready',
+        },
+        {
+          pinId: 'missing-pin',
+          workerId: 'live-worker',
+          path: '/missing',
+          state: 'missing',
+        },
+      ],
+    } as unknown as CheckoutPinsStore
+    renderMenu({
+      workspaceId,
+      getTabs: () => tabs,
+      repoGitStore: store,
+    }, pins)
+    openMenu()
+    fireEvent.click(screen.getByTestId('workspace-collapse-all-groups'))
+    expect(workspaceTreeCollapsed(workspaceId)).toEqual({ [checkoutPlaceKey('live-worker', path)]: true })
+    openMenu()
+    fireEvent.click(screen.getByTestId('workspace-expand-all-groups'))
+    expect(workspaceTreeCollapsed(workspaceId)).toEqual({ [checkoutPlaceKey('live-worker', path)]: false })
   })
 
   it('targets offline worker pending place keys when toggling Collapse all groups', () => {

@@ -78,6 +78,8 @@ function agentInfo(id: string, over: Record<string, unknown> = {}) {
     workerId: 'w1',
     title: 'Agent Olivia',
     workingDir: '/repo',
+    additionalDirs: [],
+    scratchId: '',
     agentProvider: 1,
     status: AgentStatus.ACTIVE,
     agentSessionId: '',
@@ -306,25 +308,58 @@ describe('useTabHydrators', () => {
       d()
     })
 
-    it('writes the fetched fields onto the tab', async () => {
-      mockListAgents.mockResolvedValue({
+    it('hydrates Scratch and ordered roots across early status and clears stale roots on reconnect', async () => {
+      const read = heldReply()
+      mockListAgents.mockReturnValueOnce(read.promise).mockResolvedValue({
         agents: [
-          agentInfo('a1'),
+          agentInfo('multi-root'),
+          agentInfo('scratch', { workingDir: '/scratch/retained', scratchId: 'scratch-key' }),
         ],
         verdicts: [],
       })
       const s = setup()
-      const d = createRoot((dispose) => {
-        s.add(TabType.AGENT, 'a1')
-        s.mount()
+      const [online, setOnline] = createSignal(new Set(['w1']))
+      const dispose = createRoot((dispose) => {
+        s.add(TabType.AGENT, 'multi-root')
+        s.add(TabType.AGENT, 'scratch')
+        s.mount(online)
         return dispose
       })
       await flush()
-      await flush()
+      expect(mockListAgents).toHaveBeenCalledOnce()
+      applyLiveStatus(s, 'multi-root', { status: AgentStatus.STARTING })
+      const roots = ['/checkout/z', '/checkout/a']
+      read.settle({
+        agents: [
+          agentInfo('multi-root', { additionalDirs: roots }),
+          agentInfo('scratch', { workingDir: '/scratch/retained', scratchId: 'scratch-key' }),
+        ],
+        verdicts: [],
+      })
+      await settle()
 
-      expect(s.view.getAgentTab('a1')?.title).toBe('Agent Olivia')
-      expect(s.view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.ACTIVE)
-      d()
+      expect(s.view.getAgentTab('scratch')).toMatchObject({
+        workingDir: '/scratch/retained',
+        scratchId: 'scratch-key',
+        additionalDirs: [],
+      })
+      expect(s.view.getAgentTab('multi-root')).toMatchObject({
+        additionalDirs: roots,
+        scratchId: '',
+        title: 'Agent Olivia',
+        agentStatus: AgentStatus.STARTING,
+      })
+      applyLiveStatus(s, 'multi-root', { status: AgentStatus.ACTIVE })
+      expect(s.view.getAgentTab('multi-root')?.additionalDirs).toEqual(roots)
+
+      setOnline(new Set<string>())
+      await settle()
+      setOnline(new Set(['w1']))
+      await settle()
+      expect(mockListAgents).toHaveBeenCalledTimes(2)
+      expect(s.view.getAgentTab('multi-root')?.additionalDirs).toEqual([])
+      expect(s.view.getAgentTab('scratch')?.scratchId).toBe('scratch-key')
+      dispose()
     })
 
     // The hydration path of the activity state. It is the ONLY path that

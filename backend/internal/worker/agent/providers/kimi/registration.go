@@ -14,10 +14,11 @@ var kimiLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentP
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE,
-		Plugin:   kimiProvider{},
-		Start:    Start,
-		Locator:  kimiLocator,
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE,
+		Plugin:       kimiProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      kimiLocator,
 		// The user's configuration and Kimi account decide which models exist, so
 		// the catalog is read from the running server (catalog.go).
 		DefaultModels:       nil,

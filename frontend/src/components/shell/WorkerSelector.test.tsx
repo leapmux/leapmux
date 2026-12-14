@@ -689,6 +689,73 @@ describe('WorkerSelector', () => {
     openMenu('worker-select-menu')
     expect(screen.queryByText('+ Connect SSH host...')).not.toBeInTheDocument()
   })
+
+  it('assigns unique SSH error IDs across two mounted WorkerSelector instances', async () => {
+    mockConnect.mockRejectedValue(new Error('SSH failed'))
+    const host = makeSshHost({ id: 'h-1', target: 'dev@box', state: SshHostState.DISCONNECTED })
+    const makeState = (): WorkerSelectorState => ({
+      workerId: () => 'w-1',
+      setWorkerId: vi.fn(),
+      workers: () => [
+        makeWorker('w-1'),
+      ],
+      workersRefreshing: () => false,
+      refreshWorkers: vi.fn(),
+      prefetchOnlineWorkerInfos: vi.fn(),
+      sshHosts: () => [
+        { gatewayWorkerId: 'w-1', host },
+      ],
+      sshGatewayWorkers: () => [
+        { id: 'w-1', name: 'gw' },
+      ],
+      sshAvailable: () => true,
+      onSshWorkerConnected: vi.fn(),
+    })
+    render(() => (
+      <>
+        <WorkerSelector state={makeState()} />
+        <WorkerSelector state={makeState()} />
+      </>
+    ))
+    for (const trigger of screen.getAllByTestId('worker-select-menu-trigger'))
+      fireEvent.click(trigger)
+    const items = screen.getAllByRole('menuitemradio', { name: /dev@box/, hidden: true })
+    fireEvent.click(items[0]!)
+    fireEvent.click(items[1]!)
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts).toHaveLength(2)
+    expect(alerts[0]!.id).toBeTruthy()
+    expect(alerts[1]!.id).toBeTruthy()
+    expect(alerts[0]!.id).not.toBe(alerts[1]!.id)
+  })
+
+  it('renders a compact chip trigger with Refresh workers inside the menu in chip variant', () => {
+    const refreshWorkers = vi.fn()
+    const setWorkerId = vi.fn()
+    render(() => (
+      <WorkerSelector
+        variant="chip"
+        state={{
+          workerId: () => 'w-1',
+          setWorkerId,
+          workers: () => [
+            makeWorker('w-1'),
+            makeWorker('w-2'),
+          ],
+          workersRefreshing: () => false,
+          refreshWorkers,
+          prefetchOnlineWorkerInfos: vi.fn(),
+        }}
+      />
+    ))
+    const trigger = screen.getByTestId('worker-select-menu-trigger')
+    expect(trigger).toHaveAttribute('data-value', 'w-1')
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh workers' }))
+    expect(refreshWorkers).toHaveBeenCalledOnce()
+    pickMenuValue('worker-select-menu', 'w-2')
+    expect(setWorkerId).toHaveBeenCalledWith('w-2')
+  })
 })
 
 describe('encodeManagedSshHostMenuValue', () => {

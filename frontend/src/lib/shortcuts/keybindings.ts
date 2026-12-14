@@ -1,9 +1,9 @@
-import type { Keybinding, UserKeybindingOverride } from './types'
+import type { ContextValue, Keybinding, UserKeybindingOverride } from './types'
 import { createSignal } from 'solid-js'
 import { tinykeys } from 'tinykeys'
 import { createLogger } from '~/lib/logger'
 import { executeCommand } from './commands'
-import { evaluateWhen, getContext, whenReferencesKey } from './context'
+import { canSatisfyWhen, evaluateWhen, getContext, whenReferencesKey } from './context'
 
 const log = createLogger('shortcuts')
 
@@ -328,8 +328,15 @@ export function unbindAll(slot?: BindingSlot): void {
   recomputeActiveBindings()
 }
 
-/** Get all active key strings for a command ID, preferring currently-enabled bindings. */
-export function getBindingsForCommand(commandId: string): string[] {
+/**
+ * Get all active key strings for a command ID, preferring currently-enabled
+ * bindings. When `fixedContext` is given, bindings whose `when` clause cannot
+ * hold under those static environment values are excluded.
+ */
+export function getBindingsForCommand(
+  commandId: string,
+  fixedContext?: Readonly<Record<string, ContextValue>>,
+): string[] {
   const active: string[] = []
   const fallback: string[] = []
 
@@ -339,12 +346,14 @@ export function getBindingsForCommand(commandId: string): string[] {
   }
 
   for (const b of activeBindings()) {
-    if (b.command === commandId) {
-      if (evaluateWhen(b.when))
-        addUnique(active, b.key)
-      else
-        addUnique(fallback, b.key)
-    }
+    if (b.command !== commandId)
+      continue
+    if (fixedContext && !canSatisfyWhen(b.when, fixedContext))
+      continue
+    if (evaluateWhen(b.when))
+      addUnique(active, b.key)
+    else
+      addUnique(fallback, b.key)
   }
   return active.length > 0
     ? active

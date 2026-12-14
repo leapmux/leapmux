@@ -9,12 +9,15 @@ import type {
   PendingPlace,
   PlaceGroup,
   TabNode,
+  UnavailablePinPlace,
   ViewersPlace,
   WorkerProjectionEntry,
 } from './workspaceTabTree.model'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
+import type { CheckoutPinsStore, ResolvedPin } from '~/stores/checkoutPins.store'
+import type { DiffStats } from '~/stores/repoGit'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
 import { createDroppable, useDragDropContext } from '@thisbeyond/solid-dnd'
@@ -22,9 +25,12 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Folder from 'lucide-solid/icons/folder'
 import Loader from 'lucide-solid/icons/loader'
 import PanelTop from 'lucide-solid/icons/panel-top'
+import Pin from 'lucide-solid/icons/pin'
+import Plus from 'lucide-solid/icons/plus'
 import WifiOff from 'lucide-solid/icons/wifi-off'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, Match, on, Show, Switch, useContext } from 'solid-js'
+import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
@@ -35,6 +41,7 @@ import { TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
 import { TabTypeIcon } from '~/components/common/TabTypeIcon'
 import { TerminalProgressBar } from '~/components/common/TerminalProgressBar'
+import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkingTreeIcon, workingTreeKindLabel, WorkingTreeRows } from '~/components/common/WorkingTree'
 import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from '~/components/shell/sectionDragUtils'
@@ -45,7 +52,8 @@ import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedDraggableRow } from '~/lib/dragRow'
 import { createKeyedRows, createKeyLookup, createStableKeys, KeyedFor } from '~/lib/keyedRows'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
-import { diffStatsFromRepo } from '~/stores/repoGit'
+import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
+import { diffStatsFromRepo, repoKey } from '~/stores/repoGit'
 import { canCloseTab, canRenameTab, isSubagentTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
 import { canParentTab, isAgentTab, isImageTab } from '~/stores/tab.types'
 import { terminalStatusClassList } from '../shell/terminalStatus'
@@ -108,18 +116,20 @@ function folderMenuActionsFor(
   workerId: string,
   dir: string,
   startActions: WorkspaceStartActions | undefined,
+  checkoutPinId?: string,
 ): NewTabActions | undefined {
   if (!startActions || !workerId || !dir)
     return undefined
   return bindNewTabActions(startActions, () => ({
     workspaceId,
     workerId,
+    checkoutPinId,
     workingDir: dir,
   }))
 }
 
-const CheckoutTooltipRows: Component<{ checkout: CheckoutDescriptor }> = (props) => {
-  const stats = () => diffStatsFromRepo(props.checkout)
+const CheckoutTooltipRows: Component<{ checkout: CheckoutDescriptor, stats?: DiffStats | undefined }> = (props) => {
+  const stats = () => props.stats ?? diffStatsFromRepo(props.checkout)
   const flavorProps = () => {
     const f = props.checkout.flavor
     return f !== undefined
@@ -136,6 +146,76 @@ const CheckoutTooltipRows: Component<{ checkout: CheckoutDescriptor }> = (props)
       worker={props.checkout.workerLabel}
       stats={stats()}
     />
+  )
+}
+
+async function unpinLocation(pins: CheckoutPinsStore, workspaceId: string, ids: readonly string[]) {
+  const accountCurrent = pins.captureAccount()
+  try {
+    await pins.removePins(workspaceId, ids)
+    if (!accountCurrent())
+      return
+    document.querySelector<HTMLElement>(`[data-testid="workspace-item-${CSS.escape(workspaceId)}"] [data-testid="workspace-title"]`)?.closest('button')?.focus()
+  }
+  catch (error) {
+    if (accountCurrent())
+      showWarnToast('Could not unpin', error)
+  }
+}
+
+const LocationItems: Component<{
+  workerId: string
+  path: string
+  pinIds?: string[] | undefined
+  checkout?: boolean
+  disabledReason?: string | undefined
+  actions?: NewTabActions | undefined
+}> = (props) => {
+  const pins = useContext(CheckoutPinsContext)
+  const sel = useRowSelection()
+  const identity = () => props.pinIds?.[0]
+  const change = async () => {
+    if (!pins)
+      return
+    const workspace = sel.workspaceId()
+    const ids = props.pinIds
+    if (ids?.length) {
+      await unpinLocation(pins, workspace, ids)
+      return
+    }
+    if (props.disabledReason)
+      return
+    const accountCurrent = pins.captureAccount()
+    try {
+      const result = await pins.preparePin(workspace, props.workerId, props.path)
+      if (accountCurrent() && result.kind === 'unknown')
+        showWarnToast('The Hub did not confirm the pin. Use Retry pin change in the workspace.')
+    }
+    catch (error) {
+      if (accountCurrent())
+        showWarnToast('Could not change the pin', error)
+    }
+  }
+  return (
+    <Show when={pins && !sel.archived()}>
+      <Show when={props.actions}>
+        {actions => <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => actions().onNewAgentAdvanced()}>New tab here</DisabledReasonMenuItem>}
+      </Show>
+      <Show when={identity() && props.checkout}>
+        <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => pins?.inspectPin(sel.workspaceId(), identity()!)}>Inspect changes</DisabledReasonMenuItem>
+      </Show>
+      <DisabledReasonMenuItem
+        reason={identity()
+          ? undefined
+          : props.disabledReason}
+        onClick={() => void change()}
+      >
+        {identity()
+          ? 'Unpin'
+          : props.checkout ? 'Pin checkout' : 'Pin folder'}
+      </DisabledReasonMenuItem>
+      <hr />
+    </Show>
   )
 }
 
@@ -161,10 +241,12 @@ const CheckoutBranchMenu: Component<{
       workspaceId: sel.workspaceId(),
       workerId: props.checkout.workerId,
       workingDir: props.checkout.gitToplevel,
+      checkoutPinId: props.checkout.pinIds?.[0],
     }))
   }
   return (
     <BranchContextMenu
+      locationItems={<LocationItems checkout workerId={props.checkout.workerId} path={props.checkout.gitToplevel} pinIds={props.checkout.pinIds} actions={newTabActions()} disabledReason={disabledReason()} />}
       {...(props.contextMenuFor !== undefined
         ? { contextMenuFor: props.contextMenuFor }
         : {})}
@@ -475,6 +557,9 @@ const TabLeaf: Component<{
           </span>
         </Tooltip>
       </Show>
+      <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
+        {dirs => <Tooltip text={dirs().join('\n')}><span class={css.collapsedCountBadge}>{`+${dirs().length}`}</span></Tooltip>}
+      </Show>
       <Show when={props.provenanceLabel}>
         {label => (
           <span class={css.provenanceLabel} data-testid="tab-tree-provenance">
@@ -713,27 +798,11 @@ const TabNodeList: Component<{ nodes: readonly TabNode[], depth: number }> = (pr
   )
 }
 
-// --- In-place Detach Droppable Hook for Depth-1 Place Headers ---
-
-function usePlaceDetachDrop(workspaceId: string, placeKey: string) {
-  const tabDrag = useOptionalTabDrag()
-  const dragDrop = useDragDropContext()
-  const dropId = `${SIDEBAR_TOP_LEVEL_PREFIX}${workspaceId}:${placeKey}`
-  const droppable = dragDrop
-    ? createDroppable(dropId)
-    : undefined
-  const isDetachDrop = () => tabDrag?.parentDropId?.() === dropId
-  return {
-    attach: (el: HTMLElement) => {
-      droppable?.(el)
-    },
-    isDetachDrop,
-  }
-}
-
 // --- Depth-1 Place Rows ---
 
 const PlaceRowShell: Component<{
+  pinned?: boolean | undefined
+  start?: (() => void) | undefined
   placeKey: string
   nodes: readonly TabNode[]
   testId: string
@@ -744,8 +813,20 @@ const PlaceRowShell: Component<{
   actions?: JSX.Element
 }> = (props) => {
   const sel = useRowSelection()
-  // eslint-disable-next-line solid/reactivity -- keyed once per stable place key
-  const detachDrop = usePlaceDetachDrop(sel.workspaceId(), props.placeKey)
+  const expandable = createMemo(() => props.nodes.length > 0)
+  const [row, setRow] = createSignal<HTMLElement>()
+  const dragDrop = useDragDropContext()
+  const tabDrag = useOptionalTabDrag()
+  const dropId = () => `${SIDEBAR_TOP_LEVEL_PREFIX}${sel.workspaceId()}:${props.placeKey}`
+  if (dragDrop) {
+    // solid-dnd reads the element once on mount. Create and attach the
+    // droppable together after the row ref runs, with the same owner lifetime.
+    createEffect(() => {
+      const el = row()
+      if (el && expandable())
+        createDroppable(dropId())(el)
+    })
+  }
   const collapseKey = () => props.placeKey
 
   return (
@@ -753,24 +834,60 @@ const PlaceRowShell: Component<{
       <div
         ref={(el) => {
           props.onRowEl?.(el)
-          detachDrop.attach(el)
+          setRow(el)
         }}
         class={`${shared.node} ${css.placeRow}`}
         style={{ 'padding-left': '20px' }}
-        onClick={() => sel.toggleCollapsed(collapseKey())}
+        tabIndex={!expandable() && props.pinned && props.onRowEl
+          ? 0
+          : undefined}
+        onClick={() => expandable() && sel.toggleCollapsed(collapseKey())}
+        onKeyDown={(e) => {
+          if (e.shiftKey && e.key === 'F10') {
+            e.preventDefault()
+            row()?.querySelector<HTMLElement>('[data-dropdown-trigger]')?.click()
+          }
+        }}
         data-testid={props.testId}
-        data-detach-drop={detachDrop.isDetachDrop()
+        data-detach-drop={expandable() && tabDrag?.parentDropId?.() === dropId()
           ? 'true'
           : undefined}
       >
-        <ChevronRight
-          size={14}
-          class={`${shared.chevron} ${!sel.isCollapsed(collapseKey())
-            ? shared.chevronExpanded
-            : ''}`}
-        />
+        <Show when={expandable()} fallback={<span class={shared.chevronPlaceholder} />}>
+          <button
+            type="button"
+            class={css.childDisclosure}
+            aria-expanded={!sel.isCollapsed(collapseKey())}
+            aria-label="Toggle group"
+            onClick={(e) => {
+              e.stopPropagation()
+              sel.toggleCollapsed(collapseKey())
+            }}
+          >
+            <ChevronRight
+              size={14}
+              class={`${shared.chevron} ${!sel.isCollapsed(collapseKey())
+                ? shared.chevronExpanded
+                : ''}`}
+            />
+          </button>
+        </Show>
         {props.icon}
         {props.label}
+        <Show when={props.pinned}><Tooltip text="Pinned"><Pin size={13} aria-label="Pinned" class={css.pin} /></Tooltip></Show>
+        <Show when={!sel.archived() && props.start}>
+          {start => (
+            <IconButton
+              icon={Plus}
+              title="New tab here"
+              aria-label="New tab here"
+              onClick={(e) => {
+                e.stopPropagation()
+                start()()
+              }}
+            />
+          )}
+        </Show>
         {props.trailing}
         <RolledUpNotificationDot
           folded={() => sel.isCollapsed(collapseKey())}
@@ -779,14 +896,16 @@ const PlaceRowShell: Component<{
         {props.actions}
       </div>
 
-      <div class={`${shared.childrenWrapper} ${!sel.isCollapsed(collapseKey())
-        ? shared.childrenWrapperExpanded
-        : ''}`}
-      >
-        <div class={shared.childrenInner}>
-          <TabNodeList nodes={props.nodes} depth={2} />
+      <Show when={expandable()}>
+        <div class={`${shared.childrenWrapper} ${!sel.isCollapsed(collapseKey())
+          ? shared.childrenWrapperExpanded
+          : ''}`}
+        >
+          <div class={shared.childrenInner}>
+            <TabNodeList nodes={props.nodes} depth={2} />
+          </div>
         </div>
-      </div>
+      </Show>
     </>
   )
 }
@@ -795,12 +914,30 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
   const sel = useRowSelection()
   const actions = useBranchActions()
   const [rowEl, setRowEl] = createContextMenuAnchor()
-  const stats = createMemo(() => diffStatsFromRepo(props.place()))
+  const disabled = () => actions.isWorkerKnownOnline?.(props.place().workerId) === false
+  const stats = createMemo(() => {
+    const place = props.place()
+    if (place.nodes.length)
+      return diffStatsFromRepo(place)
+    const repo = sel.repoGitStore.peek(repoKey(place.workerId, place.gitToplevel))
+    return repo?.gitStatusSeen && !repo.errorHint
+      ? diffStatsFromRepo(repo)
+      : undefined
+  })
 
   return (
     <PlaceRowShell
       placeKey={props.place().key}
       nodes={props.place().nodes}
+      pinned={!!props.place().pinIds?.length}
+      start={actions.startActions && !disabled()
+        ? () => actions.startActions?.onNewAgentAt({
+            workspaceId: sel.workspaceId(),
+            workerId: props.place().workerId,
+            workingDir: props.place().gitToplevel,
+            checkoutPinId: props.place().pinIds?.[0],
+          })
+        : undefined}
       testId="tab-tree-branch-group"
       onRowEl={setRowEl}
       icon={(
@@ -815,7 +952,7 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
         <RowLabelWithStats
           label={props.place().displayLabel}
           showWhen="always"
-          tooltipContent={<CheckoutTooltipRows checkout={props.place()} />}
+          tooltipContent={<CheckoutTooltipRows checkout={props.place()} stats={stats()} />}
           stats={stats()}
         />
       )}
@@ -853,12 +990,17 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
     props.place().workerId,
     props.place().dir,
     actions.startActions,
+    props.place().pinIds?.[0],
   )
 
   return (
     <PlaceRowShell
       placeKey={props.place().key}
       nodes={props.place().nodes}
+      pinned={!!props.place().pinIds?.length}
+      start={!menuDisabledReason()
+        ? folderActions()?.onNewAgentAdvanced
+        : undefined}
       testId="tab-tree-directory-group"
       onRowEl={setRowEl}
       icon={<Folder size={14} class={css.groupIcon} />}
@@ -873,6 +1015,7 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
       actions={(
         <div class={sidebarActions}>
           <FolderContextMenu
+            locationItems={<LocationItems workerId={props.place().workerId} path={props.place().dir} pinIds={props.place().pinIds} actions={folderActions()} disabledReason={menuDisabledReason()} />}
             contextMenuFor={rowEl}
             workerId={props.place().workerId}
             dir={props.place().dir}
@@ -881,6 +1024,32 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
             disabledReason={menuDisabledReason()}
             actions={folderActions()}
           />
+        </div>
+      )}
+    />
+  )
+}
+
+const UnavailablePinRow: Component<{ place: Accessor<UnavailablePinPlace>, pins: CheckoutPinsStore }> = (props) => {
+  const sel = useRowSelection()
+  const [rowEl, setRowEl] = createContextMenuAnchor()
+  return (
+    <PlaceRowShell
+      pinned
+      placeKey={props.place().key}
+      nodes={props.place().nodes}
+      testId="tab-tree-unavailable-pin"
+      onRowEl={setRowEl}
+      icon={<Folder size={14} />}
+      label={<span class={css.tabLabel}>{props.place().displayLabel}</span>}
+      actions={(
+        <div class={sidebarActions}>
+          <DropdownMenu contextMenuFor={rowEl} trigger={rowContextMenuTrigger({ 'data-testid': 'unavailable-pin-menu' })}>
+            <button type="button" role="menuitem" onClick={() => void props.pins.resolvePins(props.place().pinIds)}>Retry</button>
+            <Show when={!sel.archived()}>
+              <button type="button" role="menuitem" onClick={() => void unpinLocation(props.pins, sel.workspaceId(), props.place().pinIds)}>Unpin</button>
+            </Show>
+          </DropdownMenu>
         </div>
       )}
     />
@@ -972,7 +1141,29 @@ export interface WorkspaceTabTreeProps {
   repoGitStore: ReturnType<typeof createRepoGitStore>
 }
 
+function resolvedPinsEqual(a: readonly ResolvedPin[], b: readonly ResolvedPin[]): boolean {
+  if (a.length !== b.length)
+    return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!
+    const y = b[i]!
+    if (x.pinId !== y.pinId || x.workerId !== y.workerId || x.path !== y.path || x.state !== y.state
+      || x.gitToplevel !== y.gitToplevel || x.repoRoot !== y.repoRoot || x.originUrl !== y.originUrl
+      || x.branchName !== y.branchName || x.isWorktree !== y.isWorktree || x.repoLabel !== y.repoLabel) {
+      return false
+    }
+  }
+  return true
+}
+
 export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
+  const pins = useContext(CheckoutPinsContext)
+  const places = createMemo<readonly ResolvedPin[]>(
+    () => pins?.forWorkspace(props.workspaceId) ?? [],
+    [],
+    { equals: resolvedPinsEqual },
+  )
+
   const tabsProjection = createMemo<readonly string[]>(
     () => props.tabs.map(t => tabBuildKey(t, props.repoGitStore)),
     [],
@@ -988,7 +1179,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       const fn = props.workerInfoFn
       if (!fn)
         return []
-      const ids = new Set<string>()
+      const ids = new Set(places().map(p => p.workerId))
       for (const t of props.tabs) {
         if (t.workerId)
           ids.add(t.workerId)
@@ -1006,7 +1197,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       const fn = props.isWorkerKnownOnline
       if (!fn)
         return []
-      const ids = new Set<string>()
+      const ids = new Set(places().map(p => p.workerId))
       for (const t of props.tabs) {
         if (t.workerId)
           ids.add(t.workerId)
@@ -1025,6 +1216,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
         tileOrderProjection(),
         workersProjection(),
         onlineProjection(),
+        places(),
       ] as const,
       () => buildTree(
         props.tabs,
@@ -1032,6 +1224,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
         props.tileOrder,
         props.workerInfoFn,
         props.isWorkerKnownOnline,
+        places(),
       ),
     ),
   )
@@ -1203,6 +1396,12 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
                   </Match>
                   <Match when={place().kind === 'directory'}>
                     <DirectoryPlaceRow place={place as Accessor<DirectoryPlace>} />
+                  </Match>
+                  <Match when={place().kind === 'scratch'}>
+                    <PlaceRowShell placeKey={place().key} nodes={place().nodes} testId="tab-tree-scratch-group" icon={<Folder size={14} />} label={<span class={css.tabLabel}>{place().displayLabel}</span>} />
+                  </Match>
+                  <Match when={place().kind === 'unavailable' && pins}>
+                    {pinStore => <UnavailablePinRow place={place as Accessor<UnavailablePinPlace>} pins={pinStore()} />}
                   </Match>
                   <Match when={place().kind === 'viewers'}>
                     <ViewersPlaceRow place={place as Accessor<ViewersPlace>} />

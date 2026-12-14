@@ -30,6 +30,17 @@ func TestGrokConsumesItsOwnNotificationsSilently(t *testing.T) {
 	assert.Zero(t, sink.NotificationCount(), "Grok's TUI chrome never reaches the transcript")
 }
 
+func TestGrokModelCatalogUpdateIsNotConversation(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	params := map[string]any{"currentModelId": "grok-e2e", "availableModels": []any{map[string]any{"modelId": "grok-e2e"}}}
+	line := parsedLine(t, frame(t, map[string]any{"method": "_x.ai/models/update", "params": params}))
+	assert.True(t, a.handleExtraMethod(line))
+	assert.Zero(t, sink.NotificationCount())
+	request := parsedLine(t, frame(t, map[string]any{"id": 3, "method": "_x.ai/models/update", "params": params}))
+	assert.False(t, a.handleExtraMethod(request))
+}
+
 func TestGrokLeavesAnUnknownRequestToTheBase(t *testing.T) {
 	t.Parallel()
 	a, _, _ := newGrokAgent(t, agent.Options{}, nil)

@@ -4,6 +4,7 @@ import type { DiffStats } from '~/stores/repoGit'
 import { Show } from 'solid-js'
 import { Tooltip } from '~/components/common/Tooltip'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { hasDiffStats } from '~/stores/repoGit'
 import * as dtStyles from './DirectoryTree.css'
 import * as gsStyles from './gitStatusUtils.css'
 import { labelWithStats, labelWithStatsText } from './sharedTree.css'
@@ -24,7 +25,7 @@ export const DiffStatsBadge: Component<{ stats: DiffStats, class?: string }> = (
   const added = () => props.stats.added
   const deleted = () => props.stats.deleted
   const untracked = () => props.stats.untracked
-  const hasContent = () => added() > 0 || deleted() > 0 || untracked() > 0
+  const hasContent = () => hasDiffStats(props.stats)
   return (
     <Show when={hasContent()}>
       <span class={props.class ?? gsStyles.diffStats} data-testid="git-diff-stats">

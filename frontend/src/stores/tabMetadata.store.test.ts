@@ -38,6 +38,28 @@ afterEach(() => {
 })
 
 describe('tabMetadata', () => {
+  it('keeps the inspected folder separate from the primary and drops it at account end', () => {
+    const metadata = createTabMetadataStore()
+    metadata.patch('a', {
+      workingDir: '/a',
+      additionalDirs: ['/b'],
+      inspectedRoot: '/b',
+    })
+    metadata.patch('b', {
+      workingDir: '/a',
+      additionalDirs: ['/b'],
+    })
+    metadata.patch('a', { agentStatus: AgentStatus.ACTIVE })
+    expect(metadata.get('a')).toMatchObject({
+      workingDir: '/a',
+      additionalDirs: ['/b'],
+      inspectedRoot: '/b',
+    })
+    expect(metadata.get('b')?.inspectedRoot).toBeUndefined()
+    setStorageAccountForTests('another-owner')
+    expect(metadata.get('a')?.inspectedRoot).toBeUndefined()
+  })
+
   describe('patch', () => {
     it('creates the row when absent and merges into it when present', () => {
       const m = createTabMetadataStore()

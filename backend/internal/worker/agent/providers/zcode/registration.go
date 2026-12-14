@@ -22,6 +22,7 @@ func Registration() agent.Registration {
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 		Plugin:        zcodeProvider{storageQuery: newZCodeStorageQuery(nil)},
 		Start:         Start,
+		ProbeCatalog:  ProbeCatalog,
 		Locator:       zcodeLocator,
 		DefaultModels: zcodeFallbackModels,
 		OptionGroups:  zcodeStaticOptionGroups,

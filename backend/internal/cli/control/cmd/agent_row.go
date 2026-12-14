@@ -60,7 +60,9 @@ type agentRow struct {
 	Worker            string                  `json:"worker_name,omitempty" table:"WORKER"`
 	WorkspaceID       string                  `json:"workspace_id,omitempty" table:"WORKSPACE,short"`
 	Branch            string                  `json:"branch,omitempty" table:"BRANCH"`
-	WorkingDir        string                  `json:"working_dir,omitempty"`
+	WorkingDir        string                  `json:"working_dir,omitempty" table:"DIRECTORY"`
+	AdditionalDirs    []string                `json:"additional_dirs,omitempty" table:"ADDITIONAL DIRECTORIES"`
+	ScratchID         string                  `json:"scratch_id,omitempty" table:"SCRATCH ID"`
 	SessionID         string                  `json:"session_id,omitempty"`
 	ParentAgentID     string                  `json:"parent_agent_id,omitempty"`
 	RootAgentID       string                  `json:"root_agent_id,omitempty"`
@@ -108,9 +110,10 @@ func agentRowOf(a *leapmuxv1.AgentInfo, withOptions bool) agentRow {
 		PermissionPresets:       presetNames,
 		PendingPermissionPreset: enumToken(a.GetPendingPermissionPreset()),
 
-		WorkerID:          a.GetWorkerId(),
-		Branch:            branch,
-		WorkingDir:        a.GetWorkingDir(),
+		WorkerID:       a.GetWorkerId(),
+		Branch:         branch,
+		WorkingDir:     a.GetWorkingDir(),
+		AdditionalDirs: a.GetAdditionalDirs(), ScratchID: a.GetScratchId(),
 		SessionID:         a.GetAgentSessionId(),
 		ParentAgentID:     a.GetParentAgentId(),
 		RootAgentID:       a.GetRootAgentId(),

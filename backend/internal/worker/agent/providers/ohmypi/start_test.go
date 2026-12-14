@@ -119,6 +119,22 @@ func TestHandshakeToleratesOptionalFailures(t *testing.T) {
 	assert.NoError(t, r.agent.handshake(10*time.Second), "optional catalog discovery failures do not prevent startup")
 }
 
+func TestHandshakeRequireModelsFailsWhenCatalogUnavailable(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.respond(func(command recordedCommand) *rigReply {
+		if command.Type == CommandGetAvailableModels {
+			return &rigReply{Error: "model discovery is unavailable"}
+		}
+		return nil
+	})
+	r.emit(frameReady)
+	err := r.agent.handshakeWithMode(10*time.Second, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), CommandGetAvailableModels)
+	assert.Empty(t, r.commandsOfType(CommandSetSubagentSubscription))
+}
+
 func TestHandshakeRejectsAMissingCurrentProtocol(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)

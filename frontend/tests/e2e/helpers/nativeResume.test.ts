@@ -34,7 +34,7 @@ const calls = vi.hoisted(() => ({
   assistant: [] as string[],
 }))
 
-/** The New Agent dialog in memory: its browser steps in order, the rows of its session menu, and its chosen session. */
+/** The Agent launcher in memory: its browser steps in order, the rows of its session menu, and its chosen session. */
 const dialogState = vi.hoisted(() => ({
   events: [] as string[],
   rows: [] as { testId: string, text: string }[],
@@ -79,7 +79,10 @@ vi.mock('./ui', async importOriginal => ({
   assistantBubbles: () => bubbles(() => calls.assistant),
   userBubbles: () => bubbles(() => calls.user),
   openMenu: async (_scope: unknown, base: string) => { dialogState.events.push(`menu:${base}`) },
-  openNewAgentDialog: async () => { dialogState.events.push('dialog') },
+  openAgentLauncher: async () => {
+    dialogState.events.push('launcher')
+    return newAgentDialog()
+  },
   waitForWorker: async () => { dialogState.events.push('worker') },
   setWorkingDir: async (_page: Page, path: string) => { dialogState.events.push(`working-dir:${path}`) },
 }))
@@ -90,7 +93,7 @@ function dialogControl(label: string): Locator {
     pickerProbe: 'control',
     click: async () => {
       dialogState.events.push(`click:${label}`)
-      if (label === 'Create')
+      if (label === 'Open without sending')
         dialogState.open = false
     },
   })
@@ -134,11 +137,23 @@ function newAgentDialog(): Locator {
   })
 }
 
+const hiddenLauncher = Object.assign({} as Locator, {
+  pickerProbe: 'hidden duplicate',
+  count: async () => 1,
+  isVisible: async () => false,
+  getByRole: () => { throw new Error('The hidden launcher exposes a stale session and cannot be used.') },
+  getByTestId: () => { throw new Error('The hidden launcher exposes a stale provider and cannot be used.') },
+})
+
 const pickerPage = Object.assign({} as Page, {
-  getByRole: (role: string) => role === 'dialog'
-    ? newAgentDialog()
-    : dialogControl(role),
-  getByTestId: (id: string) => dialogControl(id),
+  getByRole: (role: string) => {
+    if (role === 'dialog')
+      throw new Error('The visible Agent launcher is inline. Only the hidden duplicate is a dialog.')
+    return dialogControl(role)
+  },
+  getByTestId: (id: string) => id === 'tab-launcher'
+    ? hiddenLauncher
+    : dialogControl(id),
 })
 
 /** Answer each browser assertion of the picker flow from the dialog fixture. */
@@ -178,7 +193,7 @@ function pickerAssertions(value: { pickerProbe: unknown }, message?: string) {
       expect(row(), message).toBeDefined()
     },
     toBeHidden: async () => {
-      expect(kind, message).toBe('heading')
+      expect(kind, message).toBe('dialog')
       expect(dialogState.open, message).toBe(false)
     },
   }
@@ -818,9 +833,9 @@ describe('openNewAgentFor', () => {
     const dialog = await openNewAgentFor(pickerPage, AgentProvider.CODEX, unitWorkingDir('/project'))
     expect(dialog).toMatchObject({ pickerProbe: 'dialog' })
     expect(dialogState.events).toEqual([
-      'dialog',
+      'launcher',
       'worker',
-      'click:agent-provider-selector-trigger',
+      'click:launcher-model-picker-trigger',
       `click:agent-provider-option-${AgentProvider.CODEX}`,
       'working-dir:/project',
     ])
@@ -940,7 +955,7 @@ describe('createFromSessionRow', () => {
     ]
     const dialog = newAgentDialog()
     await createFromSessionRow(dialog, await openSoleSessionRow(dialog), 'stored')
-    expect(dialogState.events.slice(-2)).toEqual(['click:loading-menu-option-stored', 'click:Create'])
+    expect(dialogState.events.slice(-2)).toEqual(['click:loading-menu-option-stored', 'click:Open without sending'])
     expect(dialogState.open).toBe(false)
   })
 
@@ -953,34 +968,38 @@ describe('createFromSessionRow', () => {
     dialogState.clickChooses = 'other'
     const dialog = newAgentDialog()
     await expect(createFromSessionRow(dialog, await openSoleSessionRow(dialog), 'stored')).rejects.toThrow('expected \'other\' to be \'stored\'')
-    expect(dialogState.events).not.toContain('click:Create')
+    expect(dialogState.events).not.toContain('click:Open without sending')
   })
 })
 
 describe('reopenFromSessionPicker', () => {
-  it('opens the dialog for the stored session and creates the agent from its row', async () => {
+  it('opens the stored session from the visible inline launcher with a hidden duplicate', async () => {
     dialogState.rows = [
       NEW_SESSION,
       TYPE_A_HANDLE,
       sessionOption('other'),
       sessionOption('stored'),
     ]
+    expect(await hiddenLauncher.count()).toBe(1)
+    expect(await hiddenLauncher.isVisible()).toBe(false)
     await reopenFromSessionPicker(pickerPage, {
       provider: AgentProvider.GEMINI_CLI,
       workingDir: unitWorkingDir('/project'),
       sessionId: 'stored',
     })
     expect(dialogState.events).toEqual([
-      'dialog',
+      'launcher',
       'worker',
-      'click:agent-provider-selector-trigger',
+      'click:launcher-model-picker-trigger',
       `click:agent-provider-option-${AgentProvider.GEMINI_CLI}`,
       'working-dir:/project',
       'enabled:session-select-menu-trigger',
       'menu:session-select-menu',
       'click:loading-menu-option-stored',
-      'click:Create',
+      'click:Open without sending',
     ])
+    expect(dialogState.value).toBe('stored')
+    expect(dialogState.open).toBe(false)
   })
 
   it('requires the sole session when the list states it', async () => {
@@ -997,6 +1016,6 @@ describe('reopenFromSessionPicker', () => {
       sessionId: 'stored',
       list: 'sole-session',
     })).rejects.toThrow('expected 4 to be 3')
-    expect(dialogState.events).not.toContain('click:Create')
+    expect(dialogState.events).not.toContain('click:Open without sending')
   })
 })

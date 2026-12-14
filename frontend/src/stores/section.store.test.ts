@@ -13,6 +13,19 @@ function makeItem(workspaceId: string, sectionId: string, position: string): Sec
 }
 
 describe('createSectionStore', () => {
+  it('invalidates item captures on identical refreshes and account captures only on reset', () => {
+    const store = createSectionStore()
+    const current = store.captureSectionAccount()
+    const fresh = store.captureItemsRevision()
+    store.setItems(store.state.items)
+    expect(fresh()).toBe(false)
+    expect(current()).toBe(true)
+    const latest = store.captureItemsRevision()
+    store.reset()
+    expect(current()).toBe(false)
+    expect(latest()).toBe(false)
+  })
+
   it('should initialize with empty state', () => {
     createRoot((dispose) => {
       const store = createSectionStore()

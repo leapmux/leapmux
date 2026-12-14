@@ -21,6 +21,20 @@ vi.mock('~/components/common/DropdownMenu', () => ({
       <div>{props.children}</div>
     </>
   ),
+  DropdownMenuCheckableItem: (props: any) => (
+    <button
+      type="button"
+      role={props.kind === 'radio'
+        ? 'menuitemradio'
+        : 'menuitemcheckbox'}
+      aria-checked={props.checked ? 'true' : 'false'}
+      data-testid={props['data-testid']}
+      onClick={() => props.onSelect()}
+    >
+      {props.leading}
+      <span>{props.label}</span>
+    </button>
+  ),
 }))
 
 describe('AgentProviderSelector', () => {
@@ -172,5 +186,22 @@ describe('AgentProviderSelector', () => {
 
     expect(screen.queryByTestId(`agent-provider-option-${AgentProvider.OPENCODE}`)).toBeNull()
     expect(screen.queryByTestId(`agent-provider-option-${AgentProvider.GITHUB_COPILOT}`)).toBeNull()
+  })
+
+  it('labels the trigger and owns menuitemradio options inside role="menu"', () => {
+    const [value] = createSignal(AgentProvider.CODEX)
+    render(() => (
+      <AgentProviderSelector
+        value={value}
+        onChange={() => {}}
+        availableProviders={[AgentProvider.CODEX, AgentProvider.CLAUDE_CODE]}
+      />
+    ))
+    const trigger = screen.getByTestId('agent-provider-selector-trigger')
+    expect(trigger).toHaveAttribute('aria-label', 'Agent Provider')
+    const codexOpt = screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`)
+    expect(codexOpt).toHaveAttribute('role', 'menuitemradio')
+    expect(codexOpt).toHaveAttribute('aria-checked', 'true')
+    expect(codexOpt.closest('[role="menu"]')).toHaveAttribute('aria-label', 'Agent Provider')
   })
 })

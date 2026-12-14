@@ -1,0 +1,282 @@
+import type { Accessor, Component } from 'solid-js'
+import type { LoadingMenuOption } from '~/components/common/LoadingMenu'
+import type { LaunchBinding } from '~/components/shell/useLauncher'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { SshGatewayWorker } from '~/lib/sshGateways'
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { LabeledField } from '~/components/common/LabeledField'
+import { LoadingMenu } from '~/components/common/LoadingMenu'
+import { useActionRef } from '~/components/shell/launcherHelpers'
+import * as launcherStyles from '~/components/shell/TabLauncher.css'
+import { WorkerSetupFallback } from '~/components/shell/WorkerLaunchPanel'
+import * as setupStyles from '~/components/shell/WorkerLaunchPanel.css'
+import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
+import { resetOnlinePrefetch, shouldPrefetchOnline, workerInfoStore } from '~/stores/workerInfo.store'
+import * as styles from './BrowserLaunchFields.css'
+import { browserUrlFromInput } from './browserUrl'
+
+/** The host, network and URL selected in the Browser launcher. */
+export interface NewBrowserTabChoice {
+  /** The Worker that runs the browser. */
+  hostWorkerId: string
+  /**
+   * The Worker whose network carries the tab's connections; empty when it is
+   * the host's own network.
+   */
+  networkWorkerId: string
+  /** The URL that the tab opens; empty opens about:blank. */
+  url: string
+}
+
+export function browserEndpointIssue(workers: readonly Worker[], hostId: string, networkId: string) {
+  if (!workers.some(worker => worker.id === hostId))
+    return 'The Browser host is offline.'
+  if (networkId && !workers.some(worker => worker.id === networkId))
+    return 'The Browser network Worker is offline.'
+  return undefined
+}
+
+export interface BrowserLaunchFieldsProps {
+  /** The Worker that the Browser item targeted: the first host and network. */
+  launch: LaunchBinding<'browser'>
+  blocked?: boolean | undefined
+  /** The online Workers of the account, which the two menus offer. */
+  workers: Accessor<readonly Worker[]>
+  /** Optional overrides when rendered without `WorkerRegistryProvider`. */
+  workersLoaded?: Accessor<boolean> | undefined
+  allWorkers?: Accessor<readonly Worker[]> | undefined
+  sshGatewayWorkers?: Accessor<readonly SshGatewayWorker[]> | undefined
+  onRefreshWorkers?: (() => Promise<void> | void) | undefined
+  submitRef?: ((submit: (() => void) | undefined) => void) | undefined
+  refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
+  onPickerClose?: (() => void) | undefined
+  /** Open the tab. The dialog closes after it returns. */
+  onOpen: (choice: NewBrowserTabChoice) => void
+}
+
+/**
+ * The Browser fields: URL + inline Open first, followed by compact Host and
+ * Network pickers.
+ *
+ * The network follows the host until the user chooses one, so a user who only
+ * moves the browser also moves its network, as a tab with no route does. When
+ * the two differ, the URL resolves on the network Worker: `localhost` is that
+ * Worker's machine.
+ */
+export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) => {
+  const registry = useWorkerRegistry()
+  // The keyed launcher binds each instance to one local draft.
+  const launch = untrack(() => props.launch)
+  const { form, edit } = launch
+  const urlErrorId = `new-browser-tab-url-error-${launch.draft.id}`
+  const hostWorkerId = () => form.workerId
+  const networkWorkerId = () => form.networkWorkerId || form.workerId
+  createEffect(() => {
+    const online = props.workers()
+    const first = online[0]
+    if (!hostWorkerId() && online.length === 1 && first)
+      edit({ workerId: first.id }, false)
+  })
+  const networkNoteId = createUniqueId()
+  const [networkDetailsOpen, setNetworkDetailsOpen] = createSignal(false)
+  onMount(() => {
+    const initial = untrack(hostWorkerId)
+    if (initial)
+      void workerInfoStore.fetchWorkerInfo(initial)
+  })
+
+  const workersLoaded = () => props.workersLoaded?.() ?? registry?.loaded() ?? false
+  const showSetup = createMemo(() => workersLoaded() && props.workers().length === 0)
+  const allWorkers = () => [
+    ...(props.allWorkers?.() ?? registry?.workers() ?? props.workers()),
+  ]
+  const gatewayWorkers = () => [
+    ...(props.sshGatewayWorkers?.() ?? registry?.sshGatewayWorkers() ?? []),
+  ]
+  const refreshWorkers = () => props.onRefreshWorkers?.() ?? registry?.refetch()
+
+  const workerName = (id: string) => workerInfoStore.getName(id) || id
+
+  const options = createMemo((): LoadingMenuOption[] =>
+    props.workers().map(w => ({
+      value: w.id,
+      label: workerName(w.id),
+    })))
+
+  // The names of the other Workers arrive when a menu opens, as
+  // `WorkerSelector` fetches them: one E2EE call per Worker, once a session.
+  const prefetchNames = () => {
+    for (const w of props.workers()) {
+      if (shouldPrefetchOnline(w.id))
+        void workerInfoStore.fetchWorkerInfo(w.id)
+    }
+  }
+
+  /** The URL that the field asks for: empty for about:blank, or null when it specifies none. */
+  const url = (): string | null => {
+    const text = form.url.trim()
+    if (!text)
+      return ''
+    return browserUrlFromInput(text)
+  }
+  const urlError = () => (url() === null
+    ? 'Enter a URL, a host name, or a port, such as 5173.'
+    : null)
+
+  const known = (id: string) => props.workers().some(w => w.id === id)
+  const submitDisabled = () => props.blocked || !!browserEndpointIssue(props.workers(), hostWorkerId(), networkWorkerId()) || url() === null
+
+  const triggerSubmit = () => {
+    const target = url()
+    if (submitDisabled() || target === null)
+      return
+    const host = hostWorkerId()
+    const network = networkWorkerId()
+    props.onOpen({
+      hostWorkerId: host,
+      networkWorkerId: network === host
+        ? ''
+        : network,
+      url: target,
+    })
+  }
+
+  const handleSubmit = (e: Event) => {
+    e.preventDefault()
+    triggerSubmit()
+  }
+
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+
+  useActionRef(() => props.submitRef, triggerSubmit)
+
+  useActionRef(() => props.refreshRef, async () => {
+    resetOnlinePrefetch()
+    const initialIds = new Set<string>()
+    const initialHost = untrack(hostWorkerId)
+    const initialNetwork = untrack(networkWorkerId)
+    if (initialHost)
+      initialIds.add(initialHost)
+    if (initialNetwork)
+      initialIds.add(initialNetwork)
+
+    const initialFetches = [...initialIds].map(id => workerInfoStore.fetchWorkerInfo(id, { force: true }))
+    const workersRefresh = (async () => {
+      try {
+        await refreshWorkers()
+      }
+      catch {
+        // Worker registry surfaces fleet errors through its own error state.
+      }
+    })()
+    await Promise.allSettled([workersRefresh, ...initialFetches])
+    if (disposed)
+      return
+
+    const followUpIds = new Set<string>()
+    const nextHost = untrack(hostWorkerId)
+    const nextNetwork = untrack(networkWorkerId)
+    if (nextHost && !initialIds.has(nextHost))
+      followUpIds.add(nextHost)
+    if (nextNetwork && !initialIds.has(nextNetwork))
+      followUpIds.add(nextNetwork)
+    if (followUpIds.size > 0)
+      await Promise.allSettled([...followUpIds].map(id => workerInfoStore.fetchWorkerInfo(id, { force: true })))
+  })
+
+  return (
+    <Show
+      when={!showSetup()}
+      fallback={(
+        <section data-testid="worker-launch-panel" class={setupStyles.setupPanel}>
+          <WorkerSetupFallback
+            workers={allWorkers()}
+            workersLoaded={workersLoaded()}
+            gatewayWorkers={gatewayWorkers()}
+            onRefreshWorkers={refreshWorkers}
+          />
+        </section>
+      )}
+    >
+      <form aria-label="Open browser" class={launcherStyles.form} onSubmit={handleSubmit}>
+        <div data-testid="new-browser-tab-dialog" class={launcherStyles.card}>
+          <div class={styles.urlRow}>
+            <div class={styles.urlField}>
+              <LabeledField label="URL" error={urlError()} errorId={urlErrorId}>
+                <input
+                  type="text"
+                  aria-label="URL"
+                  aria-invalid={urlError() !== null}
+                  {...(urlError() !== null
+                    ? { 'aria-describedby': urlErrorId }
+                    : {})}
+                  placeholder="http://localhost:5173 (empty opens a blank page)"
+                  autocomplete="off"
+                  spellcheck={false}
+                  value={form.url}
+                  onInput={e => edit({ url: e.currentTarget.value })}
+                  data-testid="new-browser-tab-url"
+                />
+              </LabeledField>
+            </div>
+            <button type="submit" class={styles.openButton} disabled={submitDisabled()}>Open</button>
+          </div>
+          <div class={styles.endpointRow}>
+            <LabeledField label="Run the browser on">
+              <LoadingMenu
+                ariaLabel="Run the browser on"
+                value={hostWorkerId()}
+                onChange={(id) => {
+                  if (id !== hostWorkerId())
+                    edit({ workerId: id, workingDir: '', checkoutPinId: '' })
+                }}
+                emptyLabel="No Workers online"
+                placeholder="Select a Worker"
+                options={options()}
+                onOpen={prefetchNames}
+                {...(props.onPickerClose === undefined
+                  ? {}
+                  : { onClose: props.onPickerClose })}
+                data-testid="new-browser-tab-host"
+              />
+            </LabeledField>
+            <LabeledField label="Reach the network of">
+              <LoadingMenu
+                ariaLabel="Reach the network of"
+                value={networkWorkerId()}
+                onChange={id => edit({ networkWorkerId: id })}
+                emptyLabel="No Workers online"
+                placeholder="Select a Worker"
+                options={options()}
+                onOpen={prefetchNames}
+                {...(props.onPickerClose === undefined
+                  ? {}
+                  : { onClose: props.onPickerClose })}
+                data-testid="new-browser-tab-network"
+              />
+            </LabeledField>
+          </div>
+          <Show when={networkWorkerId() !== hostWorkerId() && known(networkWorkerId())}>
+            <div class={styles.networkDetails} data-expanded={networkDetailsOpen()}>
+              <button
+                type="button"
+                class={`outline ${styles.networkDetailsButton}`}
+                aria-expanded={networkDetailsOpen()}
+                aria-controls={networkNoteId}
+                onClick={() => setNetworkDetailsOpen(open => !open)}
+              >
+                Details
+              </button>
+              <p id={networkNoteId} class={styles.networkNote} data-testid="new-browser-tab-network-note">
+                {`The URL resolves on ${workerName(networkWorkerId())}: localhost is that Worker's machine.`}
+              </p>
+            </div>
+          </Show>
+        </div>
+      </form>
+    </Show>
+  )
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/opencode"
 )
@@ -20,13 +21,38 @@ const kiloQuestionToolEnv = "KILO_ENABLE_QUESTION_TOOL"
 const kiloDisableAutoUpdateEnv = "KILO_DISABLE_AUTOUPDATE"
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog runs a Kilo ACP handshake to read its live model and primary
+// agent options without starting the question bridge or usage refresh loop.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	ag, _, err := startKilo(ctx, opts, agent.NewProbeProviderServices(), true)
+	if err != nil {
+		return nil, err
+	}
+	groups := ag.OptionGroups()
+	ag.Stop()
+	_ = ag.Wait()
+	return groups, nil
+}
 
 // Start starts a Kilo ACP agent process and performs the handshake.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	ag, started, err := startKilo(ctx, opts, sink, false)
+	if err != nil {
+		return nil, err
+	}
+	// The loop ends with the process. A request that the daemon address made
+	// before the loop started waits in the channel.
+	go started.refreshUsageLoop()
+	return ag, nil
+}
+
+func startKilo(ctx context.Context, opts agent.Options, sink agent.ProviderServices, skipQuestionBridge bool) (agent.Agent, *Agent, error) {
 	// kiloLaunchEnv below refuses the same invalid value, before the process starts.
 	swarm, err := kiloSwarmFromOptions(opts.Options)
 	if err != nil {
-		return nil, fmt.Errorf("kilo swarm: %w", err)
+		return nil, nil, fmt.Errorf("kilo swarm: %w", err)
 	}
 	var started *Agent
 	create := func() *Agent {
@@ -45,12 +71,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		DisableAutoUpdateEnv: kiloDisableAutoUpdateEnv,
 		DefaultPrimaryAgent:  PrimaryAgentCode,
 		LaunchEnv:            kiloLaunchEnv,
+		SkipQuestionBridge:   skipQuestionBridge,
 	}, create, func(a *Agent) *opencode.FamilyBase { return &a.FamilyBase })
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// The loop ends with the process. A request that the daemon address made
-	// before the loop started waits in the channel.
-	go started.refreshUsageLoop()
-	return ag, nil
+	return ag, started, nil
 }

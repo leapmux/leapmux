@@ -2,28 +2,31 @@ import type { Accessor } from 'solid-js'
 import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { NewTabTarget, NewWorkspacePayload } from '~/components/shell/AppShellDialogs'
 import type { useAgentOperations } from '~/components/shell/useAgentOperations'
+import type { Launcher } from '~/components/shell/useLauncher'
 import type { useTabOperations } from '~/components/shell/useTabOperations'
 import type { useTerminalOperations } from '~/components/shell/useTerminalOperations'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { UserKeybindingOverride } from '~/lib/shortcuts/types'
+import type { StripItem } from '~/stores/draftStrip'
 import type { createLayoutStore, SplitOrientation } from '~/stores/layout.store'
 import type { QuakeKey } from '~/stores/quakeTerminal.store'
 import type { Tab } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
-import { createEffect, onCleanup, onMount } from 'solid-js'
+import { createEffect, onCleanup } from 'solid-js'
 import { focusTabBarAfterClose } from '~/components/shell/tileLifecycle'
 import { openPreferences } from '~/components/shell/UserMenuState'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { launchExternalApp, loadExternalApps, resolvePreferredExternalApp } from '~/lib/externalApps'
-import { refreshFileTree, toggleHiddenFiles } from '~/lib/fileTreeOps'
+import { refreshDialogFileTree, refreshFileTree, toggleHiddenFiles } from '~/lib/fileTreeOps'
 import { registerCommand } from '~/lib/shortcuts/commands'
-import { registerLazyContext, setContext, unregisterLazyContext } from '~/lib/shortcuts/context'
+import { getContext, registerLazyContext, setContext, unregisterLazyContext } from '~/lib/shortcuts/context'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, mergeKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { syncMacMenuAccelerator } from '~/lib/shortcuts/tauriAccelerator'
 import { isTypingContext } from '~/lib/textInputBehavior'
+import { NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { BROWSER_PANE_ATTRIBUTE, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { getActiveChatPanel, getFocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import { quakeKeyForTab } from '~/stores/quakeTerminal.store'
@@ -38,8 +41,10 @@ export interface UseShortcutsProps {
   agentOps: Pick<ReturnType<typeof useAgentOperations>, 'handleOpenAgent'>
   termOps: Pick<ReturnType<typeof useTerminalOperations>, 'handleOpenTerminal'>
 
-  newAgentDialog: DialogState<NewTabTarget>
-  newTerminalDialog: DialogState<NewTabTarget>
+  launcher?: Launcher
+  openAgentDraft: (target: NewTabTarget) => void
+  openTerminalDraft: (target: NewTabTarget) => void
+  openBrowserDraft: (target: NewTabTarget) => void
   newWorkspaceDialog: DialogState<NewWorkspacePayload>
   hasActiveWorkspace: Accessor<boolean>
   toggleFloatingTab: () => void
@@ -113,8 +118,9 @@ export function useShortcuts(props: UseShortcutsProps): void {
     tabOps,
     agentOps,
     termOps,
-    newAgentDialog,
-    newTerminalDialog,
+    openAgentDraft,
+    openTerminalDraft,
+    openBrowserDraft,
     newWorkspaceDialog,
     hasActiveWorkspace,
     toggleFloatingTab,
@@ -145,41 +151,139 @@ export function useShortcuts(props: UseShortcutsProps): void {
     }))
   }
 
-  // Agent/terminal shortcuts require an active workspace. When none is active,
-  // agent shortcuts fall through to the new-workspace dialog (so the user can
-  // still make progress), while terminal shortcuts no-op (there is no natural
-  // redirect — terminals live inside a workspace).
+  const displayedItem = () => {
+    const tileId = layoutStore.focusedTileId()
+    if (!tileId)
+      return undefined
+    const tabs = view.forTile(tileId)
+    const activeKey = selection.activeKeyForTile(tileId)
+    const tab = tabs.find(tab => tabKey(tab) === activeKey)
+    return props.launcher?.drafts.displayedItem(tileId, tab, tabs)
+      ?? (tab
+        ? { kind: 'crdt' as const, tab }
+        : undefined)
+  }
+  const currentDraft = () => {
+    const item = displayedItem()
+    return item?.kind === 'draft'
+      ? item.draft
+      : undefined
+  }
+  const activeDraftIncludingImplicit = () => {
+    if (!hasActiveWorkspace()) {
+      const drafts = props.launcher?.drafts
+      return drafts?.selected(NO_WORKSPACE_TILE_ID)
+        ?? drafts?.all().find(d => d.tileId === NO_WORKSPACE_TILE_ID && d.implicit && !d.hidden)
+    }
+    const explicit = currentDraft()
+    if (explicit)
+      return explicit
+    const tileId = layoutStore.focusedTileId()
+    if (!tileId || !props.launcher)
+      return undefined
+    const tabs = view.forTile(tileId)
+    if (tabs.length > 0 || displayedItem() !== undefined)
+      return undefined
+    return props.launcher.drafts.all().find(d => d.tileId === tileId && d.implicit && !d.hidden)
+  }
+  const switchWelcomeMode = (mode: 'agent' | 'terminal' | 'browser') => {
+    if (!props.launcher)
+      return false
+    props.launcher.changeMode(props.launcher.welcomeDraft(), mode)
+    return true
+  }
   cmd('app.newAgent', 'New Agent', () => {
     if (!hasActiveWorkspace()) {
-      newWorkspaceDialog.open({})
+      if (!switchWelcomeMode('agent'))
+        newWorkspaceDialog.open({ mode: 'agent' })
+      return
+    }
+    const draft = currentDraft()
+    if (draft) {
+      props.launcher?.changeMode(draft, 'agent')
       return
     }
     agentOps.handleOpenAgent()
   }, 'App')
   cmd('app.newTerminal', 'New Terminal', () => {
-    if (!hasActiveWorkspace())
-      return
-    termOps.handleOpenTerminal()
-  }, 'App')
-  cmd('app.newAgentDialog', 'New Agent Dialog', () => {
     if (!hasActiveWorkspace()) {
-      newWorkspaceDialog.open({})
+      if (!switchWelcomeMode('terminal'))
+        newWorkspaceDialog.open({ mode: 'terminal' })
       return
     }
-    // An empty target: the shortcut is about the tab the user is looking at,
-    // so the dialog follows the current tab context.
-    newAgentDialog.open({})
-  }, 'App')
-  cmd('app.newTerminalDialog', 'New Terminal Dialog', () => {
-    if (!hasActiveWorkspace())
+    const draft = currentDraft()
+    if (draft) {
+      props.launcher?.changeMode(draft, 'terminal')
       return
-    newTerminalDialog.open({})
+    }
+    termOps.handleOpenTerminal()
   }, 'App')
+  cmd('app.configureAgentTab', 'Configure Agent Tab', () => {
+    if (!hasActiveWorkspace()) {
+      if (!switchWelcomeMode('agent'))
+        newWorkspaceDialog.open({ mode: 'agent' })
+      return
+    }
+    const draft = activeDraftIncludingImplicit()
+    if (draft)
+      props.launcher?.changeMode(draft, 'agent')
+    else
+      openAgentDraft({})
+  }, 'App')
+  cmd('app.configureTerminalTab', 'Configure Terminal Tab', () => {
+    if (!hasActiveWorkspace()) {
+      if (!switchWelcomeMode('terminal'))
+        newWorkspaceDialog.open({ mode: 'terminal' })
+      return
+    }
+    const draft = activeDraftIncludingImplicit()
+    if (draft)
+      props.launcher?.changeMode(draft, 'terminal')
+    else
+      openTerminalDraft({})
+  }, 'App')
+  cmd('app.configureBrowserTab', 'Configure Browser Tab', () => {
+    if (!hasActiveWorkspace()) {
+      if (!switchWelcomeMode('browser'))
+        newWorkspaceDialog.open({})
+      return
+    }
+    const draft = activeDraftIncludingImplicit()
+    if (draft)
+      props.launcher?.changeMode(draft, 'browser')
+    else
+      openBrowserDraft({})
+  }, 'App')
+  cmd('app.toggleLauncherFullView', 'Toggle Launcher Full View', () => {
+    const draft = activeDraftIncludingImplicit()
+    if (!draft || !props.launcher)
+      return
+    if (props.launcher.isExpanded(draft.id))
+      props.launcher.collapse(draft.id)
+    else if (props.launcher.canExpand(draft))
+      props.launcher.expand(draft.id)
+  }, 'View')
   cmd('app.newWorkspaceDialog', 'New Workspace Dialog', () => newWorkspaceDialog.open({}), 'App')
-  cmd('app.refreshDirectoryTree', 'Refresh Directory Tree', () => refreshFileTree(), 'Files')
+  cmd('app.refreshNewTab', 'Refresh New Tab', () => {
+    const draft = activeDraftIncludingImplicit()
+    if (draft)
+      void props.launcher?.refresh(draft.id)
+    refreshFileTree()
+  }, 'App')
+  cmd('app.refreshDirectoryTree', 'Refresh Directory Tree', () => {
+    if (getContext('dialogOpen'))
+      refreshDialogFileTree()
+    else
+      refreshFileTree()
+  }, 'Files')
   cmd('app.toggleHiddenFiles', 'Toggle Hidden Files', () => toggleHiddenFiles(), 'Files')
   cmd('app.toggleFloatingTab', 'Toggle Floating Tab', toggleFloatingTab, 'Tab')
   cmd('app.closeActiveTab', 'Close Active Tab', () => {
+    const draft = currentDraft()
+    if (draft) {
+      props.launcher?.close(draft)
+      return
+    }
     const tab = resolveFocusedTab()
     // The SAME predicate the tab strip and the sidebar tree draw their close
     // controls from. An archived workspace keeps EVERY tab it held, so a
@@ -191,6 +295,9 @@ export function useShortcuts(props: UseShortcutsProps): void {
       if (await tabOps.handleTabClose(tab) && document.activeElement === document.body)
         focusTabBarAfterClose(layoutStore.focusedTileId())
     })()
+  }, 'Tab')
+  cmd('app.undoDraftDiscard', 'Undo Discarded Draft', () => {
+    props.launcher?.undoLastDiscard()
   }, 'Tab')
   cmd('app.toggleLeftSidebar', 'Toggle Left Sidebar', toggleLeftSidebar, 'Layout')
   cmd('app.toggleRightSidebar', 'Toggle Right Sidebar', toggleRightSidebar, 'Layout')
@@ -228,33 +335,45 @@ export function useShortcuts(props: UseShortcutsProps): void {
     launchExternalApp(target.id, target.displayName, dir)
   }, 'App')
 
-  function getVisibleTabs() {
-    const focusedTile = layoutStore.focusedTileId()
-    return focusedTile
-      ? view.forTile(focusedTile)
+  function getVisibleTabs(): StripItem[] {
+    const tile = layoutStore.focusedTileId()
+    const tabs = tile
+      ? view.forTile(tile)
       : view.forWorkspace(getActiveWorkspaceId() ?? '')
+    if (tile && props.launcher)
+      return props.launcher.drafts.stripForTile(tile, tabs)
+    return tabs.map(tab => ({ kind: 'crdt', tab }))
   }
 
-  for (let i = 1; i <= 9; i++) {
-    cmd(`app.switchToTab${i}`, `Switch to Tab ${i}`, () => {
-      const target = getVisibleTabs()[i - 1]
-      if (target)
-        tabOps.handleTabSelect(target)
-    }, 'Tab')
+  function selectItem(target: StripItem | undefined) {
+    if (target?.kind === 'draft')
+      props.launcher?.drafts.selectDraft(target.draft.id)
+    else if (target)
+      tabOps.handleTabSelect(target.tab)
   }
+
+  for (let i = 1; i <= 9; i++)
+    cmd(`app.switchToTab${i}`, `Switch to Tab ${i}`, () => selectItem(getVisibleTabs()[i - 1]), 'Tab')
 
   function navigateTab(direction: -1 | 1) {
     const tabs = getVisibleTabs()
     if (tabs.length < 2)
       return
-    const focusedTile = layoutStore.focusedTileId()
-    const activeKey = focusedTile
-      ? selection.activeKeyForTile(focusedTile)
-      : selection.activeKeyForWorkspace(getActiveWorkspaceId() ?? '')
-    const idx = tabs.findIndex(t => tabKey(t) === activeKey)
-    const target = tabs[(idx + direction + tabs.length) % tabs.length]
-    if (target)
-      tabOps.handleTabSelect(target)
+    const displayed = displayedItem()
+    const active = !layoutStore.focusedTileId()
+      ? selection.activeKeyForWorkspace(getActiveWorkspaceId() ?? '')
+      : displayed?.kind === 'crdt'
+        ? tabKey(displayed.tab)
+        : undefined
+    const idx = tabs.findIndex(t => t.kind === 'draft'
+      ? displayed?.kind === 'draft' && t.draft.id === displayed.draft.id
+      : tabKey(t.tab) === active)
+    const nextIdx = idx === -1
+      ? (direction === 1
+          ? 0
+          : tabs.length - 1)
+      : (idx + direction + tabs.length) % tabs.length
+    selectItem(tabs[nextIdx])
   }
 
   cmd('app.previousTab', 'Previous Tab', () => navigateTab(-1), 'Tab')
@@ -407,23 +526,14 @@ export function useShortcuts(props: UseShortcutsProps): void {
   // Take control in the banner, so the page alone would be too narrow.
   registerLazyContext('browserPaneFocused', isFocusInside(`[${BROWSER_PANE_ATTRIBUTE}]`))
 
-  const updateDialogOpen = () => {
-    setContext('dialogOpen', document.querySelector('dialog[open]') !== null)
-  }
-  let observer: MutationObserver | undefined
-  let dialogRafId = 0
-  onMount(() => {
-    updateDialogOpen()
-    observer = new MutationObserver(() => {
-      cancelAnimationFrame(dialogRafId)
-      dialogRafId = requestAnimationFrame(updateDialogOpen)
-    })
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['open'],
-    })
+  registerLazyContext('dialogOpen', () => document.querySelector('dialog[open]') !== null)
+  registerLazyContext('hasUndoableDraftDiscard', () => props.launcher?.hasUndoableDiscard() ?? false)
+  registerLazyContext('draftTabActive', () => activeDraftIncludingImplicit() !== undefined)
+  registerLazyContext('launcherExpandable', () => {
+    const draft = activeDraftIncludingImplicit()
+    if (!draft || !props.launcher)
+      return false
+    return props.launcher.isExpanded(draft.id) || props.launcher.canExpand(draft)
   })
   createEffect(() => {
     const type = activeTabType()
@@ -444,8 +554,10 @@ export function useShortcuts(props: UseShortcutsProps): void {
     // Per-command cleanups; resetCommands() would delete the core commands too.
     for (const cleanup of cleanups)
       cleanup()
-    cancelAnimationFrame(dialogRafId)
-    observer?.disconnect()
+    unregisterLazyContext('dialogOpen')
+    unregisterLazyContext('hasUndoableDraftDiscard')
+    unregisterLazyContext('draftTabActive')
+    unregisterLazyContext('launcherExpandable')
     unregisterLazyContext('inputFocused')
     unregisterLazyContext('editorFocused')
     unregisterLazyContext('chatInputFocused')

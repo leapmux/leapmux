@@ -45,10 +45,3 @@ func (sink *Sink) TodoSnapshot() []todoevents.Item {
 	defer sink.mu.Unlock()
 	return slices.Clone(sink.todoItems)
 }
-
-type nopTodoSnapshot struct{}
-
-func (nopTodoSnapshot) Persist() (bool, error) { return false, nil }
-func (nop) PrepareTodoSnapshot(agent.CapturedTranscript, []todoevents.Item) (agent.CapturedTodoSnapshot, error) {
-	return nopTodoSnapshot{}, nil
-}

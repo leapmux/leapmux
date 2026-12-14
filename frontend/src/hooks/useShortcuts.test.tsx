@@ -1,4 +1,5 @@
 import type { UseShortcutsProps } from './useShortcuts'
+import type { Launcher } from '~/components/shell/useLauncher'
 import type { FocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import type { BaseTab, Tab } from '~/stores/tab.types'
 import { cleanup, render, screen } from '@solidjs/testing-library'
@@ -6,13 +7,16 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/shortcuts/context'
+import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { BROWSER_PANE_ATTRIBUTE, registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
+import { tabKey } from '~/stores/tab.helpers'
 import { deferred } from '~/test-support/async'
 import { editorApp, fileManagerApp } from '~/test-support/externalAppFixtures'
 import { useShortcuts } from './useShortcuts'
 
 const refreshFileTree = vi.fn()
+const refreshDialogFileTree = vi.fn()
 const toggleHiddenFiles = vi.fn()
 
 const openInExternalAppMock = vi.fn()
@@ -53,6 +57,7 @@ vi.mock('~/components/shell/UserMenuState', () => ({
 }))
 
 vi.mock('~/lib/fileTreeOps', () => ({
+  refreshDialogFileTree: () => refreshDialogFileTree(),
   refreshFileTree: () => refreshFileTree(),
   toggleHiddenFiles: () => toggleHiddenFiles(),
 }))
@@ -61,6 +66,7 @@ afterEach(() => {
   cleanup()
   document.body.innerHTML = ''
   resetCommands()
+  refreshDialogFileTree.mockReset()
   refreshFileTree.mockReset()
   toggleHiddenFiles.mockReset()
   // Reset to a RESOLVED promise, not to undefined: `openInExternalApp` is
@@ -122,16 +128,9 @@ function makeProps() {
     termOps: {
       handleOpenTerminal: vi.fn(),
     },
-    newAgentDialog: {
-      open: vi.fn(),
-      close: vi.fn(),
-      value: () => null,
-    },
-    newTerminalDialog: {
-      open: vi.fn(),
-      close: vi.fn(),
-      value: () => null,
-    },
+    openAgentDraft: vi.fn(),
+    openTerminalDraft: vi.fn(),
+    openBrowserDraft: vi.fn(),
     newWorkspaceDialog: {
       open: vi.fn(),
       close: vi.fn(),
@@ -320,30 +319,51 @@ describe('useShortcuts', () => {
       return props
     }
 
-    it('redirects newAgent and newAgentDialog to the new-workspace dialog', () => {
+    it('redirects newAgent and configureAgentTab to the new-workspace dialog', () => {
       const props = makeNoWorkspaceProps()
 
       renderShortcuts(props)
 
       executeCommand('app.newAgent')
-      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({})
+      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({ mode: 'agent' })
       expect(props.agentOps.handleOpenAgent).not.toHaveBeenCalled()
 
-      executeCommand('app.newAgentDialog')
+      executeCommand('app.configureAgentTab')
       expect(props.newWorkspaceDialog.open).toHaveBeenCalledTimes(2)
-      expect(props.newAgentDialog.open).not.toHaveBeenCalled()
+      expect(props.openAgentDraft).not.toHaveBeenCalled()
     })
 
-    it('makes newTerminal and newTerminalDialog a no-op', () => {
+    it('retains terminal mode through workspace creation', () => {
       const props = makeNoWorkspaceProps()
 
       renderShortcuts(props)
 
       executeCommand('app.newTerminal')
-      executeCommand('app.newTerminalDialog')
+      executeCommand('app.configureTerminalTab')
 
       expect(props.termOps.handleOpenTerminal).not.toHaveBeenCalled()
-      expect(props.newTerminalDialog.open).not.toHaveBeenCalled()
+      expect(props.openTerminalDraft).not.toHaveBeenCalled()
+      expect(props.newWorkspaceDialog.open).toHaveBeenCalledTimes(2)
+      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({ mode: 'terminal' })
+    })
+
+    it('switches the welcome launcher mode when a launcher is attached', () => {
+      const welcome = { id: 'welcome-draft' }
+      const changeMode = vi.fn()
+      const props: UseShortcutsProps = {
+        ...makeNoWorkspaceProps(),
+        launcher: {
+          welcomeDraft: vi.fn(() => welcome),
+          changeMode,
+        } as never,
+      }
+
+      renderShortcuts(props)
+
+      executeCommand('app.newTerminal')
+      executeCommand('app.newAgent')
+      expect(changeMode).toHaveBeenNthCalledWith(1, welcome, 'terminal')
+      expect(changeMode).toHaveBeenNthCalledWith(2, welcome, 'agent')
       expect(props.newWorkspaceDialog.open).not.toHaveBeenCalled()
     })
   })
@@ -607,6 +627,75 @@ describe('useShortcuts', () => {
       const result = getCommand('chat.advanceInputQueue')!.handler()
       expect(advance).toHaveBeenCalledOnce()
       expect(result).toBe(pending)
+    })
+
+    it('routes mode, number 9, cycling and close shortcuts without acting on the agent under a draft', () => {
+      const props = makeProps()
+      const drafts = createDraftTabStore()
+      const tabs = Array.from({ length: 8 }, (_, index) => makeTab(TabType.AGENT, { id: `agent-${index}`, tileId: 'tile' }))
+      const real = tabs[7]!
+      let active = real
+      const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile' }, tabs, real.id)
+      drafts.selectReal('tile')
+      props.layoutStore.focusedTileId = () => 'tile'
+      props.view.forTile = () => tabs
+      props.selection.activeKeyForTile = () => tabKey(active)
+      props.tabOps.handleTabSelect.mockImplementation((tab: Tab) => {
+        active = tab
+        drafts.selectReal('tile')
+      })
+      props.resolveFocusedTab = () => {
+        const item = drafts.displayedItem('tile', active, tabs)
+        return item?.kind === 'crdt'
+          ? item.tab
+          : null
+      }
+      const close = vi.fn(() => drafts.closeDraft(draft.id, tabs))
+      const changeMode: Launcher['changeMode'] = (selected, mode) => {
+        drafts.update(selected.id, { mode })
+        return true
+      }
+      renderShortcuts({
+        ...props,
+        launcher: { drafts, close, changeMode } as unknown as Launcher,
+      })
+      const press = (key: string, code: string, options: KeyboardEventInit) => {
+        window.dispatchEvent(new KeyboardEvent('keydown', {
+          key,
+          code,
+          cancelable: true,
+          ...options,
+        }))
+      }
+      const mod = navigator.platform.includes('Mac')
+        ? { metaKey: true }
+        : { ctrlKey: true }
+      press('9', 'Digit9', { altKey: true, isComposing: true })
+      expect(drafts.selected('tile')).toBeUndefined()
+      press('9', 'Digit9', { altKey: true })
+      expect(drafts.selected('tile')?.id).toBe(draft.id)
+      press('t', 'KeyT', mod)
+      expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'terminal' })
+      press('n', 'KeyN', mod)
+      expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'agent' })
+      press('T', 'KeyT', { ...mod, shiftKey: true })
+      expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'terminal' })
+      press('N', 'KeyN', { ...mod, shiftKey: true })
+      expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'agent' })
+      expect(props.agentOps.handleOpenAgent).not.toHaveBeenCalled()
+      expect(props.termOps.handleOpenTerminal).not.toHaveBeenCalled()
+      expect(props.openAgentDraft).not.toHaveBeenCalled()
+      expect(props.openTerminalDraft).not.toHaveBeenCalled()
+      press('Enter', 'Enter', mod)
+      expect(props.advanceFocusedInputQueue).not.toHaveBeenCalled()
+      press('[', 'BracketLeft', mod)
+      expect(props.tabOps.handleTabSelect).toHaveBeenCalledExactlyOnceWith(real)
+      press(']', 'BracketRight', mod)
+      expect(drafts.selected('tile')?.id).toBe(draft.id)
+      press('w', 'KeyW', mod)
+      expect(close.mock.calls).toHaveLength(1)
+      expect(props.tabOps.handleTabClose).not.toHaveBeenCalled()
+      expect(props.advanceFocusedInputQueue).not.toHaveBeenCalled()
     })
 
     it('does nothing when no tab is focused', () => {
@@ -996,5 +1085,375 @@ describe('useShortcuts', () => {
     expect(getCommand('app.nextAttentionTab')?.title).toBe('Jump to Next Tab Needing Attention')
     void executeCommand('app.nextAttentionTab')
     expect(onNextAttentionTab).toHaveBeenCalledTimes(1)
+  })
+
+  it('evaluates dialogOpen synchronously when a dialog opens and closes', () => {
+    const props = makeProps()
+    render(() => {
+      useShortcuts(props)
+      return null
+    })
+
+    expect(getContext('dialogOpen')).toBe(false)
+
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+    expect(getContext('dialogOpen')).toBe(true)
+
+    dialog.removeAttribute('open')
+    expect(getContext('dialogOpen')).toBe(false)
+    dialog.remove()
+  })
+
+  it('binds $mod+z to app.undoDraftDiscard only when hasUndoableDraftDiscard is true outside editors and terminals', () => {
+    let undoable = true
+    const undoLastDiscard = vi.fn(() => {
+      undoable = false
+      return true
+    })
+    const props = {
+      ...makeProps(),
+      launcher: {
+        hasUndoableDiscard: () => undoable,
+        undoLastDiscard,
+      } as unknown as Launcher,
+    }
+    renderShortcuts(props)
+
+    expect(getContext('hasUndoableDraftDiscard')).toBe(true)
+
+    const mod = /mac/i.test(navigator.platform)
+      ? { metaKey: true }
+      : { ctrlKey: true }
+
+    // Inside a text input / ProseMirror editor, $mod+z must not hijack editor undo.
+    const editor = document.createElement('div')
+    editor.className = 'ProseMirror'
+    editor.contentEditable = 'true'
+    document.body.appendChild(editor)
+    editor.focus()
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z',
+      code: 'KeyZ',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(undoLastDiscard).not.toHaveBeenCalled()
+    editor.remove()
+
+    // Outside inputs/terminals/browsers/dialogs, $mod+z runs app.undoDraftDiscard.
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z',
+      code: 'KeyZ',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(undoLastDiscard).toHaveBeenCalledOnce()
+    expect(getContext('hasUndoableDraftDiscard')).toBe(false)
+  })
+
+  it('reuses an implicit empty-tile draft on $mod+Shift+n without opening a second draft', () => {
+    const props = makeProps()
+    const drafts = createDraftTabStore()
+    const implicit = drafts.empty({ workspaceId: 'ws-1', tileId: 'tile-empty' })
+    const changeMode = vi.fn((d, mode) => drafts.update(d.id, { mode }))
+    const close = vi.fn()
+    props.layoutStore.focusedTileId = () => 'tile-empty'
+    props.view.forTile = () => []
+    props.selection.activeKeyForTile = () => null
+    renderShortcuts({
+      ...props,
+      launcher: { drafts, changeMode, close } as unknown as Launcher,
+    })
+
+    const mod = /mac/i.test(navigator.platform)
+      ? { metaKey: true }
+      : { ctrlKey: true }
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'N',
+      code: 'KeyN',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(changeMode).toHaveBeenCalledWith(implicit, 'agent')
+    expect(props.openAgentDraft).not.toHaveBeenCalled()
+
+    // $mod+Shift+b switches the implicit draft to browser mode without opening a second draft.
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'B',
+      code: 'KeyB',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(changeMode).toHaveBeenCalledWith(implicit, 'browser')
+    expect(props.openBrowserDraft).not.toHaveBeenCalled()
+
+    // $mod+n / $mod+t / $mod+w keep using explicit-only currentDraft() on an empty tile.
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'n',
+      code: 'KeyN',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(props.agentOps.handleOpenAgent).toHaveBeenCalledOnce()
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 't',
+      code: 'KeyT',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(props.termOps.handleOpenTerminal).toHaveBeenCalledOnce()
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'w',
+      code: 'KeyW',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('registers $mod+Shift+b (openBrowserDraft) and $mod+Shift+f (toggleLauncherFullView scoped to draftTabActive)', () => {
+    const props = makeProps()
+    const drafts = createDraftTabStore()
+    const realTab = makeTab(TabType.AGENT, { id: 'agent-1', tileId: 'tile-1' })
+    let tabs: Tab[] = [realTab]
+    let expandedId: string | null = null
+    props.layoutStore.focusedTileId = () => 'tile-1'
+    props.view.forTile = () => tabs
+    props.selection.activeKeyForTile = () => (tabs.length
+      ? tabKey(realTab)
+      : null)
+
+    const launcher = {
+      drafts,
+      changeMode: vi.fn(),
+      canExpand: vi.fn(() => true),
+      isExpanded: (id: string) => expandedId === id,
+      expand: vi.fn((id: string) => { expandedId = id }),
+      collapse: vi.fn(() => { expandedId = null }),
+    } as unknown as Launcher
+
+    renderShortcuts({ ...props, launcher })
+    const mod = /mac/i.test(navigator.platform)
+      ? { metaKey: true }
+      : { ctrlKey: true }
+
+    // On a real tab, draftTabActive is false so $mod+Shift+f must NOT claim the chord.
+    expect(getContext('draftTabActive')).toBe(false)
+    const onRealTab = new KeyboardEvent('keydown', {
+      key: 'F',
+      code: 'KeyF',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    window.dispatchEvent(onRealTab)
+    expect(onRealTab.defaultPrevented).toBe(false)
+    expect(launcher.expand).not.toHaveBeenCalled()
+
+    // $mod+Shift+b opens a new Browser draft when on a real tab.
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'B',
+      code: 'KeyB',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(props.openBrowserDraft).toHaveBeenCalledOnce()
+
+    // On an explicit draft, draftTabActive is true and $mod+Shift+f toggles Full View.
+    const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' }, tabs, realTab.id)
+    expect(getContext('draftTabActive')).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'F',
+      code: 'KeyF',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(launcher.expand).toHaveBeenCalledWith(draft.id)
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'F',
+      code: 'KeyF',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(launcher.collapse).toHaveBeenCalledWith(draft.id)
+
+    // On a welcome draft (canExpand === false), $mod+Shift+f must not claim the chord.
+    ;(launcher.canExpand as ReturnType<typeof vi.fn>).mockReturnValue(false)
+    expect(getContext('launcherExpandable')).toBe(false)
+    const onNonExpandable = new KeyboardEvent('keydown', {
+      key: 'F',
+      code: 'KeyF',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    window.dispatchEvent(onNonExpandable)
+    expect(onNonExpandable.defaultPrevented).toBe(false)
+
+    tabs = []
+    cleanup()
+    expect(getContext('draftTabActive')).toBeUndefined()
+    expect(getContext('launcherExpandable')).toBeUndefined()
+  })
+
+  it('routes $mod+r and F5 to app.refreshNewTab on draft and welcome tabs, falls back to app.refreshDirectoryTree on real tabs, and yields to focused terminals', () => {
+    const props = makeProps()
+    const drafts = createDraftTabStore()
+    const realTab = makeTab(TabType.AGENT, { id: 'agent-1', tileId: 'tile-1' })
+    let tabs: Tab[] = [realTab]
+    let hasWorkspace = true
+    props.hasActiveWorkspace = () => hasWorkspace
+    props.layoutStore.focusedTileId = () => (hasWorkspace ? 'tile-1' : '')
+    props.view.forTile = () => tabs
+    props.selection.activeKeyForTile = () => (tabs.length
+      ? tabKey(realTab)
+      : null)
+
+    const refresh = vi.fn()
+    const launcher = {
+      drafts,
+      refresh,
+    } as unknown as Launcher
+
+    renderShortcuts({ ...props, launcher })
+    const mod = /mac/i.test(navigator.platform)
+      ? { metaKey: true }
+      : { ctrlKey: true }
+
+    const pressModR = () => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'r',
+        code: 'KeyR',
+        ...mod,
+        bubbles: true,
+        cancelable: true,
+      })
+      window.dispatchEvent(event)
+      return event
+    }
+    const pressF5 = () => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'F5',
+        code: 'F5',
+        bubbles: true,
+        cancelable: true,
+      })
+      window.dispatchEvent(event)
+      return event
+    }
+
+    // Real tab: falls through to app.refreshDirectoryTree.
+    expect(getContext('draftTabActive')).toBe(false)
+    expect(pressModR().defaultPrevented).toBe(true)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(refreshFileTree).toHaveBeenCalledTimes(1)
+
+    // Explicit draft tab: routes both $mod+r and F5 to app.refreshNewTab.
+    const explicit = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' }, tabs, realTab.id)
+    expect(getContext('draftTabActive')).toBe(true)
+    expect(pressModR().defaultPrevented).toBe(true)
+    expect(refresh).toHaveBeenCalledWith(explicit.id)
+    expect(refreshFileTree).toHaveBeenCalledTimes(2)
+    expect(pressF5().defaultPrevented).toBe(true)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(refreshFileTree).toHaveBeenCalledTimes(3)
+
+    // Focused terminal (e.g. Quake terminal over New Tab):
+    // on non-macOS, Ctrl+R yields to shell reverse-history search; on macOS,
+    // Cmd+R stays active so it does not trigger a browser page reload.
+    const xterm = document.createElement('div')
+    xterm.className = 'xterm'
+    const termInput = document.createElement('textarea')
+    xterm.appendChild(termInput)
+    document.body.appendChild(xterm)
+    termInput.focus()
+    try {
+      setContext('platform', 'linux')
+      expect(pressModR().defaultPrevented).toBe(false)
+      expect(pressF5().defaultPrevented).toBe(false)
+      expect(refresh).toHaveBeenCalledTimes(2)
+      expect(refreshFileTree).toHaveBeenCalledTimes(3)
+
+      setContext('platform', 'mac')
+      expect(pressModR().defaultPrevented).toBe(true)
+      expect(refresh).toHaveBeenCalledTimes(3)
+      expect(refreshFileTree).toHaveBeenCalledTimes(4)
+      expect(pressF5().defaultPrevented).toBe(false)
+    }
+    finally {
+      setContext('platform', undefined)
+      xterm.remove()
+    }
+
+    // Implicit empty-tile draft: routes $mod+r to app.refreshNewTab.
+    drafts.remove(explicit.id)
+    tabs = []
+    const implicit = drafts.empty({ workspaceId: 'ws-1', tileId: 'tile-1' })
+    expect(getContext('draftTabActive')).toBe(true)
+    expect(pressModR().defaultPrevented).toBe(true)
+    expect(refresh).toHaveBeenLastCalledWith(implicit.id)
+
+    // No-workspace welcome screen draft: draftTabActive is true and routes $mod+r to welcome draft.
+    hasWorkspace = false
+    const welcome = drafts.empty({ workspaceId: '', tileId: NO_WORKSPACE_TILE_ID })
+    expect(getContext('draftTabActive')).toBe(true)
+    expect(pressModR().defaultPrevented).toBe(true)
+    expect(refresh).toHaveBeenLastCalledWith(welcome.id)
+
+    // Open modal dialog: app.refreshNewTab does not run; app.refreshDirectoryTree blocks browser reload
+    // and refreshes only dialog-scoped file trees rather than the background sidebar.
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+    const refreshCallsBeforeDialog = refresh.mock.calls.length
+    const treeCallsBeforeDialog = refreshFileTree.mock.calls.length
+    const dialogTreeCallsBeforeDialog = refreshDialogFileTree.mock.calls.length
+    try {
+      expect(pressModR().defaultPrevented).toBe(true)
+      expect(refresh).toHaveBeenCalledTimes(refreshCallsBeforeDialog)
+      expect(refreshFileTree).toHaveBeenCalledTimes(treeCallsBeforeDialog)
+      expect(refreshDialogFileTree).toHaveBeenCalledTimes(dialogTreeCallsBeforeDialog + 1)
+    }
+    finally {
+      dialog.remove()
+    }
+
+    // Focused browser viewport: neither app.refreshNewTab nor app.refreshDirectoryTree claims the chord.
+    const viewport = document.createElement('div')
+    viewport.setAttribute('data-browser-viewport', '')
+    const browserInput = document.createElement('input')
+    viewport.appendChild(browserInput)
+    document.body.appendChild(viewport)
+    browserInput.focus()
+    const refreshCallsBeforeBrowser = refresh.mock.calls.length
+    const treeCallsBeforeBrowser = refreshFileTree.mock.calls.length
+    try {
+      expect(pressModR().defaultPrevented).toBe(false)
+      expect(pressF5().defaultPrevented).toBe(false)
+      expect(refresh).toHaveBeenCalledTimes(refreshCallsBeforeBrowser)
+      expect(refreshFileTree).toHaveBeenCalledTimes(treeCallsBeforeBrowser)
+    }
+    finally {
+      viewport.remove()
+    }
   })
 })

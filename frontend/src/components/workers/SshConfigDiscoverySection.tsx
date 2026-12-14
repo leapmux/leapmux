@@ -1,13 +1,12 @@
 import type { Component } from 'solid-js'
 import type { DiscoverSshConfigHostsResult } from '~/api/sshHosts'
 import type { SshConfigHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { discoverSshConfigHosts } from '~/api/sshHosts'
 import { Alert } from '~/components/common/Alert'
 import { Icon } from '~/components/common/Icon'
-import { IconButton, IconButtonState } from '~/components/common/IconButton'
+import { RefreshButton } from '~/components/common/RefreshButton'
 import { formatErrorMessage } from '~/lib/errors'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './SshHostDialog.css'
@@ -133,14 +132,11 @@ export const SshConfigDiscoverySection: Component<SshConfigDiscoverySectionProps
             value={configFilter()}
             onInput={e => setConfigFilter(e.currentTarget.value)}
           />
-          <IconButton
-            icon={RefreshCw}
+          <RefreshButton
             size="sm"
             title="Refresh SSH config"
             data-testid="ssh-config-refresh"
-            state={discoverLoading()
-              ? IconButtonState.Loading
-              : IconButtonState.Enabled}
+            loading={discoverLoading()}
             onClick={() => void loadConfigHosts(props.gatewayId, { force: true })}
           />
         </div>

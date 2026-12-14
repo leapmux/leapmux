@@ -39,11 +39,20 @@ type cachedCatalog struct {
 // appending to or mutating the result in place would corrupt the catalog served to every other
 // reader.
 func (m *Manager) OptionGroups(agentID string, provider leapmuxv1.AgentProvider, currentModel string) []*leapmuxv1.AvailableOptionGroup {
-	groups, running, cached := m.resolveLiveCatalog(agentID, provider, currentModel)
+	groups, _ := m.OptionGroupsWithLive(agentID, provider, currentModel)
+	return groups
+}
+
+// OptionGroupsWithLive returns OptionGroups along with whether the returned
+// catalog originated from a live provider sample (or the active registration's
+// live cache on a transiently empty read) rather than a persisted row or static
+// fallback.
+func (m *Manager) OptionGroupsWithLive(agentID string, provider leapmuxv1.AgentProvider, currentModel string) ([]*leapmuxv1.AvailableOptionGroup, bool) {
+	groups, running, live, cached := m.resolveLiveCatalog(agentID, provider, currentModel)
 	if running {
-		return groups
+		return groups, live
 	}
-	return m.registry.withModelGroupDefaultMarked(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider)
+	return m.registry.withModelGroupDefaultMarked(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), false
 }
 
 // LiveOptionGroups samples one live provider's catalog for a settings publication.
@@ -91,25 +100,27 @@ func (m *Manager) LiveOptionGroups(agentID string, provider leapmuxv1.AgentProvi
 // the snapshot read under the same lock, so a not-running OptionGroups caller stays self-consistent
 // with it. Extracting the running-agent resolution into one place keeps the two callers' live/cache
 // precedence (and the cache refresh) from drifting.
-func (m *Manager) resolveLiveCatalog(agentID string, provider leapmuxv1.AgentProvider, currentModel string) (groups []*leapmuxv1.AvailableOptionGroup, running bool, cached cachedCatalog) {
+func (m *Manager) resolveLiveCatalog(agentID string, provider leapmuxv1.AgentProvider, currentModel string) (groups []*leapmuxv1.AvailableOptionGroup, running, live bool, cached cachedCatalog) {
 	m.mu.RLock()
 	entry, ok := m.agents[agentID]
 	p := entry.providerOrNil()
+	exiting := entry != nil && entry.exiting
 	cached = m.cachedOptionGroups[agentID]
 	m.mu.RUnlock()
 	if !ok {
-		return nil, false, cached
+		return nil, false, false, cached
 	}
 	// Snapshot the live catalog once: each p.OptionGroups() call re-locks the provider and rebuilds
 	// the slice, and calling it twice could also observe two different catalogs across a concurrent
 	// refresh.
-	if live := p.OptionGroups(); len(live) > 0 {
-		m.refreshCachedCatalog(agentID, entry, live)
-		return m.registry.withModelGroupDefaultMarked(live, provider), true, cached
+	if liveGroups := p.OptionGroups(); len(liveGroups) > 0 {
+		m.refreshCachedCatalog(agentID, entry, liveGroups)
+		return m.registry.withModelGroupDefaultMarked(liveGroups, provider), true, true, cached
 	}
 	// Transiently-empty live read: serve the freshest known cached catalog (refreshCachedCatalog
 	// keeps it), NOT a caller's persisted snapshot.
-	return m.registry.withModelGroupDefaultMarked(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), true, cached
+	isLive := cached.registration == entry && !exiting && len(cached.groups) > 0
+	return m.registry.withModelGroupDefaultMarked(m.registry.optionGroupsFromCached(cached, provider, currentModel), provider), true, isLive, cached
 }
 
 // OptionGroupsForRow returns an agent's option-group catalog, preferring a running agent's live
@@ -125,19 +136,26 @@ func (m *Manager) resolveLiveCatalog(agentID string, provider leapmuxv1.AgentPro
 // not-running result may alias the caller's own `persisted` slice (and, via the warmed cache, the
 // shared cached catalog), so a caller that mutates a group must clone-on-write first.
 func (m *Manager) OptionGroupsForRow(agentID string, provider leapmuxv1.AgentProvider, currentModel string, persisted []*leapmuxv1.AvailableOptionGroup) []*leapmuxv1.AvailableOptionGroup {
+	groups, _ := m.OptionGroupsForRowWithLive(agentID, provider, currentModel, persisted)
+	return groups
+}
+
+// OptionGroupsForRowWithLive returns OptionGroupsForRow along with whether the
+// returned catalog came from a live running provider sample.
+func (m *Manager) OptionGroupsForRowWithLive(agentID string, provider leapmuxv1.AgentProvider, currentModel string, persisted []*leapmuxv1.AvailableOptionGroup) ([]*leapmuxv1.AvailableOptionGroup, bool) {
 	// For a RUNNING agent the live catalog (or the shared cache on a transiently empty live read)
 	// is authoritative, exactly as OptionGroups resolves it -- shared via resolveLiveCatalog so the
 	// two can't drift. Only the NOT-running source differs: the caller's own row snapshot below,
 	// rather than the shared cache.
-	if groups, running, _ := m.resolveLiveCatalog(agentID, provider, currentModel); running {
-		return groups
+	if groups, running, live, _ := m.resolveLiveCatalog(agentID, provider, currentModel); running {
+		return groups, live
 	}
 	m.PreloadCache(agentID, persisted)
 	rowCached := cachedCatalog{groups: persisted, model: optionids.CurrentValue(persisted, OptionIDModel)}
 	// Surface the row's model even when no selectable model group was built (a dynamic-model ACP
 	// provider with a model-default env override but no discovered catalog), so the remote CLI's
 	// by-id model read doesn't report "" for a model the row holds.
-	return ensureModelGroup(m.registry.withModelGroupDefaultMarked(m.registry.optionGroupsFromCached(rowCached, provider, currentModel), provider), currentModel)
+	return ensureModelGroup(m.registry.withModelGroupDefaultMarked(m.registry.optionGroupsFromCached(rowCached, provider, currentModel), provider), currentModel), false
 }
 
 // refreshCachedCatalog keeps the cache coherent with the live catalog while the agent

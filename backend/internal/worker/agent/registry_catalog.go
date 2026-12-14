@@ -306,22 +306,7 @@ func (r *Registry) cachedModelDependentGroups(cached []*leapmuxv1.AvailableOptio
 	if len(subGroupIDs(mg)) == 0 {
 		return nil
 	}
-	var option *leapmuxv1.AvailableOption
-	for _, o := range mg.GetOptions() {
-		if o.GetId() == currentModel {
-			option = o
-			break
-		}
-	}
-	if option == nil {
-		want := r.NormalizeModelID(provider, currentModel)
-		for _, o := range mg.GetOptions() {
-			if r.NormalizeModelID(provider, o.GetId()) == want {
-				option = o
-				break
-			}
-		}
-	}
+	option := r.findModelGroupOption(mg, provider, currentModel)
 	if option == nil {
 		return nil
 	}
@@ -355,15 +340,12 @@ func subGroupIDs(modelGroup *leapmuxv1.AvailableOptionGroup) map[string]bool {
 	return ids
 }
 
-// withModelGroupDefaultMarked re-derives the "model" group's DefaultValue via the
-// LEAPMUX_*_DEFAULT_MODEL / sentinel / configured-default ladder (defaultModelIDForList).
-// Returns the input unchanged when there is no model group or the default is
-// already correct; otherwise returns a copy with only the model group replaced,
-// leaving the shared catalog groups untouched.
-func (r *Registry) withModelGroupDefaultMarked(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider) []*leapmuxv1.AvailableOptionGroup {
-	mg := optionids.GroupByID(groups, OptionIDModel)
+// defaultModelForGroup derives the default model id for mg via the
+// LEAPMUX_*_DEFAULT_MODEL / sentinel / configured-default ladder without
+// cloning the protobuf group.
+func (r *Registry) defaultModelForGroup(mg *leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider) string {
 	if mg == nil || len(mg.GetOptions()) == 0 {
-		return groups
+		return ""
 	}
 	ids := make([]string, 0, len(mg.GetOptions()))
 	for _, o := range mg.GetOptions() {
@@ -377,7 +359,20 @@ func (r *Registry) withModelGroupDefaultMarked(groups []*leapmuxv1.AvailableOpti
 	if slices.Contains(ids, mg.GetDefaultValue()) {
 		marked = mg.GetDefaultValue()
 	}
-	def := r.defaultModelIDForList(ids, marked, ids[0], provider)
+	if def := r.defaultModelIDForList(ids, marked, ids[0], provider); def != "" {
+		return def
+	}
+	return mg.GetDefaultValue()
+}
+
+// withModelGroupDefaultMarked re-derives the "model" group's DefaultValue via the
+// LEAPMUX_*_DEFAULT_MODEL / sentinel / configured-default ladder (defaultModelIDForList).
+// Returns the input unchanged when there is no model group or the default is
+// already correct; otherwise returns a copy with only the model group replaced,
+// leaving the shared catalog groups untouched.
+func (r *Registry) withModelGroupDefaultMarked(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider) []*leapmuxv1.AvailableOptionGroup {
+	mg := optionids.GroupByID(groups, OptionIDModel)
+	def := r.defaultModelForGroup(mg, provider)
 	if def == "" || def == mg.GetDefaultValue() {
 		return groups
 	}
@@ -392,4 +387,181 @@ func (r *Registry) withModelGroupDefaultMarked(groups []*leapmuxv1.AvailableOpti
 		}
 	}
 	return out
+}
+
+func clearSessionValues(g *leapmuxv1.AvailableOptionGroup) {
+	if g == nil {
+		return
+	}
+	g.CurrentValue = ""
+	g.ObservedValue = ""
+	for _, opt := range g.GetOptions() {
+		if opt == nil {
+			continue
+		}
+		for _, sub := range opt.GetSubGroups() {
+			clearSessionValues(sub)
+		}
+	}
+}
+
+func staticGroupsByID(reg Registration) map[string]*leapmuxv1.AvailableOptionGroup {
+	staticByID := make(map[string]*leapmuxv1.AvailableOptionGroup, len(reg.OptionGroups))
+	for _, sg := range reg.OptionGroups {
+		if sg != nil {
+			staticByID[sg.GetId()] = sg
+		}
+	}
+	return staticByID
+}
+
+func sanitizePreLaunchGroup(g *leapmuxv1.AvailableOptionGroup, staticByID map[string]*leapmuxv1.AvailableOptionGroup) *leapmuxv1.AvailableOptionGroup {
+	c := proto.Clone(g).(*leapmuxv1.AvailableOptionGroup)
+	clearSessionValues(c)
+	if static, ok := staticByID[c.GetId()]; ok {
+		if static.GetMutable() && !c.GetMutable() {
+			clonedOpts := make([]*leapmuxv1.AvailableOption, 0, len(static.GetOptions()))
+			for _, opt := range static.GetOptions() {
+				if opt != nil {
+					clonedOpts = append(clonedOpts, proto.Clone(opt).(*leapmuxv1.AvailableOption))
+				}
+			}
+			c.Options = clonedOpts
+			c.DefaultValue = static.GetDefaultValue()
+		}
+		c.Mutable = static.GetMutable()
+		c.ReadOnlyReason = static.GetReadOnlyReason()
+	}
+	return c
+}
+
+func sanitizePreLaunchGroups(reg Registration, groups []*leapmuxv1.AvailableOptionGroup) []*leapmuxv1.AvailableOptionGroup {
+	staticByID := staticGroupsByID(reg)
+	out := make([]*leapmuxv1.AvailableOptionGroup, 0, len(groups))
+	for _, g := range groups {
+		if g == nil {
+			continue
+		}
+		if g.GetId() == OptionIDEffort && !g.GetMutable() {
+			if _, isStatic := staticByID[g.GetId()]; !isStatic {
+				continue
+			}
+		}
+		out = append(out, sanitizePreLaunchGroup(g, staticByID))
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// SanitizeProviderOptionCatalog prepares a live agent's option-group catalog
+// for persistence in provider_option_catalogs. It returns nil when the model
+// group is non-mutable (session-only read-only stubs must not overwrite a
+// learned provider catalog), drops session-only read-only effort fallbacks,
+// clears CurrentValue and ObservedValue recursively across groups and nested
+// sub-groups, and restores static mutability and options when a mutable static
+// group was locked mid-session. Never mutates groups.
+func (r *Registry) SanitizeProviderOptionCatalog(
+	provider leapmuxv1.AgentProvider,
+	groups []*leapmuxv1.AvailableOptionGroup,
+) []*leapmuxv1.AvailableOptionGroup {
+	if r == nil || len(groups) == 0 {
+		return nil
+	}
+	reg, ok := r.byProvider[provider]
+	if !ok {
+		return nil
+	}
+	if mg := optionids.GroupByID(groups, OptionIDModel); mg != nil && !mg.GetMutable() {
+		return nil
+	}
+	return sanitizePreLaunchGroups(reg, groups)
+}
+
+func (r *Registry) findModelGroupOption(
+	modelGroup *leapmuxv1.AvailableOptionGroup,
+	provider leapmuxv1.AgentProvider,
+	modelID string,
+) *leapmuxv1.AvailableOption {
+	if modelGroup == nil || modelID == "" {
+		return nil
+	}
+	for _, o := range modelGroup.GetOptions() {
+		if o.GetId() == modelID {
+			return o
+		}
+	}
+	want := r.NormalizeModelID(provider, modelID)
+	for _, o := range modelGroup.GetOptions() {
+		if r.NormalizeModelID(provider, o.GetId()) == want {
+			return o
+		}
+	}
+	return nil
+}
+
+// ModelGroupContains reports whether modelGroup lists modelID (matching either
+// verbatim or after provider normalization).
+func (r *Registry) ModelGroupContains(
+	modelGroup *leapmuxv1.AvailableOptionGroup,
+	provider leapmuxv1.AgentProvider,
+	modelID string,
+) bool {
+	return r.findModelGroupOption(modelGroup, provider, modelID) != nil
+}
+
+// ResolvePreLaunchModel returns the canonical model option id in preLaunch
+// matching preferred (verbatim or after provider normalization), falling back
+// to the model group's DefaultValue when preferred is empty or absent.
+func (r *Registry) ResolvePreLaunchModel(
+	preLaunch []*leapmuxv1.AvailableOptionGroup,
+	provider leapmuxv1.AgentProvider,
+	preferred string,
+) string {
+	mg := optionids.GroupByID(preLaunch, OptionIDModel)
+	if mg == nil || len(mg.GetOptions()) == 0 {
+		return ""
+	}
+	if opt := r.findModelGroupOption(mg, provider, preferred); opt != nil {
+		return opt.GetId()
+	}
+	return mg.GetDefaultValue()
+}
+
+// PreLaunchOptionGroups builds the sanitized pre-launch option-group catalog for
+// ListAvailableProviders, preferring a previously persisted live catalog and
+// falling back to static registry defaults. It rebuilds model-dependent
+// sub-groups for defaultModel (or the marked cached default model when
+// defaultModel is empty or absent from the cached live catalog), clears
+// per-session CurrentValue and ObservedValue recursively, ignores read-only
+// model stubs, and restores static mutability and options when a mutable static
+// group was persisted in a mid-session locked state. Never mutates cached or
+// registry templates.
+func (r *Registry) PreLaunchOptionGroups(
+	provider leapmuxv1.AgentProvider,
+	cached []*leapmuxv1.AvailableOptionGroup,
+	defaultModel string,
+) []*leapmuxv1.AvailableOptionGroup {
+	reg, ok := r.byProvider[provider]
+	if !ok {
+		return nil
+	}
+	if mg := optionids.GroupByID(cached, OptionIDModel); mg != nil && !mg.GetMutable() {
+		cached = nil
+	}
+	effectiveDefaultModel := defaultModel
+	if mg := optionids.GroupByID(cached, OptionIDModel); mg != nil && len(mg.GetOptions()) > 0 {
+		if opt := r.findModelGroupOption(mg, provider, effectiveDefaultModel); opt != nil {
+			effectiveDefaultModel = opt.GetId()
+		} else {
+			effectiveDefaultModel = r.defaultModelForGroup(mg, provider)
+		}
+	}
+	groups := r.optionGroupsFromCached(cachedCatalog{groups: cached, model: ""}, provider, effectiveDefaultModel)
+	groups = r.withModelGroupDefaultMarked(groups, provider)
+	if len(groups) == 0 {
+		return nil
+	}
+	return sanitizePreLaunchGroups(reg, groups)
 }

@@ -44,6 +44,7 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	zone := time.FixedZone("UTC+9", 9*60*60)
 	now := time.Now().In(zone)
 
+	require.NoError(t, queries.InsertScratchFolder(ctx, gendb.InsertScratchFolderParams{OwnerUserID: "owner", ScratchID: "folder", IdentityJson: `{"directory":{"Volume":1,"FileIndex":7}}`}))
 	// agents: created_at DEFAULT + closed_at via CloseAgent's strftime.
 	require.NoError(t, queries.CreateAgent(ctx, gendb.CreateAgentParams{
 		ID:            "agent-1",
@@ -254,6 +255,12 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), updatedSshRows)
+
+	// provider_option_catalogs.updated_at via strftime on UpsertProviderOptionCatalog.
+	require.NoError(t, queries.UpsertProviderOptionCatalog(ctx, gendb.UpsertProviderOptionCatalogParams{
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		OptionGroups:  "[]",
+	}))
 
 	offenders, columns, err := sqlitedb.FindNonCanonicalDatetimes(ctx, sqlDB, "goose_db_version")
 	require.NoError(t, err)

@@ -176,6 +176,13 @@
       "group": "permissions"
     },
     {
+      "id": "agent-directories",
+      "label": "Additional working directories",
+      "description": "LeapMux grants the agent access to additional working directories alongside the primary directory on launch and preserves those grants across context clears and restarts.",
+      "showInMatrix": true,
+      "group": "permissions"
+    },
+    {
       "id": "plan-mode",
       "label": "Plan mode",
       "description": "The user can enter a provider mode that plans work before it makes changes.",

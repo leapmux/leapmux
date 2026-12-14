@@ -14,11 +14,12 @@ import { DirectoryTree } from '~/components/tree/DirectoryTree'
 import { usePreferences } from '~/context/PreferencesContext'
 import { useFilesystemRoots } from '~/hooks/useFilesystemRoots'
 import { formatErrorMessage } from '~/lib/errors'
-import { registerDialogFileTreeOps } from '~/lib/fileTreeOps'
+import { registerDialogFileTreeOps, registerInlineFileTreeOps } from '~/lib/fileTreeOps'
 import { filesystemRoot, flavorFromOs } from '~/lib/paths'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { emptyState } from '~/styles/shared.css'
+import { style as pickerStyle } from './DirectorySelector.css'
 import { DriveSelector } from './DriveSelector'
 import { PathInput } from './PathInput'
 
@@ -48,6 +49,7 @@ export interface DirectorySelectorState {
 
 interface DirectorySelectorProps {
   state: DirectorySelectorState
+  shortcutActive?: Accessor<boolean> | undefined
   tree: DirectoryTreeState
   repoGitStore: ReturnType<typeof createRepoGitStore>
 }
@@ -154,17 +156,20 @@ export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
     props.tree.expandTreePath(home)
   }
 
+  const ops = {
+    refresh: refreshAll,
+    toggleHiddenFiles: () => setShowHiddenFiles(prev => !prev),
+  }
   createEffect(() => {
-    const unregister = registerDialogFileTreeOps({
-      refresh: refreshAll,
-      toggleHiddenFiles: () => setShowHiddenFiles(prev => !prev),
-    })
-    onCleanup(unregister)
+    const active = props.shortcutActive
+    onCleanup(active
+      ? registerInlineFileTreeOps(ops, active)
+      : registerDialogFileTreeOps(ops))
   })
 
   return (
     <LabeledField
-      class="vstack gap-1"
+      class={`vstack gap-1 ${pickerStyle}`}
       label="Working Directory"
       actions={(
         <>

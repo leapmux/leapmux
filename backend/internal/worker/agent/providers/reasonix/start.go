@@ -8,11 +8,37 @@ import (
 	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog runs a Reasonix ACP initialize + session/new handshake to read
+// its live model and option groups without spawning tool-transcript observers
+// or applying startup mode/model mutations.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	registration := Registration()
+	model := registration.DefaultModel()
+	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
+		Registration: registration,
+		ProviderName: "reasonix",
+		BaseArgs:     []string{"acp", "--model", model},
+		NewAgent:     func() *Agent { return &Agent{} },
+		Base:         func(a *Agent) *acp.Base { return &a.Base },
+		Configure: func(_ *Agent, _ agent.ProviderServices) acp.Hooks {
+			return acp.Hooks{
+				InitialModel:    model,
+				ModeChannel:     acp.ModeChannelPermissionMode,
+				EffortAutoValue: reasonixEffortAuto,
+			}
+		},
+	}, contracts.ReasonixModeNormal)
+}
 
 // Start starts a Reasonix ACP agent process and performs the handshake.
 //
@@ -82,7 +108,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 				requestedModel = handshake.CurrentModelID
 			} else if opts.Session.IsResume() && !slices.ContainsFunc(handshake.Models, func(info acp.ModelInfo) bool { return info.ModelID == model }) {
 				var err error
-				handshake, err = a.resumeReasonixModel(handshake, model, opts.WorkingDir)
+				handshake, err = a.resumeReasonixModel(handshake, model)
 				if err != nil {
 					return err
 				}
@@ -97,7 +123,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 // resumeReasonixModel lets the native resolver interpret a launch alias after restore.
 // The selector catalog omits provider defaults and alias-folding rules.
-func (a *Agent) resumeReasonixModel(handshake *acp.SessionResult, model, workingDir string) (*acp.SessionResult, error) {
+func (a *Agent) resumeReasonixModel(handshake *acp.SessionResult, model string) (*acp.SessionResult, error) {
 	updated := handshake
 	err := a.WithSessionID(func(sessionID string) error {
 		params, err := json.Marshal(map[string]string{"sessionId": sessionID, "modelId": model})
@@ -108,11 +134,7 @@ func (a *Agent) resumeReasonixModel(handshake *acp.SessionResult, model, working
 			slog.Warn("requested Reasonix launch model not applied; keeping current model", "requested", model, "error", err)
 			return nil
 		}
-		params, err = json.Marshal(map[string]string{"sessionId": sessionID, "cwd": workingDir})
-		if err != nil {
-			return err
-		}
-		raw, err := a.SendRequest(acp.MethodSessionResume, params, a.APITimeout())
+		raw, err := a.SendRequest(acp.MethodSessionResume, a.ResumeSessionParams(sessionID), a.APITimeout())
 		if err != nil {
 			return fmt.Errorf("read Reasonix settings after model selection: %w", err)
 		}

@@ -85,12 +85,15 @@ export interface ToastAction {
  */
 export const ACTION_TOAST_MS = 10_000
 
-/** Show an informational (success) toast, with a button when `action` is given. */
-export function showInfoToast(message: string, action?: ToastAction) {
-  if (action)
-    renderToast(message, 'success', ACTION_TOAST_MS, action)
-  else
-    renderToast(message, 'success')
+export interface ShowInfoToastOptions {
+  durationMs?: number | undefined
+  onDismiss?: (() => void) | undefined
+}
+
+/** Show an informational (success) toast, with a button when `action` is given. Returns a dismiss handle. */
+export function showInfoToast(message: string, action?: ToastAction, options?: ShowInfoToastOptions): () => void {
+  const durationMs = options?.durationMs ?? (action ? ACTION_TOAST_MS : 3000)
+  return renderToast(message, 'success', durationMs, action, options?.onDismiss)
 }
 
 /** What a notification toast shows. */
@@ -120,6 +123,12 @@ export const NOTIFICATION_TOAST_MS = 10_000
  */
 export function showNotificationToast(content: NotificationToastContent) {
   renderToast(content, 'success', NOTIFICATION_TOAST_MS, content.destination)
+}
+
+/** Show a warning with an action that stays available until dismissed. */
+export function showWarningNotificationToast(content: NotificationToastContent, err?: unknown) {
+  log.warn(content.title, err)
+  renderToast(content, 'danger', 0, content.destination)
 }
 
 export function dismissNotificationToast(id: string) {
@@ -204,10 +213,16 @@ function appendToastAction(el: HTMLElement, action: ToastAction) {
   el.appendChild(actions)
 }
 
-// durationMs of 0 means "until dismissed"; the toast already renders its own
-// close button, so a sticky one is never a dead end. Only a string toast can
-// be sticky, because the sticky dedupe keys on the rendered text.
-function renderToast(content: string | NotificationToastContent, type: ToastType, durationMs = 3000, action?: ToastAction) {
+// A duration of 0 keeps the toast until the user dismisses it. Plain messages
+// with no duration are deduplicated by their text. Returns a dismiss handle.
+function renderToast(
+  content: string | NotificationToastContent,
+  type: ToastType,
+  durationMs = 3000,
+  action?: ToastAction,
+  onDismiss?: () => void,
+): () => void {
+  const noop = () => {}
   const message = typeof content === 'string'
     ? content
     : content.title
@@ -220,17 +235,17 @@ function renderToast(content: string | NotificationToastContent, type: ToastType
   const host: Window['ot'] | undefined = window.ot
   if (!host) {
     log.warn('no toast host is installed, so this message reached no screen', { message })
-    return
+    return noop
   }
 
-  const sticky = durationMs === 0
+  const sticky = durationMs === 0 && typeof content === 'string'
   if (sticky) {
     // isConnected rather than mere presence: the map is a cache over the DOM,
     // never a second source of truth, so a toast removed by any other path
     // simply stops suppressing instead of muting the message for good.
     const live = liveSticky.get(message)
     if (live?.isConnected)
-      return
+      return noop
     liveSticky.delete(message)
   }
   const variant = type === 'success'
@@ -270,7 +285,7 @@ function renderToast(content: string | NotificationToastContent, type: ToastType
     duration: durationMs,
   })
   if (!mounted) {
-    return
+    return noop
   }
 
   if (sticky) {
@@ -291,6 +306,10 @@ function renderToast(content: string | NotificationToastContent, type: ToastType
   }
 
   mounted.querySelector('[data-close]')?.addEventListener('click', () => {
+    // Ignore clicks on a toast that is already fading out (e.g. an evicted Undo
+    // toast) so its dismissal callback cannot clear a newer slot.
+    if (mounted.hasAttribute('data-exiting'))
+      return
     // Released on the CLICK, not when the exit transition finishes: the user has
     // said they are done with this message, so a refusal arriving mid-fade is a
     // new one and must be shown.
@@ -298,7 +317,14 @@ function renderToast(content: string | NotificationToastContent, type: ToastType
       liveSticky.delete(message)
     }
     dismissToast(mounted)
+    onDismiss?.()
   })
+
+  return () => {
+    if (liveSticky.get(message) === mounted)
+      liveSticky.delete(message)
+    dismissToast(mounted)
+  }
 }
 
 /**

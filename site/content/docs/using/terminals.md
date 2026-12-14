@@ -11,6 +11,10 @@ For tiling and tab management, see [Tabs & Layout](/docs/using/tabs-and-layout/)
 
 ## How LeapMux terminals work
 
+{{< tip-of-the-day >}}
+Every LeapMux terminal comes with the `leapmux` (`lmx`) CLI pre-authenticated on its Worker — run `lmx` commands inside with no extra login.
+{{< /tip-of-the-day >}}
+
 {{< screenshot src="terminal-pane" alt="LeapMux integrated PTY terminal running git status and go test with colored output" caption="Integrated PTY terminals run full interactive shells on the Worker alongside your agents." >}}
 
 When you open a terminal, the Worker spawns your chosen shell inside a real pseudo-terminal (PTY) on the Worker machine — right beside your code and repositories — and streams it to an xterm.js view supporting 256-color output, mouse events, and full-screen terminal user interfaces (TUIs) like `vim`, `htop`, and `tmux`.
@@ -25,19 +29,23 @@ New terminals receive a generated title (`Terminal <Name>`) that updates automat
 
 ## Opening a terminal
 
-- **Quick open (`⌘T` / `Ctrl+T` or the tab-bar terminal icon):** When an active tab already establishes a Worker and working directory, opens a terminal immediately in that directory using the Worker's default shell. Otherwise opens the full dialog.
-- **Specific shell (`+` tab-bar menu):** Under **Terminals**, pick any shell installed on the current Worker (the default is marked **(default)**) to open it immediately, or choose **New terminal...**.
-- **Full dialog (`⇧⌘T` / `Ctrl+Shift+T`):** Opens **New terminal** to choose every option explicitly.
+{{< tip-of-the-day >}}
+Press [[cmd:app.newTerminal]] for an instant shell in the active directory, or [[cmd:app.configureTerminalTab]] for options.
+{{< /tip-of-the-day >}}
 
-{{< screenshot src="new-terminal-dialog" alt="LeapMux New terminal dialog showing Worker, Shell with default marker, Title, Working Directory tree, and Git options" caption="The New terminal dialog selects a Worker, shell binary, working directory, title, and optional git branch or worktree." >}}
+Press `⌘T` / `Ctrl+T` or click the terminal icon for a shell in the active tab's directory. You can pick a specific shell from the menu beside **+**. If the Worker or folder is unknown, LeapMux opens the launcher.
+
+Click **+** and choose **Terminal**, or press `⇧⌘T` / `Ctrl+Shift+T`. Choose a Worker, a shell, and a working folder from the context chip bar. Expand **Options** to set a title, choose a parent tab, or specify a subdirectory under **Start shell in**. Review any Git action, then click **Open terminal** (or press `Enter` or `⌘Enter` / `Ctrl+Enter`). Toggle **Create more** (or press `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple terminals in the background while keeping the draft open. Changing directories inside the shell leaves its launch checkout unchanged.
+
+{{< screenshot src="new-terminal-dialog" alt="Terminal launcher with a Worker, shell and working folder" caption="Review the directory and shell before selecting Open terminal." >}}
 
 | Field | What it does |
 | --- | --- |
 | **Worker** | Selects which online Worker hosts the shell. |
 | **Shell** | Picks any shell discovered on the Worker, with a refresh button to re-scan. |
-| **Working Directory** | Browses the Worker's filesystem or accepts a typed path, with **Go to home directory**, hidden-files toggle, and a Windows drive selector. |
-| **Title** | Tab title (pre-filled with a random `Terminal <Name>`). |
+| **Folder** | Picks a Pinned or Recent folder, browses the Worker's filesystem, or accepts a typed path with **Go to home directory**, hidden-files toggle, and a Windows drive selector. |
 | **Git options** | Appears inside git repositories to switch branches or launch in a new or existing linked worktree. |
+| **Options** | Holds parent placement, custom tab title (pre-filled with a random `Terminal <Name>`), and **Start shell in** subdirectory. |
 
 To open terminals from scripts or agents, use `leapmux terminal open` (including `--command` to run an initial command inside the interactive shell after startup files load). See [CLI Guide](/docs/using/cli-guide/) and [Control Command Reference — Terminals](/docs/reference/commands/terminals/).
 
@@ -57,12 +65,20 @@ The Worker launches each shell with its interactive login flags (`-i -l` for mos
 
 ## Using the terminal
 
+{{< tip-of-the-day >}}
+Selecting terminal text copies automatically, and [[cmd:app.scrollActiveTabPageUp]] pages back through scrollback.
+{{< /tip-of-the-day >}}
+
 - **Copy and paste:** Selecting text automatically copies it to your clipboard (copy-on-select); paste with your system shortcut.
 - **Scrollback and resizing:** Scroll with the mouse or trackpad, or page with `⌥PageUp` / `Alt+PageUp` and `⌥PageDown` / `Alt+PageDown`. Resizing a tile automatically resizes the PTY on the Worker. On macOS, line and word navigation keys (`⌘←`, `⌘→`, `⌥←`, `⌥→`) send standard shell movement sequences; see [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/#terminal).
 - **Themes and fonts:** Terminals use your monospace font stack (defaulting to bundled **Hack NF**) and default to **Default (Dimidium)** in **Dark** mode, or can follow your app theme (**Match UI**) or use another palette and renderer. Configure appearance and renderer backend in [Settings & Preferences](/docs/using/settings/#appearance).
 - **Status indicators:** Tabs show a spinner while starting (including git worktree setup), a faded label when the Worker disconnects, a faded struck-through label after the shell exits, and a notification dot when a background terminal rings the bell.
 
 ## Quake-mode terminal
+
+{{< tip-of-the-day >}}
+Slide open a persistent Quake shell shared across tabs in the active folder with [[cmd:terminal.toggleQuake]].
+{{< /tip-of-the-day >}}
 
 {{< screenshot src="quake-terminal" alt="LeapMux translucent Quake-mode terminal sliding down from the top over tiled agent and diff panes running git diff --stat" caption="Press ⌃` / Ctrl+` from any tab to slide down a translucent Quake-mode terminal bound to that tab's working directory." >}}
 

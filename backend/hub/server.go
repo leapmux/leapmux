@@ -772,13 +772,14 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// route through the same registry. Built early so it can be
 	// passed by constructor to every service that drives it (no
 	// post-construction injection or initialization-order hazards).
-	crdtJournal := service.NewCRDTJournal(st)
+	hubClock := quartz.NewReal()
+	crdtJournal := service.NewCRDTJournalWithClock(st, hubClock)
 	crdtAuth := service.NewCRDTAuthChecker(st)
 	// wMgr is already built above, so the nudger can be constructed here and
 	// handed to every manager -- no post-construction injection.
 	reconcileNudger := service.NewReconcileNudger(wMgr, slog.Default())
 	crdtRegistry := crdt.NewRegistry(func(ctx context.Context, owner userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(owner, crdtJournal, crdtAuth, slog.Default(), time.Now,
+		mgr := crdt.NewManager(owner, crdtJournal, crdtAuth, slog.Default(), func() time.Time { return hubClock.Now() },
 			crdt.WithReconcileNudger(reconcileNudger))
 		if err := mgr.Bootstrap(ctx); err != nil {
 			return nil, err
@@ -813,7 +814,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Notifier:          notifierSvc,
 		Registry:          crdtRegistry,
 		QueuePool:         workerQueuePool,
-		Clock:             quartz.NewReal(),
+		Clock:             hubClock,
 		DeregisterEffects: workerEffects,
 	})
 	// The worker pool's count term. Its members take no lease, so the per-user

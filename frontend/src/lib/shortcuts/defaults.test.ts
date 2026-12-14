@@ -103,10 +103,12 @@ describe('default keybindings', () => {
     ])
   })
 
-  it('leaves reload and hidden-files shortcuts to focused Browser viewports', () => {
+  it('gives $mod+r and F5 to Refresh New Tab on draft tabs before Refresh Directory Tree, keeping Cmd+R active in macOS terminals while yielding Ctrl+R on non-macOS', () => {
     expect(WORKSPACE_KEYBINDINGS.filter(b => b.key === '$mod+r' || b.key === 'F5' || b.key === '$mod+Shift+h')).toEqual([
-      { key: '$mod+r', command: 'app.refreshDirectoryTree', when: '!browserFocused' },
-      { key: 'F5', command: 'app.refreshDirectoryTree', when: '!browserFocused' },
+      { key: '$mod+r', command: 'app.refreshNewTab', when: 'draftTabActive && !dialogOpen && (!terminalFocused || platform == "mac") && !browserFocused' },
+      { key: 'F5', command: 'app.refreshNewTab', when: 'draftTabActive && !dialogOpen && !terminalFocused && !browserFocused' },
+      { key: '$mod+r', command: 'app.refreshDirectoryTree', when: '(!terminalFocused || platform == "mac") && !browserFocused' },
+      { key: 'F5', command: 'app.refreshDirectoryTree', when: '!terminalFocused && !browserFocused' },
       { key: '$mod+Shift+h', command: 'app.toggleHiddenFiles', when: '!browserFocused' },
     ])
   })

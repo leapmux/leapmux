@@ -5,12 +5,11 @@ import type { TabCreationCoordinator } from './useTabCreation'
 import type { WorktreeCloseChoice } from '~/components/shell/closeTabOnWorker'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { DialogState } from '~/hooks/createDialogState'
 import type { InputQueueDrain } from '~/lib/inputQueue'
 import type { TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
-
 import type { TabView } from '~/stores/tabView'
+
 import { untrack } from 'solid-js'
 import { apiLoadingTimeoutMs } from '~/api/transport'
 import { workerTerminal } from '~/api/workerRpc'
@@ -27,6 +26,7 @@ import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS, ENTER_KEY_CR } from '~/li
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { emitRemoveTab } from '~/stores/tabOps'
+import { resolveLaunchSeed } from './useLauncher'
 
 // xterm emits Enter as a single CR byte on a non-modifier press.
 // We gate the EXITED-tab restart flow on exactly that one byte so a stray
@@ -65,7 +65,8 @@ export interface UseTerminalOperationsProps {
   activeWorkspace: Accessor<Workspace | null>
   isActiveWorkspaceMutatable: Accessor<boolean>
   getCurrentTabContext: () => Pick<TabContext, 'workerId' | 'workingDir'>
-  newTerminalDialog: DialogState<NewTabTarget>
+  isWorkerAvailableForLaunch: (workerId: string) => boolean
+  openTerminalDraft: (target: NewTabTarget) => void
   setNewTerminalLoading: (v: boolean) => void
   setNewShellLoading: (v: boolean) => void
   /** Whether a terminal id is a quake companion rather than a tab. */
@@ -157,13 +158,24 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     const ws = props.activeWorkspace()
     if (!ws)
       return
-    const tabCtx = props.getCurrentTabContext()
-    const ctx = {
-      workerId: args.target?.workerId || tabCtx.workerId,
-      workingDir: args.target?.workingDir || tabCtx.workingDir,
-    }
-    if (!ctx.workerId || !ctx.workingDir) {
-      props.newTerminalDialog.open(args.target ?? {})
+    const ctx = resolveLaunchSeed(args.target ?? {}, props.getCurrentTabContext())
+    const hasTarget = !!ctx.workerId && !!ctx.workingDir
+    if (!hasTarget || !props.isWorkerAvailableForLaunch(ctx.workerId)) {
+      props.openTerminalDraft({
+        ...args.target,
+        ...(ctx.workerId
+          ? { workerId: ctx.workerId }
+          : {}),
+        ...(ctx.workingDir
+          ? { workingDir: ctx.workingDir }
+          : {}),
+        ...(args.shellStartDir
+          ? { shellStartDir: args.shellStartDir }
+          : {}),
+        ...(args.shell
+          ? { shell: args.shell }
+          : {}),
+      })
       return
     }
     const version = (openVersions.get(args.setLoading) ?? 0) + 1
@@ -178,6 +190,9 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
           cols: DEFAULT_TERMINAL_COLS,
           rows: DEFAULT_TERMINAL_ROWS,
           workingDir: ctx.workingDir,
+          ...(args.target?.checkoutPinId
+            ? { checkoutPinId: args.target.checkoutPinId }
+            : {}),
           shell: args.shell,
           shellStartDir: args.shellStartDir ?? '',
         },
@@ -192,11 +207,17 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     }
   }
 
-  // No `target`: both callers of the default-shell path -- the tab bar's
-  // Terminal button and the file tree's "open terminal here" -- are about the
-  // directory the user is already looking at.
-  const handleOpenTerminal = (shellStartDir?: string) =>
-    openTerminalCore({ shell: '', shellStartDir: shellStartDir ?? '', setLoading: props.setNewTerminalLoading })
+  // Files actions specify their displayed checkout. The tab bar and shortcuts
+  // omit the target and use the active tab's checkout.
+  const handleOpenTerminal = (shellStartDir?: string, target?: NewTabTarget) =>
+    openTerminalCore({
+      shell: '',
+      shellStartDir: shellStartDir ?? '',
+      ...(target === undefined
+        ? {}
+        : { target }),
+      setLoading: props.setNewTerminalLoading,
+    })
 
   const handleOpenTerminalWithShell = (shell: string, target?: NewTabTarget) =>
     openTerminalCore({

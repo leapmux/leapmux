@@ -187,6 +187,8 @@ export function protoToAgentTabFields(
   const fields: Partial<AgentTab> = {
     workerId,
     workingDir: agent.workingDir,
+    scratchId: agent.scratchId,
+    additionalDirs: [...agent.additionalDirs],
     agentProvider: agent.agentProvider,
     agentStatus: agent.status,
     startupPrompt: agent.startupPrompt ?? null,
@@ -471,7 +473,7 @@ function agentTabOptionGroups(tab: AgentTab): AvailableOptionGroup[] {
   return result
 }
 
-function projectOptionGroups(base: AvailableOptionGroup[], values: Record<string, string> | undefined): AvailableOptionGroup[] {
+export function projectOptionGroups(base: AvailableOptionGroup[], values: Record<string, string> | undefined): AvailableOptionGroup[] {
   // Optimistic model switch: while the user's model click is still in flight
   // (the optimistic model differs from the catalog's confirmed model), rebuild the
   // model-dependent groups from the newly-selected model's sub_groups so effort
@@ -527,6 +529,10 @@ export function agentTabToInfo(tab: Tab | undefined): AgentInfo | undefined {
     status: tab.agentStatus ?? AgentStatus.UNSPECIFIED,
     agentSessionId: tab.agentSessionId ?? '',
     resumeHandle: tab.resumeHandle ?? '',
+    scratchId: tab.scratchId ?? '',
+    additionalDirs: [
+      ...tab.additionalDirs ?? [],
+    ],
     optionGroups: agentTabOptionGroups(tab),
     permissionPresets: tab.permissionPresets ?? [],
     gitStatus: undefined,
@@ -670,40 +676,6 @@ export function planOptimisticRepoGit(
           : {}),
       })
     },
-  }
-}
-
-/**
- * Tab fields for an agent this client just opened, from the `AgentInfo` that
- * the OpenAgent response carried. The sibling of {@link openedTerminalMetadata}.
- *
- * `hydrated: true` belongs to the helper, not to the call site. The OpenAgent
- * response IS the worker's answer for this tab, so `useTabHydrators` must not
- * re-ask. Its reply arrives without the pending-axis suppression that the live
- * settings path applies, and it overwrites an optimistic settings edit made
- * during the round trip. Every local-open path needs the flag, so a fourth one
- * cannot ship without it.
- *
- * This helper writes NO repo-keyed git entry, and it needs none. The response
- * carries no git status: the worker computes the status in startup phase 1 and
- * sends it on the STARTING broadcast, because the `git status` shell-out would
- * otherwise block the RPC. `TestOpenAgent_ResponseHasNilGitStatus` holds the
- * worker to that. `protoToAgentTabFields` therefore writes no `gitToplevel`
- * either, so the row and the store stay consistent -- both empty -- until
- * `applyAgentStatusTabUpdate` writes the pair from the broadcast.
- */
-export function openedAgentTabFields(
-  store: Pick<RepoGitStore, 'get' | 'upsert' | 'clear'>,
-  agent: AgentInfo,
-) {
-  // No orphan-migration tip: a local open has no live tab to compute one from.
-  //
-  // The return type is inferred, like `openedTerminalMetadata`'s: `hydrated`
-  // lives on `TabMetadata`, not on `AgentTab`, so `Partial<AgentTab>` would
-  // drop it.
-  return {
-    ...protoToAgentTabFields(store, agent.workerId, agent),
-    hydrated: true,
   }
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -15,6 +16,38 @@ import (
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog reads the user's local Cline provider configuration without
+// starting a hub daemon or creating a session.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	if _, err := providerkit.ResolveLaunch(ctx, opts, Registration()); err != nil {
+		return nil, err
+	}
+	return probeCatalogLocal(ctx, opts, os.Getenv)
+}
+
+func resolveClineSelection(ctx context.Context, opts agent.Options, getenv func(string) string) (providerSelection, error) {
+	home := opts.HomeDir
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	env, home := settingsEnvironment(ctx, opts.Shell, opts.LoginShell, getenv, home)
+	return readProviderSelection(providerSettingsPath(env, home))
+}
+
+func probeCatalogLocal(ctx context.Context, opts agent.Options, getenv func(string) string) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	selection, err := resolveClineSelection(ctx, opts, getenv)
+	if err != nil {
+		return nil, err
+	}
+	return buildClineOptionGroups(selection, clineSettings{
+		model:          selection.Model,
+		permissionMode: defaultPermissionMode,
+		thinking:       thinkingAuto,
+		agentTeams:     agentTeamsOn,
+	}), nil
+}
 
 // Start starts a private Cline hub daemon, connects to it, and opens the
 // agent's session on it.
@@ -45,12 +78,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	if err != nil {
 		return nil, err
 	}
-	home := opts.HomeDir
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	getenv, home := settingsEnvironment(ctx, opts.Shell, opts.LoginShell, deps.getenv, home)
-	selection, err := readProviderSelection(providerSettingsPath(getenv, home))
+	selection, err := resolveClineSelection(ctx, opts, deps.getenv)
 	if err != nil {
 		return nil, err
 	}

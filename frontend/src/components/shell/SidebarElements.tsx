@@ -1,4 +1,5 @@
 import type { Accessor, JSX } from 'solid-js'
+import type { NewTabTarget } from './AppShellDialogs'
 import type {
   SidebarSectionWiringProps,
   SidebarSharedOptionalProps,
@@ -19,6 +20,7 @@ export interface SidebarElementsOpts
   SidebarWorkspaceListProps,
   SidebarWorkspaceConfirmProps {
   getCurrentTabContext: () => TabContext
+  getFilesTerminalTarget: () => (NewTabTarget & Pick<TabContext, 'workerId' | 'workingDir'>) | undefined
   isActiveWorkspaceArchived: boolean
   termOps: ReturnType<typeof useTerminalOperations>
 }
@@ -54,7 +56,14 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
   // closure inside the getter would mint a new function on every read, and a
   // consumer that keys off the prop -- `<Show when={props.onOpenTerminal}>`,
   // any memo over it -- would see a change that never happened.
-  const openTerminal = (dirPath: string) => opts.termOps.handleOpenTerminal(dirPath)
+  const filesTerminalTarget = () => opts.isActiveWorkspaceArchived || opts.inspectingDraft
+    ? undefined
+    : opts.getFilesTerminalTarget()
+  const openTerminal = (dirPath: string) => {
+    const target = filesTerminalTarget()
+    if (target)
+      void opts.termOps.handleOpenTerminal(dirPath, target)
+  }
   // mergeProps, not a hand-written forward list.
   //
   // mergeProps forwards every pass-through prop lazily. A reactive field
@@ -85,13 +94,17 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
     get workspaceArchived() { return opts.workspaceArchived ?? opts.isActiveWorkspaceArchived },
     get allowFileMention() { return !opts.isActiveWorkspaceArchived },
     get onFileOpenAsChild() {
-      return opts.isActiveWorkspaceArchived ? undefined : opts.onFileOpenAsChild
+      return opts.isActiveWorkspaceArchived || opts.inspectingDraft
+        ? undefined
+        : opts.onFileOpenAsChild
     },
     get onOpenArtifactAsChild() {
       return opts.isActiveWorkspaceArchived ? undefined : opts.onOpenArtifactAsChild
     },
     get onOpenTerminal() {
-      return opts.isActiveWorkspaceArchived ? undefined : openTerminal
+      return filesTerminalTarget()
+        ? openTerminal
+        : undefined
     },
   })
   return commonProps

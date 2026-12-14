@@ -103,6 +103,10 @@ export interface AgentMeta {
   agentStatus?: AgentStatus | undefined
   agentSessionId?: string | undefined
   resumeHandle?: string | undefined
+  additionalDirs?: string[] | undefined
+  /** Local Files and Diff choice. No effect on the agent working directory. */
+  inspectedRoot?: string | undefined
+  scratchId?: string | undefined
   optionValues?: Record<string, string> | undefined
   optionGroups?: AvailableOptionGroup[] | undefined
   /** The permission presets of the agent's provider (`AgentInfo.permissionPresets`). */

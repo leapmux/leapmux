@@ -159,3 +159,127 @@ func assertStoredCreationRuntime(t *testing.T, op *creationOperation) {
 	assert.Equal(t, op.caller.Scopes.Scopes(), envelope.Scopes)
 	assert.Equal(t, op.caller.Scopes.IsUnscoped(), envelope.Unscoped)
 }
+
+func TestCreationRecoveryRejectsReplacementPin(t *testing.T) {
+	t.Parallel()
+	t.Run("started worktree mutation", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repository := initRepo(t)
+		pin, err := capturePin(ctx, repository)
+		require.NoError(t, err)
+		plan, err := svc.validateGitMode(ctx, pin.Path, createWorktreeSetup("interrupted-pin", ""))
+		require.NoError(t, err)
+		plan.PinnedSource = pin
+		intent, err := svc.prepareCreationStartup(ctx, plan)
+		require.NoError(t, err)
+		intent.Started = true
+		run(t, repository, "git", "branch", plan.BranchName, intent.ExpectedCommit)
+		op := savedAgentCreation(t, svc, intent)
+		replacedGit := pin.Identity.Git.GitDir
+		oldGit := filepath.Join(t.TempDir(), "original-git")
+		require.NoError(t, os.Rename(replacedGit, oldGit))
+		require.NoError(t, os.CopyFS(replacedGit, os.DirFS(oldGit)))
+
+		_, err = op.runCreationPhase0(ctx)
+		require.ErrorIs(t, err, errPinChanged)
+		require.NoDirExists(t, plan.WorktreePath)
+	})
+	t.Run("interrupted after creating destination", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repository := initRepo(t)
+		pin, err := capturePin(ctx, repository)
+		require.NoError(t, err)
+		plan, err := svc.validateGitMode(ctx, pin.Path, createWorktreeSetup("interrupted-after-add", ""))
+		require.NoError(t, err)
+		plan.PinnedSource = pin
+		intent, err := svc.prepareCreationStartup(ctx, plan)
+		require.NoError(t, err)
+		intent.Started = true
+		op := savedAgentCreation(t, svc, intent)
+		assertStoredCreationRuntime(t, op)
+		run(t, repository, "git", "worktree", "add", "-b", plan.BranchName, plan.WorktreePath, intent.ExpectedCommit)
+		svc.beforeGitIndexLockFn = func(gitDir string) {
+			require.Equal(t, pin.Identity.Git.CommonDir, gitDir)
+			replaceGitDirectory(t, gitDir)
+			require.Equal(t, intent.ExpectedCommit, strings.TrimSpace(run(t, plan.WorktreePath, "git", "rev-parse", "HEAD")))
+		}
+
+		_, err = op.runCreationPhase0(ctx)
+		require.ErrorIs(t, err, errPinChanged)
+		require.DirExists(t, plan.WorktreePath)
+		require.Nil(t, op.runtime.startupIntent().Result)
+	})
+	t.Run("saved pinned directory", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		dir := filepath.Join(t.TempDir(), "pinned")
+		require.NoError(t, os.Mkdir(dir, 0o700))
+		pin, err := capturePin(ctx, dir)
+		require.NoError(t, err)
+		plan := gitModePlan{Mode: gitModeUseCurrent, WorkingDir: pin.Path, PlannedWorkingDir: pin.Path, PinnedSource: pin}
+		intent := creationStartupIntent{Plan: plan, Started: true, Result: &gitModeResult{WorkingDir: pin.Path}}
+		op := savedAgentCreation(t, svc, intent)
+		require.NoError(t, os.Rename(dir, dir+"-old"))
+		require.NoError(t, os.Mkdir(dir, 0o700))
+
+		_, err = op.runCreationPhase0(ctx)
+		require.ErrorIs(t, err, errPinChanged)
+	})
+	t.Run("saved independent destination", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repository := initRepo(t)
+		source := filepath.Join(t.TempDir(), "source")
+		run(t, repository, "git", "worktree", "add", "-b", "source", source)
+		pin, err := capturePin(ctx, source)
+		require.NoError(t, err)
+		plan, err := svc.validateGitMode(ctx, pin.Path, createWorktreeSetup("saved-destination", ""))
+		require.NoError(t, err)
+		plan.PinnedSource = pin
+		intent, err := svc.prepareCreationStartup(ctx, plan)
+		require.NoError(t, err)
+		op := savedAgentCreation(t, svc, intent)
+		result, err := op.runCreationPhase0(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, result.CreatedDirectory)
+		require.NotNil(t, result.CreatedGitIdentity)
+		row, err := svc.Queries.GetTabCreation(ctx, op.dbKey())
+		require.NoError(t, err)
+		inputs, err := decodeCreationRecoveryInputs(row.RuntimePayload)
+		require.NoError(t, err)
+		var runtime agentCreationRuntime
+		require.NoError(t, json.Unmarshal(inputs.Runtime, &runtime))
+		require.Equal(t, result.CreatedDirectory, runtime.Startup.Result.CreatedDirectory)
+		require.Equal(t, result.CreatedGitIdentity, runtime.Startup.Result.CreatedGitIdentity)
+		op.runtime = &runtime
+		require.NoError(t, os.Rename(source, source+"-old"))
+		require.NoError(t, os.Mkdir(source, 0o700))
+		require.ErrorIs(t, pin.verify(ctx), errPinChanged)
+
+		recovered, err := op.runCreationPhase0(ctx)
+		require.NoError(t, err)
+		require.Equal(t, result.WorkingDir, recovered.WorkingDir)
+		require.NoError(t, svc.verifyCreatedGitBeforeLaunch(ctx, recovered))
+		for _, gitDir := range []string{result.CreatedGitIdentity.CommonDir, result.CreatedGitIdentity.GitDir} {
+			originalGit := filepath.Join(t.TempDir(), "original-git")
+			require.NoError(t, os.Rename(gitDir, originalGit))
+			require.NoError(t, os.CopyFS(gitDir, os.DirFS(originalGit)))
+			require.Equal(t, intent.ExpectedCommit, strings.TrimSpace(run(t, result.WorkingDir, "git", "rev-parse", "HEAD")))
+			_, err = op.runCreationPhase0(ctx)
+			require.ErrorIs(t, err, errSelectedWorktreeChanged)
+			require.ErrorIs(t, svc.verifyCreatedGitBeforeLaunch(ctx, recovered), errSelectedWorktreeChanged)
+			require.NoError(t, os.Rename(gitDir, filepath.Join(t.TempDir(), "replacement-git")))
+			require.NoError(t, os.Rename(originalGit, gitDir))
+		}
+		require.NoError(t, os.Rename(result.WorkingDir, result.WorkingDir+"-old"))
+		require.NoError(t, os.Mkdir(result.WorkingDir, 0o700))
+		_, err = op.runCreationPhase0(ctx)
+		require.ErrorContains(t, err, "the selected launch directory changed")
+	})
+}

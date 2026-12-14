@@ -4,6 +4,7 @@ import { createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { useDeleteBranchInspect } from '~/hooks/useDeleteBranchInspect'
+import { deferred } from '~/test-support/async'
 
 vi.mock('~/api/workerRpc', () => ({
   workerGit: {
@@ -57,12 +58,13 @@ describe('useDeleteBranchInspect', () => {
     })
   })
 
-  it('sends the path and asks the Worker to prepare the worktree removal', async () => {
+  it('sends the captured pin and asks the Worker to prepare the worktree removal', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeResp())
     await createRoot(async (dispose) => {
       useDeleteBranchInspect({
         workerId: 'w1',
         gitToplevel: '/repo',
+        checkoutPinId: 'captured-pin',
         onError: () => {},
       })
       await flushMicrotasks()
@@ -73,9 +75,30 @@ describe('useDeleteBranchInspect', () => {
       // The Worker reads the branch from the checkout itself, so the request
       // carries no branch hint.
       expect(workerId).toBe('w1')
-      expect(req).toEqual({ path: '/repo', prepareWorktreeRemoval: true })
+      expect(req).toEqual({ path: '/repo', prepareWorktreeRemoval: true, checkoutPinId: 'captured-pin' })
       dispose()
     })
+  })
+
+  it('discards a held removal selection after the pinned dialog is disposed', async () => {
+    const pending = deferred<InspectBranchDeletionResponse>()
+    vi.mocked(workerGit.inspectBranchDeletion).mockReturnValue(pending.promise)
+    const { inspect, dispose } = createRoot(dispose => ({
+      dispose,
+      inspect: useDeleteBranchInspect({
+        workerId: 'w1',
+        gitToplevel: '/repo',
+        checkoutPinId: 'captured-pin',
+        onError: vi.fn(),
+      }),
+    }))
+    await flushMicrotasks()
+    const options = vi.mocked(workerGit.inspectBranchDeletion).mock.calls[0]![2]
+    dispose()
+    expect(options?.signal?.aborted).toBe(true)
+    pending.resolve(makeResp({ removalSelectionId: 'obsolete-selection' }))
+    await flushMicrotasks()
+    expect(inspect.info()).toBeNull()
   })
 
   it('refresh() re-issues the RPC and surfaces the new response', async () => {

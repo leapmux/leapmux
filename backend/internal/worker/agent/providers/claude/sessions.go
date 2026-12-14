@@ -138,8 +138,8 @@ type claudeTranscriptRecord struct {
 
 // claudeStoredSessions is Claude Code's Provider.ListStoredSessions.
 func claudeStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
-	if workingDir == "" {
+	workingDir := q.WorkingDir
+	if strings.TrimSpace(workingDir) == "" {
 		return nil, nil
 	}
 	dirs, err := claudeProjectDirs(q, workingDir)

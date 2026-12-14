@@ -39,10 +39,11 @@ var agentTeamsModes = []agent.OptionDef{
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE,
-		Plugin:   clineProvider{},
-		Start:    Start,
-		Locator:  clineLocator,
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE,
+		Plugin:       clineProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      clineLocator,
 		// The user's Cline settings decide the provider, so the static catalog
 		// is the one entry that runs their selection. A running agent reports
 		// the models of its provider (catalog.go).

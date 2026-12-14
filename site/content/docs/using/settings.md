@@ -9,6 +9,10 @@ All personal and device preferences live in the searchable **Preferences** dialo
 
 ## Navigating and scope tiers
 
+{{< tip-of-the-day >}}
+Press `/` inside Preferences ([[cmd:app.openPreferences]]) to search settings, and use scope chips to override per device.
+{{< /tip-of-the-day >}}
+
 {{< screenshot src="preferences-dialog" alt="LeapMux Preferences dialog showing category navigation, search box, Appearance theme and diff controls, and Account default scope chips" caption="The Preferences dialog organizes every user and device setting with live search and Account vs. This device scope chips." >}}
 
 Press `/` anywhere in the dialog to focus **Search settings** and filter every category at once (`Esc` clears the search before closing the dialog).
@@ -37,6 +41,10 @@ See [Accounts & Connected Apps](/docs/using/accounts-and-apps/) for the full wal
 
 ## Appearance
 
+{{< tip-of-the-day >}}
+Customize your UI, terminal, and syntax themes independently in Preferences → Appearance.
+{{< /tip-of-the-day >}}
+
 Every row in **Appearance** is dual-tier (account default with optional per-device override):
 
 - **Theme** — picks a color palette (LeapMux's default or ten adapted community palettes, some with multiple variants) and light/dark mode (**System**, **Light**, or **Dark**). Built-in default: **Default** at **System**. Pre-login screens always use the default palette following your OS mode until you sign in.
@@ -47,11 +55,19 @@ Every row in **Appearance** is dual-tier (account default with optional per-devi
 
 ## Notifications
 
+{{< tip-of-the-day >}}
+Enable Desktop notifications per device in Preferences → Notifications to see `leapmux notify` and terminal bells.
+{{< /tip-of-the-day >}}
+
 - **Turn-end sound** (dual-tier) — plays **Ding dong** (default) or **None** when an agent finishes a non-trivial turn (at most once per minute, on your active client only; see [Workspaces](/docs/using/workspaces/#live-sync-across-devices)).
 - **Turn-end volume** (dual-tier) — 0–100% slider (default 100%), hidden when the sound is **None** on both tiers.
 - **Desktop notifications** (device-only, default off) — requests browser notification permission to surface terminal alerts (OSC 9 / 777 / 99) and `leapmux notify` messages while the window is hidden.
 
 ## Chat & Composer
+
+{{< tip-of-the-day >}}
+Prefer plain `Enter` to send messages, or want agent thoughts collapsed? Customize both per device in Preferences → Chat & Composer.
+{{< /tip-of-the-day >}}
 
 These settings control chat display and composer behavior.
 
@@ -63,6 +79,10 @@ These settings control chat display and composer behavior.
 | **Composer status bar** | This device | On | Composer **[+]** menu | Shows or hides the branch, model, effort, and mode chips below the composer. |
 
 ## Developer tools
+
+{{< tip-of-the-day >}}
+Click any machine row in Preferences → Developer tools to inspect CLI paths, shell includes, and local skill diffs.
+{{< /tip-of-the-day >}}
 
 Open **Developer tools** in Preferences or choose **Developer tools…** from a Worker’s context menu. Desktop includes this computer. Both Desktop and the browser list your Workers.
 
@@ -78,6 +98,10 @@ If a change fails, LeapMux tries to restore the affected files. If restoration f
 
 ## Terminal
 
+{{< tip-of-the-day >}}
+Move the Quake panel to any screen edge and adjust its size, opacity, or font size under Preferences → Terminal.
+{{< /tip-of-the-day >}}
+
 | Setting | Scope | Default | What it does |
 | --- | --- | --- | --- |
 | **Terminal font size** | Dual-tier | 14 px | Changes text size in terminal tabs and the Quake terminal. |
@@ -89,9 +113,13 @@ If a change fails, LeapMux tries to restore the affected files. If restoration f
 
 ## Desktop
 
+{{< tip-of-the-day >}}
+Using LeapMux Desktop with a remote Hub? Enable Run local Worker on this device in Preferences → Desktop to run local agents too.
+{{< /tip-of-the-day >}}
+
 Shown in **LeapMux Desktop** only (hidden in web browsers). Five rows are dual-tier, one device-local row configures interactive SSH authentication, and Distributed mode adds one device-local row for running a local Worker on your workstation:
 
-- **Run local Worker on this device** *(Distributed mode only, device-local, default **Off**)* — runs an embedded local Worker inside LeapMux Desktop for your signed-in account (stored in a per-Hub, per-user isolated data directory) with SSH gateway support always enabled. Use it to run local coding agents, terminals, and [SSH host](/docs/using/ssh-hosts/) connections from your workstation against a remote Hub. You can also turn it on inline from **Connect SSH host** (when no SSH-capable Worker is online), **Register worker** (via **Use this computer instead? → Run local Worker** whenever it is disabled), or **New workspace**, **New agent**, and **New terminal** (when no Worker is online). Turning it off, signing out, switching modes, or quitting stops the local Worker (with two-click confirmation if agents or terminals are active) and disconnects its bridged SSH hosts. On macOS, Desktop prompts for Full Disk Access if needed to browse protected folders.
+- **Run local Worker on this device** *(Distributed mode only, device-local, default **Off**)* — runs an embedded local Worker inside LeapMux Desktop for your signed-in account (stored in a per-Hub, per-user isolated data directory) with SSH gateway support always enabled. Use it to run local coding agents, terminals, and [SSH host](/docs/using/ssh-hosts/) connections from your workstation against a remote Hub. You can also turn it on inline from **Connect SSH host** (when no SSH-capable Worker is online), **Register worker** (via **Use this computer instead? → Run local Worker** whenever it is disabled), or the **Agent** or **Terminal** launcher (when no Worker is online). Turning it off, signing out, switching modes, or quitting stops the local Worker (with two-click confirmation if agents or terminals are active) and disconnects its bridged SSH hosts. On macOS, Desktop prompts for Full Disk Access if needed to browse protected folders.
 - **Interactive SSH authentication** *(device-local, stored in `desktop.json`, default **On**)* — allows LeapMux Desktop's local Worker to prompt for SSH key passphrases, server passwords, PAM `keyboard-interactive` challenges, and FIDO2 security-key touches or PINs on **OpenSSH 8.5 or newer**. Turn it off globally to force `BatchMode=yes` on every SSH host (or restrict individual hosts under **Connect SSH host → Advanced options**). Includes:
   - **Idle timeout** (`15 min`, `1 hour`, `4 hours` default, or `Until quit`) — expires an unlocked key after inactivity; the idle timer pauses while any active SSH bridge or parked Test session uses that key.
   - **Maximum key lifetime** (`4 hours`, `8 hours`, `12 hours` default, or `Until quit`) — wall-clock limit for unlocked session credentials, enforced across OS sleep.
@@ -109,6 +137,10 @@ LeapMux Desktop caches tray and login-launch choices locally per OS user so it c
 {{< /callout >}}
 
 ## Files & Applications
+
+{{< tip-of-the-day >}}
+In Desktop solo mode, press [[cmd:app.openInExternalApp]] to open the active tab’s folder in your preferred editor.
+{{< /tip-of-the-day >}}
 
 Device-local settings for external editors, downloads, and the directory picker:
 

@@ -15,11 +15,21 @@ The file viewer is strictly read-only. You can inspect, quote, mention, and down
 
 ## The Files section
 
+{{< tip-of-the-day >}}
+Toggle dotfiles in the Files sidebar with [[cmd:app.toggleHiddenFiles]] and refresh Git status with [[cmd:app.refreshDirectoryTree]].
+{{< /tip-of-the-day >}}
+
 {{< screenshot src="file-browser-diff" alt="LeapMux file browser with Changed git filter and inline syntax-highlighted unified diff viewer" caption="The right-hand Files sidebar filters modified files and opens unified or split diffs beside your agents." >}}
 
-The **Files** panel always tracks the **active tab**, updating automatically when you switch tabs, Workers, or directories. While a new tab is still creating a worktree, the panel displays `Starting…` until the directory exists.
+**Files** follows the active tab. For an agent with additional folders, use the root selector to switch **Files** and **Diff** together. This changes what you inspect in this tab. The agent's primary folder, terminal location and Git actions stay the same.
+
+During worktree creation the panel shows **Starting…** until the directory exists. A draft without a confirmed location shows **Choose a folder**. After choosing a folder in a draft, click **Refresh** in **Files** to load Git changes. Git status can run repository filters, so browsing a folder alone does not request it. Use **Inspect changes** on a pinned checkout to view files without opening a process.
 
 ### Header controls
+
+{{< tip-of-the-day >}}
+Use Locate active file in the Files header to jump to an open tab’s file, or Sort by Last modified, Size, or Type.
+{{< /tip-of-the-day >}}
 
 | Button | When shown | What it does |
 | --- | --- | --- |
@@ -34,6 +44,10 @@ Hidden-file visibility and sort order persist per Worker and working directory. 
 
 ### File and folder context menu
 
+{{< tip-of-the-day >}}
+Use a file’s `⋯` menu for Mention in chat (`@`-mention), or a folder’s `⋯` menu for Open a terminal tab here.
+{{< /tip-of-the-day >}}
+
 {{< screenshot src="file-context-menu" alt="LeapMux file context menu in the Files sidebar showing file metadata and actions including Open as child, Mention in chat, and Copy path" caption="The file context menu lets you open the file as a child tab, mention it in chat, copy its path, or download it." >}}
 
 Open the **`⋯`** menu on any row (or in the file viewer header) for quick actions:
@@ -45,6 +59,10 @@ Open the **`⋯`** menu on any row (or in the file viewer header) for quick acti
 - **Download** (web) or **Save as...** / **Save to Downloads** (desktop app) — saves files to your local machine.
 
 ## Git status, badges, and filters
+
+{{< tip-of-the-day >}}
+Switch the Files sidebar to Changed, Staged, or Unstaged and toggle Flat list to review edits without folder noise.
+{{< /tip-of-the-day >}}
 
 Inside a git repository, LeapMux overlays live git status onto icons and adds diff-stat badges (`+N -M *U` for added lines, deleted lines, and untracked file count, aggregated upward to parent folders and the root):
 
@@ -66,6 +84,11 @@ Opening a file from a git filter picks its initial viewer mode automatically:
 
 ## Viewing files
 
+{{< tip-of-the-day >}}
+Select lines in any read-only file tab and click Quote to insert the exact snippet and line range into chat.
+{{< /tip-of-the-day >}}
+
+To retrieve files from a closed Scratch agent, select its Worker in **Agent**, open the folder picker and choose **Previous Scratch folders**, select the retained path and open the tab. Use **Files** to browse the folder or save files.
 Use **Open as child…** in a file's context menu to choose its parent tab. Open the same file under a different parent or in a different diff mode when you want a separate tab.
 
 Clicking a file opens it as a tab in the focused tile (or activates the existing tab if already open on that Worker). File tab paths sync across your devices over the encrypted Worker channel; see [Workspaces](/docs/using/workspaces/#live-sync-across-devices).
@@ -85,11 +108,19 @@ Highlight any lines in a text or source view to reveal a floating toolbar with *
 
 ### HTML previews
 
+{{< tip-of-the-day >}}
+Open any `.html` file in the File Viewer and click Preview (or Run preview) across Working, Head, or Staged copies.
+{{< /tip-of-the-day >}}
+
 Open a `.html` or `.htm` file to read Source, then choose **Preview** for a static view. Select **Run preview** to start a supported script. Changing the file or Git version stops the preview and returns to Source. **Head** and **Staged** show the selected Git version. You can download its exact bytes when the HTML file is at most **10 MiB**. **Working** reads or downloads the current file.
 
 Use [Interactive Artifacts](/docs/using/interactive-artifacts/) to save a separate revision that can outlive changes to the file.
 
 ## Inline diffs
+
+{{< tip-of-the-day >}}
+When a file has both staged and unstaged edits, toggle vs Working and vs Staged directly in the diff toolbar.
+{{< /tip-of-the-day >}}
 
 {{< screenshot src="file-browser-split-diff" alt="LeapMux file viewer in Split diff mode displaying the HEAD, Working, Unified, Split, vs Working, and vs Staged toolbar beside the Files sidebar" caption="Switch between HEAD, Working, Unified, and Split diffs, or toggle vs Working and vs Staged when a file has both staged and unstaged edits." >}}
 

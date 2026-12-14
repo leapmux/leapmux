@@ -377,13 +377,17 @@ describe('agent info card branch row', () => {
       <InfoCardContent
         agent={withGit({})}
         branchName="renamed"
-        gitView={{ modified: true } as RepoGitView}
+        gitView={{
+          diffStats: { added: 12, deleted: 3, untracked: 1 },
+        } as RepoGitView}
       />
     ))
 
     expect(screen.getByText('renamed')).toBeInTheDocument()
     expect(screen.queryByText(/^main$/)).toBeNull()
-    expect(screen.getByText('Modified')).toBeInTheDocument()
+    expect(screen.getByTestId('info-row-status')).toHaveTextContent('+12')
+    expect(screen.getByTestId('info-row-status')).toHaveTextContent('-3')
+    expect(screen.getByTestId('info-row-status')).toHaveTextContent('*1')
   })
 
   it('hides the branch row when the flat branch is explicitly empty', () => {
@@ -391,12 +395,16 @@ describe('agent info card branch row', () => {
       <InfoCardContent
         agent={withGit({})}
         branchName=""
-        gitView={{ modified: true } as RepoGitView}
+        gitView={{
+          diffStats: { added: 4, deleted: 0, untracked: 0 },
+          conflicted: true,
+        } as RepoGitView}
       />
     ))
 
     expect(screen.queryByText(/^main$/)).toBeNull()
-    expect(screen.getByText('Modified')).toBeInTheDocument()
+    expect(screen.getByTestId('info-row-status')).toHaveTextContent('+4')
+    expect(screen.getByTestId('info-row-status')).toHaveTextContent('Conflicted')
   })
 
   it('shows branchName from repoGitView when provided', () => {
@@ -408,6 +416,30 @@ describe('agent info card branch row', () => {
     ))
 
     expect(screen.getByText('main')).toBeInTheDocument()
+  })
+
+  it('shows dirty boolean status labels when diffStats are absent or all zero', () => {
+    const { unmount } = render(() => (
+      <InfoCardContent
+        agent={withGit({})}
+        branchName="main"
+        gitView={{ modified: true, untracked: true } as RepoGitView}
+      />
+    ))
+    expect(screen.getByTestId('info-row-status')).toHaveTextContent('Modified, Untracked')
+    unmount()
+
+    render(() => (
+      <InfoCardContent
+        agent={withGit({})}
+        branchName="main"
+        gitView={{
+          renamed: true,
+          diffStats: { added: 0, deleted: 0, untracked: 0 },
+        } as RepoGitView}
+      />
+    ))
+    expect(screen.getByTestId('info-row-status')).toHaveTextContent('Renamed')
   })
 
   // The card is where a user checks which checkout the agent runs in, and a

@@ -1,10 +1,11 @@
 import type { JSX } from 'solid-js'
 import type { ToolKindRenderer } from './renderer'
 import FolderSearch from 'lucide-solid/icons/folder-search'
+import { Show } from 'solid-js'
 import { relativizePath } from '~/lib/paths'
 import { toolInputCode } from '../../toolStyles.css'
 import { SearchResultBody, searchResultCollapsible, searchResultCopyable } from '../searchResult'
-import { pathLines } from './titleParts'
+import { pathLines, ToolPath } from './titleParts'
 
 /** A glob's title: the pattern, and the one path it ran in when it states any. */
 export function renderGlobTitle(pattern?: string, path?: string, cwd?: string, homeDir?: string): JSX.Element | null {
@@ -17,11 +18,21 @@ export function renderGlobTitle(pattern?: string, path?: string, cwd?: string, h
   // reaches the header as JSX, which `ToolUseLayout` leaves alone -- so the title lost
   // the monospace face and the one-line clip, and a long glob wrapped the header.
   return (
-    <span class={toolInputCode}>
-      {`${displayPattern}${path
-        ? ` ${relativizePath(path, cwd, homeDir)}`
-        : ''}`}
-    </span>
+    <>
+      <Show when={displayPattern}>
+        <span class={toolInputCode}>{displayPattern}</span>
+      </Show>
+      {path
+        ? (
+            <>
+              {displayPattern
+                ? ' '
+                : null}
+              <ToolPath path={path} cwd={cwd} homeDir={homeDir} />
+            </>
+          )
+        : null}
+    </>
   )
 }
 

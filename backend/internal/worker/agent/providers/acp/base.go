@@ -99,8 +99,10 @@ const (
 // Base extends JSONRPCProcess with the fields and methods that every ACP agent
 // shares. The package documentation lists the ACP providers.
 type Base struct {
-	pendingFollowUp *acpFollowUpPrompt
-	rootCallbacks   rootTranscriptCallbacks
+	additionalDirs       []string
+	additionalDirsInArgs bool
+	pendingFollowUp      *acpFollowUpPrompt
+	rootCallbacks        rootTranscriptCallbacks
 	// stopDone closes when the pre-stop owner finishes teardown. Mu protects its installation.
 	stopDone chan struct{}
 	// settingsPublications serializes complete settings callbacks, including reentrant writes.
@@ -607,7 +609,7 @@ func (b *Base) newSessionLocked() (sessionID string, resp json.RawMessage, outgo
 			b.finishSessionUpdates()
 		}
 	}()
-	_, params := buildACPSessionRequest("", b.WorkingDir(), MethodSessionNew, "", b.hooks.SessionParams)
+	_, params := buildACPSessionRequest("", b.WorkingDir(), MethodSessionNew, "", b.additionalDirs, b.hooks.SessionParams)
 	resp, err = b.SendRequest(MethodSessionNew, json.RawMessage(params), b.APITimeout())
 	if err != nil {
 		return "", nil, acpTurnSnapshot{}, err
@@ -1357,13 +1359,23 @@ func acpStandardInitParams(hooks *Hooks) (json.RawMessage, error) {
 	return encoded, nil
 }
 
+// ResumeSessionParams keeps provider-specific settings refreshes on the same
+// directories as the session that completed the handshake.
+func (b *Base) ResumeSessionParams(sessionID string) []byte {
+	_, params := buildACPSessionRequest(sessionID, b.WorkingDir(), MethodSessionNew, MethodSessionResume, b.additionalDirs, b.hooks.SessionParams)
+	return params
+}
+
 // buildACPSessionRequest builds a session/new, session/load, session/resume, or
 // session/fork JSON-RPC request. When present, adjust changes the params before
 // encoding. See Hooks.SessionParams.
-func buildACPSessionRequest(resumeSessionID, workingDir, newMethod, resumeMethod string, adjust func(method string, params map[string]any)) (method string, params []byte) {
+func buildACPSessionRequest(resumeSessionID, workingDir, newMethod, resumeMethod string, additionalDirs []string, adjust func(method string, params map[string]any)) (method string, params []byte) {
 	p := map[string]any{
 		"cwd":        workingDir,
 		"mcpServers": []any{},
+	}
+	if len(additionalDirs) > 0 {
+		p["additionalDirectories"] = slices.Clone(additionalDirs)
 	}
 	method = newMethod
 	if resumeSessionID != "" {
@@ -2091,7 +2103,20 @@ func (b *Base) startACPHandshake(
 	if b.hooks.InitializeResponse != nil {
 		b.hooks.InitializeResponse(initResp)
 	}
-	closesSessions, forksSessions := readSessionCapabilities(initResp)
+	closesSessions, forksSessions, additional := readSessionCapabilities(initResp)
+	if len(opts.AdditionalDirs) > 0 {
+		if opts.Session.IsFork() {
+			cleanup()
+			return nil, errors.New("ACP forks do not support additional directories")
+		}
+		if !b.additionalDirsInArgs {
+			if !additional {
+				cleanup()
+				return nil, errors.New("the provider did not advertise ACP additional directories")
+			}
+			b.additionalDirs = slices.Clone(opts.AdditionalDirs)
+		}
+	}
 	b.Mu.Lock()
 	b.steerMethod = steerMethod
 	b.closesSessions = closesSessions
@@ -2118,7 +2143,7 @@ func (b *Base) startACPHandshake(
 		}
 		if sessionCfg.ForkRequiresLoad {
 			loadDir := cmp.Or(opts.Session.ForkSourceWorkingDir(), opts.WorkingDir)
-			loadMethod, loadParams := buildACPSessionRequest(forkID, loadDir, sessionCfg.NewMethod, sessionCfg.ResumeMethod, b.hooks.SessionParams)
+			loadMethod, loadParams := buildACPSessionRequest(forkID, loadDir, sessionCfg.NewMethod, sessionCfg.ResumeMethod, b.additionalDirs, b.hooks.SessionParams)
 			// Do not record replayCutoff on the pre-fork load: markSessionReplayCutoff
 			// only records the first cutoff, so marking early would leave replay
 			// notifications emitted during session/fork above the cutoff.
@@ -2127,13 +2152,13 @@ func (b *Base) startACPHandshake(
 				return nil, b.FormatStartupError(loadMethod, err)
 			}
 		}
-		sessionMethod, sessionParams = buildACPSessionRequest(forkID, opts.WorkingDir, sessionCfg.NewMethod, MethodSessionFork, b.hooks.SessionParams)
+		sessionMethod, sessionParams = buildACPSessionRequest(forkID, opts.WorkingDir, sessionCfg.NewMethod, MethodSessionFork, b.additionalDirs, b.hooks.SessionParams)
 		// Drop any conversation history replayed before the session/fork reply
 		// (including any replay emitted during a pre-fork load) because the
 		// Worker already cloned the SQLite transcript.
 		observeReply = func(json.RawMessage, error) { b.markSessionReplayCutoff() }
 	} else {
-		sessionMethod, sessionParams = buildACPSessionRequest(resumeID, opts.WorkingDir, sessionCfg.NewMethod, sessionCfg.ResumeMethod, b.hooks.SessionParams)
+		sessionMethod, sessionParams = buildACPSessionRequest(resumeID, opts.WorkingDir, sessionCfg.NewMethod, sessionCfg.ResumeMethod, b.additionalDirs, b.hooks.SessionParams)
 		// The session/load reply separates replayed history from live output.
 		// The Worker already stores the history sent before that reply, so the startup drain drops it. See acpSessionUpdates.
 		// The reader records the boundary while routing the reply and immediately buffers each later line.
@@ -2210,17 +2235,19 @@ func ParseAdvertisedMethod(initializeResponse []byte, namespace, expectedMethod 
 // Start runs the fixed launch and handshake sequence that every ACP agent shares.
 // The specification supplies only the differences between providers.
 type StartSpec[T any] struct {
-	Registration       agentapi.Registration // launch and option metadata of the provider
-	ProviderName       string                // process/log name, e.g. "cursor"
-	BaseArgs           []string              // args after the binary, e.g. {"acp"}; a provider whose args depend on the launch options builds them at the call site (see reasonix.Start)
-	RCMarkerEnvKey     string                // provider rc marker stripped + re-added on a login shell (e.g. "KILO_CLIENT"); "" if none
-	ObserveEnvironment *shellwrap.ObservationRequest
-	PinnedEnv          []string                                         // "KEY=value" assignments that REPLACE any inherited value and any value that the user's profile exports (see PinEnv and shellwrap.WrapSpec.SetEnv); nil for none
-	SessionConfig      SessionConfig                                    // zero value -> acpDefaultSessionConfig
-	NewAgent           func() *T                                        // construct a zero-value concrete agent
-	Base               func(*T) *Base                                   // accessor for the agent's embedded Base
-	Configure          func(a *T, sink agentapi.ProviderServices) Hooks // the hooks of the provider; the start applies them before the process starts
-	AfterHandshake     func(*T, *SessionResult, agentapi.Options) error // post-handshake apply step; nil for none
+	AdditionalDirsInArgs bool
+	Registration         agentapi.Registration // launch and option metadata of the provider
+	ProviderName         string                // process/log name, e.g. "cursor"
+	BaseArgs             []string              // args after the binary, e.g. {"acp"}; a provider whose args depend on the launch options builds them at the call site (see reasonix.Start)
+	RCMarkerEnvKey       string                // provider rc marker stripped + re-added on a login shell (e.g. "KILO_CLIENT"); "" if none
+	ObserveEnvironment   *shellwrap.ObservationRequest
+	PinnedEnv            []string                                         // "KEY=value" assignments that REPLACE any inherited value and any value that the user's profile exports (see PinEnv and shellwrap.WrapSpec.SetEnv); nil for none
+	SessionConfig        SessionConfig                                    // zero value -> acpDefaultSessionConfig
+	NewAgent             func() *T                                        // construct a zero-value concrete agent
+	Base                 func(*T) *Base                                   // accessor for the agent's embedded Base
+	Configure            func(a *T, sink agentapi.ProviderServices) Hooks // the hooks of the provider; the start applies them before the process starts
+	AfterHandshake       func(*T, *SessionResult, agentapi.Options) error // post-handshake apply step; nil for none
+	AfterProbeHandshake  func(*T) error                                   // optional hook run after handshake during ProbeCatalog (e.g., BindDescendants); nil for none
 }
 
 // Start starts an ACP agent process and performs the initialize and session handshakes that every ACP provider shares.
@@ -2231,12 +2258,81 @@ type StartSpec[T any] struct {
 //   - The hooks that Configure returns.
 //   - The settings step after the handshake.
 func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.ProviderServices, spec StartSpec[T]) (_ agentapi.Agent, retErr error) {
+	a, b, handshake, cancel, err := startACP(ctx, opts, sink, spec)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if retErr != nil {
+			cancel()
+		}
+	}()
+
+	if spec.AfterHandshake != nil {
+		if err := spec.AfterHandshake(a, handshake, opts); err != nil {
+			return nil, err
+		}
+	}
+	b.finishSessionUpdates()
+	// Every concrete ACP agent (*T) implements Agent through its embedded Base and its own overrides.
+	// Assert that interface here so Start can remain generic over T.
+	agent, ok := any(a).(agentapi.Agent)
+	if !ok {
+		return nil, fmt.Errorf("acp agent %T does not implement Agent", a)
+	}
+	return agent, nil
+}
+
+// ProbeCatalog runs an ACP initialize + session/new handshake against an
+// ephemeral probe sink, populates the reported models, modes, and config
+// options, and stops the process without running StartSpec.AfterHandshake or
+// mutating startup settings.
+func ProbeCatalog[T any](ctx context.Context, opts agentapi.Options, spec StartSpec[T], defaultSecondary string) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	spec.AfterHandshake = nil
+	a, b, handshake, _, err := startACP(ctx, opts, agentapi.NewProbeProviderServices(), spec)
+	if err != nil {
+		return nil, err
+	}
+	defer b.stopAndWait()
+	if spec.AfterProbeHandshake != nil {
+		if err := spec.AfterProbeHandshake(a); err != nil {
+			return nil, err
+		}
+	}
+	b.applyHandshakeModels(handshake)
+	switch b.hooks.ModeChannel {
+	case ModeChannelPermissionMode:
+		b.applyHandshakeMode(handshake, defaultSecondary)
+	case ModeChannelPrimaryAgent:
+		available := b.buildPrimaryAgentOptions(handshake.Modes, handshake.CurrentModeID)
+		current := handshake.CurrentModeID
+		if len(available) == 0 {
+			available = b.secondaryFallback
+			if current == "" {
+				current = defaultSecondary
+			}
+		}
+		current = reconcileCurrentOptionID(available, current, "")
+		b.Mu.Lock()
+		b.availablePrimaryAgents = available
+		b.currentPrimaryAgent = current
+		b.Mu.Unlock()
+	case ModeChannelUnmapped:
+	}
+	if b.hooks.ModelWriteRevealsOptions {
+		b.finishSessionUpdates()
+		b.trySetStartupModel("")
+	}
+	return b.OptionGroups(), nil
+}
+
+func startACP[T any](ctx context.Context, opts agentapi.Options, sink agentapi.ProviderServices, spec StartSpec[T]) (_ *T, _ *Base, _ *SessionResult, _ context.CancelFunc, retErr error) {
 	ctx, cancel := context.WithCancel(ctx)
 
 	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, spec.Registration)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	wrap := shellwrap.WrapSpec{
 		Shell:      opts.Shell,
@@ -2255,7 +2351,7 @@ func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.Prov
 	prepared, err := launch.Wrap(ctx, wrap)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	cmd := prepared.Cmd
 
@@ -2280,12 +2376,13 @@ func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.Prov
 
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
 	a := spec.NewAgent()
 	b := spec.Base(a)
+	b.additionalDirsInArgs = spec.AdditionalDirsInArgs
 	// providerkit.NewProcess returns a fresh value.
 	// The call on the assignment's right side exempts it from copylocks, so assigning the embedded Process copies no held lock.
 	processLaunch := providerkit.ProcessLaunch{ProviderName: spec.ProviderName, ShutdownGrace: spec.Registration.ShutdownGrace}
@@ -2316,10 +2413,10 @@ func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.Prov
 	initParams, err := acpStandardInitParams(&b.hooks)
 	if err != nil {
 		cancel()
-		return nil, errors.Join(err, pipes.Close())
+		return nil, nil, nil, nil, errors.Join(err, pipes.Close())
 	}
 	if err := b.StartCmd(); err != nil {
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	// The process now runs.
 	// Every later startup failure must stop it because Start returns no Agent on error.
@@ -2337,22 +2434,9 @@ func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.Prov
 	}
 	handshake, err := b.startACPHandshake(stdout, stderrPipe, opts, initParams, sessionCfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
-
-	if spec.AfterHandshake != nil {
-		if err := spec.AfterHandshake(a, handshake, opts); err != nil {
-			return nil, err
-		}
-	}
-	b.finishSessionUpdates()
-	// Every concrete ACP agent (*T) implements Agent through its embedded Base and its own overrides.
-	// Assert that interface here so Start can remain generic over T.
-	agent, ok := any(a).(agentapi.Agent)
-	if !ok {
-		return nil, fmt.Errorf("acp agent %T does not implement Agent", a)
-	}
-	return agent, nil
+	return a, b, handshake, cancel, nil
 }
 
 // OptionGroups returns one ACP provider's configuration groups in this order:

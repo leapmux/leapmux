@@ -1283,6 +1283,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, dispatchTracked,
 		svc.handleRegisterTabPayload)
 
+	registerCheckoutPinHandlers(d, svc)
+	registerScratchHandlers(d, svc)
+
 	// GetTabPayload is a synchronous read-only handler: the response is
 	// the only side effect, so the inbound dispatcher ctx is threaded
 	// through the store lookup to fail-fast on disconnect.
@@ -1335,16 +1338,88 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendUnavailable(sender, "provider scan did not finish; retry")
 			return
 		}
+		cached := loadCachedProviderOptionCatalogs(ctx, svc.Queries)
 		available := make([]*leapmuxv1.AvailableAgentProvider, 0, len(providers))
 		for _, provider := range providers {
-			available = append(available, &leapmuxv1.AvailableAgentProvider{
-				Provider: provider, PermissionPresets: registry.PermissionPresetKinds(provider),
-			})
+			available = append(available, buildAvailableAgentProvider(registry, provider, cached[provider]))
 		}
 		sendProtoResponse(sender, &leapmuxv1.ListAvailableProvidersResponse{Providers: available})
 	})
 
+	// RefreshProviderOptionCatalog probes one provider's live model, effort, and
+	// mode catalog on demand, persists the sanitized result into
+	// provider_option_catalogs, and returns the updated provider record.
+	// Owner-only for the same reason as ListAvailableProviders: it runs the
+	// host's installed CLI and inspects machine-scoped provider configuration.
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure, dispatchTracked, func(ctx context.Context, _ channel.Caller, r *leapmuxv1.RefreshProviderOptionCatalogRequest, sender channel.ResponseWriter) {
+		provider := r.GetProvider()
+		if provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+			sendInvalidArgument(sender, "provider is required")
+			return
+		}
+		registry := svc.Agents.Registry()
+		if _, ok := registry.Registration(provider); !ok {
+			sendInvalidArgument(sender, fmt.Sprintf("unknown provider %v", provider))
+			return
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, svc.agentStartupTimeout())
+		defer cancel()
+		opts := svc.baseAgentOptions("", "", provider)
+		groups, err := svc.Agents.ProbeProviderOptionCatalog(probeCtx, provider, opts)
+		if err != nil {
+			switch {
+			case errors.Is(err, context.Canceled) && ctx.Err() != nil:
+				_ = sender.SendError(int32(codes.Canceled), "provider catalog refresh canceled")
+			case errors.Is(err, context.DeadlineExceeded):
+				_ = sender.SendError(int32(codes.DeadlineExceeded), "provider catalog refresh timed out")
+			case errors.Is(err, agent.ErrManagerClosed):
+				sendUnavailable(sender, "worker is shutting down")
+			case errors.Is(err, agent.ErrStartupCanceled):
+				sendFailedPrecondition(sender, "provider requires interactive credential approval; start a session to refresh its models")
+			case errors.Is(err, agent.ErrCatalogProbeControlRefused):
+				sendFailedPrecondition(sender, "provider requires interactive approval; start a session to refresh its models")
+			default:
+				sendFailedPrecondition(sender, err.Error())
+			}
+			return
+		}
+		var cachedForResponse []*leapmuxv1.AvailableOptionGroup
+		if sanitized := registry.SanitizeProviderOptionCatalog(provider, groups); len(sanitized) > 0 {
+			persistSanitizedProviderOptionCatalog(bgCtx(), svc.Queries, provider, sanitized)
+			cachedForResponse = sanitized
+		} else {
+			cachedForResponse = loadCachedProviderOptionCatalogs(ctx, svc.Queries)[provider]
+		}
+		sendProtoResponse(sender, &leapmuxv1.RefreshProviderOptionCatalogResponse{
+			Provider: buildAvailableAgentProvider(registry, provider, cachedForResponse),
+		})
+	})
+
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, dispatchPlain, handleWatchEvents(svc))
+}
+
+func buildAvailableAgentProvider(
+	registry *agent.Registry,
+	provider leapmuxv1.AgentProvider,
+	cached []*leapmuxv1.AvailableOptionGroup,
+) *leapmuxv1.AvailableAgentProvider {
+	reg, _ := registry.Registration(provider)
+	launchDefaults := resolveLaunchOptions(registry, nil, provider, false).Options
+	preLaunch := registry.PreLaunchOptionGroups(provider, cached, launchDefaults[agent.OptionIDModel])
+	if resolved := registry.ResolvePreLaunchModel(preLaunch, provider, launchDefaults[agent.OptionIDModel]); resolved != "" {
+		launchDefaults[agent.OptionIDModel] = resolved
+	}
+	optionGroups := overlayOptionGroupCurrents(preLaunch, launchDefaults)
+	return &leapmuxv1.AvailableAgentProvider{
+		SupportsAdditionalDirs:         reg.Directories.Fresh,
+		ChecksAdditionalDirsAtStart:    reg.Directories.CheckAtStart,
+		SupportsAdditionalDirsOnResume: reg.Directories.Resume,
+		SupportsAdditionalDirsOnFork:   reg.Directories.Fork,
+		Provider:                       provider,
+		PermissionPresets:              registry.PermissionPresets(provider),
+		OptionGroups:                   optionGroups,
+		SupportsCatalogRefresh:         !reg.StaticCatalogOnly && reg.ProbeCatalog != nil,
+	}
 }
 
 // resolveChildRegistryRow looks up the registry row for a child agent id and
@@ -1898,6 +1973,20 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 		info.RootAgentId = a.ID
 	}
 
+	root := a
+	if a.ParentAgentID.Valid {
+		if row, err := svc.Queries.GetAgentByID(bgCtx(), info.RootAgentId); err == nil {
+			root = &row
+		}
+	}
+	roots, err := storedAgentDirectories(*root)
+	if err != nil {
+		info.StartupError = err.Error()
+	} else {
+		info.ScratchId = roots.ScratchID
+		info.AdditionalDirs = roots.AdditionalDirs
+	}
+
 	// The hydration path of the activity state AgentActivityChanged pushes. A
 	// tab watching in NOTIFY mode gets no catch-up replay, so the record
 	// includes the current value.
@@ -2104,7 +2193,28 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	svc.broadcastAgentStarting(&dbAgent, phase2Msg, gitStatus, nil)
 	agent.TraceStartupPhase(agentID, "before_start_agent")
 	startedOpts := agentOpts
-	confirmedSettings, appliedPreference, startedSession, startErr := svc.startAgentWithPermissionPreference(ctx, initialOpts, agentOpts, sink)
+	launch := svc.agentLauncher()
+	if h.creation != nil {
+		selection := h.creation.runtime.(*agentCreationRuntime).Directories
+		if gm.CreatedDirectory != nil {
+			selection.Primary = gm.CreatedDirectory
+		}
+		start := launch
+		launch = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+			if err := selection.verify(opts.WorkingDir, opts.AdditionalDirs); err != nil {
+				return nil, err
+			}
+			if err := plan.sourcePinForWorkingDir(opts.WorkingDir).verify(ctx); err != nil {
+				return nil, err
+			}
+			if err := svc.verifyCreatedGitBeforeLaunch(ctx, gm); err != nil {
+				gm.Rollback.CreatedWorktree = nil
+				return nil, err
+			}
+			return start(ctx, opts, sink)
+		}
+	}
+	confirmedSettings, appliedPreference, startedSession, startErr := svc.startAgentWithPermissionPreference(ctx, initialOpts, agentOpts, sink, launch)
 	startedOpts.Session = startedSession
 	agent.TraceStartupPhase(agentID, "after_start_agent")
 
@@ -3333,7 +3443,11 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		}
 		resumeSessionID = svc.resolveResumeSessionIDForAgent(agentID, current)
 		options := optionsFor(current)
-		agentOpts := svc.baseAgentOptions(agentID, current.WorkingDir, current.AgentProvider)
+		roots, err := storedAgentDirectories(current)
+		if err != nil {
+			return nil, false, err
+		}
+		agentOpts := svc.launchOptionsForAgent(current, roots)
 		agentOpts.Session = agent.ResumeSession(resumeSessionID)
 		agentOpts.Options = options
 		agentOpts.RequiredPermissionPreset = preset
@@ -3579,8 +3693,18 @@ func (svc *Service) persistConfirmedAgentSettings(agentID string, provider leapm
 	// PersistSettingsRefresh can't land between two separate writes and strand the row with this
 	// handoff's options beside a foreign catalog (the two move together-or-neither). The catalog is
 	// CAS-guarded against prior.OptionGroups -- the snapshot on the row when this handoff read it.
-	expectedCatalog, catalog := svc.confirmedCatalogOrSkip(agentID, provider, final, prior.OptionGroups, "confirmed-settings")
-	return casPersistConfirmedSettings(bgCtx(), svc.Queries, agentID, marshalOptions(base), optionsChangeDelta(base, final), expectedCatalog, catalog)
+	expectedCatalog, catalog, groups, live := svc.confirmedCatalogOrSkip(agentID, provider, final, prior.OptionGroups, "confirmed-settings")
+	updated, err := casPersistConfirmedSettings(bgCtx(), svc.Queries, agentID, marshalOptions(base), optionsChangeDelta(base, final), expectedCatalog, catalog)
+	if err == nil {
+		svc.recordConfirmedProviderCatalog(updated, provider, catalog, groups, live)
+	}
+	return updated, err
+}
+
+func (svc *Service) recordConfirmedProviderCatalog(updated db.Agent, provider leapmuxv1.AgentProvider, catalog string, groups []*leapmuxv1.AvailableOptionGroup, live bool) {
+	if !updated.ParentAgentID.Valid && live && updated.OptionGroups == catalog && svc.Agents != nil {
+		recordProviderOptionCatalog(bgCtx(), svc.Queries, svc.Agents.Registry(), provider, groups)
+	}
 }
 
 // persistConfirmedStartupSettings is the startup-path spelling of persistConfirmedAgentSettings:
@@ -3599,26 +3723,29 @@ func (svc *Service) persistConfirmedStartupSettings(agentID string, provider lea
 // model's. Shared by both confirmed-settings persist paths so the model-resolution rule lives
 // in one place. Returns the marshal error rather than a truncated catalog (see marshalOptionGroups);
 // callers skip the catalog write on error and keep the prior catalog.
-func (svc *Service) confirmedCatalogFor(agentID string, provider leapmuxv1.AgentProvider, final OptionMap) (string, error) {
-	return marshalOptionGroups(svc.Agents.OptionGroups(agentID, provider, final[agent.OptionIDModel]))
+func (svc *Service) confirmedCatalogFor(agentID string, provider leapmuxv1.AgentProvider, final OptionMap) ([]*leapmuxv1.AvailableOptionGroup, string, bool, error) {
+	groups, live := svc.Agents.OptionGroupsWithLive(agentID, provider, final[agent.OptionIDModel])
+	catalog, err := marshalOptionGroups(groups)
+	return groups, catalog, live, err
 }
 
 // confirmedCatalogOrSkip marshals the provider-reported catalog for the confirmed model (via
-// confirmedCatalogFor) and returns the (expectedCatalog, catalog) CAS pair for a confirmed-settings
-// write. On a marshal failure it logs with logCtx and returns ("", "") so the catalog CAS is a
-// no-op -- the options still persist while the stored catalog is left intact rather than overwritten
-// with a truncated one (the next live push re-persists a full catalog). Shared by the synchronous
-// (persistConfirmedAgentSettings) and async (persistConfirmedAgentSettingsPreservingStartedSettings)
-// confirmed-settings paths so the marshal-fail-skip rule lives in one place. `expected` is the
-// catalog the caller read on the row -- returned as the CAS expectation when the marshal succeeds.
-func (svc *Service) confirmedCatalogOrSkip(agentID string, provider leapmuxv1.AgentProvider, final OptionMap, expected, logCtx string) (expectedCatalog, catalog string) {
-	catalog, err := svc.confirmedCatalogFor(agentID, provider, final)
+// confirmedCatalogFor) and returns the (expectedCatalog, catalog, groups, live) tuple for a
+// confirmed-settings write. On a marshal failure it logs with logCtx and returns ("", "", nil, false)
+// so the catalog CAS is a no-op -- the options still persist while the stored catalog is left
+// intact rather than overwritten with a truncated one (the next live push re-persists a full
+// catalog). Shared by the synchronous (persistConfirmedAgentSettings) and async
+// (persistConfirmedAgentSettingsPreservingStartedSettings) confirmed-settings paths so the
+// marshal-fail-skip rule lives in one place. `expected` is the catalog the caller read on the
+// row -- returned as the CAS expectation when the marshal succeeds.
+func (svc *Service) confirmedCatalogOrSkip(agentID string, provider leapmuxv1.AgentProvider, final OptionMap, expected, logCtx string) (expectedCatalog, catalog string, groups []*leapmuxv1.AvailableOptionGroup, live bool) {
+	groups, catalog, live, err := svc.confirmedCatalogFor(agentID, provider, final)
 	if err != nil {
 		slog.Warn("skipping "+logCtx+" catalog write; catalog marshal failed",
 			"agent_id", agentID, "error", err)
-		return "", ""
+		return "", "", nil, false
 	}
-	return expected, catalog
+	return expected, catalog, groups, live
 }
 
 // persistConfirmedAgentSettingsPreservingStartedSettings is the async startup variant. It
@@ -3644,8 +3771,8 @@ func (svc *Service) persistConfirmedAgentSettingsPreservingStartedSettings(agent
 	// instead would discard the confirmed blob whenever the user changed any axis mid-startup.)
 	expected := marshalOptions(parseOptions(expectedOptions))
 
-	expectedOptionGroups, catalog := svc.confirmedCatalogOrSkip(agentID, provider, final, expectedOptionGroups, "startup-confirmed")
-	return svc.Queries.UpdateAgentConfirmedSettingsPreservingStartedSettings(bgCtx(), db.UpdateAgentConfirmedSettingsPreservingStartedSettingsParams{
+	expectedOptionGroups, catalog, groups, live := svc.confirmedCatalogOrSkip(agentID, provider, final, expectedOptionGroups, "startup-confirmed")
+	updated, err := svc.Queries.UpdateAgentConfirmedSettingsPreservingStartedSettings(bgCtx(), db.UpdateAgentConfirmedSettingsPreservingStartedSettingsParams{
 		ExpectedOptions:  expected,
 		ConfirmedOptions: marshalOptions(final),
 		// The catalog (confirmedCatalogFor) is CAS-guarded against expectedOptionGroups (the
@@ -3656,6 +3783,10 @@ func (svc *Service) persistConfirmedAgentSettingsPreservingStartedSettings(agent
 		OptionGroups:         catalog,
 		ID:                   agentID,
 	})
+	if err == nil {
+		svc.recordConfirmedProviderCatalog(updated, provider, catalog, groups, live)
+	}
+	return updated, err
 }
 
 // clearRecovery is the startup claim of a clear that recovers an agent whose
@@ -3901,6 +4032,10 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 		return nil, err
 	}
 
+	roots, err := storedAgentDirectories(dbAgent)
+	if err != nil {
+		return nil, err
+	}
 	// Broadcast STARTING so frontends gate the thinking indicator and
 	// startup panel correctly while the process is bouncing. Without this,
 	// an agent whose status was non-ACTIVE before /clear (e.g. INACTIVE
@@ -3950,7 +4085,7 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 	// The launch never resumes: launchOptions carries a fresh Session. That
 	// is what makes a clear the recovery from a refused native resume, which a
 	// repeated resume could damage further.
-	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.baseAgentOptions(agentID, dbAgent.WorkingDir, dbAgent.AgentProvider), &dbAgent)
+	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
 	promptHandle := recovery.handle
 	launchCtx := recovery.launchContext()
 	if promptHandle == nil {
@@ -4301,6 +4436,10 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	}
 	// From the row read above, under the lock and after the join: a session ID
 	// that a caller resolved earlier can predate a startup that moved it.
+	roots, err := storedAgentDirectories(dbAgent)
+	if err != nil {
+		return err
+	}
 	resumeSessionID := resume.sessionID(svc, dbAgent)
 	// Register the start before anything can observe it. The registry is what
 	// makes this cold start reachable: a client that connects mid-start replays
@@ -4349,7 +4488,7 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	// open path's env vars belonged to a process that is gone (or to a previous
 	// worker process, after a restart). Without this the auto-started agent
 	// comes up with no `leapmux control` at all.
-	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.baseAgentOptions(agentID, dbAgent.WorkingDir, dbAgent.AgentProvider), &dbAgent)
+	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
 	launchOptions.Session = agent.ResumeSession(resumeSessionID)
 	if priority != backgroundStart {
 		launchOptions.ConfirmStartupPrompt = svc.startupPromptConfirmer(agentID, handle, nil)
@@ -4635,24 +4774,27 @@ func (svc *Service) enqueuePlanExecution(agentID, targetMode, inputID string) er
 
 // initiatePlanExecutionRestart performs a full stop-and-restart to clear
 // context for providers that don't support in-place clearing (e.g. Claude Code).
-func (svc *Service) initiatePlanExecutionRestart(agentID, targetMode string, dbAgent db.Agent) error {
+func (svc *Service) initiatePlanExecutionRestart(agentID, targetMode string) error {
 	if err := svc.awaitAgentCreationCheckpoint(agentID); err != nil {
 		return err
 	}
 	unlock := svc.Agents.LockAgent(agentID)
 	defer unlock()
-	_, err := svc.restartPlanContextLocked(agentID, targetMode, dbAgent)
+	_, err := svc.restartPlanContextLocked(agentID, targetMode)
 	return err
 }
 
 // restartPlanContextLocked returns the created session even if later settings persistence fails.
 // The caller holds the lifecycle lock.
-func (svc *Service) restartPlanContextLocked(agentID, targetMode string, dbAgent db.Agent) (string, error) {
-	current, err := svc.readOpenAgentForLaunch(agentID)
+func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string, error) {
+	dbAgent, err := svc.readOpenAgentForLaunch(agentID)
 	if err != nil {
 		return "", err
 	}
-	dbAgent = current
+	roots, err := storedAgentDirectories(dbAgent)
+	if err != nil {
+		return "", err
+	}
 	// Hold the startup before the stop, and announce the outcome after the entry
 	// is back.
 	hold := svc.holdRelaunch(agentID, dbAgent.AgentProvider)
@@ -4678,7 +4820,7 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string, dbAgent
 	// Restart agent with plan content. Use svc.startAgent — the
 	// test-injectable wrapper that forwards to svc.Agents.StartAgent in
 	// production — so unit tests can stub the restart out.
-	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.baseAgentOptions(agentID, dbAgent.WorkingDir, dbAgent.AgentProvider), &dbAgent)
+	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
 	// Plan execution forces the target permission mode (e.g. acceptEdits).
 	// applyDBSettingsToAgentOptions populated a fresh Options map, so writing the
 	// key here is safe (no shared aliasing).

@@ -417,10 +417,11 @@ func (c *conversation) handleToolCall(update json.RawMessage) {
 	// A subagent spawn owns no span: its output lands in its own child
 	// transcript, so a rail held open for the whole subagent run only pushes
 	// every concurrent tool one column right.
-	spawns := ObservationIsSpawn(obs)
+	deferred := c.b.hooks.DeferredTool
+	noSpan := ObservationIsSpawn(obs) || (deferred != nil && deferred(tc))
 	receipt := agent.NewTranscriptWriteReceipt()
 	services := acpTranscriptSpanServices{TranscriptServices: writer, SpanServices: admission.spans(sink)}
-	if err := providerkit.OpenToolSpan(services, agent.MessageContent{Original: update, WriteReceipt: receipt}, tc.ToolCallID, spanType, spawns); err != nil && !agent.OutputRetained(err) {
+	if err := providerkit.OpenToolSpan(services, agent.MessageContent{Original: update, WriteReceipt: receipt}, tc.ToolCallID, spanType, noSpan); err != nil && !agent.OutputRetained(err) {
 		slog.Error("persist acp tool_call", "agent_id", c.b.AgentID(), "kind", tc.Kind, "error", err)
 	} else {
 		c.rememberToolRequest(tc.ToolCallID, update, receipt, target)

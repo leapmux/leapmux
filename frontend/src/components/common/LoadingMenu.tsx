@@ -128,6 +128,8 @@ export interface LoadingMenuProps {
    * it, because the selected worker's metadata arrives by another path.
    */
   'onOpen'?: () => void
+  /** Called when the menu closes, so launchers can restore focus. */
+  'onClose'?: () => void
   'data-testid'?: string
 }
 
@@ -466,6 +468,7 @@ export const LoadingMenu: Component<LoadingMenuProps> = (props) => {
         }
         else {
           setQuery('')
+          props.onClose?.()
         }
       }}
       data-testid={testId()}

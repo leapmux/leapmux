@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -18,10 +19,13 @@ import (
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/codex"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/pi"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 )
@@ -2325,4 +2329,233 @@ func TestOptionChangeEntryTagsComeFromTheContract(t *testing.T) {
 		contracts.NotificationFieldNewLabel,
 		contracts.NotificationFieldLabel,
 	}, tags)
+}
+
+func TestListAvailableProvidersServesPersistedCatalogAndPresets(t *testing.T) {
+	t.Parallel()
+
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	reg, ok := testRegistry.Registration(provider)
+	require.True(t, ok)
+	reg.Locator = agenttest.RetryableLocator("codex", func(context.Context) bool { return true })
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+
+	// Persist a live catalog for a root agent via rootSink.persistLiveCatalog
+	// (runCatalogOperation / catalogExplicit), and verify child/non-live/lost-CAS
+	// writes never overwrite provider_option_catalogs.
+	rootCatalog := []*leapmuxv1.AvailableOptionGroup{
+		{
+			Id:           agent.OptionIDModel,
+			Label:        "Model",
+			CurrentValue: agent.DefaultModelSentinel,
+			DefaultValue: agent.DefaultModelSentinel,
+			Mutable:      true,
+			Options: []*leapmuxv1.AvailableOption{
+				{
+					Id:   agent.DefaultModelSentinel,
+					Name: "Default (recommended)",
+					SubGroups: []*leapmuxv1.AvailableOptionGroup{
+						{
+							Id:            agent.OptionIDEffort,
+							Label:         "Effort",
+							CurrentValue:  "high",
+							ObservedValue: "medium",
+							Mutable:       true,
+							Options: []*leapmuxv1.AvailableOption{
+								{Id: "medium", Name: "Medium"},
+								{Id: "high", Name: "High"},
+							},
+						},
+					},
+				},
+				{
+					Id:   "gpt-custom-live",
+					Name: "GPT Custom Live",
+					SubGroups: []*leapmuxv1.AvailableOptionGroup{
+						{
+							Id:            agent.OptionIDEffort,
+							Label:         "Effort",
+							CurrentValue:  "high",
+							ObservedValue: "medium",
+							Mutable:       true,
+							Options: []*leapmuxv1.AvailableOption{
+								{Id: "medium", Name: "Medium"},
+								{Id: "high", Name: "High"},
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			Id:           "live_extra",
+			Label:        "Live Extra",
+			CurrentValue: "enabled",
+			Mutable:      true,
+			Options: []*leapmuxv1.AvailableOption{
+				{Id: "enabled", Name: "Enabled"},
+			},
+		},
+	}
+
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID:            "root-agent-1",
+		Title:         "Root",
+		WorkingDir:    t.TempDir(),
+		AgentProvider: provider,
+		Options:       "{}",
+	}))
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID:            "root-agent-nonlive",
+		Title:         "Root Non-Live",
+		WorkingDir:    t.TempDir(),
+		AgentProvider: provider,
+		Options:       "{}",
+	}))
+	require.NoError(t, svc.Queries.CreateChildAgent(t.Context(), db.CreateChildAgentParams{
+		ID:            "child-agent-1",
+		Title:         "Child",
+		WorkingDir:    t.TempDir(),
+		AgentProvider: provider,
+		ParentAgentID: sql.NullString{String: "root-agent-1", Valid: true},
+	}))
+	rootServices := newTestRootOutputSink(t, svc.Output, "root-agent-1", provider)
+	rootSink := requireRootOutputSink(t, svc.Output, "root-agent-1")
+	rootSink.persistLiveCatalog(rootCatalog)
+
+	// Child agent sink persistence must not overwrite provider_option_catalogs.
+	childSink := rootSink.rawChildSink("child-agent-1")
+	require.NotNil(t, childSink)
+	childCatalog := []*leapmuxv1.AvailableOptionGroup{
+		{
+			Id:      "child_only_axis",
+			Label:   "Child Only",
+			Mutable: true,
+			Options: []*leapmuxv1.AvailableOption{{Id: "x", Name: "X"}},
+		},
+	}
+	childSink.persistLiveCatalog(childCatalog)
+
+	// Trigger catalogActive on a second non-running root agent whose option_groups
+	// column differs from static fallback (prepared.write == true, prepared.live == false);
+	// static fallback must never overwrite provider_option_catalogs.
+	_ = newTestRootOutputSink(t, svc.Output, "root-agent-nonlive", provider)
+	nonLiveSink := requireRootOutputSink(t, svc.Output, "root-agent-nonlive")
+	nonLiveSink.BroadcastStatusActive("sess-non-live")
+
+	// Start a live running mock provider for root-agent-1 returning a distinct
+	// catalog (live == true), then simulate a lost SQLite CAS via stale
+	// expectedOptionGroups: updated.OptionGroups != catalog must block the upsert.
+	lostCASCatalog := []*leapmuxv1.AvailableOptionGroup{
+		{
+			Id:      "lost_cas_axis",
+			Label:   "Lost CAS",
+			Mutable: true,
+			Options: []*leapmuxv1.AvailableOption{{Id: "y", Name: "Y"}},
+		},
+	}
+	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{
+		AgentID:       "root-agent-1",
+		AgentProvider: provider,
+		WorkingDir:    t.TempDir(),
+	}, rootServices, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+		return &presetCatalogAgent{RunningAgent: agenttest.NewRunningAgent("root-agent-1"), groups: lostCASCatalog}, nil
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { svc.Agents.StopAgent("root-agent-1") })
+
+	_, err = svc.persistConfirmedAgentSettingsPreservingStartedSettings(
+		"root-agent-1",
+		"{}",
+		agent.Options{AgentProvider: provider, Options: map[string]string{}},
+		map[string]string{},
+		"stale-expected-catalog",
+	)
+	require.NoError(t, err)
+
+	// Query ListAvailableProviders and verify live catalog + presets + cleared effort.
+	caller := channel.LocalAgentCaller(userid.MustNew("user-1"))
+	w := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method: leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure,
+	}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+
+	var resp leapmuxv1.ListAvailableProvidersResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	require.Len(t, resp.GetProviders(), 1)
+	got := resp.GetProviders()[0]
+	assert.Equal(t, provider, got.GetProvider())
+	require.NotEmpty(t, got.GetPermissionPresets())
+	assert.Equal(t, agent.PermissionPresetSmart, got.GetPermissionPresets()[0].GetKind())
+	assert.NotEmpty(t, got.GetPermissionPresets()[0].GetOptions())
+
+	liveExtra := optionids.GroupByID(got.GetOptionGroups(), "live_extra")
+	require.NotNil(t, liveExtra, "persisted root live catalog must be served")
+	assert.Empty(t, liveExtra.GetCurrentValue(), "stale per-session selection must not leak")
+	assert.Nil(t, optionids.GroupByID(got.GetOptionGroups(), "child_only_axis"), "child catalog must never overwrite provider_option_catalogs")
+	assert.Nil(t, optionids.GroupByID(got.GetOptionGroups(), "lost_cas_axis"), "lost-CAS live catalog must never overwrite provider_option_catalogs")
+
+	effort := optionids.GroupByID(got.GetOptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, effort, "default model effort sub-group must be projected pre-launch")
+	assert.Empty(t, effort.GetCurrentValue(), "unset effort must remain empty pre-launch")
+	assert.Empty(t, effort.GetObservedValue(), "observed effort must be cleared pre-launch")
+
+	modelGroup := optionids.GroupByID(got.GetOptionGroups(), agent.OptionIDModel)
+	require.NotNil(t, modelGroup)
+	require.NotEmpty(t, modelGroup.GetOptions())
+	require.NotEmpty(t, modelGroup.GetOptions()[0].GetSubGroups())
+	assert.Empty(t, modelGroup.GetOptions()[0].GetSubGroups()[0].GetCurrentValue(), "nested sub-group CurrentValue must be cleared pre-launch")
+	assert.Empty(t, modelGroup.GetOptions()[0].GetSubGroups()[0].GetObservedValue(), "nested sub-group ObservedValue must be cleared pre-launch")
+
+	// The persisted provider_option_catalogs row itself must not store session values.
+	rows, err := svc.Queries.ListProviderOptionCatalogs(t.Context())
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	persistedGroups := parseOptionGroups(rows[0].OptionGroups)
+	persistedExtra := optionids.GroupByID(persistedGroups, "live_extra")
+	require.NotNil(t, persistedExtra)
+	assert.Empty(t, persistedExtra.GetCurrentValue(), "persisted row must not retain session CurrentValue")
+	persistedModel := optionids.GroupByID(persistedGroups, agent.OptionIDModel)
+	require.NotNil(t, persistedModel)
+	assert.Empty(t, persistedModel.GetCurrentValue())
+	require.NotEmpty(t, persistedModel.GetOptions()[0].GetSubGroups())
+	assert.Empty(t, persistedModel.GetOptions()[0].GetSubGroups()[0].GetCurrentValue())
+	assert.Empty(t, persistedModel.GetOptions()[0].GetSubGroups()[0].GetObservedValue())
+
+	// A read-only model stub must never overwrite a previously learned provider catalog.
+	stubCatalog := []*leapmuxv1.AvailableOptionGroup{
+		{
+			Id:             agent.OptionIDModel,
+			Label:          "Model",
+			CurrentValue:   "stub-only",
+			Mutable:        false,
+			ReadOnlyReason: "waiting for session catalog",
+			Options:        []*leapmuxv1.AvailableOption{{Id: "stub-only", Name: "Stub Only"}},
+		},
+	}
+	rootSink.persistLiveCatalog(stubCatalog)
+	rowsAfterStub, err := svc.Queries.ListProviderOptionCatalogs(t.Context())
+	require.NoError(t, err)
+	require.Len(t, rowsAfterStub, 1)
+	groupsAfterStub := parseOptionGroups(rowsAfterStub[0].OptionGroups)
+	assert.NotNil(t, optionids.GroupByID(groupsAfterStub, "live_extra"), "read-only stub must not overwrite learned catalog")
+
+	// Drop the table to inject DB read/write errors and confirm graceful fallback.
+	_, err = svc.DB.ExecContext(t.Context(), "DROP TABLE provider_option_catalogs")
+	require.NoError(t, err)
+	recordProviderOptionCatalog(t.Context(), svc.Queries, svc.Agents.Registry(), provider, rootCatalog)
+
+	wFallback := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method: leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure,
+	}, wFallback)
+	require.Empty(t, wFallback.errors, "ListAvailableProviders must fall back to static defaults on DB read error")
+	require.Len(t, wFallback.responses, 1)
+	var fallbackResp leapmuxv1.ListAvailableProvidersResponse
+	require.NoError(t, proto.Unmarshal(wFallback.responses[0].GetPayload(), &fallbackResp))
+	require.Len(t, fallbackResp.GetProviders(), 1)
+	assert.NotEmpty(t, fallbackResp.GetProviders()[0].GetOptionGroups())
+	assert.Nil(t, optionids.GroupByID(fallbackResp.GetProviders()[0].GetOptionGroups(), "live_extra"))
 }

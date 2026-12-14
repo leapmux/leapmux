@@ -1,5 +1,10 @@
 import type { Accessor, Component, JSX } from 'solid-js'
+import type { Launcher } from './useLauncher'
+import type { LayoutRetry } from './useWorkspaceCreation'
+import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { createLayoutStore, GridAxis } from '~/stores/layout.store'
+import type { createRepoGitStore } from '~/stores/repoGit.store'
+import type { TabView } from '~/stores/tabView'
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { ChatDropZone } from '~/components/chat/ChatDropZone'
 import { useShortcutContext } from '~/hooks/useShortcutContext'
@@ -125,20 +130,20 @@ interface DesktopLayoutProps {
    * mobile center: true only when the active workspace exists AND its tree
    * arrived in the projection.
    *
-   * Deliberately NOT `!workspaceLoading`: a watchdog clears that flag on a timer
-   * so a wedged bootstrap still renders something, and painting on it meant
-   * painting the locally-minted placeholder tree as a real one. Its action
-   * handlers then emit ops naming a node the hub has never heard of -- and the
-   * "open a new agent/terminal" affordances create the worker resource BEFORE
-   * that op, so the rejected batch leaves an orphan behind.
+   * The watchdog cannot make a local placeholder into a valid destination.
+   * Wait for the Hub to project a real leaf before allowing a launch.
    */
   centerReady: boolean
-  /** No workspace selected at all — paints the create-workspace empty state. */
+  /** No workspace selected at all — paints the welcome New tab launcher. */
   centerNoWorkspace: boolean
   /** The watchdog fired and the bootstrap still has not delivered a workspace. */
   bootstrapTimedOut: boolean
+  layoutRetry?: LayoutRetry | undefined
+  launcher: Launcher
+  view: TabView
+  repoGitStore: ReturnType<typeof createRepoGitStore>
+  activity: (id: string) => AgentActivityState | undefined
   getInProgressSectionId: () => string | null
-  onNewWorkspace: () => void
   setCenterPanelHeight: (v: number) => void
   // Tiling
   renderTile: (tileId: string) => JSX.Element
@@ -148,6 +153,8 @@ interface DesktopLayoutProps {
   createLeftSidebar: (opts: SidebarFactoryOpts) => JSX.Element
   createRightSidebar: (opts: SidebarFactoryOpts) => JSX.Element
   editorPanel: JSX.Element | false
+  /** Center-area Full view overlay for `TabLauncher`, beside the quake panel. */
+  launcherFullView?: JSX.Element
   /**
    * The quake terminal panel, mounted inside the centre area so it spans every
    * tile and stops at the sidebars. A sibling of the tiling layout rather than
@@ -454,6 +461,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
         {/* Center panel */}
         <div
           class={styles.center}
+          data-launcher-center=""
           style={{ 'flex': '1 1 0px', 'min-width': '0px' }}
           ref={(el) => {
             const observer = createRafResizeObserver((entries) => {
@@ -470,7 +478,11 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
               <WorkspaceCenterFallback
                 noWorkspace={props.centerNoWorkspace}
                 bootstrapTimedOut={props.bootstrapTimedOut}
-                onNewWorkspace={props.onNewWorkspace}
+                layoutRetry={props.layoutRetry}
+                launcher={props.launcher}
+                view={props.view}
+                repoGitStore={props.repoGitStore}
+                activity={props.activity}
               />
             )}
           >
@@ -507,6 +519,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
               {props.editorPanel}
             </ChatDropZone>
           </Show>
+          {props.launcherFullView}
           {/* Outside the centre-ready gate: the panel belongs to an agent tab
               that already exists, and the fallback is the no-workspace empty
               state, which has no tab to own a panel. */}

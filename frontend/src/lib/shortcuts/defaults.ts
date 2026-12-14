@@ -20,12 +20,23 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+n', command: 'app.newAgent', when: '!dialogOpen' },
   { key: '$mod+t', command: 'app.newTerminal', when: '!dialogOpen' },
   { key: '$mod+w', command: 'app.closeActiveTab', when: '!dialogOpen' },
-  { key: '$mod+Shift+n', command: 'app.newAgentDialog', when: '!dialogOpen' },
-  { key: '$mod+Shift+t', command: 'app.newTerminalDialog', when: '!dialogOpen' },
+  { key: '$mod+z', command: 'app.undoDraftDiscard', when: 'hasUndoableDraftDiscard && !inputFocused && !terminalFocused && !browserFocused && !dialogOpen' },
+  { key: '$mod+Shift+n', command: 'app.configureAgentTab', when: '!dialogOpen' },
+  { key: '$mod+Shift+t', command: 'app.configureTerminalTab', when: '!dialogOpen' },
+  { key: '$mod+Shift+b', command: 'app.configureBrowserTab', when: '!dialogOpen' },
+  { key: '$mod+Shift+f', command: 'app.toggleLauncherFullView', when: 'launcherExpandable && !dialogOpen' },
   { key: '$mod+Alt+n', command: 'app.newWorkspaceDialog', when: '!dialogOpen' },
   { key: '$mod+Shift+o', command: 'app.toggleFloatingTab', when: '!dialogOpen' },
-  { key: '$mod+r', command: 'app.refreshDirectoryTree', when: '!browserFocused' },
-  { key: 'F5', command: 'app.refreshDirectoryTree', when: '!browserFocused' },
+  // Refresh New Tab precedes Refresh Directory Tree because `resolve` picks
+  // the first matching binding: on a New Tab draft, `$mod+r` / `F5` refreshes
+  // the launcher's workers, providers, selected catalog, Git info, shells, and
+  // directory tree together. On Linux and Windows, `$mod+r` is `Ctrl+R`, so
+  // `!terminalFocused` lets it reach shell reverse-history search; on macOS,
+  // `$mod+r` is `Cmd+R`, so keeping it active prevents browser page reloads.
+  { key: '$mod+r', command: 'app.refreshNewTab', when: 'draftTabActive && !dialogOpen && (!terminalFocused || platform == "mac") && !browserFocused' },
+  { key: 'F5', command: 'app.refreshNewTab', when: 'draftTabActive && !dialogOpen && !terminalFocused && !browserFocused' },
+  { key: '$mod+r', command: 'app.refreshDirectoryTree', when: '(!terminalFocused || platform == "mac") && !browserFocused' },
+  { key: 'F5', command: 'app.refreshDirectoryTree', when: '!terminalFocused && !browserFocused' },
   { key: '$mod+Shift+h', command: 'app.toggleHiddenFiles', when: '!browserFocused' },
 
   // Tab switching by index

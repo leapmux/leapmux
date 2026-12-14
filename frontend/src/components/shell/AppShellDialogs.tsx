@@ -6,16 +6,17 @@ import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { SectionNamePayload } from './SectionNameDialog'
 import type { TabBusyProbe } from './tabBusyProbe'
 import type { TabContext } from './tabContext'
-import type { AgentCreationSubmission, TabCreationCoordinator, TerminalCreationSubmission } from './useTabCreation'
-import type { NewBrowserTabDialogState, useTabOperations, WorktreeTabReview } from './useTabOperations'
+import type { TabCreationCoordinator } from './useTabCreation'
+import type { useTabOperations, WorktreeTabReview } from './useTabOperations'
+import type { useWorkspaceCreation } from './useWorkspaceCreation'
 import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
-import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { DialogState, UpdatableDialogState } from '~/hooks/createDialogState'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { KeyPinDecision, KeyPinExpectedSource } from '~/lib/keyPinStore'
+import type { TabPlacement } from '~/stores/draftTabs.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { createSectionStore } from '~/stores/section.store'
@@ -23,30 +24,26 @@ import type { RepoRef } from '~/stores/tab.helpers'
 import type { ArtifactViewMode, FileOpenSource, Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
-import { NewBrowserTabDialog } from '~/components/browser/NewBrowserTabDialog'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { KeyPinMismatchDialog } from '~/components/common/KeyPinMismatchDialog'
 import { showWarnToast } from '~/components/common/Toast'
 import { UntrustedLinkDialog } from '~/components/common/UntrustedLinkDialog'
 import { SetGoalDialog } from '~/components/goal/SetGoalDialog'
+import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { ChangeBranchDialog } from '~/components/workspace/ChangeBranchDialog'
 import { DeleteBranchDialog } from '~/components/workspace/DeleteBranchDialog'
 import { NewWorkspaceDialog } from '~/components/workspace/NewWorkspaceDialog'
-import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { tabParentEligibility } from '~/lib/crdt/tabHierarchy'
-import { tabKey } from '~/stores/tab.helpers'
 import { ArchivedPreviewDialog } from './ArchivedPreviewDialog'
 import { BusyTabCloseDialog } from './BusyTabCloseDialog'
-import { NewChildTabDialog, OpenChildArtifactDialog, OpenChildFileDialog, SetTabParentDialog } from './ChildTabDialogs'
+import { OpenChildArtifactDialog, OpenChildFileDialog, SetTabParentDialog } from './ChildTabDialogs'
 import { CloseTabTreeDialog } from './CloseTabTreeDialog'
-import { ForkAgentDialog } from './ForkAgentDialog'
 import { LastTabCloseDialog } from './LastTabCloseDialog'
-import { NewAgentDialog } from './NewAgentDialog'
-import { NewTerminalDialog } from './NewTerminalDialog'
-import { placeWorkspaceInSection } from './placeWorkspaceInSection'
+import { lastTabStatus } from './lastTabStatus'
 import { RemoveStaleTabDialog } from './RemoveStaleTabDialog'
 import { SectionNameDialog } from './SectionNameDialog'
+import { newTabBlockedReason } from './useLauncher'
 import { useSectionOperations } from './useSectionOperations'
 
 export interface KeyPinConfirmState {
@@ -67,6 +64,10 @@ export interface KeyPinConfirmState {
  * checkout rather than on whatever tab happens to be focused.
  */
 export interface NewTabTarget {
+  provider?: import('~/generated/proto/leapmux/v1/agent_pb').AgentProvider | undefined
+  shell?: string | undefined
+  shellStartDir?: string | undefined
+  checkoutPinId?: string | undefined
   parentTabId?: string | undefined
   workspaceId?: string | undefined
   workerId?: string
@@ -74,6 +75,7 @@ export interface NewTabTarget {
 }
 
 export interface ChangeBranchState extends RepoRef {
+  checkoutPinId?: string | undefined
   workspaceId: string
   /**
    * Current branch label on the row that opened the dialog. Threaded so
@@ -100,6 +102,7 @@ export interface ChangeBranchState extends RepoRef {
 }
 
 export interface DeleteBranchState extends RepoRef {
+  checkoutPinId?: string | undefined
   /**
    * True iff `gitToplevel` resolves to a linked worktree (mirrors the sidebar's
    * BranchGroup.isWorktree, exactly as `ChangeBranchState.isWorktree` does).
@@ -136,18 +139,9 @@ export interface SectionConfirmPayload {
   sectionName: string
 }
 
-/**
- * Open-time payload for the NewWorkspaceDialog. Both fields are optional:
- *   - `startPoint` says what the dialog already knows: a repository the section
- *     works on (from a section header menu row), or a worker alone
- *     (`?newWorkspace=true&workerId=` from the URL). Omit it for "no target",
- *     which is the same thing as `{ kind: 'directory' }` -- the default is
- *     applied at ONE place, where this payload reaches the dialog.
- *   - `targetSectionId` is the section the freshly-created workspace will be
- *     moved into post-CreateWorkspace (a section header menu's own section).
- * The shortcut path opens with `{}` (no target, default section).
- */
+// The Hub places the workspace at creation. Only the launcher sees the seed.
 export interface NewWorkspacePayload {
+  mode?: 'agent' | 'terminal'
   startPoint?: WorkspaceStartPoint
   targetSectionId?: string | null
 }
@@ -159,6 +153,8 @@ export interface OpenChildFileState {
   workerId: string
   workingDir: string
   focusedTabId?: string | undefined
+  initialPlacement?: TabPlacement | undefined
+  exactWorker?: boolean | undefined
 }
 
 export interface OpenChildArtifactState {
@@ -171,11 +167,6 @@ export interface OpenChildArtifactState {
   focusedTabId?: string | undefined
 }
 
-export interface ForkAgentState {
-  tab: Tab
-  focusedTabId?: string | undefined
-}
-
 /**
  * All app-shell dialog handles, bundled at the AppShell boundary so adding
  * a new dialog touches three places (AppShell creation, this prop, the
@@ -183,10 +174,6 @@ export interface ForkAgentState {
  * every layer.
  */
 export interface AppShellDialogStates {
-  // Payload dialogs, not toggles: a caller says WHERE the new tab starts. An
-  // empty payload keeps the old behavior (follow the current tab context).
-  newAgent: DialogState<NewTabTarget>
-  newTerminal: DialogState<NewTabTarget>
   newWorkspace: DialogState<NewWorkspacePayload>
   confirmDeleteWs: DialogState<WorkspaceConfirmPayload>
   confirmArchiveWs: DialogState<WorkspaceConfirmPayload>
@@ -197,18 +184,15 @@ export interface AppShellDialogStates {
   // a status refresh. That capability is what keeps its <Show> non-keyed.
   lastTabConfirm: UpdatableDialogState<LastTabConfirmState>
   busyTabConfirm: DialogState<BusyTabConfirmState>
-  newBrowserTab: DialogState<NewBrowserTabDialogState>
   keyPinConfirm: DialogState<KeyPinConfirmState>
   confirmLink: DialogState<LinkConfirmState>
   setGoal: DialogState<SetGoalState>
   changeBranch: DialogState<ChangeBranchState>
   deleteBranch: DialogState<DeleteBranchState>
   reparentTab?: DialogState<Tab> | undefined
-  newChildTab?: DialogState<Tab> | undefined
   openChildFile?: DialogState<OpenChildFileState> | undefined
   openChildArtifact?: DialogState<OpenChildArtifactState> | undefined
   archivedPreview?: DialogState<ArchivedPreviewState> | undefined
-  forkAgent?: DialogState<ForkAgentState> | undefined
 }
 
 /** What the session-goal editor acts on. */
@@ -219,8 +203,6 @@ export interface SetGoalState {
 }
 
 interface AppShellDialogsProps {
-  parentTabs?: ((workspaceId: string) => readonly Tab[]) | undefined
-  focusedTabId?: (() => string | undefined) | undefined
   creation: TabCreationCoordinator
   dialogs: AppShellDialogStates
   /** Commit an edited session goal. A refusal reaches the dialog's own slot as a throw. */
@@ -250,12 +232,11 @@ interface AppShellDialogsProps {
   busyProbe: Pick<TabBusyProbe, 'checkMany'>
   layoutStore: ReturnType<typeof createLayoutStore>
   sectionStore: ReturnType<typeof createSectionStore>
-  loadWorkspaces: () => Promise<void>
+  workspaceCreation: Pick<ReturnType<typeof useWorkspaceCreation>, 'createWorkspace' | 'submitting' | 'uncertain' | 'error' | 'refresh' | 'cancel'>
   loadSections: () => Promise<void>
   repoGitStore: ReturnType<typeof createRepoGitStore>
   tabView?: TabView | undefined
   onMoveTabParent?: ((tab: Tab, parentId: string) => Promise<boolean>) | undefined
-  agentActivityState?: ((agentId: string) => AgentActivityState | undefined) | undefined
   messageContext?: ((workerId: string, agentId: string) => MessageContextResolver | undefined) | undefined
   onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => boolean | Promise<boolean>) | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
@@ -272,99 +253,14 @@ function createDialogViewIdentity(current: () => unknown) {
 }
 
 export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
-  // The New browser tab dialog offers the online Workers of the account. The
-  // registry is absent only in an isolated test, which has none.
-  const workerRegistry = useWorkerRegistry()
-  const onlineWorkers = () => workerRegistry?.workers().filter(w => w.online) ?? []
   const sectionOps = useSectionOperations({
     // eslint-disable-next-line solid/reactivity -- the store is a stable object, and loadSections a stable callback
     sectionStore: props.sectionStore,
     loadSections: () => props.loadSections(),
   })
 
-  /** Explain destination readiness before a dialog submits creation. */
-  const newTabBlockedReason = (workspaceId?: string): string | undefined => {
-    const active = props.activeWorkspace()
-    if (!active)
-      return 'Create a workspace first — a tab lives inside a workspace.'
-    // Check the originating workspace even when another workspace is active.
-    const target = workspaceId ?? active.id
-    // Explain the archive refusal before the client submits creation.
-    if (!props.isWorkspaceMutatable(target))
-      return 'This workspace is archived. Unarchive it to create tabs.'
-    // `firstLeafIdFor` answers for ANY workspace and is null exactly when
-    // `placementTileId()` would be empty, which is the state this reason describes.
-    if (!props.layoutStore.firstLeafIdFor(target))
-      return 'The workspace view is not ready yet. Try again in a moment.'
-    return undefined
-  }
-
-  const createNewTabDialogProps = <T extends { onError: (error: unknown) => void }>(
-    dialog: DialogState<NewTabTarget>,
-    target: NewTabTarget,
-    retryKey: string,
-    open: (args: T & {
-      workspaceId: string
-      retryKey: string
-      viewIdentity: ReturnType<typeof createDialogViewIdentity>
-      onObserved: () => void
-      onError: (error: unknown) => void
-    }) => Promise<boolean>,
-  ) => {
-    const viewIdentity = createDialogViewIdentity(dialog.value)
-    const workspaceAtOpen = target.workspaceId ?? props.activeWorkspace()?.id ?? ''
-    const focusedAtOpen = target.parentTabId ?? props.focusedTabId?.()
-    return {
-      // `||`, not `??`: there is no valid empty worker id or path, so an
-      // empty string is the same "unknown" that `undefined` is, and both
-      // have to fall through to the tab context.
-      defaultWorkerId: target.workerId || props.getCurrentTabContext().workerId,
-      defaultWorkingDir: target.workingDir || props.getCurrentTabContext().workingDir,
-      blockedReason: () => newTabBlockedReason(workspaceAtOpen),
-      parentOptions: props.parentTabs
-        ? {
-            tabs: () => props.parentTabs?.(workspaceAtOpen) ?? [],
-            defaultParentId: focusedAtOpen,
-            initialPlacement: target.parentTabId ? 'child' as const : 'top-level' as const,
-          }
-        : undefined,
-      repoGitStore: props.repoGitStore,
-      onCreate: (input: T) => open({
-        ...input,
-        workspaceId: workspaceAtOpen,
-        retryKey,
-        viewIdentity,
-        onObserved: () => dialog.close(),
-      }),
-      onClose: () => {
-        if (dialog.value() === target)
-          dialog.close()
-      },
-    }
-  }
-
   return (
     <>
-      {/* Both new-tab dialogs are KEYED on their target, like every other
-          payload dialog below: a second `open` with a different branch has to
-          re-point the dialog rather than leave it on the first one. */}
-      {/* Create the identity once per mounted dialog. A call inside the JSX
-          spread would run again on a workspace or active tab update and
-          detach the dialog from its pending creation request. */}
-      <Show when={props.dialogs.newAgent.value()} keyed>
-        {(target) => {
-          const dialogProps = createNewTabDialogProps<AgentCreationSubmission>(props.dialogs.newAgent, target, 'new-agent-dialog', props.creation.openAgent)
-          return <NewAgentDialog {...dialogProps} />
-        }}
-      </Show>
-
-      <Show when={props.dialogs.newTerminal.value()} keyed>
-        {(target) => {
-          const dialogProps = createNewTabDialogProps<TerminalCreationSubmission>(props.dialogs.newTerminal, target, 'new-terminal-dialog', props.creation.openTerminal)
-          return <NewTerminalDialog {...dialogProps} />
-        }}
-      </Show>
-
       {/* Every payload dialog below renders under a KEYED <Show>, and that is
           load-bearing rather than stylistic. A non-keyed <Show> hands the
           children function an accessor that throws "Stale read from <Show>"
@@ -383,33 +279,32 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
           only that dialog is declared with. */}
       <Show when={props.dialogs.newWorkspace.value()} keyed>
         {(payload) => {
-          const viewIdentity = createDialogViewIdentity(props.dialogs.newWorkspace.value)
+          const close = () => {
+            if (props.dialogs.newWorkspace.value() === payload)
+              props.dialogs.newWorkspace.close()
+          }
           return (
             <NewWorkspaceDialog
-              repoGitStore={props.repoGitStore}
               startPoint={payload.startPoint ?? { kind: 'directory' }}
-              onCreate={input => props.creation.openWorkspace({
-                ...input,
-                retryKey: 'new-workspace-dialog',
-                viewIdentity,
-                onCommitted: (publication, isCurrent) => {
-                  input.onCommitted?.(publication, isCurrent)
-                  placeWorkspaceInSection(
-                    {
-                      sectionStore: props.sectionStore,
-                      loadWorkspaces: props.loadWorkspaces,
-                      loadSections: props.loadSections,
-                      isCurrent,
-                    },
-                    publication.workspaceId,
-                    payload.targetSectionId ?? null,
-                  )
-                },
-                onObserved: () => props.dialogs.newWorkspace.close(),
+              mode={payload.mode ?? 'agent'}
+              targetSectionId={payload.targetSectionId ?? null}
+              sectionName={payload.targetSectionId
+                ? props.sectionStore.state.sections.find(s => s.id === payload.targetSectionId)?.name ?? 'Selected section unavailable'
+                : 'In progress'}
+              submitting={props.workspaceCreation.submitting()}
+              uncertain={props.workspaceCreation.uncertain()}
+              error={props.workspaceCreation.error()}
+              onRefresh={props.workspaceCreation.refresh}
+              onCreate={input => props.workspaceCreation.createWorkspace(input).then((created) => {
+                if (created)
+                  close()
+                return created
               })}
               onClose={() => {
-                if (props.dialogs.newWorkspace.value() === payload)
-                  props.dialogs.newWorkspace.close()
+                if (props.dialogs.newWorkspace.value() !== payload)
+                  return
+                props.workspaceCreation.cancel()
+                close()
               }}
             />
           )
@@ -527,7 +422,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
           <LastTabCloseDialog
             state={confirm()}
             onDismiss={() => props.dialogs.lastTabConfirm.close()}
-            onStatusRefreshed={refreshed => props.dialogs.lastTabConfirm.update(refreshed)}
+            onStatusRefreshed={refreshed => props.dialogs.lastTabConfirm.update(lastTabStatus(refreshed))}
           />
         )}
       </Show>
@@ -538,17 +433,6 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
             initialObjective={state.initialObjective}
             onSubmit={objective => props.onSetGoal(state.agentId, objective)}
             onClose={() => props.dialogs.setGoal.close()}
-          />
-        )}
-      </Show>
-
-      <Show when={props.dialogs.newBrowserTab.value()} keyed>
-        {state => (
-          <NewBrowserTabDialog
-            initialWorkerId={state.hostWorkerId}
-            workers={onlineWorkers}
-            onOpen={choice => props.tabOps.openBrowserFromDialog(state, choice)}
-            onClose={() => props.dialogs.newBrowserTab.close()}
           />
         )}
       </Show>
@@ -594,6 +478,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
           const viewIdentity = createDialogViewIdentity(props.dialogs.changeBranch.value)
           return (
             <ChangeBranchDialog
+              checkoutPinId={state.checkoutPinId}
               workerId={state.workerId}
               gitToplevel={state.gitToplevel}
               branchName={state.branchName}
@@ -601,7 +486,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               initialMode={state.initialMode}
               onBranchChanged={newBranch => props.onBranchChanged?.(state, newBranch)}
               // Capture the branch row's workspace even when another workspace is active.
-              blockedReason={() => newTabBlockedReason(state.workspaceId)}
+              blockedReason={() => newTabBlockedReason(state.workspaceId, props.isWorkspaceMutatable(state.workspaceId), props.layoutStore.hasProjectedTreeFor)}
               createAgent={input => props.creation.openAgent({
                 ...input,
                 workspaceId: state.workspaceId,
@@ -633,10 +518,15 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
           }
           return (
             <DeleteBranchDialog
+              checkoutPinId={state.checkoutPinId}
               workerId={state.workerId}
               gitToplevel={state.gitToplevel}
               isWorktree={state.isWorktree}
               tabs={state.tabs}
+              liveTab={tab => props.tabView
+                ? props.tabView.getById(tab.type, tab.id)
+                : tab}
+              checkoutForTab={tab => tabGitToplevelForKey(tab, props.repoGitStore)}
               affectedTabs={state.worktreeTabReview?.tabs}
               onUncertainDeletion={operationId => props.onUncertainDeletion(state, operationId)}
               closeWorktreeTabsKeeping={() => props.tabOps.closeWorktreeTabsKeeping(state.workerId, state.gitToplevel, state.worktreeTabReview, refresh)}
@@ -669,35 +559,6 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
         )}
       </Show>
 
-      <Show when={props.dialogs.newChildTab?.value()} keyed>
-        {parent => (
-          <NewChildTabDialog
-            parent={parent}
-            onCancel={() => props.dialogs.newChildTab?.close()}
-            onOpen={(kind) => {
-              const currentParent = props.tabView?.get(tabKey(parent))
-              if (currentParent?.workspaceId !== parent.workspaceId) {
-                showWarnToast('The parent tab is no longer in this workspace. Choose an open tab.')
-                return
-              }
-              props.dialogs.newChildTab?.close()
-              const target = {
-                parentTabId: currentParent.id,
-                workspaceId: currentParent.workspaceId,
-                workerId: currentParent.workerId ?? '',
-                workingDir: currentParent.workingDir ?? '',
-              }
-              if (kind === 'agent')
-                props.dialogs.newAgent.open(target)
-              else if (kind === 'terminal')
-                props.dialogs.newTerminal.open(target)
-              else
-                props.dialogs.openChildFile?.open({ ...target, path: '', focusedTabId: currentParent.id })
-            }}
-          />
-        )}
-      </Show>
-
       <Show when={props.dialogs.openChildFile?.value()} keyed>
         {(draft) => {
           const dialog = props.dialogs.openChildFile!
@@ -712,6 +573,8 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               )?.workingDir || ''}
               tabs={() => props.tabView?.forWorkspace(draft.workspaceId) ?? []}
               defaultParentId={draft.focusedTabId}
+              initialPlacement={draft.initialPlacement}
+              exactWorker={draft.exactWorker}
               unresolved={() => props.creation.hasUnresolvedFileOpen(viewIdentity())}
               onCancel={() => {
                 if (dialog.value() === draft)
@@ -795,37 +658,6 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               onRevealOrigin={props.onRevealArtifactOrigin}
               onActivateLocalLink={props.onActivateLocalLink}
             />
-          )
-        }}
-      </Show>
-
-      <Show when={props.dialogs.forkAgent?.value()} keyed>
-        {(fork) => {
-          const dialog = props.dialogs.forkAgent!
-          const viewIdentity = createDialogViewIdentity(dialog.value)
-          return (
-            <Show when={props.tabView?.getAgentTab(fork.tab.id)}>
-              {source => (
-                <ForkAgentDialog
-                  source={source()}
-                  sourceActivity={props.agentActivityState?.(source().id)}
-                  tabs={() => props.tabView?.forWorkspace(fork.tab.workspaceId) ?? []}
-                  focusedTabId={fork.focusedTabId}
-                  repoGitStore={props.repoGitStore}
-                  onCreate={input => props.creation.openAgent({
-                    ...input,
-                    workspaceId: fork.tab.workspaceId,
-                    viewIdentity,
-                    retryKey: `fork:${fork.tab.id}`,
-                    onObserved: () => dialog.close(),
-                  })}
-                  onCancel={() => {
-                    if (dialog.value() === fork)
-                      dialog.close()
-                  }}
-                />
-              )}
-            </Show>
           )
         }}
       </Show>

@@ -50,6 +50,10 @@ Pass `--device-name` to label the machine in [Connected Apps](/docs/using/accoun
 
 ## Command syntax, aliases, and completions
 
+{{< tip-of-the-day >}}
+Type shorter `leapmux` CLI commands with built-in aliases like `lmx`, `ag`, `term`, `ws`, `wt`, and `br`.
+{{< /tip-of-the-day >}}
+
 Every command uses `leapmux <group> <command> [args] [flags]`. Place values starting with `-` after `--`.
 
 - **Canonical aliases:** `lmx`, `ag`, `term`, `ws`, `wt`, `wk`, `win`, `ev`, `notif`, `ctx`, `tun`, `pref`/`prefs`, `q`, `req`, `msg`, `skills`, `overview`/`ps`, `grep`/`find`, `fwd`/`nc`, `ls`, `rm`, `mv`, `cat`. Use full names or canonical aliases in scripts rather than ad-hoc prefixes.
@@ -57,6 +61,10 @@ Every command uses `leapmux <group> <command> [args] [flags]`. Place values star
 - **Shell completion:** Run `leapmux completion <bash|zsh|fish|powershell|elvish|nushell>` for command, flag, and live target ID completion.
 
 ## Set up developer tools
+
+{{< tip-of-the-day >}}
+Run `leapmux setup` or use Preferences → Developer tools to install `leapmux`, completions, and Agent Skills.
+{{< /tip-of-the-day >}}
 
 The CLI and bundled Agent Skills already work inside LeapMux tabs. Open **Preferences → Developer tools** to use them in other terminals and coding agents.
 
@@ -103,6 +111,10 @@ The CLI summarizes changes and backups for each destination. Use `--json` for in
 
 ## Selecting targets
 
+{{< tip-of-the-day >}}
+Target tabs by 4-char ID prefix, `self`, `parent`, or `children`, and pass `--child` to nest newly opened tabs.
+{{< /tip-of-the-day >}}
+
 Commands accept targets (`<agent>`, `<terminal>`, `<tab>`, `<workspace>`, `<worker>`) in several forms:
 
 | Selector | Example | Matches |
@@ -139,6 +151,10 @@ Worker-scoped control commands can target a reachable Linux (`amd64`/`arm64`) or
 
 ## Output, exit codes, and safety guards
 
+{{< tip-of-the-day >}}
+In CLI scripts, pass `-q` for bare IDs or `--json` for structured output; exit code `5` signals a safety guard and `7` a retryable outage.
+{{< /tip-of-the-day >}}
+
 - **Output formats:** Default text prints aligned tables (8-character IDs; `-w`/`--wide` shows full IDs, `--no-header` omits headers, `--fields` selects columns). Use `--json` (or `--format json`) for `{"data": ...}` / `{"error": {...}}` envelopes, `--format ndjson` for unwrapped JSON lines, `--format tsv` for tab-separated output, or `-q`/`--quiet` for bare IDs (do not combine `-q` with `--json`/`--format`).
 - **Exit codes:**
 
@@ -171,6 +187,10 @@ including arrivals after the safety check. The response reports pending Hub
 retirement and pending or failed Worker teardown.
 
 ## Event-driven waits, schemas, and safe retries
+
+{{< tip-of-the-day >}}
+Pass `--request-id` on `agent send`, `open`, `fork`, or `terminal run` to make retries idempotent.
+{{< /tip-of-the-day >}}
 
 ### Agent waits and structured outputs
 
@@ -218,10 +238,18 @@ Use `--text` or `--regex` (RE2, anchored with `^`/`$` to avoid matching echoed c
 
 ### Resumable event streams and UI notifications
 
+{{< tip-of-the-day >}}
+Send toast alerts with `leapmux notify` or show a live progress badge on any tab with `leapmux tab status set`.
+{{< /tip-of-the-day >}}
+
 - **`leapmux events`** merges Hub workspace/tab lifecycle events with live Worker agent and terminal events. Filter with `--kind` (`agent`, `terminal`, `workspace`, `tab`, or specific kinds like `agent.request`), scope with `--workspace` or `--tab`, take a one-shot view with `--snapshot`, or pass **`--checkpoint <file>`** to replay missed events after disconnects (the stream emits `stream.gap` if retained history expired and `stream.retired` when a closed tab finishes draining).
 - **Notifying the user:** Push toasts with `leapmux notify "<title>" [--body <text|->] [--tab <tab>]` (an empty title fails with `usage` / exit `2`; titles over 256 bytes or bodies over 4,096 bytes fail with `invalid_argument`), jump windows to a tab with `leapmux tab reveal <tab>`, or display a live tab progress badge with `leapmux tab status set self "Running tests" --progress 40 --tone neutral|success|warning|error`.
 
 ## Inside a managed tab
+
+{{< tip-of-the-day >}}
+Write per-repo scratch files to `"${LEAPMUX_DIR:?}/tmp"` so Git ignores them and `/tmp` stays clean.
+{{< /tip-of-the-day >}}
 
 To publish a report or file during an agent turn, use the scoped `leapmux artifact publish` command from the current agent tab. The [artifact guide](/docs/using/interactive-artifacts/#publish-from-an-agent-or-workspace-terminal-shell) shows a report and explains how to retry it. See the [artifact command reference](/docs/reference/commands/artifacts/) for flags and exact revision downloads.
 
@@ -279,6 +307,10 @@ A=$(leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md" -q)
 - **Paths for another agent:** give the expanded path, never `$LEAPMUX_DIR`, because an agent in another worktree has its own. A `--file` argument is safe, because the CLI reads the file in your shell.
 
 ## Worker connections, key pins, and tunnels
+
+{{< tip-of-the-day >}}
+Reach SSH on a Worker behind NAT using `ssh -o ProxyCommand="leapmux tunnel connect %h:%p --worker <w>"`.
+{{< /tip-of-the-day >}}
 
 Each Worker dials out to your Hub over WebSocket and establishes end-to-end encrypted channels; the CLI and browser verify each Worker's identity using trust-on-first-use (TOFU) key pinning.
 

@@ -5,6 +5,8 @@ import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as platformBridgeModule from '~/api/platformBridge'
 import { desktopShellRefusals, reportDesktopShellRefusals } from '~/lib/desktopShellStatus'
+import { formatShortcut } from '~/lib/shortcuts/display'
+import { isMac } from '~/lib/shortcuts/platform'
 import { accountWireDescriptors, goldenAccountSchema } from '~/test-support/accountSchema'
 import { makeFakePrefs } from '~/test-support/preferencesFake'
 import { CUSTOM_EDITORS } from '../controls/customEditors'
@@ -1249,5 +1251,22 @@ describe('admin registry tier', () => {
       if (control.kind === 'custom')
         expect(CUSTOM_EDITORS, `row "${row.descriptor.id}"`).toHaveProperty(control.id)
     }
+  })
+
+  it('uses platform-native shortcut labels for chat.enterKeyMode and chat.steerOnSend', () => {
+    const descriptors = descriptorsOf(makeFakePrefs() as unknown as PreferencesState)
+    const enterKey = descriptors.find(d => d.id === 'chat.enterKeyMode')
+    expect(enterKey?.control).toEqual({
+      kind: 'enum',
+      options: [
+        { value: 'enter-sends', label: `${formatShortcut('Enter')} sends` },
+        { value: 'cmd-enter-sends', label: `${formatShortcut('$mod+Enter')} sends` },
+      ],
+    })
+    const steer = descriptors.find(d => d.id === 'chat.steerOnSend')
+    expect(steer?.help).toContain(isMac()
+      ? 'Add Option'
+      : 'Add Alt')
+    expect(steer?.help).not.toContain('Alt (Option)')
   })
 })

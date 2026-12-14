@@ -67,6 +67,8 @@ message CrdtOp {
     CreateWorkspaceOp           create_workspace              = 16;
     ReviveTabOp                 revive_tab                    = 17;
     TombstoneWorkspaceOp        tombstone_workspace           = 18;
+    AddCheckoutPinOp add_checkout_pin = 19;
+    RemoveCheckoutPinOp remove_checkout_pin = 20;
   }
 }
 
@@ -89,6 +91,17 @@ message SetNodeRegisterOp {
   }
 }
 message TombstoneNodeOp { string node_id = 1; }
+
+message AddCheckoutPinOp {
+  string workspace_id = 1;
+  string worker_id = 2;
+  string pin_id = 3;
+}
+
+message RemoveCheckoutPinOp {
+  string workspace_id = 1;
+  string pin_id = 2;
+}
 
 // SetTabRegisterOp writes exactly one register on a tab. tile_id
 // writes implicitly carry the tab to a new workspace if the new
@@ -322,8 +335,11 @@ message WatchUserEvent {
     WorkersChanged           workers_changed     = 11;
     // A committed layout-journal page for USER_EVENT_TOPIC_LAYOUT_JOURNAL.
     ReadLayoutEventsResponse layout_events       = 12;
+    WorkspaceArchiveChanged workspace_archive_changed = 13;
   }
 }
+
+message WorkspaceArchiveChanged { string workspace_id = 1; }
 
 // The user's worker list changed: a worker registered, deregistered, came
 // online or went offline. Re-fetch the list. Not replayed by ResumeDelta, so a

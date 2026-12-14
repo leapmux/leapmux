@@ -204,23 +204,37 @@ func (svc *Service) readOpenCallingTabWorkingDir(ctx context.Context, tabType le
 	return dir, nil
 }
 
+func resolveWorkingDirLiteral(raw, homeDir string) (string, error) {
+	clean, err := validate.ResolveLiteralPath(raw, homeDir)
+	if err != nil {
+		if errors.Is(err, validate.ErrNotAbsolute) {
+			return "", fmt.Errorf("working_dir must be absolute, got %q: %w", raw, err)
+		}
+		return "", fmt.Errorf("working_dir is not a usable path, got %q: %w", raw, err)
+	}
+	return clean, nil
+}
+
 // openGitWorkingDir resolves the repository directory for an existing selection.
 // The selected path itself can supply the repository. A branch needs a directory.
 func (svc *Service) openGitWorkingDir(raw string, setup *leapmuxv1.GitSetup, caller channel.Caller) (string, error) {
 	selector := setup.GetUseWorktree()
 	if selector == nil {
-		return normalizeWorkingDir(raw, svc.HomeDir, svc.HomeDir)
+		if strings.TrimSpace(raw) == "" {
+			raw = svc.HomeDir
+		}
+		return resolveWorkingDirLiteral(raw, svc.HomeDir)
 	}
 	if _, byBranch := selector.GetSelector().(*leapmuxv1.GitWorktreeSelector_Branch); byBranch {
 		if !caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ) {
 			return "", errGitWorktreeReadScope
 		}
-		if raw == "" {
+		if strings.TrimSpace(raw) == "" {
 			return "", errors.New("branch selection requires a repository directory")
 		}
 	}
-	if raw == "" {
+	if strings.TrimSpace(raw) == "" {
 		return "", nil
 	}
-	return validate.ResolveLiteralPath(raw, svc.HomeDir)
+	return resolveWorkingDirLiteral(raw, svc.HomeDir)
 }

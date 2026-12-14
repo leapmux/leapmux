@@ -673,3 +673,42 @@ function rootsMatch(a: string, b: string, flavor: PathFlavor): boolean {
     return rootA === rootB
   return pathEq(rootA, rootB, flavor)
 }
+
+/** Split a folder path into a scannable basename and muted parent path for quick-pick rows and tab labels. */
+export function splitQuickFolderLabel(dir: string): { name: string, parent: string } {
+  const flavor = detectFlavor(dir)
+  const parent = parentDirectory(dir, flavor)
+  if (!parent || parent === dir)
+    return { name: dir, parent: '' }
+  const name = basename(dir, flavor)
+  if (!name)
+    return { name: dir, parent: '' }
+  return { name, parent }
+}
+
+/**
+ * Split a path into a shrinkable parent prefix, its separating slash, and its
+ * final segment so `prefix + sep + name === dir` always holds. Keeping `sep`
+ * outside `prefix` preserves a visible `/` or `\` right before `name` even when
+ * `prefix` ellipsizes in narrow containers.
+ */
+export function splitPathTail(dir: string): { prefix: string, sep: string, name: string } {
+  if (!dir)
+    return { prefix: '', sep: '', name: '' }
+  // Tildified (`~\repo\file`) and relative (`src\app.ts`) Windows paths carry
+  // backslashes without a drive/UNC prefix; treat backslash-only paths as win32.
+  const flavor: PathFlavor = detectFlavor(dir) === 'win32' || (dir.includes('\\') && !dir.includes('/'))
+    ? 'win32'
+    : 'posix'
+  const trimmed = stripTrailingSep(dir, flavor)
+  if (!trimmed)
+    return { prefix: '', sep: '', name: dir }
+  const idx = lastSepIndex(trimmed, flavor)
+  if (idx < 0)
+    return { prefix: '', sep: '', name: dir }
+  return {
+    prefix: dir.slice(0, idx),
+    sep: dir[idx]!,
+    name: dir.slice(idx + 1),
+  }
+}

@@ -322,7 +322,8 @@ export function createRepoGitStore() {
 
   const clearAll = () => {
     const hadKeys = workerKeys.size > 0
-    setRepos({})
+    setRepos(reconcile({}))
+    setFocusedKeySignal(undefined)
     workerKeys.clear()
     touchOrder.clear()
     lastCompletedByKey.clear()
@@ -429,11 +430,15 @@ export function createRepoGitStore() {
     let writtenKey: RepoKey | undefined
     try {
       const resp = await workerGit.getGitFileStatus(workerId, { path })
-      if (probeGen.get(probeId) !== mine) {
+      if (probeGen.get(probeId) !== mine || opts?.isCurrent?.() === false) {
         releaseStaleRefreshPins(mine, myKeys)
         return undefined
       }
       const mapped = patchFromGetGitFileStatus(workerId, resp)
+      if (opts?.onProbeFailure && (resp.errorHint || !mapped)) {
+        opts.onProbeFailure()
+        return undefined
+      }
       if (!mapped) {
         const lookup = {
           get: peek,
@@ -482,11 +487,12 @@ export function createRepoGitStore() {
       return writtenKey
     }
     catch (err) {
-      if (probeGen.get(probeId) !== mine) {
+      if (probeGen.get(probeId) !== mine || opts?.isCurrent?.() === false) {
         releaseStaleRefreshPins(mine, myKeys)
         return undefined
       }
       log.warn('failed to refresh git file status', err)
+      opts?.onProbeFailure?.()
       // Unstick an optimistic branch pin so metadata broadcasts can proceed,
       // but do not undo a keep that an earlier completed refresh already set.
       clearBranchPins(myKeys, { respectCompletedKeep: true })

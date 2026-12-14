@@ -395,11 +395,21 @@ export function createCheckpointRecorder(opts: CheckpointRecorderOptions): Check
       const before = base === 'ready'
         ? snapshotEntityKeys(mgr.state.confirmedState)
         : null
+      const beforePinCounts = base === 'ready'
+        ? new Map(Object.entries(mgr.state.confirmedState.workspaces).map(([id, ws]) => [id, Object.keys(ws.pins).length]))
+        : null
       mgr.compactTombstones()
       const state = mgr.state.confirmedState
       if (before) {
         for (const ref of keysRemovedSince(before, state))
           dirty.add(entityKey(ref.kind, ref.entityId))
+      }
+      if (beforePinCounts) {
+        for (const [wsId, count] of beforePinCounts) {
+          const ws = state.workspaces[wsId]
+          if (ws && Object.keys(ws.pins).length !== count)
+            dirty.add(entityKey('ws', wsId))
+        }
       }
       const incremental = base === 'ready'
         ? incrementalDelta(state, dirty)

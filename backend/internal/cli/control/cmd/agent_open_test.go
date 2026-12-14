@@ -2,6 +2,9 @@ package cmd
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -26,7 +29,7 @@ func TestAgentOpenOverIPC_ARetryWithTheRequestIDRepeatsTheFirstRequest(t *testin
 			open := func(extra ...string) map[string]any {
 				args := []string{
 					"agent", "open", "--provider", "claude", "--workspace", "ws-1", "--tile", "root-1",
-					"--worker", "worker-A", "--dir", "/src/app", "--message", "Review the diff",
+					"--worker", "worker-A", "--dir", "/src/app", "--add-dir", "/one,two", "--add-dir", "/three four ", "--message", "Review the diff",
 				}
 				args = append(args, testHubArgs(hubFlag)...)
 				return runControl(t, append(args, extra...)...).Data(t)
@@ -42,6 +45,7 @@ func TestAgentOpenOverIPC_ARetryWithTheRequestIDRepeatsTheFirstRequest(t *testin
 			require.Len(t, calls, 2)
 			firstOpen, retriedOpen := calls[0].in.(*leapmuxv1.OpenAgentRequest), calls[1].in.(*leapmuxv1.OpenAgentRequest)
 			assert.Equal(t, wantTab, firstOpen.GetCreation().GetTabId())
+			require.Equal(t, []string{"/one,two", "/three four "}, firstOpen.GetAdditionalDirs())
 			assert.True(t, proto.Equal(firstOpen, retriedOpen), "the retry repeats the creation exactly:\nfirst %v\nretry %v", firstOpen, retriedOpen)
 			require.NotNil(t, firstOpen.InitialMessage)
 			assert.Equal(t, "Review the diff", firstOpen.GetInitialMessage())
@@ -67,6 +71,20 @@ func TestAgentOpenPreservesUnicodeCheckout(t *testing.T) {
 	calls := worker.recorded()
 	require.Len(t, calls, 1)
 	assert.Equal(t, branch, calls[0].in.(*leapmuxv1.OpenAgentRequest).GetGitSetup().GetCheckoutBranch())
+}
+
+func TestAgentOpenDirectories(t *testing.T) {
+	for _, args := range [][]string{{"--dir", " "}, {"--scratch", "--dir", "/app"}, {"--scratch", "--worktree", "new"}, {"--scratch", "--add-dir", "/other"}, {"--scratch", "--resume", "saved"}, {"--dir", "/app", "--add-dir", ""}, {"--add-dir", "/other"}, {"--dir", "/app", "--add-dir", "/app"}} {
+		runControl(t, append([]string{"agent", "open"}, args...)...).requireFailure(t, cli.CodeUsage)
+	}
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+	hub, worker := &recordingHub{workers: workerRows("worker-A"), materialized: state}, &creationPublicationDispatcher{}
+	startSpawnIPC(t, hub, worker)
+	runControl(t, "agent", "open", "--scratch", "--provider", "claude", "--workspace", "ws-1", "--worker", "worker-A").Data(t)
+	require.Len(t, worker.recorded(), 1)
+	req := worker.recorded()[0].in.(*leapmuxv1.OpenAgentRequest)
+	require.True(t, req.GetScratch())
+	require.Empty(t, req.GetWorkingDir())
 }
 
 func TestAgentOpenRejectsAnExplicitlyBlankMessage(t *testing.T) {
@@ -163,4 +181,55 @@ func TestAgentOpenOverIPC_SetsDeterministicInitialMessageID(t *testing.T) {
 		assert.Nil(t, req.InitialMessage)
 		assert.Nil(t, req.InitialMessageId)
 	})
+}
+
+type directoryStartupDispatcher struct {
+	*creationPublicationDispatcher
+	statusReads atomic.Int32
+	inputCalls  atomic.Int32
+	startupErr  string
+}
+
+func (d *directoryStartupDispatcher) DispatchWith(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
+		var list leapmuxv1.ListAgentsRequest
+		if err := proto.Unmarshal(req.GetPayload(), &list); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		reads := d.statusReads.Add(1)
+		info := &leapmuxv1.AgentInfo{Id: list.GetTabIds()[0], Status: leapmuxv1.AgentStatus_AGENT_STATUS_STARTING}
+		if reads > 1 {
+			info.Status = leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED
+			info.StartupError = d.startupErr
+		}
+		writeProtoResponse(w, &leapmuxv1.ListAgentsResponse{Agents: []*leapmuxv1.AgentInfo{info}})
+	case leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure:
+		d.inputCalls.Add(1)
+		writeProtoResponse(w, &leapmuxv1.EnqueueAgentInputResponse{})
+	default:
+		d.creationPublicationDispatcher.DispatchWith(ctx, caller, req, w)
+	}
+}
+
+func TestAgentOpenReportsDirectoryStartupRefusalWithoutWait(t *testing.T) {
+	const refusal = "the provider did not negotiate additional directories"
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+	hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+	worker := &directoryStartupDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, startupErr: refusal}
+	startSpawnIPC(t, hub, worker)
+	attachment := filepath.Join(t.TempDir(), "file.txt")
+	require.NoError(t, os.WriteFile(attachment, []byte("attachment"), 0o600))
+
+	failure := runControl(t, "agent", "open", "--provider", "claude", "--workspace", "ws-1",
+		"--worker", "worker-A", "--dir", "/work", "--add-dir", "/other", "--request-id", "refused",
+		"--message", "Do not send this", "--attach", attachment).requireFailure(t, cli.CodeConflict)
+	assert.Contains(t, failure.Message, refusal)
+	require.NotNil(t, failure.Receipt)
+	assert.Contains(t, failure.Receipt.QueryCommand, requestScopedID("refused", requestScopeAgentOpen, "worker-A"))
+	assert.EqualValues(t, 2, worker.statusReads.Load())
+	assert.Zero(t, worker.inputCalls.Load())
+	require.Len(t, worker.recorded(), 1)
+	assert.Nil(t, worker.recorded()[0].in.(*leapmuxv1.OpenAgentRequest).InitialMessage)
 }

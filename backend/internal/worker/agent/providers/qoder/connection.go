@@ -40,9 +40,20 @@ func (a *Agent) SendRawInput(input agent.RawInput) error {
 	return a.Process.SendRawInput(encoded, stop)
 }
 
-// startDaemon opens one session on a private SDK daemon. Ordinary headless
-// stream-json input ignores control requests in Qoder 1.1.86.
+// startDaemon opens one session on a private SDK daemon and registers MCP
+// servers for input forms. Ordinary headless stream-json input ignores control
+// requests in Qoder 1.1.86.
 func (a *Agent) startDaemon(workerArgs []string) error {
+	if err := a.openDaemonSession(workerArgs); err != nil {
+		return err
+	}
+	return a.registerMcpFormsBestEffort()
+}
+
+// openDaemonSession initializes and authenticates the private Qoder SDK daemon,
+// reads custom models, opens a session, and runs the stream initialize exchange
+// that supplies the live model and output-style catalog.
+func (a *Agent) openDaemonSession(workerArgs []string) error {
 	auth := map[string]any{"type": "qodercli"}
 	if a.credentials.jobToken != "" {
 		auth = map[string]any{"type": "jobToken", "jobTokenProvider": "host"}
@@ -103,7 +114,10 @@ func (a *Agent) startDaemon(workerArgs []string) error {
 	a.mu.Lock()
 	a.sessionID = opened.SessionID
 	a.mu.Unlock()
-	return a.startStream()
+	if err := a.initializeStream(); err != nil {
+		return fmt.Errorf("initialize Qoder stream: %w", err)
+	}
+	return nil
 }
 
 // answerDaemonAuthentication answers the SDK host callback without storing a credential.

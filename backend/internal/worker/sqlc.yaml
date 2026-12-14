@@ -59,6 +59,10 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "AgentProvider"
+          - column: "provider_option_catalogs.agent_provider"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AgentProvider"
           - column: "messages.landmark_kind"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"

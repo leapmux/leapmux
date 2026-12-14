@@ -20,7 +20,7 @@ import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
 import { quotePosixShellArgument } from './helpers/shellArguments'
 import { waitForTerminalText } from './helpers/terminal'
-import { openNewTerminalDialog, tabById, terminalTabs, workspaceRow } from './helpers/ui'
+import { openAppAs, openTerminalLauncher, openWorkspace, reopenEmptyWorkspace, tabById, terminalTabs } from './helpers/ui'
 import { waitForTerminalExitViaAPI } from './helpers/workerTabs'
 
 /** The result of `terminal open`. */
@@ -75,7 +75,7 @@ test.describe('control CLI terminals', () => {
     }
   })
 
-  test('lists installed Nushell and Elvish in the CLI and terminal picker', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  test('lists installed Nushell and Elvish in the CLI and terminal picker', async ({ page, leapmuxServer }) => {
     const installed = [
       { name: 'nu', version: '--version' },
       { name: 'elvish', version: '-version' },
@@ -93,9 +93,12 @@ test.describe('control CLI terminals', () => {
     const paths = listed.shells.filter(path => installed.includes(shellName(path)))
     expect(paths.map(shellName)).toEqual(expect.arrayContaining(installed))
 
-    await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toBeVisible()
-    await openNewTerminalDialog(page)
-    const dialog = page.getByRole('dialog', { name: 'New Terminal' })
+    const openedWorkspace = await runCLI(cli, ['workspace', 'create', 'CLI shell picker']) as { id: string }
+    await openAppAs(page, leapmuxServer.adminToken)
+    await openWorkspace(page, openedWorkspace.id)
+    await reopenEmptyWorkspace(page, openedWorkspace.id)
+    await openTerminalLauncher(page)
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     await dialog.getByTestId('shell-select-menu-trigger').click()
     for (const path of paths) {
       const label = path === listed.default_shell
@@ -105,15 +108,19 @@ test.describe('control CLI terminals', () => {
     }
   })
 
-  test('runs the initial command of a terminal that the CLI opens', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  test('runs the initial command of a terminal that the CLI opens', async ({ page, leapmuxServer }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const workspace = await runCLI(cli, ['workspace', 'create', 'CLI initial terminal command']) as { id: string }
+    await openAppAs(page, leapmuxServer.adminToken)
+    await openWorkspace(page, workspace.id)
+    await reopenEmptyWorkspace(page, workspace.id)
     // The shell prints the product, which the command line does not hold, so
     // only a command that ran shows the line.
     const opened = await runCLI(cli, [
       'terminal',
       'open',
       '--workspace',
-      authenticatedWorkspace.workspaceId,
+      workspace.id,
       '--worker',
       leapmuxServer.workerId,
       '--command',

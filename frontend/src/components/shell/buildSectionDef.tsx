@@ -16,13 +16,13 @@ import CheckCheck from 'lucide-solid/icons/check-check'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import Plus from 'lucide-solid/icons/plus'
-import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import Terminal from 'lucide-solid/icons/terminal'
 import { Show } from 'solid-js'
 import { ArtifactsSection } from '~/components/artifacts/ArtifactsSection'
 import { BackgroundTaskPanel } from '~/components/backgroundtasks/BackgroundTaskPanel'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
+import { RefreshButton } from '~/components/common/RefreshButton'
 import { GoalsAndTodos } from '~/components/todo/GoalsAndTodos'
 import { FilesSection, FilesSectionHeaderActions } from '~/components/tree/FilesSection'
 import { WorkerSectionContent } from '~/components/workers/WorkerSectionContent'
@@ -282,9 +282,10 @@ export function buildSectionDef(
       content: () => (
         <Show
           when={ctx.workerId}
-          fallback={<div class={emptySectionStyle}>No tab selected</div>}
+          fallback={<div class={emptySectionStyle}>{ctx.inspectingDraft ? 'Choose a folder' : 'No tab selected'}</div>}
         >
           <FilesSection
+            roots={ctx.fileRoots}
             workerId={ctx.workerId}
             workingDir={ctx.workingDir}
             homeDir={ctx.homeDir}
@@ -401,15 +402,13 @@ export function buildSectionDef(
                 ctx.onOpenArtifactsLibrary?.(wId, primaryWorkingDir())
             }}
           />
-          <IconButton
-            icon={RefreshCw}
+          <RefreshButton
             iconSize="sm"
             size="md"
             title="Refresh artifacts"
             data-testid="sidebar-artifacts-refresh"
-            state={resolvedWorkers().length === 0
-              ? IconButtonState.Disabled
-              : IconButtonState.Enabled}
+            loading={ctx.artifactsSectionHandle?.()?.loading?.() ?? false}
+            disabled={resolvedWorkers().length === 0}
             onClick={(e) => {
               e.stopPropagation()
               e.preventDefault()

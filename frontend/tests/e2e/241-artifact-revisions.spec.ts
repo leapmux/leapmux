@@ -10,7 +10,7 @@ import { captureClipboardText } from './helpers/clipboardCapture'
 import { withExtraClients } from './helpers/multiClient'
 import { nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, assistantBubbles, loginViaToken, openWorkspace, readAttached, tabById, tiles, visibleOnly, waitForAgentStarted } from './helpers/ui'
+import { agentTabs, assistantBubbles, loginViaToken, openWorkspace, readAttached, selectedTabRow, tabById, tiles, visibleOnly, waitForAgentStarted } from './helpers/ui'
 import { waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI, waitForPathDeleted } from './helpers/worktree'
 
@@ -24,7 +24,7 @@ async function readViewerId(viewer: Locator): Promise<string> {
 }
 
 async function readSelectedTabId(page: Page, name: string): Promise<string> {
-  const tab = page.getByRole('tab', { name: `${name} Close tab`, selected: true, exact: true })
+  const tab = selectedTabRow(page, name)
   await expect(tab).toHaveAttribute('data-tab-id', /.+/u)
   return (await tab.getAttribute('data-tab-id'))!
 }

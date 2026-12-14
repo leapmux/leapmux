@@ -3317,14 +3317,22 @@ func TestArtifactDiagnosticsStayOffTheDebugLog(t *testing.T) {
 		},
 		requestID: 981, method: leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 	}
-	const marker = "private-artifact-protojson-diagnostic"
-	require.NoError(t, sender.SendError(3, marker))
-	require.NoError(t, sender.SendResponse(channelwire.NewErrorResponse(5, marker)))
+	const marker = "private-path-diagnostic"
+	methods := []string{sender.method,
+		leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure,
+		leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure,
+		leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure,
+	}
+	for _, method := range methods {
+		sender.method = method
+		require.NoError(t, sender.SendError(3, marker))
+		require.NoError(t, sender.SendResponse(channelwire.NewErrorResponse(5, marker)))
+		assert.Contains(t, logs.String(), "method="+method)
+	}
 	assert.NotContains(t, logs.String(), marker)
-	assert.Contains(t, logs.String(), "method="+sender.method)
 	// The caller receives the diagnostic even though debug logging omits it.
 	messages := collector.messages()
-	require.Len(t, messages, 2)
+	require.Len(t, messages, 2*len(methods))
 	for _, msg := range messages {
 		assert.Equal(t, marker, decryptInnerResponse(t, clientSession, msg).GetError().GetMessage())
 	}

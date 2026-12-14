@@ -1,0 +1,307 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+)
+
+func TestAgentDirectories(t *testing.T) {
+	t.Parallel()
+	root := pathutil.Canonicalize(t.TempDir())
+	file := filepath.Join(root, "file")
+	require.NoError(t, os.WriteFile(file, []byte("test"), 0600))
+	var dirs []string
+	for i := range 33 {
+		dir := filepath.Join(root, fmt.Sprintf("자료 %d", i))
+		require.NoError(t, os.Mkdir(dir, 0700))
+		dirs = append(dirs, dir)
+	}
+	primary, err := captureLaunchDirectory(root)
+	require.NoError(t, err)
+	got, err := validateAdditionalDirs(primary, dirs[:32])
+	require.NoError(t, err)
+	require.Len(t, got, 32)
+	for i, selected := range got {
+		require.Equal(t, dirs[i], selected.Path)
+	}
+	for _, bad := range [][]string{{""}, {"relative"}, {"a\x00b"}, {file}, {root}, {dirs[0], dirs[0]}, dirs, {filepath.Join(root, "absent")}, {strings.Repeat("x", 65536)}} {
+		_, err := validateAdditionalDirs(primary, bad)
+		require.Error(t, err)
+	}
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(root, "alias")
+		require.NoError(t, os.Symlink(dirs[0], link))
+		_, err := validateAdditionalDirs(primary, []string{link, dirs[0]})
+		require.Error(t, err)
+	}
+}
+
+func TestStoredAgentDirectories(t *testing.T) {
+	t.Parallel()
+	root := pathutil.Canonicalize(t.TempDir())
+	row := db.Agent{WorkingDir: root, AdditionalDirs: "[]"}
+	empty, err := storedAgentDirectories(row)
+	require.NoError(t, err)
+	require.Equal(t, root, empty.WorkingDir)
+	require.Equal(t, []string{}, empty.AdditionalDirs)
+
+	encode := func(paths []string) string {
+		t.Helper()
+		raw, err := json.Marshal(paths)
+		require.NoError(t, err)
+		return string(raw)
+	}
+	paths := make([]string, 33)
+	for i := range paths {
+		paths[i] = filepath.Join(root, fmt.Sprintf("docs %d", i))
+	}
+	row.AdditionalDirs = encode(paths[:32])
+	full, err := storedAgentDirectories(row)
+	require.NoError(t, err)
+	require.Equal(t, paths[:32], full.AdditionalDirs)
+
+	for _, raw := range []string{
+		"", "null", "[", "{}", "[null]", `["relative"]`, encode(paths),
+		encode([]string{paths[0], paths[1] + string(filepath.Separator) + "."}),
+		encode([]string{paths[0], paths[1] + "\x00suffix"}),
+	} {
+		row.AdditionalDirs = raw
+		invalid, err := storedAgentDirectories(row)
+		require.Error(t, err, "stored input %q", raw)
+		require.Zero(t, invalid, "invalid data must not yield a partial grant")
+	}
+}
+
+func TestOpenAgentRejectsSamePathDirectoryReplacement(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"admission", "publication"} {
+		for _, role := range []string{"primary", "additional"} {
+			t.Run(phase+"/"+role, func(t *testing.T) {
+				t.Parallel()
+				svc, dispatcher, writer := setupTestService(t)
+				defer drainAllInFlight(svc)
+				primary, additional := pathutil.Canonicalize(t.TempDir()), pathutil.Canonicalize(t.TempDir())
+				path := primary
+				if role == "additional" {
+					path = additional
+				}
+				// Keep both directory objects alive to rule out file index reuse.
+				replace := func() error {
+					if err := os.Rename(path, path+"-old"); err != nil {
+						return err
+					}
+					return os.Mkdir(path, 0o700)
+				}
+				t.Cleanup(func() { require.NoError(t, os.RemoveAll(path+"-old")) })
+				if phase == "admission" {
+					svc.worktreeLifecycle.beforeAdmissionFn = func() {
+						if err := replace(); err != nil {
+							panic(err)
+						}
+					}
+				} else {
+					svc.PublishTab = func(ctx context.Context, publication *pb.TabPublication) (*pb.PublishTabResponse, error) {
+						if err := replace(); err != nil {
+							return nil, err
+						}
+						return fixturePublishTab(ctx, publication)
+					}
+				}
+				var starts atomic.Int32
+				svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+					starts.Add(1)
+					return nil, errors.New("the provider was dispatched")
+				}
+				dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
+					Creation: creationIntent("directory-replacement"), WorkingDir: primary, AdditionalDirs: []string{additional},
+				}, writer)
+				svc.AgentStartup.WaitForInFlight()
+				if phase == "admission" {
+					require.Equal(t, pb.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED, requireRejection(t, writer, codes.FailedPrecondition).reason)
+					require.Zero(t, countAgentRows(t, svc))
+				} else {
+					requireNoRejection(t, writer)
+					row, err := svc.Queries.GetAgentByID(t.Context(), "directory-replacement")
+					require.NoError(t, err)
+					require.Contains(t, row.StartupError, "directory changed")
+				}
+				require.Zero(t, starts.Load())
+			})
+		}
+	}
+}
+
+func TestOpenAgentRejectsUnrepresentableCanonicalDirectory(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"control\ncharacter", string([]byte{0xff})} {
+		t.Run(fmt.Sprintf("%q", name), func(t *testing.T) {
+			t.Parallel()
+			if runtime.GOOS == "windows" || (name == string([]byte{0xff}) && runtime.GOOS != "linux") {
+				t.Skip("the host filesystem may reject the test filename")
+			}
+			svc, dispatcher, writer := setupTestService(t)
+			defer drainAllInFlight(svc)
+			svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+				return nil, errors.New("unexpected provider dispatch")
+			}
+			root := t.TempDir()
+			target := filepath.Join(root, name)
+			require.NoError(t, os.Mkdir(target, 0o700))
+			alias := filepath.Join(root, "representable")
+			require.NoError(t, os.Symlink(target, alias))
+			dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
+				Creation: creationIntent("invalid-canonical"), WorkingDir: t.TempDir(), AdditionalDirs: []string{alias},
+			}, writer)
+			requireRejection(t, writer, codes.InvalidArgument)
+			require.Zero(t, countAgentRows(t, svc))
+		})
+	}
+}
+
+func TestAgentAdditionalDirectoriesAcrossLaunchLifecycle(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"service restart", "settings restart", "crash recovery", "missing during recovery"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			ctx := creationOutcomeContext(t)
+			hub := newRecoveryPublicationHub(t)
+			dir := t.TempDir()
+			databasePath := filepath.Join(dir, "worker.db")
+			database := openRecoveryDatabase(t, databasePath)
+			old, dispatcher := newRecoveryService(t, hub.config(database, dir))
+			primary := pathutil.Canonicalize(t.TempDir())
+			extraBase := pathutil.Canonicalize(t.TempDir())
+			extras := []string{filepath.Join(extraBase, "2 docs"), filepath.Join(extraBase, "1 examples")}
+			for _, extra := range extras {
+				require.NoError(t, os.Mkdir(extra, 0o700))
+			}
+			const agentID = "ordered-directories"
+			req := &pb.OpenAgentRequest{Creation: hub.intent(agentID), WorkingDir: primary, AdditionalDirs: extras}
+			starts := make(chan agent.Options, 4)
+			launch := func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+				starts <- opts
+				return old.Agents.StartAgentWith(ctx, opts, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+					return newNativeRestartProbeAgent(opts.AgentID), nil
+				})
+			}
+			open := func() *testResponseWriter {
+				w := newTestWriter()
+				dispatchRecoveryRequest(ctx, old, dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, req, w)
+				return w
+			}
+			assertOptions := func() {
+				t.Helper()
+				select {
+				case opts := <-starts:
+					require.Equal(t, primary, opts.WorkingDir)
+					require.Equal(t, extras, opts.AdditionalDirs)
+				case <-ctx.Done():
+					t.Fatal("the expected launch did not reach the provider")
+				}
+			}
+			if scenario == "service restart" || scenario == "settings restart" {
+				old.startAgentFn = launch
+				requireNoRejection(t, open())
+				old.AgentStartup.WaitForInFlight()
+				assertOptions()
+				require.NoError(t, old.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: agentID, AgentSessionID: "previous-native-session"}))
+				if scenario == "settings restart" {
+					row, err := old.Queries.GetAgentByID(ctx, agentID)
+					require.NoError(t, err)
+					prior := parseOptions(row.Options)
+					next := prior.Clone()
+					next[agent.OptionIDModel] = "sonnet"
+					old.applySettingsViaRestart(row, next, prior, nil)
+					assertOptions()
+					require.Empty(t, starts)
+					return
+				}
+			} else {
+				old.commitCreationFn = func(tx *sql.Tx) error {
+					if err := tx.Commit(); err != nil {
+						return err
+					}
+					return errors.New("Worker stopped before acknowledging its commit")
+				}
+				req.InitialMessage = new("Keep this queued until the directories are available")
+				req.InitialMessageId = new("queued-directory-prompt")
+				w := open()
+				require.Len(t, w.rejections(), 1)
+				require.Empty(t, starts)
+				if scenario == "missing during recovery" {
+					require.NoError(t, os.Remove(extras[1]))
+				}
+			}
+
+			old.Shutdown()
+			require.NoError(t, database.Close())
+			fresh, _ := newRecoveryService(t, hub.config(openRecoveryDatabase(t, databasePath), dir))
+			provider := newNativeRestartProbeAgent(agentID)
+			start := func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+				starts <- opts
+				return fresh.Agents.StartAgentWith(ctx, opts, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+					return provider, nil
+				})
+			}
+			fresh.startAgentFn = start
+			fresh.startBackgroundAgentFn = start
+			var failedInput <-chan *pb.QueuedAgentInput
+			if scenario == "missing during recovery" {
+				failedInput = watchFailedQueuedInput(fresh, agentID)
+			}
+			if scenario == "service restart" {
+				require.NoError(t, fresh.ensureAgentRunning(agentID, resumeStoredSession, backgroundStart))
+			} else {
+				require.NoError(t, fresh.ResolvePendingTabCreations(ctx))
+			}
+			fresh.AgentStartup.WaitForInFlight()
+			if scenario == "missing during recovery" {
+				row, err := fresh.Queries.GetAgentByID(ctx, agentID)
+				require.NoError(t, err)
+				require.NotEmpty(t, row.StartupError)
+				require.Empty(t, starts)
+				require.Empty(t, provider.sent)
+				select {
+				case item := <-failedInput:
+					require.Equal(t, req.GetInitialMessageId(), item.GetId())
+					require.Equal(t, req.GetInitialMessage(), item.GetText())
+					require.Equal(t, pb.AgentInputState_AGENT_INPUT_STATE_FAILED, item.GetState())
+				case <-ctx.Done():
+					t.Fatal("the queued prompt did not report the refused startup")
+				}
+			} else {
+				assertOptions()
+			}
+		})
+	}
+}
+
+func TestOpenAgentScratchEnforcesMaxMessageSize(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, writer := setupTestService(t)
+	svc.MaxMessageSize = 64
+	dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
+		Creation: creationIntent("oversized-scratch"),
+		Scratch:  true,
+		Title:    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}, writer)
+	requireRejection(t, writer, codes.InvalidArgument)
+	require.Zero(t, countAgentRows(t, svc))
+}

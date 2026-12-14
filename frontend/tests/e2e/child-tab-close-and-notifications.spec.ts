@@ -6,8 +6,9 @@ import { deferred } from '../../src/test-support/async'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, sqliteTextLiteral } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { openLocalDraft } from './helpers/localDraft'
 import { withNativeWorker } from './helpers/nativeWorker'
-import { expectToastRecorded } from './helpers/toast'
+import { expectToastRecorded, getRecordedToasts } from './helpers/toast'
 import { armTurnEndSound, expectDoorbellCount, observeSettledReceipts, sendToolUsingTurn, waitForIdleSoundReceipt } from './helpers/turnEndSound'
 import { branchGroupRow, clickBranchMenuItem, loginViaToken, openWorkspace, tabById, workspaceChildren } from './helpers/ui'
 import { waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
@@ -97,6 +98,7 @@ test('keeps child completions quiet and removes only the selected worktree on ca
   const busyGate = 'keep-child-working-during-close'
   await tabById(page, child.id).click()
   await sendToolUsingTurn(page, modelScript, { answerGate: busyGate })
+  const local = await openLocalDraft(page, 'Keep this draft during cascade close')
   await tabById(page, parent.id).click()
 
   await page.keyboard.press(process.platform === 'darwin'
@@ -118,6 +120,7 @@ test('keeps child completions quiet and removes only the selected worktree on ca
   await expect(tabById(page, child.id)).toHaveCount(0)
   await expect(tabById(page, debug.id)).toHaveCount(0)
   await expect(tabById(page, unrelated.id)).toBeVisible()
+  await expect(local).toHaveCount(1)
   await modelScript.releaseGate(busyGate)
   await waitForWorkerAgentsClosed({ leapmuxServer }, [parent.id, child.id])
   await waitForPathDeleted(childDir)
@@ -265,6 +268,7 @@ test('keeps the checkout with unconfirmed File cleanup and removes an independen
 
   await loginViaToken(page, adminToken)
   await openWorkspace(page, workspaceId)
+  const local = await openLocalDraft(page, 'Keep this draft during checked teardown')
   await tabById(page, parent.id).click()
   await page.keyboard.press(process.platform === 'darwin'
     ? 'Meta+w'
@@ -289,7 +293,11 @@ test('keeps the checkout with unconfirmed File cleanup and removes an independen
     await expect(dialog).toBeHidden()
     await expect(tabById(page, child.id)).toHaveCount(0)
     await expect(tabById(page, parent.id)).toHaveCount(0)
-    await expectToastRecorded(page, `The Worker refused to remove ${linked}. a tab that uses this checkout is still stopping`)
+    await expect(local).toHaveCount(1)
+    await expect.poll(async () => (await getRecordedToasts(page)).some(({ message }) =>
+      message.includes(linked) && message.includes(parent.id) && message.includes(child.id)
+      && message.includes('The Worker refused to remove') && message.includes('a tab that uses this checkout is still stopping'),
+    )).toBe(true)
     await waitForPathDeleted(independent)
     expect(readFileSync(filePath, 'utf8')).toBe(fileContents)
     expect(branchExists(repository, 'proof-linked')).toBe(true)

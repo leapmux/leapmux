@@ -388,6 +388,18 @@ describe('the appearance picker (ThemeChooser)', () => {
     ))
     expect(screen.getByTestId('theme-chooser')).toHaveAttribute('data-align', 'center')
   })
+
+  it('renders icon-only mode radios with accessible names in compact mode', () => {
+    const onChange = vi.fn()
+    render(() => (
+      <ThemeChooser value={{ name: 'default', mode: 'system' }} onChange={onChange} systemMode="light" showLabel={false} compact />
+    ))
+    expect(screen.getByTestId('theme-chooser')).toHaveAttribute('data-compact', 'true')
+    const darkRadio = within(modeGroup()).getByRole('radio', { name: 'Dark' })
+    expect(darkRadio.querySelector('svg')).not.toBeNull()
+    fireEvent.click(darkRadio)
+    expect(onChange).toHaveBeenCalledWith({ name: 'default', mode: 'dark' })
+  })
 })
 
 // A refused write must state its reason ON THE ROW.

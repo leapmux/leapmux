@@ -13,9 +13,11 @@ var geminiStaticOptionGroups = acp.StaticSecondaryGroup(acp.ModeChannelPermissio
 // Registration supplies Gemini CLI's launch metadata and static mode catalog.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, NoCommaOrOuterSpace: true},
 		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI,
 		Plugin:       geminiProvider{},
 		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
 		Locator:      launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI]...),
 		OptionGroups: geminiStaticOptionGroups,
 		PermissionPresets: agent.PermissionPresets{

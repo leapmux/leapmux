@@ -140,12 +140,20 @@ type catalogPreparation struct {
 	groups    []*leapmuxv1.AvailableOptionGroup
 	marshaled string
 	write     bool
+	live      bool
 	status    *leapmuxv1.AgentStatusChange
 	event     *leapmuxv1.AgentEvent
 }
 
 // buildStatusChange samples every configured callback without retained service locks.
 func (sink *agentOutputSink) buildStatusChange(row db.Agent, status leapmuxv1.AgentStatus, sessionID string) *leapmuxv1.AgentStatusChange {
+	change, _ := sink.buildStatusChangeWithLive(row, status, sessionID)
+	return change
+}
+
+// buildStatusChangeWithLive builds the status change and reports whether its
+// option groups came from a live running provider sample.
+func (sink *agentOutputSink) buildStatusChangeWithLive(row db.Agent, status leapmuxv1.AgentStatus, sessionID string) (*leapmuxv1.AgentStatusChange, bool) {
 	// A close can stop the process before it stores ClosedAt.
 	// The root's close admission covers that interval and prevents a late active status.
 	if status == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE &&
@@ -158,12 +166,13 @@ func (sink *agentOutputSink) buildStatusChange(row db.Agent, status leapmuxv1.Ag
 	if sink.h.queuedInputDispatch != nil {
 		dispatch = sink.h.queuedInputDispatch(&row, status == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE)
 	}
+	groups, live := optionGroupsViewWithLive(sink.h.agents, &row, nil)
 	return &leapmuxv1.AgentStatusChange{
 		Status: status, AgentSessionId: sessionID, ResumeHandle: row.ResumeHandle,
 		GitStatus: gitutil.GetGitStatus(bgCtx(), row.WorkingDir), AgentProvider: sink.agentProvider,
-		OptionGroups:        optionGroupsView(sink.h.agents, &row, nil),
+		OptionGroups:        groups,
 		QueuedInputDispatch: dispatch,
-	}
+	}, live
 }
 
 func cloneCatalogGroups(groups []*leapmuxv1.AvailableOptionGroup) []*leapmuxv1.AvailableOptionGroup {
@@ -196,14 +205,17 @@ func (sink *agentOutputSink) prepareCatalog(request catalogRequest, row db.Agent
 		if request.useRowSession {
 			sessionID = row.AgentSessionID
 		}
-		prepared.status = sink.buildStatusChange(payloadRow, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, sessionID)
-		prepared.status = proto.Clone(prepared.status).(*leapmuxv1.AgentStatusChange)
+		status, live := sink.buildStatusChangeWithLive(payloadRow, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, sessionID)
+		prepared.status = proto.Clone(status).(*leapmuxv1.AgentStatusChange)
 		prepared.groups = prepared.status.OptionGroups
+		prepared.live = live
 	case catalogConfirmation:
 		current := resolveProviderDefaults(sink.h.agents.Registry(), parseOptions(row.Options), row.AgentProvider)
 		prepared.groups = cloneCatalogGroups(overlayOptionGroupCurrents(sink.h.agents.LiveOptionGroups(sink.agentID, row.AgentProvider), current))
+		prepared.live = true
 	case catalogExplicit:
 		prepared.groups = cloneCatalogGroups(request.groups)
+		prepared.live = true
 	}
 	prepared.write = !request.startup && len(prepared.groups) > 0 && !optionGroupsEqual(parseOptionGroups(row.OptionGroups), prepared.groups)
 	if request.kind == catalogConfirmation && prepared.write {
@@ -345,6 +357,9 @@ func (sink *agentOutputSink) runCatalogOperation(operation *catalogOperation, re
 			continue
 		}
 		if result == catalogAdmitted {
+			if prepared.write && prepared.live && !prepared.row.ParentAgentID.Valid && sink.h.agents != nil {
+				recordProviderOptionCatalog(bgCtx(), sink.h.queries, sink.h.agents.Registry(), prepared.row.AgentProvider, prepared.groups)
+			}
 			return prepared.status
 		}
 		return nil

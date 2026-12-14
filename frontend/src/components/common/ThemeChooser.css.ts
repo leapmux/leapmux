@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { breakpoints } from '~/styles/tokens'
+import { compactControlHeight } from './CompactControl.css'
 
 export const row = style({
   display: 'flex',
@@ -12,6 +13,9 @@ export const row = style({
   selectors: {
     '&[data-align="center"]': {
       justifyContent: 'center',
+    },
+    '&[data-compact="true"]': {
+      gap: 'var(--space-2)',
     },
   },
 })
@@ -54,6 +58,15 @@ export const trigger = style({
       opacity: 0.55,
     },
   },
+})
+
+/** Compact trigger metrics matching the quiet footer utility bar. */
+export const triggerCompact = style({
+  gap: 'var(--space-1)',
+  padding: 'var(--space-1) var(--space-2)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 'var(--leading-normal)',
+  minHeight: compactControlHeight,
 })
 
 /** The trigger's name. Clipped rather than wrapped, so the row stays one line. */

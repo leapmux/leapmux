@@ -584,7 +584,6 @@ describe('resumePickerScenario', () => {
       ])
       expect(picker.events).toContain(`reopened:${STORED_SESSION}:${KEEPER_ID},${SUBJECT_ID}`)
     })
-
     it('passes the stated session list to the picker', async () => {
       await run({ sessionList: 'sole-session' })
       expect(picker.reopens).toEqual([

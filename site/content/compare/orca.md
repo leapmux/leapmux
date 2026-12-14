@@ -10,9 +10,9 @@ The statements about Orca on this page describe what its site and documentation 
 
 ## The main difference
 
-Orca is a desktop app first. It adds a phone app, bots that take jobs from Slack, Linear, and GitHub, an embedded browser, and plugins.
+Orca is a desktop app first. It adds native phone apps, a paired web client, bots that take jobs from Slack, Linear, and GitHub, a Monaco editor with inline diff annotations, mobile emulators, and a plugin marketplace.
 
-LeapMux is a server and a web interface first. Its relay forwards end-to-end encrypted traffic that it cannot read, the machines that run agents open no inbound port, and the same interface runs in the desktop app and in any browser.
+LeapMux is a self-hosted server and web interface first. Its relay forwards post-quantum end-to-end encrypted traffic that it cannot read, the machines that run agents open no inbound port, and the full workspace — including Worker-hosted Chromium browser tabs and versioned interactive artifacts — runs identically in the desktop app and in any browser.
 
 ## How the concepts map
 
@@ -20,18 +20,18 @@ LeapMux is a server and a web interface first. Its relay forwards end-to-end enc
 
 ## Choose Orca when
 
-- You want a native phone app. LeapMux has none, and its interface works in a phone browser.
-- You want bots that start work from a Slack message, a Linear issue, or a GitHub issue.
-- You want an embedded browser that your agents drive, or a plugin system.
+- You want native iOS and Android apps with push notifications and dictation. LeapMux has no native phone app, and its interface works in a phone browser.
+- You want bots that start work from a Slack message, a Linear issue, a GitHub issue, or a schedule.
+- You want a built-in Monaco code editor, line-level diff annotations, mobile emulators, or a plugin marketplace.
 - You need an open-source license. Orca uses the MIT license, and LeapMux is source-available under FSL-1.1-ALv2.
 - You want a released product with a large user community. LeapMux is pre-release software.
 
 ## Choose LeapMux when
 
-- You want to host the relay yourself, and you want a relay that cannot read your chats, your terminal output, or your files.
-- Your agents run on a devbox or a GPU server behind NAT, and you want no open inbound port on it.
-- You want the full interface in a browser, with nothing to install on the machine that you sit at.
-- You want one chat interface for {{< agent-provider-count >}} agents, with a support matrix that an automated test suite produces.
+- You want to host the relay yourself with no vendor account, no telemetry, and a hybrid post-quantum end-to-end encrypted channel. Orca's mobile relay and bots route through Orca Cloud.
+- Your agents run on a headless devbox or GPU server behind NAT, and you want full browser access (including Worker-hosted Chromium browser tabs) with nothing installed on the machine that you sit at.
+- You want new sessions to start in a safe approval mode by default. Orca launches most agents in full-access (`yolo`) mode by default.
+- You want one chat interface for {{< agent-provider-count >}} agents with an automated end-to-end test matrix, plus versioned interactive artifacts.
 - You want several people on one relay server, each with private workspaces and their own sign-in.
 
 ## Move from Orca

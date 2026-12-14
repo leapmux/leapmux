@@ -1,10 +1,10 @@
 import type { JSX } from 'solid-js'
 import FilePlus from 'lucide-solid/icons/file-plus'
-import { relativizePath } from '~/lib/paths'
 import { pluralize } from '~/lib/plural'
-import { toolInputPath, toolInputText } from '../../toolStyles.css'
+import { toolInputText } from '../../toolStyles.css'
 import { countLines } from '../collapse'
 import { fileChangeRenderer } from './fileChanges'
+import { ToolPath } from './titleParts'
 
 /** The "(N lines)" form a one-file write keeps: the file, and how much of it the call states. */
 export function renderWriteTitle(path: string | undefined, content: string | undefined, cwd?: string, homeDir?: string): JSX.Element | null {
@@ -18,7 +18,7 @@ export function renderWriteTitle(path: string | undefined, content: string | und
     : ''
   return (
     <>
-      <span class={toolInputPath}>{relativizePath(path, cwd, homeDir)}</span>
+      <ToolPath path={path} cwd={cwd} homeDir={homeDir} />
       <span class={toolInputText}>{lineStr}</span>
     </>
   )

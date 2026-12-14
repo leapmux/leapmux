@@ -1154,8 +1154,10 @@ describe('DropdownMenu size caps', () => {
 
   // A menu taller than the dialog it opens in reads as a second window over the
   // page rather than as the open form of a field inside it.
-  it('caps the height at the dialog that holds the trigger', () => {
-    const dialog = document.createElement('dialog')
+  it.each(['dialog', 'section'] as const)('caps the height at the enclosing %s and updates on resize', (tag) => {
+    const dialog = document.createElement(tag)
+    if (tag === 'section')
+      dialog.dataset.menuContainer = ''
     document.body.append(dialog)
     onTestFinished(() => dialog.remove())
 

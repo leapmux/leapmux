@@ -3,6 +3,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
+import { openLocalDraft } from './helpers/localDraft'
 import { loginViaToken, openWorkspace, tabById, tiles } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
@@ -65,7 +66,9 @@ test('closes a split tile and its child in the sibling tile while migrating an i
   await expect(tabById(page, parent.id)).toHaveAccessibleName('Split parent')
   await expect(tabById(page, child.id)).toHaveAccessibleName('Split child')
   await expect(tabById(page, survivor.id)).toHaveAccessibleName('Independent shell')
-  await page.locator(`[data-tile-id=${cssAttributeValue(parentTile)}]`).getByTestId('close-tile').click()
+  const sibling = page.locator(`[data-tile-id="${cssAttributeValue(siblingTile)}"]`)
+  const local = await openLocalDraft(page, 'Keep text on the sibling during cascade close', sibling)
+  await page.locator(`[data-tile-id="${cssAttributeValue(parentTile)}"]`).getByTestId('close-tile').click()
   const review = page.getByRole('dialog', { name: 'Close tabs' })
   await expect(review.getByText('Split child', { exact: true })).toBeVisible()
   await review.getByRole('button', { name: 'Close 2 tabs', exact: true }).click()
@@ -74,6 +77,7 @@ test('closes a split tile and its child in the sibling tile while migrating an i
   await expect(tabById(page, child.id)).toHaveCount(0)
   await expect(tiles(page)).toHaveCount(1)
   await expect(tabById(page, survivor.id)).toBeVisible()
+  await expect(local).toHaveCount(1)
   expect(await listTabs()).toEqual([
     expect.objectContaining({ id: survivor.id, tile_id: rootTile, parent_tab_id: '' }),
   ])

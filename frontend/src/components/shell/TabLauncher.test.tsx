@@ -1,0 +1,1524 @@
+// @vitest-environment jsdom
+import type { NewTabTarget } from './AppShellDialogs'
+import type { TabCreationOrigin } from './useTabCreation'
+import type { DraftTab, LaunchMode } from '~/stores/draftTabs.store'
+import type { AgentTab, Tab } from '~/stores/tab.types'
+import { create } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal, Show } from 'solid-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
+import { ConfirmDialog } from '~/components/common/ConfirmDialog'
+import { usePreferences } from '~/context/PreferencesContext'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
+import { AgentActivityState, AgentProvider, AgentStatus, AvailableAgentProviderSchema, ListAgentsResponseSchema, ListAvailableProvidersResponseSchema, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GetGitFileStatusResponseSchema, GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { ListTerminalsResponseSchema, OpenTerminalRequestSchema, OpenTerminalResponseSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { ChannelError } from '~/lib/channelError'
+import { formatShortcut } from '~/lib/shortcuts/display'
+import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
+import { deserializeDraftTabs, serializeDraftTabs } from '~/stores/draftTabs.persistence'
+import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
+import { createRepoGitStore } from '~/stores/repoGit.store'
+import { settle } from '~/test-support/async'
+import { withTestBridge } from '~/test-support/crdtBridge'
+import { menuOptionLabels, pickMenuValue } from '~/test-support/menu'
+import { withPreferences } from '~/test-support/preferencesProvider'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
+import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
+import { createTestTabStores } from '~/test-support/tabStores'
+import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
+import { LauncherFullViewOverlay } from './LauncherFullViewOverlay'
+import { formatLauncherSendHint } from './launcherHelpers'
+import { isCrampedTile, TabLauncher } from './TabLauncher'
+import { useLauncher } from './useLauncher'
+import * as UserMenuState from './UserMenuState'
+
+async function waitForPromptEditor(): Promise<HTMLElement> {
+  let el: HTMLElement | null = null
+  await waitFor(() => {
+    el = document.querySelector<HTMLElement>('[data-testid="launcher-editor"] .ProseMirror')
+    expect(el).not.toBeNull()
+  })
+  await settle()
+  return el!
+}
+
+vi.mock('~/stores/workerInfo.store', () => ({
+  workerInfoStore: {
+    fetchWorkerInfo: vi.fn(),
+    workerInfo: vi.fn(),
+    getOs: () => '',
+    getHomeDir: () => undefined,
+    getName: (id: string) => id,
+  },
+  shouldPrefetchOnline: () => false,
+  resetOnlinePrefetch: vi.fn(),
+}))
+
+afterEach(cleanup)
+
+function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], parentTabId?: string, online = true, targetSeed?: Pick<NewTabTarget, 'workerId' | 'workingDir' | 'shellStartDir'> & { forkId?: string }, multiTile = false) {
+  const [ready, setReady] = createSignal(true)
+  const [visible, setVisible] = createSignal(true)
+  const stores = createTestTabStores('ws-test')
+  const tileId = stores.layoutStore.firstLeafIdFor('ws-test')!
+  const layout = multiTile
+    ? {
+        ...stores.layoutStore,
+        tileOrderFor: (workspaceId: string) => workspaceId === 'ws-test'
+          ? [tileId, 'second-tile']
+          : stores.layoutStore.tileOrderFor(workspaceId),
+      }
+    : stores.layoutStore
+  const [tabs, setTabs] = createSignal(initialTabs)
+  const view = {
+    ...stores.view,
+    forWorkspace: initialTabs.length ? tabs : stores.view.forWorkspace,
+    getAgentTab: initialTabs.length
+      ? (id: string) => tabs().find((tab): tab is AgentTab => tab.id === id && tab.type === TabType.AGENT)
+      : stores.view.getAgentTab,
+  }
+  const openChildFile = vi.fn()
+  const repoGitStore = createRepoGitStore()
+  const drafts = createDraftTabStore()
+  const browser = vi.fn(async (_draft: DraftTab, _origin: TabCreationOrigin) => true)
+  const launcher = useLauncher({
+    metadata: stores.metadata,
+    drafts,
+    view,
+    selection: stores.selection,
+    layout,
+    activeWorkspace: () => 'ws-test',
+    writable: () => true,
+    ready,
+    retry: vi.fn(),
+    creation: createTestTabCreation(stores),
+    browser,
+    selectWorkspace: vi.fn(),
+    selectTab: vi.fn(),
+    openChildFile,
+    pins: createCheckoutPinsStore({
+      online: () => true,
+      visible: () => true,
+      repoGit: repoGitStore,
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+    }),
+  })
+  const seed = {
+    mode,
+    tileId,
+    workspaceId: 'ws-test',
+    workerId: 'host',
+    workingDir: '/checkout',
+    parentTabId,
+    ...targetSeed,
+    exact: targetSeed?.workingDir !== undefined,
+  }
+  const draft = mode === 'agent' && !parentTabId && !seed.forkId
+    ? drafts.empty(seed)
+    : drafts.openDraft(seed)
+  const [workers, setWorkers] = createSignal((online
+    ? ['host', 'network', 'offline']
+    : []).map(id => create(WorkerSchema, { id, online: id !== 'offline' })))
+  const target = {
+    workers,
+    sshGatewayWorkers: () => [],
+    loaded: () => true,
+    error: () => null,
+    refetch: vi.fn(),
+    openRegisterWorker: vi.fn(),
+    openConnectSsh: vi.fn(),
+  }
+  let capturedPrefs: ReturnType<typeof usePreferences> | undefined
+  const PrefsProbe = () => {
+    capturedPrefs = usePreferences()
+    return null
+  }
+  const panel = () => (
+    <>
+      <PrefsProbe />
+      <div data-testid="tab-bar" data-tab-bar-tile-id={tileId}>
+        <button type="button" role="tab" aria-selected="true">File</button>
+        <button type="button" data-testid="new-tab-button">New tab</button>
+      </div>
+      <Show when={visible() && drafts.get(draft.id)}>
+        <TabLauncher draft={draft} launcher={launcher} view={view} repoGitStore={repoGitStore} activity={() => undefined} />
+      </Show>
+      <LauncherFullViewOverlay launcher={launcher} view={view} repoGitStore={repoGitStore} activity={() => undefined} />
+      <Show when={launcher.confirmation()} keyed>
+        {request => (
+          <ConfirmDialog title="Confirm draft change" confirmLabel="Continue" onConfirm={() => launcher.answer(true)} onCancel={() => launcher.answer(false)}>
+            {request.message}
+          </ConfirmDialog>
+        )}
+      </Show>
+    </>
+  )
+  render(withPreferences(() => registry
+    ? <WorkerRegistryProvider registry={target}>{panel()}</WorkerRegistryProvider>
+    : panel()))
+  return {
+    draft,
+    setReady,
+    setVisible,
+    drafts,
+    browser,
+    launcher,
+    tileId,
+    openChildFile,
+    setTabs,
+    setWorkers,
+    workers,
+    refetch: target.refetch,
+    get prefs() {
+      return capturedPrefs!
+    },
+  }
+}
+
+describe('launcher lifetime', () => {
+  it('focuses the terminal launch button when configuration opens', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      shells: ['/bin/sh'],
+      defaultShell: '/bin/sh',
+    } as never)
+    setup('terminal')
+    await waitFor(() => expect(screen.getByTestId('launch-terminal')).toBeEnabled())
+    await waitFor(() => expect(screen.getByTestId('launch-terminal')).toHaveFocus())
+  }))
+
+  it('submits the checkout and separate shell starting folder after an exact Worker reconnects', () => withTestBridge(async (harness) => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      shells: ['/bin/sh'],
+      defaultShell: '/bin/sh',
+    } as never)
+    using _list = vi.spyOn(workerTerminal, 'listTerminals').mockResolvedValue(create(ListTerminalsResponseSchema))
+    const publisher = createCanonicalTabPublisher(harness)
+    using open = vi.spyOn(workerTerminal, 'openTerminal').mockImplementation(async (workerId, request) => {
+      const target = create(OpenTerminalRequestSchema, request).target
+      if (target.case !== 'creation')
+        throw new Error('Expected ordinary Terminal creation.')
+      return create(OpenTerminalResponseSchema, {
+        terminalId: target.value.tabId,
+        publication: publisher.publishCreation(TabType.TERMINAL, workerId, target.value),
+      })
+    })
+    const { draft, setWorkers } = setup('terminal', true, [], undefined, false, {
+      workerId: 'host',
+      workingDir: '/checkout',
+      shellStartDir: '/checkout/subfolder',
+    })
+    expect(draft.forms.terminal).toMatchObject({
+      workerId: 'host',
+      workingDir: '/checkout',
+      shellStartDir: '/checkout/subfolder',
+    })
+    expect(open).not.toHaveBeenCalled()
+    setWorkers([
+      create(WorkerSchema, { id: 'host', online: true }),
+    ])
+    const launch = await screen.findByRole('button', { name: 'Open terminal' })
+    await waitFor(() => expect(launch).toBeEnabled())
+    fireEvent.submit(launch.closest('form')!)
+    await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith('host', expect.objectContaining({
+      workingDir: '/checkout',
+      shellStartDir: '/checkout/subfolder',
+    }), expect.anything()))
+  }))
+
+  it('focuses an available Worker setup action when no Worker is online', () => withTestBridge(async () => {
+    setup('terminal', true, [], undefined, false)
+    await waitFor(() => expect(screen.getByTestId('worker-setup-register-worker')).toHaveFocus())
+  }))
+
+  it('opens File at top level using the seeded Worker after explicit correction', () => withTestBridge(async () => {
+    const original = {
+      type: TabType.TERMINAL,
+      id: 'parent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+    } as const
+    const { openChildFile, setTabs } = setup('agent', true, [original], original.id)
+    setTabs([])
+    await settle()
+    fireEvent.click(screen.getByRole('radio', { name: 'File' }))
+    const action = await screen.findByTestId('file-launch-action')
+    expect(action).toBeDisabled()
+    fireEvent.click(screen.getByRole('radio', { name: 'Top-level' }))
+    await waitFor(() => expect(action).toBeEnabled())
+    fireEvent.click(action)
+    expect(openChildFile).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'ws-test',
+      parentTabId: null,
+      workerId: 'host',
+      workingDir: '/checkout',
+    })
+  }))
+
+  it('corrects a moved parent in the File launcher and uses the replacement’s Worker and directory', () => withTestBridge(async () => {
+    const original = {
+      type: TabType.TERMINAL,
+      id: 'parent',
+      title: 'Original',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+    } as const
+    const replacement = {
+      ...original,
+      id: 'replacement',
+      title: 'Replacement',
+      workerId: 'network',
+      workingDir: '/replacement',
+    }
+    const { openChildFile, setTabs, launcher, draft } = setup('agent', true, [original, replacement], original.id)
+    expect(screen.queryByRole('radio', { name: 'Browser' })).not.toBeInTheDocument()
+    launcher.changeMode(draft, 'browser')
+    expect(draft.mode).toBe('agent')
+    fireEvent.click(screen.getByRole('radio', { name: 'File' }))
+    expect(openChildFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workerId: 'host', workingDir: '/checkout', parentTabId: original.id }))
+
+    openChildFile.mockClear()
+    setTabs([replacement])
+    await settle()
+    fireEvent.click(screen.getByRole('radio', { name: 'File' }))
+    expect(openChildFile).not.toHaveBeenCalled()
+    expect(await screen.findByTestId('file-launch-action')).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('The selected parent is unavailable.')
+    fireEvent.click(screen.getByRole('button', { name: 'Choose parent tab' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Replacement/ }))
+    const open = screen.getByRole('button', { name: 'Open file' })
+    await waitFor(() => expect(open).toBeEnabled())
+    fireEvent.click(open)
+    expect(openChildFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workerId: 'network', workingDir: '/replacement', parentTabId: replacement.id }))
+  }))
+
+  it.each([
+    { mode: 'agent', mounted: true },
+    { mode: 'terminal', mounted: true },
+    { mode: 'agent', mounted: false },
+    { mode: 'terminal', mounted: false },
+  ] as const)('keeps the $mode child placement unresolved through mode changes (mounted $mounted)', ({ mode, mounted }) => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      shells: ['/bin/sh'],
+      defaultShell: '/bin/sh',
+    } as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    const parent = {
+      type: TabType.TERMINAL,
+      id: 'parent',
+      title: 'Original',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+    } as const
+    const { setTabs, launcher, drafts, draft } = setup(mode, true, [parent])
+    drafts.edit(draft.id, { optionsOpen: true }, false)
+    await waitFor(() => expect(screen.getByTestId(`launch-${mode}`)).toBeEnabled())
+    fireEvent.click(screen.getByRole('radio', { name: 'Child tab' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose parent tab' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Original/ }))
+    await waitFor(() => expect(screen.getByTestId(`launch-${mode}`)).toBeEnabled())
+    if (!mounted)
+      launcher.changeMode(draft, 'browser')
+    setTabs([])
+    if (!mounted) {
+      launcher.changeMode(draft, mode)
+      drafts.edit(draft.id, { optionsOpen: true }, false)
+    }
+    expect(screen.getByText('The selected parent is unavailable. Choose another tab.')).toBeInTheDocument()
+    expect(screen.getByTestId(`launch-${mode}`)).toBeDisabled()
+
+    launcher.changeMode(draft, 'browser')
+    setTabs([parent])
+    launcher.changeMode(draft, mode)
+    drafts.edit(draft.id, { optionsOpen: true }, false)
+    expect(screen.getByRole('radio', { name: 'Child tab' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText('The selected parent is unavailable. Choose another tab.')).toBeInTheDocument()
+    expect(screen.getByTestId(`launch-${mode}`)).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Top-level' }))
+    await waitFor(() => expect(screen.getByTestId(`launch-${mode}`)).toBeEnabled())
+  }))
+
+  it('restores the Fork parent after remount and submits top-level after explicit correction', () => withTestBridge(async () => {
+    const source = {
+      type: TabType.AGENT,
+      id: 'source',
+      title: 'Source agent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    } as const
+    const alternate = {
+      type: TabType.TERMINAL,
+      id: 'alternate',
+      title: 'Alternate shell',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+    } as const
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using _source = vi.spyOn(workerAgent, 'listAgents').mockResolvedValue(create(ListAgentsResponseSchema, {
+      agents: [
+        {
+          id: source.id,
+          workerId: source.workerId,
+          agentProvider: source.agentProvider,
+          status: source.agentStatus,
+          activityState: AgentActivityState.IDLE,
+          supportsFork: true,
+        },
+      ],
+    }))
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('No agent needed for the placement assertion'))
+    const { draft, drafts, setVisible } = setup('agent', true, [source, alternate], undefined, true, { forkId: source.id })
+    drafts.edit(draft.id, { optionsOpen: true }, false)
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    fireEvent.click(screen.getByRole('radio', { name: 'Child tab' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Parent tab, Source agent' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Alternate shell/ }))
+
+    setVisible(false)
+    setVisible(true)
+    expect(screen.getByRole('radio', { name: 'Child tab' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('button', { name: 'Parent tab, Alternate shell' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Top-level' }))
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('launch-agent'))
+    await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+    expect(openAgent.mock.calls[0]?.[1]).toMatchObject({
+      creation: {
+        placement: { parentTabId: '' },
+      },
+    })
+  }))
+
+  it('keeps an explicit same-host route and raw URL after canceling and remounting Browser', () => withTestBridge(async () => {
+    const { drafts, draft, launcher, browser } = setup('agent')
+    drafts.edit(draft.id, { prompt: 'Keep these edits' })
+    launcher.changeMode(draft, 'browser')
+    await screen.findByTestId('new-browser-tab-network-trigger')
+    pickMenuValue('new-browser-tab-network', 'host')
+    fireEvent.input(screen.getByLabelText('URL'), {
+      target: { value: ' 5173 ' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+    expect(launcher.confirmation()?.message).toContain('discards')
+    launcher.answer(false)
+    expect(browser).not.toHaveBeenCalled()
+
+    launcher.changeMode(draft, 'agent')
+    launcher.changeMode(draft, 'browser')
+    expect(await screen.findByLabelText('URL')).toHaveValue(' 5173 ')
+    pickMenuValue('new-browser-tab-host', 'network')
+    launcher.answer(true)
+    expect(screen.getByTestId('new-browser-tab-network-trigger')).toHaveTextContent('host')
+    expect(draft.forms.browser.networkWorkerId).toBe('host')
+  }))
+
+  it.each(['host', 'network'] as const)('refuses Browser when its %s disconnects during confirmation', endpoint => withTestBridge(async () => {
+    const { drafts, draft, launcher, browser, setWorkers, workers } = setup('agent')
+    drafts.edit(draft.id, { prompt: 'Keep these edits' })
+    launcher.changeMode(draft, 'browser')
+    await screen.findByTestId('new-browser-tab-network-trigger')
+    pickMenuValue('new-browser-tab-network', 'network')
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+    expect(launcher.confirmation()?.message).toContain('discards')
+    setWorkers(workers().map(worker => worker.id === endpoint
+      ? { ...worker, online: false }
+      : worker))
+    launcher.answer(true)
+    expect(browser).not.toHaveBeenCalled()
+    expect(draft.phase).toBe('editing')
+    expect(screen.getByRole('alert')).toHaveTextContent(endpoint === 'host'
+      ? 'The Browser host is offline.'
+      : 'The Browser network Worker is offline.')
+  }))
+
+  it.each([
+    ['agent', 'worker'],
+    ['agent', 'path'],
+    ['terminal', 'worker'],
+    ['terminal', 'path'],
+  ] as const)('refuses a %s launch when its %s changes during confirmation', (mode, invalid) => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      shells: ['/bin/sh'],
+      defaultShell: '/bin/sh',
+    } as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('Unexpected agent launch'))
+    using openTerminal = vi.spyOn(workerTerminal, 'openTerminal').mockRejectedValue(new Error('Unexpected terminal launch'))
+    const { draft, drafts, launcher, workers, setWorkers } = setup('browser')
+    drafts.edit(draft.id, { url: '5173' })
+    launcher.changeMode(draft, mode)
+    const open = await screen.findByTestId(`launch-${mode}`)
+    await waitFor(() => expect(open).toBeEnabled())
+    fireEvent.click(open)
+    expect(launcher.confirmation()?.message).toContain('discards')
+
+    if (invalid === 'worker') {
+      setWorkers(workers().map(worker => worker.id === 'host'
+        ? { ...worker, online: false }
+        : worker))
+    }
+    else {
+      drafts.edit(draft.id, { workingDir: '' }, false)
+    }
+    launcher.answer(true)
+    await settle()
+
+    expect(openAgent).not.toHaveBeenCalled()
+    expect(openTerminal).not.toHaveBeenCalled()
+    expect(draft.phase).toBe('editing')
+    expect(draft.forms.browser.url).toBe('5173')
+    expect(screen.getByRole('alert')).toHaveTextContent(invalid === 'worker'
+      ? 'The selected Worker is offline.'
+      : 'The selected folders changed.')
+  }))
+
+  it('checks workspace access before retrying a frozen launch', () => withTestBridge(async () => {
+    const { draft, drafts, setReady } = setup('agent')
+    setReady(false)
+    const send = vi.fn(async () => true)
+    drafts.originFor(draft).onPrepared('pending', TabType.AGENT, 'host', send)
+    drafts.fail(draft.id, 'retry', false)
+    const retry = await screen.findByRole('button', { name: 'Retry same launch' })
+    expect(retry).toBeDisabled()
+    fireEvent.click(retry)
+    expect(send).not.toHaveBeenCalled()
+    setReady(true)
+    fireEvent.click(retry)
+    expect(send).toHaveBeenCalledOnce()
+    expect(retry).toBeDisabled()
+  }))
+
+  it('closes an edited explicit draft immediately on Escape and makes it undoable', () => withTestBridge(async () => {
+    const { draft, drafts, launcher } = setup('agent')
+    drafts.promote(draft.id)
+    drafts.edit(draft.id, { prompt: 'Unsaved prompt' })
+    const input = await waitForPromptEditor()
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    input.dispatchEvent(escape)
+    expect(drafts.get(draft.id)).toBeUndefined()
+    expect(launcher.hasUndoableDiscard()).toBe(true)
+    expect(escape.defaultPrevented).toBe(true)
+  }))
+
+  it.each([false, true])('returns focus to the File tab after keyboard close with edits %s', dirty => withTestBridge(async () => {
+    const { draft, drafts } = setup('agent')
+    drafts.promote(draft.id)
+    const prompt = await waitForPromptEditor()
+    expect(screen.getByRole('textbox', { name: 'Agent prompt' })).toBe(prompt)
+    if (dirty)
+      drafts.edit(draft.id, { prompt: 'Draft prompt' })
+    prompt.focus()
+
+    fireEvent.keyDown(prompt, { key: 'Escape' })
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'File' })).toHaveFocus())
+    expect(screen.queryByTestId('tab-launcher')).toBeNull()
+  }))
+
+  it('describes and retries distinct pending Agent and Terminal targets', () => withTestBridge(async () => {
+    const { draft: visible, drafts, tileId } = setup('agent')
+    drafts.edit(visible.id, { prompt: 'Another draft' })
+    const addPending = (mode: LaunchMode, type: TabType, shellStartDir = '') => {
+      const draft = drafts.openDraft({
+        mode,
+        workspaceId: 'ws-test',
+        tileId,
+        workerId: 'host',
+        workingDir: '/checkout',
+      })
+      drafts.edit(draft.id, { shellStartDir })
+      const retry = vi.fn(async () => false)
+      drafts.originFor(draft).onPrepared(draft.id, type, 'host', retry)
+      drafts.fail(draft.id, 'Connection lost', false)
+      drafts.closeDraft(draft.id)
+      return retry
+    }
+    const agent = addPending('agent', TabType.AGENT)
+    const firstShell = addPending('terminal', TabType.TERMINAL, '/checkout/first')
+    const secondShell = addPending('terminal', TabType.TERMINAL, '/checkout/second')
+    await settle()
+    const name = 'Retry same launch'
+    expect(screen.getAllByRole('button', { name })).toHaveLength(3)
+    const agentButton = screen.getByRole('button', { name, description: /Agent.*Worker: host.*\/checkout/ })
+    const firstButton = screen.getByRole('button', { name, description: /Terminal.*Shell starts in: \/checkout\/first/ })
+    const secondButton = screen.getByRole('button', { name, description: /Terminal.*Shell starts in: \/checkout\/second/ })
+
+    fireEvent.click(secondButton)
+    expect(secondShell).toHaveBeenCalledOnce()
+    expect(firstShell).not.toHaveBeenCalled()
+    expect(agent).not.toHaveBeenCalled()
+    fireEvent.click(firstButton)
+    expect(firstShell).toHaveBeenCalledOnce()
+    expect(agent).not.toHaveBeenCalled()
+    fireEvent.click(agentButton)
+    expect(agent).toHaveBeenCalledOnce()
+  }))
+
+  it('promotes a composing implicit draft without remounting the MarkdownEditor or dispatching Enter', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    const { draft, drafts, tileId } = setup('agent')
+    const input = await waitForPromptEditor()
+    const submit = vi.fn()
+    screen.getByTestId('launch-agent').addEventListener('click', submit)
+    expect(drafts.stripForTile(tileId, [])).toHaveLength(0)
+    fireEvent.compositionStart(input)
+    fireEvent.input(input)
+    drafts.edit(draft.id, { prompt: '한글' })
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true, isComposing: true })
+    expect(submit).not.toHaveBeenCalled()
+    fireEvent.compositionEnd(input)
+    expect(document.querySelector('[data-testid="launcher-editor"] .ProseMirror')).toBe(input)
+    expect(drafts.selected(tileId)).toBe(draft)
+    expect(draft.forms.agent.prompt).toBe('한글')
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+  }))
+
+  it('renders the utility footer only on the no-workspace welcome screen and hides TipOfTheDay on short workspace tiles', () => withTestBridge(async () => {
+    using openPrefs = vi.spyOn(UserMenuState, 'openPreferences').mockImplementation(() => {})
+    using setAbout = vi.spyOn(UserMenuState, 'setShowAboutDialog').mockImplementation(() => true)
+
+    // Workspace tile: no utility footer, TipOfTheDay shown on roomy tile.
+    setup('agent')
+    expect(screen.queryByTestId('launcher-footer')).toBeNull()
+    const workspaceTip = screen.getByTestId('launcher-tip')
+    expect(workspaceTip).toBeInTheDocument()
+    const tipLink = screen.getByTestId('launcher-tip-link')
+    expect(tipLink.getAttribute('href')).toMatch(/^https:\/\/leapmux\.dev\/docs\//)
+    expect(tipLink).toHaveAttribute('target', '_blank')
+    expect(tipLink).toHaveAttribute('rel', 'noopener noreferrer')
+    cleanup()
+
+    // Short workspace tile (< 520px height): hides TipOfTheDay too.
+    {
+      using _shortRect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+        width: 700,
+        height: 480,
+        top: 0,
+        left: 0,
+        right: 700,
+        bottom: 480,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+      setup('agent')
+      expect(screen.queryByTestId('launcher-footer')).toBeNull()
+      await waitFor(() => expect(screen.queryByTestId('launcher-tip')).toBeNull())
+      cleanup()
+    }
+
+    // No-workspace welcome screen: renders both TipOfTheDay and utility footer with ThemeChooser + links.
+    const stores = createTestTabStores('ws-test')
+    const repoGitStore = createRepoGitStore()
+    const drafts = createDraftTabStore()
+    const launcher = useLauncher({
+      metadata: stores.metadata,
+      drafts,
+      view: stores.view,
+      selection: stores.selection,
+      layout: stores.layoutStore,
+      activeWorkspace: () => null,
+      writable: () => true,
+      ready: () => true,
+      retry: vi.fn(),
+      creation: createTestTabCreation(stores),
+      browser: vi.fn(async () => true),
+      selectWorkspace: vi.fn(),
+      selectTab: vi.fn(),
+      openChildFile: vi.fn(),
+      pins: createCheckoutPinsStore({
+        online: () => true,
+        visible: () => true,
+        repoGit: repoGitStore,
+        retryablePinEdits: () => [],
+        retryPinEdit: vi.fn(),
+      }),
+    })
+    const welcomeDraft = launcher.welcomeDraft()
+    render(withPreferences(() => (
+      <TabLauncher draft={welcomeDraft} launcher={launcher} view={stores.view} repoGitStore={repoGitStore} activity={() => undefined} />
+    )))
+
+    const footer = screen.getByTestId('launcher-footer')
+    expect(footer).toBeInTheDocument()
+    expect(screen.getByTestId('theme-chooser')).toBeInTheDocument()
+    const welcomeTip = screen.getByTestId('launcher-tip')
+    expect(welcomeTip.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Appearance' }))
+    expect(openPrefs).toHaveBeenCalledWith('appearance')
+    fireEvent.click(screen.getByRole('button', { name: 'Dev tools' }))
+    expect(openPrefs).toHaveBeenCalledWith('devtools')
+    fireEvent.click(screen.getByRole('button', { name: 'About' }))
+    expect(setAbout).toHaveBeenCalledWith(true)
+    expect(screen.getByRole('link', { name: 'Homepage' })).toHaveAttribute('href', 'https://leapmux.dev/')
+    expect(screen.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/leapmux/leapmux')
+  }))
+
+  it('classifies cramped multi-tile panels without collapsing mobile phones or normal splits', () => {
+    expect(isCrampedTile(0, 0, 1440, 900)).toBe(false)
+    // Mobile phone (tile already fills viewport) stays on the responsive inline form.
+    expect(isCrampedTile(320, 600, 320, 650)).toBe(false)
+    expect(isCrampedTile(650, 260, 650, 320)).toBe(false)
+    // Roomy 2-column split and >= 440x420 2x2 grid stay inline.
+    expect(isCrampedTile(470, 820, 1440, 900)).toBe(false)
+    expect(isCrampedTile(440, 420, 1280, 720)).toBe(false)
+    // 3x2 (388x375), short 2x2 (585x375), or smaller tiles trigger compact / Full view.
+    expect(isCrampedTile(388, 375, 1440, 900)).toBe(true)
+    expect(isCrampedTile(585, 375, 1440, 900)).toBe(true)
+    expect(isCrampedTile(450, 200, 1440, 900)).toBe(true)
+    expect(isCrampedTile(260, 300, 1280, 720)).toBe(true)
+    expect(isCrampedTile(140, 80, 1280, 720)).toBe(true)
+  })
+
+  it('shows quick-start buttons on a cramped implicit tile and opens Full view on click', () => withTestBridge(async () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+    using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 280,
+      height: 180,
+      top: 0,
+      left: 0,
+      right: 280,
+      bottom: 180,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    try {
+      const { draft } = setup('agent', true, [], undefined, true, undefined, true)
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+      expect(screen.getByTestId('tab-launcher')).toHaveAttribute('data-full', 'false')
+      expect(screen.queryByTestId('launcher-footer')).toBeNull()
+
+      fireEvent.click(screen.getByTestId('launcher-quick-terminal'))
+      expect(draft.mode).toBe('terminal')
+      await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toHaveAttribute('data-launcher-overlay-open', 'true'))
+      expect(screen.getByTestId('tab-launcher')).toHaveAttribute('data-full', 'true')
+      expect(screen.queryByTestId('launcher-compact')).toBeNull()
+    }
+    finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
+  }))
+
+  it('auto-opens center-area Full view for an explicit draft in a cramped tile and closes via Exit full view', () => withTestBridge(async () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+    using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 150,
+      height: 90,
+      top: 0,
+      left: 0,
+      right: 150,
+      bottom: 90,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    try {
+      setup('terminal', true, [], undefined, true, undefined, true)
+      await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toHaveAttribute('data-launcher-overlay-open', 'true'))
+      expect(screen.getByTestId('tab-launcher')).toHaveAttribute('data-full', 'true')
+      expect(screen.queryByTestId('launcher-compact')).toBeNull()
+      expect(screen.getByTestId('launcher-full-view-close')).toHaveTextContent('Exit full view')
+
+      fireEvent.click(screen.getByTestId('launcher-full-view-close'))
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+      expect(screen.getByTestId('tab-launcher')).toHaveAttribute('data-full', 'false')
+      expect(screen.getByTestId('launcher-open-full')).toBeInTheDocument()
+    }
+    finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
+  }))
+
+  it('keeps an offline Browser unsubmitted without a registry', () => withTestBridge(() => {
+    const { browser } = setup('browser', false)
+    const open = screen.getByRole('button', { name: 'Open' })
+    expect(open).toBeDisabled()
+    fireEvent.click(open)
+    expect(browser).not.toHaveBeenCalled()
+  }))
+
+  it('uses only online endpoints and leaves a newer draft selected on late observation', () => withTestBridge(async () => {
+    const { draft, drafts, launcher, browser, tileId } = setup('browser')
+    await waitFor(() => expect(menuOptionLabels('new-browser-tab-network')).toEqual(['host', 'network']))
+    pickMenuValue('new-browser-tab-network', 'network')
+    fireEvent.input(screen.getByLabelText('URL'), {
+      target: { value: 'https://example.org/path' },
+    })
+    expect(browser).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+    expect(browser).toHaveBeenCalledOnce()
+    const [submitted, origin] = browser.mock.calls[0]!
+    expect(submitted.forms.browser).toMatchObject({
+      workerId: 'host',
+      networkWorkerId: 'network',
+      workingDir: '/checkout',
+      url: 'https://example.org/path',
+    })
+    expect(origin.draftOrigin?.tileId).toBe(tileId)
+    origin.draftOrigin!.onPrepared('pending', TabType.BROWSER, 'host', vi.fn())
+    launcher.close(draft)
+    expect(drafts.pending()).toHaveLength(1)
+    const next = launcher.open('browser', { workerId: 'network', workingDir: '/new' }, tileId)!
+    expect(origin.draftOrigin?.isCurrent()).toBe(false)
+    origin.onObserved?.()
+    expect(drafts.pending()).toEqual([])
+    expect(drafts.selected(tileId)).toBe(next)
+    expect(next.forms.browser.workingDir).toBe('/new')
+  }))
+
+  it('formats the Agent send hint per platform and updates live with the enterKeyMode preference', () => withTestBridge(async () => {
+    expect(formatLauncherSendHint(false, 'mac')).toBe('⌘⏎ to send · ⏎ for a new line')
+    expect(formatLauncherSendHint(true, 'mac')).toBe('⏎ to send · ⇧⏎ for a new line')
+    expect(formatLauncherSendHint(false, 'linux')).toBe('Ctrl+⏎ to send · ⏎ for a new line')
+    expect(formatLauncherSendHint(true, 'linux')).toBe('⏎ to send · Shift+⏎ for a new line')
+    expect(formatLauncherSendHint(false, 'windows')).toBe('Ctrl+⏎ to send · ⏎ for a new line')
+    expect(formatLauncherSendHint(true, 'windows')).toBe('⏎ to send · Shift+⏎ for a new line')
+
+    const { prefs } = setup('agent')
+    const hint = await screen.findByTestId('launcher-send-hint')
+    expect(hint.textContent).toBe(formatShortcut('$mod+Enter'))
+    expect(hint.textContent).not.toContain('Cmd / Ctrl')
+
+    prefs.setEnterKeyMode('enter-sends')
+    expect(hint.textContent).toBe(formatShortcut('Enter'))
+
+    prefs.setEnterKeyMode('cmd-enter-sends')
+    expect(hint.textContent).toBe(formatShortcut('$mod+Enter'))
+  }))
+
+  it('does not promote an untouched implicit draft when typing in a menu filter input', () => withTestBridge(async () => {
+    const { draft } = setup('agent')
+    expect(draft.implicit).toBe(true)
+    const filter = document.querySelector<HTMLInputElement>('[data-testid="loading-menu-filter"]')
+    expect(filter).not.toBeNull()
+    fireEvent.input(filter!, {
+      target: { value: 'hos' },
+    })
+    expect(draft.implicit).toBe(true)
+    expect(isDraftDirty(draft)).toBe(false)
+  }))
+
+  it('allows Escape and $mod+Enter while a hover tooltip popover is open, but blocks both when a menu popover is open', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new ChannelError('rpc', 'captured', { code: Code.InvalidArgument }))
+    const { draft, drafts } = setup('agent')
+    drafts.promote(draft.id)
+    const panel = screen.getByTestId('tab-launcher')
+    const editor = await waitForPromptEditor()
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+
+    const menuPopover = document.createElement('div')
+    menuPopover.setAttribute('popover', 'manual')
+    menuPopover.setAttribute('role', 'menu')
+    menuPopover.setAttribute('data-popover-open', '')
+    document.body.append(menuPopover)
+    try {
+      fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
+      await settle()
+      expect(openAgent).not.toHaveBeenCalled()
+      fireEvent.keyDown(panel, { key: 'Escape' })
+      expect(drafts.get(draft.id)).toBeDefined()
+    }
+    finally {
+      menuPopover.remove()
+    }
+
+    const tooltipPopover = document.createElement('div')
+    tooltipPopover.setAttribute('popover', 'manual')
+    tooltipPopover.setAttribute('role', 'tooltip')
+    tooltipPopover.setAttribute('data-popover-open', '')
+    document.body.append(tooltipPopover)
+    try {
+      fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
+      await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+      await settle()
+      fireEvent.keyDown(panel, { key: 'Escape' })
+      expect(drafts.get(draft.id)).toBeUndefined()
+    }
+    finally {
+      tooltipPopover.remove()
+    }
+  }))
+
+  it('resets IME composing state if the user switches mode before compositionEnd fires', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('captured'))
+    const { draft, drafts, launcher } = setup('agent')
+    const input = await waitForPromptEditor()
+    fireEvent.compositionStart(input)
+    launcher.changeMode(draft, 'browser')
+    await waitFor(() => expect(document.querySelector('[data-testid="launcher-editor"] .ProseMirror')).toBeNull())
+    launcher.changeMode(draft, 'agent')
+    const nextInput = await waitForPromptEditor()
+    expect(nextInput).not.toBe(input)
+    drafts.edit(draft.id, { prompt: 'Ready to send' })
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    const ev = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    nextInput.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+  }))
+
+  it.each(['cmd-enter-sends', 'enter-sends'] as const)('submits Agent once on $mod+Enter in %s mode without double-submit', mode => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('captured'))
+    const { prefs } = setup('agent')
+    prefs.setEnterKeyMode(mode)
+    const editor = await waitForPromptEditor()
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+  }))
+
+  it.each(['cmd-enter-sends', 'enter-sends'] as const)('submits Agent once in background on $mod+Alt+Enter in %s mode without double-submit', mode => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockImplementation(() => new Promise(() => {}) as never)
+    const { draft, drafts, prefs } = setup('agent')
+    prefs.setEnterKeyMode(mode)
+    drafts.edit(draft.id, { prompt: 'Background chord' })
+    const editor = await waitForPromptEditor()
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true, altKey: true })
+    await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+    await settle()
+    expect(openAgent).toHaveBeenCalledTimes(1)
+    expect(draft.phase).toBe('editing')
+    expect(draft.forms.agent.prompt).toBe('')
+    expect(drafts.pending().some(item => item.detached && item.id !== draft.id)).toBe(true)
+  }))
+
+  it('observes [data-launcher-center] ResizeObserver to toggle compact cramped mode only when canExpand is true', () => withTestBridge(async () => {
+    const previousResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const center = document.createElement('div')
+    center.setAttribute('data-launcher-center', '')
+    const tileHost = document.createElement('div')
+    center.append(tileHost)
+    document.body.append(center)
+    let centerSize = { width: 900, height: 800 }
+    const tileRect = { width: 388, height: 375 }
+    const makeRect = (s: { width: number, height: number }) => ({
+      width: s.width,
+      height: s.height,
+      top: 0,
+      left: 0,
+      right: s.width,
+      bottom: s.height,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    vi.spyOn(center, 'getBoundingClientRect').mockImplementation(() => makeRect(centerSize))
+    vi.spyOn(tileHost, 'getBoundingClientRect').mockImplementation(() => makeRect(tileRect))
+    try {
+      const drafts = createDraftTabStore()
+      const stores = createTestTabStores('ws-test')
+      const tileId = stores.layoutStore.firstLeafIdFor('ws-test')!
+      const draft = drafts.empty({ workspaceId: 'ws-test', tileId, mode: 'agent' })
+      const [canExpand, setCanExpand] = createSignal(true)
+      const [tileCount, setTileCount] = createSignal(2)
+      const repoGitStore = createRepoGitStore()
+      const creation = createTestTabCreation(stores)
+      const launcher = useLauncher({
+        metadata: stores.metadata,
+        drafts,
+        creation,
+        view: stores.view,
+        selection: stores.selection,
+        layout: {
+          ...stores.layoutStore,
+          focusedTileId: () => tileId,
+          setFocusedTile: vi.fn(),
+          tileOrderFor: () => (canExpand()
+            ? [tileId, 'tile-2']
+            : [tileId]),
+          tileCountForWorkspace: () => (canExpand()
+            ? tileCount()
+            : 1),
+          tiles: () => (canExpand()
+            ? [
+                { id: tileId },
+                { id: 'tile-2' },
+              ]
+            : [
+                { id: tileId },
+              ]),
+        } as never,
+        activeWorkspace: () => 'ws-test',
+        writable: () => true,
+        ready: () => true,
+        retry: vi.fn(),
+        browser: vi.fn(async () => false),
+        selectWorkspace: vi.fn(),
+        selectTab: vi.fn(),
+        openChildFile: vi.fn(),
+        pins: createCheckoutPinsStore({
+          online: () => true,
+          visible: () => true,
+          repoGit: repoGitStore,
+          retryablePinEdits: () => [],
+          retryPinEdit: vi.fn(),
+        }),
+      })
+      const workers = [
+        create(WorkerSchema, { id: 'host', online: true }),
+      ]
+      render(withPreferences(() => (
+        <WorkerRegistryProvider
+          registry={{
+            workers: () => workers,
+            sshGatewayWorkers: () => [],
+            loaded: () => true,
+            error: () => null,
+            refetch: vi.fn(),
+            openRegisterWorker: vi.fn(),
+            openConnectSsh: vi.fn(),
+          }}
+        >
+          <TabLauncher
+            draft={draft}
+            launcher={launcher}
+            view={stores.view}
+            repoGitStore={repoGitStore}
+            activity={() => undefined}
+          />
+        </WorkerRegistryProvider>
+      )), { container: tileHost })
+
+      await triggerResizeObserverFor(tileHost)
+      await triggerResizeObserverFor(center)
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+
+      // Shrinking [data-launcher-center] to match the tile (388x375) exits cramped mode because Full View gains no room.
+      centerSize = { width: 388, height: 375 }
+      await triggerResizeObserverFor(center)
+      await waitFor(() => expect(screen.queryByTestId('launcher-compact')).toBeNull())
+
+      // Re-expanding [data-launcher-center] restores cramped mode, then canExpand=false disables it again.
+      centerSize = { width: 900, height: 800 }
+      await triggerResizeObserverFor(center)
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+      setCanExpand(false)
+      setTileCount(1)
+      await waitFor(() => expect(screen.queryByTestId('launcher-compact')).toBeNull())
+    }
+    finally {
+      center.remove()
+      globalThis.ResizeObserver = previousResizeObserver
+    }
+  }))
+
+  it('submits Terminal and Browser on universal $mod+Enter', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      shells: ['/bin/sh'],
+      defaultShell: '/bin/sh',
+    } as never)
+    using openTerminal = vi.spyOn(workerTerminal, 'openTerminal').mockRejectedValue(new Error('captured'))
+    const term = setup('terminal')
+    await waitFor(() => expect(screen.getByTestId('launch-terminal')).toBeEnabled())
+    fireEvent.keyDown(screen.getByTestId('tab-launcher'), { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(openTerminal).toHaveBeenCalledOnce())
+    expect(term.draft.mode).toBe('terminal')
+    cleanup()
+
+    const { browser } = setup('browser')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toBeEnabled())
+    fireEvent.keyDown(screen.getByTestId('new-browser-tab-url'), { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(browser).toHaveBeenCalledOnce())
+  }))
+
+  it('keeps a read-only MarkdownEditor fallback with typed prompt text when a Fork source disappears', () => withTestBridge(async () => {
+    const source = {
+      type: TabType.AGENT,
+      id: 'source-gone',
+      title: 'Source agent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    } as const
+    const { draft, drafts, setTabs } = setup('agent', true, [source], undefined, true, { forkId: source.id })
+    drafts.edit(draft.id, { prompt: 'Copyable fork prompt' })
+    setTabs([])
+    expect(await screen.findByRole('alert')).toHaveTextContent('The source agent is no longer available in this workspace.')
+    const fallbackEditor = await waitForPromptEditor()
+    expect(fallbackEditor.textContent).toContain('Copyable fork prompt')
+    expect(fallbackEditor.getAttribute('contenteditable')).toBe('false')
+  }))
+
+  it('does not trap a single-tile workspace in compact mode when canExpand is false', () => withTestBridge(async () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+    using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 300,
+      height: 200,
+      top: 0,
+      left: 0,
+      right: 300,
+      bottom: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    try {
+      const { draft, launcher } = setup('agent')
+      expect(launcher.canExpand(draft)).toBe(false)
+      await settle()
+      expect(screen.queryByTestId('launcher-compact')).toBeNull()
+    }
+    finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
+  }))
+
+  it('renders a Close button in compact quick-mode view for an explicit tile draft', () => withTestBridge(async () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+    using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 280,
+      height: 180,
+      top: 0,
+      left: 0,
+      right: 280,
+      bottom: 180,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    try {
+      const { draft, drafts, launcher } = setup('terminal', true, [], undefined, true, undefined, true)
+      await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toHaveAttribute('data-launcher-overlay-open', 'true'))
+      launcher.collapse(draft.id)
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+      expect(screen.getByTestId('launcher-quick-agent')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+      expect(drafts.get(draft.id)).toBeUndefined()
+    }
+    finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
+  }))
+
+  it('switches top mode pills to icon-only with accessible labels at <= 460px tile width', () => withTestBridge(async () => {
+    using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 440,
+      height: 600,
+      top: 0,
+      left: 0,
+      right: 440,
+      bottom: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    setup('agent')
+    await waitFor(() => {
+      const agentRadio = screen.getByRole('radio', { name: 'Agent' })
+      expect(agentRadio.querySelector('svg')).not.toBeNull()
+      expect(agentRadio.textContent?.trim()).toBe('')
+    })
+    expect(screen.getByRole('radio', { name: 'Terminal' }).querySelector('svg')).not.toBeNull()
+    expect(screen.getByRole('radio', { name: 'Browser' }).querySelector('svg')).not.toBeNull()
+  }))
+
+  it('restores focus to the Agent prompt editor when a picker popover closes', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    setup('agent')
+    const editor = await waitForPromptEditor()
+    const workerTrigger = screen.getByTestId('worker-select-menu-trigger')
+    workerTrigger.focus()
+    fireEvent.click(workerTrigger)
+    const workerMenu = screen.getByTestId('worker-select-menu')
+    // Closing the popover (leaving focus on body or trigger) returns focus to the prompt editor.
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    workerMenu.hidePopover()
+    await waitFor(() => expect(editor.contains(document.activeElement) || document.activeElement === editor).toBe(true))
+  }))
+
+  it('clears dirty when switching Child tab back to Top-level while remembering the picked parent', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    const parentTab: Tab = {
+      type: TabType.AGENT,
+      id: 'parent-a',
+      title: 'Parent Alpha',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    }
+    const { draft, drafts } = setup('agent', true, [parentTab])
+    drafts.edit(draft.id, { optionsOpen: true }, false)
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Child tab' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose parent tab' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Parent Alpha/ }))
+    expect(isDraftDirty(draft)).toBe(true)
+    expect(draft.forms.agent.parent).toEqual({ placement: 'child', status: 'selected', tabId: 'parent-a' })
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Top-level' }))
+    expect(isDraftDirty(draft)).toBe(false)
+    expect(draft.forms.agent.parent).toEqual({ placement: 'top-level', lastParentTabId: 'parent-a' })
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Child tab' }))
+    expect(isDraftDirty(draft)).toBe(true)
+    expect(draft.forms.agent.parent).toEqual({ placement: 'child', status: 'selected', tabId: 'parent-a' })
+  }))
+
+  it('shows unavailable parent warning after reload when sharedParent was invalidated before persistence', () => withTestBridge(async () => {
+    const original: Tab = {
+      type: TabType.AGENT,
+      id: 'parent-orig',
+      title: 'Original parent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    }
+    const other: Tab = {
+      type: TabType.AGENT,
+      id: 'parent-other',
+      title: 'Other parent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    }
+    const { draft, drafts, setTabs } = setup('file', true, [original, other], original.id)
+    setTabs([other])
+    await waitFor(() => expect(draft.sharedParent).toEqual({ placement: 'child', status: 'unavailable' }))
+
+    const snapshot = serializeDraftTabs(drafts)
+    const restored = deserializeDraftTabs(snapshot)
+    cleanup()
+
+    const reloadedDrafts = createDraftTabStore()
+    reloadedDrafts.hydratePersisted(restored)
+    const reloaded = reloadedDrafts.get(draft.id)!
+    const stores = createTestTabStores('ws-test')
+    const reloadedView = {
+      ...stores.view,
+      forWorkspace: () => [other],
+    }
+    const launcher = useLauncher({
+      metadata: stores.metadata,
+      drafts: reloadedDrafts,
+      view: reloadedView,
+      selection: stores.selection,
+      layout: stores.layoutStore,
+      creation: createTestTabCreation(stores),
+      activeWorkspace: () => 'ws-test',
+      writable: () => true,
+      ready: () => true,
+      retry: vi.fn(),
+      pins: createCheckoutPinsStore({
+        online: () => true,
+        visible: () => true,
+        repoGit: createRepoGitStore(),
+        retryablePinEdits: () => [],
+        retryPinEdit: vi.fn(),
+      }),
+      selectWorkspace: vi.fn(),
+      selectTab: vi.fn(),
+      openChildFile: vi.fn(),
+      browser: vi.fn(async () => true),
+    })
+    render(withPreferences(() => (
+      <TabLauncher
+        launcher={launcher}
+        draft={reloaded}
+        view={reloadedView}
+        repoGitStore={createRepoGitStore()}
+        activity={() => undefined}
+      />
+    )))
+    expect(screen.getByRole('status')).toHaveTextContent('The selected parent is unavailable. Choose another tab.')
+    expect(launcher.blocked(reloaded)).toContain('The selected parent is unavailable.')
+  }))
+
+  it('refreshes workers, providers before the selected live catalog, and Git state on Agent draft refresh', () => withTestBridge(async () => {
+    const order: string[] = []
+    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockImplementation(async () => {
+      order.push('listAvailableProviders')
+      return create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          { provider: AgentProvider.CODEX, supportsCatalogRefresh: true },
+          { provider: AgentProvider.CLAUDE_CODE, supportsCatalogRefresh: true },
+        ],
+      })
+    })
+    using refreshCatalog = vi.spyOn(workerAgent, 'refreshProviderOptionCatalog').mockImplementation(async (_workerId, req) => {
+      order.push(`refreshCatalog:${req.provider}`)
+      return create(RefreshProviderOptionCatalogResponseSchema, {
+        provider: create(AvailableAgentProviderSchema, {
+          ...(req.provider !== undefined
+            ? { provider: req.provider }
+            : {}),
+          supportsCatalogRefresh: true,
+        }),
+      })
+    })
+    using getGitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
+      isGitRepo: true,
+      repoRoot: '/checkout',
+      mainWorktreeRoot: '/checkout',
+      repoDirName: 'checkout',
+      isRepoRoot: true,
+      currentBranch: 'main',
+      attachedBranch: 'main',
+    }))
+    using getGitFileStatus = vi.spyOn(workerGit, 'getGitFileStatus').mockResolvedValue(create(GetGitFileStatusResponseSchema, {
+      repoRoot: '/checkout',
+      files: [],
+    }))
+
+    const { draft, launcher, refetch } = setup('agent')
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(getGitInfo).toHaveBeenCalledTimes(1))
+
+    order.length = 0
+    refetch.mockClear()
+    listProviders.mockClear()
+    refreshCatalog.mockClear()
+    getGitInfo.mockClear()
+    getGitFileStatus.mockClear()
+
+    await launcher.refresh(draft.id)
+
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(getGitInfo).toHaveBeenCalledOnce()
+    expect(getGitFileStatus).toHaveBeenCalledOnce()
+    expect(order).toEqual(['listAvailableProviders', `refreshCatalog:${AgentProvider.CODEX}`])
+    expect(refreshCatalog).toHaveBeenCalledTimes(1)
+  }))
+
+  it('skips live catalog probe on refresh when the selected provider has supportsCatalogRefresh=false', () => withTestBridge(async () => {
+    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(
+      create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+        ],
+      }),
+    )
+    using refreshCatalog = vi.spyOn(workerAgent, 'refreshProviderOptionCatalog')
+
+    const { draft, launcher } = setup('agent')
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+    listProviders.mockClear()
+
+    await launcher.refresh(draft.id)
+
+    expect(listProviders).toHaveBeenCalledOnce()
+    expect(refreshCatalog).not.toHaveBeenCalled()
+  }))
+
+  it('refreshes workers, shells, and Git state on Terminal draft refresh', () => withTestBridge(async () => {
+    using listShells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      $typeName: 'leapmux.v1.ListAvailableShellsResponse',
+      shells: ['/bin/zsh', '/bin/bash'],
+      defaultShell: '/bin/zsh',
+    })
+    using getGitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {}))
+
+    const { draft, launcher, refetch } = setup('terminal')
+    await waitFor(() => expect(listShells).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(getGitInfo).toHaveBeenCalledTimes(1))
+
+    refetch.mockClear()
+    listShells.mockClear()
+    getGitInfo.mockClear()
+
+    await launcher.refresh(draft.id)
+
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(listShells).toHaveBeenCalledOnce()
+    expect(getGitInfo).toHaveBeenCalledOnce()
+  }))
+
+  it('shows refreshing state on the header button and deduplicates concurrent refreshes', () => withTestBridge(async () => {
+    let resolveProviders!: () => void
+    let callCount = 0
+    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockImplementation(() => {
+      callCount += 1
+      const response = create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+        ],
+      })
+      if (callCount === 1)
+        return Promise.resolve(response)
+      return new Promise((resolve) => {
+        resolveProviders = () => resolve(response)
+      })
+    })
+    using _gitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {}))
+
+    const { draft, launcher } = setup('agent')
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+
+    const button = screen.getByTestId('launcher-refresh')
+    expect(button).not.toHaveAttribute('data-refreshing', 'true')
+
+    fireEvent.click(button)
+    await waitFor(() => expect(button).toHaveAttribute('data-refreshing', 'true'))
+
+    // Second refresh while in flight returns the same promise and does not trigger another scan.
+    const second = launcher.refresh(draft.id)
+    expect(listProviders).toHaveBeenCalledTimes(2)
+
+    resolveProviders()
+    await second
+    await waitFor(() => expect(button).not.toHaveAttribute('data-refreshing', 'true'))
+  }))
+
+  it('disables refresh when draft is not editing and hands refresh ownership to Full view overlay cleanly', () => withTestBridge(async () => {
+    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(
+      create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+        ],
+      }),
+    )
+    using _gitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {}))
+
+    const { draft, drafts, launcher, refetch } = setup('agent', true, [], undefined, true, undefined, true)
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+
+    // Non-editing phase: button is disabled and launcher.refresh is a no-op.
+    drafts.update(draft.id, { phase: 'sending' })
+    const button = screen.getByTestId('launcher-refresh')
+    expect(button).toBeDisabled()
+    refetch.mockClear()
+    listProviders.mockClear()
+    await launcher.refresh(draft.id)
+    expect(refetch).not.toHaveBeenCalled()
+    expect(listProviders).not.toHaveBeenCalled()
+
+    // Restoring editing + expanding into Full view transfers refresh ownership cleanly.
+    drafts.update(draft.id, { phase: 'editing' })
+    launcher.expand(draft.id)
+    await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+    refetch.mockClear()
+    listProviders.mockClear()
+
+    await launcher.refresh(draft.id)
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(listProviders).toHaveBeenCalledOnce()
+
+    // Collapsing back restores tile refresh ownership.
+    launcher.collapse(draft.id)
+    await waitFor(() => expect(screen.getByTestId('tab-launcher')).toBeInTheDocument())
+    refetch.mockClear()
+    listProviders.mockClear()
+
+    await launcher.refresh(draft.id)
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(listProviders).toHaveBeenCalledOnce()
+  }))
+
+  it('invalidates an in-flight refresh when switching launcher modes so the new mode refreshes immediately', () => withTestBridge(async () => {
+    let resolveProviders!: () => void
+    let callCount = 0
+    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockImplementation(() => {
+      callCount += 1
+      const response = create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+        ],
+      })
+      if (callCount === 1)
+        return Promise.resolve(response)
+      return new Promise((resolve) => {
+        resolveProviders = () => resolve(response)
+      })
+    })
+    using listShells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      $typeName: 'leapmux.v1.ListAvailableShellsResponse',
+      shells: ['/bin/zsh'],
+      defaultShell: '/bin/zsh',
+    })
+    using _gitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {}))
+
+    const { draft, drafts, launcher } = setup('agent')
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+
+    const staleRefresh = launcher.refresh(draft.id)
+    await waitFor(() => expect(screen.getByTestId('launcher-refresh')).toHaveAttribute('data-refreshing', 'true'))
+
+    // Switch mode while the Agent refresh is still pending: refreshing clears immediately.
+    drafts.update(draft.id, { mode: 'terminal' })
+    await waitFor(() => expect(screen.getByTestId('launcher-refresh')).not.toHaveAttribute('data-refreshing', 'true'))
+    await waitFor(() => expect(listShells).toHaveBeenCalledTimes(1))
+
+    // Terminal mode can refresh right away without being blocked by the stale Agent promise.
+    listShells.mockClear()
+    await launcher.refresh(draft.id)
+    expect(listShells).toHaveBeenCalledOnce()
+
+    // Stale Agent promise resolving afterward does not disturb the new mode's state.
+    resolveProviders()
+    await staleRefresh
+    expect(screen.getByTestId('launcher-refresh')).not.toHaveAttribute('data-refreshing', 'true')
+  }))
+})

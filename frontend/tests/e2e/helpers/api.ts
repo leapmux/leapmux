@@ -987,8 +987,8 @@ export async function deleteWorkspaceViaAPI(
 export async function listWorkspacesViaAPI(
   hubUrl: string,
   cookie: string,
-): Promise<{ id: string }[]> {
-  const data = await callHub<{ workspaces?: Array<{ id: string }> }>(
+): Promise<{ id: string, title: string }[]> {
+  const data = await callHub<{ workspaces?: Array<{ id: string, title: string }> }>(
     hubUrl,
     'WorkspaceService/ListWorkspaces',
     {},

@@ -253,10 +253,12 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
 
   it('stops automatic retries on fatal refusal', async () => {
     const waiting = vi.fn()
+    const onDisconnected = vi.fn()
     const sub = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: vi.fn(),
       onRetryWaitChange: waiting,
+      onDisconnected,
     })
     await tick(0)
     vi.mocked(channelManager.fatalCloseInfo).mockReturnValue({} as never)
@@ -266,6 +268,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
       sub.reconnectNow()
       await tick(249)
       expect(streams).toHaveLength(1)
+      expect(onDisconnected).toHaveBeenCalledOnce()
       expect(waiting).not.toHaveBeenCalled()
       await tick(1)
       expect(streams).toHaveLength(1)
@@ -274,6 +277,34 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
       sub.close()
       vi.mocked(channelManager.fatalCloseInfo).mockReturnValue(null)
     }
+  })
+
+  it.each(['end', 'error'])('notifies the caller of a stream %s before reconnecting', async (failure) => {
+    const lifecycle: string[] = []
+    const callbacks = {
+      workerId: 'w',
+      onTabRenamed: () => {},
+      onSubscribed: () => lifecycle.push('subscribed'),
+      onDisconnected: () => lifecycle.push('disconnected'),
+    }
+    const { close: stop } = openWorkerPrivateEventStream(callbacks)
+    try {
+      await tick(0)
+      if (failure === 'error')
+        streamAt(0).emitError(new Error('dropped'))
+      else
+        streamAt(0).emitEnd()
+      await tick(249)
+      expect(lifecycle).toEqual(['subscribed', 'disconnected'])
+      expect(stream).toHaveBeenCalledOnce()
+      await tick(1)
+      expect(lifecycle).toEqual(['subscribed', 'disconnected', 'subscribed'])
+    }
+    finally {
+      stop()
+    }
+    await tick(0)
+    expect(lifecycle).toEqual(['subscribed', 'disconnected', 'subscribed'])
   })
 
   it('backs off exponentially on repeated failures and resets after the healthy window', async () => {

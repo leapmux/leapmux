@@ -8,6 +8,7 @@ import { createLogger } from '~/lib/logger'
 const log = createLogger('useDeleteBranchInspect')
 
 export interface UseDeleteBranchInspectArgs {
+  checkoutPinId?: string | undefined
   workerId: string
   gitToplevel: string
   /**
@@ -39,6 +40,9 @@ export function useDeleteBranchInspect(args: UseDeleteBranchInspectArgs): Delete
   const fetcher = createGuardedFetch<void, InspectBranchDeletionResponse>({
     fetch: (_args, signal) => workerGit.inspectBranchDeletion(args.workerId, {
       path: args.gitToplevel,
+      ...(args.checkoutPinId
+        ? { checkoutPinId: args.checkoutPinId }
+        : {}),
       prepareWorktreeRemoval: true,
     }, { signal }),
     applySuccess: resp => setInfo(resp),

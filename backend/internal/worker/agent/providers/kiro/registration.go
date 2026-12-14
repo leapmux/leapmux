@@ -40,6 +40,7 @@ func Registration() agent.Registration {
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO,
 		Plugin:        kiroProvider{},
 		Start:         Start,
+		ProbeCatalog:  ProbeCatalog,
 		Locator:       kiroLocator,
 		// Kiro lists its models from the account's catalog, so the session is
 		// the only source of the catalog.

@@ -101,10 +101,11 @@ func agentDirSpec() agentdir.Spec {
 // agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP,
-		Plugin:   ampProvider{},
-		Start:    Start,
-		Locator:  ampLocator,
+		Provider:          leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP,
+		Plugin:            ampProvider{},
+		Start:             Start,
+		StaticCatalogOnly: true,
+		Locator:           ampLocator,
 		// No catalog. Amp picks the model from the mode, on its server, and its
 		// stream states no model. The `--model` flag is hidden and needs an account
 		// feature, so LeapMux offers none.

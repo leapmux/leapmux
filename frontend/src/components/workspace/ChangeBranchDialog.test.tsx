@@ -131,7 +131,7 @@ function renderDialog(overrides?: Partial<Parameters<typeof ChangeBranchDialog>[
 // The seed renders the form before InspectBranchChange resolves. This helper
 // waits for the Switch to branch radio to appear; it does not wait for the branch list.
 async function awaitFormReady() {
-  await waitFor(() => expect(screen.getByText('Switch to branch')).toBeInTheDocument())
+  await waitFor(() => expect(screen.getByRole('radio', { name: 'Switch to branch' })).toBeInTheDocument())
 }
 
 describe('ChangeBranchDialog', () => {
@@ -155,9 +155,9 @@ describe('ChangeBranchDialog', () => {
   it('renders the three modes', async () => {
     renderDialog()
     await awaitFormReady()
-    expect(screen.getByText('Switch to branch')).toBeInTheDocument()
-    expect(screen.getByText('Create new branch')).toBeInTheDocument()
-    expect(screen.getByText('Create new worktree')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Switch to branch' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Create new branch' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Create new worktree' })).toBeInTheDocument()
   })
 
   // The branch context menu offers one item per mode, so the item the user
@@ -170,11 +170,9 @@ describe('ChangeBranchDialog', () => {
       ['Create new worktree', GitMode.CreateWorktree],
     ] as const
 
-    /** The radio of the mode row labelled `label`. */
-    function radioFor(label: string): HTMLInputElement {
-      const row = screen.getByText(label).closest('label')
-      expect(row).not.toBeNull()
-      return row!.querySelector('input[type="radio"]') as HTMLInputElement
+    /** The radio of the mode pill labelled `label`. */
+    function radioFor(label: string): HTMLElement {
+      return screen.getByRole('radio', { name: label })
     }
 
     for (const [label, mode] of cases) {
@@ -182,9 +180,9 @@ describe('ChangeBranchDialog', () => {
         renderDialog({ initialMode: mode })
         await awaitFormReady()
 
-        expect(radioFor(label).checked).toBe(true)
+        expect(radioFor(label)).toBeChecked()
         for (const [other] of cases.filter(([l]) => l !== label))
-          expect(radioFor(other).checked).toBe(false)
+          expect(radioFor(other)).not.toBeChecked()
       })
     }
 
@@ -239,8 +237,8 @@ describe('ChangeBranchDialog', () => {
     vi.mocked(workerGit.inspectBranchChange).mockReturnValue(new Promise<never>(() => {})) // probe held pending
     renderDialog({ branchName: 'main' })
     // No await needed: the seed controls showGitOptions synchronously.
-    expect(screen.getByText('Switch to branch')).toBeInTheDocument()
-    expect(screen.getByText('Create new branch')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Switch to branch' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Create new branch' })).toBeInTheDocument()
     // BranchSelect shows the loading placeholder until the inspect
     // resolves (no separate ListGitBranches fetcher exists for the
     // preloaded-branches path). Asserted on the TRIGGER, because the menu also
@@ -263,7 +261,7 @@ describe('ChangeBranchDialog', () => {
       new Promise((resolve) => { resolveInspect = resolve }),
     )
     renderDialog({ branchName: 'main' })
-    expect(screen.getByText('Switch to branch')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Switch to branch' })).toBeInTheDocument()
     // Resolve the RPC. The branches list now includes 'main'; with the
     // seeded currentBranch='main' the picker shows "main (current)".
     resolveInspect({
@@ -275,7 +273,7 @@ describe('ChangeBranchDialog', () => {
       attachedBranch: 'main',
       branches,
     } as Awaited<ReturnType<typeof workerGit.inspectBranchChange>>)
-    fireEvent.click(screen.getByText('Create new branch'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new branch' }))
     await waitFor(() => {
       expect(menuOptions('branch-select-menu')).toContain('main (current)')
     })
@@ -286,7 +284,7 @@ describe('ChangeBranchDialog', () => {
     await awaitFormReady()
     // Switch into create-branch mode; its Base Branch picker passes
     // showCurrent so the currently-checked-out branch is suffixed.
-    fireEvent.click(screen.getByText('Create new branch'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new branch' }))
     await waitFor(() => {
       expect(menuOptions('branch-select-menu')).toContain('feature (current)')
     })
@@ -299,8 +297,8 @@ describe('ChangeBranchDialog', () => {
     expect(apply.disabled).toBe(true)
   })
 
-  it('switch-branch: calls checkoutBranch with picked branch and closes', async () => {
-    const props = renderDialog()
+  it('switch-branch: calls checkoutBranch with picked branch and closes using the captured pin', async () => {
+    const props = renderDialog({ checkoutPinId: 'captured-pin' })
     await awaitFormReady()
     pickMenuValue('branch-select-menu', 'main')
 
@@ -311,6 +309,7 @@ describe('ChangeBranchDialog', () => {
     expect(vi.mocked(workerGit.checkoutBranch).mock.calls[0]?.[0]).toBe('w1')
     expect(vi.mocked(workerGit.checkoutBranch).mock.calls[0]?.[1]).toMatchObject({
       path: '/repo',
+      checkoutPinId: 'captured-pin',
       branch: 'refs/heads/main',
     })
     await waitFor(() => expect(props.onBranchChanged).toHaveBeenCalled())
@@ -366,7 +365,7 @@ describe('ChangeBranchDialog', () => {
   it('create-branch: fires onBranchChanged with the new branch name', async () => {
     const props = renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new branch'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new branch' }))
     const input = screen.getByPlaceholderText('feature-branch') as HTMLInputElement
     fireEvent.input(input, {
       target: { value: 'shiny-new' },
@@ -377,11 +376,11 @@ describe('ChangeBranchDialog', () => {
     expect(props.onBranchChanged).toHaveBeenCalledWith('shiny-new')
   })
 
-  it('create-branch: calls createBranch with name and base', async () => {
-    const props = renderDialog()
+  it('create-branch: calls createBranch with name and base using the captured pin', async () => {
+    const props = renderDialog({ checkoutPinId: 'captured-pin' })
     await awaitFormReady()
 
-    fireEvent.click(screen.getByText('Create new branch'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new branch' }))
     const input = screen.getByPlaceholderText('feature-branch') as HTMLInputElement
     fireEvent.input(input, {
       target: { value: 'shiny-new' },
@@ -393,6 +392,7 @@ describe('ChangeBranchDialog', () => {
       newBranch: 'shiny-new',
       baseBranch: 'refs/heads/feature',
       path: '/repo',
+      checkoutPinId: 'captured-pin',
     })
     await waitFor(() => expect(props.onBranchChanged).toHaveBeenCalled())
   })
@@ -438,7 +438,7 @@ describe('ChangeBranchDialog', () => {
   it('create-branch: Apply disabled when name collides with an existing branch', async () => {
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new branch'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new branch' }))
     const input = screen.getByPlaceholderText('feature-branch') as HTMLInputElement
     fireEvent.input(input, {
       target: { value: 'main' },
@@ -448,7 +448,7 @@ describe('ChangeBranchDialog', () => {
     expect(screen.getByText('A branch with this name already exists')).toBeInTheDocument()
   })
 
-  it('worktree mode (agent): calls openAgent with a create_worktree setup', async () => {
+  it('worktree mode (agent): calls openAgent with a create_worktree setup using the captured pin', async () => {
     vi.mocked(workerAgent.openAgent).mockResolvedValue({
       $typeName: 'leapmux.v1.OpenAgentResponse',
       agent: {
@@ -458,9 +458,9 @@ describe('ChangeBranchDialog', () => {
       } as never,
     } as never)
 
-    const props = renderDialog()
+    const props = renderDialog({ checkoutPinId: 'captured-pin' })
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
     fireEvent.input(screen.getByPlaceholderText('feature-branch'), {
       target: { value: 'wt-feature' },
     })
@@ -472,6 +472,7 @@ describe('ChangeBranchDialog', () => {
     expect(vi.mocked(workerAgent.openAgent).mock.calls[0]?.[0]).toBe('w1')
     expect(vi.mocked(workerAgent.openAgent).mock.calls[0]?.[1]).toMatchObject({
       workingDir: '/repo',
+      checkoutPinId: 'captured-pin',
     })
     // The whole setup, so the typed name and the base branch reach the wire,
     // not only the mode.
@@ -492,7 +493,7 @@ describe('ChangeBranchDialog', () => {
       blockedReason: () => 'The workspace view is not ready yet.',
     })
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
 
     expect(await screen.findByTestId('new-tab-blocked-reason'))
       .toHaveTextContent(/not ready yet/i)
@@ -533,7 +534,7 @@ describe('ChangeBranchDialog', () => {
 
     const props = renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
 
     // Select Terminal in the Open as radio group.
     fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
@@ -629,7 +630,7 @@ describe('ChangeBranchDialog', () => {
   it('worktree mode: switching Open as → Terminal triggers shell listing', async () => {
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
     expect(workerTerminal.listAvailableShells).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
@@ -642,15 +643,15 @@ describe('ChangeBranchDialog', () => {
     // later selections on the same worker reuse it.
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
 
     fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
     await waitFor(() => expect(workerTerminal.listAvailableShells).toHaveBeenCalledTimes(1))
 
     // Toggle away (Agent → switch-branch path) and back to terminal.
     fireEvent.click(screen.getByRole('radio', { name: 'Agent' }))
-    fireEvent.click(screen.getByText('Switch to branch'))
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Switch to branch' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
     fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
 
     // Give any spurious refetch a chance to land before asserting.
@@ -662,7 +663,7 @@ describe('ChangeBranchDialog', () => {
   it('worktree mode: Branch name randomizer changes the input', async () => {
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
     const input = screen.getByPlaceholderText('feature-branch') as HTMLInputElement
     const before = input.value
     // RefreshButton: the closest button to the input is the randomizer.
@@ -681,7 +682,7 @@ describe('ChangeBranchDialog', () => {
     })
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
     fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
     await waitFor(() => expect(workerTerminal.listAvailableShells).toHaveBeenCalled())
     const apply = screen.getByRole('button', { name: 'Apply' }) as HTMLButtonElement
@@ -797,7 +798,7 @@ describe('ChangeBranchDialog title', () => {
   it('pre-fills an Agent title when the mode opens', async () => {
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
 
     expect(titleInput().value).toMatch(/^Agent [A-Z][A-Za-z]+$/)
   })
@@ -807,7 +808,7 @@ describe('ChangeBranchDialog title', () => {
   it('re-rolls the title to a Terminal name when Open as flips', async () => {
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
     expect(titleInput().value).toMatch(/^Agent /)
 
     fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
@@ -822,7 +823,7 @@ describe('ChangeBranchDialog title', () => {
   it('keeps a typed title when Open as flips', async () => {
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
 
     fireEvent.input(titleInput(), {
       target: { value: 'Auth fix' },
@@ -839,7 +840,7 @@ describe('ChangeBranchDialog title', () => {
 
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
     fireEvent.input(titleInput(), {
       target: { value: '  Auth   fix  ' },
     })
@@ -860,7 +861,7 @@ describe('ChangeBranchDialog title', () => {
 
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
     fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
     await waitFor(() => expect(workerTerminal.listAvailableShells).toHaveBeenCalled())
 
@@ -878,7 +879,7 @@ describe('ChangeBranchDialog title', () => {
   it('disables Apply and fires no RPC when the title is emptied', async () => {
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
 
     fireEvent.input(titleInput(), {
       target: { value: '   ' },
@@ -898,12 +899,12 @@ describe('ChangeBranchDialog title', () => {
   it('a switch-branch submit still arms after the title was emptied', async () => {
     renderDialog()
     await awaitFormReady()
-    fireEvent.click(screen.getByText('Create new worktree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Create new worktree' }))
     fireEvent.input(titleInput(), {
       target: { value: '' },
     })
 
-    fireEvent.click(screen.getByText('Switch to branch'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Switch to branch' }))
     pickMenuValue('branch-select-menu', 'main')
     const apply = screen.getByRole('button', { name: 'Apply' }) as HTMLButtonElement
     await waitFor(() => expect(apply.disabled).toBe(false))

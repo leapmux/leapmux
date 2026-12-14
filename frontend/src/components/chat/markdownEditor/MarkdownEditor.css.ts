@@ -309,8 +309,8 @@ export const editorSeparator = style({
   },
 })
 
-// Expanded state: the separator becomes visible.
-globalStyle(`${container}[data-expanded] ${editorSeparator}`, {
+// Expanded state: the separator becomes visible only when a bottom row exists.
+globalStyle(`${container}[data-expanded][data-footer] ${editorSeparator}`, {
   backgroundColor: 'var(--border)',
 })
 
@@ -360,7 +360,7 @@ globalStyle(`${container}[data-expanded] ${editorWrapper} .ProseMirror`, {
 // the editor line. A control request whose actions wrap to two lines (Claude's
 // ExitPlanMode puts a column of approval switches beside Approve) does exactly
 // that. The fallback covers the frames before the first measurement.
-globalStyle(`${container}[data-expanded] ${editorRow}`, {
+globalStyle(`${container}[data-expanded][data-footer] ${editorRow}`, {
   paddingBottom: 'calc(var(--editor-actions-h, var(--editor-btn-h)) + var(--space-1) * 3)',
 })
 

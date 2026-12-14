@@ -160,7 +160,8 @@ function stubProps(stores: Stores) {
     layoutStore: {},
     isActiveWorkspaceMutatable: () => true,
     activeWorkspace: () => null,
-    newAgentDialog: {},
+    isWorkerAvailableForLaunch: () => true,
+    openAgentDraft: vi.fn(),
     setNewAgentLoadingProvider: () => {},
     repoGitStore: createRepoGitStore(),
     releaseAgentComposerActionState: () => {},
@@ -187,10 +188,28 @@ describe('useAgentOperations settings reconciliation', () => {
   })
 
   it('snaps the optimistic account-default sentinel to the settled concrete model', async () => {
+    const roots = ['/checkout/z', '/checkout/a']
     const stores = seedAgent({
+      workingDir: '/checkout/primary',
+      additionalDirs: roots,
+      scratchId: '',
       optionValues: { model: 'opus[1m]', effort: 'xhigh', permissionMode: 'default' },
       optionGroups: opusCatalog(),
     })
+
+    const tileId = stores.view.getAgentTab('a1')!.tileId!
+    emitAddTab({
+      type: TabType.AGENT,
+      id: 'a2',
+      tileId,
+      position: 'b',
+      workerId: 'w1',
+    })
+    stores.metadata.patch('a2', {
+      additionalDirs: ['/other/root'],
+      optionValues: { model: 'haiku' },
+    })
+    stores.selection.setActiveById(TabType.AGENT, 'a2')
 
     // The worker relaunches without --model, the CLI resolves "default" to a concrete
     // Sonnet, and the RPC reply carries the settled options (model + the effort the
@@ -213,6 +232,16 @@ describe('useAgentOperations settings reconciliation', () => {
       },
     )
     const tab = stores.view.getAgentTab('a1')
+    expect(tab).toMatchObject({
+      workingDir: '/checkout/primary',
+      additionalDirs: roots,
+      scratchId: '',
+    })
+    expect(stores.view.getAgentTab('a2')).toMatchObject({
+      additionalDirs: ['/other/root'],
+      optionValues: { model: 'haiku' },
+    })
+    expect(updateAgentSettings).toHaveBeenCalledOnce()
     // Without the post-RPC reconciliation, the optimistic model would be frozen on
     // "default" (rendered as "Default (recommended)" with no effort group). It must
     // settle on the resolved concrete model instead.

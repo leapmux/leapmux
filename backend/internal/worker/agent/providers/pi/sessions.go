@@ -98,8 +98,8 @@ type piMessageRecord struct {
 
 // piStoredSessions is Pi's Provider.ListStoredSessions.
 func piStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
-	if workingDir == "" {
+	workingDir := q.WorkingDir
+	if strings.TrimSpace(workingDir) == "" {
 		return nil, nil
 	}
 	root := piSessionsRoot(q)

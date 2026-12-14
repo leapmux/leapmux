@@ -87,8 +87,8 @@ func qwenSanitizeCwd(cwd string) string {
 
 // qwenStoredSessions is Qwen's Provider.ListStoredSessions.
 func qwenStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
-	if workingDir == "" {
+	workingDir := q.WorkingDir
+	if strings.TrimSpace(workingDir) == "" {
 		return nil, nil
 	}
 	root := qwenRuntimeDir(q)
@@ -140,7 +140,7 @@ func readQwenSession(entry sessionstore.Entry, workingDir string) (agent.StoredS
 		head = head[:qwenHeadRecords]
 	}
 	var first qwenRecord
-	if json.Unmarshal(head[0], &first) != nil || !sessionstore.SameDir(strings.TrimSpace(first.Cwd), workingDir) {
+	if json.Unmarshal(head[0], &first) != nil || !sessionstore.SameDir(first.Cwd, workingDir) {
 		return agent.StoredSession{}, false
 	}
 	prompt := ""

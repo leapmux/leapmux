@@ -22,7 +22,7 @@ LeapMux shows one chat interface for every agent, with the diff of each edit and
 
 - You want each agent in its own terminal interface, unchanged, and SSH is how you already reach your machines.
 - You want a native app for iPhone, iPad, or Android, with an inbox of every agent and dictation. LeapMux has no native phone app, and its interface works in a phone browser.
-- You want plain SSH without running a relay or a remote Worker process. Herdr connects over SSH with no account and no relay; LeapMux runs a remote Worker process on each SSH host (and adds a self-hosted relay for behind-NAT or multi-device access).
+- You want direct SSH with no account and no relay server. Both Herdr (`herdr` / `herdr-core`) and LeapMux run a persistent remote process on each SSH host; LeapMux also adds an optional self-hosted relay for behind-NAT or multi-device access.
 - You want to reshape the client itself, through layouts and mods that an agent writes, or through the plugins of Herdr TUI.
 - You need an open-source license. Herdr uses the Apache 2.0 license, and LeapMux is source-available under FSL-1.1-ALv2.
 

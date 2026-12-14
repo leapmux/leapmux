@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -17,7 +18,28 @@ import (
 	"github.com/leapmux/leapmux/util/validate"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog starts an ephemeral Qoder SDK daemon, authenticates, reads
+// custom models and the stream initialize catalog, and exits without
+// registering MCP servers for forms or starting the background usage loop.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	a, workerArgs, err := spawnQoder(ctx, opts, agent.NewProbeProviderServices())
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		a.Process.Stop()
+		_ = a.Wait()
+	}()
+	if err := a.openDaemonSession(workerArgs); err != nil {
+		return nil, a.FinalizeStartupCause(err)
+	}
+	return a.OptionGroups(), nil
+}
 
 // qoderAgentEnv pins SDK startup settings and removes inherited session identity.
 func qoderAgentEnv(environ []string) []string {
@@ -42,21 +64,43 @@ func qoderSessionArgs(resumeSessionID string) ([]string, error) {
 }
 
 // Start spawns one Qoder process and begins reading its output.
-func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (_ agent.Agent, retErr error) {
+func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	a, workerArgs, err := spawnQoder(ctx, opts, sink)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.startDaemon(workerArgs); err != nil {
+		a.Process.Stop()
+		_ = a.Wait()
+		return nil, a.FinalizeStartupCause(err)
+	}
+	// A launch that states no effort runs the effort of the Qoder configuration. Show it, unstored.
+	a.readConfiguredEffort()
+	// The account quota arrives in the background, so it delays no startup.
+	go a.refreshUsageLoop()
+	a.requestUsageRefresh()
+
+	if a.sessionID != "" {
+		a.sink.UpdateSessionID(a.sessionID)
+	}
+	return a, nil
+}
+
+func spawnQoder(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (_ *Agent, _ []string, retErr error) {
 	ctx, cancel := context.WithCancel(ctx)
 
 	registration := Registration()
 	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 
 	resumeID := opts.Session.ResumeID()
 	sessionArgs, err := qoderSessionArgs(resumeID)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 
 	effort := opts.Effort()
@@ -65,7 +109,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	directory, settingsPath, err := prepareSDKSettings(ctx, opts.AgentDirs)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	transferred := false
 	defer func() {
@@ -101,7 +145,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	})
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	cmd := prepared.Cmd
 
@@ -110,13 +154,13 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	credentials, err := qoderCredentialsFromEnv(cmd.Env)
 	if err != nil {
 		cancel()
-		return nil, errors.Join(err, prepared.Close())
+		return nil, nil, errors.Join(err, prepared.Close())
 	}
 
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
@@ -138,43 +182,29 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 	if err := a.StartCmd(); err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
 	transferred = true
 	a.DrainStderr(stderrPipe)
 	scanner := a.NewOutputScanner(stdout)
 	a.outputDone = make(chan struct{})
 	go a.readOutputLoop(scanner)
-
-	if err := a.startDaemon(workerArgs); err != nil {
-		a.Process.Stop()
-		_ = a.Wait()
-		return nil, a.FinalizeStartupCause(err)
-	}
-	// A launch that states no effort runs the effort of the Qoder configuration. Show it, unstored.
-	a.readConfiguredEffort()
-	// The account quota arrives in the background, so it delays no startup.
-	go a.refreshUsageLoop()
-	a.requestUsageRefresh()
-
-	if a.sessionID != "" {
-		a.sink.UpdateSessionID(a.sessionID)
-	}
-	return a, nil
+	return a, workerArgs, nil
 }
 
 // startStream prepares the stream-json channel before Start returns, so a
 // returned agent accepts input and a failed one fails startup with the reason
 // instead of cancelling the first turn.
-//
-// The channel answers nothing until initialize succeeds. The MCP registration
-// follows, so input forms work from the first turn. Without that registration
-// the agent still works, and only its MCP servers cannot ask for a form. Its
-// failure therefore ends startup only when the process ended.
 func (a *Agent) startStream() error {
 	if err := a.initializeStream(); err != nil {
 		return fmt.Errorf("initialize Qoder stream: %w", err)
 	}
+	return a.registerMcpFormsBestEffort()
+}
+
+// registerMcpFormsBestEffort registers MCP servers for input forms so they work
+// from the first turn. Failure ends startup only when the process exited.
+func (a *Agent) registerMcpFormsBestEffort() error {
 	if err := a.registerMcpServersForForms(); err != nil {
 		if a.processEnded() {
 			return fmt.Errorf("register Qoder MCP servers for input forms: %w", err)

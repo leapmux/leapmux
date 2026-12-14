@@ -1,7 +1,9 @@
 import type { Accessor, Component } from 'solid-js'
+import type { CheckoutLaunchBinding } from './useLauncher'
+import type { ParentChoice, TabPlacement } from '~/stores/draftTabs.store'
 import type { Tab } from '~/stores/tab.types'
 import { ChevronDown } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -12,7 +14,6 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { fieldTriggerChevron } from '~/styles/shared.css'
 import * as styles from './TabParentPicker.css'
 
-type Placement = 'top-level' | 'child'
 const placementOptions = [
   { key: 'top-level', label: 'Top-level' },
   { key: 'child', label: 'Child tab' },
@@ -20,8 +21,13 @@ const placementOptions = [
 
 export interface TabParentOptions {
   tabs: Accessor<readonly Tab[]>
+  /** Full persisted or live choice; takes precedence over `defaultParentId`/`initialPlacement`/`initialParentUnavailable`. */
+  initialChoice?: ParentChoice | undefined
   defaultParentId?: string | undefined
-  initialPlacement?: Placement | undefined
+  initialPlacement?: TabPlacement | undefined
+  reportMissingParent?: boolean
+  initialParentUnavailable?: boolean
+  onChoiceChange?: ((choice: ParentChoice, user: boolean) => void) | undefined
 }
 
 const tabTypes = {
@@ -77,37 +83,106 @@ function parentDetails(tabs: readonly Tab[]) {
 
 export function createTabParentDraft(options: Accessor<TabParentOptions | undefined>) {
   const initial = options()
-  const initialParentId = initial?.defaultParentId
-    && initial.tabs().some(tab => tab.id === initial.defaultParentId && canParentTab(tab))
-    ? initial.defaultParentId
-    : ''
-  const [placement, setPlacement] = createSignal<Placement>(initial?.initialPlacement ?? 'top-level')
-  const [selected, setSelected] = createSignal(initialParentId)
-  const [unavailable, setUnavailable] = createSignal(false)
+  const isValidParent = (id: string | undefined) => Boolean(
+    id && initial?.tabs().some(tab => tab.id === id && canParentTab(tab)),
+  )
+  let initPlacement: TabPlacement = 'top-level'
+  let initSelected = ''
+  let initUnavailable = false
+  if (initial?.initialChoice) {
+    const c = initial.initialChoice
+    initPlacement = c.placement
+    if (c.placement === 'top-level') {
+      const remembered = c.lastParentTabId ?? initial.defaultParentId
+      initSelected = isValidParent(remembered)
+        ? remembered!
+        : ''
+    }
+    else if (c.status === 'unavailable') {
+      initUnavailable = true
+    }
+    else if (c.status === 'selected') {
+      if (isValidParent(c.tabId))
+        initSelected = c.tabId
+      else if (initial.reportMissingParent)
+        initUnavailable = true
+    }
+  }
+  else {
+    initPlacement = initial?.initialPlacement ?? 'top-level'
+    initSelected = isValidParent(initial?.defaultParentId)
+      ? initial!.defaultParentId!
+      : ''
+    initUnavailable = Boolean(
+      initial?.initialParentUnavailable
+      || (initial?.reportMissingParent && initial.defaultParentId && !initSelected),
+    )
+  }
+
+  const [placement, setParentPlacement] = createSignal<TabPlacement>(initPlacement)
+  const [selected, setSelected] = createSignal(initSelected)
+  const [unavailable, setUnavailable] = createSignal(initUnavailable)
   const parents = createMemo(() => options()?.tabs().filter(tab => canParentTab(tab)) ?? [])
   const parent = createMemo(() => parents().find(tab => tab.id === selected()))
+
+  const currentChoice = (): ParentChoice => {
+    if (placement() === 'top-level') {
+      const last = selected()
+      return last
+        ? { placement: 'top-level', lastParentTabId: last }
+        : { placement: 'top-level' }
+    }
+    if (unavailable())
+      return { placement: 'child', status: 'unavailable' }
+    const id = selected()
+    return id
+      ? { placement: 'child', status: 'selected', tabId: id }
+      : { placement: 'child', status: 'unset' }
+  }
+
   createEffect(() => {
     if (!selected() || parent())
       return
     setSelected('')
-    setUnavailable(true)
+    if (placement() === 'child') {
+      setUnavailable(true)
+      options()?.onChoiceChange?.({ placement: 'child', status: 'unavailable' }, false)
+    }
   })
   const choose = (id: string) => {
     setSelected(id)
     setUnavailable(false)
+    options()?.onChoiceChange?.(currentChoice(), true)
   }
   return {
     placement,
-    setPlacement,
+    setPlacement(next: TabPlacement) {
+      if (placement() === next)
+        return
+      setParentPlacement(next)
+      if (next === 'top-level')
+        setUnavailable(false)
+      options()?.onChoiceChange?.(currentChoice(), true)
+    },
     selected,
+    unavailable,
+    choice: currentChoice,
     parents,
     parent,
     choose,
     invalidate(id: string) {
       if (selected() === id) {
         setSelected('')
-        setUnavailable(true)
+        if (placement() === 'child') {
+          setUnavailable(true)
+          options()?.onChoiceChange?.({ placement: 'child', status: 'unavailable' }, false)
+        }
       }
+    },
+    markUnavailable() {
+      setSelected('')
+      setParentPlacement('child')
+      setUnavailable(true)
     },
     issue: () => placement() === 'child' && !parent()
       ? (unavailable()
@@ -120,12 +195,39 @@ export function createTabParentDraft(options: Accessor<TabParentOptions | undefi
   }
 }
 
+export function useLaunchParentDraft(launch: CheckoutLaunchBinding, options: Accessor<TabParentOptions | undefined>) {
+  const initialParent = untrack(() => launch.form.parent)
+  const draft = createTabParentDraft(() => {
+    const config = options()
+    if (!config)
+      return undefined
+    return {
+      ...config,
+      initialChoice: initialParent,
+      reportMissingParent: true,
+      onChoiceChange: (choice, user) => {
+        if (options())
+          launch.edit({ parent: choice }, user)
+      },
+    }
+  })
+  // A parent can disappear while another mode owns the view. Persist that
+  // loss on mount so returning to this mode requires an explicit choice.
+  if (initialParent.placement === 'child' && initialParent.status === 'selected' && draft.unavailable()) {
+    launch.edit({
+      parent: { placement: 'child', status: 'unavailable' },
+    }, false)
+  }
+  return draft
+}
+
 export type TabParentDraft = ReturnType<typeof createTabParentDraft>
 
 export const TabParentPicker: Component<{
   draft: TabParentDraft
   disabled?: boolean | undefined
   hidePlacement?: boolean | undefined
+  hideIssue?: boolean | undefined
 }> = (props) => {
   const [query, setQuery] = createSignal('')
   let panel: HTMLElement | undefined
@@ -148,6 +250,7 @@ export const TabParentPicker: Component<{
             options={placementOptions}
             selectedKey={props.draft.placement()}
             disabled={props.disabled ?? false}
+            small
             onSelect={props.draft.setPlacement}
           />
         </div>
@@ -214,7 +317,7 @@ export const TabParentPicker: Component<{
             </For>
           </DropdownMenu>
         </div>
-        <Show when={props.draft.issue()}>
+        <Show when={!props.hideIssue && props.draft.issue()}>
           <p class={styles.empty} role="status">{props.draft.issue()}</p>
         </Show>
       </Show>

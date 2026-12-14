@@ -1,0 +1,8 @@
+{{- /*
+  tip-of-the-day is a build-time metadata shortcode that emits nothing into the
+  rendered website. Keeping each tip inside its documentation section keeps it
+  co-located with the prose it summarizes while `scripts/generate-tips.mjs`
+  collects it into the frontend's Tip of the Day strip (`frontend/src/generated/tips/tips.ts`)
+  and `scripts/verify-site.mjs` verifies that every target `#anchor` exists.
+*/ -}}
+{{- $_ := .Inner -}}

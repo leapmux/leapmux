@@ -18,6 +18,10 @@ leapmux skill install leapmux leapmux-review
 
 ## Prompt your agent with `/leapmux-review`
 
+{{< tip-of-the-day >}}
+Run `/leapmux-review --provider <other>` in the implementing tab to spawn a read-only reviewer that verifies defects.
+{{< /tip-of-the-day >}}
+
 Inside the agent tab that implemented your change, ask for an independent audit:
 
 ```text

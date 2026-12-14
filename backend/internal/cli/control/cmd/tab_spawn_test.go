@@ -32,6 +32,21 @@ func (d *creationPublicationDispatcher) DispatchWith(_ context.Context, _ channe
 	var creation *leapmuxv1.TabCreation
 	var kind leapmuxv1.TabType
 	switch r.GetMethod() {
+	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
+		var list leapmuxv1.ListAgentsRequest
+		if err := proto.Unmarshal(r.GetPayload(), &list); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		var agents []*leapmuxv1.AgentInfo
+		for _, id := range list.GetTabIds() {
+			agents = append(agents, &leapmuxv1.AgentInfo{Id: id, Status: leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE})
+		}
+		writeProtoResponse(w, &leapmuxv1.ListAgentsResponse{Agents: agents})
+		return
+	case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
+		writeProtoResponse(w, &leapmuxv1.ListAvailableProvidersResponse{Providers: []*leapmuxv1.AvailableAgentProvider{{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, SupportsAdditionalDirs: true}}})
+		return
 	case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
 		request = &leapmuxv1.OpenAgentRequest{}
 		kind = leapmuxv1.TabType_TAB_TYPE_AGENT

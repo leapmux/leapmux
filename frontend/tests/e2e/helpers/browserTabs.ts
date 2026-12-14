@@ -85,6 +85,7 @@ export async function waitForNewBrowserPaneId(
 export async function openBlankBrowserTabViaUI(page: Page): Promise<string> {
   const before = new Set(await browserPaneIds(page))
   await openNewBrowserTabMenu(page)
+  await page.locator('[data-testid="tab-launcher"]:visible button[type="submit"]').click()
   const opened = await waitForNewBrowserPaneId(page, before, 'the menu opens a Browser tab')
   const pane = browserPane(page, opened)
   await expect(pane, 'the new Browser tab is the selected tab of its tile').toBeVisible()

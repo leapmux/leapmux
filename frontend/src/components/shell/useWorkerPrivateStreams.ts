@@ -3,6 +3,7 @@ import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { NotificationDestination } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { SshHostsStore } from '~/stores/sshHosts.store'
 import type { Tab } from '~/stores/tab.types'
@@ -65,6 +66,7 @@ import { tabPayloadMetadata } from '~/stores/tabMetadata.store'
  * is still set.
  */
 export interface UseWorkerPrivateStreamsOpts {
+  pins?: Pick<CheckoutPinsStore, 'workerIds' | 'disconnectWorker' | 'reconnectWorker'>
   acceptsEarlyMetadata: (tabId: string, type: TabType, workerId: string) => boolean
   state: () => UserCrdtState | null
   view: TabView
@@ -169,6 +171,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   const pendingCloseWorkers = pendingTabCloseWorkers()
   const workerSnapshot = createMemo<Set<string>>(() => {
     const workers = new Set<string>(gatewaySnapshot())
+    for (const id of opts.pins?.workerIds() ?? [])
+      workers.add(id)
     for (const tab of opts.view.all()) {
       if (!tab.workerId || !tab.tileId)
         continue
@@ -252,6 +256,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
     }
 
     for (const workerId of reenteredGateways) {
+      opts.pins?.disconnectWorker(workerId)
       privateStreams.get(workerId)?.close()
       privateStreams.delete(workerId)
     }
@@ -359,7 +364,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             streamEntry.bufferedSshHosts = undefined
             streamEntry.departedWhileOpen = false
             forgetWorkerState(workerId)
+            opts.pins?.reconnectWorker(workerId)
           }
+        },
+        onDisconnected: () => {
+          if (isCurrent())
+            opts.pins?.disconnectWorker(workerId)
         },
         onTabTunnelsChanged: (sessions) => {
           // The stream's Worker is the host of each session. The event does

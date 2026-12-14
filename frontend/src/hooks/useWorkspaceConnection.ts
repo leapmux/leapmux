@@ -246,6 +246,8 @@ export interface WorkspaceConnectionParams {
    * terminal's desktop notification reveals the terminal's tab through it.
    */
   revealTab: (tab: Tab) => void
+  /** True when a draft tab currently covers the tile's active real tab. */
+  isTileCoveredByDraft?: (tileId: string) => boolean
 }
 
 type ReplayTopic = 'activity' | 'goal' | 'tasks'
@@ -567,6 +569,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             metadata,
             selection,
             getActiveWorkspaceId: params.getActiveWorkspaceId,
+            ...(params.isTileCoveredByDraft
+              ? { isTileCoveredByDraft: params.isTileCoveredByDraft }
+              : {}),
           },
           catchUpPhase,
           replayId,
@@ -595,6 +600,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             metadata,
             selection,
             getActiveWorkspaceId: params.getActiveWorkspaceId,
+            ...(params.isTileCoveredByDraft
+              ? { isTileCoveredByDraft: params.isTileCoveredByDraft }
+              : {}),
             controlStore,
             repoGitStore,
           },
@@ -619,6 +627,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             metadata,
             selection,
             getActiveWorkspaceId: params.getActiveWorkspaceId,
+            ...(params.isTileCoveredByDraft
+              ? { isTileCoveredByDraft: params.isTileCoveredByDraft }
+              : {}),
             controlStore,
           },
         )
@@ -686,6 +697,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           selection,
           view,
           getActiveWorkspaceId: params.getActiveWorkspaceId,
+          ...(params.isTileCoveredByDraft
+            ? { isTileCoveredByDraft: params.isTileCoveredByDraft }
+            : {}),
           agentActivityStore,
           canNotifyOnCompletion: params.canNotifyOnCompletion,
           ...(params.onAgentSettled !== undefined
@@ -773,6 +787,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     metadata,
     selection,
     getActiveWorkspaceId: params.getActiveWorkspaceId,
+    ...(params.isTileCoveredByDraft
+      ? { isTileCoveredByDraft: params.isTileCoveredByDraft }
+      : {}),
     view,
     isDetachedOnScreen: isQuakeTerminalOnScreen,
     detachedOwnerOf: params.quakeStore.badgeTabFor,

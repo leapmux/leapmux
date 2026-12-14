@@ -170,7 +170,7 @@ describe('ProviderWorkingDir', () => {
       // @ts-expect-error `openNativeAgent` cannot open in a plain string.
       void open.native(context, { workingDir: plain })
       void open.native(context, { workingDir: ruled })
-      // @ts-expect-error The New Agent dialog cannot open an agent in a plain string.
+      // @ts-expect-error The Agent launcher cannot open an agent in a plain string.
       void open.dialog(page, AgentProvider.PI, plain)
       void open.dialog(page, AgentProvider.PI, ruled)
       // @ts-expect-error The session picker cannot reopen a session in a plain string.

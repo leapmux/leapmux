@@ -596,6 +596,9 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 			require.Len(t, w.errors, 1)
 			assert.Equal(t, int32(tc.wantCode), w.errors[0].code)
 			assert.Contains(t, w.errors[0].message, tc.wantMsgContains)
+			if tc.wantCode == codes.FailedPrecondition {
+				assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED, w.errors[0].reason)
+			}
 			assert.NotContains(t, w.errors[0].message, "--fresh", "worker RPC errors must stay surface-agnostic")
 		})
 	}

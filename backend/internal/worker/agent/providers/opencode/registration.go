@@ -29,6 +29,7 @@ type FamilyRegistrationSpec struct {
 	Provider     leapmuxv1.AgentProvider
 	Plugin       agent.Provider
 	Start        agent.StartFunc
+	ProbeCatalog agent.CatalogProbeFunc
 	Locator      launch.Locator
 	OptionGroups []*leapmuxv1.AvailableOptionGroup
 	EnvModelKey  string
@@ -38,10 +39,11 @@ type FamilyRegistrationSpec struct {
 // FamilyRegistration builds one registration for an OpenCode family provider.
 func FamilyRegistration(spec FamilyRegistrationSpec) agent.Registration {
 	return agent.Registration{
-		Provider: spec.Provider,
-		Plugin:   spec.Plugin,
-		Start:    spec.Start,
-		Locator:  spec.Locator,
+		Provider:     spec.Provider,
+		Plugin:       spec.Plugin,
+		Start:        spec.Start,
+		ProbeCatalog: spec.ProbeCatalog,
+		Locator:      spec.Locator,
 		// The runtime discovers models during startup.
 		DefaultModels:       nil,
 		OptionGroups:        spec.OptionGroups,
@@ -72,6 +74,7 @@ func Registration() agent.Registration {
 		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
 		Plugin:       opencodeProvider{},
 		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
 		Locator:      opencodeLocator,
 		OptionGroups: opencodeStaticOptionGroups,
 		EnvModelKey:  "LEAPMUX_OPENCODE_DEFAULT_MODEL",

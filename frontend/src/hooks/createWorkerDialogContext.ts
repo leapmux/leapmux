@@ -13,6 +13,7 @@ import { sshHostsStore } from '~/stores/sshHosts.store'
 import { resetOnlinePrefetch, shouldPrefetchOnline, workerInfoStore } from '~/stores/workerInfo.store'
 
 export interface WorkerDialogContextOptions {
+  exact?: boolean
   preselectedWorkerId?: string
   defaultWorkingDir?: string
   /** A fixed Worker for one dialog mode. The ordinary selection stays available in other modes. */
@@ -91,7 +92,7 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
   // singleWorkerId seeds workerId synchronously so dialogs locked to a
   // worker render against it from the first paint — no flash of empty
   // state while listWorkers would have been resolving.
-  const initialWorkerId = options.singleWorkerId ?? ''
+  const initialWorkerId = options.singleWorkerId ?? (options.exact ? options.preselectedWorkerId : undefined) ?? ''
   const [selectedWorkerId, setRawWorkerId] = createSignal(initialWorkerId)
   const workerId = () => options.fixedWorkerId?.() ?? selectedWorkerId()
   // Wrap the setter so dialogs constructed with singleWorkerId really

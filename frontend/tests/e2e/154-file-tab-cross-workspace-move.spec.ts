@@ -6,6 +6,9 @@ import { TabInsertion } from '../../src/generated/proto/leapmux/v1/tab_creation_
 import { WorkerPrivateService } from '../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, getTestChannel } from './helpers/api'
+import { boxCenter, mouseDragOnto } from './helpers/drag'
+import { openLocalDraft } from './helpers/localDraft'
+import { gotoWorkspace, openWorkspace, tabById, workspaceRow } from './helpers/ui'
 import { closeTabViaAPI } from './helpers/workerTabs'
 
 /**
@@ -25,7 +28,7 @@ import { closeTabViaAPI } from './helpers/workerTabs'
  */
 
 test.describe('file-tab E2EE worker round-trip', () => {
-  test('register / get / revoke round-trip is keyed by tab id alone', async ({ leapmuxServer }) => {
+  test('register / get / revoke round-trip is keyed by tab id alone', async ({ leapmuxServer, page }) => {
     const { hubUrl, adminToken, workerId } = leapmuxServer
     // Publication chooses a workspace, while the private payload keeps only its tab identity.
     const channel = await getTestChannel(hubUrl, adminToken)
@@ -51,7 +54,22 @@ test.describe('file-tab E2EE worker round-trip', () => {
       },
     )
 
-    // 2. Get returns the path.
+    const destination = await createWorkspaceViaAPI(hubUrl, adminToken, 'Private file destination')
+    await gotoWorkspace(page, adminToken, workspaceId)
+    const file = tabById(page, tabId)
+    await expect(file).toBeVisible()
+    const local = await openLocalDraft(page, 'Leave local text behind when the real file moves')
+    await mouseDragOnto(page, {
+      from: await boxCenter(file),
+      to: await boxCenter(workspaceRow(page, destination)),
+    })
+    await expect(file).toHaveCount(0)
+    await expect(local).toHaveCount(1)
+    await openWorkspace(page, destination)
+    await expect(file).toBeVisible()
+    await expect(local).toHaveCount(0)
+
+    // Get by the same ID after the real file moves. The draft stays in the source workspace.
     const got = await channel.callWorker(
       workerId,
       WorkerPrivateService.method.getTabPayload,

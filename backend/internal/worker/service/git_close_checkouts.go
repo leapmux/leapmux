@@ -150,6 +150,7 @@ func (svc *Service) inspectCloseCheckouts(ctx context.Context, tabs []*leapmuxv1
 		if added[tab.key] || (tab.key.userID != "" && !owner.Matches(tab.key.userID)) {
 			continue
 		}
+		survivorDirs = append(survivorDirs, tab.additionalDirs...)
 		if tab.workingDir != "" {
 			survivorDirs = append(survivorDirs, tab.workingDir)
 		}
@@ -323,8 +324,13 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 	}
 	if info.IsWorktree {
 		other, stopping := false, false
-		for _, entries := range [][]liveWorktreeTab{inspection.live, inspection.retiring} {
+		for i, entries := range [][]liveWorktreeTab{inspection.live, inspection.retiring} {
+			isLive := i == 0
 			for _, tab := range entries {
+				if isLive && tab.secondaryOnly(containment.matched) {
+					block(errors.New(secondaryCheckoutBlock))
+					return
+				}
 				if !containment.matched[tab.workingDir] && !containment.matched[tab.linkDir] {
 					continue
 				}
@@ -336,7 +342,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 			}
 		}
 		for _, tab := range inspection.retiring {
-			stopping = stopping || containment.matched[tab.workingDir] || containment.matched[tab.linkDir]
+			stopping = stopping || tab.touchesCheckout(containment.matched)
 		}
 		for _, dir := range inspection.quakeDirs {
 			stopping = stopping || containment.matched[dir]

@@ -9,16 +9,23 @@ import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerGit, workerPrivate } from '~/api/workerRpc'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { SshHostConfigSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import { NotificationDestinationSchema, QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { CheckoutPinSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { CheckoutPinState, NotificationDestinationSchema, QuakePanelAction, ResolveCheckoutPinsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { getCRDTBridge, setCRDTBridge, setTabWorkerId, tombstoneTab } from '~/lib/crdt'
+import { generateId } from '~/lib/crdt/ops'
 import { awaitTabCloseOutcome } from '~/lib/tabCloseOutcomes'
+import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
+import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSshHostsStore } from '~/stores/sshHosts.store'
 import { useMetadataSweep } from '~/stores/tabMetadata.store'
 import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
+import { deferred, settle } from '~/test-support/async'
 import { installTestBridge, seedWorkspace, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
@@ -40,6 +47,7 @@ interface OpenedStream {
   onSshHostsChanged: (hosts: SshHost[]) => void
   onTabCloseFinished: (evt: { tabId: string, tabType: TabType, closeId: string, outcome: TabCloseOutcome }) => void
   onSubscribed: () => void
+  onDisconnected?: (() => void) | undefined
   closed: boolean
 }
 
@@ -74,6 +82,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onSshHostsChanged: o.onSshHostsChanged as OpenedStream['onSshHostsChanged'],
     onTabCloseFinished: o.onTabCloseFinished as OpenedStream['onTabCloseFinished'],
     onSubscribed: o.onSubscribed as OpenedStream['onSubscribed'],
+    onDisconnected: o.onDisconnected as OpenedStream['onDisconnected'],
     closed: false,
   }
   opened.push(rec)
@@ -131,7 +140,10 @@ describe('useWorkerPrivateStreams', () => {
       ...stores,
       quakeStore,
       revealTab,
-      run: () => useWorkerPrivateStreams({
+      run: (pins?: NonNullable<Parameters<typeof useWorkerPrivateStreams>[0]['pins']>) => useWorkerPrivateStreams({
+        ...(pins
+          ? { pins }
+          : {}),
         acceptsEarlyMetadata,
         state: () => getCRDTBridge()?.speculativeState() ?? null,
         view: stores.view,
@@ -144,6 +156,108 @@ describe('useWorkerPrivateStreams', () => {
       }),
     }
   }
+
+  it('revalidates pin-only Workers on reconnect without opening any tab', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mount()
+        const reconnectWorker = vi.fn()
+        const disconnectWorker = vi.fn()
+        const [workerIds, setWorkerIds] = createSignal<ReadonlySet<string>>(new Set(['pinned']))
+        s.run({ workerIds, reconnectWorker, disconnectWorker })
+        await flush()
+        const stream = firstOpened()
+        stream.onSubscribed()
+        stream.onSubscribed()
+        expect(reconnectWorker.mock.calls).toEqual([
+          ['pinned'],
+          ['pinned'],
+        ])
+        expect(s.view.all()).toHaveLength(0)
+        setWorkerIds(new Set<string>())
+        await flush()
+        expect(stream.closed).toBe(true)
+        stream.onSubscribed()
+        stream.onDisconnected?.()
+        expect(reconnectWorker).toHaveBeenCalledTimes(2)
+        expect(disconnectWorker).not.toHaveBeenCalled()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('disables pins during private stream loss even while the Worker remains online', async () => {
+    const path = '/checkout'
+    const workerId = 'pinned'
+    const pinId = generateId()
+    const response = create(ResolveCheckoutPinsResponseSchema, {
+      locations: [
+        { pinId, path, state: CheckoutPinState.READY },
+      ],
+    })
+    const reconnect = deferred<typeof response>()
+    const resolve = vi.spyOn(workerPrivate, 'resolveCheckoutPins').mockResolvedValue(response)
+    const getGitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, { isGitRepo: true }))
+    await createRoot(async (dispose) => {
+      try {
+        const s = mount()
+        getCRDTBridge()!.confirmedState = () => s.harness.pending.state.confirmedState
+        s.harness.pending.state.confirmedState.workspaces[WS]!.pins[pinId] = create(CheckoutPinSchema, { workerId })
+        const pins = createCheckoutPinsStore({
+          online: () => true,
+          visible: () => true,
+          repoGit: createRepoGitStore(),
+          retryablePinEdits: () => [],
+          retryPinEdit: vi.fn(),
+        })
+        s.run(pins)
+        await settle()
+        const stream = firstOpened()
+        stream.onSubscribed()
+        await settle()
+        expect(pins.ready(pinId)).toBe(true)
+
+        stream.onDisconnected?.()
+        expect(pins.forWorkspace(WS)).toEqual([
+          {
+            pinId,
+            workerId,
+            path,
+            state: 'offline',
+          },
+        ])
+        expect(pins.ready(pinId)).toBe(false)
+        const calls = resolve.mock.calls.length
+        await pins.retryPin(pinId)
+        expect(resolve).toHaveBeenCalledTimes(calls)
+        pins.inspectPin(WS, pinId)
+        expect(pins.inspected()).toBeUndefined()
+
+        resolve.mockReturnValueOnce(reconnect.promise)
+        stream.onSubscribed()
+        expect(pins.forWorkspace(WS)).toEqual([
+          {
+            pinId,
+            workerId,
+            path,
+            state: 'loading',
+          },
+        ])
+        reconnect.resolve(response)
+        await settle()
+        expect(resolve).toHaveBeenCalledTimes(calls + 1)
+        expect(pins.ready(pinId)).toBe(true)
+        expect(s.view.all()).toEqual([])
+      }
+      finally {
+        resolve.mockRestore()
+        getGitInfo.mockRestore()
+        dispose()
+      }
+    })
+  })
 
   it('opens a stream for a worker hosting tabs in a NON-active workspace', async () => {
     await createRoot(async (dispose) => {

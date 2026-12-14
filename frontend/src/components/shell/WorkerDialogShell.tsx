@@ -16,10 +16,8 @@ export interface WorkerDialogShellProps {
   error: string | null | undefined
   onClose: () => void
   /**
-   * Drops the tall + wide creation-dialog layout when the caller's
-   * content is small enough not to need it (Change Branch / Delete
-   * Branch). Defaults to false — creation dialogs (NewAgent /
-   * NewTerminal / NewWorkspace) get the full size with no extra prop.
+   * Use the compact layout for Change Branch and Delete Branch.
+   * The default is the full layout.
    */
   compact?: boolean
   /** Optional extra CSS class forwarded to the underlying `Dialog`. */
@@ -42,7 +40,7 @@ export interface WorkerDialogShellProps {
 }
 
 /**
- * Shared scaffold for every worker-targeted dialog. Owns the Dialog
+ * Shared layout for the branch dialogs. Owns the Dialog
  * wrapper, the body section, and the error row; slots the caller's
  * `footer` (either a {@link DialogFormFooter} for the standard
  * Cancel/Submit shape or any custom JSX). When `onSubmit` is provided,
@@ -95,12 +93,8 @@ export interface DialogFormFooterProps {
 }
 
 /**
- * Default Cancel + Submit footer with the spinner-in-submit pattern used
- * by every creation dialog. Submission is wired through the surrounding
- * `<form onSubmit>` in {@link WorkerDialogShell}, so this component
- * doesn't need an onSubmit prop of its own — clicking the submit button
- * (or pressing Enter inside any body input) reaches the shell's form
- * handler.
+ * Shared Cancel and Submit buttons. The surrounding form handles clicks
+ * and Enter. The submit button shows a spinner during the request.
  */
 export const DialogFormFooter: Component<DialogFormFooterProps> = (props) => {
   const submittingLabel = () => props.submittingLabel ?? `${props.submitLabel}...`

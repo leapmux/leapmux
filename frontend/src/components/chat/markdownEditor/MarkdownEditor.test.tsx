@@ -1,3 +1,4 @@
+import type { EditorFocusRequest } from './MarkdownEditor'
 import { render, waitFor } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -366,6 +367,43 @@ describe('MarkdownEditor draft key swaps', () => {
     clearDraft(KEY_B)
     clearDraft(KEY_C)
     releaseGatedDraft()
+  })
+
+  it.each([true, false])('applies an imperative focus request to the ready draft only while it remains current (%s)', async (stillCurrent) => {
+    const [key, setKey] = createSignal(KEY_A)
+    let focus: EditorFocusRequest | undefined
+    let isCurrent = true
+    const { container, getByRole } = render(() => (
+      <PreferencesProvider>
+        <button type="button">Launch agent</button>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={{
+            key: key(),
+          }}
+          onSend={() => {}}
+          imperative={{
+            focusRef: fn => focus = fn,
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(focus).toBeTypeOf('function'))
+    const button = getByRole('button', { name: 'Launch agent' })
+    button.focus()
+    gateDraftRead(KEY_B)
+    setKey(KEY_B)
+    await settleUntil(gatedReadStarted)
+    focus?.(() => isCurrent)
+    isCurrent = stillCurrent
+    expect(button).toHaveFocus()
+    releaseGatedDraft()
+    const editor = container.querySelector('.ProseMirror')
+    await waitFor(() => expect(editor).toHaveAttribute('contenteditable', 'true'))
+    if (stillCurrent)
+      expect(editor).toHaveFocus()
+    else
+      expect(button).toHaveFocus()
   })
 
   it('does not report outgoing text to the host while the incoming draft waits', async () => {

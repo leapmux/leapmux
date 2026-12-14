@@ -6177,6 +6177,287 @@
         "testStatus": "passed"
       }
     },
+    "agent-directories": {
+      "claude-code": {
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Verified against Claude Code 2.1.340 on 2026-12-13. LeapMux passes repeatable `--add-dir` flags for fresh, resumed, restarted, and forked sessions and exercises native read grants and denials in E2E.",
+        "spec": "frontend/tests/e2e/claude-code/agent-directories.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "codex": {
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Verified against codex-cli 0.177.3 on 2026-12-13. LeapMux sends primary plus additional directories in `runtimeWorkspaceRoots` on `thread/start`, `thread/resume`, and `thread/fork`, preserving grants across clears and restarts.",
+        "spec": "frontend/tests/e2e/codex/agent-directories.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "antigravity-cli": {
+        "support": "leapmux-limit",
+        "userNote": "Antigravity CLI supports multiple workspace directories, and LeapMux does not pass additional directories to it yet.",
+        "detailNote": "Verified against agy 1.5.30 on 2026-12-13. Both `LanguageServerService/StartCascade` (`workspaceUris`, plus `AddTrackedWorkspace`/`RemoveTrackedWorkspace`) and `agy acp` (repeatable `--add-dir` and ACP `session/new` `additionalDirectories`) accept multiple workspace roots. LeapMux currently sends only the primary working directory URI in `StartCascade`.",
+        "spec": "frontend/tests/e2e/antigravity-cli/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "github-copilot": {
+        "support": "leapmux-limit",
+        "userNote": "GitHub Copilot CLI supports additional working directories through its server protocol and `--add-dir` flag, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against GitHub Copilot CLI 1.0.123 and copilot-sdk on 2026-12-13. Copilot CLI accepts repeatable `--add-dir <directory>`, and its stdio server JSON-RPC protocol accepts `additionalDirectories` on `session.create` and `session.resume` (top-level in protocol v3 and under `filesystem.additionalDirectories` in protocol v4). LeapMux currently sends only `WorkingDirectory` and no `--add-dir` flags.",
+        "spec": "frontend/tests/e2e/github-copilot/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "cursor": {
+        "support": "agent-limit",
+        "userNote": "Cursor 2026.11.11 accepts only a single working directory in its Agent Client Protocol (ACP) server and ignores additional directories.",
+        "detailNote": "Verified against cursor-agent 2026.11.11-b912975 on 2026-12-13. Although the root CLI defines `--add-dir` for interactive and print runs, `cursor-agent acp` never forwards `addDir` or `workspaceDirectories` into `runAcp` or ACP sessions. ACP `initialize` omits `sessionCapabilities.additionalDirectories`, and `newSession` and `loadSession` pass only `[cwd]`. LeapMux checks ACP startup capabilities and refuses unadvertised launches.",
+        "spec": "frontend/tests/e2e/cursor/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "opencode": {
+        "support": "leapmux-limit",
+        "userNote": "OpenCode supports granting additional working directories through session permission rules on its native server API, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against opencode v2.4.6 and upstream source on 2026-12-13. LeapMux drives `opencode serve --stdio` (`POST /api/session` and `PATCH /api/session/:sessionID`), which accepts per-session `permissions` rulesets evaluated for `external_directory` file access (OpenCode's own ACP adapter implements `additionalDirectories` on top of this API via `{ action: \"external_directory\", resource: \"<dir>/*\", effect: \"allow\" }`). LeapMux currently sends only `Location.Directory`.",
+        "spec": "frontend/tests/e2e/opencode/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "pi": {
+        "support": "agent-limit",
+        "userNote": "Pi 1.8.0 runs against a single process working directory and offers no CLI flag or RPC option for additional working directories.",
+        "detailNote": "Verified against Pi 1.8.0 and upstream source on 2026-12-13. Neither `pi --mode rpc` CLI flags nor RPC commands (`new_session` accepts only `parentSession`) provide an additional-directory parameter; built-in file tools and `ResourceLoader` resolve relative to a single process `cwd`.",
+        "spec": "frontend/tests/e2e/pi/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "gemini-cli": {
+        "support": "supported",
+        "userNote": "Gemini CLI supports additional directories on fresh, resumed, and restarted sessions (not forks). Directory paths containing commas or leading/trailing spaces are rejected.",
+        "detailNote": "Verified against Gemini CLI 0.73.0 on 2026-12-13. LeapMux passes repeatable `--include-directories` flags for fresh, resumed, and restarted sessions (`AdditionalDirsInArgs: true`), rejecting paths with commas or surrounding whitespace that Gemini's comma-splitting flag parser cannot preserve. Session forking is not offered by Gemini CLI.",
+        "spec": "frontend/tests/e2e/gemini-cli/agent-directories.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "deepseek-harness": {
+        "support": "leapmux-limit",
+        "userNote": "DeepSeek Harness supports additional writable directories through its sandbox policy configuration, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against dsh 0.2.2-rc.5 and upstream source on 2026-12-13. LeapMux runs `dsh --profile web` with `--patch` overlays, where the mounted `sandbox-policy` plugin accepts `additionalWritableRoots: string[]` (the same config field wired to `--add-dir` in headless mode) and applies it to file tools and OS sandboxes. LeapMux does not patch `additionalWritableRoots` yet.",
+        "spec": "frontend/tests/e2e/deepseek-harness/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "cline": {
+        "support": "agent-limit",
+        "userNote": "Cline 3.0.76 accepts only a single working directory in its CLI and hub daemon and offers no option for additional directories.",
+        "detailNote": "Verified against Cline 3.0.76 and upstream source on 2026-12-13. LeapMux runs Cline as a private hub daemon (`CLINE_RUN_AS_HUB_DAEMON=1 cline --cwd <dir>`), where CLI flags accept only `--cwd` and the hub WebSocket protocol (`HubClientRegistration.workspaceContext`, `HubSessionCreateInput`, `SessionRecord`) carries only a singular `workspaceRoot` and `cwd`.",
+        "spec": "frontend/tests/e2e/cline/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "kilo": {
+        "support": "agent-limit",
+        "userNote": "Kilo 7.8.40 accepts only a single working directory in its ACP server and does not advertise ACP additional-directory support.",
+        "detailNote": "Verified against Kilo 7.8.40 and upstream source on 2026-12-13. LeapMux runs `kilo acp`, whose CLI accepts only `--cwd` and whose ACP `initialize` advertises `sessionCapabilities: { close, fork, list, resume }` without `additionalDirectories`. Its ACP session handlers forward only `params.cwd` and ignore `additionalDirectories`. LeapMux negotiates the capability at startup and refuses unadvertised launches.",
+        "spec": "frontend/tests/e2e/kilo/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "junie": {
+        "support": "supported",
+        "userNote": "Junie supports additional directories on fresh, resumed, and restarted sessions (not forks), and still prompts for permission before reading an additional directory.",
+        "detailNote": "Verified against Junie 26.9.22 on 2026-12-13. `junie` advertises ACP `sessionCapabilities.additionalDirectories` at startup and accepts `additionalDirectories` on `session/new` and `session/load`, preserving grants across context clears and restarts while requiring native user permission approval for reads inside additional folders.",
+        "spec": "frontend/tests/e2e/junie/agent-directories.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "goose": {
+        "support": "agent-limit",
+        "userNote": "Goose 1.62.0 accepts only a single working directory in its ACP server and CLI and does not support additional working directories.",
+        "detailNote": "Verified against Goose 1.62.0 and upstream source on 2026-12-13. `goose acp` has no `--add-dir` flag, its ACP `initialize` advertises only `list`, `delete`, and `close` in `sessionCapabilities` without `additionalDirectories`, and `handle_new_session` stores only singular `args.cwd` (`additional_source_roots` applies only to recipe discovery). LeapMux refuses unadvertised launches at startup.",
+        "spec": "frontend/tests/e2e/goose/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "kiro": {
+        "support": "agent-limit",
+        "userNote": "Kiro 2.24.0 accepts only a single working directory per session in its v3 ACP server and does not advertise additional-directory support.",
+        "detailNote": "Verified against kiro-cli-chat 2.24.0 (KAS 0.66.8) on 2026-12-13. `kiro-cli-chat acp --agent-engine v3 --auth-method cli` exposes no `--add-dir` flag, and a live ACP `initialize` handshake returns `sessionCapabilities: { list, delete, fork }` with no `additionalDirectories` capability or multi-directory extension method.",
+        "spec": "frontend/tests/e2e/kiro/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "qwen-code": {
+        "support": "supported",
+        "userNote": "Qwen Code supports additional directories on fresh, resumed, and restarted sessions (not forks). Directory paths containing commas or leading/trailing spaces are rejected.",
+        "detailNote": "Verified against Qwen Code 0.29.7 on 2026-12-13. LeapMux passes repeatable `--include-directories` flags for fresh, resumed, and restarted sessions (`AdditionalDirsInArgs: true`), rejecting paths with commas or surrounding whitespace that Qwen Code's comma-splitting flag parser cannot preserve. Session forking is not offered by Qwen Code.",
+        "spec": "frontend/tests/e2e/qwen-code/agent-directories.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "oh-my-pi": {
+        "support": "leapmux-limit",
+        "userNote": "Oh My Pi supports additional working directories in RPC mode through `--add-dir` and its config file, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against omp 19.4.9 and upstream source on 2026-12-13. LeapMux runs `omp --mode rpc-ui --cwd <dir> --config <path>`, and Oh My Pi merges repeatable `--add-dir` flags and `workspace.additionalDirectories` from `--config` into `options.additionalDirectories` for `rpc` and `rpc-ui` sessions, persisting them in session headers and passing them to subagents. LeapMux currently passes only `--cwd`.",
+        "spec": "frontend/tests/e2e/oh-my-pi/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "amp": {
+        "support": "agent-limit",
+        "userNote": "Amp runs each thread against a single working directory in execute mode and offers no option for additional working directories.",
+        "detailNote": "Verified against amp 0.0.1797033668-g03c7eb on 2026-12-13. LeapMux runs `amp [threads continue] --execute --stream-json --stream-json-input`, which exposes no `--add-dir` flag and no multi-root `settings.json` option (`--dir` and `amp runner dirs add` apply only to `--no-tui` remote runners, and each thread still binds to a single `--runner-dir`).",
+        "spec": "frontend/tests/e2e/amp/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "grok-build": {
+        "support": "agent-limit",
+        "userNote": "Grok Build 2.0.15 accepts only a single working directory in its ACP agent mode and does not advertise additional-directory support.",
+        "detailNote": "Verified against grok 2.0.15 and upstream source on 2026-12-13. LeapMux launches `grok agent --no-leader stdio` (ACP over stdio), which rejects `--add-dir` on the `agent` subcommand, omits `additionalDirectories` from ACP `sessionCapabilities` (advertising only `close`, `list`, and `resume`), passes only singular `cwd` on `session/new`, and rejects non-empty `additionalDirectories` on `session/resume`.",
+        "spec": "frontend/tests/e2e/grok-build/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "factory-droid": {
+        "support": "agent-limit",
+        "userNote": "Factory Droid 1.29.0 does not support multiple working directories in its headless protocol or sandbox yet.",
+        "detailNote": "Verified against Factory Droid 1.29.0 on 2026-12-13. LeapMux drives `droid exec --input-format stream-jsonrpc --output-format stream-jsonrpc`, which has no `--add-dir` flag or multi-directory RPC field (`droid.change_working_directory` replaces the single root). The installed binary marks `capabilities.session.additionalDirectories` as deferred pending daemon protocol and sandbox multi-root support.",
+        "spec": "frontend/tests/e2e/factory-droid/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "kimi-code": {
+        "support": "leapmux-limit",
+        "userNote": "Kimi Code supports additional working directories through its server workspace API, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against @moonshot-ai/kimi-code 2.9.1 and upstream source on 2026-12-13. LeapMux runs `kimi web` (`kap-server`), whose `POST /api/v1/workspaces` and `PATCH /api/v1/workspaces/{workspace_id}` endpoints accept `root` plus up to 64 `additional_dirs` and bind sessions via `workspace_id` on `POST /api/v1/sessions` (propagating into workspace path checks and file tools). LeapMux currently creates sessions with only `metadata.cwd`.",
+        "spec": "frontend/tests/e2e/kimi-code/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "muse-code": {
+        "support": "leapmux-limit",
+        "userNote": "Muse Code supports multiple workspace roots through its native session protocol, and LeapMux currently sends only a single working directory.",
+        "detailNote": "Verified against Muse Code 1.4.28-R10562.1 on 2026-12-13. LeapMux drives `muse serve` over MSP JSON-RPC, which natively supports an ordered `workspaceRoots` array on `session/start`, `session/resume`, and `turn/submit` (with index 0 as the primary working directory). LeapMux currently sends only the singular `workspaceRoot` field.",
+        "spec": "frontend/tests/e2e/muse-code/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "qoder-cli": {
+        "support": "leapmux-limit",
+        "userNote": "Qoder CLI supports additional working directories in SDK daemon mode through `--add-dir` and settings, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against qodercli 1.1.108 on 2026-12-13. LeapMux runs `qodercli --sdk` (`daemon.open_session` with `worker_args` and `--settings`), where `daemonOpenSession` parses `--add-dir` from `worker_args` and merges it with `permissions.additionalDirectories` from `--settings` into the session `WorkspaceContext`. LeapMux currently passes neither.",
+        "spec": "frontend/tests/e2e/qoder-cli/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "codebuddy-code": {
+        "support": "leapmux-limit",
+        "userNote": "CodeBuddy Code supports additional working directories in headless stream-JSON mode through `--add-dir` and settings, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against CodeBuddy Code 2.190.0 on 2026-12-13. LeapMux runs `codebuddy -p --input-format stream-json --output-format stream-json`, whose headless runtime parses repeatable `--add-dir <directories...>` flags and `permissions.additionalDirectories` from `--settings` into `toolPermissionContext.additionalWorkingDirectories`. LeapMux currently passes neither.",
+        "spec": "frontend/tests/e2e/codebuddy-code/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "codewhale": {
+        "support": "leapmux-limit",
+        "userNote": "Codewhale supports additional working directories through its thread creation API, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against codewhale 0.10.4 and upstream source on 2026-12-13. LeapMux drives `codewhale app-server --http`, whose `POST /v1/threads` (`CreateThreadRequest`) accepts `add_dirs` (`addDirs`) and merges validated paths into `extra_trusted_paths` / `trusted_external_paths` for file tools on every turn. LeapMux does not send `add_dirs` when creating threads yet.",
+        "spec": "frontend/tests/e2e/codewhale/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "reasonix": {
+        "support": "supported",
+        "userNote": "Reasonix supports additional directories on fresh, resumed, and restarted sessions (not forks), and rejects additional directories inside the system temporary directory.",
+        "detailNote": "Verified against Reasonix v2.61.0 on 2026-12-13. `reasonix acp` advertises ACP `sessionCapabilities.additionalDirectories` at startup and accepts `additionalDirectories` on `session/new` and `session/load`, preserving grants across context clears and restarts while refusing additional roots inside the writable system temporary directory.",
+        "spec": "frontend/tests/e2e/reasonix/agent-directories.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "mimo-code": {
+        "support": "leapmux-limit",
+        "userNote": "MiMo Code supports granting additional working directories through session permission rules on its native server API, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against mimo-code 0.1.18 and upstream source on 2026-12-13. LeapMux drives `mimo serve`, where `POST /session` and `PATCH /session/:sessionID` accept a `permission` ruleset evaluated for `external_directory` checks across file, search, and shell tools (matching `<dir>/*` via `Wildcard.match`). LeapMux currently posts an empty body to `POST /session`.",
+        "spec": "frontend/tests/e2e/mimo-code/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "zcode": {
+        "support": "leapmux-limit",
+        "userNote": "ZCode supports additional working directories on session create and resume in its app-server protocol, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against ZCode and upstream source on 2026-12-13. LeapMux drives `zcode app-server --stdio`, where both `session/create` (`zcodeSessionCreateParamsSchema`) and `session/resume` (`zcodeSessionResumeParamsSchema`) accept `additionalDirectories` (up to 256 paths) and propagate them into runtime config, path policy, context, skills, and subagents. LeapMux currently sends only `workspace`.",
+        "spec": "frontend/tests/e2e/zcode/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "command-code": {
+        "support": "leapmux-limit",
+        "userNote": "Command Code supports additional working directories in RPC mode through `--add-dir`, and LeapMux does not pass them yet.",
+        "detailNote": "Verified against command-code 1.96.1 on 2026-12-13. LeapMux launches `command-code --experimental --rpc`, which parses repeatable `--add-dir <directory>` flags before entering RPC mode and merges them with `permissions.additionalDirectories` into `runtime.workspaceRoots()` for permission checks and prompt context. LeapMux does not pass `--add-dir` yet.",
+        "spec": "frontend/tests/e2e/command-code/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "letta-code": {
+        "support": "agent-limit",
+        "userNote": "Letta Code 0.34.98 accepts only a single working directory per session in its App Server protocol and offers no per-session option for additional directories.",
+        "detailNote": "Verified against Letta Code 0.34.98 on 2026-12-13. LeapMux runs `letta server` over App Server WebSocket `protocol_v2`, where `runtime_start` takes only a singular `cwd` and exposes no `--add-dir` or per-process `--settings` flag. `permissions.additionalDirectories` is read only from persistent settings files on disk (`~/.letta/settings.json` or `<cwd>/.letta/settings*.json`), so LeapMux cannot pass per-session directory grants without mutating user or repo settings.",
+        "spec": "frontend/tests/e2e/letta-code/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "fast-agent": {
+        "support": "agent-limit",
+        "userNote": "Fast Agent 0.10.80 accepts only a single working directory in its ACP server and ignores additional directories on session create or resume.",
+        "detailNote": "Verified against fast-agent-mcp 0.10.80 and upstream source on 2026-12-13. `fast-agent acp` exposes no `--add-dir` flag, advertises only `list` and `resume` in ACP `session_capabilities` (omitting `additionalDirectories`), and explicitly discards the `additional_directories` parameter in `new_session`, `load_session`, `resume_session`, and `fork_session`. LeapMux checks startup capabilities and refuses unadvertised launches.",
+        "spec": "frontend/tests/e2e/fast-agent/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "dirac": {
+        "support": "agent-limit",
+        "userNote": "Dirac 0.6.4 accepts only a single working directory in its CLI and ACP server and does not advertise additional-directory support.",
+        "detailNote": "Verified against Dirac 0.6.4 and upstream source on 2026-12-13. `dirac --acp` exposes only `-c/--cwd` on the CLI, omits `additionalDirectories` from ACP `sessionCapabilities` (advertising `list`, `resume`, `close`, `delete`, `fork`), and creates sessions with only singular `params.cwd`. LeapMux checks startup capabilities and refuses unadvertised launches.",
+        "spec": "frontend/tests/e2e/dirac/agent-directories.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      }
+    },
     "model": {
       "claude-code": {
         "support": "supported",

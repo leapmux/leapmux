@@ -110,8 +110,8 @@ func reasonixSessionRoots(q agent.StoredSessionQuery, workingDir string) []strin
 
 // reasonixStoredSessions is Reasonix's Provider.ListStoredSessions.
 func reasonixStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	workingDir := strings.TrimSpace(q.WorkingDir)
-	if workingDir == "" {
+	workingDir := q.WorkingDir
+	if strings.TrimSpace(workingDir) == "" {
 		return nil, nil
 	}
 	roots := reasonixSessionRoots(q, workingDir)
@@ -194,7 +194,7 @@ func readReasonixSession(entry sessionstore.Entry, workingDir string) (agent.Sto
 
 	// The `.meta` carries `workspace_root` only sometimes; the ACP sidecar
 	// always carries `cwd`, and every session LeapMux starts has one.
-	cwd := strings.TrimSpace(meta.WorkspaceRoot)
+	cwd := meta.WorkspaceRoot
 	var acp reasonixACPMeta
 	acpPath := filepath.Join(filepath.Dir(entry.Path), id+reasonixACPSuffix)
 	// A failed decode can leave earlier fields populated. Discard the complete ACP value on error.
@@ -205,7 +205,7 @@ func readReasonixSession(entry sessionstore.Entry, workingDir string) (agent.Sto
 		acp = reasonixACPMeta{}
 	}
 	if cwd == "" {
-		cwd = strings.TrimSpace(acp.Cwd)
+		cwd = acp.Cwd
 	}
 	// A session that states no working directory at all cannot be placed, and
 	// offering it under this directory would be a guess.

@@ -87,7 +87,11 @@ export async function waitForTerminalReady(page: Page): Promise<void> {
   const marker = `RDY${Math.random().toString(36).slice(2, 8).toUpperCase()}`
   // The outer `expect` holds the label, as waitTimeoutBeforeTestDeadline requires.
   await expect(async () => {
-    await typeInTerminal(page, `echo ${marker.slice(0, 3)}""${marker.slice(3)}`)
+    // Send the two quotes in the same input event. A shell that starts
+    // between two keystrokes could otherwise wait for another quote.
+    await focusActiveTerminal(page)
+    await page.keyboard.insertText(`echo ${marker.slice(0, 3)}""${marker.slice(3)}`)
+    await page.keyboard.press('Enter')
     expect(await getTerminalText(page)).toContain(marker)
   }, 'the shell of the active terminal echoes a typed marker').toPass({
     timeout: waitTimeoutBeforeTestDeadline(),

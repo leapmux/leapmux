@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -17,6 +18,29 @@ import (
 )
 
 var _ agent.StartFunc = Start
+var _ agent.CatalogProbeFunc = ProbeCatalog
+
+// ProbeCatalog launches `kimi web`, reads the model catalog via REST, and stops
+// without opening the WebSocket stream or creating a session.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	registration := Registration()
+	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	if err != nil {
+		return nil, err
+	}
+	a, cleanup, err := connectKimiServer(ctx, opts, agent.NewProbeProviderServices(), spec, registration.ShutdownGrace, false)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	a.Mu.Lock()
+	hasModel := a.catalog.launchModel("") != ""
+	a.Mu.Unlock()
+	if !hasModel {
+		return nil, errKimiNoModel
+	}
+	return a.OptionGroups(), nil
+}
 
 // Start launches `kimi web`, connects to it, and opens the agent's session.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
@@ -30,57 +54,11 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 // startServer launches the native server and completes its authenticated handshake.
 func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration) (agent.Agent, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
-		Shell:      opts.Shell,
-		LoginShell: opts.LoginShell,
-		Launch:     spec,
-		BaseArgs:   kimiServerArgs,
-		SetEnv:     []string{kimiNoAutoUpdateEnv},
-		WorkingDir: opts.WorkingDir,
-	})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	cmd := prepared.Cmd
-
-	cmd.Env = providerkit.FinalizeAgentEnv(cmd.Environ(), opts)
-	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
+	a, cleanup, err := connectKimiServer(ctx, opts, sink, spec, shutdownGrace, true)
 	if err != nil {
 		return nil, err
-	}
-	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
-
-	a := &Agent{
-		Process:    providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "kimi", ShutdownGrace: shutdownGrace}, pipes, ctx, cancel),
-		sink:       agent.NewModelProgressResetSink(sink),
-		workingDir: opts.WorkingDir,
-	}
-	a.clock = a.Clock()
-	a.serverLaunchedAt = a.clock.Now()
-	if err := a.StartCmd(); err != nil {
-		return nil, err
-	}
-	a.DrainStderr(stderrPipe)
-
-	ready := newKimiReadyReader(a.AgentID())
-	go a.ReadLines(a.NewOutputScanner(stdout), ready.observe)
-
-	cleanup := func() {
-		a.Stop()
-		_ = a.Wait()
 	}
 	timeout := opts.EffectiveStartupTimeout()
-	address, err := ready.waiter.Wait(ctx, a.Clock(), a.ProcessDone(), timeout)
-	if err != nil {
-		cleanup()
-		return nil, a.FormatStartupError("server start", err)
-	}
-	if err := a.connect(ctx, address, ready.token(), opts, timeout); err != nil {
-		cleanup()
-		return nil, a.FormatStartupError("server connection", err)
-	}
 	if err := a.openStartupSession(opts, timeout); err != nil {
 		cleanup()
 		if resumeID := opts.Session.ResumeID(); resumeID != "" {
@@ -102,9 +80,68 @@ func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	return a, nil
 }
 
+func connectKimiServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration, openStream bool) (*Agent, func(), error) {
+	ctx, cancel := context.WithCancel(ctx)
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
+		Shell:      opts.Shell,
+		LoginShell: opts.LoginShell,
+		Launch:     spec,
+		BaseArgs:   kimiServerArgs,
+		SetEnv:     []string{kimiNoAutoUpdateEnv},
+		WorkingDir: opts.WorkingDir,
+	})
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	cmd := prepared.Cmd
+
+	cmd.Env = providerkit.FinalizeAgentEnv(cmd.Environ(), opts)
+	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
+	if err != nil {
+		return nil, nil, err
+	}
+	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
+
+	a := &Agent{
+		Process:    providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "kimi", ShutdownGrace: shutdownGrace}, pipes, ctx, cancel),
+		sink:       agent.NewModelProgressResetSink(sink),
+		workingDir: opts.WorkingDir,
+	}
+	a.clock = a.Clock()
+	a.serverLaunchedAt = a.clock.Now()
+	if err := a.StartCmd(); err != nil {
+		return nil, nil, err
+	}
+	a.DrainStderr(stderrPipe)
+
+	ready := newKimiReadyReader(a.AgentID())
+	go a.ReadLines(a.NewOutputScanner(stdout), ready.observe)
+
+	cleanup := func() {
+		a.Stop()
+		_ = a.Wait()
+	}
+	timeout := opts.EffectiveStartupTimeout()
+	address, err := ready.waiter.Wait(ctx, a.Clock(), a.ProcessDone(), timeout)
+	if err != nil {
+		cleanup()
+		return nil, nil, a.FormatStartupError("server start", err)
+	}
+	if err := a.connectWithStream(ctx, address, ready.token(), opts, timeout, openStream); err != nil {
+		cleanup()
+		return nil, nil, a.FormatStartupError("server connection", err)
+	}
+	return a, cleanup, nil
+}
+
 // connect builds the REST client and the event stream, and reads what the
 // server offers.
 func (a *Agent) connect(ctx context.Context, address, token string, opts agent.Options, timeout time.Duration) error {
+	return a.connectWithStream(ctx, address, token, opts, timeout, true)
+}
+
+func (a *Agent) connectWithStream(ctx context.Context, address, token string, opts agent.Options, timeout time.Duration, openStream bool) error {
 	if token == "" {
 		return errors.New("the Kimi Code server stated no access token")
 	}
@@ -133,11 +170,13 @@ func (a *Agent) connect(ctx context.Context, address, token string, opts agent.O
 		}
 	}
 
-	a.stream = newKimiStream(endpoint, a.AgentID(), a.clock, a.handleFrame, a.resyncSession)
-	a.stream.recovering = a.beginInvocationRecovery
-	a.stream.confirmControls = a.confirmControlReplay
-	if err := a.stream.start(a.Context(), timeout); err != nil {
-		return err
+	if openStream {
+		a.stream = newKimiStream(endpoint, a.AgentID(), a.clock, a.handleFrame, a.resyncSession)
+		a.stream.recovering = a.beginInvocationRecovery
+		a.stream.confirmControls = a.confirmControlReplay
+		if err := a.stream.start(a.Context(), timeout); err != nil {
+			return err
+		}
 	}
 	catalog, err := a.loadKimiCatalog(reqCtx)
 	if err != nil {

@@ -189,15 +189,12 @@ function setup(status: TerminalStatus | undefined = undefined, tabOverrides: Tab
       activeWorkspace,
       isActiveWorkspaceMutatable: () => isMutatable,
       getCurrentTabContext: () => ({ workerId: 'worker-1', workingDir: '/tmp' }),
-      newTerminalDialog: {
-        open: () => {},
-        close: () => {},
-        value: () => null,
-      },
+      openTerminalDraft: () => {},
       setNewTerminalLoading: () => {},
       setNewShellLoading: () => {},
       isQuakeTerminal,
       isWorkerStreamOnline: workerOnline.isOnline,
+      isWorkerAvailableForLaunch: workerOnline.isOnline,
     })
     return d
   })
@@ -219,6 +216,7 @@ interface OpenSetupOpts {
   setNewTerminalLoading?: (v: boolean) => void
   setNewShellLoading?: (v: boolean) => void
   dialogOpen?: () => void
+  online?: boolean
   /**
    * Key the stores at a workspace the bridge never delivered, so
    * `focusedTileId` is the locally-minted placeholder leaf — the state a
@@ -250,15 +248,12 @@ function setupForOpen(opts: OpenSetupOpts = {}) {
       activeWorkspace,
       isActiveWorkspaceMutatable: () => opts.isMutatable ?? true,
       getCurrentTabContext: () => opts.ctx ?? { workerId: 'worker-1', workingDir: '/tmp' },
-      newTerminalDialog: {
-        open: opts.dialogOpen ?? (() => {}),
-        close: () => {},
-        value: () => null,
-      },
+      openTerminalDraft: opts.dialogOpen ?? (() => {}),
       setNewTerminalLoading: opts.setNewTerminalLoading ?? (() => {}),
       setNewShellLoading: opts.setNewShellLoading ?? (() => {}),
       isQuakeTerminal: () => false,
       isWorkerStreamOnline: () => true,
+      isWorkerAvailableForLaunch: () => opts.online ?? true,
     })
     return d
   })
@@ -369,6 +364,88 @@ describe('useTerminalOperations.handleopenterminal', () => {
     expect(view.all()).toHaveLength(0)
   })
 
+  it('opens configuration with the exact offline Worker directory and shell', async () => {
+    const dialogOpen = vi.fn()
+    const { ops } = setupForOpen({
+      ctx: { workerId: 'offline', workingDir: '/saved/checkout' },
+      dialogOpen,
+      online: false,
+    })
+
+    await ops.handleOpenTerminalWithShell('fish')
+
+    expect(dialogOpen).toHaveBeenCalledExactlyOnceWith({
+      workerId: 'offline',
+      workingDir: '/saved/checkout',
+      shell: 'fish',
+    })
+    expect(openTerminalMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['/saved/checkout', ''])('keeps the offline Worker, checkout "%s" and separate shell start directory', async (workingDir) => {
+    const dialogOpen = vi.fn()
+    const { ops } = setupForOpen({
+      ctx: { workerId: 'offline', workingDir },
+      dialogOpen,
+      online: false,
+    })
+
+    await ops.handleOpenTerminal('/saved/checkout/nested')
+
+    expect(dialogOpen).toHaveBeenCalledExactlyOnceWith({
+      workerId: 'offline',
+      ...(workingDir
+        ? { workingDir }
+        : {}),
+      shellStartDir: '/saved/checkout/nested',
+    })
+    expect(openTerminalMock).not.toHaveBeenCalled()
+  })
+
+  it('never sends the current directory to an explicit different Worker', async () => {
+    const dialogOpen = vi.fn()
+    const { ops } = setupForOpen({
+      ctx: { workerId: 'original', workingDir: '/private/current' },
+      dialogOpen,
+    })
+    await ops.handleOpenTerminalWithShell('bash', { workerId: 'second' })
+    expect(openTerminalMock).not.toHaveBeenCalled()
+    expect(dialogOpen).toHaveBeenCalledExactlyOnceWith({ workerId: 'second', shell: 'bash' })
+  })
+
+  it('opens an inspected checkout on its Worker while the shortcut still opens on the active Worker', async () => {
+    const { ops } = setupForOpen({
+      ctx: { workerId: 'active-worker', workingDir: '/shared/checkout' },
+    })
+
+    await ops.handleOpenTerminal('/shared/checkout/nested', {
+      workerId: 'inspected-worker',
+      workingDir: '/shared/checkout',
+      checkoutPinId: 'inspection-pin',
+    })
+    await ops.handleOpenTerminal()
+
+    expect(openTerminalMock).toHaveBeenCalledTimes(2)
+    expect(openTerminalMock.mock.calls[0]).toEqual([
+      'inspected-worker',
+      expect.objectContaining({
+        workingDir: '/shared/checkout',
+        shellStartDir: '/shared/checkout/nested',
+        checkoutPinId: 'inspection-pin',
+      }),
+      expect.anything(),
+    ])
+    expect(openTerminalMock.mock.calls[1]).toEqual([
+      'active-worker',
+      expect.objectContaining({
+        workingDir: '/shared/checkout',
+        shellStartDir: '',
+        checkoutPinId: '',
+      }),
+      expect.anything(),
+    ])
+  })
+
   it('short-circuits silently when the workspace is not mutatable', async () => {
     const dialogOpen = vi.fn()
     const setLoading = vi.fn()
@@ -475,7 +552,7 @@ describe('useTerminalOperations.handleopenterminalwithshell', () => {
 
     expect(openTerminalMock).not.toHaveBeenCalled()
     expect(dialogOpen).toHaveBeenCalledTimes(1)
-    expect(dialogOpen.mock.calls[0]?.[0]).toEqual({ workingDir: '/other/worktree' })
+    expect(dialogOpen.mock.calls[0]?.[0]).toEqual({ workingDir: '/other/worktree', shell: '/bin/zsh' })
   })
 })
 

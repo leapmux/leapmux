@@ -6,6 +6,7 @@ import (
 	"runtime"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envprobe"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -13,7 +14,44 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog runs a Grok Build ACP initialize + session/new handshake to read
+// its live model and option groups without requesting interactive folder trust
+// or applying startup mode mutations.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
+		Registration: Registration(),
+		ProviderName: "grok",
+		BaseArgs:     []string{"agent", "--no-leader", "stdio"},
+		PinnedEnv:    []string{grokDisableAutoUpdaterEnv, grokActiveAgentMessagesEnv},
+		ObserveEnvironment: &shellwrap.ObservationRequest{
+			PathVariables: grokStoreProfile.PathVariables,
+		},
+		NewAgent: func() *Agent { return &Agent{} },
+		Base:     func(a *Agent) *acp.Base { return &a.Base },
+		Configure: func(a *Agent, _ agent.ProviderServices) acp.Hooks {
+			a.stateMu.Lock()
+			a.approval.current = initialApprovalMode("")
+			a.stateMu.Unlock()
+			return acp.Hooks{
+				ModeChannel:         acp.ModeChannelPermissionMode,
+				EffortConfigID:      contracts.GrokConfigReasoningEffort,
+				DisableHostTerminal: true,
+				InitializeMeta: map[string]any{
+					"clientType":       grokClientIdentifier,
+					"clientIdentifier": grokClientIdentifier,
+				},
+				SessionParams:     a.adjustSessionParams,
+				ModelDecorator:    decorateModel,
+				LocalOptionGroups: a.localOptionGroups,
+			}
+		},
+	}, contracts.GrokModeDefault)
+}
 
 // grokFolderTrustCapability is the client capability that makes Grok ASK
 // whether a repository's own configuration may load. Without it Grok keeps

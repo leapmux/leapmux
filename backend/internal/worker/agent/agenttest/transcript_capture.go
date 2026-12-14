@@ -63,15 +63,6 @@ func (writer *sinkSessionObservationWriter) Retire() {
 	writer.sink.mu.Unlock()
 }
 
-type nopSessionObservationWriter struct{}
-
-func (nop) SessionObservationWriterFor(agent.CapturedTranscript) (agent.CapturedSessionObservationWriter, error) {
-	return nopSessionObservationWriter{}, nil
-}
-func (nopSessionObservationWriter) PersistSettingsRefresh(optionmap.Map)           {}
-func (nopSessionObservationWriter) PublishSessionInfo(map[string]interface{}) bool { return false }
-func (nopSessionObservationWriter) Retire()                                        {}
-
 // testSessionLifetime uses a non-zero field so each allocation has a distinct
 // address instead of aliasing Go's runtime.zerobase.
 type testSessionLifetime struct{ marker byte }

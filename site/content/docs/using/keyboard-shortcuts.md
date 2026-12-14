@@ -13,11 +13,19 @@ Tooltips and dropdown menus always display your active binding automatically (fo
 
 ## Default keyboard shortcuts
 
+{{< tip-of-the-day >}}
+Press [[cmd:app.nextAttentionTab]] to cycle through tabs needing attention across all active workspaces.
+{{< /tip-of-the-day >}}
+
 {{< table-filter placeholder="Filter shortcuts by action, key, or section..." class="lm-table-filter--shortcuts" >}}
 
 On macOS, modifiers use Apple symbols: `⌘` (Command), `⌃` (Control), `⌥` (Option), `⇧` (Shift), and `Esc` (Escape), with `Enter` for the Return key. On Windows and Linux, modifiers use `Ctrl`, `Alt`, and `Shift` joined with `+`.
 
 ### App & workspaces
+
+{{< tip-of-the-day >}}
+Press [[cmd:app.newWorkspaceDialog]] for New Workspace; `Esc` dismisses search, menus, and dialogs one layer at a time.
+{{< /tip-of-the-day >}}
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
@@ -27,19 +35,31 @@ On macOS, modifiers use Apple symbols: `⌘` (Command), `⌃` (Control), `⌥` (
 
 ### Tabs
 
+{{< tip-of-the-day >}}
+Jump to tile tabs with [[cmd:app.switchToTab1]]–[[cmd:app.switchToTab9]], or cycle tabs with [[cmd:app.previousTab]] and [[cmd:app.nextTab]].
+{{< /tip-of-the-day >}}
+
+{{< tip-of-the-day >}}
+Press [[cmd:app.refreshNewTab]] on the New Tab view to refresh Workers, the selected agent's models, shells, Git branches, and the Files sidebar.
+{{< /tip-of-the-day >}}
+
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| New Agent | `⌘N` | `Ctrl+N` | Opens an agent in the active tab's directory, or opens **New workspace** when no workspace is active. |
-| New Terminal | `⌘T` | `Ctrl+T` | Opens a terminal in the active tab's directory (or opens **New terminal**). Does nothing when no workspace is active. |
-| Close Active Tab | `⌘W` | `Ctrl+W` | Active when no dialog is open. |
-| New Agent Dialog | `⇧⌘N` | `Ctrl+Shift+N` | Opens **New agent**, or opens **New workspace** when no workspace is active. |
-| New Terminal Dialog | `⇧⌘T` | `Ctrl+Shift+T` | Opens **New terminal**. Does nothing when no workspace is active. |
+| New Agent | `⌘N` | `Ctrl+N` | Opens directly in a known tab context. Otherwise shows the Agent launcher. |
+| New Terminal | `⌘T` | `Ctrl+T` | Opens directly in a known tab context. Otherwise shows the Terminal launcher. |
+| Close Active Tab | `⌘W` | `Ctrl+W` | Closes the displayed tab or local draft. |
+| Undo Discarded Draft | `⌘Z` | `Ctrl+Z` | Restores a recently discarded dirty draft within 5 seconds when focus is outside editors, terminals, and browser panes. |
+| Configure Agent Tab | `⇧⌘N` | `Ctrl+Shift+N` | Shows the Agent launcher (or switches an open draft to Agent mode). |
+| Configure Terminal Tab | `⇧⌘T` | `Ctrl+Shift+T` | Shows the Terminal launcher (or switches an open draft to Terminal mode). |
+| Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Shows the Browser launcher (or switches an open draft to Browser mode). |
+| Refresh New Tab | `⌘R` or `F5` | `Ctrl+R` or `F5` | Refreshes Workers, providers, the selected provider's models, shells, Git info, and the Files sidebar while a New Tab draft is active (outside browsers, and outside focused terminals on Windows and Linux). |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Pops the active tab into a floating window, or docks a focused floating tab back into the main canvas. |
 | Switch to Tab 1–9 | `⌘1`–`⌘9` or `⌥1`–`⌥9` | `Ctrl+1`–`Ctrl+9` or `Alt+1`–`Alt+9` | Selects the Nth visible tab in the focused tile. |
 | Previous Tab | `⌘[` or `⌘PageUp` | `Ctrl+[` or `Ctrl+PageUp` | Wraps through tabs in the focused tile. |
 | Next Tab | `⌘]` or `⌘PageDown` | `Ctrl+]` or `Ctrl+PageDown` | Wraps through tabs in the focused tile. |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Cycles through tabs in the **Needs attention** section across workspaces, starting with waiting prompts. |
 
+Without an active workspace, Agent, Terminal, and Browser shortcuts switch the welcome **New tab** launcher's mode; launching a tab creates a workspace automatically. Inside an open draft, `⌘Enter` / `Ctrl+Enter` submits the active mode (Agent, Terminal, or Browser), and `⌥⌘Enter` / `Ctrl+Alt+Enter` launches an Agent or Terminal tab in the background while keeping the draft open (**Create more**). Tab numbers and previous or next navigation include local drafts in displayed order.
 ### Layout & view
 
 | Action | macOS | Windows / Linux | Notes |
@@ -48,6 +68,7 @@ On macOS, modifiers use Apple symbols: `⌘` (Command), `⌃` (Control), `⌥` (
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Inserts a vertical divider (side-by-side panes) in the focused tile. |
 | Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | Collapses or expands the Workspaces and Workers sidebar. |
 | Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | Collapses or expands the Files sidebar. |
+| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | Expands or collapses the center Full view overlay while a draft tab is active in a multi-tile layout. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Pages up in the active agent chat or terminal. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Pages down in the active agent chat or terminal. |
 
@@ -55,10 +76,14 @@ On macOS, modifiers use Apple symbols: `⌘` (Command), `⌃` (Control), `⌥` (
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| Refresh Directory Tree | `⌘R` or `F5` | `Ctrl+R` or `F5` | Reloads git status and directory listings in the Files sidebar. |
+| Refresh Directory Tree | `⌘R` or `F5` | `Ctrl+R` or `F5` | Reloads git status and directory listings in the Files sidebar (outside browsers, and outside focused terminals on Windows and Linux; runs **Refresh New Tab** while a New Tab draft is active). |
 | Toggle Hidden Files | `⇧⌘H` | `Ctrl+Shift+H` | Shows or hides dotfiles in the Files sidebar. |
 
 ### Chat & input queue
+
+{{< tip-of-the-day >}}
+Step across chat prompts with [[cmd:chat.previousPrompt]] / [[cmd:chat.nextPrompt]], or jump to turns needing you with [[cmd:chat.previousAttention]] / [[cmd:chat.nextAttention]].
+{{< /tip-of-the-day >}}
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
@@ -80,6 +105,10 @@ When a turn is running and the composer is empty, `⌘Enter` / `Ctrl+Enter` acts
 
 ### Send keys and Send and steer
 
+{{< tip-of-the-day >}}
+By default, [[key:$mod+Enter]] steers into a running turn and [[key:$mod+Alt+Enter]] adds to the queue.
+{{< /tip-of-the-day >}}
+
 The composer has two send keys: the primary one, and the same key with `⌥` / `Alt` added. **Send with ⌘↩** and **Send and steer** in the composer's **+** menu decide what each one does:
 
 | Send and steer | Send with ⌘↩ | Sends and steers into the running turn | Sends to the queue |
@@ -92,6 +121,10 @@ The composer has two send keys: the primary one, and the same key with `⌥` / `
 The **Send** button does what the primary key does. A message that the running turn cannot take waits in the queue, as an ordinary send does: when no turn runs, when the queue is paused, or when the message has a schedule. With **Send and steer** on, neither key preempts, because a preemption interrupts the running turn: for an agent that can only preempt, the message waits in the queue. With **Send and steer** off, the key with `⌥` / `Alt` added sends and preempts for such an agent. See [Coding Agents](/docs/using/coding-agents/#input-queue-scheduling-and-steering) for queue controls and [Transcript Navigation](/docs/using/transcript-navigation/) for the scroll rail, outline, and episode header navigation pill.
 
 ### Terminal
+
+{{< tip-of-the-day >}}
+In macOS terminals, [[cmd:terminal.lineStart]] / [[cmd:terminal.lineEnd]] jump to line start or end and [[cmd:terminal.wordLeft]] / [[cmd:terminal.wordRight]] move by word.
+{{< /tip-of-the-day >}}
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
@@ -131,6 +164,10 @@ In **LeapMux Desktop** solo mode, `⇧⌘E` / `Ctrl+Shift+E` (or the **Open in �
 
 ## Chat editor keys
 
+{{< tip-of-the-day >}}
+The chat composer formats Markdown as you type — press [[key:$mod+e]] for inline code and `Tab` / `Shift+Tab` to indent lists.
+{{< /tip-of-the-day >}}
+
 Inside the chat composer, Enter behavior follows your **Enter key behavior** setting (toggle from the composer **[+]** menu or **Preferences → Chat & Composer**):
 
 | Mode | Send message | Insert newline |
@@ -141,6 +178,10 @@ Inside the chat composer, Enter behavior follows your **Enter key behavior** set
 Built-in Markdown editor keys stay fixed: `Tab` and `Shift+Tab` indent or outdent lists and headings, `Backspace` lifts blockquotes and code blocks, `⌘E` / `Ctrl+E` toggles inline code, and `Shift+Tab` toggles plan mode on supported providers.
 
 ## Customizing shortcuts
+
+{{< tip-of-the-day >}}
+Remap shortcuts or record two-step key chords in Preferences → Keyboard Shortcuts — custom bindings sync across devices.
+{{< /tip-of-the-day >}}
 
 {{< screenshot src="preferences-keyboard-shortcuts" alt="LeapMux Preferences Keyboard Shortcuts panel listing commands, active key bindings, and Default or Custom sources" caption="Remap any workspace command in Preferences → Keyboard Shortcuts with conflict checking and account sync." >}}
 
@@ -169,16 +210,16 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 ]
 ```
 
-**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`), `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
+**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`), `draftTabActive`, `launcherExpandable`, `hasUndoableDraftDiscard`, `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
 
 **Bindable workspace command IDs:**
 
 | Command ID | Action |
 | --- | --- |
-| `app.newAgent`, `app.newTerminal`, `app.closeActiveTab` | New Agent, New Terminal, Close Active Tab |
-| `app.newAgentDialog`, `app.newTerminalDialog`, `app.newWorkspaceDialog` | New Agent / Terminal / Workspace Dialog |
-| `app.toggleFloatingTab`, `app.openPreferences`, `app.openInExternalApp` | Toggle Floating Tab, Open Preferences, Open in External App |
-| `app.refreshDirectoryTree`, `app.toggleHiddenFiles` | Refresh Directory Tree, Toggle Hidden Files |
+| `app.newAgent`, `app.newTerminal`, `app.closeActiveTab`, `app.undoDraftDiscard` | New Agent, New Terminal, Close Active Tab, Undo Discarded Draft |
+| `app.configureAgentTab`, `app.configureTerminalTab`, `app.configureBrowserTab`, `app.newWorkspaceDialog` | Configure Agent / Terminal / Browser Tab, New Workspace Dialog |
+| `app.toggleFloatingTab`, `app.toggleLauncherFullView`, `app.openPreferences`, `app.openInExternalApp` | Toggle Floating Tab, Toggle Launcher Full View, Open Preferences, Open in External App |
+| `app.refreshNewTab`, `app.refreshDirectoryTree`, `app.toggleHiddenFiles` | Refresh New Tab, Refresh Directory Tree, Toggle Hidden Files |
 | `app.switchToTab1` … `app.switchToTab9` | Switch to Tab 1–9 |
 | `app.previousTab`, `app.nextTab` | Previous / Next Tab |
 | `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` | Scroll Active Tab Up / Down One Page |
@@ -194,6 +235,7 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 
 ## Keyboard layouts and input methods
 
+The Agent prompt follows your Enter preference. By default, **Enter** inserts a line break and `⌘Enter` / `Ctrl+Enter` sends the message. When **Enter** sends, use **Shift+Enter** for a line break. Confirming an IME composition does not send the prompt. To start with no prompt, choose **Open without sending**.
 - **Layout-independent:** Shortcuts match physical key positions rather than printed characters, so bindings like ``⌃` `` / ``Ctrl+` `` and `⌥⌘N` work consistently across non-US layouts.
 - **Safe while typing:** Unmodified single-letter bindings never fire inside text inputs, while modifier shortcuts and function keys (`F1`–`F12`) remain active.
 - **Input Method Editor (IME) safe:** Shortcuts pause automatically while composing CJK or other IME text.

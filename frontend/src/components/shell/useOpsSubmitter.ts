@@ -4,24 +4,23 @@ import type { PendingOpsManager } from '~/lib/crdt'
 import type { LayoutBatchOutcome, LayoutCommitOptions } from '~/lib/crdt/bridge'
 import { clone } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { createEffect, onCleanup } from 'solid-js'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { userCRDTClient, userCRDTUnloadClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
 import { showWarnToast } from '~/components/common/Toast'
 import { BatchRejectionReason, OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { coalesceQueuedBatches, supersededParkedBatchIds } from '~/lib/crdt/coalesce'
-import { guardedClose, writesTabParent } from '~/lib/crdt/ops'
-import { loadCrdtOutbox, outboxBatchIsStale, storeCrdtOutbox } from '~/lib/crdt/outbox'
+import { guardedClose, isPinBatch, pinWorkspaceId, writesTabParent } from '~/lib/crdt/ops'
+import { dropOutboxBatch, outboxBatchIsStale, readOutboxBatches, stageOutboxBatch } from '~/lib/crdt/outbox'
 import { createLogger } from '~/lib/logger'
 import { createExponentialBackoff } from '~/lib/retry'
 
 const log = createLogger('opsSubmitter')
 
 /**
- * SUBMIT_FLUSH_MS is the aggregator window — every queued batch
- * inside this many ms goes out in a single SubmitOps RPC. 16ms keeps
- * us inside a single animation frame so a flurry of UI mutations
- * (drag-resize ratios, multi-tile open) lands in one round-trip.
+ * Ordinary batches queued within this window share a SubmitOps RPC. A 16 ms
+ * window keeps mutations like drag-resize ratios within one animation frame.
+ * Pin batches wait for their own durable writes.
  */
 const SUBMIT_FLUSH_MS = 16
 
@@ -48,9 +47,9 @@ const MAX_REJECTION_RETRIES = 5
 
 /**
  * createOpsSubmitter returns the batched submitter the stores call
- * after they apply a local batch speculatively. Every queued
- * `OpBatch` is collected for up to `SUBMIT_FLUSH_MS`, then sent in a
- * single `SubmitOps` request. Each `BatchResult` is dispatched back
+ * after they apply a local batch speculatively. Ordinary batches share each
+ * request. A pin batch can send as soon as its write completes after the same
+ * aggregation window. Each `BatchResult` is dispatched back
  * to `pending.consumeBatchCommitted` / `consumeBatchRejected`, with
  * per-rejection-reason recovery driven by the plan's spec:
  *
@@ -68,6 +67,8 @@ export interface CreateOpsSubmitterOpts {
   pending: () => PendingOpsManager | null
   /** Current authenticated storage account. Enables the durable outbox. */
   storageAccount?: () => StorageAccount | null
+  /** Current workspace write eligibility for explicit retries. */
+  canWriteWorkspace?: (workspaceId: string) => boolean
   /** Optional override for the SubmitOps client (tests). */
   client?: typeof userCRDTClient
   /**
@@ -98,7 +99,7 @@ function estimateBatchBytes(batch: OpBatch): number {
 }
 
 function requiresExactReceipt(batch: OpBatch): boolean {
-  return guardedClose(batch) || writesTabParent(batch)
+  return guardedClose(batch) || writesTabParent(batch) || isPinBatch(batch)
 }
 
 export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
@@ -147,9 +148,13 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   let restoredAccount: StorageAccount | null = null
   let restoringAccount: StorageAccount | null = null
   let restorePromise: Promise<void> | null = null
-  let outboxDurability: Promise<boolean> | null = null
+  let ordinaryRestoreCompleted: Set<string> | undefined
   let outboxGeneration = 0
   const outboxBatches = new Map<string, OpBatch>()
+  const batchWrites = new Map<string, Promise<boolean>>()
+  const [retryablePinEdits, setRetryablePinEdits] = createSignal<{ batchId: string, workspaceId: string }[]>([])
+  const pinRetries = new Map<string, Promise<LayoutBatchOutcome>>()
+  let pinRestore: { manager: PendingOpsManager, completed?: Set<string>, read: Promise<void> } | undefined
   const batchWaiters = new Map<string, {
     resolve: (outcome: LayoutBatchOutcome) => void
     reportRejection: boolean
@@ -160,6 +165,14 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
 
   /** Settle the caller and report whether it handles its own rejection message. */
   function settleBatchWaiter(batchId: string, outcome: LayoutBatchOutcome): boolean {
+    const batch = outboxBatches.get(batchId)
+    const workspaceId = batch && pinWorkspaceId(batch)
+    if (workspaceId && outcome.kind === 'unknown') {
+      setRetryablePinEdits(edits => [
+        ...edits.filter(edit => edit.batchId !== batchId),
+        { batchId, workspaceId },
+      ])
+    }
     const waiter = batchWaiters.get(batchId)
     batchWaiters.delete(batchId)
     waiter?.resolve(outcome)
@@ -176,6 +189,8 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     const account = currentAccount()
     activateOutbox(account)
     if (disposed || !opts.pending() || (opts.storageAccount && !account))
+      return Promise.resolve({ kind: 'unknown' })
+    if (isPinBatch(batch) && (!account || !opts.pending()?.state.currentEpoch || batchWaiters.has(batch.batchId)))
       return Promise.resolve({ kind: 'unknown' })
     return new Promise((resolve) => {
       batchWaiters.set(batch.batchId, { resolve, reportRejection: options?.reportRejection ?? false })
@@ -202,37 +217,112 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     restoredAccount = null
     restoringAccount = null
     restorePromise = null
-    outboxDurability = null
+    ordinaryRestoreCompleted = undefined
+    pinRestore = undefined
+    batchWrites.clear()
+    pinRetries.clear()
+    setRetryablePinEdits([])
     outboxBatches.clear()
-  }
-
-  function persistOutbox(account: StorageAccount): void {
-    if (outboxAccount !== account || opts.storageAccount?.() !== account)
-      return
-    const write = storeCrdtOutbox(outboxBatches.values())
-    outboxDurability = write.durable
-    void outboxDurability.then((durable) => {
-      if (!durable)
-        log.warn('could not persist the CRDT outbox')
-    })
   }
 
   function stageOutbox(batch: OpBatch): void {
     const account = outboxAccount
     if (!account)
       return
-    if (restoredAccount !== account && restoringAccount !== account)
+    const pin = isPinBatch(batch)
+    if (!pin && restoredAccount !== account && restoringAccount !== account)
       void restoreOutbox()
-    outboxBatches.set(batch.batchId, cloneBatch(batch))
-    if (restoredAccount === account)
-      persistOutbox(account)
+    const previous = outboxBatches.get(batch.batchId)
+    const changed = !previous
+      || (!pin && (previous.epoch !== batch.epoch || previous.ops.length !== batch.ops.length))
+    if (changed) {
+      outboxBatches.set(batch.batchId, pin
+        ? clone(OpBatchSchema, batch)
+        : cloneBatch(batch))
+    }
+    if (changed || !batchWrites.has(batch.batchId)) {
+      const write = stageOutboxBatch(batch).durable
+      batchWrites.set(batch.batchId, write)
+      if (!pin) {
+        void write.then((durable) => {
+          if (!durable)
+            log.warn('could not persist the CRDT outbox')
+        })
+      }
+    }
   }
 
   function finishOutboxBatch(batchId: string, account = outboxAccount): void {
     if (!account || outboxAccount !== account || opts.storageAccount?.() !== account)
       return
-    if (outboxBatches.delete(batchId))
-      persistOutbox(account)
+    const batch = outboxBatches.get(batchId)
+    if (!batch)
+      return
+    outboxBatches.delete(batchId)
+    batchWrites.delete(batchId)
+    if (isPinBatch(batch)) {
+      pinRestore?.completed?.add(batchId)
+      setRetryablePinEdits(edits => edits.filter(edit => edit.batchId !== batchId))
+    }
+    else {
+      ordinaryRestoreCompleted?.add(batchId)
+    }
+    void dropOutboxBatch(batchId).durable.then((stored) => {
+      if (!stored)
+        log.warn('Could not remove the completed CRDT batch from storage')
+    })
+  }
+
+  function restoreCheckoutPinBatches(): Promise<void> {
+    const account = currentAccount()
+    activateOutbox(account)
+    const manager = opts.pending()
+    if (!account || !manager || disposed || !manager.state.currentEpoch)
+      return Promise.resolve()
+    if (pinRestore?.manager === manager)
+      return pinRestore.read
+    const completed = new Set<string>()
+    const generation = outboxGeneration
+    const read = readOutboxBatches('pin').then((stored) => {
+      if (disposed || generation !== outboxGeneration || account !== currentAccount() || manager !== opts.pending())
+        return
+      for (const batch of stored) {
+        const id = batch.batchId
+        if (completed.has(id) || outboxBatches.has(id))
+          continue
+        if (outboxBatchIsStale(batch, manager.state.confirmedState, manager.state.currentEpoch)) {
+          dropOutboxBatch(id)
+          continue
+        }
+        outboxBatches.set(id, batch)
+        batchWrites.set(id, Promise.resolve(true))
+        submitPending(manager, batch)
+        rescheduleForWireRetry([batch])
+      }
+    }).finally(() => {
+      if (pinRestore?.completed === completed)
+        delete pinRestore.completed
+    })
+    pinRestore = { manager, read, completed }
+    return read
+  }
+
+  function retryPinEdit(batchId: string): Promise<LayoutBatchOutcome> {
+    activateOutbox(currentAccount())
+    const retry = pinRetries.get(batchId)
+    if (retry)
+      return retry
+    const edit = retryablePinEdits().find(candidate => candidate.batchId === batchId)
+    const batch = outboxBatches.get(batchId)
+    const manager = opts.pending()
+    if (!edit || !manager || !batch || !manager.state.confirmedState.workspaces[edit.workspaceId] || !opts.canWriteWorkspace?.(edit.workspaceId))
+      return Promise.resolve({ kind: 'unknown' })
+    const result = enqueueAndWait(clone(OpBatchSchema, batch)).finally(() => {
+      if (pinRetries.get(batchId) === result)
+        pinRetries.delete(batchId)
+    })
+    pinRetries.set(batchId, result)
+    return result
   }
 
   function restoreOutbox(): Promise<void> {
@@ -244,37 +334,35 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     if (restoringAccount === account && restorePromise)
       return restorePromise
     const generation = outboxGeneration
+    const completed = new Set<string>()
+    ordinaryRestoreCompleted = completed
     restoringAccount = account
     const currentRestore = (async () => {
       try {
-        const stored = await loadCrdtOutbox()
+        const stored = await readOutboxBatches('ordinary')
         if (outboxGeneration !== generation || opts.storageAccount?.() !== account || opts.pending() !== pending)
           return
-        const stagedBatches = [
-          ...outboxBatches.values(),
-        ]
-        const stagedBatchIds = new Set(stagedBatches.map(batch => batch.batchId))
         const restoredBatches: OpBatch[] = []
         const unresolvedCloses: OpBatch[] = []
         for (const batch of stored) {
+          const id = batch.batchId
+          if (completed.has(id) || outboxBatches.has(id))
+            continue
           if (guardedClose(batch) && batch.epoch > 0n && batch.epoch < pending.state.currentEpoch - 1n) {
             unresolvedCloses.push(batch)
+            outboxBatches.set(id, batch)
+            batchWrites.set(id, Promise.resolve(true))
             continue
           }
-          if (outboxBatchIsStale(batch, pending.state.confirmedState, pending.state.currentEpoch))
+          if (outboxBatchIsStale(batch, pending.state.confirmedState, pending.state.currentEpoch)) {
+            dropOutboxBatch(id)
             continue
-          if (stagedBatchIds.has(batch.batchId))
-            continue
+          }
+          outboxBatches.set(id, batch)
+          batchWrites.set(id, Promise.resolve(true))
           restoredBatches.push(batch)
           submitPending(pending, batch)
         }
-        outboxBatches.clear()
-        for (const batch of [
-          ...restoredBatches,
-          ...unresolvedCloses,
-          ...stagedBatches,
-        ])
-          outboxBatches.set(batch.batchId, batch)
         queue = [
           ...restoredBatches,
           ...queue,
@@ -282,14 +370,12 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         restoredAccount = account
         if (unresolvedCloses.length)
           showWarnToast('Some tab close results could not be confirmed. Review the current workspace tabs.')
-        // Rewrite even when every stored batch was valid. An enqueue that raced
-        // this initial load lives in `outboxBatches`, and corrupt entries that
-        // the codec skipped must not remain on disk.
-        persistOutbox(account)
         if (queue.length > 0 && !timer)
           timer = setTimeout(flush, SUBMIT_FLUSH_MS)
       }
       finally {
+        if (ordinaryRestoreCompleted === completed)
+          ordinaryRestoreCompleted = undefined
         if (outboxGeneration === generation && restoringAccount === account) {
           restoringAccount = null
           restorePromise = null
@@ -470,15 +556,20 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     }
     if (account && restoredAccount !== account) {
       await restoreOutbox()
-      if (!isCurrent() || opts.pending() !== pending)
+      if (!isCurrent())
         return
+      if (opts.pending() !== pending) {
+        if (queue.length > 0 && timer === undefined)
+          timer = setTimeout(flush, SUBMIT_FLUSH_MS)
+        return
+      }
     }
     // Merge same-register writes that piled up in this window. High-frequency
     // gestures emit the same LWW register repeatedly, and only the last write
     // can survive the merge anywhere, so the earlier ones are pure wire,
     // storage and fan-out cost. See coalesceQueuedBatches for the two
     // structural rules that keep this behaviour-preserving.
-    const { batches, droppedBatchIds, droppedOps } = coalesceQueuedBatches(queue)
+    const { batches: outgoing, droppedBatchIds, droppedOps } = coalesceQueuedBatches(queue)
     queue = []
     // A batch that coalesced away entirely is never sent, so no BatchResult
     // will ever arrive to clear its pending entry. Drop it here or the
@@ -497,7 +588,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     // reached the hub, so its eventual retry would commit with a canonical HLC
     // NEWER than what we are about to send and win LWW with a stale value.
     // Cancel any whose every register this flush rewrites.
-    for (const batchId of supersededParkedBatchIds(parked.values(), batches)) {
+    for (const batchId of supersededParkedBatchIds(parked.values(), outgoing)) {
       dropTransportRetryCounter(batchId)
       dropRejectionRetryCounter(batchId)
       pending.revertPendingBatch(batchId)
@@ -505,23 +596,70 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
       settleBatchWaiter(batchId, { kind: 'unknown' })
       log.debug('cancelled a parked retry superseded by a newer write', { batchId })
     }
-    if (batches.length === 0)
-      return
-    // The epoch belongs to the batch's first submission. A reconnect may
-    // refresh the manager, but must not give an uncertain retry a new epoch.
-    for (const batch of batches) {
-      if (batch.epoch === 0n)
-        batch.epoch = pending.state.currentEpoch
-      stageOutbox(batch)
+    const ordinaryBatches: OpBatch[] = []
+    const sends: Promise<void>[] = []
+    const unload = flushOpts?.unload === true
+    for (const batch of outgoing) {
+      if (!isPinBatch(batch)) {
+        ordinaryBatches.push(batch)
+        continue
+      }
+      const sendPin = async () => {
+        const durable = await batchWrites.get(batch.batchId)
+        if (!isCurrent())
+          return
+        if (opts.pending() !== pending) {
+          if (!durable) {
+            batchWrites.delete(batch.batchId)
+            outboxBatches.delete(batch.batchId)
+          }
+          settleBatchWaiter(batch.batchId, { kind: 'unknown' })
+          return
+        }
+        if (!durable) {
+          batchWrites.delete(batch.batchId)
+          pending.revertPendingBatch(batch.batchId)
+          settleBatchWaiter(batch.batchId, { kind: 'unknown' })
+          showWarnToast('Could not save the pin change. Retry before reloading or you may lose it.')
+          return
+        }
+        await sendBatches([batch], pending, account, isCurrent, unload)
+      }
+      sends.push(sendPin())
     }
-    const durability = outboxDurability
-    if (account && durability)
-      await durability
-    if (!isCurrent())
-      return
+    if (ordinaryBatches.length > 0) {
+      // The epoch belongs to the batch's first submission. A reconnect may
+      // refresh the manager, but must not give an uncertain retry a new epoch.
+      const ordinaryWrites: Promise<boolean>[] = []
+      for (const batch of ordinaryBatches) {
+        if (batch.epoch === 0n)
+          batch.epoch = pending.state.currentEpoch
+        stageOutbox(batch)
+        const write = batchWrites.get(batch.batchId)
+        if (write)
+          ordinaryWrites.push(write)
+      }
+      const sendOrdinary = async () => {
+        if (account && ordinaryWrites.length > 0)
+          await Promise.all(ordinaryWrites)
+        if (isCurrent())
+          await sendBatches(ordinaryBatches, pending, account, isCurrent, unload)
+      }
+      sends.push(sendOrdinary())
+    }
+    await Promise.all(sends)
+  }
+
+  async function sendBatches(
+    batches: OpBatch[],
+    pending: PendingOpsManager,
+    account: StorageAccount | null,
+    isCurrent: () => boolean,
+    unload: boolean,
+  ): Promise<void> {
     let resp: Awaited<ReturnType<typeof client.submitOps>>
     try {
-      resp = await submitClientFor(flushOpts?.unload === true, batches).submitOps({ batches })
+      resp = await submitClientFor(unload, batches).submitOps({ batches })
     }
     catch (err) {
       if (isCurrent())
@@ -564,7 +702,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
           case 'committed': {
             if (requiresExactReceipt(original)) {
               const confirmed = new Set(outcome.value.committed.filter(op => op.canonicalHlc).map(op => op.opId))
-              if (confirmed.size !== original.ops.length || original.ops.some(op => !confirmed.has(op.opId)))
+              if (outcome.value.committed.length !== original.ops.length || confirmed.size !== original.ops.length || original.ops.some(op => !confirmed.has(op.opId)))
                 break
             }
             requested.delete(result.batchId)
@@ -691,7 +829,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         pending.revertPendingBatch(batch.batchId)
         dropTransportRetryCounter(batch.batchId)
         dropRejectionRetryCounter(batch.batchId)
-        if (!guardedClose(batch))
+        if (!guardedClose(batch) && !isPinBatch(batch))
           finishOutboxBatch(batch.batchId, account)
         settleBatchWaiter(batch.batchId, { kind: 'unknown' })
       }
@@ -730,7 +868,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         // rejection: nothing may treat a transport give-up as the server having
         // refused the change. Surface a toast so the failure isn't silent.
         pending.consumeBatchRejected(batch.batchId, { $typeName: 'leapmux.v1.BatchRejection', reason: 0, offendingOpId: '' })
-        if (!guardedClose(batch))
+        if (!guardedClose(batch) && !isPinBatch(batch))
           finishOutboxBatch(batch.batchId, account)
         settleBatchWaiter(batch.batchId, { kind: 'unknown' })
         showWarnToast(`Connection failed — couldn't reach the server after ${MAX_TRANSPORT_RETRIES} retries.`, err)
@@ -745,6 +883,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     createEffect(() => activateOutbox(currentAccount()))
 
   onCleanup(() => {
+    activateOutbox(null)
     disposed = true
     outboxGeneration++
     if (timer !== undefined)
@@ -758,6 +897,10 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   return {
     enqueue,
     enqueueAndWait,
+    restoreCheckoutPinBatches,
+    retryablePinEdits,
+    retryPinEdit,
+    endAccount: () => activateOutbox(null),
     restoreOutbox,
     submitConfirmed,
     /**

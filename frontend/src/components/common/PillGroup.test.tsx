@@ -760,4 +760,45 @@ describe('pill group clipped option', () => {
     expect(radio).not.toHaveAttribute('aria-label')
     expect(radio).toHaveAccessibleName('Host: a.example.com')
   })
+
+  it('applies the subtle class only when subtle is enabled', () => {
+    const { unmount } = render(() => (
+      <PillGroup label="Mode" options={options} selectedKey="once" onSelect={vi.fn()} />
+    ))
+    expect(screen.getByRole('radiogroup', { name: 'Mode' })).not.toHaveClass(styles.pillGroupSubtle)
+    unmount()
+
+    render(() => (
+      <PillGroup label="Mode" options={options} selectedKey="once" onSelect={vi.fn()} subtle />
+    ))
+    expect(screen.getByRole('radiogroup', { name: 'Mode' })).toHaveClass(styles.pillGroupSubtle)
+  })
+
+  it('renders both icon and visible label when showLabel is true without redundant aria-label', () => {
+    render(() => (
+      <PillGroup
+        label="Tab type"
+        options={[
+          {
+            key: 'a',
+            label: 'Agent',
+            icon: Minus,
+            showLabel: true,
+          },
+          {
+            key: 'b',
+            label: 'Terminal',
+            icon: Minus,
+            showLabel: true,
+          },
+        ]}
+        selectedKey="a"
+        onSelect={vi.fn()}
+      />
+    ))
+    const agent = screen.getByRole('radio', { name: 'Agent' })
+    expect(agent).toHaveTextContent('Agent')
+    expect(agent.querySelector('svg')).not.toBeNull()
+    expect(agent).not.toHaveAttribute('aria-label')
+  })
 })

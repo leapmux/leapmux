@@ -1,26 +1,30 @@
 import type { Component, JSX } from 'solid-js'
 import type { MobileOverlay } from './MobileLayout'
 import type { TileActions } from './TileActionsMenu'
+import type { Launcher } from './useLauncher'
 import type { TabPopAction } from '~/components/common/TabContextMenu'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { DragAxis, GuardedDragRow } from '~/lib/dragRow'
+import type { StripItem } from '~/stores/draftStrip'
 import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
 import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
 import Bot from 'lucide-solid/icons/bot'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
+import GitFork from 'lucide-solid/icons/git-fork'
 import Menu from 'lucide-solid/icons/menu'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import PanelRight from 'lucide-solid/icons/panel-right'
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createSignal, ErrorBoundary, For, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, ErrorBoundary, For, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor, DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { providerButton } from '~/components/common/NewTabMenuItems.css'
@@ -37,9 +41,12 @@ import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { shortcutHint } from '~/lib/shortcuts/display'
+import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { canCloseTab, canRenameTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
 import { canParentTab, isAgentTab } from '~/stores/tab.types'
 import { menuSectionHeader } from '~/styles/shared.css'
+import { LAUNCH_MODE_ICONS } from './launcherHelpers'
+import { PendingLaunches } from './PendingLaunches'
 import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 import { PanelLeftFilled, PanelRightFilled } from './SidebarIcons'
 import * as styles from './TabBar.css'
@@ -121,6 +128,7 @@ interface TabBarMobileProps {
 }
 
 interface TabBarProps {
+  launcher?: Launcher | undefined
   tileId: string
   tabs: Tab[]
   /** Whether this client's watch stream reaches a worker. See `WorkerOnlineStore.isOnline`. */
@@ -216,9 +224,27 @@ export const TabBar: Component<TabBarProps> = (props) => {
 
   let editCancelled = false
   let tabListRef: HTMLDivElement | undefined
+  // Blink synthesizes `dblclick` on the second click's target whenever two
+  // clicks land close in time and viewport coordinates, even if the strip
+  // scrolled or resized between them and the first click hit another tab.
+  // Track the last two strip click targets so `onDblClick` ignores cross-tab
+  // rapid clicks while still allowing direct synthetic `dblclick` events.
+  let prevStripClickTarget: string | null = null
+  let lastStripClickTarget: string | null = null
+  const recordStripClick = (target: string) => {
+    prevStripClickTarget = lastStripClickTarget
+    lastStripClickTarget = target
+  }
 
-  /** The tab the mobile chip speaks for: the active one, falling back to the first. */
-  const chipTab = () => props.tabs.find(t => tabKey(t) === props.activeTabKey) ?? props.tabs[0]
+  const realSelection = () => props.tabs.find(tab => tabKey(tab) === props.activeTabKey)
+  const displayed = createMemo(() => props.launcher?.drafts.displayedItem(props.tileId, realSelection(), props.tabs))
+  const chipTab = () => {
+    const item = displayed()
+    return item?.kind === 'draft'
+      ? undefined
+      : item?.tab ?? realSelection() ?? props.tabs[0]
+  }
+  const hasPending = () => (props.launcher?.drafts.pending().length ?? 0) > 0
 
   const startEditing = (tab: Tab) => {
     setEditingTabKey(tabKey(tab))
@@ -259,6 +285,60 @@ export const TabBar: Component<TabBarProps> = (props) => {
    * typing into, and it holds `createSortable`'s drag handle.
    */
   const { keys: ids, byKey: tabByKey } = createKeyedRows(() => props.tabs, tabKey)
+  const items = createMemo<StripItem[]>(() => props.launcher?.drafts.stripForTile(props.tileId, props.tabs) ?? props.tabs.map(tab => ({ kind: 'crdt', tab })))
+  const keyOf = (item: StripItem) => item.kind === 'draft'
+    ? `draft:${item.draft.id}`
+    : tabKey(item.tab)
+  const rows = createKeyedRows(items, keyOf)
+  const [roving, setRoving] = createSignal<string>()
+  const selectedKey = () => {
+    const item = displayed()
+    return item
+      ? keyOf(item)
+      : props.activeTabKey
+  }
+  const tabStop = (key: string) => {
+    const focused = roving()
+    return (focused && rows.byKey().has(focused)
+      ? focused
+      : selectedKey() ?? rows.keys()[0]) === key
+      ? 0
+      : -1
+  }
+  function moveFocus(event: KeyboardEvent, key: string, close: () => void) {
+    if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey)
+      return
+    const order = rows.keys()
+    const index = order.indexOf(key)
+    let next: number
+    switch (event.key) {
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        next = (index + order.length - 1) % order.length
+        break
+      case 'ArrowRight':
+      case 'ArrowDown':
+        next = (index + 1) % order.length
+        break
+      case 'Home':
+        next = 0
+        break
+      case 'End':
+        next = order.length - 1
+        break
+      case 'Delete':
+        event.preventDefault()
+        if (!event.repeat)
+          close()
+        return
+      default: return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    setRoving(order[next])
+    const list = (event.currentTarget as HTMLElement).closest('[role="tablist"]')
+    list?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
+  }
 
   /**
    * Commit on a USER GESTURE outside the input, never on a bare blur.
@@ -402,7 +482,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
   // row and the mobile sheet is a column, so each passes its own. A row that
   // travelled on both would reach past its container and raise the scrollbar of
   // the other axis.
-  const setupTabRowDnd = (axis: DragAxis) => (key: string): TabRowDnd => {
+  const setupTabRowDnd = (axis: DragAxis) => (key: string): TabRowDnd | undefined => {
+    if (key.startsWith('draft:'))
+      return undefined
     const [rowEl, setRowEl] = createContextMenuAnchor()
     // The key is the row's identity for the whole of its life now, so the
     // sortable id is fixed at creation rather than re-derived from a `Tab`
@@ -415,21 +497,35 @@ export const TabBar: Component<TabBarProps> = (props) => {
     return { row, rowEl, setRowEl }
   }
 
-  const closeFromButton = async (event: MouseEvent & { currentTarget: HTMLButtonElement }, tab: Tab) => {
-    const trigger = event.currentTarget
-    const restoreFocus = document.activeElement === trigger
+  function restoreFocusAfterClose(trigger: HTMLElement) {
+    if (document.activeElement !== trigger)
+      return () => {}
     const sourceBar = trigger.closest<HTMLElement>('[data-testid="tab-bar"]')
-    const closed = await props.onClose(tab)
-    if (!restoreFocus || (document.activeElement !== document.body && document.activeElement !== trigger))
-      return
-    if (closed === false) {
-      trigger.focus()
-      return
+    const sheet = trigger.closest<HTMLElement>('[data-testid="tab-sheet"]')
+    return (closed: void | boolean) => {
+      const active = document.activeElement
+      if (active !== document.body && active !== trigger)
+        return
+      if (closed === false) {
+        trigger.focus()
+        return
+      }
+      if (trigger.isConnected && active === trigger)
+        return
+      if (sheet?.isConnected && props.mobile?.overlay() === 'sheet') {
+        const target = sheet.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+          ?? sheet.querySelector<HTMLElement>('[role="tab"],button:not(:disabled)')
+          ?? sheet
+        target.focus()
+        return
+      }
+      focusTabBarAfterClose(props.focusedTileId?.(), sourceBar)
     }
-    if (trigger.isConnected && document.activeElement === trigger)
-      return
+  }
 
-    focusTabBarAfterClose(props.focusedTileId?.(), sourceBar)
+  async function closeReal(trigger: HTMLElement, tab: Tab) {
+    const restore = restoreFocusAfterClose(trigger)
+    restore(await props.onClose(tab))
   }
 
   /** How one row differs between the desktop strip and the mobile sheet. */
@@ -466,7 +562,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
     })
     return (
       <div
-        role="tab"
         ref={(el) => {
           dnd?.setRowEl(el)
           // Node registration only — activation is on the guarded body and
@@ -474,13 +569,15 @@ export const TabBar: Component<TabBarProps> = (props) => {
           // row must not reach the drag sensor at all.
           row?.ref(el)
         }}
-        tabIndex={0}
-        aria-selected={props.activeTabKey === tabKey(tab())}
+        data-selected={selectedKey() === tabKey(tab())}
+        aria-selected={selectedKey() === tabKey(tab())}
         class={surface.rowClass}
         classList={{ [styles.tabDragging]: row?.isActiveDraggable }}
         style={dnd
           ? dnd.row.style()
           : undefined}
+        role="group"
+        aria-label={tabDisplayLabel(tab())}
         data-testid={surface.rowTestId}
         data-tab-type={tabTypeLabel(tab().type)}
         data-tab-id={tab().id}
@@ -490,24 +587,35 @@ export const TabBar: Component<TabBarProps> = (props) => {
             wasDragging = false
             return
           }
+          recordStripClick(tabKey(tab()))
           surface.activate()
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            surface.activate()
-          }
         }}
         onAuxClick={surface.onAuxClick}
         onDblClick={surface.onDblClick}
       >
         <DragHandle visibility={surface.gripVisibility} activators={() => row?.gripActivators()} testId={surface.gripTestId} />
-        <span class={styles.tabIcon}>
-          <TabTypeIcon tab={tab()} />
-        </span>
         <Show
           when={editingTabKey() === tabKey(tab())}
-          fallback={surface.renderLabel()}
+          fallback={(
+            <button
+              type="button"
+              role="tab"
+              data-drag-row-body=""
+              class={styles.selectTab}
+              tabIndex={tabStop(tabKey(tab()))}
+              aria-selected={selectedKey() === tabKey(tab())}
+              aria-controls={`panel-${tab().id}`}
+              aria-label={tabDisplayLabel(tab())}
+              onFocus={() => setRoving(tabKey(tab()))}
+              onKeyDown={event => moveFocus(event, tabKey(tab()), () => {
+                if (canCloseTab(props.archived) && !isClosing())
+                  void closeReal(event.currentTarget, tab())
+              })}
+            >
+              <span class={styles.tabIcon}><TabTypeIcon tab={tab()} /></span>
+              {surface.renderLabel()}
+            </button>
+          )}
         >
           <TabRenameInput tab={tab} />
         </Show>
@@ -532,9 +640,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
             onPointerDown={e => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
+              recordStripClick('__close__')
               if (isClosing())
                 return
-              void closeFromButton(e, tab())
+              void closeReal(e.currentTarget, tab())
             }}
           />
         </Show>
@@ -617,8 +726,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
     onDblClick: (e: MouseEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      if (canRenameTab(props.archived, tab()))
-        startEditing(tab())
+      const current = tab()
+      if (prevStripClickTarget !== null && prevStripClickTarget !== tabKey(current))
+        return
+      if (canRenameTab(props.archived, current))
+        startEditing(current)
     },
   })
 
@@ -636,6 +748,85 @@ export const TabBar: Component<TabBarProps> = (props) => {
     },
   })
 
+  const renderItem = (item: () => StripItem, axis: DragAxis, dnd?: TabRowDnd) => {
+    const current = item()
+    if (current.kind === 'crdt') {
+      const tab = () => (item() as Extract<StripItem, { kind: 'crdt' }>).tab
+      return axis === 'x'
+        ? renderStripRow(tab, dnd)
+        : renderSheetRow(tab, dnd)
+    }
+    const d = current.draft
+    const key = keyOf(current)
+    const close = (trigger: HTMLElement) => {
+      const restore = restoreFocusAfterClose(trigger)
+      props.launcher?.close(d, () => restore(true))
+    }
+    const draftIcon = () => (d.origin.forkId
+      ? GitFork
+      : LAUNCH_MODE_ICONS[d.mode])
+    return (
+      <div
+        class={axis === 'x'
+          ? styles.tab
+          : styles.sheetRow}
+        data-testid="draft-tab"
+        data-draft-id={d.id}
+        data-selected={selectedKey() === key}
+        onDblClick={e => e.stopPropagation()}
+        onAuxClick={(e) => {
+          if (e.button === 1) {
+            e.preventDefault()
+            e.stopPropagation()
+            close(e.currentTarget)
+          }
+        }}
+      >
+        <Show when={axis === 'y'}>
+          <span class={styles.sheetGripSpacer} aria-hidden="true" />
+        </Show>
+        <button
+          class={styles.selectTab}
+          type="button"
+          role="tab"
+          aria-controls={`launcher-${d.id}`}
+          aria-selected={selectedKey() === key}
+          tabIndex={tabStop(key)}
+          onFocus={() => setRoving(key)}
+          onKeyDown={event => moveFocus(event, key, () => close(event.currentTarget))}
+          onClick={() => {
+            recordStripClick(key)
+            props.launcher?.drafts.selectDraft(d.id)
+            props.mobile?.onCloseSheet()
+          }}
+        >
+          <span class={styles.draftTabIcon}><Icon icon={draftIcon()} size="xs" /></span>
+          <Show when={isDraftDirty(d) && d.phase === 'editing'}>
+            <span class={styles.draftDirtyDot} data-testid="draft-dirty-dot" aria-hidden="true" />
+          </Show>
+          <span class={axis === 'x'
+            ? styles.tabText
+            : styles.sheetRowLabel}
+          >
+            {draftTabLabel(d)}
+          </span>
+        </button>
+        <IconButton
+          icon={X}
+          class={styles.tabClose}
+          data-testid="tab-close"
+          title="Close local draft"
+          onPointerDown={e => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            recordStripClick('__close__')
+            close(e.currentTarget)
+          }}
+        />
+      </div>
+    )
+  }
+
   const onNewTabMenuToggle = (open: boolean) => {
     if (open)
       props.newTab.onOpenMenu?.()
@@ -645,7 +836,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const renderMoreMenuItems = () => (
     <>
       {/* `shortcuts`: these items act on the CURRENT tab context, which is
-          exactly what app.newAgent / app.newAgentDialog do, so the hints are
+          exactly what app.newAgent / app.configureAgentTab do, so the hints are
           true here. The branch context menu renders the same block WITHOUT
           them, because there the items act on that branch instead. */}
       <NewTabMenuItems
@@ -688,15 +879,27 @@ export const TabBar: Component<TabBarProps> = (props) => {
    * and the mobile bar — one UI in two visibility regimes, kept in lockstep
    * by one component.
    */
+  const AddTab = () => (
+    <IconButton
+      icon={Plus}
+      title="New tab"
+      aria-label="New tab"
+      size="md"
+      data-testid="new-tab-button"
+      onClick={() => props.newTab.onNewAgentAdvanced?.()}
+    />
+  )
   const CollapsedNewTabMenu: Component<{ wrapperClass: string }> = menuProps => (
     <div class={menuProps.wrapperClass}>
+      <AddTab />
       <DropdownMenu
         onToggle={onNewTabMenuToggle}
         trigger={triggerProps => (
           <IconButton
-            icon={Plus}
+            icon={ChevronDown}
             iconSize="md"
             size="md"
+            title="More tab options"
             data-testid="collapsed-new-tab-button"
             {...triggerProps}
           />
@@ -735,18 +938,18 @@ export const TabBar: Component<TabBarProps> = (props) => {
                 // No sortable: this fallback exists to render the strip when the drag
                 // machinery is what threw, so it must not touch it. The menu
                 // anchor survives — setupTabRowDnd creates it unconditionally.
-                <KeyedFor each={ids()} lookup={key => tabByKey().get(key)} rowSetup={setupTabRowDnd('x')}>
-                  {(tab, _key, dnd) => renderStripRow(tab, dnd)}
+                <KeyedFor each={rows.keys()} lookup={key => rows.byKey().get(key)} rowSetup={setupTabRowDnd('x')}>
+                  {(tab, _key, dnd) => renderItem(tab, 'x', dnd)}
                 </KeyedFor>
               )}
               >
                 <SortableProvider ids={ids()}>
                   <KeyedFor
-                    each={ids()}
-                    lookup={key => tabByKey().get(key)}
+                    each={rows.keys()}
+                    lookup={key => rows.byKey().get(key)}
                     rowSetup={setupTabRowDnd('x')}
                   >
-                    {(tab, _key, dnd) => renderStripRow(tab, dnd)}
+                    {(tab, _key, dnd) => renderItem(tab, 'x', dnd)}
                   </KeyedFor>
                 </SortableProvider>
               </ErrorBoundary>
@@ -755,6 +958,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
             <Show when={props.newTab.showAddButton}>
               {/* Full / Compact: individual new-tab buttons */}
               <div class={styles.newTabWrapper}>
+                <AddTab />
                 <Show
                   when={mruProviders().length > 0}
                   fallback={(
@@ -770,31 +974,36 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   )}
                 >
                   <For each={mruProviders()}>
-                    {provider => (
-                      <TabBarTooltip text={shortcutHint(`New ${agentProviderLabel(provider)} agent`, 'app.newAgent')}>
-                        <Show
-                          when={props.newTab.newAgentLoadingProvider !== provider}
-                          fallback={(
-                            <IconButton
-                              icon={Bot}
-                              iconSize="md"
-                              size="md"
-                              state={IconButtonState.Loading}
-                              data-testid={`new-agent-button-${provider}`}
-                            />
-                          )}
-                        >
-                          <button
-                            type="button"
-                            class={providerButton}
-                            data-testid={`new-agent-button-${provider}`}
-                            onClick={() => handleNewAgent(provider)}
+                    {(provider) => {
+                      const label = `New ${agentProviderLabel(provider)} agent`
+                      return (
+                        <TabBarTooltip text={shortcutHint(label, 'app.newAgent')}>
+                          <Show
+                            when={props.newTab.newAgentLoadingProvider !== provider}
+                            fallback={(
+                              <IconButton
+                                icon={Bot}
+                                iconSize="md"
+                                size="md"
+                                state={IconButtonState.Loading}
+                                aria-label={label}
+                                data-testid={`new-agent-button-${provider}`}
+                              />
+                            )}
                           >
-                            <AgentProviderIcon provider={provider} size={16} />
-                          </button>
-                        </Show>
-                      </TabBarTooltip>
-                    )}
+                            <button
+                              type="button"
+                              class={providerButton}
+                              aria-label={label}
+                              data-testid={`new-agent-button-${provider}`}
+                              onClick={() => handleNewAgent(provider)}
+                            >
+                              <AgentProviderIcon provider={provider} size={16} />
+                            </button>
+                          </Show>
+                        </TabBarTooltip>
+                      )
+                    }}
                   </For>
                 </Show>
                 <TabBarTooltip text={shortcutHint(newTerminalLabel(), 'app.newTerminal')}>
@@ -812,7 +1021,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   trigger={triggerProps => (
                     <TabBarTooltip text="More options">
                       <IconButton
-                        icon={Plus}
+                        icon={ChevronDown}
                         iconSize="md"
                         size="md"
                         state={props.newTab.newShellLoading ? IconButtonState.Loading : IconButtonState.Enabled}
@@ -877,7 +1086,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           // left to dismiss it by (the scrim still works, but it should
           // not have to).
           createEffect(() => {
-            if (props.tabs.length === 0 && isSheetOpen())
+            if (items().length === 0 && !hasPending() && isSheetOpen())
               mobile().onCloseSheet()
           })
           return (
@@ -919,7 +1128,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   tab. Its flex role (filling the middle so the files toggle
                   lands at the right end) is held by a spacer in its absence. */}
               <Show
-                when={props.tabs.length > 0}
+                when={items().length > 0 || hasPending()}
                 fallback={<div class={styles.mobileBarSpacer} data-testid="tab-bar-spacer" aria-hidden="true" />}
               >
                 <button
@@ -933,7 +1142,18 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   {/* Always truthy here — the chip renders only with tabs — but
                       `<Show>` is still the narrowest way to hand the row a live
                       tab accessor. */}
-                  <Show when={chipTab()}>
+                  <Show
+                    when={chipTab()}
+                    fallback={(
+                      <span>
+                        {displayed()?.kind === 'draft'
+                          ? draftTabLabel((displayed() as Extract<StripItem, { kind: 'draft' }>).draft)
+                          : items().length
+                            ? 'New tab'
+                            : 'Pending launches'}
+                      </span>
+                    )}
+                  >
                     {tab => (
                       <>
                         <span class={styles.tabIcon}>
@@ -946,7 +1166,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                       </>
                     )}
                   </Show>
-                  <span class={styles.tabChipCount} data-testid="tab-chip-count">{props.tabs.length}</span>
+                  <span class={styles.tabChipCount} data-testid="tab-chip-count">{items().length}</span>
                   <ChevronDown size={14} class={styles.tabChipChevron} />
                 </button>
               </Show>
@@ -984,25 +1204,26 @@ export const TabBar: Component<TabBarProps> = (props) => {
             open={() => mobile().overlay() === 'sheet'}
             onClose={mobile().onCloseSheet}
             tileId={props.tileId}
-            tabCount={() => props.tabs.length}
+            tabCount={() => items().length}
+            recovery={props.launcher && <PendingLaunches launcher={props.launcher} />}
           >
             <Show
-              when={ids().length > 0}
+              when={items().length > 0}
               fallback={<div class={styles.sheetEmpty}>No tabs</div>}
             >
               <ErrorBoundary fallback={(
-                <KeyedFor each={ids()} lookup={key => tabByKey().get(key)} rowSetup={setupTabRowDnd('y')}>
-                  {(tab, _key, dnd) => renderSheetRow(tab, dnd)}
+                <KeyedFor each={rows.keys()} lookup={key => rows.byKey().get(key)} rowSetup={setupTabRowDnd('y')}>
+                  {(tab, _key, dnd) => renderItem(tab, 'y', dnd)}
                 </KeyedFor>
               )}
               >
                 <SortableProvider ids={ids()}>
                   <KeyedFor
-                    each={ids()}
-                    lookup={key => tabByKey().get(key)}
+                    each={rows.keys()}
+                    lookup={key => rows.byKey().get(key)}
                     rowSetup={setupTabRowDnd('y')}
                   >
-                    {(tab, _key, dnd) => renderSheetRow(tab, dnd)}
+                    {(tab, _key, dnd) => renderItem(tab, 'y', dnd)}
                   </KeyedFor>
                 </SortableProvider>
               </ErrorBoundary>

@@ -6,12 +6,26 @@ import (
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // diracToolNamePattern accepts the identifiers used by native and custom tools.
 // Human card headers are not tool identifiers.
 var diracToolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// Dirac sends end_turn with a pending plan. The next prompt supplies its
+// answer. An open span here would keep the Worker busy between those prompts.
+func deferredPlan(call acp.ToolCallEnvelope) bool {
+	if call.Status != "pending" {
+		return false
+	}
+	var input struct {
+		Tool      string `json:"tool"`
+		Operation string `json:"operation"`
+	}
+	return json.Unmarshal(call.RawInput, &input) == nil && input.Tool == "respond" && input.Operation == "plan"
+}
 
 // permissionAllowsBypass accepts ordinary native tool approvals.
 // A task transition uses its own approval option and still needs an explicit choice.

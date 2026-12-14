@@ -1,8 +1,8 @@
 import type { JSX } from 'solid-js'
 import FileSymlink from 'lucide-solid/icons/file-symlink'
-import { relativizePath } from '~/lib/paths'
-import { toolInputPath, toolInputText } from '../../toolStyles.css'
+import { toolInputText } from '../../toolStyles.css'
 import { fileChangeRenderer } from './fileChanges'
+import { ToolPath } from './titleParts'
 
 /**
  * A move's title while it runs: the source, an arrow, and the destination.
@@ -15,14 +15,15 @@ import { fileChangeRenderer } from './fileChanges'
 export function renderMoveTitle(source: string | undefined, destination: string | undefined, context?: { workingDir?: string | undefined, homeDir?: string | undefined }): JSX.Element | null {
   if (!source && !destination)
     return null
-  const show = (path: string) => relativizePath(path, context?.workingDir, context?.homeDir)
-  if (!source || !destination)
-    return <span class={toolInputPath}>{show(source || destination!)}</span>
+  if (!source || !destination) {
+    const only = source || destination!
+    return <ToolPath path={only} cwd={context?.workingDir} homeDir={context?.homeDir} />
+  }
   return (
     <>
-      <span class={toolInputPath}>{show(source)}</span>
+      <ToolPath path={source} cwd={context?.workingDir} homeDir={context?.homeDir} />
       <span class={toolInputText}>{' → '}</span>
-      <span class={toolInputPath}>{show(destination)}</span>
+      <ToolPath path={destination} cwd={context?.workingDir} homeDir={context?.homeDir} />
     </>
   )
 }

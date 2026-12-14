@@ -92,6 +92,27 @@ func queueAttachments(attachments []*leapmuxv1.Attachment) []inputqueue.Attachme
 	return result
 }
 
+// normalizeAttachmentsForProvider applies provider's attachment policy and
+// converts the normalized proto attachments into inputqueue.Attachment values.
+func (svc *Service) normalizeAttachmentsForProvider(provider leapmuxv1.AgentProvider, attachments []*leapmuxv1.Attachment) ([]inputqueue.Attachment, error) {
+	if len(attachments) == 0 {
+		return nil, nil
+	}
+	normalized, err := svc.Agents.Registry().NormalizeAttachments(provider, attachments)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", inputqueue.ErrInvalidInput, err)
+	}
+	result := make([]inputqueue.Attachment, len(normalized))
+	for i, attachment := range normalized {
+		result[i] = inputqueue.Attachment{
+			Filename: attachment.GetFilename(),
+			MimeType: attachment.GetMimeType(),
+			Data:     append([]byte(nil), attachment.GetData()...),
+		}
+	}
+	return result, nil
+}
+
 // prepareQueuedAttachments applies the attachment policy of the agent's
 // provider and returns the classified attachments in the queue's form in a
 // single classification pass. A file that the provider cannot read fails the
@@ -114,19 +135,7 @@ func (svc *Service) prepareQueuedAttachments(agentID string, attachments []*leap
 	if err != nil {
 		return nil, err
 	}
-	normalized, err := svc.Agents.Registry().NormalizeAttachments(provider, attachments)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", inputqueue.ErrInvalidInput, err)
-	}
-	result := make([]inputqueue.Attachment, len(normalized))
-	for i, attachment := range normalized {
-		result[i] = inputqueue.Attachment{
-			Filename: attachment.GetFilename(),
-			MimeType: attachment.GetMimeType(),
-			Data:     append([]byte(nil), attachment.GetData()...),
-		}
-	}
-	return result, nil
+	return svc.normalizeAttachmentsForProvider(provider, attachments)
 }
 
 func providerAttachments(attachments []inputqueue.Attachment) []*leapmuxv1.Attachment {

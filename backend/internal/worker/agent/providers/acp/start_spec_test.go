@@ -37,17 +37,19 @@ func TestSessionParams_AdjustTheSessionRequest(t *testing.T) {
 		}
 	}
 
-	method, params := buildACPSessionRequest("", "/work", MethodSessionNew, "session/resume", adjust)
+	method, params := buildACPSessionRequest("", "/work", MethodSessionNew, "session/resume", nil, adjust)
 	assert.Equal(t, MethodSessionNew, method)
 	assert.JSONEq(t, `{"cwd":"/work","mcpServers":[],"_meta":{"vendorFlag":true}}`, string(params))
 
-	method, params = buildACPSessionRequest("sess-1", "/work", MethodSessionNew, "session/resume", adjust)
+	method, params = buildACPSessionRequest("sess-1", "/work", MethodSessionNew, "session/resume", nil, adjust)
 	assert.Equal(t, "session/resume", method)
 	assert.JSONEq(t, `{"cwd":"/stored/cwd","mcpServers":[],"sessionId":"sess-1","_meta":{"vendorFlag":true}}`, string(params))
 	assert.Equal(t, []string{MethodSessionNew, "session/resume"}, adjusted)
 
-	_, params = buildACPSessionRequest("", "/work", MethodSessionNew, "", nil)
+	_, params = buildACPSessionRequest("", "/work", MethodSessionNew, "", nil, nil)
 	assert.JSONEq(t, `{"cwd":"/work","mcpServers":[]}`, string(params))
+	_, params = buildACPSessionRequest("sess-1", "/work", MethodSessionNew, MethodSessionResume, []string{"/one", "/two"}, adjust)
+	assert.JSONEq(t, `{"cwd":"/stored/cwd","mcpServers":[],"sessionId":"sess-1","_meta":{"vendorFlag":true},"additionalDirectories":["/one","/two"]}`, string(params))
 }
 
 // A context clear opens its session through the same hook as the handshake, so
@@ -61,6 +63,7 @@ func TestSessionParams_AdjustTheSessionNewOfAContextClear(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
 	a.sink = agent.NewProviderServices(&agenttest.Sink{})
+	a.additionalDirs = []string{"/one", "/two"}
 	var adjusted []string
 	a.hooks.SessionParams = func(method string, params map[string]any) {
 		adjusted = append(adjusted, method)
@@ -75,4 +78,5 @@ func TestSessionParams_AdjustTheSessionNewOfAContextClear(t *testing.T) {
 	index := indexOfMethod(lines, MethodSessionNew)
 	require.NotEqual(t, -1, index)
 	assert.Equal(t, map[string]any{"vendorFlag": true}, lines[index].Params["_meta"])
+	assert.Equal(t, []any{"/one", "/two"}, lines[index].Params["additionalDirectories"])
 }

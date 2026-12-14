@@ -106,7 +106,7 @@ func walkSearchDir(ctx context.Context, rootPath string, skipSymlinks bool, trun
 func (svc *Service) handleSearchFiles(parentCtx context.Context, _ channel.Caller, r *leapmuxv1.SearchFilesRequest, sender channel.ResponseWriter) {
 	ctx, cancel := context.WithTimeout(parentCtx, fileSearchTimeout)
 	defer cancel()
-	rootPath, err := validate.SanitizePath(r.GetPath(), svc.HomeDir)
+	rootPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 	if err != nil {
 		sendPermissionDenied(sender, "access denied")
 		return
@@ -264,7 +264,7 @@ func (svc *Service) handleSearchFiles(parentCtx context.Context, _ channel.Calle
 func (svc *Service) handleGlobFiles(parentCtx context.Context, _ channel.Caller, r *leapmuxv1.GlobFilesRequest, sender channel.ResponseWriter) {
 	ctx, cancel := context.WithTimeout(parentCtx, fileSearchTimeout)
 	defer cancel()
-	rootPath, err := validate.SanitizePath(r.GetPath(), svc.HomeDir)
+	rootPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 	if err != nil {
 		sendPermissionDenied(sender, "access denied")
 		return

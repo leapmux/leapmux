@@ -264,7 +264,16 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	settings := a.settings
 	a.Mu.Unlock()
-	groups := providerkit.ModelAndEffortGroups(a.sessionModels(), settings.model, settings.effort, agent.EffortGroupLabel, nil)
+	return buildClineOptionGroups(a.selection, settings)
+}
+
+func buildClineOptionGroups(selection providerSelection, settings clineSettings) []*leapmuxv1.AvailableOptionGroup {
+	configured := selection.Model
+	if configured == "" {
+		configured = defaultModelFor(selection.Provider)
+	}
+	models := sessionCatalog(selection.Provider, configured)
+	groups := providerkit.ModelAndEffortGroups(models, settings.model, settings.effort, agent.EffortGroupLabel, nil)
 	return append(groups, permissionGroup(settings.permissionMode), thinkingGroup(settings.thinking), agentTeamsGroup(settings.agentTeams))
 }
 

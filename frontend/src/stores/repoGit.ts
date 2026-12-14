@@ -8,6 +8,10 @@ export type RepoKey = `${string}\0${string}`
 
 export interface DiffStats { added: number, deleted: number, untracked: number }
 
+export function hasDiffStats(stats: DiffStats | null | undefined): stats is DiffStats {
+  return Boolean(stats && (stats.added > 0 || stats.deleted > 0 || stats.untracked > 0))
+}
+
 const ZERO_DIFF_STATS: DiffStats = { added: 0, deleted: 0, untracked: 0 }
 
 export interface RepoGitState {
@@ -109,6 +113,10 @@ export interface RepoGitRefreshOpts {
    * failures keep the last-good entry and do not use this hint.
    */
   repoKey?: RepoKey
+  /** A scoped consumer may stop accepting results before its probe returns. */
+  isCurrent?: () => boolean
+  /** Reports a failed probe when no newer probe superseded it. */
+  onProbeFailure?: () => void
 }
 
 /** Path to pass to GetGitFileStatus: prefer repo toplevel over agent cwd. */

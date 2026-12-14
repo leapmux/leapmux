@@ -10,9 +10,9 @@ The statements about cmux on this page describe what its site, its documentation
 
 ## The main difference
 
-cmux is a terminal. Each agent runs in it as it runs in any terminal, and cmux adds workspaces, notification rings, and a CLI around it. It calls itself a primitive and not a solution: it has no built-in git worktrees, and you script your own workflow.
+cmux is a terminal first. Each agent runs in it as it runs in any terminal, and cmux adds workspaces, notification rings, an embedded macOS WebKit browser, and a CLI around it. It has also added an early `agent-chat` view and `cmux-tui` for Linux, Windows, and web. It has no built-in git worktrees, so you script your own worktree workflow.
 
-LeapMux speaks the native protocol of each agent. It shows one chat interface with the diff of each edit and each permission prompt, and it creates a git worktree for a tab when you ask for one. The machines that run agents can be anywhere, and the same interface runs in the desktop app and in any browser.
+LeapMux speaks the native protocol of each agent. It shows one chat interface with the diff of each edit, permission prompts, Worker-hosted Chromium browser tabs, and versioned interactive artifacts, and it creates a git worktree for a tab when you ask for one. The machines that run agents can be anywhere, and the same interface runs in the desktop app and in any browser.
 
 ## How the concepts map
 
@@ -23,16 +23,16 @@ LeapMux speaks the native protocol of each agent. It shows one chat interface wi
 - You work on a Mac, and you want a native app. cmux is built with Swift and AppKit, and not with a web runtime.
 - You want each agent in its own terminal interface, unchanged, for any agent that runs in a terminal.
 - You want a ring on each pane that needs attention, and a shortcut that jumps to the newest unread one.
-- You want an embedded browser that your agents can drive, with your existing logins.
+- You want an embedded macOS WebKit browser that imports cookies and logins directly from your existing desktop browsers. LeapMux runs Worker-hosted Chromium browser tabs that work from any browser or remote machine, without importing your local browser profile.
 - You want the vendor to host the machines that run your agents. cmux sells Cloud VMs, and LeapMux hosts nothing.
 
 ## Choose LeapMux when
 
-- You work on Linux or Windows, or you want the full interface in a browser. The cmux app runs on macOS only. cmux TUI, a separate terminal multiplexer, also runs on Linux and Windows.
-- You want one chat interface for {{< agent-provider-count >}} agents, with diffs and permission prompts, and a support matrix that an automated test suite produces.
+- You work on Linux or Windows, or you want the full graphical workspace in a browser. The cmux desktop app runs on macOS only; `cmux-tui` adds Linux, Windows, and a web frontend.
+- You want to self-host the relay server for personal or internal company use without a commercial license. cmux's server and relay components use BUSL 1.1, which requires a commercial license for production self-hosting; LeapMux's FSL-1.1-ALv2 permits free internal self-hosting and converts to Apache 2.0 after two years.
+- You want one chat interface for {{< agent-provider-count >}} agents, with diffs, permission prompts, versioned interactive artifacts, and a support matrix that an automated test suite produces.
 - You want each agent in its own git worktree without a script.
-- Your agents run on machines that you own, behind NAT, and you want to reach them through a relay that you host and that cannot read your traffic.
-- You want several people on one relay server, each with private workspaces and their own sign-in.
+- Your agents run on machines that you own behind NAT, and you want post-quantum end-to-end encryption and multi-user accounts on one relay server.
 
 ## Use both
 

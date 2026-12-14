@@ -186,6 +186,10 @@
       {{- end -}}
     {{- end -}}
   {{- end -}}
+  {{- /* Strip build-time tip-of-the-day shortcodes so they do not appear in Markdown or llms.txt output. */ -}}
+  {{- if strings.Contains $body "tip-of-the-day" -}}
+    {{- $body = replaceRE `(?s)\{\{[<%]\s*tip-of-the-day(?:\s+(?:"[^"]*"|'[^']*'|[^>"'%])*)?\s*[>%]\}\}.*?\{\{[<%]\s*/tip-of-the-day\s*[>%]\}\}` "" $body -}}
+  {{- end -}}
   {{- /* Preserve multi-line callouts as complete Markdown blockquotes (quoting every line). */ -}}
   {{- if strings.Contains $body "callout" -}}
     {{- $calloutLabels := dict "warning" "Warning" "error" "Danger" "important" "Important" "info" "Info" -}}

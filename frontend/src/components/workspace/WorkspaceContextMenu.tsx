@@ -6,13 +6,14 @@ import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show, useContext } from 'solid-js'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { SubMenu } from '~/components/common/SubMenu'
 import { isMoveTargetSection } from '~/components/shell/sectionUtils'
+import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { repoGitView } from '~/stores/repoGit'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
@@ -72,6 +73,7 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
  * others.
  */
 export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props) => {
+  const pins = useContext(CheckoutPinsContext)
   // Deferred for the same reason `BranchContextMenu` defers its two worker
   // lists, with more force: one of these mounts per workspace ROW, and it
   // serves the right-click menu as well.
@@ -98,7 +100,8 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
       undefined,
       props.workerInfoFn,
       props.isWorkerOnline,
-    ).places.map(p => p.key)
+      pins?.forWorkspace(props.workspaceId),
+    ).places.filter(p => p.nodes.length > 0).map(p => p.key)
   })
   const allGroupsCollapsed = () => placeKeys().length > 0 && placeKeys().every(k => isWorkspaceTreeRowCollapsed(props.workspaceId, k))
   const allGroupsExpanded = () => placeKeys().length > 0 && placeKeys().every(k => !isWorkspaceTreeRowCollapsed(props.workspaceId, k))

@@ -13,7 +13,7 @@ import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { branchGroupRow, chooseGitMode, openNewAgentDialog, openNewTerminalDialog, openNewWorkspaceDialogAt, openWorkspace, setWorkingDir, waitForActiveTabContext, waitForWorker, workspaceChildren } from './helpers/ui'
+import { branchGroupRow, chooseGitMode, closeDraftTab, createWorkspaceAndOpenLauncherAt, expectPrimaryDirectory, openAgentLauncher, openTerminalLauncher, openWorkspace, setWorkingDir, waitForActiveTabContext, waitForWorker, workspaceChildren } from './helpers/ui'
 import { listTerminalsViaAPI, waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { addWorktree, createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
@@ -27,10 +27,9 @@ import { addWorktree, createGitRepo, createWorkspaceWithWorktreeViaAPI } from '.
  * directly can pass before that probe answers, because the options do not show yet either way.
  */
 async function expectGitOptionsHideOnlyAfterTheProbe(page: Page, dir: string): Promise<void> {
-  await expect(page.getByText('Use current state'), 'the repository root shows its options first').toBeVisible()
+  await expect(page.getByTestId('git-mode-trigger'), 'the repository root shows its options first').toContainText('Use current state')
   await setWorkingDir(page, dir)
-  await expect(page.getByText('Use current state')).not.toBeVisible()
-  await expect(page.getByText('Create new worktree', { exact: true })).not.toBeVisible()
+  await expect(page.getByTestId('git-mode-trigger')).not.toBeVisible()
 }
 
 test.describe('Worktree Detection', () => {
@@ -51,13 +50,15 @@ test.describe('Worktree Detection', () => {
     execFileSync('git', ['config', 'filter.evil.clean', 'sh .git/leapmux-filter'], { cwd: repo })
     utimesSync(file, new Date(1000), new Date(1000))
 
-    await openNewAgentDialog(page)
+    await openAgentLauncher(page)
     await waitForWorker(page)
     await setWorkingDir(page, repo)
-    await expect(page.getByText('Use current state')).toBeVisible()
-    await expect(page.getByRole('radio', { name: 'Use current state' })).toBeChecked()
+    await expect(page.getByTestId('git-mode-trigger')).toContainText('Use current state')
+    await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', repo)
     expect(existsSync(marker)).toBe(false)
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
+    await expect(page.locator('[data-testid="tab-launcher"]:visible')).toHaveCount(0)
+    expect(existsSync(marker)).toBe(false)
   })
 
   test('shows dirty warnings for branch actions and preserves the working tree on cancel', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
@@ -68,11 +69,11 @@ test.describe('Worktree Detection', () => {
     execFileSync('git', ['commit', '-m', 'add tracked file'], { cwd: repo })
     writeFileSync(join(repo, 'dirty.txt'), 'changed\n')
 
-    await openNewAgentDialog(page)
+    await openAgentLauncher(page)
     await waitForWorker(page)
     await setWorkingDir(page, repo)
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('radio', { name: 'Use current state' })).toBeChecked()
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
+    await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use current state')
     await expect(dialog.getByText(/uncommitted changes/i)).not.toBeVisible()
 
     await chooseGitMode(page, 'Switch to branch')
@@ -86,7 +87,7 @@ test.describe('Worktree Detection', () => {
     await chooseGitMode(page, 'Switch to branch')
     await expect(dialog.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
 
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
     await expect(dialog).not.toBeVisible()
     expect(execFileSync('git', ['diff', '--', 'dirty.txt'], { cwd: repo, encoding: 'utf8' })).toContain('+changed')
   })
@@ -100,22 +101,22 @@ test.describe('Worktree Detection', () => {
     execFileSync('git', ['commit', '-m', 'add tracked file'], { cwd: repo })
     const index = readFileSync(indexPath)
     writeFileSync(join(repo, 'tracked.txt'), 'changed\n')
-    await openNewAgentDialog(page)
+    await openAgentLauncher(page)
     await waitForWorker(page)
     await setWorkingDir(page, repo)
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('radio', { name: 'Use current state' })).toBeChecked()
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
+    await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use current state')
     writeFileSync(indexPath, 'invalid index')
     await chooseGitMode(page, 'Create new branch')
     await expect(dialog.getByText('Working-tree status is unavailable.')).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeEnabled()
+    await expect(dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible')).toBeEnabled()
     await expect(dialog.getByText(/Creating a new branch will include them/)).not.toBeVisible()
     writeFileSync(indexPath, index)
     await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
     await expect(dialog.getByText('Working-tree status is unavailable.')).not.toBeVisible()
     await expect(dialog.getByText(/Creating a new branch will include them/)).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeEnabled()
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible')).toBeEnabled()
+    await closeDraftTab(page)
     await expect(dialog).not.toBeVisible()
   })
 
@@ -130,10 +131,10 @@ test.describe('Worktree Detection', () => {
     mkdirSync(nonGitDir, { recursive: true })
 
     // Set working directory to a known non-git directory, after a repository root.
-    await openNewWorkspaceDialogAt(page, adminToken, createGitRepo(dataDir, 'test-repo-before-plain'))
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, createGitRepo(dataDir, 'test-repo-before-plain'))
     await expectGitOptionsHideOnlyAfterTheProbe(page, nonGitDir)
 
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 
   test('subdirectory of git repo hides git options in new workspace dialog', async ({
@@ -149,10 +150,10 @@ test.describe('Worktree Detection', () => {
 
     // Set working directory to a subdirectory of the git repo, after the repository root.
     // The options stay hidden even though the directory is inside a git repo.
-    await openNewWorkspaceDialogAt(page, adminToken, repoDir)
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir)
     await expectGitOptionsHideOnlyAfterTheProbe(page, subDir)
 
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 
   test('five git mode radio options appear for git repo directory in new workspace dialog', async ({
@@ -162,14 +163,18 @@ test.describe('Worktree Detection', () => {
     const { adminToken, dataDir } = leapmuxServer
     const repoDir = createGitRepo(dataDir, 'test-repo-ws')
 
-    await openNewWorkspaceDialogAt(page, adminToken, repoDir)
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir)
 
-    // All five radio options should appear
-    await expect(page.getByText('Use current state')).toBeVisible()
-    await expect(page.getByText('Switch to branch', { exact: true })).toBeVisible()
-    await expect(page.getByText('Create new branch', { exact: true })).toBeVisible()
-    await expect(page.getByText('Create new worktree', { exact: true })).toBeVisible()
-    await expect(page.getByText('Use existing worktree')).toBeVisible()
+    // All five mode menu options should appear
+    const trigger = page.getByTestId('git-mode-trigger')
+    await expect(trigger).toContainText('Use current state')
+    await trigger.click()
+    await expect(page.getByRole('menuitemradio', { name: 'Use current state', exact: true })).toBeChecked()
+    await expect(page.getByRole('menuitemradio', { name: 'Switch to branch', exact: true })).toBeVisible()
+    await expect(page.getByRole('menuitemradio', { name: 'Create new branch', exact: true })).toBeVisible()
+    await expect(page.getByRole('menuitemradio', { name: 'Create new worktree', exact: true })).toBeVisible()
+    await expect(page.getByRole('menuitemradio', { name: 'Use existing worktree', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
 
     // Default should be "Use current state" — branch name input should NOT be visible
     await expect(page.getByText('Branch Name')).not.toBeVisible()
@@ -177,7 +182,7 @@ test.describe('Worktree Detection', () => {
 
     // Select "Create new branch" — sub-controls should appear (branch name + base, no worktree path)
     await chooseGitMode(page, 'Create new branch')
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     await expect(dialog.getByText('Branch Name')).toBeVisible()
     await expect(dialog.getByText('Base Branch')).toBeVisible()
     await expect(page.getByText('Worktree path:')).not.toBeVisible()
@@ -187,7 +192,7 @@ test.describe('Worktree Detection', () => {
     await expect(dialog.getByText('Branch Name')).toBeVisible()
     await expect(page.getByText('Worktree path:')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 
   test('git mode radio options appear in new agent dialog for git repo', async ({
@@ -198,16 +203,19 @@ test.describe('Worktree Detection', () => {
     void authenticatedWorkspace
     const repoDir = createGitRepo(leapmuxServer.dataDir, 'test-repo-agent')
 
-    await openNewAgentDialog(page)
+    await openAgentLauncher(page)
     await waitForWorker(page)
 
     await setWorkingDir(page, repoDir)
 
-    await expect(page.getByText('Use current state')).toBeVisible()
-    await expect(page.getByText('Create new branch', { exact: true })).toBeVisible()
-    await expect(page.getByText('Create new worktree', { exact: true })).toBeVisible()
+    const trigger = page.getByTestId('git-mode-trigger')
+    await expect(trigger).toContainText('Use current state')
+    await trigger.click()
+    await expect(page.getByRole('menuitemradio', { name: 'Create new branch', exact: true })).toBeVisible()
+    await expect(page.getByRole('menuitemradio', { name: 'Create new worktree', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
 
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 
   test('git mode radio options appear in new terminal dialog for git repo', async ({
@@ -218,17 +226,20 @@ test.describe('Worktree Detection', () => {
     void authenticatedWorkspace
     const repoDir = createGitRepo(leapmuxServer.dataDir, 'test-repo-terminal')
 
-    await openNewTerminalDialog(page)
+    await openTerminalLauncher(page)
 
     await waitForWorker(page)
 
     await setWorkingDir(page, repoDir)
 
-    await expect(page.getByText('Use current state')).toBeVisible()
-    await expect(page.getByText('Create new branch', { exact: true })).toBeVisible()
-    await expect(page.getByText('Create new worktree', { exact: true })).toBeVisible()
+    const trigger = page.getByTestId('git-mode-trigger')
+    await expect(trigger).toContainText('Use current state')
+    await trigger.click()
+    await expect(page.getByRole('menuitemradio', { name: 'Create new branch', exact: true })).toBeVisible()
+    await expect(page.getByRole('menuitemradio', { name: 'Create new worktree', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
 
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 
   test('git mode options appear for existing worktree root', async ({
@@ -243,13 +254,16 @@ test.describe('Worktree Detection', () => {
     expect(existsSync(worktreeDir)).toBe(true)
 
     // Set working directory to the worktree root
-    await openNewWorkspaceDialogAt(page, adminToken, worktreeDir)
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, worktreeDir)
 
-    // Git mode radio options should appear for an existing worktree root
-    await expect(page.getByText('Use current state')).toBeVisible()
-    await expect(page.getByText('Create new worktree', { exact: true })).toBeVisible()
+    // Git mode menu options should appear for an existing worktree root
+    const trigger = page.getByTestId('git-mode-trigger')
+    await expect(trigger).toContainText('Use current state')
+    await trigger.click()
+    await expect(page.getByRole('menuitemradio', { name: 'Create new worktree', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
 
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 
   // The two kinds used to render the same glyph and the same tooltip, so the
@@ -275,7 +289,7 @@ test.describe('Worktree Detection', () => {
     // neither fact is anywhere else on the row. Hover the LABEL, which is the
     // element the tooltip listens on -- its wrapper is `display: contents` and
     // therefore has no box to hover.
-    await branchRow.getByText('main', { exact: true }).hover()
+    await branchRow.getByText('test-repo-row-icons / main', { exact: true }).hover()
     const branchTip = page.getByRole('tooltip')
     await expect(branchTip).toContainText('Branch')
     await expect(branchTip.getByTestId('working-tree-directory')).toContainText('test-repo-row-icons')
@@ -295,7 +309,7 @@ test.describe('Worktree Detection', () => {
     await expect(worktreeRow.getByTestId('worktree-icon')).toBeVisible()
     await expect(worktreeRow.getByTestId('branch-icon')).toHaveCount(0)
 
-    await worktreeRow.getByText('row-icon-branch', { exact: true }).hover()
+    await worktreeRow.getByText(/ \/ row-icon-branch$/, { exact: true }).hover()
     const worktreeTip = page.getByRole('tooltip')
     await expect(worktreeTip).toContainText('Worktree')
     await expect(worktreeTip.getByTestId('working-tree-directory'))
@@ -323,7 +337,7 @@ test.describe('Worktree Detection', () => {
     // Make the repo dirty
     writeFileSync(join(repoDir, 'dirty-file.txt'), 'uncommitted\n')
 
-    await openNewWorkspaceDialogAt(page, adminToken, repoDir)
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir)
 
     // Wait for git options to load, then select "Create new worktree"
     await chooseGitMode(page, 'Create new worktree')
@@ -331,7 +345,7 @@ test.describe('Worktree Detection', () => {
     // Warning about uncommitted changes should be visible
     await expect(page.getByText('uncommitted changes that will not be transferred')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 })
 
@@ -426,18 +440,18 @@ test.describe('git checkout metadata', () => {
       await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', checkout)
 
       if (kind === 'agent')
-        await openNewAgentDialog(page)
+        await openAgentLauncher(page)
       else
-        await openNewTerminalDialog(page)
+        await openTerminalLauncher(page)
       await waitForWorker(page)
-      const dialog = page.getByRole('dialog')
+      const dialog = page.locator('[data-testid="tab-launcher"]:visible')
       // No directory edit occurs after opening. These controls can appear
       // only after the first probe publishes the checkout's metadata.
-      await expect(dialog.getByText('Use current state', { exact: true })).toBeVisible()
-      await expect(dialog.getByPlaceholder('Enter path...')).toHaveValue(checkout)
+      await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use current state')
+      await expectPrimaryDirectory(dialog, checkout)
       const title = `approved-bare-${kind}`
       await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill(title)
-      await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+      await dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible').click()
       await expect(dialog).not.toBeVisible()
       if (kind === 'agent') {
         const agents = await waitForAgentStartupViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)
@@ -462,11 +476,11 @@ test.describe('git checkout metadata', () => {
     expect(b).not.toBe(a)
     execFileSync('git', ['branch', label], { cwd: repo })
     execFileSync('git', ['checkout', '--detach', a], { cwd: repo })
-    await openNewTerminalDialog(page)
+    await openTerminalLauncher(page)
     await waitForWorker(page)
     await setWorkingDir(page, repo)
-    let dialog = page.getByRole('dialog')
-    await expect(dialog.getByText(`Detached HEAD: ${label}`)).toBeVisible()
+    let dialog = page.locator('[data-testid="tab-launcher"]:visible')
+    await expect(dialog.getByTestId('git-mode-trigger')).toContainText(label)
     await chooseGitMode(page, 'Switch to branch')
     await dialog.getByRole('button', { name: 'Branch', exact: true }).click()
     await expect(page.getByRole('menuitemradio', { name: `${label} (current)`, exact: true })).toHaveCount(0)
@@ -474,7 +488,7 @@ test.describe('git checkout metadata', () => {
     await expect(dialog.getByText('Working directory is already on this branch.')).toHaveCount(0)
     const attachedTitle = 'approved-attach-collision-terminal'
     await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill(attachedTitle)
-    await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+    await dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible').click()
     await expect(dialog).not.toBeVisible()
     const attached = await waitForGitTestTerminalStartup(leapmuxServer, authenticatedWorkspace.workspaceId, attachedTitle)
     expect(attached.workingDir).toBe(repo)
@@ -484,17 +498,17 @@ test.describe('git checkout metadata', () => {
     // READY means phase 0 and its saved-state validation finished. Mutating
     // HEAD earlier could make this test invalidate the first tab's startup.
     execFileSync('git', ['checkout', '--detach', a], { cwd: repo })
-    await openNewTerminalDialog(page)
+    await openTerminalLauncher(page)
     await waitForWorker(page)
     await setWorkingDir(page, repo)
-    dialog = page.getByRole('dialog')
-    await expect(dialog.getByText(`Detached HEAD: ${label}`)).toBeVisible()
+    dialog = page.locator('[data-testid="tab-launcher"]:visible')
+    await expect(dialog.getByTestId('git-mode-trigger')).toContainText(label)
     await chooseGitMode(page, 'Create new branch')
     await dialog.getByPlaceholder('feature-branch').fill('approved-from-head')
     await expect(dialog.getByRole('button', { name: 'Branch', exact: true })).toHaveText('Select a branch...')
     const createdTitle = 'approved-create-from-head-terminal'
     await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill(createdTitle)
-    await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+    await dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible').click()
     await expect(dialog).not.toBeVisible()
     const created = await waitForGitTestTerminalStartup(leapmuxServer, authenticatedWorkspace.workspaceId, createdTitle)
     expect(created.workingDir).toBe(repo)
@@ -515,12 +529,12 @@ test.describe('git checkout metadata', () => {
     // Finish an ordinary repository probe before browsing to the linked path.
     // This case tests raw metadata, independently of initial-path remapping.
     const control = createGitRepo(leapmuxServer.dataDir, 'metadata-probe-control')
-    await openNewWorkspaceDialogAt(page, leapmuxServer.adminToken, control)
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByText('Use current state', { exact: true })).toBeVisible()
+    await createWorkspaceAndOpenLauncherAt(page, leapmuxServer.adminToken, control)
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
+    await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use current state')
     await setWorkingDir(page, checkout)
-    await expect(dialog.getByText('Currently on branch: approved-linked')).toBeVisible()
-    await expect(dialog.getByPlaceholder('Enter path...')).toHaveValue(checkout)
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(dialog.getByTestId('git-mode-trigger')).toContainText('approved-linked')
+    await expectPrimaryDirectory(dialog, checkout)
+    await closeDraftTab(page)
   })
 })

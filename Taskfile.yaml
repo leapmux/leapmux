@@ -258,6 +258,7 @@ tasks:
       - generate-proto
       - generate-contracts
       - generate-spinners
+      - generate-tips
     cmds:
       - task: generate-sqlc
 
@@ -593,7 +594,31 @@ tasks:
 
   prepare-frontend:
     desc: Prepare frontend for builds
-    deps: [generate-proto, generate-contracts, generate-spinners, generate-frontend-icons, copy-frontend-notice]
+    deps: [generate-proto, generate-contracts, generate-spinners, generate-tips, generate-frontend-icons, copy-frontend-notice]
+
+  generate-tips:
+    desc: Collect Tip of the Day shortcodes from site/content into the frontend
+    sources:
+      - versions.env
+      - scripts/task-state.mjs
+      - scripts/sync-generated.mjs
+      - scripts/generate-tips.mjs
+      - site/content/**/*.md
+    vars:
+      JS_CONTEXT:
+        sh: *js_context_command
+      CACHE_CONTEXT: '{{.JS_CONTEXT}}'
+      OUTPUTS: &outputs_generate_tips
+        - frontend/src/generated/tips/**/*
+    generates: *outputs_generate_tips
+    status: *artifact_status
+    cmds:
+      - *forget_artifacts
+      - >-
+        bun scripts/sync-generated.mjs
+        --out frontend/src/generated/tips frontend/src/generated/tips
+        -- bun scripts/generate-tips.mjs --staging {STAGING}
+      - *record_artifacts
 
   generate-frontend-icons:
     desc: Generate web icons

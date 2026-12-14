@@ -3,15 +3,15 @@ import { execFileSync } from 'node:child_process'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { chooseGitMode, menuOptionTexts, openNewWorkspaceDialogAt, setWorkingDir } from './helpers/ui'
+import { chooseGitMode, closeDraftTab, createWorkspaceAndOpenLauncherAt, menuOptionTexts, setWorkingDir } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
 // NewWorkspaceDialog and GitOptions unit tests cover validation and mode selection.
 // These cases retain the real directory picker, repository discovery, and refresh path.
 async function openBranchDialog(page: Page, token: string, repository: string) {
-  await openNewWorkspaceDialogAt(page, token, repository)
+  await createWorkspaceAndOpenLauncherAt(page, token, repository)
   await chooseGitMode(page, 'Switch to branch')
-  const dialog = page.getByRole('dialog')
+  const dialog = page.locator('[data-testid="tab-launcher"]:visible')
   await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
   return dialog
 }
@@ -30,7 +30,7 @@ test.describe('repository branch discovery', () => {
     expect(initial).not.toContain('beta-branch')
 
     await setWorkingDir(page, second)
-    await expect(page.getByLabel('Use current state')).toBeChecked()
+    await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use current state')
     await chooseGitMode(page, 'Switch to branch')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
     // Each read clicks the menu trigger, which `LoadingMenu` disables while it loads. A click that times out on the
@@ -43,7 +43,7 @@ test.describe('repository branch discovery', () => {
       }, 'the menu lists the branches of the new directory')
         .toEqual({ beta: true, alpha: false })
     })
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 
   test('refresh discovers a branch created while the dialog is open', async ({ page, leapmuxServer }) => {
@@ -52,10 +52,15 @@ test.describe('repository branch discovery', () => {
     expect(await menuOptionTexts(dialog, 'branch-select-menu')).not.toContain('new-after-open')
 
     execFileSync('git', ['branch', 'new-after-open'], { cwd: repository })
+    const choosePrimary = dialog.getByTestId('choose-primary')
+    if (!await choosePrimary.isVisible())
+      await dialog.getByTestId('primary-directory').click()
+    await choosePrimary.click()
     await dialog.getByLabel('Refresh directory tree').click()
+    await page.keyboard.press('Escape')
     await retryUntilPass(async () => {
       expect(await menuOptionTexts(dialog, 'branch-select-menu'), 'the refreshed menu lists the new branch').toContain('new-after-open')
     })
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await closeDraftTab(page)
   })
 })
