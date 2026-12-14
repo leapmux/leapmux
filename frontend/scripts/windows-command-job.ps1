@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Run', 'Stop', 'Verify', 'Snapshot')]
+    [ValidateSet('Run', 'Stop', 'Verify', 'Snapshot', 'Prepare')]
     [string] $Mode = 'Run',
     [string] $PayloadPath
 )
@@ -109,7 +109,7 @@ function Load-CommandJobAssembly([string] $Source) {
 }
 
 try {
-    if ($Mode -ne 'Snapshot') {
+    if ($Mode -ne 'Snapshot' -and $Mode -ne 'Prepare') {
         $Payload = Read-PrivateJson $PayloadPath
         if ($Payload.version -ne 1) { throw 'The private command payload version is invalid.' }
         $CommandEnvironment = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
@@ -122,6 +122,9 @@ try {
     }
     $Source = [System.IO.Path]::Combine($PSScriptRoot, 'windows-command-job.cs')
     Load-CommandJobAssembly $Source
+    if ($Mode -eq 'Prepare') {
+        exit 0
+    }
     if ($Mode -eq 'Stop') {
         if ([LeapMuxCommandJob]::RequestStop([string]$Payload.stopEventName)) { exit 0 }
         exit 2

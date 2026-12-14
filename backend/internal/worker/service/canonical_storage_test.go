@@ -262,6 +262,10 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		OptionGroups:  "[]",
 	}))
 
+	// worker_settings.updated_at via strftime on SetWorkerDisplayName (insert and conflict update).
+	require.NoError(t, queries.SetWorkerDisplayName(ctx, "worker-initial"))
+	require.NoError(t, queries.SetWorkerDisplayName(ctx, "worker-renamed"))
+
 	offenders, columns, err := sqlitedb.FindNonCanonicalDatetimes(ctx, sqlDB, "goose_db_version")
 	require.NoError(t, err)
 	require.NotEmpty(t, columns, "walk discovered no DATETIME columns; the discovery query is broken")

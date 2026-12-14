@@ -1,5 +1,6 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import { execFile, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve, win32 } from 'node:path'
 import process from 'node:process'
@@ -129,7 +130,15 @@ function powerShellPath(): string {
   return win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 }
 
-export function windowsJobArguments(mode: 'Run' | 'Stop' | 'Verify' | 'Snapshot', payloadPath?: string): string[] {
+const PREPARE_TIMEOUT_MS = 90_000
+
+export function windowsCommandJobAssemblyPath(): string {
+  const sourcePath = resolve(import.meta.dirname, 'windows-command-job.cs')
+  const hash = createHash('sha256').update(readFileSync(sourcePath)).digest('hex')
+  return resolve(import.meta.dirname, '../../.tmp/windows-command-job-cache', `LeapMuxCommandJob-${hash}.dll`)
+}
+
+export function windowsJobArguments(mode: 'Run' | 'Stop' | 'Verify' | 'Snapshot' | 'Prepare', payloadPath?: string): string[] {
   const scriptPath = resolve(import.meta.dirname, 'windows-command-job.ps1')
   return [
     '-NoProfile',
@@ -144,6 +153,20 @@ export function windowsJobArguments(mode: 'Run' | 'Stop' | 'Verify' | 'Snapshot'
       ? ['-PayloadPath', payloadPath]
       : []),
   ]
+}
+
+/**
+ * Compile and cache the Windows command-job helper assembly once before parallel
+ * test workers start, so concurrent first-use PowerShell runs do not contend on
+ * `Add-Type` compilation on cold Windows runners.
+ */
+export function prepareWindowsCommandJobAssembly(): void {
+  if (process.platform !== 'win32' || existsSync(windowsCommandJobAssemblyPath()))
+    return
+  execFileSync(powerShellPath(), windowsJobArguments('Prepare'), {
+    timeout: PREPARE_TIMEOUT_MS,
+    windowsHide: true,
+  })
 }
 
 interface JobControl {

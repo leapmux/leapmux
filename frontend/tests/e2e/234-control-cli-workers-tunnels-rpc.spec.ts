@@ -2,7 +2,7 @@
  * End-to-end coverage for worker, tunnel, events, and rpc CLI commands against
  * a live Hub, Workers, real TCP servers, and real SMTP capture:
  *
- *   worker list|get|info|ping|deregister|key create|key extend|key revoke|key email|pins list|pins get|pins remove,
+ *   worker list|get|info|ping|rename|deregister|key create|key extend|key revoke|key email|pins list|pins get|pins remove,
  *   tunnel forward|connect,
  *   events,
  *   rpc.
@@ -24,7 +24,7 @@ import { findFreePort, getGlobalState } from './helpers/server'
 import { createServerOutput } from './helpers/serverOutput'
 
 test.describe('control CLI workers, tunnels, events, and rpc', () => {
-  test('inspects workers, pins, registration keys including email, and deregisters a secondary worker', async ({ leapmuxServer }) => {
+  test('inspects workers, pins, registration keys including email, and renames and deregisters a secondary worker', async ({ leapmuxServer }) => {
     const cli = await mintInteractiveOAuthCLI(leapmuxServer)
 
     const listed = await runCLI(cli, ['worker', 'list']) as {
@@ -146,7 +146,7 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
       await smtp.stop()
     })
 
-    // Register a disposable 2nd worker and deregister it via `worker deregister`.
+    // Register a disposable 2nd worker, rename it via `worker rename`, and deregister it via `worker deregister`.
     const extraDataDir = createTestDirectory('leapmux-extra-worker-')
     const extra = await spawnRegisteredWorker({
       hubUrl: leapmuxServer.hubUrl,
@@ -158,6 +158,29 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
       output: createServerOutput(),
     })
     try {
+      const renamed = await runCLI(cli, [
+        'worker',
+        'rename',
+        extra.workerId,
+        'cli-renamed-target',
+      ]) as {
+        id: string
+        name: string
+      }
+      expect(renamed).toEqual({ id: extra.workerId, name: 'cli-renamed-target' })
+
+      const renamedInfo = await runCLI(cli, ['worker', 'info', 'name:cli-renamed-target']) as {
+        id: string
+        name?: string
+      }
+      expect(renamedInfo.id).toBe(extra.workerId)
+      expect(renamedInfo.name).toBe('cli-renamed-target')
+
+      const listedAfterRename = await runCLI(cli, ['worker', 'list']) as {
+        workers: Array<{ id: string, name?: string }>
+      }
+      expect(listedAfterRename.workers.find(w => w.id === extra.workerId)?.name).toBe('cli-renamed-target')
+
       await runCLI(cli, ['worker', 'deregister', extra.workerId])
       const afterDereg = await runCLI(cli, ['worker', 'list']) as {
         workers: Array<{ id: string }>

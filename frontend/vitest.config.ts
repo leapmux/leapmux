@@ -84,6 +84,7 @@ export default defineConfig({
     // Threads avoid the cost of one process per file. Keep isolation for per-file mocks.
     pool: 'threads',
     globals: true,
+    globalSetup: ['./scripts/vitestWindowsJobSetup.ts'],
     sequence: {
       sequencer: IntegrationFirstSequencer,
     },

@@ -1,23 +1,32 @@
 import type { SpawnOptions } from 'node:child_process'
-import { ChildProcess, execFile, spawn } from 'node:child_process'
+import { ChildProcess, execFile, execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createProcessStub } from '~/test-support/childProcess'
 import { isObject } from '../src/lib/jsonPick'
-import { parseWindowsJobState, spawnWindowsCommandJob, windowsCommandEnvironment, windowsJobArguments } from './windowsCommandJob'
+import {
+  parseWindowsJobState,
+  prepareWindowsCommandJobAssembly,
+  spawnWindowsCommandJob,
+  windowsCommandEnvironment,
+  windowsCommandJobAssemblyPath,
+  windowsJobArguments,
+} from './windowsCommandJob'
 
 const control = vi.hoisted(() => ({
   errors: [] as Error[],
   effect: (_args: string[]) => {},
   directories: new Set<string>(),
+  platform: undefined as NodeJS.Platform | undefined,
 }))
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   return {
     ...actual,
+    existsSync: vi.fn(actual.existsSync),
     rmSync: vi.fn(actual.rmSync),
   }
 })
@@ -28,6 +37,9 @@ vi.mock('node:process', async (importOriginal) => {
     ...actual,
     default: {
       ...actual,
+      get platform() {
+        return control.platform ?? actual.platform
+      },
       cwd: () => 'C:\\private',
       env: { ...actual.env, SystemRoot: 'C:\\Windows' },
     },
@@ -39,6 +51,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   return {
     ...actual,
     spawn: vi.fn(),
+    execFileSync: vi.fn(),
     execFile: vi.fn((...args: unknown[]) => {
       const vector = args[1]
       const callback = args.at(-1)
@@ -58,6 +71,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   control.errors.length = 0
   control.effect = () => {}
+  control.platform = undefined
 })
 
 afterEach(async () => {
@@ -65,6 +79,8 @@ afterEach(async () => {
   for (const directory of control.directories)
     actual.rmSync(directory, { recursive: true, force: true })
   control.directories.clear()
+  control.platform = undefined
+  vi.mocked(existsSync).mockReset().mockImplementation(actual.existsSync)
   vi.mocked(rmSync).mockReset().mockImplementation(actual.rmSync)
   vi.clearAllTimers()
   vi.useRealTimers()
@@ -565,5 +581,52 @@ describe('spawnWindowsCommandJob', () => {
       else
         process.env.SystemRoot = systemRoot
     }
+  })
+})
+
+describe('prepareWindowsCommandJobAssembly', () => {
+  it('omits PayloadPath for Prepare mode and computes a hashed DLL path', () => {
+    const args = windowsJobArguments('Prepare')
+    expect(args).toContain('-Mode')
+    expect(args[args.indexOf('-Mode') + 1]).toBe('Prepare')
+    expect(args).not.toContain('-PayloadPath')
+    expect(windowsCommandJobAssemblyPath()).toMatch(/windows-command-job-cache[/\\]LeapMuxCommandJob-[0-9a-f]{64}\.dll$/u)
+  })
+
+  it('skips compilation on non-Windows platforms', () => {
+    control.platform = 'linux'
+    prepareWindowsCommandJobAssembly()
+    expect(execFileSync).not.toHaveBeenCalled()
+  })
+
+  it('skips compilation on Windows when the cached assembly already exists', () => {
+    control.platform = 'win32'
+    vi.mocked(existsSync).mockReturnValueOnce(true)
+    prepareWindowsCommandJobAssembly()
+    expect(execFileSync).not.toHaveBeenCalled()
+  })
+
+  it('invokes PowerShell in Prepare mode on Windows when the cached assembly is absent', () => {
+    control.platform = 'win32'
+    vi.mocked(existsSync).mockReturnValueOnce(false)
+    prepareWindowsCommandJobAssembly()
+    expect(execFileSync).toHaveBeenCalledExactlyOnceWith(
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      windowsJobArguments('Prepare'),
+      expect.objectContaining({
+        windowsHide: true,
+        timeout: 90_000,
+      }),
+    )
+  })
+
+  it('propagates compilation errors when Prepare mode fails on Windows', () => {
+    control.platform = 'win32'
+    vi.mocked(existsSync).mockReturnValueOnce(false)
+    const compileError = new Error('Add-Type failed')
+    vi.mocked(execFileSync).mockImplementationOnce(() => {
+      throw compileError
+    })
+    expect(() => prepareWindowsCommandJobAssembly()).toThrow(compileError)
   })
 })

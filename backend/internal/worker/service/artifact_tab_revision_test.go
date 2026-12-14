@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -145,7 +146,7 @@ func TestUpdateArtifactTabRevisionValidationAndGuards(t *testing.T) {
 	require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{
 		UserID:  owner.UserID.String(),
 		TabID:   fileTabID,
-		Payload: fileTabPayload("/tmp/demo.txt", ""),
+		Payload: fileTabPayload(filepath.Join(t.TempDir(), "demo.txt"), ""),
 	}))
 
 	proc := leapmuxv1connect.WorkerArtifactServiceUpdateArtifactTabRevisionProcedure

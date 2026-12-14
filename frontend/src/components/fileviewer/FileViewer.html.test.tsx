@@ -55,6 +55,18 @@ vi.mock('~/components/artifacts/ArtifactHtmlPreview', async () => {
   }
 })
 
+// Render decoded source directly so async Pierre syntax highlighting never
+// moves source text into a ShadowRoot while fake timers freeze waitFor().
+vi.mock('./TextFileView', async () => {
+  const actual = await vi.importActual<typeof import('./TextFileView')>('./TextFileView')
+  return {
+    ...actual,
+    TextFileView: (props: { content: Uint8Array }) => (
+      <pre aria-label="File source">{new TextDecoder().decode(props.content)}</pre>
+    ),
+  }
+})
+
 function workingPreview(markup: string, modTime: string) {
   const content = new TextEncoder().encode(markup)
   return create(ReadFileResponseSchema, {

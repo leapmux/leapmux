@@ -1,6 +1,5 @@
 import type { ChildProcess } from 'node:child_process'
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
@@ -8,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { isObject } from '../src/lib/jsonPick'
 import { listProcesses } from '../tests/e2e/helpers/processTree'
 import { spawnCommandProcess } from './e2eCommandProcess'
-import { windowsJobArguments } from './windowsCommandJob'
+import { windowsCommandJobAssemblyPath, windowsJobArguments } from './windowsCommandJob'
 
 const WINDOWS_NATIVE_DEADLINE_MS = 45_000
 const windowsOnly = describe.runIf(process.platform === 'win32')
@@ -327,9 +326,7 @@ windowsOnly('Windows command job native integration', () => {
   }, WINDOWS_NATIVE_DEADLINE_MS)
 
   it('caches and reuses the compiled helper assembly across invocations', async () => {
-    const sourcePath = resolve(import.meta.dirname, 'windows-command-job.cs')
-    const hash = createHash('sha256').update(readFileSync(sourcePath)).digest('hex')
-    const cachedAssembly = resolve(import.meta.dirname, '../../.tmp/windows-command-job-cache', `LeapMuxCommandJob-${hash}.dll`)
+    const cachedAssembly = windowsCommandJobAssemblyPath()
     const runShortCommand = async () => {
       const data = fixture()
       const resource = spawnCommandProcess(process.execPath, ['-e', 'process.exit(0)'], {
