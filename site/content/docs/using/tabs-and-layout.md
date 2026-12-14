@@ -2,7 +2,7 @@
 title: "Tabs & Layout"
 description: "Arrange your workspace canvas in LeapMux with agent, terminal, browser, file, image, and artifact tabs. Build splits and grids, pop out floating windows, and switch between desktop and mobile layouts."
 type: docs
-weight: 5
+weight: 6
 ---
 
 The center of every workspace is a tiling canvas. Divide it into **tiles** (rectangular panes), fill each tile with **tabs**, arrange tiles into splits or grids, or pop any tab out into a draggable **floating window**. Your tiling tree, tabs, and floating window geometry sync live across all of your devices (while active focus and window stacking order stay local). See [Workspaces](/docs/using/workspaces/#live-sync-across-devices) for sync details.
@@ -15,7 +15,7 @@ The center of every workspace is a tiling canvas. Divide it into **tiles** (rect
 Double-click empty space on any tab bar to open a new tab, or double-click any agent or terminal tab to rename it inline.
 {{< /tip-of-the-day >}}
 
-LeapMux supports six tab kinds:
+LeapMux supports seven tab kinds:
 
 | Tab kind | What it holds | Learn more |
 | --- | --- | --- |
@@ -25,6 +25,7 @@ LeapMux supports six tab kinds:
 | **File** | A read-only file viewer or inline git diff | [File Browser](/docs/using/file-browser/) |
 | **Image** | A zoomable viewer for inline images opened from agent tool results | [Coding Agents](/docs/using/coding-agents/#images-in-tool-results) |
 | **Artifact** | A viewer for one saved revision of a report, diagram, chart, table, or file | [Interactive Artifacts](/docs/using/interactive-artifacts/) |
+| **Artifacts Library** | A full-tab sortable catalog of saved artifacts with multi-select hide and restore | [Interactive Artifacts](/docs/using/interactive-artifacts/#browse-the-artifacts-library-and-promote-files) |
 
 Each tile displays a **tab bar** along the top and shows one active tab at a time.
 
@@ -58,7 +59,7 @@ A split or grid keeps drafts with the original content. When closing a tile or f
 
 A lost reply can leave a tab already running. Find **Pending launches** in the launcher and choose **Retry same launch** to check the original request without repeating its initial input. Closing a pending draft leaves this option available in the current window. If the tab appears with a startup error, use the recovery controls on that tab.
 
-Use **Open in tab** on a saved artifact in Chat to inspect that revision in the current tile. An HTML card offers **Source** and **Open interactive preview** for the same tab. Use **Back to message** in the artifact tab to return to its exact source when that message is still available.
+Use **Open in tab** on a saved artifact in Chat to inspect that revision in the current tile. An HTML card offers **Source** and **Open interactive preview** for the same tab. Use **Message** (tooltip: **Back to message**) in the artifact tab to return to its exact source when that message is still available.
 
 ### Switching, status, and renaming
 
@@ -111,11 +112,7 @@ LeapMux records closed tabs and dirty drafts in a per-workspace stack (up to 20 
 Click a Needs attention item in the sidebar to jump to waiting prompts, errors, or finished turns, or Clear done.
 {{< /tip-of-the-day >}}
 
-Inside each workspace, the left sidebar groups every root tab under a uniform flat **Place** header: git checkouts (`<repo> / <branch>`), non-git folders (`~/dir`), standalone viewers (**Viewers**), and pending or offline tabs. Every checkout row carries both branch actions and the **Repository** menu directly; workspace-wide **Collapse all groups** and **Expand all groups** live in the workspace menu.
-
-Drag a sidebar tab onto an agent or terminal tab row in the same workspace to attach it. Drop a child tab onto any Place header or the workspace row to move it back to the top level without shifting the tree layout. The context menu offers the same actions, and standalone artifact tabs also offer **Jump to source agent** when their originating agent is still open. Moving tabs across workspaces clears any links whose endpoints move apart.
-
-The sidebar also includes a built-in **Needs attention** section above **In progress** that automatically appears whenever any active workspace has an agent waiting on a permission/question/plan prompt, an error or exited terminal, or a completed root turn (and auto-hides once everything is addressed). Click any item to jump straight to that tab across workspaces, dismiss done items individually or with **Clear done**, or press `⇧⌘A` / `Ctrl+Shift+A` to cycle through tabs needing attention.
+Inside each workspace, root tabs group under uniform **Place** headers in the left sidebar (see [Organizing workspaces in the sidebar](/docs/using/workspaces/#organizing-workspaces-in-the-sidebar) for **Place** headers and the **Needs attention** section). Drag a sidebar tab onto an agent or terminal tab row in the same workspace to attach it, or drop a child tab onto any Place header or the workspace row to move it back to the top level without shifting the tree layout. The context menu offers the same actions, and standalone artifact tabs also offer **Jump to source agent** when their originating agent is still open. Moving tabs across workspaces clears any links whose endpoints move apart.
 
 The sidebar displays child agent tabs in **Background tasks** when their parent is active. Child turn completion stays quiet. Prompts, errors, and working status stay visible.
 

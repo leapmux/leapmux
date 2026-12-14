@@ -131,7 +131,7 @@ repeat its launch.`,
 				{Comment: "Open an agent that a retry of the same command does not open twice.", Command: `leapmux agent open --provider codex --message "Review the diff" --request-id nightly-review-2026-11-19`},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.String("provider", "", `agent provider; when neither this flag nor the variable gives one, the only provider that the worker offers; "leapmux agent providers" lists them`)
+				fs.String("provider", "", `agent provider. When both this flag and the variable are unset, uses the sole provider on the Worker. Run "leapmux agent providers" to list providers`)
 				cli.SetEnvDefault(fs, "provider", controlenv.AgentProviderVariable)
 				fs.String("model", "", "model")
 				fs.String("effort", "", "reasoning effort")
@@ -139,8 +139,8 @@ repeat its launch.`,
 				addPermissionsFlag(fs)
 				fs.String(preferPermissionsFlag, "", "prefer Smart permissions when the provider can select them")
 				cli.SetEnum(fs, preferPermissionsFlag, "smart")
-				fs.StringArray("option", nil, `provider option as key=value; repeat it for more than one; "agent get --options" lists them`)
-				fs.String("title", "", "tab title (default: the worker picks one)")
+				fs.StringArray("option", nil, `provider option as key=value. Repeat this flag to set multiple options. Run "agent get --options" to list options`)
+				fs.String("title", "", "tab title (default: the Worker picks one)")
 				for _, name := range []string{"provider", "model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "option", "title"} {
 					cli.SetFlagGroup(fs, name, "Agent")
 				}
@@ -493,7 +493,7 @@ An agent cannot answer its own requests.`,
 				fs.String("effort", "", "effort id")
 				fs.String("permission-mode", "", "permission mode")
 				addPermissionsFlag(fs)
-				fs.StringArray("option", nil, `provider option as key=value; repeat it for more than one; "agent get --options" lists them`)
+				fs.StringArray("option", nil, `provider option as key=value. Repeat this flag to set multiple options. Run "agent get --options" to list options`)
 				addTargetWorkspaceFlag(fs)
 			},
 			FlagComplete: agentOptionFlagCompletions(),

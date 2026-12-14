@@ -7,11 +7,16 @@ sidebar:
   hide: true
 ---
 
-This page states what the web site at leapmux.dev collects, and what the LeapMux software sends to the project. The short answer for the software is: nothing.
+This page states what the web site at leapmux.dev collects, and what the LeapMux software sends to the project. The software sends no telemetry, analytics, or user data to the project.
 
 ## The LeapMux software
 
 LeapMux is software that you run on your own machines. The LeapMux project operates no service that receives your code, your chats, or your terminal output. The software contains no third-party analytics and no telemetry that reports to the project.
+
+Two optional features make on-demand binary downloads when you use them:
+
+- **Cross-platform SSH bootstrap (`--binary-source auto`, default):** When connecting to an SSH host of a different OS or CPU architecture, LeapMux fetches the release index from `https://leapmux.dev/releases` and downloads the matching Worker archive from GitHub. Pass `--binary-source existing` to disable automatic downloads.
+- **Browser tabs (`--browser-download=true`, default):** Opening a first Browser tab when no local Chromium is installed downloads Chrome for Testing from Google. Pass `--browser-download=false` (or `--browser-executable`) to disable automatic downloads.
 
 [Legal](/docs/reference/legal/#privacy) states this in full. [Security & Authentication](/docs/admin/security-and-auth/) and [Encryption & Data](/docs/admin/encryption-and-data/) describe which data a LeapMux installation stores, and where.
 

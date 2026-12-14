@@ -14,13 +14,13 @@ import (
 func newQuakeGetLeaf() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:   "get",
-		Short: "Show the status and details of the quake terminal for a directory",
+		Short: "Show the status and details of the Quake terminal for a directory",
 		Examples: []cli.Example{
 			{Command: "leapmux terminal quake get"},
 			{Command: "leapmux terminal quake get --dir ~/src/app --worker name:build-box"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			addWorkingDirFlag(fs, "the directory whose quake terminal to inspect")
+			addWorkingDirFlag(fs, "the directory whose Quake terminal to inspect")
 			addWorkerFlag(fs)
 		},
 		Run: runQuakeGet,
@@ -31,14 +31,14 @@ func newQuakeReadLeaf() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "read",
 		Aliases: []string{"cat"},
-		Short:   "Print what the quake terminal of a directory shows",
+		Short:   "Print what the Quake terminal of a directory shows",
 		Examples: []cli.Example{
 			{Command: "leapmux terminal quake read"},
 			{Command: "leapmux terminal quake read --lines 50"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addTerminalReadFlags(fs)
-			addWorkingDirFlag(fs, "the directory whose quake terminal to read")
+			addWorkingDirFlag(fs, "the directory whose Quake terminal to read")
 			addWorkerFlag(fs)
 		},
 		Run: runQuakeRead,
@@ -48,7 +48,7 @@ func newQuakeReadLeaf() *cobra.Command {
 func newQuakeRunLeaf() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "run [command]",
-		Short:   "Run a command in the quake terminal of a directory (starts the quake shell if needed)",
+		Short:   "Run a command in the Quake terminal of a directory (starts the Quake terminal if needed)",
 		Mutates: true,
 		Args: map[string]string{
 			"command": `The command line, or "-" to read it from standard input.`,
@@ -59,7 +59,7 @@ func newQuakeRunLeaf() *cobra.Command {
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("file", "", `read the command line from this file ("-" reads stdin)`)
-			addWorkingDirFlag(fs, "the directory whose quake terminal to run in")
+			addWorkingDirFlag(fs, "the directory whose Quake terminal to run in")
 			addWorkerFlag(fs)
 		},
 		Run: runQuakeRun,
@@ -69,7 +69,7 @@ func newQuakeRunLeaf() *cobra.Command {
 func newQuakeSendLeaf() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "send [text]",
-		Short:   "Type text or press keys in the quake terminal of a directory",
+		Short:   "Type text or press keys in the Quake terminal of a directory",
 		Mutates: true,
 		Examples: []cli.Example{
 			{Command: "leapmux terminal quake send --key ctrl-c"},
@@ -77,7 +77,7 @@ func newQuakeSendLeaf() *cobra.Command {
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addTerminalSendFlags(fs)
-			addWorkingDirFlag(fs, "the directory whose quake terminal to type into")
+			addWorkingDirFlag(fs, "the directory whose Quake terminal to type into")
 			addWorkerFlag(fs)
 		},
 		Run: runQuakeSend,

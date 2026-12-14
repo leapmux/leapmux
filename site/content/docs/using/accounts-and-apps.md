@@ -2,7 +2,7 @@
 title: "Accounts & Connected Apps"
 description: "Sign in to LeapMux across run modes, manage your profile, passkeys, linked OAuth providers, and account recovery, and control authorized CLI tools and connected apps."
 type: docs
-weight: 14
+weight: 15
 ---
 
 Every LeapMux account owns its workspaces, agents, and terminals privately — there is no cross-account sharing. Whether you see a sign-in screen depends on how LeapMux is running. This chapter explains how accounts behave in each run mode, how to sign in, verify your email, manage passkeys and recovery, and authorize or revoke connected apps.
@@ -31,7 +31,7 @@ Changing your account password automatically signs out all your other browsers a
 
 {{< screenshot src="login-page" alt="LeapMux sign-in screen showing Username input, Password and Passkey method selector, Password field, and Sign in button" caption="Sign in with a password, a passkey, or an administrator-configured OAuth/OIDC provider." >}}
 
-- **Sign in (`/login`):** Enter your username and choose **Password** or **Passkey**, or click a configured identity provider button (GitHub, Google, Apple, or OIDC). In **LeapMux Desktop** remote-Hub mode, clicking **Sign in with your browser** completes sign-in in your system browser.
+- **Sign in (`/login`):** Enter your username and choose **Password** or **Passkey**, or click a configured identity provider button (GitHub, Google, Apple, or OIDC). In **LeapMux Desktop** Distributed mode, clicking **Sign in with your browser** completes sign-in in your system browser.
 - **Sign up (`/signup`):** Available when your Hub administrator enables open sign-up (off by default). Choose **Password** or **Passkey** sign-up, or sign up with an external OAuth/OIDC provider (which takes you to **Complete Sign Up** to pick a username). Unknown usernames and wrong passwords return the same generic error to prevent username probing.
 - **Username rules:** 1–32 characters using lowercase `a–z`, `0–9`, and single internal hyphens (`solo` is always reserved; `admin` is reserved outside initial setup).
 - **Password rules:** 8–128 printable ASCII characters (spaces allowed, including leading and trailing spaces, so passphrases work verbatim; no mandatory symbol or case rules). A live strength meter provides guidance without blocking valid passwords.
@@ -52,7 +52,7 @@ Register backup passkeys on multiple devices, and keep a verified email so Can�
 
 ### Passkeys
 
-Passkeys are WebAuthn credentials stored on your device or password manager. Register multiple passkeys (for example, a laptop and a phone) under **Preferences → Account → Passkeys**. Passkeys appear only on secure origins (HTTPS or `localhost`) matching the Hub's published URL; in Desktop remote-Hub mode, click **Open in browser** to enroll a passkey.
+Passkeys are WebAuthn credentials stored on your device or password manager. Register multiple passkeys (for example, a laptop and a phone) under **Preferences → Account → Passkeys**. Passkeys appear only on secure origins (HTTPS or `localhost`) matching the Hub's published URL; in Desktop Distributed mode, click **Open in browser** to enroll a passkey.
 
 Removing your **last** passkey on a passwordless account (or clicking **Disable passkey sign-in**) prompts you to set a password in the same step so you cannot lock yourself out.
 

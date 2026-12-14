@@ -50,7 +50,7 @@ If the earlier command may have succeeded, re-run that exact command to finish i
 `leapmux daemon worker register` refuses because the Worker is already registered.
 
 **Cause**
-`state.json` already exists in `--data-dir`. LeapMux refuses to avoid wasting a fresh key on an already registered Worker.
+`credentials.json` already exists in `--data-dir`. LeapMux refuses to avoid wasting a fresh key on an already registered Worker.
 
 **Fix**
 Start the Worker with `leapmux daemon worker start`. To move it to another Hub or register a fresh identity, stop it, run `leapmux daemon worker deregister`, and then register again.
@@ -61,7 +61,7 @@ Start the Worker with `leapmux daemon worker start`. To move it to another Hub o
 `start`, `restart`, or `run` rejects `--hub` or `--registration-key`.
 
 **Cause**
-Only `leapmux daemon worker register` accepts those flags. Runtime commands always connect to the Hub URL saved in `state.json`.
+Only `leapmux daemon worker register` accepts those flags. Runtime commands always connect to the Hub URL saved in `credentials.json`.
 
 **Fix**
 Remove the flag. To change the Hub URL, deregister the Worker and register it against the new Hub URL.
@@ -89,10 +89,10 @@ A Worker reconnects automatically with exponential backoff after transient outag
 The Worker stays offline and logs `HTTP 401` (or `HTTP 403` behind a proxy) on every reconnect attempt. After five `HTTP 401` refusals in a row, the Worker logs a remediation hint.
 
 **Cause**
-Either the Hub has no record of the Worker's token (deleted more than 7 days ago, registered to another Hub, or restored from an older database backup), or a proxy in front of the Hub is returning `401` / `403`. The Worker keeps `state.json` so a proxy mistake or backup rollback does not destroy its identity.
+Either the Hub has no record of the Worker's token (deleted more than 7 days ago, registered to another Hub, or restored from an older database backup), or a proxy in front of the Hub is returning `401` / `403`. The Worker keeps `credentials.json` so a proxy mistake or backup rollback does not destroy its identity.
 
 **Fix**
-Check the saved Hub URL with `leapmux daemon worker status` and verify your reverse proxy does not intercept `/ws/worker`. If the Hub genuinely no longer knows the Worker, stop the Worker, delete `<data-dir>/state.json`, and register it again.
+Check the saved Hub URL with `leapmux daemon worker status` and verify your reverse proxy does not intercept `/ws/worker`. If the Hub genuinely no longer knows the Worker, stop the Worker, delete `<data-dir>/credentials.json`, and register it again.
 
 ### Hub refused Worker public keys
 
@@ -109,13 +109,13 @@ The Hub pins every Worker's public keys at registration and rejects any connecti
 ### Sidebar shows Worker disconnected
 
 **Symptom**
-The Worker is online on the Hub, but its sidebar indicator is disconnected.
+The Worker is running on its host (or shows online in `leapmux worker list`), but its **Workers** sidebar dot shows disconnected or a tab shows **Connection interrupted**.
 
 **Cause**
-The sidebar status reflects whether **your browser** currently holds a live end-to-end encrypted (E2EE) channel to that Worker, which opens on demand.
+The sidebar dot reflects whether the Hub currently sees the Worker online. A stale offline dot means the browser's user-events stream missed an update after sleep or a network drop, or the Worker's WebSocket stream to the Hub disconnected. (A green dot alongside **Connection interrupted** means the Hub sees the Worker online while your client is retrying its E2EE channel subscription.)
 
 **Fix**
-Open an agent or terminal on the Worker to open the E2EE channel. Use the refresh button in the **Worker** selector to clear a stale offline display. If the Worker is genuinely offline at the Hub, opening a channel fails with an error reporting that the Worker is offline — bring the Worker process back online.
+Click **Refresh status** (or **Retry connection**) in the **Workers** sidebar to fetch fresh Worker status from the Hub and retry waiting subscriptions. If the Worker stays offline in `leapmux worker list`, inspect `leapmux daemon worker status` and `logs` on the Worker host and bring the Worker process back online.
 
 ## Worker public key changed
 
@@ -156,7 +156,7 @@ When an SSH host fails to connect, check whether the error occurred on the **gat
 | System or password-manager SSH agent (1Password, Secretive, Bitwarden) not detected | Gateway machine (LeapMux Desktop) | GUI launches do not always inherit shell environment variables (`SSH_AUTH_SOCK`). | Configure `IdentityAgent` in `~/.ssh/config` (click **Open `~/.ssh/config`** in **Connect SSH host**), or export `SSH_AUTH_SOCK` in your login shell profile, then click **Refresh** in **Preferences → Desktop**. |
 | OS keyring option (**macOS Keychain** / **Windows Credential Manager** / **Secret Service**) missing from prompt | Gateway machine (LeapMux Desktop) | The OS credential store is unreachable (for example Linux without `secret-tool` and an active D-Bus `org.freedesktop.secrets` service), so LeapMux hides the keyring option instead of writing plaintext fallbacks. | Install and unlock your OS Secret Service (`libsecret-tools` / GNOME Keyring / KWallet on Linux), or use **Use once**, **Until LeapMux quits** (key passphrases), or **This session** (server passwords and PAM challenges). |
 | Saved SSH password stopped auto-filling | Gateway machine (LeapMux Desktop) | Saved passwords are pinned to the server's verified `known_hosts` fingerprint, hop tuple, and exact prompt text, and stop auto-filling if any of those change or after a single rejected attempt. | Click **Sign in**, enter the password again, and re-save it if desired; use **Forget saved password** in the host's context menu to clear stale entries. |
-| `UNSUPPORTED_PLATFORM` | Remote host | SSH bootstrap supports only `linux/amd64`, `linux/arm64`, and Apple Silicon macOS (`darwin/arm64`). | For Intel macOS (`darwin/amd64`) or Windows hosts, install and register a standalone Worker manually via [Managing Workers](/docs/admin/managing-workers/). |
+| `UNSUPPORTED_PLATFORM` | Remote host | SSH bootstrap supports only `linux/amd64`, `linux/arm64`, and Apple Silicon macOS (`darwin/arm64`). | For Windows hosts, install and register a standalone Worker manually via [Managing Workers](/docs/admin/managing-workers/). Intel macOS (`darwin/amd64`) has no prebuilt binary and requires building from source first. |
 | Remote directory mounted `noexec` (`REMOTE_NOEXEC`) | Remote host | Remote data directory cannot execute uploaded or downloaded binaries. | Point **Remote data directory** (`--remote-dir`) at an executable path, or pre-install `leapmux` on remote `PATH` / `~/.local/bin/leapmux` and set **Binary source** to `Existing`. |
 | `ssh` binary not found on gateway | Gateway machine | OpenSSH client (`ssh`) is missing from the gateway Worker's `PATH`. | Install OpenSSH on the gateway host and restart the Worker service so it inherits the updated `PATH`. |
 | **Verify SSH host key** opens with **Trust & connect** disabled (`ProxyJump`) | Gateway machine | The jump/bastion host itself has an unknown key; LeapMux's dialog verifies only the target host handshake. | Run `ssh <bastion>` once on the gateway machine to verify and record the bastion's host key in `known_hosts`, then retry in LeapMux. |

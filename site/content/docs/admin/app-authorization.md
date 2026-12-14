@@ -49,6 +49,7 @@ Every grant is a set of scopes rendered as plain-language sentences on the conse
 | `workspace:write` | Create, rename, move, and close your workspaces and tabs. Closing a tab stops its agent or terminal. |
 | `worker:read` | List your Workers and connect to one. |
 | `worker:admin` | Rename and deregister your Workers, and manage the keys that let a machine join. |
+| `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers. |
 | `agent:read` | Read your coding-agent sessions, including every message in them. |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. |
 | `artifact:read` | Read your saved artifacts and their revision history. |

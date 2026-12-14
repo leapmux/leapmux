@@ -2,10 +2,10 @@
 title: "Keyboard Shortcuts"
 description: "Default keyboard shortcuts for workspaces, tabs, splits, terminals, and coding agents in LeapMux, plus account-synced customization in Preferences."
 type: docs
-weight: 12
+weight: 13
 ---
 
-You can open agents and terminals, switch tabs, split panes, toggle the Quake terminal, and steer the agent input queue without leaving the keyboard. Every workspace shortcut can be remapped in **Preferences → Keyboard Shortcuts**, and custom bindings sync automatically across your devices.
+You can open agents and terminals, switch tabs, split panes, toggle the Quake terminal, and steer the agent input queue without leaving the keyboard. Most workspace shortcuts can be remapped in **Preferences → Keyboard Shortcuts** (except `Esc`, fixed Markdown editor keys, and core desktop shortcuts like Zoom, Web Inspector, and Quit), and custom bindings sync automatically across your devices.
 
 {{< callout >}}
 Tooltips and dropdown menus always display your active binding automatically (for example, `New Agent (⌘N)` on macOS or `New Agent (Ctrl+N)` on Windows and Linux).
@@ -40,17 +40,17 @@ Jump to tile tabs with [[cmd:app.switchToTab1]]–[[cmd:app.switchToTab9]], or c
 {{< /tip-of-the-day >}}
 
 {{< tip-of-the-day >}}
-Press [[cmd:app.refreshNewTab]] on the New Tab view to refresh Workers, the selected agent's models, shells, Git branches, and the Files sidebar.
+Press [[cmd:app.refreshNewTab]] on the New Tab view to refresh Workers, the selected agent's models, the Worker's shell list, Git branches, and the Files sidebar.
 {{< /tip-of-the-day >}}
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
 | New Agent | `⌘N` | `Ctrl+N` | Shows the Agent launcher (or switches an open draft to Agent mode). |
-| New Terminal | `⌘T` | `Ctrl+T` | Shows the Terminal launcher with an optional initial command (or switches an open draft to Terminal mode). For an instant shell without leaving your current tab, use ``⌃` `` / ``Ctrl+` `` ([Quake-mode terminal](/docs/using/terminals/#quake-mode-terminal)). |
+| New Terminal | `⌘T` | `Ctrl+T` | Shows the Terminal launcher with an optional initial command (or switches an open draft to Terminal mode). For an instant shell without leaving your current tab, use ``⌃` `` / ``Ctrl+` `` ([Quake terminal](/docs/using/terminals/#quake-terminal)). |
 | Close Active Tab | `⌘W` | `Ctrl+W` | Closes the displayed tab or local draft. |
 | Reopen Closed Tab | `⇧⌘T` or `⇧⌘N` | `Ctrl+Shift+T` or `Ctrl+Shift+N` | Reopens the most recently closed tab or dirty draft in the active workspace (up to 20 entries per workspace). |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Shows the Browser launcher (or switches an open draft to Browser mode). |
-| Refresh New Tab | `⌘R` or `F5` | `Ctrl+R` or `F5` | Refreshes Workers, providers, the selected provider's models, shells, Git info, and the Files sidebar while a New Tab draft is active (outside browsers, and outside focused terminals on Windows and Linux). |
+| Refresh New Tab | `⌘R` or `F5` | `Ctrl+R` or `F5` | Refreshes Workers, providers, the selected provider's models, the Worker's cached shell list (restart the Worker to detect newly installed shells), Git info, and the Files sidebar while a New Tab draft is active. Inactive inside focused Browser tabs (`⌘R` stays active in macOS terminals; `Ctrl+R` on Windows/Linux and `F5` on all platforms are inactive in focused terminals). |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Pops the active tab into a floating window, or docks a focused floating tab back into the main canvas. |
 | Switch to Tab 1–9 | `⌘1`–`⌘9` or `⌥1`–`⌥9` | `Ctrl+1`–`Ctrl+9` or `Alt+1`–`Alt+9` | Selects the Nth visible tab in the focused tile. |
 | Previous Tab | `⌘[` or `⌘PageUp` | `Ctrl+[` or `Ctrl+PageUp` | Wraps through tabs in the focused tile. |
@@ -74,7 +74,7 @@ Without an active workspace, Agent, Terminal, and Browser shortcuts switch the w
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| Refresh Directory Tree | `⌘R` or `F5` | `Ctrl+R` or `F5` | Reloads git status and directory listings in the Files sidebar (outside browsers, and outside focused terminals on Windows and Linux; runs **Refresh New Tab** while a New Tab draft is active). |
+| Refresh Directory Tree | `⌘R` or `F5` | `Ctrl+R` or `F5` | Reloads git status and directory listings in the Files sidebar (inactive inside focused Browser tabs, inside focused terminals on Windows/Linux for `Ctrl+R`, and inside focused terminals on all platforms for `F5`; runs **Refresh New Tab** while a New Tab draft is active). |
 | Toggle Hidden Files | `⇧⌘H` | `Ctrl+Shift+H` | Shows or hides dotfiles in the Files sidebar. |
 
 ### Chat & input queue
@@ -219,7 +219,7 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 | `app.toggleFloatingTab`, `app.toggleLauncherFullView`, `app.openPreferences`, `app.openInExternalApp` | Toggle Floating Tab, Toggle Launcher Full View, Open Preferences, Open in External App |
 | `app.refreshNewTab`, `app.refreshDirectoryTree`, `app.toggleHiddenFiles` | Refresh New Tab, Refresh Directory Tree, Toggle Hidden Files |
 | `app.switchToTab1` … `app.switchToTab9` | Switch to Tab 1–9 |
-| `app.previousTab`, `app.nextTab` | Previous / Next Tab |
+| `app.previousTab`, `app.nextTab`, `app.nextAttentionTab` | Previous / Next Tab, Jump to Next Tab Needing Attention |
 | `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` | Scroll Active Tab Up / Down One Page |
 | `app.splitTileHorizontal`, `app.splitTileVertical` | Split Tile Horizontally / Vertically |
 | `app.toggleLeftSidebar`, `app.toggleRightSidebar` | Toggle Left / Right Sidebar |
@@ -233,14 +233,13 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 
 ## Keyboard layouts and input methods
 
-The Agent prompt follows your Enter preference. By default, **Enter** inserts a line break and `⌘Enter` / `Ctrl+Enter` sends the message. When **Enter** sends, use **Shift+Enter** for a line break. Confirming an IME composition does not send the prompt. To start with no prompt, choose **Open without sending**.
 - **Layout-independent:** Shortcuts match physical key positions rather than printed characters, so bindings like ``⌃` `` / ``Ctrl+` `` and `⌥⌘N` work consistently across non-US layouts.
 - **Safe while typing:** Unmodified single-letter bindings never fire inside text inputs, while modifier shortcuts and function keys (`F1`–`F12`) remain active.
-- **Input Method Editor (IME) safe:** Shortcuts pause automatically while composing CJK or other IME text.
+- **Input Method Editor (IME) safe:** Shortcuts pause automatically while composing CJK or other IME text, and confirming an IME composition never sends a chat prompt.
 
 ## Related chapters
 
 - [Settings & Preferences](/docs/using/settings/) — full Preferences dialog and account-vs-device sync.
 - [Tabs & Layout](/docs/using/tabs-and-layout/) — tabs, splits, grids, floating windows, and sidebars.
 - [Coding Agents](/docs/using/coding-agents/) — input queue steering, preemption, and plan mode.
-- [Terminals](/docs/using/terminals/) — terminal tabs and the Quake-mode terminal.
+- [Terminals](/docs/using/terminals/) — terminal tabs and the Quake terminal.

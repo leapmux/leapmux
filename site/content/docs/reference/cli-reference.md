@@ -18,13 +18,13 @@ For task guides, see [Running LeapMux](/docs/admin/running-leapmux/), [Starting 
 | `up`, `down`, `daemon <solo\|hub\|worker\|dev>` | Manage local OS services or foreground daemons | Host | None (`worker register` takes a key) | [Starting and Stopping](/docs/admin/starting-and-stopping/) |
 | Control (`agent`, `terminal`, `workspace`, `file`, `git`, …) | Drive a Hub and Workers over RPC | Any machine, scripts, or tabs | `auth login`, solo IPC, or tab token | [Control Command Reference](/docs/reference/commands/) |
 | `admin` | Online Hub admin (users, sessions, settings, apps, Workers) | External shell (refuses in tab) | Admin login + step-up | [Admin CLI](/docs/admin/admin-cli/) |
-| `recover` | Offline break-glass repair (admin, passwords, keys, DB) | Hub host (Hub **stopped**) | Local Hub data dir + config | [Recovery](/docs/admin/recover/) |
+| `recover` | Offline recovery (admin, passwords, keys, DB) | Hub host (no running Hub required) | Local Hub data dir + config | [Recovery](/docs/admin/recover/) |
 
 ### Disambiguating Worker deregistration commands
 
 | Command | Target | Where to run | Effect |
 |---|---|---|---|
-| `leapmux daemon worker deregister` | Local Worker in `--data-dir` | Worker host, **stopped** | Deletes Worker on Hub and removes `state.json` (keeps `worker.db`) |
+| `leapmux daemon worker deregister` | Local Worker in `--data-dir` | Worker host, **stopped** | Deletes Worker on Hub and removes `credentials.json` (keeps `worker.db`) |
 | `leapmux worker deregister <worker>` | Your own Worker | Anywhere with user login | Deletes Worker record on Hub over RPC |
 | `leapmux admin worker deregister <worker>` | Any user's Worker | External shell, **admin** login | Deletes Worker record on Hub over RPC |
 
@@ -39,7 +39,7 @@ Control commands and `leapmux admin` resolve the Hub in this order:
 | 3 | `LEAPMUX_HUB` | Environment variable for external shells and scripts. |
 | 4 | `context.json` | Default set via `leapmux context use --hub <url>` or `leapmux auth use <url>`. |
 | 5 | Stored credential default | Used when only one stored credential exists. |
-| 6 | Local auto-discovery | Live local `solo`, `dev`, or standalone `hub` IPC socket (checked in that order) when no credential file exists. The CLI selects the data directory of each mode as `leapmux daemon <mode> status` does without flags: from the default config file of the mode, its environment variables, and its defaults. `LEAPMUX_CONTROL_CONFIG_DIR` turns it off. |
+| 6 | Local auto-discovery | Live local `solo`, `dev`, or standalone `hub` IPC socket (checked in that order) when no credential file exists. The CLI selects the data directory of each mode as `leapmux daemon <mode> status` does without flags: from the default config file of the mode, its environment variables, and its defaults. Setting `LEAPMUX_CONTROL_CONFIG_DIR` or `LEAPMUX_CONTROL_STATE_DIR` turns it off. |
 
 ## Top-level command groups and global flags
 
@@ -149,7 +149,7 @@ See [Configuration Reference](/docs/admin/configuration-reference/) for complete
 | `--browser-enabled` / `--browser-download` | `true` / `true` | Allow browser tabs on bundled Worker; download the pinned Chrome for Testing when no browser is installed. |
 | `--browser-executable` | *(empty → pinned Chrome for Testing)* | The browser that the bundled Worker runs for browser tabs. |
 | `--browser-idle-timeout` / `--browser-max-sessions` | `15m` / `16` | Stop the idle bundled browser after this long; maximum browser tabs at once. |
-| `--browser-no-sandbox` | `false` | Run the bundled browser without its sandbox (a container that runs as root needs it). |
+| `--browser-no-sandbox` | `false` | Run the bundled browser without its sandbox (needed in default containers without user namespaces, and in containers running as root). |
 | `--browser-window` | `auto` (`on` for the bundled Worker) | Give each page of the bundled browser a window on this computer's display: `auto`, `on`, or `off`. For now, the window works on macOS only. |
 
 Binding `solo` to a non-loopback address logs a warning because the first TCP caller can claim an unset `solo` password. `public_url` also applies in `solo` for startup URLs and **Register worker** commands.
@@ -191,24 +191,24 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | `--browser-enabled` / `--browser-download` | `true` / `true` | Allow browser tabs; download the pinned Chrome for Testing when no browser is installed. |
 | `--browser-executable` | *(empty → pinned Chrome for Testing)* | The browser that the Worker runs for browser tabs. |
 | `--browser-idle-timeout` / `--browser-max-sessions` | `15m` / `16` | Stop the idle browser after this long; maximum browser tabs at once. |
-| `--browser-no-sandbox` | `false` | Run the browser without its sandbox (a container that runs as root needs it). |
+| `--browser-no-sandbox` | `false` | Run the browser without its sandbox (needed in default containers without user namespaces, and in containers running as root). |
 | `--browser-window` | `auto` (`off` for a standalone Worker) | Give each page of the browser a window on this computer's display: `auto`, `on`, or `off`. For now, the window works on macOS only. |
 | `--db-max-conns` / `--db-cache-size` / `--db-mmap-size` | `4` / `0` / `0` | Worker SQLite pool, page cache, mmap bytes. |
 
 #### `worker register`, `worker deregister`, `worker cross-worker-pins`, and `worker browser`
 
-- **`daemon worker register --hub <url> --registration-key <key> [--name <name>] [--timeout 5m] [--data-dir] [--config]`** — registers and saves credentials without starting (`--hub` accepts `http[s]://`, `unix:`, `npipe:`; flags only; optional `--name` persists the initial display name in `worker.db`). Re-running with identical values resumes an interrupted registration; existing credentials are refused.
-- **`daemon worker deregister [--timeout 30s] [--data-dir] [--config]`** — deletes Worker on Hub and removes `state.json` (keeps `worker.db`). Stop Worker first; credentials remain if deletion cannot be confirmed.
+- **`daemon worker register --hub <url> --registration-key <key> [--name <name>] [--timeout 5m] [--data-dir] [--config]`** — registers and saves credentials without starting. Pass options as flags only (`--hub` accepts `http[s]://`, `unix:`, or `npipe:`), and pass optional `--name` to save the initial display name in `worker.db`. Re-running with identical values resumes an interrupted registration; existing credentials are refused.
+- **`daemon worker deregister [--timeout 30s] [--data-dir] [--config]`** — deletes Worker on Hub and removes `credentials.json` (keeps `worker.db`). Stop Worker first; credentials remain if deletion cannot be confirmed.
 - **`daemon worker cross-worker-pins <list|get <id>|remove <id>> [--data-dir] [--config]`** — local-only sibling-Worker TOFU pins (no running Worker). `get`/`remove` exit `4` (`not_found`) when absent; `--json` emits `{"data": {"pins": [...]}}` or `{"data": {"removed": "<id>"}}`.
 - **`daemon worker browser <install|deps|check> [--data-dir] [--config]`** — local-only commands for the browser of browser tabs (no running Worker):
-  - **`install [--dir <dir>] [--link <path>]`** downloads and verifies the pinned Chrome for Testing. Without `--dir`, it installs into the Worker's data directory and removes each older version that no process runs. With `--dir`, it removes nothing. `--link` makes `<path>` a symbolic link to the executable, and `-q` prints the executable alone.
+  - **`install [--dir <dir>] [--link <path>]`** downloads and verifies the pinned Chrome for Testing. Without `--dir`, it installs into the LeapMux cache directory (`~/.cache/leapmux/browser/chrome/`) and removes each older version that no process runs. With `--dir`, it removes nothing. `--link` makes `<path>` a symbolic link to the executable, and `-q` prints the executable alone.
   - **`deps [--exe <path>]`** prints, one per line, the Debian or Ubuntu packages that the `deb.deps` of Chrome for Testing needs, with the `t64` names of Ubuntu 24.04 and later. It prints nothing outside Linux or without `apt-cache`.
   - **`check [--exe <path>] [--stray-traffic]`** starts the browser as the Worker does and prints its version. It exits `7` (`unavailable`) with the message that a browser tab shows when the browser cannot start, and `4` (`not_found`) when no browser is installed; it downloads nothing. `--stray-traffic` also fails when the browser connects anywhere but a loopback page by itself.
 
 ## `version`, `recover`, and `commands`
 
 - **`version`:** Top-level `-v`/`--version` prints build info offline (`0.0.1-dev · <commit> · <branch> · <timestamp>`). `leapmux version` also prints connected Hub and host Worker versions.
-- **`recover <command> [args] [--data-dir] [--config]`:** Offline Hub repair while **stopped** (opens `<data-dir>/hub.db` directly; pass `--config` for Postgres/MySQL). See [Recovery](/docs/admin/recover/):
+- **`recover <command> [args] [--data-dir] [--config]`:** Direct-database Hub recovery (no running Hub required; opens `<data-dir>/hub.db` directly, or pass `--config` for Postgres/MySQL). See [Recovery](/docs/admin/recover/):
 
 | Command / Group | Subcommands |
 |---|---|
@@ -272,7 +272,7 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 | `LEAPMUX_CONTROL_STATE_DIR` | Override CLI state directory for credentials, TOFU pins, and event locks (default `$XDG_STATE_HOME/leapmux/control`, `%LOCALAPPDATA%\leapmux\state\control`, or `~/.local/state/leapmux/control`). Turns off local auto-discovery. |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` | Standard XDG base directories (absolute paths only). |
 | `LEAPMUX_CONTROL_NO_PROMPT` | Disable interactive step-up elevation prompts. |
-| `LEAPMUX_NO_CONTROL_HANDOFF` | Disable automatic hand-off to `$LEAPMUX_CONTROL_CLI` inside a managed tab when non-empty (for example, `1`). |
+| `LEAPMUX_NO_CONTROL_HANDOFF` | Disable automatic handoff to `$LEAPMUX_CONTROL_CLI` inside a managed tab when non-empty (for example, `1`). |
 | `LEAPMUX_FOCUS_NEW` | Default focus for `agent`/`terminal`/`file open` (`0` = background, `1` = focus). |
 | `NO_COLOR`, `CLICOLOR_FORCE` | Disable or force ANSI colors under `--color auto` (`NO_COLOR` also disables TTY spinners). |
 
@@ -280,14 +280,14 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 
 | Variable | Meaning |
 |---|---|
-| `LEAPMUX_CONTROL_CLI` | Path to Worker's matching `leapmux` binary for version hand-off. |
+| `LEAPMUX_CONTROL_CLI` | Path to Worker's matching `leapmux` binary for version handoff. |
 | `LEAPMUX_CONTROL_SOCK` | Local IPC socket URL (`leapmux admin` refuses when set). |
 | `LEAPMUX_CONTROL_TOKEN` | Per-process delegation token for the local IPC socket. |
 | `LEAPMUX_CONTROL_USER_ID` | Authenticated user ID (informational). |
 | `LEAPMUX_CONTROL_WORKER_ID` | Host Worker ID (`self` for Workers; default `--worker`). |
 | `LEAPMUX_CONTROL_TAB_ID` | Spawning tab ID (`self` for tab/agent/terminal targets). |
 | `LEAPMUX_CONTROL_TAB_TYPE` | `agent` or `terminal`. |
-| `LEAPMUX_CONTROL_TERMINAL_ID` | Current terminal ID (`self` for `terminal`; set alone in Quake panels). |
+| `LEAPMUX_CONTROL_TERMINAL_ID` | Current terminal ID (`self` for `terminal`; set alone in Quake terminals). |
 | `LEAPMUX_CONTROL_WORKING_DIR` | Working directory at spawn (default `--dir`). |
 | `LEAPMUX_CONTROL_AGENT_PROVIDER` | Agent provider in agent tabs (default `--provider`). |
 | `LEAPMUX_DIR` | The tab's `.leapmux` directory: at the Git toplevel, or in the working directory outside a repository. Present also without remote control. See [Repository-local files](/docs/using/cli-guide/#repository-local-files). |

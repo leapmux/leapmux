@@ -12,7 +12,7 @@ The statements about Paseo on this page describe what its site, its documentatio
 
 Paseo's interactive daemon is made for one person and that person's machines: one daemon acts as one operating system user with scoped permissions, and its hosted `Noise_NK` end-to-end encrypted relay needs no account (the Elixir relay is also open source). A separate component, Paseo Hub, adds multi-user organizations and async triggers from GitHub, Linear, Slack, and Discord. Around the agents, Paseo adds an editable file panel, inline diff review threads, pull requests, an Electron desktop-only browser panel, local voice mode, and daemon-synced plugins.
 
-LeapMux runs one self-hosted relay server for one person or a team, where each person signs in to private interactive workspaces and each machine registers once. LeapMux stays closer to the agents and review outputs themselves: its file viewer is read-only and it has no plugin system, while it adds Worker-hosted Chromium browser tabs that work in any browser or on mobile, versioned interactive artifacts, synced tiling grids, and an automated test suite across {{< agent-provider-count >}} agents.
+LeapMux runs one self-hosted relay server for one person or a team, where each person signs in to private interactive workspaces and each machine registers once. LeapMux stays closer to the agents and review outputs themselves: its file viewer is read-only and it has no plugin system, while it adds remote-hosted Chromium browser tabs that work in any browser or on mobile, versioned interactive artifacts, synced tiling grids, and an automated test suite across {{< agent-provider-count >}} agents.
 
 ## How the concepts map
 
@@ -31,11 +31,11 @@ LeapMux runs one self-hosted relay server for one person or a team, where each p
 - You want to host the relay yourself as the normal setup, with no vendor server in the default path.
 - You want several people on one relay server with private interactive workspaces and their own sign-in (passkeys or OAuth/OIDC).
 - You want a hybrid post-quantum key exchange (`Noise_NK` with ML-KEM-1024 and SLH-DSA). Paseo uses classical X25519 `Noise_NK` with no post-quantum handshake.
-- You want Worker-hosted Chromium browser tabs that work from any browser or phone (Paseo's browser panel requires its Electron desktop app), plus versioned interactive artifacts.
+- You want remote-hosted Chromium browser tabs that work from any browser or phone (Paseo's browser panel requires its Electron desktop app), plus versioned interactive artifacts.
 - You want a support matrix for {{< agent-provider-count >}} agents that an automated test suite produces, and tabs that tile into splits, grids, and floating windows across devices.
 
 ## Move from Paseo
 
-A Paseo worktree is an ordinary git worktree, so LeapMux opens it as it is. Open **New agent...** and pick the directory of a worktree. When the agent CLI kept its conversation in its usual place, the dialog lists it under **Resume an existing session**.
+A Paseo worktree is an ordinary git worktree, so LeapMux opens it as it is. Open the **Agent launcher** and pick the directory of a worktree. When the agent CLI kept its conversation in its usual place, the launcher lists it under **Resume an existing session**.
 
 See [Migrating to LeapMux](/docs/recipes/migrating/) for each step in detail.

@@ -6,6 +6,8 @@ weight: 1
 
 `tmux` is a terminal multiplexer. It keeps shells alive on a machine, and many people run each coding agent in one of its panes. LeapMux is a workspace that is built for coding agents, with a chat view, diffs, and git worktrees.
 
+The statements about `tmux` on this page describe what its documentation said on {{< compare-checked >}}.
+
 ## The main difference
 
 `tmux` shows the raw terminal of each agent. It does not know that a pane holds an agent, so it cannot tell you which agent waits for you.
@@ -39,8 +41,8 @@ A LeapMux terminal tab is a full pseudo-terminal, so you can start `tmux` inside
 
 ## Move from tmux
 
-1. Let LeapMux create your worktrees. Pick **Create new worktree** in the **New agent** dialog in place of `git worktree add`.
-2. Resume a conversation that you started in `tmux`. Open **New agent...**, pick the same directory and agent, and select the conversation under **Resume an existing session**.
+1. Let LeapMux create your worktrees. Pick **Create new worktree** in the **Agent launcher** in place of `git worktree add`.
+2. Resume a conversation that you started in `tmux`. Open the **Agent launcher**, pick the same directory and agent, and select the conversation under **Resume an existing session**.
 3. Replace `tmux send-keys` scripts with `leapmux` commands such as `leapmux agent send --wait`.
 
 See [Migrating to LeapMux](/docs/recipes/migrating/) for each step in detail.

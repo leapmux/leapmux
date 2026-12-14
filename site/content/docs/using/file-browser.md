@@ -2,7 +2,7 @@
 title: "File Browser"
 description: "Browse the active tab's working directory on any Worker with live git status, syntax-highlighted previews, Markdown and image viewers, and inline diffs."
 type: docs
-weight: 8
+weight: 9
 ---
 
 LeapMux includes a git-aware file browser and read-only file viewer in the right sidebar's **Files** section. It displays the directory tree of the active tab's working directory with live git status colors and diff-stat badges. Click any file to open it as a tab, inspect its contents or inline diffs against `HEAD` or the staging index, and quote lines directly into your agent chat.
@@ -109,7 +109,7 @@ Highlight any lines in a text or source view to reveal a floating toolbar with *
 ### HTML previews
 
 {{< tip-of-the-day >}}
-Open any `.html` file in the File Viewer to see its static Preview (or click Run preview) across Working, Head, or Staged copies.
+Open any `.html` file in the file viewer to see its static Preview (or click Run preview) across Working, Head, or Staged copies.
 {{< /tip-of-the-day >}}
 
 Open a `.html` or `.htm` file to open its static **Preview** (at most **10 MiB**), or switch to **Source**. Select **Run preview** to start a supported script. Changing the file or Git version stops any running preview and reloads the current view. **Head** and **Staged** show the selected Git version. You can download its exact bytes when the HTML file is at most **10 MiB**. **Working** reads or downloads the current file.
@@ -124,7 +124,7 @@ When a file has both staged and unstaged edits, toggle vs Working and vs Staged 
 
 {{< screenshot src="file-browser-split-diff" alt="LeapMux file viewer in Split diff mode displaying the HEAD, Working, Unified, Split, vs Working, and vs Staged toolbar beside the Files sidebar" caption="Switch between HEAD, Working, Unified, and Split diffs, or toggle vs Working and vs Staged when a file has both staged and unstaged edits." >}}
 
-When a file has git changes, the viewer toolbar offers four views: **HEAD**, **Working**, **Unified**, and **Split** (and auto-scrolls to the first change).
+When a file has git changes, the viewer toolbar offers four views: **HEAD**, **Working**, **Unified**, and **Side by side** (shown as **Split** in the toolbar, auto-scrolling to the first change).
 
 When a file has both staged and unstaged changes, an extra sub-toggle lets you choose:
 

@@ -325,7 +325,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"\n" +
 	"Admin & Recovery:\n" +
 	"  admin         Administer the hub; needs an administrator's login (offline repair: \"leapmux recover\")\n" +
-	"  rpc           Call one procedure of the hub or of a Worker with a request in protobuf JSON\n" +
+	"  rpc           Call one procedure of the Hub or of a Worker with a request in protobuf JSON\n" +
 	"  recover       Offline break-glass recovery (opens the database directly)\n" +
 	"\n" +
 	"Meta:\n" +

@@ -2,7 +2,7 @@
 title: "CLI Guide"
 description: "Drive LeapMux from scripts, CI jobs, or coding agents: authenticate, select targets, wait for agents and terminals without polling, stream events, and open Worker tunnels."
 type: docs
-weight: 10
+weight: 11
 ---
 
 The `leapmux` CLI (also available as `lmx`) drives any running LeapMux instance from a shell, a CI pipeline, or another coding agent. It manages workspaces, tabs, layouts, coding agents, terminals, files, git worktrees, live events, and Worker TCP tunnels over the same end-to-end encrypted (E2EE) channels used by the web and desktop apps.
@@ -25,7 +25,7 @@ For every command's complete argument and flag table, see the **[Control Command
 
 The same CLI commands run both **outside LeapMux** (on your laptop or in CI) and **inside any Worker-spawned agent or terminal tab**:
 
-1. **Hub resolution order:** `--hub <url|socket>` → tab local socket (`LEAPMUX_CONTROL_SOCK`) → `LEAPMUX_HUB` → saved context (`leapmux context use`) or default logged-in Hub (`leapmux auth use`) → auto-discovered local `solo`, `dev`, or standalone Hub socket, unless `LEAPMUX_CONTROL_CONFIG_DIR` is set.
+1. **Hub resolution order:** `--hub <url|socket>` → tab local socket (`LEAPMUX_CONTROL_SOCK`) → `LEAPMUX_HUB` → saved context (`leapmux context use`) or default logged-in Hub (`leapmux auth use`) → auto-discovered local `solo`, `dev`, or standalone Hub socket, unless `LEAPMUX_CONTROL_CONFIG_DIR` or `LEAPMUX_CONTROL_STATE_DIR` is set.
 2. **Sign in once outside a tab:**
 
 ```bash
@@ -145,9 +145,15 @@ Worker-scoped control commands can target a reachable Linux (`amd64`/`arm64`) or
 - **Worker selector:** Pass `--worker ssh:<target>` or use `ssh:<target>` as a positional Worker argument (`leapmux worker ping ssh:gpu-box`). Combining `--ssh` with any non-`ssh:` `--worker` (or with a different `ssh:` target) fails with exit code `2`.
 - **Environment and context defaults:** Set `LEAPMUX_SSH=<target>` in your shell or save a default with `leapmux context use --ssh <target>` (`leapmux context clear --field ssh` clears it). An explicit `--worker` overrides an ambient SSH default.
 - **Host-key trust in scripts:** Only `leapmux ssh connect`, `reconnect`, `test`, and `bridge` accept `--trust-host-key`. Before running general `--ssh <target>` commands non-interactively, verify and record the key once with `leapmux ssh trust <target> --yes`.
-- **Zero-gateway CLI mode (remote Hub with no online SSH gateway):** Your local `leapmux` CLI runs OpenSSH and stores records in `<ConfigDir>/ssh-hosts.json` (`0600`). In this mode, `leapmux ssh connect` and `reconnect` force **Direct** transport under `--transport auto` and reject `--transport bridge` with exit `2`; run `leapmux ssh bridge <target>` to hold a foreground SSH bridge until `Ctrl+C`, and pass `--stop-worker` to `leapmux ssh disconnect`.
-- **Standalone no-Hub mode:** When you invoke a command outside a tab with `--ssh <target>`, no `--hub`, no `--via-worker`, and **zero stored Hub credentials** on disk, LeapMux starts a temporary in-process local Hub (private IPC socket, no TCP port) and removes the ephemeral remote state (`~/.local/share/leapmux/ssh-worker/ephemeral/<run-id>/`) when the command exits. Supported standalone commands are `file` (except `open`/`set`), `git`, `worktree`, `tunnel`, `skill list`, `skill status`, `skill diff`, `skill install --dry-run`, `skill uninstall --dry-run`, `worker list|get|info|ping`, Worker `rpc`, and `--wait` runs (`agent open --wait`, `terminal open --wait`). Commands that require a persistent Hub (`tree`, `workspace *`, `tab *`, `agent list`, `ssh *`, or `agent open` without `--wait`) refuse standalone mode. Setup and skill writes require a persistently registered Worker.
-- **Inside a managed tab:** Commands inside a tab resolve `--ssh` only against SSH hosts that are already connected. Only `leapmux ssh list` and `leapmux ssh get` run inside a tab; every other `leapmux ssh` subcommand (including `test` and `config list`) is refused.
+
+How `--ssh <target>` executes depends on your environment:
+
+| Execution mode | Trigger condition | Where `ssh` runs | Saved state | Transport & command scope |
+| --- | --- | --- | --- | --- |
+| **Gateway Worker** | Hub has an online SSH-capable Worker (`--via-worker` selects one if several are online) | Gateway Worker | Gateway `worker.db` | Auto uses SSH bridge; supports all Worker-scoped and `leapmux ssh` commands |
+| **Zero-gateway CLI** | Remote Hub has no online SSH gateway | Local `leapmux` CLI | `<ConfigDir>/ssh-hosts.json` (`0600`) | `ssh connect`/`reconnect` force **Direct** under `--transport auto` and reject `--transport bridge` (exit `2`); run `leapmux ssh bridge <target>` for a foreground bridge; pass `--stop-worker` to `ssh disconnect` |
+| **Standalone no-Hub** | Outside a tab with `--ssh <target>`, no `--hub`, no `--via-worker`, and zero stored Hub credentials | Local `leapmux` CLI (starts a temporary private local Hub) | Ephemeral remote dir (`~/.local/share/leapmux/ssh-worker/ephemeral/<run-id>/`, deleted on exit) | Supports `file` (except `open`/`set`), `git`, `worktree`, `tunnel`, read-only/dry-run `skill` commands, `worker list\|get\|info\|ping`, Worker `rpc`, and `--wait` launches (`agent open --wait`, `terminal open --wait`). The CLI refuses Hub-persistent commands (`tree`, `workspace *`, `tab *`, `agent list`, `ssh *`, `agent open` without `--wait`, and `setup`/skill writes) |
+| **Inside a managed tab** | `LEAPMUX_CONTROL_SOCK` is set | Existing gateway Worker | Existing Hub/gateway state | Resolves `--ssh` only against already-connected SSH hosts; only `leapmux ssh list` and `leapmux ssh get` run, and the CLI refuses every other `leapmux ssh` subcommand (including `test` and `config list`) |
 
 ## Output, exit codes, and safety guards
 
@@ -263,18 +269,18 @@ Whenever remote control is enabled on a Worker, every spawned agent and terminal
 | `LEAPMUX_CONTROL_WORKER_ID` | Always | Host Worker (`self` for Workers; default for `--worker`). |
 | `LEAPMUX_CONTROL_TAB_ID` | Non-Quake tabs | Tab ID (`self` for tabs, agents, and terminals). |
 | `LEAPMUX_CONTROL_TAB_TYPE` | Non-Quake tabs | `agent` or `terminal`. |
-| `LEAPMUX_CONTROL_TERMINAL_ID` | Terminals only | Terminal ID (sole ID inside a Quake panel). |
+| `LEAPMUX_CONTROL_TERMINAL_ID` | Terminals only | Terminal ID (sole ID inside a Quake terminal). |
 | `LEAPMUX_CONTROL_WORKING_DIR` | When known | Working directory at spawn (default for `--dir`). |
 | `LEAPMUX_CONTROL_AGENT_PROVIDER` | Agents only | Agent provider (default for `--provider`). |
 | `LEAPMUX_CONTROL_CLI` | When Worker bundles/links a CLI | Path to the Worker's matching `leapmux` executable. |
 
 {{< callout type="info" >}}
-Workers with remote control disabled omit these variables, and Linux `.AppImage` builds do not bundle a linked CLI binary for `LEAPMUX_CONTROL_CLI`. Inside any managed tab, `leapmux admin ...` is refused to prevent agents from performing Hub administration.
+Workers with remote control disabled omit these variables, and Linux `.AppImage` builds do not bundle a linked CLI binary for `LEAPMUX_CONTROL_CLI`. Inside any managed tab, the CLI refuses `leapmux admin ...` to prevent agents from performing Hub administration.
 {{< /callout >}}
 
 Every spawned agent and terminal also receives `LEAPMUX_DIR`, whether remote control is on or off. [Repository-local files](#repository-local-files) explains what it holds.
 
-The Worker prepends its linked `leapmux`/`lmx` directory onto `PATH`, and newer `leapmux` binaries automatically hand off control commands to `$LEAPMUX_CONTROL_CLI` so commands match the Worker's protocol version. Local commands skip hand-off. These include `daemon`, `up`, `down`, `recover`, `commands`, `version`, bare `help`, `context`, `guide`, `auth list|use`, and the raw `completion <shell>` generator. Setup and skill commands that target the local account also run locally. A Worker selector routes supported commands to that Worker. Set `LEAPMUX_NO_CONTROL_HANDOFF=1` to disable hand-off. Workspace and tile IDs resolve dynamically from `LEAPMUX_CONTROL_TAB_ID`, so moving a tab never breaks scripts.
+The Worker prepends its linked `leapmux`/`lmx` directory onto `PATH`, and newer `leapmux` binaries automatically hand off control commands to `$LEAPMUX_CONTROL_CLI` so commands match the Worker's protocol version. Local commands skip handoff. These include `daemon`, `up`, `down`, `recover`, `commands`, `version`, bare `help`, `context`, `guide`, `auth list|use`, and the raw `completion <shell>` generator. Setup and skill commands that target the local account also run locally. A Worker selector routes supported commands to that Worker. Set `LEAPMUX_NO_CONTROL_HANDOFF=1` to disable handoff. Workspace and tile IDs resolve dynamically from `LEAPMUX_CONTROL_TAB_ID`, so moving a tab never breaks scripts.
 
 ### Repository-local files
 
@@ -316,23 +322,23 @@ Each Worker dials out to your Hub over WebSocket and establishes end-to-end encr
 
 - **Managing CLI key pins.** Use `leapmux worker pins list`, `get <worker>`, and `remove <worker>`. The CLI refuses a changed key. Before removing an old pin, confirm that the CLI's `presented` SHA-256 digest matches `key_sha256` in the `worker initialized` record for the same `worker_id`. The next proved open records the key. [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning) explains how to compare the full public key in the browser.
 - **Desktop app tunnels:** In **LeapMux Desktop**, right-click any online Worker you own in the left sidebar and choose **Add tunnel...** (or **Delete all desktop tunnels...**) to open a loopback **Port forwarding** rule (maps a local loopback port to a target host/port reachable from the Worker) or a local **SOCKS5** proxy (default `127.0.0.1:1080`, dialing destinations through the Worker). Desktop tunnels share the browser's trusted Worker key pin and stop immediately if the key changes.
-- **CLI tunnels (distinct from an SSH bridge):** `leapmux tunnel` forwards your own TCP ports or pipes stdio through an already connected Worker's encrypted channel (whereas `leapmux ssh bridge` carries a remote Worker's Hub connection over OpenSSH). You can even use `leapmux tunnel connect` as an OpenSSH `ProxyCommand` to reach an SSH server on a Worker behind NAT:
+- **CLI tunnels (distinct from an SSH bridge):** `leapmux tunnel` forwards your own TCP ports or pipes stdio through an already connected Worker's encrypted channel (whereas `leapmux ssh bridge` carries a remote Worker's Hub connection over OpenSSH). You can even use `leapmux tunnel connect` as an OpenSSH `ProxyCommand` to reach an SSH server on a Worker behind NAT.
+
+{{< callout type="warning" >}}
+`leapmux tunnel forward` listens on the machine that runs it. Running it inside an agent or terminal tab binds the port on the tab's Worker rather than your laptop.
+
+By default, the CLI opens tunnels through the tab's control socket. The tab's Worker carries those tunnels, and `tunnel forward` must bind to a loopback IP address. Each tunnel ends when its tab closes. The **Workers** section of the sidebar lists it under the Worker that it reaches, where **Stop...** ends it.
+
+Pass `--hub <url>` (or run the command from your local shell) to open a tunnel through a direct Hub connection. For a remote Hub, the CLI uses the credentials that `leapmux auth login --hub <url>` stores on the machine running the command.
+{{< /callout >}}
 
 ```bash
-# Forward local port 5432 to Postgres on a remote Worker
+# Forward local port 5432 to Postgres on a remote Worker (run on your laptop)
 leapmux tunnel forward 5432:127.0.0.1:5432 --worker name:db-box
 
 # Reach SSH on a Worker behind NAT via ProxyCommand
 ssh -o ProxyCommand="leapmux tunnel connect %h:%p --worker name:build-box" user@127.0.0.1
 ```
-
-{{< callout type="warning" >}}
-`leapmux tunnel forward` listens on the machine that runs it. Inside an agent or terminal tab, that machine is the tab's Worker.
-
-By default, the CLI opens tunnels through the tab's control socket. The tab's Worker carries those tunnels, and `tunnel forward` must bind to a loopback IP address. Each tunnel ends when its tab closes. The **Workers** section of the sidebar lists it under the Worker that it reaches, where **Stop...** ends it.
-
-Pass `--hub <url>` to open a tunnel through a direct Hub connection. For a remote Hub, the CLI uses the credentials that `leapmux auth login --hub <url>` stores on the machine running the command.
-{{< /callout >}}
 
 ## Direct unary RPC (`leapmux rpc`)
 
@@ -343,7 +349,7 @@ leapmux rpc leapmux.v1.WorkspaceService/ListTabs '{"workspace_ids":["'"$WS"'"]}'
 leapmux rpc leapmux.v1.WorkerAgentService/ListAgents '{"tab_ids":["'"$A"'"]}' --worker self --json
 ```
 
-Worker procedures require an explicit `--worker` flag, streaming procedures are unsupported (use `events`, `layout watch`, or `agent messages --follow`), and inside a managed tab only an allowlisted subset of Hub procedures is relayed (`leapmux rpc --help` lists them). `leapmux rpc` bypasses CLI safety guards while still enforcing Hub and Worker authorization.
+Worker procedures require an explicit `--worker` flag, the CLI refuses streaming procedures (use `events`, `layout watch`, or `agent messages --follow`), and inside a managed tab the tab socket relays only an allowlisted subset of Hub procedures (`leapmux rpc --help` lists them). `leapmux rpc` bypasses CLI safety guards while still enforcing Hub and Worker authorization.
 
 ## Related chapters
 

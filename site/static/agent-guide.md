@@ -11,8 +11,6 @@ Check whether `LEAPMUX_CONTROL_SOCK` is set in your environment before you follo
 
 This document differs from `https://leapmux.dev/skills/leapmux/SKILL.md`. That skill teaches an agent *inside* LeapMux how to operate the control CLI. This guide teaches an external coding agent how to help a human get started with LeapMux.
 
-For saved reports and file publication, use the [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md). For setup or permission failures, use [artifact troubleshooting](https://leapmux.dev/docs/reference/troubleshooting/artifacts/index.md).
-
 ## What LeapMux is
 
 LeapMux runs multiple coding-agent CLIs (Claude Code, Codex, OpenCode, Cursor, Gemini CLI, and more — see `https://leapmux.dev/docs/reference/supported-agents/`) alongside shell terminals. Each agent can run in its own git worktree and branch, sessions persist across restarts, and Frontend-to-Worker traffic is end-to-end encrypted.
@@ -39,9 +37,9 @@ For an all-in-one container reachable over the network, use `LEAPMUX_MODE=dev` r
 
 Prerequisites: install at least one supported coding-agent CLI (for example `claude` or `codex`) and confirm that the Worker's shell `PATH` or profile resolves it.
 
-- **Desktop app:** Download from [GitHub Releases](https://github.com/leapmux/leapmux/releases) (`.dmg` on macOS arm64, `.deb` or `.AppImage` on Linux amd64/arm64, `.msi` on Windows amd64). On macOS, grant **Full Disk Access** when prompted in Solo mode, or when enabling the optional local Worker in Distributed mode. Note that Linux `.AppImage` bundles no `leapmux` CLI; recommend `.deb` or the standalone binary if the user wants the CLI or Agent Skills.
-- **Standalone binary:** Download the `leapmux` release archive for your platform from [GitHub Releases](https://github.com/leapmux/leapmux/releases), extract it, and place `leapmux` on `PATH`. Use `leapmux up` to start solo mode and `leapmux down` to stop it.
-- **Docker:** Pull `ghcr.io/leapmux/leapmux:latest`, set `-e LEAPMUX_MODE=hub` (or `dev` / `worker`), expose `-p 4327:4327` for `hub`/`dev`, and mount persistent volumes at `/home/leapmux/.config/leapmux` and `/home/leapmux/.local/share/leapmux`. The container runs LeapMux as the non-root `leapmux` account (UID 1000).
+- **Desktop app:** Download from `https://leapmux.dev/download/` (or [GitHub Releases](https://github.com/leapmux/leapmux/releases) — `.dmg` on macOS arm64, `.deb` or `.AppImage` on Linux amd64/arm64, `.msi` on Windows amd64), or install via Homebrew on macOS (see `/download/` for the exact command). On macOS, grant **Full Disk Access** when prompted in Solo mode, or when enabling the optional local Worker in Distributed mode. Linux `.AppImage` bundles no `leapmux` CLI; recommend `.deb` or the standalone `leapmux` binary if the user wants the CLI or Agent Skills.
+- **Standalone `leapmux` binary:** Install on macOS or Linux with the install script (`https://leapmux.dev/install.sh`) or Homebrew (see `https://leapmux.dev/download/`), or extract a platform archive from `/download/` or [GitHub Releases](https://github.com/leapmux/leapmux/releases) and place `leapmux` on `PATH`. Use `leapmux up` to start solo mode and `leapmux down` to stop it.
+- **Docker:** Pull `ghcr.io/leapmux/leapmux:latest`, set `-e LEAPMUX_MODE=hub` (or `dev` / `worker`), expose `-p 4327:4327` for `hub`/`dev`, and mount persistent volumes at `/home/leapmux/.config/leapmux`, `/home/leapmux/.local/share/leapmux`, and `/home/leapmux/.local/state/leapmux`. The container runs LeapMux as the non-root `leapmux` account (UID 1000).
 
 ## Run the first parallel agent session
 
@@ -52,11 +50,11 @@ Guide the user through these steps:
 3. **Start an agent.** In **Agent**, choose the Worker, provider and repository. Under **Git options**, select **Create new worktree**. Choose a branch, then click **Open without sending** or enter a prompt and click **Send**.
 4. **Add a second parallel agent.** Click **+**, choose the same repository and create a second worktree on a different branch. Split the tile to see both agents.
 5. **Adjust settings mid-session:** Change the model, reasoning effort, or provider-specific mode (such as **Permission Mode** in Claude Code) from the composer's status-bar chips or **`[+]`** menu.
-6. **Install Agent Skills (optional):** Run `leapmux setup agents` (or `leapmux skill install --all`) or turn on **Coding agents** in **Preferences → Developer tools**.
+6. **Install Agent Skills (optional):** Run `leapmux setup agents` (or `leapmux skill install --all`) or turn on **Coding agents** in **Preferences → Developer tools**. For publishing saved reports and interactive files from an agent turn, see `https://leapmux.dev/docs/using/interactive-artifacts/` (and `https://leapmux.dev/docs/reference/troubleshooting/artifacts/` for setup or permission failures).
 
 ## Diagnose problems safely
 
-Always confirm which machine has the problem (**Client**, **Hub**, or **Worker**) before checking paths or logs. Start with read-only diagnostics (and consult `https://leapmux.dev/docs/reference/troubleshooting/` and `https://leapmux.dev/docs/using/cli-guide/`):
+Always confirm which machine has the problem (**Frontend**, **Hub**, or **Worker**) before checking paths or logs. Start with read-only diagnostics (and consult `https://leapmux.dev/docs/reference/troubleshooting/` and `https://leapmux.dev/docs/using/cli-guide/`):
 
 ```sh
 leapmux version

@@ -1,11 +1,11 @@
 ---
 title: "Coding Agents"
-description: "Run coding-assistant CLIs in LeapMux: open agents, manage the input queue, steer or preempt turns, review tool calls, approve permissions, and switch models mid-session."
+description: "Run coding-agent CLIs in LeapMux: open agents, manage the input queue, steer or preempt turns, review tool calls, approve permissions, and switch models mid-session."
 type: docs
 weight: 2
 ---
 
-Coding agents are the core of LeapMux. Each agent tab runs a real coding-assistant CLI on a Worker and streams its conversation, tool calls, diffs, and approval prompts into your browser or desktop app over an end-to-end encrypted (E2EE) channel.
+Coding agents are the core of LeapMux. Each agent tab runs a real coding-agent CLI on a Worker and streams its conversation, tool calls, diffs, and approval prompts into your browser or desktop app over an end-to-end encrypted (E2EE) channel.
 
 For provider-by-provider capabilities — including approvals, native context resume, session fork, inline images, goals, and plan mode — see **[Supported Agents & Feature Matrix](/docs/reference/supported-agents/)**. For workspace placement and tiling, see [Tabs & Layout](/docs/using/tabs-and-layout/); for git branch isolation, see [Worktrees & Branches](/docs/using/worktrees-and-branches/).
 
@@ -146,7 +146,7 @@ Click Pause Queue to hold pending prompts, drag rows to reorder them, or click E
 
 With an **empty composer** while a turn runs, pressing `⌘Enter` / `Ctrl+Enter` resumes a paused queue (or opens **Recover login** when login recovery is required) and then triggers **Steer** or **Preempt** on the first queued item that offers it, in one step. A paused queue holds every item: no steer or preemption goes through a pause, so its rows offer neither button until you resume it. With **Send and steer** on (the default, in the composer's **+** menu), the send key steers a new message straight into the running turn, and the send key with `⌥` / `Alt` added sends it to the queue; see [Send keys and Send and steer](/docs/using/keyboard-shortcuts/#send-keys-and-send-and-steer). If a provider drops a steered item before reading it (for example, after an interrupt), LeapMux re-queues it automatically and notes that in the transcript.
 
-ZCode, CodeBuddy, Kiro, and Dirac take text during a running turn. The Worker saves each steered image under `$LEAPMUX_DIR/uploads/steer-images/` and adds its path to the text. LeapMux tries to exclude these uploads from Git. Dirac can also receive saved PDF paths during a turn. On ZCode, CodeBuddy, and Kiro, an item with a PDF waits for the next turn. ZCode and CodeBuddy receive the contents of text files. On Kiro and Dirac, an item with a text file waits for the next turn. On all four providers, an item with any other attachment that cannot be steered also waits for the next turn.
+ZCode, CodeBuddy, Kiro, and Dirac take text during a running turn. The Worker saves each steered image under `.leapmux/uploads/steer-images/` (inside the workspace's `$LEAPMUX_DIR` directory at the Git worktree root, or the working directory outside Git) and adds its path to the text. LeapMux tries to exclude these uploads from Git. Dirac can also receive saved PDF paths during a turn. On ZCode, CodeBuddy, and Kiro, an item with a PDF waits for the next turn. ZCode and CodeBuddy receive the contents of text files. On Kiro and Dirac, an item with a text file waits for the next turn. On all four providers, an item with any other attachment that cannot be steered also waits for the next turn.
 
 ### Messages from other agents
 
@@ -166,7 +166,7 @@ As an agent works, the transcript streams assistant text, optional thinking bloc
 Click an inline image in any agent tool result to open it in a zoomable image tab or at full source resolution.
 {{< /tip-of-the-day >}}
 
-When a tool returns an image (such as a browser screenshot or image file read), LeapMux renders it inline and lets you click it to open a zoomable image tab (or the source file at full resolution when known). Images larger than about 5 MB show a placeholder, and external image URLs render as clickable links rather than auto-fetching remote hosts.
+When a tool returns an image (such as a browser screenshot or image file read), LeapMux renders it inline and lets you click it to open a zoomable image tab (or the source file at full resolution when known). Images larger than 5.25 MiB (`5,505,024` bytes) show a placeholder (matching the [file viewer image limit](/docs/using/file-browser/#viewing-files)), and external image URLs render as clickable links rather than auto-fetching remote hosts.
 
 ### Goals & To-dos sidebar
 

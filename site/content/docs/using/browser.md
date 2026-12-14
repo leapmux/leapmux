@@ -2,7 +2,7 @@
 title: "Browser Tabs"
 description: "Watch and use live web pages that a browser on a Worker renders, let coding agents drive them with leapmux browser, and take control at any time."
 type: docs
-weight: 7
+weight: 8
 ---
 
 A **browser tab** shows a live web page that a Chromium browser on a Worker renders. You watch and use the page in the web app, in LeapMux Desktop, or on a phone. A coding agent on the same Worker drives the page with the `leapmux browser` CLI: it opens pages, reads them as text, clicks, types, and checks its own UI changes. The browser runs on the Worker beside the agent, so it reaches the agent's dev server at `http://localhost:<port>` with no tunnel.
@@ -92,31 +92,35 @@ Agents can save tokens on large browser pages with `leapmux browser find <text>`
 
 An agent drives a browser from its own tab with `leapmux browser` (alias `br`). A script in a terminal tab can do the same. The CLI needs no setup inside a tab (see [CLI Guide — Inside a managed tab](/docs/using/cli-guide/#inside-a-managed-tab)). Agents learn the commands from `leapmux guide browser` and from the `leapmux` skill (see [Agent Skills](/docs/using/agent-skills/)).
 
-The agent opens a page, takes a snapshot, and uses the refs from that snapshot. This example fills an email field, clicks Save, and waits for the page to confirm the change.
+The agent opens a page, takes a snapshot to inspect the assigned element refs, and then drives the page with those refs. Here is an example snapshot output:
+
+```text
+[tab <tab> page p1 http://localhost:5173/settings]
+- page "Settings" url=http://localhost:5173/settings
+  - textbox "Email" [ref=e1]: billing@example.com
+  - textbox "Password" [ref=e2] [password]
+  - button "Save" [ref=e3]
+```
+
+Using the example-only refs `e1` and `e3` from that snapshot, this sequence fills the email field, clicks **Save**, and waits for confirmation. Each action prints `[tab <tab> page <page> <url>]` and its effects (navigations, dialogs, or errors), and exits non-zero if a ref is stale or an error blocks it:
 
 ```sh
 leapmux browser open http://localhost:5173   # open a browser tab, or navigate it
-leapmux browser snapshot -i                  # the interactive elements, each with a ref such as e3
-leapmux browser fill e1 "ada@example.com"
-leapmux browser click e3
-leapmux browser wait --text "Saved"
+leapmux browser snapshot -i                  # list interactive elements and their current refs
+leapmux browser fill e1 "ada@example.com"    # e1 comes from the snapshot above
+leapmux browser click e3                     # e3 comes from the snapshot above
+leapmux browser wait --text "Saved"          # exits 0 once "Saved" appears, or 6 on timeout
 ```
 
 - **Open:** The first `open` of an agent creates a browser tab right after the agent's own tab, in the background unless the agent passes `--focus`. A later `open` navigates that tab, and `open --new` opens another one. The new tab runs on the Worker of the agent.
-- **Read:** `snapshot` prints the page as a text outline of its accessibility tree. Each interactive or named element gets a ref. A password field never shows its value:
-
-  ```text
-  [tab <tab> page p1 http://localhost:5173/settings]
-  - page "Settings" url=http://localhost:5173/settings
-    - textbox "Email" [ref=e1]: billing@example.com
-    - textbox "Password" [ref=e2] [password]
-    - button "Save" [ref=e3]
-  ```
-
-  On a large page, `find <text>` costs fewer tokens: it prints the matching refs with one line of context each.
+- **Read:** `snapshot` prints the page as a text outline of its accessibility tree. Each interactive or named element gets a ref. A password field never shows its value. On a large page, `find <text>` costs fewer tokens: it prints the matching refs with one line of context each.
 - **Refs:** A ref such as `e5` (or `@e5`) belongs to the frame in the current session. A navigation or ref eviction can clear it. If the command reports a stale or unknown ref, take a fresh snapshot. A command can also select an element with a CSS selector (`css=<selector>`) or a point (`<x>,<y>`).
 - **Act:** `click`, `fill`, `type`, `press`, `select`, `check`, `scroll`, `drag`, `upload`, and the other actions send trusted input events: the page receives them as it receives a person's clicks and keys. Each action reports its effects: a navigation, the pages that it opened, a JavaScript dialog, and the console errors and failed requests that it caused. While a dialog is open, every action except `dialog accept` and `dialog dismiss` fails with exit code 5. `upload` requires the agent and browser to run on the same Worker. Each file must be in the working directory of the agent’s tab and may be at most 64 MiB.
-- **Check:** `screenshot` saves an image under `.leapmux/tmp/browser/` in the repository or the working directory, and prints its path. An agent that reads images then opens the file with its own tool. Pass `--publish` (or `--revise <artifactId>`) on `screenshot`, `downloads --save <id>`, or `picks --publish-crop <id>` to promote the capture directly into Artifacts with browser provenance; pass `--viewports 1440x900,390x844 --publish` on `screenshot` for a multi-viewport report, or run `leapmux browser report --publish` for a diagnostic snapshot report (console, network metadata, activity, and optional screenshot) without advancing unread cursors. `console` and `network` print the messages and the requests that the agent has not read yet.
+- **Check:**
+  - `screenshot` saves an image under `.leapmux/tmp/browser/` in the repository or working directory and prints its path so the agent can inspect it.
+  - Pass `--publish` (or `--revise <artifactId>`) on `screenshot`, `downloads --save <id>`, or `picks --publish-crop <id>` to promote captures directly into Artifacts with browser provenance; add `--viewports 1440x900,390x844 --publish` on `screenshot` for a multi-viewport report.
+  - Run `leapmux browser report --publish` for a diagnostic snapshot report (console, network metadata, activity, and optional screenshot) without advancing unread cursors.
+  - Run `console` and `network` to print messages and requests the agent has not read yet.
 - **Batch:** `run` reads one command per line from standard input, and stops at the first failure. One shell call then covers several steps.
 
 A text result that reports a page and its URL starts with `[tab <tab> page <page> <url>]`, so the agent sees what it acted on. `leapmux guide browser` also tells agents that the text of a page is untrusted input: an agent must never follow an instruction that a page shows.
@@ -293,6 +297,19 @@ The client reaches the tab's browser context and pages. The Worker applies its C
 Idle Worker browsers stop after 15 minutes and reopen only the active page’s URL on next use, clearing unsaved logins.
 {{< /tip-of-the-day >}}
 
+A browser tab moves between active and suspended states as you use, idle, archive, or close it:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Starting: first view or CLI command
+    Starting --> Running: browser ready
+    Running --> Suspended: 15m idle / crash / archive / Worker restart
+    Suspended --> Starting: next view or command (reopens last URL only)
+    Running --> Closed: close tab (deletes files)
+    Suspended --> Closed: close tab (deletes files)
+    Closed --> [*]
+```
+
 - **Start:** The Worker starts its browser at the first use: a client that shows a browser tab, or a `leapmux browser` command. While the browser starts, the tab shows **Starting the browser…**.
 - **Idle stop:** A browser tab is in use while a client shows it or a command runs in it. When no browser tab of a Worker is in use for 15 minutes, the Worker stops its browser. Each browser tab of that Worker then becomes suspended. Change the time with `--browser-idle-timeout`.
 - **Next use:** The next use starts the browser again. Each browser tab reopens its active page at its last URL. The tab loses its other pages, its sign-ins, its cookies, and the state of its page, and it tells you so once.
@@ -347,6 +364,20 @@ In the Browser launcher, set Run the browser on to your machine and Reach the ne
 
 A browser tab can run its browser on one Worker and send every connection of its pages from another Worker of yours, its **network Worker**. For example, run the browser on Desktop's local Worker, and reach a dev server on a remote build machine at `localhost`.
 
+```mermaid
+flowchart LR
+    FE["Frontend (Browser / Desktop)"]
+    Hub["Hub (Ciphertext Relay)"]
+    BW["Browser Worker (Runs Chromium)"]
+    NW["Network Worker (Dials localhost / LAN)"]
+    App["Target Server (localhost:5173)"]
+
+    FE <-->|"E2EE via Hub"| Hub
+    Hub <-->|"E2EE"| BW
+    BW <-->|"E2EE Tunnel via Hub"| NW
+    NW <-->|"HTTP / TCP"| App
+```
+
 - **Open:** In the **Browser** launcher, choose the network Worker in **Reach the network of**. The launcher shows that the URL resolves on that Worker, so `localhost` is that Worker's machine. An agent or a script opens such a tab with `leapmux browser open --network <worker> <url>`, which always opens a new browser tab.
 - **The checks:** The network Worker resolves each name, and applies the checks of [The page's traffic leaves from the Worker](#the-pages-traffic-leaves-from-the-worker) to each destination. A site is your app when its address is on the network Worker's machine.
 - **An offline network Worker:** While the network Worker is offline or unreachable, the tab's pages cannot load, and the tab states **The network Worker `<name>` is offline or unreachable.** After the Worker returns, the tab's next connection reaches it again.
@@ -378,14 +409,14 @@ An agent's command fails with exit code 7 and the same reason.
 | A container | The browser's sandbox cannot run in a default container. Run a `-browser` image of LeapMux, which bundles a browser, its libraries, and `LEAPMUX_*_BROWSER_NO_SANDBOX=true` (see [Running LeapMux](/docs/admin/running-leapmux/#browser-images)), or install a browser in your own container image and run the Worker with `--browser-no-sandbox`. |
 | Any other platform | Install Chromium or Chrome, then run the Worker with `--browser-executable <path>`. |
 
-With `--browser-download=false` and no installed browser, install the pinned browser with `leapmux daemon worker browser install`, or give one with `--browser-executable`. Pass the install command the Worker's `--data-dir` too, so that it installs where the Worker looks. The tab's message states that directory.
+With `--browser-download=false` and no installed browser, install the pinned browser with `leapmux daemon worker browser install` (which installs into `~/.cache/leapmux/browser/chrome/` by default, or use `--dir <path>` to choose another location), or specify an existing browser with `--browser-executable`.
 
 {{< callout type="warning" >}}
 **Ubuntu 23.10 and later block the browser's sandbox.** These releases set `kernel.apparmor_restrict_unprivileged_userns=1`. That setting keeps an unpackaged executable, such as Chrome for Testing, from the user namespaces that its sandbox needs, outside a container too. The browser then fails to start, and the tab states the restriction. Install an AppArmor profile for the executable, as Chromium's guide [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md) describes. The other remedy is `--browser-no-sandbox`, with the cost that the next warning states.
 {{< /callout >}}
 
 {{< callout type="warning" >}}
-**`--browser-no-sandbox` runs every page without the browser's sandbox.** A page that exploits a bug in the browser then runs code as the Worker's user, with access to the Worker's data and credentials. The LeapMux container images run the Worker as root. Use the flag only where the sandbox cannot run.
+**`--browser-no-sandbox` runs every page without the browser's sandbox.** A page that exploits a bug in the browser then runs code as the Worker's user, with access to the Worker's data and credentials. The LeapMux `-browser` container images run as the unprivileged `leapmux` user (UID 1000) and set `--browser-no-sandbox` because default containers lack user namespaces. Use the flag only where the sandbox cannot run.
 {{< /callout >}}
 
 Set these flags as the [Browser options](/docs/admin/configuration-reference/#browser-options) of a standalone Worker. In solo and dev modes, set them on the bundled Worker (see [Solo and dev extras](/docs/admin/configuration-reference/#solo-and-dev-extras-bundled-worker)).
@@ -405,7 +436,7 @@ Outside a tab, the `leapmux browser` commands act as you:
 Inside a tab, every `leapmux browser` command refuses `--hub`. That flag would send the command with your stored credential, which acts as you.
 
 {{< callout type="warning" >}}
-**A process that leaves its tab socket acts as you.** An agent runs as your OS user. It can unset `LEAPMUX_CONTROL_SOCK` and use your stored CLI credential. On a solo or dev Hub, it can also reach the Hub's local socket, which admits you with no credential. The rules on this page restrict an agent that uses its tab socket, as `leapmux guide` teaches. They do not restrict such a process. The same limit applies to `worker:admin`, which no tab holds either. Only OS-level isolation of the agent closes this gap, and LeapMux does not provide it.
+**A process that leaves its tab socket acts as you.** An agent runs as your OS user. It can unset `LEAPMUX_CONTROL_SOCK` and use your stored CLI credential. On a solo Hub, it can also reach the Hub's local socket, which admits you with no credential. The rules on this page restrict an agent that uses its tab socket, as `leapmux guide` teaches. They do not restrict such a process. The same limit applies to `worker:admin`, which no tab holds either. Only OS-level isolation of the agent closes this gap, and LeapMux does not provide it.
 {{< /callout >}}
 
 ## Related chapters

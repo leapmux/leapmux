@@ -13,13 +13,13 @@ For administrators hosting LeapMux for a team: production deployment, run modes,
 
 LeapMux exposes three administration surfaces. Choose the surface that matches whether the Hub is running and which domain you are changing.
 
-| Admin domain | Web UI (**Preferences → Administration**) | `leapmux admin` (Hub running) | `leapmux recover` (Hub stopped / offline) |
+| Admin domain | Web app (**Preferences → Administration**) | `leapmux admin` (Hub running) | `leapmux recover` (direct database access; no running Hub required) |
 | --- | --- | --- | --- |
 | **Hub settings** (public URL, cookies, proxies, SMTP, timeouts, limits, captcha, rate limits) | Yes | `leapmux admin settings`, `captcha`, `rate-limit` | — |
 | **Network listeners** (live TCP/IPC status, solo extra addresses) | Yes (**Network access**) | `leapmux admin network status`, `settings set extra_listen_addresses` | — |
 | **Sign-in providers** (GitHub, Google, Apple, OIDC) | — | `leapmux admin idp` (add, list, enable, disable, rotate-secret, remove) | — |
 | **Hub-wide apps** (register, verify, elevation, retire) | Yes (**Hub-wide Apps**) | `leapmux admin app` | — |
-| **Users** (create, update, admin role, password reset, delete) | — | `leapmux admin user` (elevated CLI credential) | `create-admin` (first admin only), `reset-password` (break-glass) |
+| **Users** (create, update, admin role, password reset, delete) | — | `leapmux admin user` (elevated CLI credential) | `create-admin` (first admin only), `reset-password` (offline recovery) |
 | **Sessions & tokens** (sessions, API tokens, delegation tokens) | — | `leapmux admin session`, `api-token`, `delegation-token` | — |
 | **Workers & registration keys** | Sidebar (**Workers**) | `leapmux admin worker`, `worker reg-key` | — |
 | **Encryption keys & pepper** (`encryption.key`) | — | — | `leapmux recover encryption-key` (`rotate`, `reencrypt`, `remove`, `rotate-pepper`) |
@@ -41,5 +41,5 @@ LeapMux exposes three administration surfaces. Choose the surface that matches w
   {{< card link="/docs/admin/encryption-and-data/" title="Encryption & Data" icon="lock-closed" subtitle="At-rest encryption, key and pepper rotation, browser storage, and backups." >}}
   {{< card link="/docs/admin/cryptography/" title="Cryptography & Key Architecture" icon="key" subtitle="Hybrid post-quantum Noise handshake, SLH-DSA Worker keys, transport hardening, and pinning." >}}
   {{< card link="/docs/admin/admin-cli/" title="Admin CLI" icon="terminal" subtitle="Administer a running Hub over RPC: settings, users, sessions, IdPs, and tokens." >}}
-  {{< card link="/docs/admin/recover/" title="Recovery" icon="support" subtitle="Offline break-glass: first-admin bootstrap, password reset, keys, and database utilities." >}}
+  {{< card link="/docs/admin/recover/" title="Recovery" icon="support" subtitle="Offline recovery: first-admin bootstrap, password reset, keys, and database utilities." >}}
 {{< /cards >}}

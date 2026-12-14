@@ -132,7 +132,7 @@ leapmux daemon worker start
 
 ### Docker deployment
 
-Mount persistent volumes at `/home/leapmux/.config/leapmux` and `/home/leapmux/.local/share/leapmux`, place your config file at `/home/leapmux/.config/leapmux/<mode>/<mode>.yaml`, set `LEAPMUX_MODE` (`hub`, `worker`, `dev`, or `solo`), and publish loopback port `127.0.0.1:4327:4327` behind a reverse proxy. See [Running under Docker](/docs/admin/running-leapmux/#running-under-docker).
+Mount persistent volumes at `/home/leapmux/.config/leapmux`, `/home/leapmux/.local/share/leapmux`, and `/home/leapmux/.local/state/leapmux` (or mount a single volume at `/home/leapmux`), place your config file at `/home/leapmux/.config/leapmux/<mode>/<mode>.yaml`, set `LEAPMUX_MODE` (`hub`, `worker`, `dev`, or `solo`), and publish loopback port `127.0.0.1:4327:4327` behind a reverse proxy. See [Running under Docker](/docs/admin/running-leapmux/#running-under-docker).
 
 ## Listen addresses
 
@@ -148,7 +148,7 @@ The Hub binds TCP addresses for browsers and remote callers, plus a local IPC en
 | `dev` | `:4327` | **Authentication required** on TCP and local IPC |
 | `solo` | `127.0.0.1:4327` | **Credential-free on local IPC** (OS-account verified); TCP requires password setup, then sign-in |
 
-If your `listen` list includes no local IPC entry, LeapMux appends the platform default (`unix:<data_dir>/hub.sock` on Unix/macOS, `npipe:leapmux-hub-<SID>` on Windows):
+If your `listen` list includes no local IPC entry, LeapMux appends the platform default (`unix:$XDG_RUNTIME_DIR/leapmux/<hash>/hub.sock` on Unix/macOS — falling back to `/tmp/leapmux-<uid>/<hash>/hub.sock` — or `npipe:leapmux-hub-<SID>` on Windows):
 
 | Configured `listen` | Bound listeners |
 | --- | --- |
@@ -158,9 +158,9 @@ If your `listen` list includes no local IPC entry, LeapMux appends the platform 
 | `listen: [":8080", ":9090"]` | `:8080` + `:9090` + `<default local IPC>` |
 | `listen: [":8080", "unix:/tmp/hub.sock"]` | `:8080` + `unix:/tmp/hub.sock` |
 
-Only `solo` mode grants credential-free administrator access over local IPC. In `hub` and `dev` modes, clients connecting over local IPC still present normal authentication credentials (session cookies or bearer tokens); the local socket simply avoids TCP exposure for co-located clients and Workers. If you move the local socket away from its default path, pass `--hub unix:<path>` (or `npipe:<name>`) to `leapmux` and co-located Workers.
+Only `solo` mode grants credential-free administrator access over local IPC. In `hub` and `dev` modes, clients connecting over local IPC still present normal authentication credentials (session cookies or bearer tokens); the local socket only avoids TCP exposure for co-located clients and Workers. If you move the local socket away from its default path, pass `--hub unix:<path>` (or `npipe:<name>`) to `leapmux` and co-located Workers.
 
-Each data directory also records its resolved bind set in `state.json` (so ephemeral `:0` ports are discoverable). The Hub removes its `state.json` on clean shutdown; a Worker's `state.json` stores its registration credentials and persists across restarts.
+The Hub also records its resolved bind set in `<runtime_dir>/endpoints.json` (so ephemeral `:0` ports are discoverable) and removes that file on clean shutdown. A Worker stores its registration credentials in `<data_dir>/credentials.json`, which persists across restarts.
 
 ### Network access
 
@@ -224,7 +224,7 @@ The Hub separates configuration into two surfaces:
 
 - **Config file and CLI flags** hold startup-only bootstrap values (`listen`, `data_dir`, `storage.*`, `encryption_key_path`, `dev_frontend`, `log_level`).
 - **Database instance settings** (managed with `leapmux admin settings` or **Preferences → Administration**) hold all behavioral policy.
-  - **`hot` keys** take effect **immediately** when updated through the Hub RPC (`leapmux admin settings` or the Web UI), because the Hub replaces its cached snapshot on commit. (A 30-second cache TTL applies only if a row is modified out of band directly in SQL.)
+  - **`hot` keys** take effect **immediately** when updated through the Hub RPC (`leapmux admin settings` or the web app), because the Hub replaces its cached snapshot on commit. (A 30-second cache TTL applies only if a row is modified out of band directly in SQL.)
   - **`restart` keys** apply on the next Hub restart.
 
 See [Configuration Reference — Instance settings](/docs/admin/configuration-reference/#instance-settings-database) for every key, JSON shape, default, and validation rule.
@@ -284,7 +284,7 @@ Key sizing rules:
 
 ### Per-user connection and Worker caps
 
-- **`max_connections_per_user`** (default `32`, `0` = unlimited, minimum non-zero value `4`): caps concurrent long-lived sockets per user account. An open tab of the web app uses two sockets (`/ws/userevents` and `/ws/channel`), so the default supports roughly 16 open tabs of the web app alongside CLI sessions. Multiple desktop tunnels to one Worker share one connection. Refusals keep existing tabs open and increment `leapmux_connections_refused_total{reason="too_many_connections"}`.
+- **`max_connections_per_user`** (default `32`, `0` = unlimited, minimum non-zero value `4`): caps concurrent long-lived sockets per user account. An open tab of the web app uses one `/ws/userevents` socket plus one `/ws/channel` socket per connected Worker (`1 + N` sockets for `N` Workers — 2 sockets with a single Worker). With one Worker, the default of 32 supports at most 16 open tabs with no CLI sessions, or fewer when you also run streaming CLI sessions or connect to multiple Workers. Multiple desktop tunnels to one Worker share one connection. Refusals keep existing tabs open and increment `leapmux_connections_refused_total{reason="too_many_connections"}`.
 - **`max_workers_per_user`** (default `64`, `0` = unlimited): caps live Worker pool membership per account at both registration (`resource_exhausted`) and stream connect (WebSocket close `1013`), counted in `leapmux_worker_admissions_refused_total`. Worker streams do not count toward `max_connections_per_user`.
 - **Idle probes:** the Hub pings every browser and Worker WebSocket every 10 seconds (10-second timeout) and closes a connection after two consecutive missed pings so dead peers release slots promptly.
 

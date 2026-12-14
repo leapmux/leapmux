@@ -17,7 +17,7 @@ LeapMux is one of several tools that run coding agents in parallel. Each page be
   {{< card link="/compare/paseo/" title="LeapMux and Paseo" icon="device-mobile" subtitle="An open-source environment for agents on desktop, web, and phone." >}}
 {{< /cards >}}
 
-## The tools at a glance
+## Overview of the tools
 
 {{< compare-table >}}
 

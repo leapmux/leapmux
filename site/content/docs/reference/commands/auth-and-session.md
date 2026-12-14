@@ -330,13 +330,13 @@ leapmux version --hub https://hub.example.com
 
 ## `leapmux rpc`
 
-Call one procedure of the hub or of a Worker, and print its response. Use it for a call that no other command makes.
+Call one procedure of the Hub or of a Worker, and print its response. Use it for a call that no other command makes.
 
 The request is protobuf JSON: the second argument, "-" to read it from standard input, or {} when the command line omits it. The command refuses a field that the request type does not declare, before it sends anything. The response prints as protobuf JSON with the field names of the .proto files, indented. `--json` prints it as the data of one envelope instead. A field that holds its default value does not print, as protobuf JSON states.
 
 The command passes the request directly to the Hub or Worker. The receiving service applies its own authorization and validation. Check what the procedure does before calling one that changes state.
 
-The procedures are the methods of the services in proto/leapmux/v1. A procedure of a hub service runs on the hub. A procedure of a Worker service needs `--worker`, the Worker that serves the call. A procedure that streams does not run here. "leapmux events" prints the events of agents and terminals, and "leapmux agent messages `--follow`" prints the messages of an agent.
+The procedures are the methods of the services in proto/leapmux/v1. A procedure of a Hub service runs on the Hub. A procedure of a Worker service needs `--worker`, the Worker that serves the call. A procedure that streams does not run here. "leapmux events" prints the events of agents and terminals, and "leapmux agent messages `--follow`" prints the messages of an agent.
 
 Inside a LeapMux tab, the socket of the tab relays these hub procedures alone:
 

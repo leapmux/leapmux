@@ -29,7 +29,7 @@ LeapMux bundles open-source components, each under its own license. The complete
 
 ## Privacy
 
-LeapMux is **self-hosted software**, not a hosted service. You — or your organization — run the Hub and Workers. The LeapMux project does not operate a central service that receives your data. The software contains no third-party analytics or "phone-home" telemetry. The only metrics LeapMux emits are exposed on a Prometheus `/metrics` endpoint on the Hub. The endpoint is unauthenticated; restrict its network access to infrastructure you control.
+LeapMux is **self-hosted software**, not a hosted service. You — or your organization — run the Hub and Workers. The LeapMux project does not operate a central service that receives your data. The software contains no third-party analytics and no telemetry that reports back to LeapMux. The only metrics LeapMux emits are exposed on a Prometheus `/metrics` endpoint on the Hub. The endpoint is unauthenticated; restrict its network access to infrastructure you control.
 
 What data is stored, where it lives, and what is end-to-end encrypted are described in [Security & Authentication](/docs/admin/security-and-auth/) and [Encryption & Data](/docs/admin/encryption-and-data/). Because LeapMux is self-hosted, the privacy and data-handling practices of any particular deployment are determined by whoever operates the Hub.
 

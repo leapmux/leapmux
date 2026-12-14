@@ -11,7 +11,7 @@ If you want to run LeapMux on your own machine, the desktop app or `solo` mode i
 
 Start each mode with `leapmux daemon <mode> start` (or `leapmux up` for `solo`), and stop it with `leapmux daemon <mode> stop` (or `leapmux down`). `start` installs and runs LeapMux as a background service of your operating system; see [Starting and Stopping](/docs/admin/starting-and-stopping/). Inside a container, run `leapmux daemon <mode> run` in the foreground instead; see [Running under Docker](#running-under-docker).
 
-## Run modes at a glance
+## Run modes overview
 
 The modes that accept inbound connections — `solo`, `hub`, and `dev` — all default to TCP port **4327**. A `worker` only connects out to a Hub and listens on no port.
 
@@ -173,7 +173,7 @@ A browser tab needs a browser on its Worker. The `-browser` variants hold one, w
 - The Alpine browser image runs Alpine's Chromium, because Chrome for Testing has no build for Alpine.
 - The Ubuntu browser image runs the pinned Chrome for Testing, the version that a Worker downloads by itself elsewhere.
 
-Each browser image sets the browser for a standalone Worker and for the bundled Worker of `solo` or `dev` alike (`LEAPMUX_WORKER_BROWSER_EXECUTABLE` and `LEAPMUX_HUB_BROWSER_EXECUTABLE`). It also runs the browser without its sandbox (`LEAPMUX_WORKER_BROWSER_NO_SANDBOX` and `LEAPMUX_HUB_BROWSER_NO_SANDBOX`), because the image runs the Worker as root and a default container has no user namespaces. An exploit of a page therefore runs as root in the container, with the Worker's data and credentials, where the agents already run.
+Each browser image sets the browser for a standalone Worker and for the bundled Worker of `solo` or `dev` alike (`LEAPMUX_WORKER_BROWSER_EXECUTABLE` and `LEAPMUX_HUB_BROWSER_EXECUTABLE`). Although the image runs LeapMux as the unprivileged `leapmux` user (UID 1000), it disables the browser sandbox (`LEAPMUX_WORKER_BROWSER_NO_SANDBOX` and `LEAPMUX_HUB_BROWSER_NO_SANDBOX`) because default Docker containers lack user namespaces. An exploit of a page therefore runs as `leapmux` inside the container, with the Worker's data and credentials, where the agents already run.
 
 A Worker in a lean image cannot run a browser. Its browser tabs show what to install instead: on Alpine, `apk add chromium`; on Ubuntu, the missing libraries and the `apt-get install` command for them. Use a `-browser` tag to open browser tabs in a container.
 
@@ -190,7 +190,7 @@ Set `LEAPMUX_MODE` to `hub`, `worker`, `dev`, or `solo`. The container keeps Lea
 
 Configure the selected mode through `/home/leapmux/.config/leapmux/<mode>/<mode>.yaml` or its environment variables (`LEAPMUX_HUB_*` or `LEAPMUX_WORKER_*`). The file is optional. Use the YAML file for nested `storage.*` settings; see [Configuration Reference](/docs/admin/configuration-reference/). Keep the data volume even with an external database, because `encryption.key` still lives on disk.
 
-Developer tools also writes files outside these two paths: the command directory (`~/.local/bin` or `~/bin`), the shell startup files, such as `~/.bashrc`, the Elvish init file in `~/.config/elvish/lib`, and the skill directories. A volume at `/home/leapmux` keeps those files too.
+Developer tools also writes files outside these four paths: the command directory (`~/.local/bin` or `~/bin`), the shell startup files, such as `~/.bashrc`, the Elvish init file in `~/.config/elvish/lib`, and the skill directories. A volume at `/home/leapmux` keeps those files too.
 
 ### Running Hub, Dev, and Worker containers
 
@@ -202,6 +202,7 @@ docker run -d --name leapmux-hub --restart unless-stopped \
   -p 127.0.0.1:4327:4327 -e LEAPMUX_MODE=hub \
   -v leapmux-config:/home/leapmux/.config/leapmux \
   -v leapmux-data:/home/leapmux/.local/share/leapmux \
+  -v leapmux-state:/home/leapmux/.local/state/leapmux \
   ghcr.io/leapmux/leapmux:latest
 
 # Run a Hub and Worker together.
@@ -209,18 +210,20 @@ docker run -d --name leapmux-dev --restart unless-stopped \
   -p 4327:4327 -e LEAPMUX_MODE=dev \
   -v leapmux-config:/home/leapmux/.config/leapmux \
   -v leapmux-data:/home/leapmux/.local/share/leapmux \
+  -v leapmux-state:/home/leapmux/.local/state/leapmux \
   ghcr.io/leapmux/leapmux:latest
 ```
 
 Solo mode binds `127.0.0.1:4327` inside the container by default, so publishing its port does not expose it to the host. Use `dev` when you want a Hub and Worker together in a container that accepts network connections.
 
-For a standalone Worker container, register once in a temporary container, then start the long-lived container on the same volumes. A command that you give after the image name runs in place of the daemon:
+For a standalone Worker container, register once in a temporary container, then start the long-lived container on the same volumes. Mount `.local/state/leapmux` on both containers so `pending-registration.json`, cross-worker TOFU pins, CLI credentials, and logs persist across restarts. A command that you give after the image name runs in place of the daemon:
 
 ```bash
 # 1. Register. Keep the Hub's Register worker dialog open until this finishes.
 docker run --rm \
   -v leapmux-worker-config:/home/leapmux/.config/leapmux \
   -v leapmux-worker-data:/home/leapmux/.local/share/leapmux \
+  -v leapmux-worker-state:/home/leapmux/.local/state/leapmux \
   ghcr.io/leapmux/leapmux:latest \
   leapmux daemon worker register \
   --hub https://hub.example.com --registration-key YOUR_REGISTRATION_KEY
@@ -230,6 +233,7 @@ docker run -d --name leapmux-worker --restart unless-stopped \
   -e LEAPMUX_MODE=worker \
   -v leapmux-worker-config:/home/leapmux/.config/leapmux \
   -v leapmux-worker-data:/home/leapmux/.local/share/leapmux \
+  -v leapmux-worker-state:/home/leapmux/.local/state/leapmux \
   ghcr.io/leapmux/leapmux:latest
 ```
 
@@ -265,6 +269,7 @@ docker run -d --name leapmux-dev --restart unless-stopped \
   -p 4327:4327 -e LEAPMUX_MODE=dev \
   -v leapmux-config:/home/leapmux/.config/leapmux \
   -v leapmux-data:/home/leapmux/.local/share/leapmux \
+  -v leapmux-state:/home/leapmux/.local/state/leapmux \
   -v "$HOME/src:/home/leapmux/src" \
   ghcr.io/leapmux/leapmux:latest
 ```
@@ -272,7 +277,7 @@ docker run -d --name leapmux-dev --restart unless-stopped \
 When the container starts as root and sets `LEAPMUX_UID`, `LEAPMUX_GID`, or both, the startup does these steps:
 
 1. It gives the `leapmux` account these IDs. A variable that you do not set keeps the image's value, 1000. The UID must not belong to another account of the image, such as `nobody` (65534). The GID can belong to another group, such as GID 20, which is `staff` on macOS and `dialout` in the image.
-2. It gives the account each file and directory in `/home/leapmux` that another account owns, such as the files that a derived image creates as UID 1000. It leaves each file or directory that you mount inside `/home/leapmux` as it is. It also leaves the two paths above as they are when they hold files, because LeapMux binds its files to the UID that created them, and it gives the account each of them that is still empty, as a new volume is.
+2. It gives the account each file and directory in `/home/leapmux` that another account owns, such as the files that a derived image creates as UID 1000. It leaves each file or directory that you mount inside `/home/leapmux` as it is. It also leaves the mounted LeapMux directories above as they are when they hold files, because LeapMux binds its files to the UID that created them, and it gives the account each of them that is still empty, as a new volume is.
 3. It runs the command as `leapmux`, with each supplementary group that the container adds, such as with `--group-add`: the daemon, or the command that you give after the image name.
 
 Before these steps, the startup reads the owner of `/home/leapmux/.local/share/leapmux`. When that directory holds files and another UID owns it, the startup stops with an error and changes nothing, because LeapMux binds its files to the UID that created them. The error states the UID that owns the files and how to start the container as that UID. Otherwise, give the new UID a new volume.
@@ -318,15 +323,15 @@ A derived image that wraps the command in its own script must not start the scri
 
 ## Upgrading
 
-LeapMux runs database migrations automatically on startup for both the Hub and each Worker.
+{{< callout type="warning" >}}
+Back up your Hub database and `encryption.key` together before upgrading. Database migrations run automatically on startup and cannot be rolled back without a backup. See [Encryption & Data](/docs/admin/encryption-and-data/#backup-and-restore).
+{{< /callout >}}
+
+LeapMux runs database migrations automatically on startup for both the Hub and each Worker:
 
 - **Docker:** Pull the newer image tag and recreate the container against the same volumes.
-- **CLI binary:** Download the newer archive from the [Releases page](https://github.com/leapmux/leapmux/releases), replace the `leapmux` binary, and run `leapmux daemon <mode> restart`.
-- **Desktop app:** Download and install the newer desktop package from the Releases page.
-
-{{< callout >}}
-Back up your Hub database and `encryption.key` together before upgrading. See [Encryption & Data](/docs/admin/encryption-and-data/#backup-and-restore).
-{{< /callout >}}
+- **Standalone `leapmux` binary:** Upgrade with Homebrew (`brew upgrade`), re-run the install script, or download the newer archive from `/download/`, then run `leapmux daemon <mode> restart`.
+- **LeapMux Desktop:** Download and install the newer desktop package from `/download/`.
 
 ## Checking the version
 
@@ -343,6 +348,6 @@ leapmux --version
 - [Starting and Stopping](/docs/admin/starting-and-stopping/) — run LeapMux as an OS service at login or boot.
 - [Configuration Guide](/docs/admin/configuration/) and [Configuration Reference](/docs/admin/configuration-reference/) — deployment profiles, listen addresses, storage backends, and all keys.
 - [Managing Workers](/docs/admin/managing-workers/) — registration keys, TOFU pinning, and deregistration.
-- [Recovery](/docs/admin/recover/) — offline break-glass administration.
+- [Recovery](/docs/admin/recover/) — offline recovery administration.
 - [CLI Guide](/docs/using/cli-guide/) and [Admin CLI](/docs/admin/admin-cli/) — controlling workspaces and administering a running Hub.
 - [Security & Authentication](/docs/admin/security-and-auth/) — trust boundaries, E2EE, and solo-mode caveats.

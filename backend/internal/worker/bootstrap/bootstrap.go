@@ -823,7 +823,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 			// case tombstoned every FILE tab on the Worker on every reconnect.
 			//
 			// The payload table uses (user_id, tab_id). Scope these rows to the owner.
-			// ClearState removes state.json while worker.db persists, so another
+			// ClearState removes credentials.json while worker.db persists, so another
 			// owner's rows can outlive deregistration.
 			//
 			// Report the stored kind. An incorrect kind leaves the corresponding

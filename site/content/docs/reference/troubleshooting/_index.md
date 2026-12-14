@@ -9,9 +9,9 @@ sidebar:
 
 Use this triage flow to pinpoint which layer failed, then jump directly to the matching fix.
 
-For publication failures, missing revisions, CSV and TSV errors, or a static HTML preview, see [Artifacts and HTML Previews](/docs/reference/troubleshooting/artifacts/).
-
 ## Start here: triage flow
+
+Work from the bottom of the stack upward: first confirm the local daemon is running, then verify Worker registration and connectivity, then check coding-agent providers, shells, browser tabs, and artifacts, and finally inspect login, OAuth, or database errors.
 
 ```mermaid
 flowchart TD
@@ -19,15 +19,18 @@ flowchart TD
   Daemon -- No --> Install["Install, Service, Docker & Ports"]
   Daemon -- Yes --> Worker{"Worker online & pinned?"}
   Worker -- No --> Network["Workers, TOFU Pins & Network"]
-  Worker -- Yes --> Provider{"Provider or shell detected?"}
-  Provider -- No --> Agents["Agents, Shells & Terminals"]
-  Provider -- Yes --> Auth{"Login, OAuth, or data error?"}
+  Worker -- Yes --> Provider{"Provider, shell, or browser error?"}
+  Provider -- Yes --> Agents["Agents, Shells, Terminals & Browsers"]
+  Provider -- No --> Artifact{"Artifact or HTML preview error?"}
+  Artifact -- Yes --> Artifacts["Artifacts & HTML Previews"]
+  Artifact -- No --> Auth{"Login, OAuth, or data error?"}
   Auth -- Yes --> AuthData["Auth, OAuth Apps & Data Recovery"]
   Auth -- No --> Debug["Re-run with --log-level debug"]
 
   click Install "/docs/reference/troubleshooting/install-and-desktop/"
   click Network "/docs/reference/troubleshooting/workers-and-network/"
   click Agents "/docs/reference/troubleshooting/agents-and-terminals/"
+  click Artifacts "/docs/reference/troubleshooting/artifacts/"
   click AuthData "/docs/reference/troubleshooting/auth-and-data/"
 ```
 
@@ -65,7 +68,7 @@ Run these three commands first to narrow down the failing layer:
 | Worker fails with `HTTP 426` or idle EOF behind a proxy | `leapmux daemon worker logs -f` | [Worker fails through a reverse proxy](/docs/reference/troubleshooting/workers-and-network/#worker-fails-through-a-reverse-proxy) |
 | Worker reconnect loops on `HTTP 401` or `403` | `leapmux daemon worker status` | [Repeated HTTP 401 or 403 on reconnect](/docs/reference/troubleshooting/workers-and-network/#repeated-http-401-or-403-on-reconnect) |
 | Hub refuses Worker public keys or keypair is unusable | `leapmux daemon worker deregister` | [Hub refused Worker public keys](/docs/reference/troubleshooting/workers-and-network/#hub-refused-worker-public-keys) |
-| Sidebar shows Worker disconnected while Hub shows online | Open an agent or terminal on that Worker | [Sidebar shows Worker disconnected](/docs/reference/troubleshooting/workers-and-network/#sidebar-shows-worker-disconnected) |
+| Sidebar shows Worker disconnected while Hub shows online | Click **Refresh status** or check `leapmux worker list` | [Sidebar shows Worker disconnected](/docs/reference/troubleshooting/workers-and-network/#sidebar-shows-worker-disconnected) |
 | **"Worker public key changed"** dialog or CLI pin abort | `leapmux worker pins list` | [Worker public key changed](/docs/reference/troubleshooting/workers-and-network/#worker-public-key-changed) |
 | **"SSH host key changed"** refusal dialog or CLI error | Verify fingerprint out of band, then `ssh-keygen -R` on gateway | [SSH host key changed](/docs/reference/troubleshooting/workers-and-network/#ssh-host-key-changed) |
 | SSH host fails with `AUTH_FAILED`, `UNSUPPORTED_PLATFORM`, `noexec`, or no gateway | `leapmux ssh test <target>` | [SSH hosts and gateways](/docs/reference/troubleshooting/workers-and-network/#ssh-hosts-and-gateways) |
@@ -77,7 +80,11 @@ Run these three commands first to narrow down the failing layer:
 | Changing a setting restarts the agent | Wait for restart to complete | [Setting change restarts the agent](/docs/reference/troubleshooting/agents-and-terminals/#setting-change-restarts-the-agent) |
 | `leapmux` inside a tab says `no hub selected` | `env \| grep LEAPMUX_CONTROL` | [CLI inside a tab cannot find the Hub](/docs/reference/troubleshooting/agents-and-terminals/#cli-inside-a-tab-cannot-find-the-hub) |
 | Terminal stops accepting input and offers restart | Press **Enter** in the terminal | [Terminal exited and offers a restart](/docs/reference/troubleshooting/agents-and-terminals/#terminal-exited-and-offers-a-restart) |
-| Expected shell missing in **New terminal** | `leapmux terminal shells` | [Expected shell missing in New terminal](/docs/reference/troubleshooting/agents-and-terminals/#expected-shell-missing-in-new-terminal) |
+| Expected shell missing in **Terminal launcher** | `leapmux terminal shells` | [Expected shell missing in Terminal launcher](/docs/reference/troubleshooting/agents-and-terminals/#expected-shell-missing-in-new-terminal) |
+| Agent cannot publish an artifact | Check `LEAPMUX_CONTROL_SOCK` and run `leapmux artifact --help` | [Agent cannot publish an artifact](/docs/reference/troubleshooting/artifacts/#agent-cannot-publish-an-artifact) |
+| Artifact table shows a CSV or TSV error | Check header, field count, and quoting in the reported row | [Table shows a CSV or TSV error](/docs/reference/troubleshooting/artifacts/#table-shows-a-csv-or-tsv-error) |
+| Artifact revision link fails to open or **Message** is unavailable | Sign in as the Worker owner and check the saved viewer | [Revision link fails to open](/docs/reference/troubleshooting/artifacts/#revision-link-fails-to-open) |
+| HTML artifact stays static or **Run preview** fails | Read the diagnostic message near **Preview** | [HTML stays static or Run preview fails](/docs/reference/troubleshooting/artifacts/#html-stays-static-or-run-preview-fails) |
 | Redirected to `/setup` or `"Sign-up disabled"` | `leapmux admin settings get signup_enabled` | [Redirected to /setup](/docs/reference/troubleshooting/auth-and-data/#redirected-to-setup) |
 | Invalid credentials, passkey failure, or email verification block | `leapmux admin user reset-password <user>` | [Invalid username or password](/docs/reference/troubleshooting/auth-and-data/#invalid-username-or-password) |
 | OAuth sign-in fails or provider button is hidden | `leapmux admin idp list` | [OAuth sign-in fails or provider is hidden](/docs/reference/troubleshooting/auth-and-data/#oauth-sign-in-fails-or-provider-is-hidden) |
@@ -92,6 +99,7 @@ Run these three commands first to narrow down the failing layer:
   {{< card link="/docs/reference/troubleshooting/workers-and-network/" title="Workers & Network" icon="chip" subtitle="Worker registration, offline Workers, TOFU key mismatches, reverse proxies, and WebSockets." >}}
   {{< card link="/docs/reference/troubleshooting/agents-and-terminals/" title="Agents & Terminals" icon="terminal" subtitle="Missing providers, startup errors, setting restarts, shells, and in-tab CLI setup." >}}
   {{< card link="/docs/reference/troubleshooting/auth-and-data/" title="Auth, OAuth Apps & Data" icon="lock-closed" subtitle="Login, passkeys, OAuth sign-in, connected app errors, step-up, and database/key recovery." >}}
+  {{< card link="/docs/reference/troubleshooting/artifacts/" title="Artifacts and HTML Previews" icon="chart-bar" subtitle="Artifact publication, CSV/TSV parsing, revision links, HTML preview limits, and Git downloads." >}}
 {{< /cards >}}
 
 ## Still stuck?

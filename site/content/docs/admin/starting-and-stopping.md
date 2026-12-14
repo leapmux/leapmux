@@ -141,17 +141,35 @@ Each start writes a log file under `<state-dir>/logs/` (default `~/.local/state/
 
 ## Stop, restart, and remove the service
 
+Each managed service moves through these lifecycle states:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Unconfigured
+    Unconfigured --> EnabledStopped: enable
+    Unconfigured --> Starting: start
+    EnabledStopped --> Starting: start / login or boot
+    Starting --> Running: ready
+    Starting --> Failed: startup error
+    Running --> Stopping: stop / restart
+    Stopping --> EnabledStopped: stopped
+    EnabledStopped --> Unconfigured: disable (keeps data_dir and state_dir)
+    Failed --> Starting: restart
+```
+
 ```bash
 leapmux daemon solo stop       # Stop now; service still runs at next login or boot.
 leapmux daemon solo restart    # Stop, then start again.
 leapmux daemon solo disable    # Remove the service (must be stopped first).
 ```
 
-`disable` keeps the data directory (databases, Worker credentials, and logs). To remove an instance completely, run `stop`, then `disable`, then delete its data directory.
+`disable` keeps both the data directory (databases and Worker credentials) and the state directory (logs, service manifests, and TOFU pins).
 
 {{< callout type="warning" >}}
 Deleting a data directory permanently destroys that instance's data — a Hub's database and `encryption.key`, or a Worker's credentials and agent/terminal history. Deregister a standalone Worker before deleting its data directory so the Hub forgets it; see [Deregistering a Worker](/docs/admin/managing-workers/#deregistering-a-worker).
 {{< /callout >}}
+
+To remove an instance completely, run `stop`, then `disable`, then delete its data directory (`~/.local/share/leapmux/<mode>`) and state directory (`~/.local/state/leapmux/<mode>`).
 
 ## Change service configuration
 

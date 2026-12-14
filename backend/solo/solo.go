@@ -1447,7 +1447,7 @@ func loadOrCreateWorkerState(ctx context.Context, server workerRegistrar, lease 
 // ones the Hub pinned. Every other saved state takes the one path of
 // discardSavedState.
 //
-// An error fails the launch and keeps state.json, so the next launch can retry.
+// An error fails the launch and keeps credentials.json, so the next launch can retry.
 // A transient store failure takes this path, and so does a failed retire.
 func reuseSavedWorkerState(ctx context.Context, server workerRegistrar, statePath string) (*soloState, *noiseutil.CompositeKeypair, error) {
 	data, err := os.ReadFile(statePath)
@@ -1555,7 +1555,7 @@ func reuseSavedWorkerState(ctx context.Context, server workerRegistrar, statePat
 // file aside.
 //
 // The order matters. A retire that fails is a store error, which must fail the
-// launch and leave state.json in place, so the next launch can retry. A file that
+// launch and leave credentials.json in place, so the next launch can retry. A file that
 // is unreadable or that lacks the worker ID identifies no row, and neither does a
 // saved ID that the store does not know, so such a caller passes an empty rowID.
 func discardSavedState(ctx context.Context, server workerRegistrar, statePath string, data []byte, rowID string) error {

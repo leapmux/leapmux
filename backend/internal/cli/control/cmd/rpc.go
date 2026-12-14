@@ -44,7 +44,7 @@ func rpcAllowsTemporarySsh(inv *cli.Invocation) (bool, bool) {
 func newRPCCommand() *cobra.Command {
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:              "rpc <procedure> [request]",
-		Short:            "Call one procedure of the hub or of a Worker with a request in protobuf JSON",
+		Short:            "Call one procedure of the Hub or of a Worker with a request in protobuf JSON",
 		Mutates:          true,
 		QuietUnsupported: true,
 		Long:             rpcLong(),
@@ -74,7 +74,7 @@ func rpcLong() string {
 		relayed = append(relayed, "  - "+strings.TrimPrefix(path, "/"))
 	}
 	slices.Sort(relayed)
-	return `Call one procedure of the hub or of a Worker, and print its response. Use it
+	return `Call one procedure of the Hub or of a Worker, and print its response. Use it
 for a call that no other command makes.
 
 The request is protobuf JSON: the second argument, "-" to read it from
@@ -89,7 +89,7 @@ service applies its own authorization and validation. Check what the
 procedure does before calling one that changes state.
 
 The procedures are the methods of the services in proto/leapmux/v1. A
-procedure of a hub service runs on the hub. A procedure of a Worker service
+procedure of a Hub service runs on the Hub. A procedure of a Worker service
 needs --worker, the Worker that serves the call. A procedure that streams
 does not run here. "leapmux events" prints the events of agents and
 terminals, and "leapmux agent messages --follow" prints the messages

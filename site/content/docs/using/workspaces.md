@@ -65,10 +65,13 @@ Create custom sidebar sections from any section’s `⋯` menu, and double-click
 
 {{< screenshot src="sidebar-workspaces" alt="LeapMux left sidebar showing workspaces, git worktree branch groups, Claude Code, Codex, and Antigravity tabs, Archived section, and connected Workers" caption="The left sidebar groups workspaces into collapsible sections and organizes each workspace's tabs by repository and git branch." >}}
 
-The left sidebar organizes workspaces into collapsible **sections**. Two default sections always exist:
+The left sidebar organizes workspaces into collapsible **sections**. Three built-in sections structure your active work:
 
+- **Needs attention** — appears automatically above **In progress** whenever any active workspace has an agent waiting on a permission/question/plan prompt, an error or exited terminal, or a completed root turn (and hides again once everything is addressed). Click any item to jump straight to that tab across workspaces, dismiss completed items individually or with **Clear done**, or press `⇧⌘A` / `Ctrl+Shift+A` to cycle through tabs needing attention.
 - **In progress** — expanded by default; holds new workspaces unless you create them in a custom section.
 - **Archived** — collapsed by default; holds read-only archived workspaces.
+
+Inside each workspace, the sidebar groups root tabs under uniform **Place** headers — git checkouts (`<repo> / <branch>`), non-git folders (`~/dir`), standalone viewers (**Viewers**), and pending or offline tabs. Every checkout header carries branch actions and the **Repository** menu directly; workspace-wide **Collapse all groups** and **Expand all groups** live in the workspace menu.
 
 Click any section header to collapse or expand it. Collapse state persists across reloads.
 
@@ -130,17 +133,17 @@ Open a workspace row's **`⋯`** context menu (or right-click the row) to manage
 
 Archiving freezes a workspace as a read-only record without deleting its transcripts or layout:
 
-- **Processes stop cleanly.** Archiving pauses agent input queues, cancels in-flight startups, stops every running agent and terminal process in that workspace, and closes any [Quake terminal](/docs/using/terminals/#quake-mode-terminal) whose working directory has no remaining active tabs in other workspaces.
+- **Processes stop cleanly.** Archiving pauses agent input queues, cancels in-flight startups, stops every running agent and terminal process in that workspace, and closes any [Quake terminal](/docs/using/terminals/#quake-terminal) whose working directory has no remaining active tabs in other workspaces.
 - **Read-only view.** While archived, you can inspect transcripts and layouts, but you cannot rename the workspace, open or close tabs, change branches, or edit the layout.
 - **Unarchiving.** Choose **Unarchive** (or **Unarchive all** from the **Archived** section menu) to return the workspace to **In progress**, re-enable editing, and let its agents resume.
 
 ### Deleting a workspace
 
-Confirming **Delete** removes the workspace, its pins and its tabs. An offline Worker retires its tabs when it reconnects. Linked checkouts and Scratch folders stay on disk. Use the reviewed [worktree deletion](/docs/using/worktrees-and-branches/#deleting-a-branch-or-worktree) action to remove a checkout.
-
 {{< callout type="warning" >}}
-Deletion is permanent and cannot be undone. Use **Archive** when you want to stop running processes while keeping transcripts and layout history intact.
+Deleting a workspace permanently removes the workspace, its pins, and its tabs, and cannot be undone. Use **Archive** when you want to stop running processes while keeping transcripts and layout history intact.
 {{< /callout >}}
+
+Confirming **Delete** removes the workspace, its pins, and its tabs. An offline Worker retires its tabs when it reconnects. Linked checkouts and Scratch folders stay on disk; use the reviewed [worktree deletion](/docs/using/worktrees-and-branches/#deleting-a-branch-or-worktree) action to remove a checkout.
 
 ## Switching workspaces
 
