@@ -138,3 +138,8 @@ func transcriptMessages(sink *agenttest.Sink) []agenttest.Message {
 	}
 	return filtered
 }
+
+func (a *Agent) applyBackgroundTasks(state *cascadeState, patch *backgroundTasksPatch, firstOnAttempt bool) error {
+	removed := a.applyBackgroundTasksPatch(state, patch, firstOnAttempt)
+	return a.finishRemovedBackgroundTasks(state, removed)
+}

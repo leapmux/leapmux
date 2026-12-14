@@ -71,7 +71,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	resumeID := opts.Session.ResumeID()
 	sessionID := resumeID
 	if sessionID == "" {
-		sessionID, err = a.rpc.startCascade(ctx, a.launchDirs())
+		sessionID, err = a.rpc.startCascade(ctx, a.workspaces)
 		if err != nil {
 			return nil, fail("session", err)
 		}
@@ -154,7 +154,6 @@ func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.Prov
 		a.model = agent.DefaultModelSentinel
 	}
 	a.effort = opts.Effort()
-	a.additionalDirs = slices.Clone(opts.AdditionalDirs)
 	a.workspaces = resolveWorkspaces(opts.WorkingDir, opts.AdditionalDirs)
 	a.streamCtx, a.streamCancel = context.WithCancel(ctx)
 	if err := a.StartCmd(); err != nil {
@@ -302,15 +301,6 @@ func (a *Agent) pendingStartupCascadeLocked(root *cascadeState) (*cascadeState, 
 	return nil, nil
 }
 
-func (a *Agent) launchDirs() []string {
-	dirs := make([]string, 0, 1+len(a.additionalDirs))
-	if a.workingDir != "" {
-		dirs = append(dirs, a.workingDir)
-	}
-	dirs = append(dirs, a.additionalDirs...)
-	return dirs
-}
-
 func resolveWorkspaces(workingDir string, additionalDirs []string) []string {
 	roots := make([]string, 0, 1+len(additionalDirs))
 	seen := make(map[string]struct{}, 1+len(additionalDirs))
@@ -320,6 +310,9 @@ func resolveWorkspaces(workingDir string, additionalDirs []string) []string {
 		}
 		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 			dir = resolved
+		}
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
 		}
 		if _, dup := seen[dir]; dup {
 			return

@@ -495,19 +495,26 @@ func resolveWithinDirectory(base, target string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resolvedBase, err := filepath.EvalSymlinks(base)
-	if err != nil {
-		return "", err
-	}
-	resolvedBase, err = filepath.Abs(resolvedBase)
-	if err != nil {
-		return "", err
-	}
-	relative, err := filepath.Rel(resolvedBase, resolved)
-	if err != nil || relative == "." || !filepath.IsLocal(relative) {
+	if !resolvedPathWithinDirectory(base, resolved) {
 		return "", fmt.Errorf("path %q is outside %q", target, base)
 	}
 	return resolved, nil
+}
+
+func resolvedPathWithinDirectory(base, resolvedTarget string) bool {
+	if base == "" {
+		return false
+	}
+	resolvedBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return false
+	}
+	resolvedBase, err = filepath.Abs(resolvedBase)
+	if err != nil {
+		return false
+	}
+	relative, err := filepath.Rel(resolvedBase, resolvedTarget)
+	return err == nil && relative != "." && filepath.IsLocal(relative)
 }
 
 func pathWithinWorkspace(workspace, target string) bool {
@@ -516,8 +523,15 @@ func pathWithinWorkspace(workspace, target string) bool {
 }
 
 func pathWithinAnyWorkspace(workspaces []string, target string) bool {
+	if target == "" || len(workspaces) == 0 {
+		return false
+	}
+	resolved, err := resolveExistingPath(target)
+	if err != nil {
+		return false
+	}
 	for _, workspace := range workspaces {
-		if pathWithinWorkspace(workspace, target) {
+		if resolvedPathWithinDirectory(workspace, resolved) {
 			return true
 		}
 	}

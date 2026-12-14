@@ -36,6 +36,7 @@ type reservedMessageSlot struct {
 type agentEphemeralState struct {
 	restarting                  bool
 	activeTurnSteerable         bool
+	wakeupPending               bool
 	activeInputID               string
 	bypassBackgroundWorkInputID string
 	editItemID                  string
@@ -44,7 +45,7 @@ type agentEphemeralState struct {
 }
 
 func (e agentEphemeralState) isZero() bool {
-	return !e.restarting && !e.activeTurnSteerable && e.activeInputID == "" &&
+	return !e.restarting && !e.activeTurnSteerable && !e.wakeupPending && e.activeInputID == "" &&
 		e.bypassBackgroundWorkInputID == "" && e.editItemID == "" && e.editOwner == "" &&
 		len(e.reservedRows) == 0
 }
@@ -1185,6 +1186,7 @@ func (s *Store) finishPlannedRestart(ctx context.Context, agentID string, oldTur
 	}
 	q.staged.restarting = false
 	q.staged.bypassBackgroundWorkInputID = ""
+	q.staged.wakeupPending = false
 	if !nextActive {
 		q.staged.activeTurnSteerable = false
 		q.staged.activeInputID = ""
@@ -1331,6 +1333,7 @@ func (s *Store) RefreshForBackgroundWork(ctx context.Context, agentID string) (S
 	if err != nil {
 		return Snapshot{}, false, err
 	}
+	active = active || s.cloneEphemeral(agentID).wakeupPending
 	if lastActive, known := s.lastBackgroundWork(agentID); known && lastActive == active {
 		snapshot, err := s.Snapshot(ctx, agentID)
 		return snapshot, false, err
@@ -1352,6 +1355,7 @@ func (s *Store) RefreshForBackgroundWork(ctx context.Context, agentID string) (S
 	if err != nil {
 		return Snapshot{}, false, err
 	}
+	active = active || q.staged.wakeupPending
 	if lastActive, known := s.lastBackgroundWork(agentID); known && lastActive == active {
 		snapshot, err := q.snapshot(ctx)
 		return snapshot, false, err
@@ -1687,7 +1691,7 @@ func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now ti
 	if err != nil {
 		return dispatchGate{}, err
 	}
-	gate.ActiveBackgroundWork = activeBackgroundWork
+	gate.ActiveBackgroundWork = activeBackgroundWork || (ephem != nil && ephem.wakeupPending)
 	if !headFound {
 		return gate, nil
 	}
@@ -1898,6 +1902,7 @@ func (q *queueTx) reservePreparedItem(
 	if !requireActive {
 		stateUpdate = `UPDATE agent_input_queue_state SET active_turn = 1, revision = revision + 1, updated_at = ? WHERE agent_id = ?`
 		q.staged.activeTurnSteerable = false
+		q.staged.wakeupPending = false
 		q.staged.activeInputID = item.ID
 	}
 	if _, err := q.tx.ExecContext(ctx, stateUpdate, timefmt.Format(q.now), q.agentID); err != nil {
@@ -2646,6 +2651,7 @@ func (s *Store) FailDispatch(ctx context.Context, agentID, inputID string, deliv
 func replacePauseAndEndTurn(ctx context.Context, tx *sql.Tx, agentID string, reason leapmuxv1.AgentInputQueuePauseReason, owner pauseOwner, staged *agentEphemeralState, now time.Time) error {
 	if staged != nil {
 		staged.activeTurnSteerable = false
+		staged.wakeupPending = false
 		staged.activeInputID = ""
 		staged.bypassBackgroundWorkInputID = ""
 	}
@@ -2662,7 +2668,7 @@ func replacePauseAndEndTurn(ctx context.Context, tx *sql.Tx, agentID string, rea
 // The Boolean reports whether the durable state changed.
 // An unchanged report leaves the revision unchanged.
 func (s *Store) TurnEnded(ctx context.Context, agentID string, requeueUnechoed bool) (Snapshot, bool, error) {
-	return s.setTurnState(ctx, agentID, false, false, requeueUnechoed)
+	return s.setTurnState(ctx, agentID, agent.TurnState{}, requeueUnechoed)
 }
 
 // TurnStarted records the provider's active turn and steering availability.
@@ -2671,7 +2677,7 @@ func (s *Store) TurnEnded(ctx context.Context, agentID string, requeueUnechoed b
 //
 // The Boolean reports whether the durable state moved. See TurnEnded.
 func (s *Store) TurnStarted(ctx context.Context, agentID string, steerable bool) (Snapshot, bool, error) {
-	return s.setTurnState(ctx, agentID, true, steerable, false)
+	return s.setTurnState(ctx, agentID, agent.TurnState{Active: true, Steerable: steerable}, false)
 }
 
 // AbandonUnownedTurn clears a turn that no dispatch owns. A process boundary
@@ -2696,8 +2702,9 @@ func (s *Store) AbandonUnownedTurn(ctx context.Context, agentID string) (Snapsho
 		if staged.activeInputID != "" {
 			return "", nil, true
 		}
-		ephemChanged := staged.activeTurnSteerable
+		ephemChanged := staged.activeTurnSteerable || staged.wakeupPending
 		staged.activeTurnSteerable = false
+		staged.wakeupPending = false
 		return `UPDATE agent_input_queue_state SET active_turn = 0, revision = revision + 1, updated_at = ? WHERE agent_id = ? AND (active_turn = 1 OR ?)`,
 			[]any{timefmt.Format(now), agentID, ephemChanged}, false
 	})
@@ -2706,22 +2713,24 @@ func (s *Store) AbandonUnownedTurn(ctx context.Context, agentID string) (Snapsho
 // setTurnState records the provider's turn state and clears provisional dispatch ownership.
 // Accept then keeps this report instead of replacing it with the dispatch result.
 // After ownership clears, a repeated report leaves the revision unchanged.
-func (s *Store) setTurnState(ctx context.Context, agentID string, active, steerable, requeueUnechoed bool) (Snapshot, bool, error) {
-	return s.execTurnState(ctx, agentID, !active && requeueUnechoed, func(staged *agentEphemeralState, wasActive bool, now time.Time) (string, []any, bool) {
-		if active {
-			ephemChanged := staged.activeTurnSteerable != steerable || staged.activeInputID != ""
+func (s *Store) setTurnState(ctx context.Context, agentID string, state agent.TurnState, requeueUnechoed bool) (Snapshot, bool, error) {
+	return s.execTurnState(ctx, agentID, !state.Active && requeueUnechoed, func(staged *agentEphemeralState, wasActive bool, now time.Time) (string, []any, bool) {
+		if state.Active {
+			ephemChanged := staged.activeTurnSteerable != state.Steerable || staged.wakeupPending || staged.activeInputID != ""
 			// Starting a new turn from idle invalidates any bypass recorded for a prior turn.
 			if !wasActive && staged.bypassBackgroundWorkInputID != "" {
 				staged.bypassBackgroundWorkInputID = ""
 				ephemChanged = true
 			}
-			staged.activeTurnSteerable = steerable
+			staged.activeTurnSteerable = state.Steerable
+			staged.wakeupPending = false
 			staged.activeInputID = ""
 			return `UPDATE agent_input_queue_state SET active_turn = 1, revision = revision + 1, updated_at = ? WHERE agent_id = ? AND (active_turn = 0 OR ?)`,
 				[]any{timefmt.Format(now), agentID, ephemChanged}, false
 		}
-		ephemChanged := staged.activeTurnSteerable || staged.activeInputID != ""
+		ephemChanged := staged.activeTurnSteerable || staged.wakeupPending != state.WakeupPending || staged.activeInputID != ""
 		staged.activeTurnSteerable = false
+		staged.wakeupPending = state.WakeupPending
 		staged.activeInputID = ""
 		return `UPDATE agent_input_queue_state SET active_turn = 0, revision = revision + 1, updated_at = ? WHERE agent_id = ? AND (active_turn = 1 OR ?)`,
 			[]any{timefmt.Format(now), agentID, ephemChanged}, false
@@ -2802,10 +2811,11 @@ func (s *Store) Pause(ctx context.Context, agentID string, reason leapmuxv1.Agen
 //
 // The result reports whether the row changed.
 func pauseAndEndTurn(ctx context.Context, tx *sql.Tx, agentID string, reason leapmuxv1.AgentInputQueuePauseReason, owner pauseOwner, staged *agentEphemeralState, now time.Time) (sql.Result, error) {
-	hadBypass := false
+	hadEphemeral := false
 	if staged != nil {
-		hadBypass = staged.bypassBackgroundWorkInputID != ""
+		hadEphemeral = staged.bypassBackgroundWorkInputID != "" || staged.wakeupPending
 		staged.activeTurnSteerable = false
+		staged.wakeupPending = false
 		staged.activeInputID = ""
 		staged.bypassBackgroundWorkInputID = ""
 	}
@@ -2816,7 +2826,7 @@ func pauseAndEndTurn(ctx context.Context, tx *sql.Tx, agentID string, reason lea
 			pause_owner = CASE WHEN pause_reason IS NULL OR pause_owner = ? THEN ? ELSE pause_owner END,
 			revision = revision + 1, updated_at = ?
 		WHERE agent_id = ? AND (active_turn = 1 OR pause_reason IS NULL OR pause_owner = ? OR ?)`,
-		pauseOwnerPlannedRestart, reason, pauseOwnerPlannedRestart, owner, timefmt.Format(now), agentID, pauseOwnerPlannedRestart, hadBypass)
+		pauseOwnerPlannedRestart, reason, pauseOwnerPlannedRestart, owner, timefmt.Format(now), agentID, pauseOwnerPlannedRestart, hadEphemeral)
 }
 
 // resumeOwnedPause lifts a pause only when the given cause still owns it.
@@ -2887,6 +2897,7 @@ func (s *Store) Retry(ctx context.Context, agentID, inputID string, confirmUncer
 	}
 	q.staged.setReservedRow(inputID, 0, "")
 	q.staged.activeTurnSteerable = false
+	q.staged.wakeupPending = false
 	q.staged.activeInputID = ""
 	q.staged.bypassBackgroundWorkInputID = ""
 	if _, err := q.tx.ExecContext(ctx, `UPDATE agent_input_queue_state SET active_turn = 0, revision = revision + 1, updated_at = ? WHERE agent_id = ?`, timefmt.Format(q.now), agentID); err != nil {
@@ -3532,12 +3543,12 @@ func loadItemAttachments(ctx context.Context, tx db.DBTX, inputID string) ([]Att
 	return attachments, rows.Err()
 }
 
-func snapshotWithActiveBackgroundWork(ctx context.Context, tx db.DBTX, snapshot Snapshot) (Snapshot, error) {
+func snapshotWithActiveBackgroundWork(ctx context.Context, tx db.DBTX, snapshot Snapshot, ephem *agentEphemeralState) (Snapshot, error) {
 	activeBackgroundWork, err := readActiveBackgroundWork(ctx, tx, snapshot.AgentID)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot.ActiveBackgroundWork = activeBackgroundWork
+	snapshot.ActiveBackgroundWork = activeBackgroundWork || (ephem != nil && ephem.wakeupPending)
 	return snapshot, nil
 }
 
@@ -3576,7 +3587,7 @@ func snapshotTx(ctx context.Context, tx db.DBTX, agentID string, now time.Time, 
 func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now time.Time, ephem *agentEphemeralState, stateRow queueStateRow, found bool, scope creationOwnerScope) (Snapshot, error) {
 	snapshot := Snapshot{AgentID: agentID}
 	if !found {
-		return snapshotWithActiveBackgroundWork(ctx, tx, snapshot)
+		return snapshotWithActiveBackgroundWork(ctx, tx, snapshot, ephem)
 	}
 	snapshot.Revision = uint64(stateRow.revision)
 	snapshot.Paused = stateRow.paused
@@ -3655,7 +3666,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		}
 	}
 	if head < 0 {
-		return snapshotWithActiveBackgroundWork(ctx, tx, snapshot)
+		return snapshotWithActiveBackgroundWork(ctx, tx, snapshot, ephem)
 	}
 	// The snapshot already sorted the head, so the gate reads no rows again.
 	gate, err := readDispatchGateFor(ctx, tx, agentID, now, snapshot.Items[head].OrderingMetadata, true, ephem, scope)

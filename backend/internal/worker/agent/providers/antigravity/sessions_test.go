@@ -109,3 +109,25 @@ func TestAntigravityStoredSessionMatchesIndependentWindowsURI(t *testing.T) {
 	require.Len(t, sessions, 1)
 	assert.Equal(t, "native-drive-session", sessions[0].Handle)
 }
+
+func TestAntigravityStoredSessionsMatchesPrimaryWorkspaceOnly(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	primary := filepath.Join(home, "primary")
+	extra := filepath.Join(home, "extra")
+	require.NoError(t, os.MkdirAll(primary, 0o700))
+	require.NoError(t, os.MkdirAll(extra, 0o700))
+	path := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	agenttest.NewFixtureDB(t, path, antigravitySessionDDL+`
+INSERT INTO conversation_summaries(conversation_id,title,last_modified_time,workspace_uris,last_user_input_time)
+VALUES('multi-dir','Multi-dir session','2026-01-02 03:04:05','["`+fileURI(primary)+`","`+fileURI(extra)+`"]','2026-01-02 03:04:05');`)
+
+	primarySessions, err := antigravityStoredSessions(t.Context(), agent.StoredSessionQuery{HomeDir: home, WorkingDir: primary})
+	require.NoError(t, err)
+	require.Len(t, primarySessions, 1)
+	assert.Equal(t, "multi-dir", primarySessions[0].Handle)
+
+	extraSessions, err := antigravityStoredSessions(t.Context(), agent.StoredSessionQuery{HomeDir: home, WorkingDir: extra})
+	require.NoError(t, err)
+	assert.Empty(t, extraSessions, "sessions with extra as an additional directory must not appear in extra's session picker")
+}

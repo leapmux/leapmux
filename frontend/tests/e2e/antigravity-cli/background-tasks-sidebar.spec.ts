@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
@@ -9,6 +9,7 @@ import { readNativeInputQueue } from '../helpers/nativeInputQueueIdle'
 import { heldToolScript } from '../helpers/nativeLifecycle'
 import { currentNativeAgent, nativeModelContextText } from '../helpers/nativeScenario'
 import { readNativeSidebarSnapshot } from '../helpers/nativeSidebarSnapshot'
+import { isAlive } from '../helpers/processTree'
 import { backgroundBashToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { quotePosixShellArgument, uniqueMarker } from '../helpers/shellArguments'
@@ -54,6 +55,7 @@ antigravityTest('holds a queued message across background shell completion and r
   const wakeupReply = `WAKEUPDONE${marker}`
   const followUpPrompt = `QUEUEDFOLLOWUP${marker}`
   const followUpReply = `FOLLOWUPANSWER${marker}`
+  let pid = 0
 
   await withCleanup(async () => {
     const start = await modelScript.queue(
@@ -70,6 +72,8 @@ antigravityTest('holds a queued message across background shell completion and r
     await modelScript.waitForSteps(start + 2)
     await expect(assistantBubbles(page).filter({ hasText: foregroundReply }).first()).toBeVisible()
     await expect.poll(() => existsSync(startedFile)).toBe(true)
+    pid = Number(readFileSync(startedFile, 'utf8'))
+    expect(Number.isSafeInteger(pid) && pid > 0).toBe(true)
 
     const readQueue = () => readNativeInputQueue(leapmuxServer, agent.id)
     await retryUntilPass(async () => {
@@ -106,5 +110,12 @@ antigravityTest('holds a queued message across background shell completion and r
   }, async () => {
     if (!existsSync(releaseFile))
       writeFileSync(releaseFile, '')
+    if (pid === 0 && existsSync(startedFile)) {
+      const parsed = Number(readFileSync(startedFile, 'utf8'))
+      if (Number.isSafeInteger(parsed) && parsed > 0)
+        pid = parsed
+    }
+    if (pid > 0)
+      await expect.poll(() => isAlive(pid)).toBe(false)
   })
 })

@@ -69,7 +69,6 @@ func TestAntigravityClearContextPreservesAdditionalDirs(t *testing.T) {
 	primary := filepath.Join(t.TempDir(), "primary")
 	extra := filepath.Join(t.TempDir(), "extra dir")
 	a.workingDir = primary
-	a.additionalDirs = []string{extra}
 	a.workspaces = []string{primary, extra}
 
 	var gotURIs []any
@@ -91,11 +90,13 @@ func TestAntigravityClearContextPreservesAdditionalDirs(t *testing.T) {
 			_, _ = w.Write([]byte(`{}`))
 		}
 	})
+	t.Cleanup(func() {
+		a.streamCancel()
+		a.streamWG.Wait()
+	})
 
 	newID, err := a.ClearContext()
 	require.NoError(t, err)
 	assert.Equal(t, "fresh-cascade", newID)
 	assert.Equal(t, []any{fileURI(primary), fileURI(extra)}, gotURIs)
-	a.streamCancel()
-	a.streamWG.Wait()
 }

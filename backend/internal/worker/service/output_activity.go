@@ -70,6 +70,9 @@ type agentActivity struct {
 	// Retirement also reads the flag and retains its ordering token.
 	// setTurnActive keeps root count changes away from a child entry.
 	turnActive bool
+	// wakeupPending records the provider's last accepted SetTurnState.WakeupPending
+	// value while turnActive is false.
+	wakeupPending bool
 	// turnActiveAtomic mirrors turnActive for lock-free span-activity skips.
 	// Every write holds mu via setTurnActiveLocked.
 	turnActiveAtomic atomic.Bool
@@ -509,6 +512,7 @@ func activityStateLocked(st *agentActivity, in activityInputs) leapmuxv1.AgentAc
 	stopped := st.stopRequestedLocked()
 	turnRunning := st.turnActive && !stopped
 	spansRunning := in.hasOpenSpans && !stopped
+	wakeupPending := st.wakeupPending && !stopped
 	// A prompt with neither an active turn nor an open root span behind it does
 	// NOT make the agent wait: a background task can ask for permission after
 	// its agent's turn ended, and what a close would interrupt there is the
@@ -519,7 +523,7 @@ func activityStateLocked(st *agentActivity, in activityInputs) leapmuxv1.AgentAc
 	if len(st.pendingControl) > 0 {
 		return leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE
 	}
-	return idleOrWorking(turnRunning || spansRunning || in.registryWorking || in.activeTasks > 0)
+	return idleOrWorking(turnRunning || spansRunning || wakeupPending || in.registryWorking || in.activeTasks > 0)
 }
 
 // settleCanResumeLocked answers whether a wake can undo the stop this refresh
@@ -1277,7 +1281,7 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 // A child with native turns retains its turn flag and publication token for its queue.
 // Recreating that entry would reset the token and admit an older turn publication.
 func (st *agentActivity) retirableLocked() bool {
-	return !st.turnActive && st.turnSeq == 0 && len(st.pendingControl) == 0 &&
+	return !st.turnActive && !st.wakeupPending && st.turnSeq == 0 && len(st.pendingControl) == 0 &&
 		st.settledToolUses == nil && !st.acceptedTurnEnd && !st.settlePending && st.settleTimer == nil && !st.stopRequestedLocked() && st.controlMutations == 0
 }
 
@@ -1456,17 +1460,20 @@ func (h *OutputHandler) recordTurnActive(agentID, rootAgentID string, state agen
 	st := h.activityFor(agentID, rootAgentID)
 	st.mu.Lock()
 	active := state.Active
+	wakeupPending := !active && state.WakeupPending
 	previous := h.scopeLocked(st, rootAgentID)
 	newSequence := active && state.TurnSequence != 0 && state.TurnSequence != previous.turnSequence
-	changed := st.turnActive != active || newSequence
+	turnChanged := st.turnActive != active || newSequence
+	changed := turnChanged || st.wakeupPending != wakeupPending
 	stopped := st.stopRequestedLocked()
-	if changed {
+	if turnChanged {
 		st.scope = &activityScope{publisher: previous.publisher, turnSequence: state.TurnSequence}
 		st.turnSteerable = false
 	}
 	scope := st.scope
 	st.setTurnActiveLocked(active)
-	if active && (changed || root) {
+	st.wakeupPending = wakeupPending
+	if active && (turnChanged || root) {
 		st.settledToolUses = nil
 		st.acceptedTurnEnd = false
 		st.exitedBeforeSettle = false
@@ -1776,6 +1783,7 @@ func (h *OutputHandler) resetProcessActivity(rootAgentID string, output agent.Ou
 	st := h.activityFor(rootAgentID, rootAgentID)
 	st.mu.Lock()
 	st.setTurnActiveLocked(false)
+	st.wakeupPending = false
 	st.turnSteerable = false
 	st.pendingControl = nil
 	// The exact exiting process can finish before its held settle reaches the

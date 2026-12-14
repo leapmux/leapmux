@@ -576,10 +576,14 @@ func childRowStatus(completion agent.MessageCompletion) bgtask.Status {
 }
 
 func (a *Agent) endTurn(state *cascadeState, completion agent.MessageCompletion) error {
-	return a.endTurnWithTeardown(state, completion, false)
+	return a.endTurnWithTeardown(state, completion, false, false)
 }
 
-func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.MessageCompletion, teardown bool) (err error) {
+func (a *Agent) endTurnWithWakeup(state *cascadeState, completion agent.MessageCompletion, wakeupPending bool) error {
+	return a.endTurnWithTeardown(state, completion, false, wakeupPending)
+}
+
+func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.MessageCompletion, teardown, wakeupPending bool) (err error) {
 	// Only the native idle frame ends a turn with a complete observation.
 	nativeIdle := !teardown && completion == agent.MessageCompletionComplete
 	a.Mu.Lock()
@@ -639,9 +643,7 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 	}
 	a.endManualCompaction(state, compactionOutcome)
 	if state.parent != nil {
-		if teardown {
-			a.closeChildRowNow(state, childRowStatus(completion))
-		} else {
+		if teardown || !wakeupPending {
 			a.closeChildRow(state, childRowStatus(completion))
 		}
 	} else if !a.IsDiscardingOutput() {
@@ -657,7 +659,7 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 		a.Mu.Unlock()
 		return nil
 	}
-	backgroundOpen := len(state.background) > 0 || len(state.deferredBackgroundCloses) > 0
+	backgroundOpen := len(state.background) > 0
 	a.Mu.Unlock()
 	if includeToolSteps {
 		if !backgroundOpen || teardown {
@@ -674,17 +676,19 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 		return nil
 	}
 	state.turnPhase = cascadeTurnIdle
+	state.wakeupPending = !teardown && wakeupPending
 	state.sendInFlight = false
 	state.interrupted = false
 	state.canceledExecutionID = ""
 	state.heldErrorStep = nil
 	state.retryPending = false
+	turnState := agent.TurnState{WakeupPending: state.wakeupPending}
 	seq := a.NextTurnSeq()
 	a.Mu.Unlock()
 	if state.parent != nil {
-		providerkit.PublishSteerableTurnActiveTo(state.sink, false, seq)
+		providerkit.PublishTurnStateTo(state.sink, turnState, seq)
 	} else {
-		providerkit.PublishTurnStateTo(a.sink, agent.TurnState{}, seq)
+		providerkit.PublishTurnStateTo(a.sink, turnState, seq)
 		if a.cascadeCurrent(state) && !a.IsDiscardingOutput() {
 			a.accountRefreshWork.Run("catalog", a.refreshAccountCatalog)
 			a.accountRefreshWork.Run("quota", a.refreshAccountQuota)
@@ -798,7 +802,7 @@ func (a *Agent) fatalCascade(state *cascadeState, streamErr error) {
 		a.fatalStreamErr = streamErr
 	}
 	active := state.turnPhase != cascadeTurnIdle
-	hasOpenState := state.rowOpen || len(state.inputReplies) > 0 || len(state.controls) > 0 || len(state.background) > 0 || len(state.deferredBackgroundCloses) > 0 || hasOpenToolStepsLocked(state)
+	hasOpenState := state.rowOpen || state.wakeupPending || len(state.inputReplies) > 0 || len(state.controls) > 0 || len(state.background) > 0 || hasOpenToolStepsLocked(state)
 	seq := a.NextTurnSeq()
 	state.connectedOnce.Do(func() { close(state.connected) })
 	a.Mu.Unlock()
@@ -844,7 +848,7 @@ func (a *Agent) fatalCascade(state *cascadeState, streamErr error) {
 		if err := a.finishCascadeOutput(state, agent.MessageCompletionError); err != nil {
 			slog.Error("antigravity finish failed child stream", "agent_id", a.AgentID(), "error", err)
 		}
-		a.closeChildRowNow(state, bgtask.StatusFailed)
+		a.closeChildRow(state, bgtask.StatusFailed)
 		providerkit.PublishSteerableTurnActiveTo(state.sink, false, seq)
 	}
 }
@@ -860,7 +864,7 @@ func hasOpenToolStepsLocked(state *cascadeState) bool {
 
 func (a *Agent) closeIdleChildOnUpdate(state *cascadeState) error {
 	a.Mu.Lock()
-	if !a.cascadeInstalledLocked(state) || state.parent == nil || (!state.rowOpen && len(state.inputReplies) == 0) || state.turnPhase != cascadeTurnIdle {
+	if !a.cascadeInstalledLocked(state) || state.parent == nil || state.wakeupPending || (!state.rowOpen && len(state.inputReplies) == 0) || state.turnPhase != cascadeTurnIdle {
 		a.Mu.Unlock()
 		return nil
 	}
@@ -900,29 +904,8 @@ func (a *Agent) closeChildRow(state *cascadeState, status bgtask.Status) {
 		a.Mu.Unlock()
 		return
 	}
-	state.rowOpen = false
-	if holder := a.idleWakeupAncestorLocked(state); holder != nil {
-		holder.deferBackgroundCloseLocked(a.sink, state.id, -1, status)
-		a.Mu.Unlock()
-		return
-	}
 	queue.Append(backgroundTaskCloseWrite(a.sink, state.id, status))
-	a.Mu.Unlock()
-	a.flushBackgroundTaskWrites(queue)
-}
-
-func (a *Agent) closeChildRowNow(state *cascadeState, status bgtask.Status) {
-	queue := a.sink.OutputQueue()
-	a.Mu.Lock()
-	if !state.rowOpen {
-		a.Mu.Unlock()
-		return
-	}
 	state.rowOpen = false
-	for ancestor := state.parent; ancestor != nil; ancestor = ancestor.parent {
-		delete(ancestor.deferredBackgroundCloses, state.id)
-	}
-	queue.Append(backgroundTaskCloseWrite(a.sink, state.id, status))
 	a.Mu.Unlock()
 	a.flushBackgroundTaskWrites(queue)
 }

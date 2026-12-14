@@ -165,7 +165,7 @@ func cascadeConfigForToken(token string, workspaces []string, auto *autoPermissi
 		readGrants = append(readGrants, "read_file("+workspace+")")
 	}
 	defaultGrants := map[string]any{"ask": []string{"write_file(/)"}}
-	effectiveGrants := map[string]any{"allow": slices.Clone(readGrants)}
+	effectiveGrants := map[string]any{}
 	enterprise := map[string]any{"enforceWorkspaceValidation": true}
 	commandPolicy := "CASCADE_COMMANDS_AUTO_EXECUTION_OFF"
 	if auto != nil {
@@ -173,10 +173,10 @@ func cascadeConfigForToken(token string, workspaces []string, auto *autoPermissi
 		// Auto can allow outside-workspace writes before consulting default
 		// grants. This native setting preserves review for outside file access.
 		enterprise["enforceOutsideWorkspaceFileReview"] = true
-		defaultGrants["allow"] = slices.Clone(readGrants)
+		defaultGrants["allow"] = readGrants
 		allow := make([]string, 0, len(workspaces)*2+len(auto.Allow))
-		for _, workspace := range workspaces {
-			allow = append(allow, "read_file("+workspace+")", "write_file("+workspace+")")
+		for i, workspace := range workspaces {
+			allow = append(allow, readGrants[i], "write_file("+workspace+")")
 		}
 		effectiveGrants["allow"] = append(allow, auto.Allow...)
 		if len(auto.Ask) != 0 {
@@ -185,6 +185,8 @@ func cascadeConfigForToken(token string, workspaces []string, auto *autoPermissi
 		if len(auto.Deny) != 0 {
 			effectiveGrants["deny"] = auto.Deny
 		}
+	} else {
+		effectiveGrants["allow"] = readGrants
 	}
 	return map[string]any{
 		"plannerConfig": map[string]any{

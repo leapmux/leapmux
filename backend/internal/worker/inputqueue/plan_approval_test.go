@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/db/dbtest"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/stretchr/testify/require"
@@ -32,7 +33,7 @@ func TestApprovedPlanClearCanReplaceTheTurnThatAwaitsItsApproval(t *testing.T) {
 				Text: "Execute the approved plan.", PrepareContext: tc.clear,
 			})
 			require.NoError(t, err)
-			_, _, err = store.setTurnState(t.Context(), "agent-1", true, false, false)
+			_, _, err = store.setTurnState(t.Context(), "agent-1", agent.TurnState{Active: true}, false)
 			require.NoError(t, err)
 			if tc.approval != leapmuxv1.ControlDeliveryState_CONTROL_DELIVERY_STATE_UNSPECIFIED {
 				err = dbtest.StoreControlResponse(t.Context(), database, db.ControlResponseAnswer{

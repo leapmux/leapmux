@@ -1,7 +1,6 @@
 package antigravity
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,7 +17,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
-	"github.com/leapmux/leapmux/internal/worker/bgtask"
 )
 
 const (
@@ -36,16 +34,15 @@ const (
 // receives live updates through its own HTTP stream.
 type Agent struct {
 	providerkit.JSONRPCProcess
-	sink           agent.ProviderServices
-	rpc            antigravityRPC
-	workingDir     string
-	additionalDirs []string
-	workspaces     []string
-	homeDir        string
-	version        string
-	clock          quartz.Clock
-	agentDir       *agentdir.Dir
-	logPath        string
+	sink       agent.ProviderServices
+	rpc        antigravityRPC
+	workingDir string
+	workspaces []string
+	homeDir    string
+	version    string
+	clock      quartz.Clock
+	agentDir   *agentdir.Dir
+	logPath    string
 
 	streamCtx          context.Context
 	streamCancel       context.CancelFunc
@@ -92,30 +89,31 @@ type cascadeState struct {
 	background   map[string]backgroundTask
 	// Removed tasks stay owned until their close enters the Worker output queue.
 	closingBackground map[string]backgroundTask
-	// deferredBackgroundCloses holds background-task and child-row closes that
-	// arrived while this cascade was idle and not yet fullyIdle. Keeping their
-	// registry rows open holds ActiveBackgroundWork across the gap between task
-	// completion and the language server's reactive wakeup turn.
-	deferredBackgroundCloses map[string]deferredBackgroundClose
+	// unknownOutcomeBackground holds removed tasks whose step was still open
+	// when closed with StatusEndedWithUnknownOutcome so a later split-frame
+	// step completion can refine the registry outcome.
+	unknownOutcomeBackground map[string]backgroundTask
 	controls                 map[int]*antigravityControl
 	planControl              *antigravityControl
 	turnPhase                cascadeTurnPhase
-	fullyIdle                bool
-	sendInFlight             bool
-	inputRequestSeq          uint64
-	heldErrorStep            json.RawMessage
-	interrupted              bool
-	interruptGen             uint64
-	retryPending             bool
-	planPath                 string
-	contextWindow            int64
-	contextTokens            int64
-	rowOpen                  bool
-	closed                   bool
-	connectErr               error
-	streamDone               chan struct{}
-	connected                chan struct{}
-	connectedOnce            sync.Once
+	// wakeupPending reports whether this idle cascade currently holds
+	// TurnState.WakeupPending because the server reported fullyIdle == false.
+	wakeupPending   bool
+	sendInFlight    bool
+	inputRequestSeq uint64
+	heldErrorStep   json.RawMessage
+	interrupted     bool
+	interruptGen    uint64
+	retryPending    bool
+	planPath        string
+	contextWindow   int64
+	contextTokens   int64
+	rowOpen         bool
+	closed          bool
+	connectErr      error
+	streamDone      chan struct{}
+	connected       chan struct{}
+	connectedOnce   sync.Once
 
 	// A native /compact input starts progress. Its checkpoint carries the same execution ID.
 	manualCompactionExecutionID *string
@@ -267,13 +265,6 @@ type backgroundTask struct {
 	workflow bool
 }
 
-type deferredBackgroundClose struct {
-	sink      agent.ProviderServices
-	rowKey    string
-	stepIndex int
-	status    bgtask.Status
-}
-
 var (
 	_ agent.Agent            = (*Agent)(nil)
 	_ agent.InputSteerer     = (*Agent)(nil)
@@ -310,7 +301,7 @@ func newCascadeState(id string, sink agent.ProviderServices, generation uint64, 
 		id: id, sink: sink, generation: generation, stored: stored,
 		steps: map[int]*stepState{}, turnSteps: map[int]struct{}{}, childKeys: map[string]*childKey{},
 		background: map[string]backgroundTask{}, closingBackground: map[string]backgroundTask{},
-		deferredBackgroundCloses: map[string]deferredBackgroundClose{}, controls: map[int]*antigravityControl{},
+		unknownOutcomeBackground: map[string]backgroundTask{}, controls: map[int]*antigravityControl{},
 		connected: make(chan struct{}),
 	}
 }
@@ -517,21 +508,11 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 		}
 	}
 	var start *cascadeTurnStart
-	flushDeferred := false
-	switch update.Status {
-	case cascadeStatusRunning, cascadeStatusBusy:
-		state.fullyIdle = false
+	if update.Status == cascadeStatusRunning || update.Status == cascadeStatusBusy {
 		start = a.beginTurnLocked(state, queue)
-		flushDeferred = len(state.deferredBackgroundCloses) > 0
-	case cascadeStatusIdle:
-		state.fullyIdle = update.FullyIdle
-		flushDeferred = update.FullyIdle && len(state.deferredBackgroundCloses) > 0
 	}
 	a.Mu.Unlock()
 	a.publishTurnStart(start)
-	if flushDeferred {
-		a.flushDeferredBackgroundCloses(state)
-	}
 
 	removedBackground := a.applyBackgroundTasksPatch(state, update.BackgroundTasks, firstOnAttempt)
 
@@ -608,44 +589,50 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 	if update.ContextWindowUsage != nil {
 		a.publishContextUsage(state, update.ContextWindowUsage)
 	}
-	if !a.acceptsCascadeUpdate(state) {
-		return nil
-	}
-	// Open newly registered children before an idle frame ends the turn so their
-	// running registry rows hold ActiveBackgroundWork before ActiveTurn clears.
-	// A cascade that retired still opens children that its last frame registered.
-	a.ensureChildren(state)
-	if update.Status == cascadeStatusIdle {
-		a.Mu.Lock()
-		canEnd := a.cascadeCurrentLocked(state) && (update.FullyIdle || a.hasActiveBackgroundHoldLocked(state))
-		a.Mu.Unlock()
-		if canEnd {
-			if err := a.endTurn(state, agent.MessageCompletionComplete); err != nil {
+	if a.acceptsCascadeUpdate(state) {
+		if update.Status == cascadeStatusIdle {
+			wakeupPending := !update.FullyIdle
+			if err := a.endTurnWithWakeup(state, agent.MessageCompletionComplete, wakeupPending); err != nil {
 				return err
 			}
+			a.syncIdleWakeupPending(state, wakeupPending)
 			if err := a.closeIdleChildOnUpdate(state); err != nil {
 				return err
 			}
-		}
-		if update.FullyIdle {
-			a.flushDeferredBackgroundCloses(state)
-		}
-		// The idle frame ends whatever execution its metadata states. A later
-		// frame that repeats the metadata must not mark a step that the idle
-		// cascade persists, such as the end of a background task.
-		a.Mu.Lock()
-		if canEnd {
+			// The idle frame ends whatever execution its metadata states. A later
+			// frame that repeats the metadata must not mark a step that the idle
+			// cascade persists, such as the end of a background task.
+			a.Mu.Lock()
 			state.canceledExecutionID = ""
-		}
-		var retire context.CancelFunc
-		if state.retireAtIdle {
-			retire = state.retireLocked()
-		}
-		a.Mu.Unlock()
-		if retire != nil {
-			retire()
+			var retire context.CancelFunc
+			if state.retireAtIdle {
+				retire = state.retireLocked()
+			}
+			a.Mu.Unlock()
+			if retire != nil {
+				retire()
+			}
+		} else if update.Status == "" && update.FullyIdle {
+			a.syncIdleWakeupPending(state, false)
+			if err := a.closeIdleChildOnUpdate(state); err != nil {
+				return err
+			}
+			a.Mu.Lock()
+			var retire context.CancelFunc
+			if state.retireAtIdle {
+				retire = state.retireLocked()
+			}
+			a.Mu.Unlock()
+			if retire != nil {
+				retire()
+			}
 		}
 	}
+	// A cascade that retired, here or through a kill that landed during this
+	// frame, still opens the children that the frame registered: a swarm
+	// worker that its coordinator killed can add a helper in its last frame,
+	// and the helper outlives the worker (opensChildrenLocked).
+	a.ensureChildren(state)
 	a.Mu.Lock()
 	if a.cascadeCurrentLocked(state) && !state.closed && state.connectErr == nil {
 		state.connectedOnce.Do(func() { close(state.connected) })
@@ -709,21 +696,14 @@ func (a *Agent) beginTurnLocked(state *cascadeState, queue *agent.OutputQueue) *
 		return nil
 	}
 	state.turnPhase = cascadeTurnActive
-	state.fullyIdle = false
+	state.wakeupPending = false
 	state.sendInFlight = false
 	state.interrupted = false
 	state.planPath = ""
 	state.turnSteps = map[int]struct{}{}
 	start := &cascadeTurnStart{state: state, seq: a.NextTurnSeq()}
 	if state.parent != nil {
-		wasDeferred := false
-		for ancestor := state.parent; ancestor != nil; ancestor = ancestor.parent {
-			if _, ok := ancestor.deferredBackgroundCloses[state.id]; ok {
-				delete(ancestor.deferredBackgroundCloses, state.id)
-				wasDeferred = true
-			}
-		}
-		if !state.rowOpen && !wasDeferred {
+		if !state.rowOpen {
 			sink, rowKey := a.sink, state.id
 			start.revival = queue.Append(agent.OutputWrite{
 				ScopeID: rowKey, RetainedBytes: len(rowKey), Label: "revive an Antigravity subagent",
@@ -751,95 +731,36 @@ func (a *Agent) publishTurnStart(start *cascadeTurnStart) {
 		return
 	}
 	snapshot := a.turnStateLocked(state)
-	hasDeferred := len(state.deferredBackgroundCloses) > 0
 	a.Mu.Unlock()
 	providerkit.PublishTurnStateTo(state.sink, snapshot, start.seq)
-	if hasDeferred {
-		a.flushDeferredBackgroundCloses(state)
-	}
 	if state.parent == nil && a.acceptsCascadeUpdate(state) {
 		a.sink.ReportProgress(agent.ResetModelProgress())
 	}
 }
 
-func (state *cascadeState) awaitsWakeupLocked() bool {
-	return state.seenUpdate && state.turnPhase == cascadeTurnIdle && !state.fullyIdle
-}
-
-func (state *cascadeState) deferBackgroundCloseLocked(sink agent.ProviderServices, rowKey string, stepIndex int, status bgtask.Status) {
-	if existing, ok := state.deferredBackgroundCloses[rowKey]; ok &&
-		status == bgtask.StatusEndedWithUnknownOutcome &&
-		existing.status != bgtask.StatusEndedWithUnknownOutcome {
+func (a *Agent) syncIdleWakeupPending(state *cascadeState, wakeupPending bool) {
+	a.Mu.Lock()
+	if !a.cascadeCurrentLocked(state) || state.closed || state.turnPhase != cascadeTurnIdle || state.sendInFlight || state.wakeupPending == wakeupPending {
+		a.Mu.Unlock()
 		return
 	}
-	state.deferredBackgroundCloses[rowKey] = deferredBackgroundClose{
-		sink: sink, rowKey: rowKey, stepIndex: stepIndex, status: status,
-	}
-}
-
-func (a *Agent) hasActiveBackgroundHoldLocked(state *cascadeState) bool {
-	if len(state.background) > 0 || len(state.deferredBackgroundCloses) > 0 {
-		return true
-	}
-	for _, record := range state.childKeys {
-		child := record.state
-		if child == nil {
-			continue
-		}
-		if child.rowOpen || a.hasActiveBackgroundHoldLocked(child) {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *Agent) idleWakeupAncestorLocked(state *cascadeState) *cascadeState {
-	for ancestor := state.parent; ancestor != nil; ancestor = ancestor.parent {
-		if a.cascadeCurrentLocked(ancestor) && !ancestor.closed && ancestor.awaitsWakeupLocked() {
-			return ancestor
-		}
-	}
-	return nil
-}
-
-func (a *Agent) flushDeferredBackgroundCloses(state *cascadeState) map[string]struct{} {
-	a.Mu.Lock()
-	if !a.cascadeInstalledLocked(state) || len(state.deferredBackgroundCloses) == 0 {
-		a.Mu.Unlock()
-		return nil
-	}
-	pending := make([]deferredBackgroundClose, 0, len(state.deferredBackgroundCloses))
-	flushed := make(map[string]struct{}, len(state.deferredBackgroundCloses))
-	for _, item := range state.deferredBackgroundCloses {
-		pending = append(pending, item)
-		flushed[item.rowKey] = struct{}{}
-	}
-	clear(state.deferredBackgroundCloses)
-	slices.SortFunc(pending, func(left, right deferredBackgroundClose) int {
-		return cmp.Compare(left.rowKey, right.rowKey)
-	})
-	var queues []*agent.OutputQueue
-	for _, item := range pending {
-		queue := item.sink.OutputQueue()
-		queue.Append(backgroundTaskCloseWrite(item.sink, item.rowKey, item.status))
-		if !slices.Contains(queues, queue) {
-			queues = append(queues, queue)
-		}
-	}
+	state.wakeupPending = wakeupPending
+	snapshot := a.turnStateLocked(state)
+	seq := a.NextTurnSeq()
 	a.Mu.Unlock()
-	for _, queue := range queues {
-		a.flushBackgroundTaskWrites(queue)
-	}
-	return flushed
+	providerkit.PublishTurnStateTo(state.sink, snapshot, seq)
 }
 
 func (a *Agent) turnStateLocked(state *cascadeState) agent.TurnState {
 	if !a.cascadeCurrentLocked(state) {
 		return agent.TurnState{}
 	}
+	active := state.turnPhase != cascadeTurnIdle || state.sendInFlight
+	live := !state.closed && !a.sessionSwitching && a.streamCtx.Err() == nil && !a.IsDiscardingOutput()
 	return agent.TurnState{
-		Active:    state.turnPhase != cascadeTurnIdle || state.sendInFlight,
-		Steerable: state.turnPhase == cascadeTurnActive && !state.closed && !a.sessionSwitching && a.streamCtx.Err() == nil && !a.IsDiscardingOutput(),
+		Active:        active,
+		Steerable:     state.turnPhase == cascadeTurnActive && live,
+		WakeupPending: !active && state.wakeupPending && live,
 	}
 }
 

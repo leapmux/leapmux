@@ -160,6 +160,15 @@ UPDATE agent_background_tasks SET
 WHERE owner_agent_id = sqlc.arg(owner_agent_id) AND row_key = sqlc.arg(row_key)
   AND status < sqlc.arg(min_final_status);
 
+-- RefineAgentBackgroundTaskOutcome replaces StatusEndedWithUnknownOutcome with
+-- a concrete finished outcome while keeping the original ended_at timestamp.
+-- name: RefineAgentBackgroundTaskOutcome :execrows
+UPDATE agent_background_tasks SET
+    status     = sqlc.arg(status),
+    updated_at = sqlc.arg(updated_at)
+WHERE owner_agent_id = sqlc.arg(owner_agent_id) AND row_key = sqlc.arg(row_key)
+  AND status = sqlc.arg(unknown_outcome_status);
+
 -- ReviveAgentBackgroundTask returns a FINISHED row to running and clears its
 -- ended_at, for a subagent that its parent restarted by sending it a message.
 --
