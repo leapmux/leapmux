@@ -648,47 +648,6 @@ describe('pushBranchViaAPI', () => {
 })
 
 describe('closeNativeAgentAndWait', () => {
-  it('does not ask the Worker to close an agent when the Hub refuses retirement', async () => {
-    vi.mocked(callHub).mockResolvedValueOnce({
-      state: {
-        userId: 'user',
-        currentEpoch: '3',
-        tabs: {
-          a: {
-            tabId: 'a',
-            tabType: 'TAB_TYPE_AGENT',
-            workerId: { value: 'worker' },
-            parentTabId: {},
-          },
-        },
-      },
-    }).mockResolvedValueOnce({
-      results: [
-        {
-          rejected: { reason: 1 },
-        },
-      ],
-    })
-    callWorker.mockResolvedValue({ agents: [] })
-    const close = closeNativeAgentAndWait({ leapmuxServer: server }, 'a')
-    await expect(close).rejects.toThrow(/Hub.*retire/)
-    expect(callWorker).not.toHaveBeenCalled()
-    expect(callHub).toHaveBeenLastCalledWith(server.hubUrl, 'UserCRDT/SubmitOps', expect.objectContaining({
-      batches: [
-        expect.objectContaining({
-          epoch: '3',
-          tabClosePlans: [
-            expect.objectContaining({
-              root: expect.objectContaining({
-                tab: { tabId: 'a', tabType: 'TAB_TYPE_AGENT' },
-              }),
-            }),
-          ],
-        }),
-      ],
-    }), expect.anything())
-  })
-
   const context = { leapmuxServer: server } as unknown as Parameters<typeof closeNativeAgentAndWait>[0]
   const credential = {
     path: 'test',

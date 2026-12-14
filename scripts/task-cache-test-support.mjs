@@ -204,6 +204,7 @@ export function createTaskCacheFixtures() {
       ],
       'fetch-spinners': ['spinner-cache/spinners/default.json'],
       'generate-spinners': ['frontend/src/spinners/default.json'],
+      'generate-tips': ['frontend/src/generated/tips/tips.ts'],
       'generate-frontend-icons': [
         'frontend/public/icons/leapmux-icon.ico',
         'frontend/public/icons/leapmux-icon.svg',
