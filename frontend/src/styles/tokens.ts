@@ -52,24 +52,29 @@ export const bodyHeight = 'var(--vvh, 100dvh)'
 export const bodySafeAreaTop = 'env(safe-area-inset-top,0px)'
 export const bodyContentHeight = `calc(${bodyHeight} - ${bodySafeAreaTop})`
 
-// Motion durations in milliseconds. Use `motion.X` in JS (timers,
-// tests) and `${motion.X}ms` in vanilla-extract CSS template strings,
-// so the JS timeout and the CSS animation can never drift apart.
+// Motion durations and easing curves from contracts/design-tokens.json.
+// Use `motion.X` in JS (timers, tests) and `${motion.X}ms` in vanilla-extract
+// CSS template strings, so the JS timeout and the CSS animation can never drift
+// apart.
 //
-//   fast      — popover / dialog fade, small chrome animations.
-//   medium    — drawer slide, overlay fade, panel resize.
-//   longPress — the touch hold that opens a row's context menu. The
-//               press indicator's ramp IS this duration, so the tint
-//               reaching full and the menu becoming ready are the same
-//               number by construction. 500ms is what iOS
-//               (`UILongPressGestureRecognizer.minimumPressDuration`),
-//               Android (`ViewConfiguration.getLongPressTimeout()`),
-//               Blink and WebKit all use for a touch long press.
+//   fast        — popover / dialog fade, small chrome animations.
+//   medium      — drawer/sheet/panel slide, overlay fade, panel resize.
+//   longPress   — the touch hold that opens a row's context menu. The
+//                 press indicator's ramp IS this duration, so the tint
+//                 reaching full and the menu becoming ready are the same
+//                 number by construction. 500ms is what iOS
+//                 (`UILongPressGestureRecognizer.minimumPressDuration`),
+//                 Android (`ViewConfiguration.getLongPressTimeout()`),
+//                 Blink and WebKit all use for a touch long press.
+//   easingFast  — crisp deceleration curve for small UI chrome transitions.
+//   easingPanel — smooth slide curve shared by sheets and overlay panels.
 export const motion = {
   fast: DESIGN_TOKENS.motion.overlayMs,
   medium: DESIGN_TOKENS.motion.drawerMs,
   longPress: DESIGN_TOKENS.motion.longPressMs,
-}
+  easingFast: DESIGN_TOKENS.motion.easingFast,
+  easingPanel: DESIGN_TOKENS.motion.easingPanel,
+} as const
 
 // Min-width thresholds in CSS pixels, matching Tailwind's defaults.
 // Use the complement (`${breakpoints.sm - 1}px`) inside `max-width`

@@ -2,7 +2,7 @@
 title: "Settings & Preferences"
 description: "Configure LeapMux in the Preferences dialog: account, apps, themes, fonts, notifications, chat, terminal, desktop app behavior, files, shortcuts, and device overrides."
 type: docs
-weight: 13
+weight: 14
 ---
 
 All personal and device preferences live in the searchable **Preferences** dialog. Open it from the avatar menu (**Preferences...**), the macOS desktop menu bar, or by pressing `⌘,` / `Ctrl+,`. Press `Esc` or click outside the modal to close it.
@@ -61,7 +61,7 @@ Enable Desktop notifications per device in Preferences → Notifications to see 
 
 - **Turn-end sound** (dual-tier) — plays **Ding dong** (default) or **None** when an agent finishes a non-trivial turn (at most once per minute, on your active client only; see [Workspaces](/docs/using/workspaces/#live-sync-across-devices)).
 - **Turn-end volume** (dual-tier) — 0–100% slider (default 100%), hidden when the sound is **None** on both tiers.
-- **Desktop notifications** (device-only, default off) — requests browser notification permission to surface terminal alerts (OSC 9 / 777 / 99) and `leapmux notify` messages while the window is hidden.
+- **Desktop notifications** (device-only, default off) — requests browser notification permission to show terminal alerts (OSC 9 / 777 / 99) and `leapmux notify` messages while the window is hidden.
 
 ## Chat & Composer
 
@@ -99,14 +99,14 @@ If a change fails, LeapMux tries to restore the affected files. If restoration f
 ## Terminal
 
 {{< tip-of-the-day >}}
-Move the Quake panel to any screen edge and adjust its size, opacity, or font size under Preferences → Terminal.
+Move the Quake terminal to any screen edge and adjust its size, opacity, or font size under Preferences → Terminal.
 {{< /tip-of-the-day >}}
 
 | Setting | Scope | Default | What it does |
 | --- | --- | --- | --- |
 | **Terminal font size** | Dual-tier | 14 px | Changes text size in terminal tabs and the Quake terminal. |
-| **Quake terminal position** | Dual-tier | Top | Edge the Quake panel slides from: **Top**, **Bottom**, **Left**, or **Right**. |
-| **Quake terminal size** | Dual-tier | 65% | Share of the center canvas covered by the Quake panel. |
+| **Quake terminal position** | Dual-tier | Top | Edge the Quake terminal slides from: **Top**, **Bottom**, **Left**, or **Right**. |
+| **Quake terminal size** | Dual-tier | 65% | Share of the center canvas covered by the Quake terminal. |
 | **Quake terminal animation** | Dual-tier | 200 ms | Slide duration (disabled automatically when OS reduced motion is active). |
 | **Quake terminal background opacity** | Dual-tier | 0.9 | Panel background opacity (terminal text remains fully opaque). |
 | **Terminal renderer** | This device | Auto | Picks Auto, WebGL, or Canvas rendering (Auto avoids WebGL on Linux desktop). |

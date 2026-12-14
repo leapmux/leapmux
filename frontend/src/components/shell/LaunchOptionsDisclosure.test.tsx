@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
-import { formatOptionsHint, LaunchOptionsDisclosure } from './LaunchOptionsDisclosure'
+import { formatOptionsHint, LaunchOptionsPanel, LaunchOptionsToggle } from './LaunchOptionsDisclosure'
 
 describe('formatOptionsHint', () => {
   it('capitalizes the first present item and ignores falsy entries', () => {
@@ -12,22 +12,27 @@ describe('formatOptionsHint', () => {
   })
 })
 
-describe('LaunchOptionsDisclosure', () => {
+describe('LaunchOptionsToggle', () => {
   it('shows the default hint when collapsed and hides the summary when expanded', () => {
     const [open, setOpen] = createSignal(false)
     render(() => (
-      <LaunchOptionsDisclosure
-        open={open()}
-        onOpenChange={setOpen}
-        hasError={false}
-        overrides={[]}
-        defaultHint="Parent, title, resume"
-      >
-        <div>Body</div>
-      </LaunchOptionsDisclosure>
+      <>
+        <LaunchOptionsToggle
+          open={open()}
+          onOpenChange={setOpen}
+          hasError={false}
+          overrides={[]}
+          defaultHint="Parent, title, resume"
+          controlsId="opts-1"
+        />
+        <LaunchOptionsPanel open={open()} id="opts-1">
+          <div>Body</div>
+        </LaunchOptionsPanel>
+      </>
     ))
 
     expect(screen.getByText('Options', { exact: true })).toBeInTheDocument()
+    expect(screen.getByTestId('launcher-options')).toHaveAttribute('aria-controls', 'opts-1')
     expect(screen.getByTestId('launcher-options-summary')).toHaveTextContent('Parent, title, resume')
 
     setOpen(true)
@@ -37,15 +42,18 @@ describe('LaunchOptionsDisclosure', () => {
   it('shows joined active overrides instead of the default hint when collapsed', () => {
     const [open, setOpen] = createSignal(false)
     render(() => (
-      <LaunchOptionsDisclosure
-        open={open()}
-        onOpenChange={setOpen}
-        hasError={false}
-        overrides={['Child of Review', 'Resuming session']}
-        defaultHint="Parent, title, resume"
-      >
-        <div>Body</div>
-      </LaunchOptionsDisclosure>
+      <>
+        <LaunchOptionsToggle
+          open={open()}
+          onOpenChange={setOpen}
+          hasError={false}
+          overrides={['Child of Review', 'Resuming session']}
+          defaultHint="Parent, title, resume"
+        />
+        <LaunchOptionsPanel open={open()}>
+          <div>Body</div>
+        </LaunchOptionsPanel>
+      </>
     ))
 
     expect(screen.getByTestId('launcher-options-summary')).toHaveTextContent('Child of Review · Resuming session')
@@ -60,15 +68,18 @@ describe('LaunchOptionsDisclosure', () => {
       setOpen(next)
     }
     render(() => (
-      <LaunchOptionsDisclosure
-        open={open()}
-        onOpenChange={handleOpenChange}
-        hasError={hasError()}
-        overrides={['Title: Bad']}
-        defaultHint="Title, resume"
-      >
-        <div>Body</div>
-      </LaunchOptionsDisclosure>
+      <>
+        <LaunchOptionsToggle
+          open={open()}
+          onOpenChange={handleOpenChange}
+          hasError={hasError()}
+          overrides={['Title: Bad']}
+          defaultHint="Title, resume"
+        />
+        <LaunchOptionsPanel open={open()}>
+          <div>Body</div>
+        </LaunchOptionsPanel>
+      </>
     ))
 
     const trigger = screen.getByTestId('launcher-options')
@@ -98,15 +109,18 @@ describe('LaunchOptionsDisclosure', () => {
       setOpen(next)
     }
     render(() => (
-      <LaunchOptionsDisclosure
-        open={open()}
-        onOpenChange={handleOpenChange}
-        hasError
-        overrides={[]}
-        defaultHint="Title"
-      >
-        <div>Body</div>
-      </LaunchOptionsDisclosure>
+      <>
+        <LaunchOptionsToggle
+          open={open()}
+          onOpenChange={handleOpenChange}
+          hasError
+          overrides={[]}
+          defaultHint="Title"
+        />
+        <LaunchOptionsPanel open={open()}>
+          <div>Body</div>
+        </LaunchOptionsPanel>
+      </>
     ))
 
     expect(latestOpen).toBe(true)

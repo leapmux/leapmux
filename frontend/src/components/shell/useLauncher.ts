@@ -8,7 +8,7 @@ import type { FileTab, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
-import { createEffect, createSignal, on, onCleanup, untrack } from 'solid-js'
+import { createEffect, createSignal, untrack } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { draftAttachmentKey, getAttachments, setAttachments } from '~/components/chat/attachments'
 import { showInfoToast, showWarningNotificationToast, showWarnToast } from '~/components/common/Toast'
@@ -123,6 +123,8 @@ interface LauncherOptions {
    * launching from the no-workspace welcome screen.
    */
   ensureWorkspace?: (draftId: string) => Promise<{ workspaceId: string, tileId: string } | undefined>
+  /** Record a closed editing dirty draft and its in-memory attachments for unified reopen. */
+  onDraftClosed?: ((draft: DraftTab, attachments: readonly FileAttachment[], opts?: { showUndoToast?: boolean }) => void) | undefined
 }
 
 export function useLauncher(opts: LauncherOptions) {
@@ -142,41 +144,6 @@ export function useLauncher(opts: LauncherOptions) {
     selectedDir?: string
   }[]>([])
   const [confirmation, setConfirmation] = createSignal<{ message: string, action: () => void, generation: number }>()
-  interface UndoDiscardEntry {
-    snapshot: DraftTab
-    wasSelected: boolean
-    attachments: FileAttachment[]
-    timer: ReturnType<typeof setTimeout>
-    dismissToast: () => void
-  }
-  const [undoSlot, setUndoSlot] = createSignal<UndoDiscardEntry | null>(null)
-  const clearUndoSlot = () => {
-    const entry = untrack(undoSlot)
-    if (!entry)
-      return
-    setUndoSlot(null)
-    clearTimeout(entry.timer)
-    entry.dismissToast()
-  }
-  createEffect(on(() => drafts.generation(), () => {
-    clearUndoSlot()
-  }, { defer: true }))
-  onCleanup(() => {
-    clearUndoSlot()
-  })
-  const UNDO_DISCARD_MS = 5000
-  function undoLastDiscard(): boolean {
-    const entry = untrack(undoSlot)
-    if (!entry)
-      return false
-    setUndoSlot(null)
-    clearTimeout(entry.timer)
-    entry.dismissToast()
-    if (entry.attachments.length > 0)
-      setAttachments(draftAttachmentKey(entry.snapshot.id), entry.attachments)
-    drafts.restoreDraft(entry.snapshot, entry.wasSelected)
-    return true
-  }
   const [expandedDraftId, setExpandedDraftId] = createSignal<string | null>(null)
   const refreshHandlers = new Map<string, () => Promise<void> | void>()
   function registerRefresh(draftId: string, handler: () => Promise<void> | void): () => void {
@@ -297,13 +264,19 @@ export function useLauncher(opts: LauncherOptions) {
     drafts.update(draft.id, { mode })
     return true
   }
-  function open(mode: LaunchMode = 'agent', target: NewTabTarget & Pick<DraftSeed, 'forkId' | 'stickyKey' | 'pathInfoSeed' | 'showInventory'> = {}, tile?: string) {
+  function open(
+    mode: LaunchMode = 'agent',
+    target: NewTabTarget & Pick<DraftSeed, 'forkId' | 'stickyKey' | 'pathInfoSeed' | 'showInventory'> = {},
+    tile?: string,
+    openOpts?: { select?: boolean },
+  ) {
     if (!launcherModes(target).some(choice => choice.key === mode))
       return
     const workspaceId = target.workspaceId ?? opts.activeWorkspace()
     if (!workspaceId)
       return
-    if (workspaceId !== opts.activeWorkspace())
+    const select = openOpts?.select ?? true
+    if (select && workspaceId !== opts.activeWorkspace())
       opts.selectWorkspace(workspaceId)
     // The active workspace's focus invariant also covers floating windows.
     // focusedLeafIdFor deliberately searches only the main tree.
@@ -314,7 +287,8 @@ export function useLauncher(opts: LauncherOptions) {
       showWarnToast('The workspace view is not ready yet. Try again in a moment.')
       return
     }
-    focusLauncherTile(tileId, workspaceId)
+    if (select)
+      focusLauncherTile(tileId, workspaceId)
     const tabs = view.forTile(tileId)
     const active = selection.activeTabForTile(tileId)
     const displayed = drafts.displayedItem(tileId, active, tabs)
@@ -335,7 +309,7 @@ export function useLauncher(opts: LauncherOptions) {
       tileId,
       mode,
     }
-    const d = drafts.openDraft(seed, tabs, active?.id)
+    const d = drafts.openDraft(seed, tabs, active?.id, select)
     if (mode !== 'browser' && !target.workingDir) {
       const browserWorkingDir = resolveLaunchSeed(target, tab).workingDir
       if (browserWorkingDir)
@@ -350,7 +324,7 @@ export function useLauncher(opts: LauncherOptions) {
     }
     return d
   }
-  function close(d: DraftTab, onClosed?: () => void) {
+  function close(d: DraftTab, onClosed?: () => void, closeOpts?: { showUndoToast?: boolean, selectSibling?: boolean }) {
     if (drafts.get(d.id) !== d)
       return
     const active = document.activeElement
@@ -362,50 +336,31 @@ export function useLauncher(opts: LauncherOptions) {
             focusTabBarAfterClose(d.tileId)
         }
       : undefined)
-    const shouldOfferUndo = d.phase === 'editing' && isDraftDirty(d)
-    const snapshot = shouldOfferUndo
+    const shouldRecord = d.phase === 'editing' && isDraftDirty(d) && Boolean(d.workspaceId)
+    const snapshot = shouldRecord
       ? structuredClone(unwrap(d))
       : undefined
-    const savedAttachments = shouldOfferUndo
+    const savedAttachments = shouldRecord
       ? [
           ...getAttachments(draftAttachmentKey(d.id)),
         ]
       : []
-    const wasSelected = shouldOfferUndo
-      ? drafts.selected(d.tileId)?.id === d.id
-      : false
-    drafts.closeDraft(d.id, view.forTile(d.tileId), opts.selectTab)
+    const selectSibling = closeOpts?.selectSibling ?? true
+    drafts.closeDraft(
+      d.id,
+      selectSibling
+        ? view.forTile(d.tileId)
+        : [],
+      selectSibling ? opts.selectTab : undefined,
+    )
     if (d.phase !== 'editing')
       opts.creation.retireDraft?.(d.id)
     if (restore)
       queueMicrotask(restore)
     if (snapshot) {
-      clearUndoSlot()
-      const entry: UndoDiscardEntry = {
-        snapshot,
-        wasSelected,
-        attachments: savedAttachments,
-        timer: setTimeout(() => {
-          if (untrack(undoSlot) === entry)
-            clearUndoSlot()
-        }, UNDO_DISCARD_MS),
-        dismissToast: () => {},
-      }
-      entry.dismissToast = showInfoToast(
-        'Draft discarded',
-        {
-          label: 'Undo',
-          run: () => { undoLastDiscard() },
-        },
-        {
-          durationMs: UNDO_DISCARD_MS,
-          onDismiss: () => {
-            if (untrack(undoSlot) === entry)
-              clearUndoSlot()
-          },
-        },
-      )
-      setUndoSlot(entry)
+      opts.onDraftClosed?.(snapshot, savedAttachments, closeOpts?.showUndoToast !== undefined
+        ? { showUndoToast: closeOpts.showUndoToast }
+        : undefined)
     }
   }
   function welcomeDraft(): DraftTab {
@@ -749,8 +704,6 @@ export function useLauncher(opts: LauncherOptions) {
     setSharedParent,
     openFile,
     close,
-    undoLastDiscard,
-    hasUndoableDiscard: () => undoSlot() !== null,
     open,
     submit,
     retry: opts.retry,

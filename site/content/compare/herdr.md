@@ -12,7 +12,7 @@ The statements about Herdr on this page describe what its site, its documentatio
 
 Herdr runs each agent in a real terminal, and it does not wrap the interface of the agent. It reaches other machines over SSH, with no account and no relay. Its app has no fixed interface: an agent can rewrite its layout, its panels, and its menus.
 
-LeapMux shows one chat interface for every agent, with the diff of each edit and each permission prompt. In Solo mode it connects to remote servers over SSH with no account and no relay, bootstrapping itself over the SSH link. When a machine sits behind NAT or several devices share access, that machine dials out to a relay that you host, and the relay forwards end-to-end encrypted traffic that it cannot read. The same interface runs in the desktop app and in any browser.
+LeapMux shows one chat interface for every agent, with the diff of each edit and each permission prompt. In Solo mode it connects to remote servers over SSH with no account and no relay, bootstrapping itself over the SSH link. When a machine sits behind NAT or several devices share access, that machine dials out to a relay that you host; an observing relay forwards end-to-end encrypted traffic and cannot read session content (it still handles sign-in and sees metadata such as workspace titles and timing). The same interface runs in the desktop app and in any browser.
 
 ## How the concepts map
 
@@ -36,6 +36,6 @@ LeapMux shows one chat interface for every agent, with the diff of each edit and
 
 ## Move from Herdr
 
-A Herdr worktree is an ordinary git worktree, so LeapMux opens it as it is. Open **New agent...** and pick the directory of a worktree. When the agent CLI kept its conversation in its usual place, the dialog lists it under **Resume an existing session**.
+A Herdr worktree is an ordinary git worktree, so LeapMux opens it as it is. Open the **Agent launcher** and pick the directory of a worktree. When the agent CLI kept its conversation in its usual place, the launcher lists it under **Resume an existing session**.
 
 See [Migrating to LeapMux](/docs/recipes/migrating/) for each step in detail.

@@ -1974,24 +1974,24 @@ export const ChatView: Component<ChatViewProps> = (props) => {
             </Tooltip>
           </Show>
           <Show when={timeline.loaded()}>
-            <Show when={timeline.outlineOpen()}>
-              <ChatOutline
-                id={timeline.outlineId}
-                episodes={timeline.episodes()}
-                currentSeq={timeline.navigator.currentSeq()}
-                returnPoint={readPosition.returnPoint()}
-                nowMs={timeline.nowMs()}
-                sheet={timeline.outlineSheet()}
-                labelFor={seq => props.timeline!.labelFor(seq)}
-                warmLabels={timeline.warmLabels}
-                warmAllPromptLabels={timeline.warmAllPromptLabels}
-                onJump={(seq) => {
-                  noteNavigationInput()
-                  void timeline.navigator.jumpTo(seq)
-                }}
-                onClose={timeline.closeOutline}
-              />
-            </Show>
+            <ChatOutline
+              id={timeline.outlineId}
+              open={timeline.outlineOpen()}
+              animateExit={timeline.outlineSheet() && props.tabActive !== false}
+              episodes={timeline.episodes()}
+              currentSeq={timeline.navigator.currentSeq()}
+              returnPoint={readPosition.returnPoint()}
+              nowMs={timeline.nowMs()}
+              sheet={timeline.outlineSheet()}
+              labelFor={seq => props.timeline!.labelFor(seq)}
+              warmLabels={timeline.warmLabels}
+              warmAllPromptLabels={timeline.warmAllPromptLabels}
+              onJump={(seq) => {
+                noteNavigationInput()
+                void timeline.navigator.jumpTo(seq)
+              }}
+              onClose={timeline.closeOutline}
+            />
             <ChatScrollRail
               scrollEl={scrollEl()}
               prepared={timeline.prepared}

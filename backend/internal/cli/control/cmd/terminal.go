@@ -192,10 +192,10 @@ func newTerminalCommand() *cobra.Command {
 			Flags: addWorkerFlag,
 			Run:   runTerminalShells,
 		}), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow}),
-		withSshPolicy(cli.Group("quake", "Show, hide, inspect, read, and drive the quake terminal of a directory",
-			newQuakeLeaf("open", "Show the quake terminal", leapmuxv1.QuakePanelAction_QUAKE_PANEL_ACTION_OPEN),
-			newQuakeLeaf("close", "Hide the quake terminal", leapmuxv1.QuakePanelAction_QUAKE_PANEL_ACTION_CLOSE),
-			newQuakeLeaf("toggle", "Show the quake terminal if it is hidden, and hide it otherwise", leapmuxv1.QuakePanelAction_QUAKE_PANEL_ACTION_TOGGLE),
+		withSshPolicy(cli.Group("quake", "Show, hide, inspect, read, and drive the Quake terminal of a directory",
+			newQuakeLeaf("open", "Show the Quake terminal", leapmuxv1.QuakePanelAction_QUAKE_PANEL_ACTION_OPEN),
+			newQuakeLeaf("close", "Hide the Quake terminal", leapmuxv1.QuakePanelAction_QUAKE_PANEL_ACTION_CLOSE),
+			newQuakeLeaf("toggle", "Show the Quake terminal if it is hidden, and hide it otherwise", leapmuxv1.QuakePanelAction_QUAKE_PANEL_ACTION_TOGGLE),
 			newQuakeGetLeaf(),
 			newQuakeReadLeaf(),
 			newQuakeRunLeaf(),
@@ -543,7 +543,7 @@ func newQuakeLeaf(verb, short string, action leapmuxv1.QuakePanelAction) *cobra.
 			{Command: "leapmux terminal quake " + verb + " --dir ~/src/app --worker name:build-box"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			addWorkingDirFlag(fs, "the directory whose quake terminal to act on")
+			addWorkingDirFlag(fs, "the directory whose Quake terminal to act on")
 			addWorkerFlag(fs)
 		},
 		Run: func(inv *cli.Invocation) (any, error) {

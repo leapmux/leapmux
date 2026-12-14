@@ -102,7 +102,7 @@ leapmux browser list
 
 Close a browser tab and its browser session.
 
-The close runs as "leapmux tab close" does: the Worker checks the close first, then the hub removes the tab, then the Worker closes the session and deletes its files. Without `--tab`, close selects the newest browser tab that your tab owns or is bound to. An agent may close a browser tab under agent control.
+The close runs as "leapmux tab close" does: the Worker checks the close first, then the Hub removes the tab, then the Worker closes the session and deletes its files. Without `--tab`, close selects the newest browser tab that your tab owns or is bound to. An agent may close a browser tab under agent control.
 
 _Aliases: `rm` · Mutates state._
 

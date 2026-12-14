@@ -4,9 +4,8 @@ import type { LaunchBinding, LaunchEligibilityCheck } from './useLauncher'
 import type { TerminalCreationSubmission } from './useTabCreation'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import Layers from 'lucide-solid/icons/layers'
-import { createEffect, createMemo, on, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createUniqueId, on, Show, untrack } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
-import { LabeledField } from '~/components/common/LabeledField'
 import { Tooltip } from '~/components/common/Tooltip'
 import { BlockedReasonNotice } from '~/components/shell/BlockedReasonNotice'
 import { isTerminalCreateDisabled } from '~/components/shell/dialogValidation'
@@ -20,12 +19,14 @@ import { WorkerSelector } from '~/components/shell/WorkerSelector'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { GitMode } from '~/hooks/useGitModeState'
 import { formatErrorMessage } from '~/lib/errors'
+import { isShellCommandIncomplete } from '~/lib/shellCommand'
 import { randomTerminalTitle } from '~/lib/tabTitles'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { LaunchDirectories } from './LaunchDirectories'
-import { findFolderCancelButton, hasOpenNonTooltipPopover, useActionRef } from './launcherHelpers'
-import { formatOptionsHint, LaunchOptionsDisclosure } from './LaunchOptionsDisclosure'
+import { findFolderCancelButton, formatTerminalCommandHint, hasOpenNonTooltipPopover, useActionRef } from './launcherHelpers'
+import { formatOptionsHint, LaunchOptionsPanel, LaunchOptionsToggle } from './LaunchOptionsDisclosure'
 import { TabParentPicker } from './TabParentPicker'
+import { TerminalCommandInput } from './TerminalCommandInput'
 import { useWorkerLaunchFieldState } from './useWorkerLaunchFieldState'
 
 export interface TerminalLaunchFieldsProps {
@@ -151,8 +152,14 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
   }
 
   const submitDisabled = () => pending() || submitting.loading() || formInvalid()
+  const hasInitialCommand = () => form.initialCommand.trim() !== ''
+  const commandIncomplete = () => isShellCommandIncomplete(form.initialCommand, shell())
+  const commandHint = createMemo(() => formatTerminalCommandHint({
+    hasCommand: hasInitialCommand(),
+    incomplete: commandIncomplete(),
+  }))
 
-  let launchBtnRef: HTMLButtonElement | undefined
+  let commandInputRef: HTMLTextAreaElement | undefined
   let didAutoFocus = false
   createEffect(() => {
     if (didAutoFocus || props.suppressAutoFocus?.())
@@ -165,11 +172,11 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
       return
     didAutoFocus = true
     queueMicrotask(() => {
-      const scope = launchBtnRef?.closest('[data-testid="tab-launcher"], [data-testid="worker-launch-panel"]')
+      const scope = commandInputRef?.closest('[data-testid="tab-launcher"], [data-testid="worker-launch-panel"]')
       const target = readyToLaunch
-        ? launchBtnRef
+        ? commandInputRef
         : scope?.querySelector<HTMLElement>('[data-testid="worker-select-menu-trigger"]:not(:disabled)') ?? undefined
-      if (!target?.isConnected || (target instanceof HTMLButtonElement && target.disabled))
+      if (!target?.isConnected || (target instanceof HTMLButtonElement && target.disabled) || (target instanceof HTMLTextAreaElement && target.disabled))
         return
       const active = document.activeElement
       const insideScope = Boolean(scope && active && scope.contains(active))
@@ -180,24 +187,19 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
     })
   })
 
+  const optionsPanelId = createUniqueId()
   const optionsHasError = () => Boolean(parentDraft.issue() || title.error())
   const optionsHint = createMemo(() => formatOptionsHint([
     props.parentOptions && 'parent',
     'title',
-    'start dir',
   ]))
-  const optionsOverrides = createMemo(() => {
-    const items = baseOptionsOverrides()
-    const startDir = form.shellStartDir.trim()
-    if (startDir)
-      items.push(`Start in: ${startDir}`)
-    return items
-  })
+  const optionsOverrides = baseOptionsOverrides
 
   const { handleSubmit } = bindSubmit({
     submitDisabled,
     submit: async (_background, createOpts) => {
       const requestedShell = shell()
+      const initialCommand = form.initialCommand.trim()
       const validateLocation = worker.captureValidation()
       return props.onCreate({
         parentTabId: parentDraft.parentTabId(),
@@ -213,6 +215,9 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
             : {}),
           shell: requestedShell,
           shellStartDir: form.shellStartDir,
+          ...(initialCommand
+            ? { initialCommand }
+            : {}),
           title: title.cleaned(),
           gitSetup: gitMode.toGitSetup(),
         },
@@ -224,7 +229,8 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
       )), createOpts)
     },
     onBackgroundStarted: () => {
-      queueMicrotask(() => launchBtnRef?.focus())
+      edit({ initialCommand: '' }, false)
+      queueMicrotask(() => commandInputRef?.focus())
     },
   })
 
@@ -237,6 +243,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
       || e.shiftKey
       || e.defaultPrevented
       || e.isComposing
+      || e.keyCode === 229
     ) {
       return
     }
@@ -244,8 +251,15 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
       return
     const target = e.target
     if (target instanceof HTMLElement) {
-      if (target.closest('input, textarea, select, summary, a, [contenteditable="true"], button:not([data-testid="launch-terminal"])'))
+      if (target.closest('input, textarea:not([data-testid="terminal-initial-command"]), select, summary, a, [contenteditable="true"], button:not([data-testid="launch-terminal"])'))
         return
+      if (target.closest('[data-testid="terminal-initial-command"]')) {
+        // An unclosed quote or trailing line continuation leaves the command
+        // incomplete, so bare Enter inserts a newline instead of submitting.
+        if (commandIncomplete())
+          return
+        e.preventDefault()
+      }
     }
     if (!submitDisabled()) {
       e.preventDefault()
@@ -264,6 +278,9 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
         setupNotice={<BlockedReasonNotice reason={blockedReason()} />}
         footer={(
           <>
+            <span class={css.terminalCommandHint} data-testid="terminal-send-hint">
+              {commandHint()}
+            </span>
             <Show when={canBackgroundLaunch()}>
               <Tooltip text="Launch in background and keep this draft open">
                 <button
@@ -282,14 +299,21 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
               </Tooltip>
             </Show>
             <button
-              ref={(el) => { launchBtnRef = el }}
               type="submit"
               disabled={submitDisabled()}
               data-testid="launch-terminal"
             >
-              Open terminal
+              {hasInitialCommand()
+                ? 'Run in terminal'
+                : 'Open terminal'}
             </button>
           </>
+        )}
+        afterFooter={(
+          <LaunchOptionsPanel open={form.optionsOpen} id={optionsPanelId}>
+            <Show when={props.parentOptions}><TabParentPicker draft={parentDraft} disabled={submitting.loading()} /></Show>
+            <TitleInput state={title} />
+          </LaunchOptionsPanel>
         )}
       >
         <BlockedReasonNotice reason={blockedReason()} />
@@ -330,20 +354,22 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
                 : {})}
             />
           </Show>
-          <LaunchOptionsDisclosure
+          <LaunchOptionsToggle
             open={form.optionsOpen}
             onOpenChange={open => edit({ optionsOpen: open }, false)}
             hasError={optionsHasError()}
             overrides={optionsOverrides()}
             defaultHint={optionsHint()}
-          >
-            <Show when={props.parentOptions}><TabParentPicker draft={parentDraft} disabled={submitting.loading()} /></Show>
-            <TitleInput state={title} />
-            <LabeledField label="Start shell in">
-              <input type="text" aria-label="Start shell in" value={form.shellStartDir} onInput={event => edit({ shellStartDir: event.currentTarget.value })} />
-            </LabeledField>
-          </LaunchOptionsDisclosure>
+            controlsId={optionsPanelId}
+          />
         </LauncherContextBar>
+        <TerminalCommandInput
+          value={form.initialCommand}
+          shell={shell()}
+          disabled={submitting.loading()}
+          onInput={value => edit({ initialCommand: value })}
+          inputRef={(el) => { commandInputRef = el }}
+        />
       </WorkerLaunchPanel>
     </div>
   )

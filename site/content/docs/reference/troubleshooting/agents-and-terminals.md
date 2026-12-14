@@ -19,7 +19,7 @@ The selected Worker's shell must find the provider executable on `PATH` or throu
 
 **Fix**
 - Install the provider CLI on the Worker, or define a forwarding alias/function in a profile loaded by the Worker's shell.
-- Click **Refresh available providers** in the dialog (or run `leapmux agent providers`).
+- Click **Refresh available providers** in the **Agent launcher** (or run `leapmux agent providers`).
 - Ensure any wrapper script runs the provider in the foreground, forwards all arguments and standard streams, preserves its exit status, and leaves stdin untouched.
 
 {{< details title="Supported shells and login-shell behavior" closed="true" >}}
@@ -127,10 +127,10 @@ Ensure the Worker is online, then press **Enter** inside the terminal to launch 
 ### Expected shell missing in New terminal
 
 **Symptom**
-The **Shell** dropdown in **New terminal** omits a shell you installed or shows **"No shells available"**.
+The **Shell** dropdown in the **Terminal launcher** omits a shell you installed or shows **"No shells available"**.
 
 **Cause**
 The Worker caches available shells at startup from `LEAPMUX_DEFAULT_SHELL`, `SHELL`, platform defaults, and `PATH` lookups (`sh`, `bash`, `zsh`, `fish`, `nu`/`nushell`, `elvish`, `pwsh`, `powershell`). When `LEAPMUX_SHELLS` is set, the Worker offers the shells that it lists instead of the `PATH` lookups.
 
 **Fix**
-Install the shell on the Worker's `PATH`, restart the Worker (`leapmux daemon worker restart`), and reopen the dialog. If the Worker's environment sets `LEAPMUX_SHELLS`, add the shell to that list. To pin a specific default shell, set `LEAPMUX_DEFAULT_SHELL` in the Worker's environment.
+Install the shell on the Worker's `PATH`, restart the Worker (`leapmux daemon worker restart`), and reopen the **Terminal launcher**. If the Worker's environment sets `LEAPMUX_SHELLS`, add the shell to that list. To pin a specific default shell, set `LEAPMUX_DEFAULT_SHELL` in the Worker's environment.

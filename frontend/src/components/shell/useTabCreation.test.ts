@@ -3,7 +3,7 @@ import type { OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabCreation } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { OpenTerminalRequest } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { create, toBinary } from '@bufbuild/protobuf'
-import { Code } from '@connectrpc/connect'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentInfoSchema, AgentProvider, AgentStatus, AgentStatusChangeSchema, AvailableOptionGroupSchema, OpenAgentRequestSchema, OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -232,6 +232,34 @@ describe('useTabCreation', () => {
     await settle()
     expect(mockOpenAgent).toHaveBeenCalledOnce()
     expect(s.repoGitStore.get(repoKey('worker', '/repo'))?.branch).toBe('original')
+  })
+
+  it('forwards explicit tileId on openAgent and openTerminal and seeds shell metadata', async () => {
+    const s = setup()
+    mockOpenAgent.mockReturnValueOnce(new Promise(() => {}))
+    mockOpenTerminal.mockReturnValueOnce(new Promise(() => {}))
+
+    void s.coordinator.openAgent({
+      ...s.origin,
+      tileId: 'tile-2',
+      request: s.request,
+    })
+    void s.coordinator.openTerminal({
+      ...s.origin,
+      tileId: 'tile-2',
+      request: {
+        workingDir: '/repo',
+        shell: '/bin/bash',
+        cols: 80,
+        rows: 24,
+      },
+    })
+    await settle()
+
+    expect(sentAgent().creation?.placement?.destination).toMatchObject({ case: 'tileId', value: 'tile-2' })
+    const termCreation = sentCreation('terminal')
+    expect(termCreation.placement?.destination).toMatchObject({ case: 'tileId', value: 'tile-2' })
+    expect(s.metadata.get(termCreation.tabId)?.shell).toBe('/bin/bash')
   })
 })
 
@@ -1556,6 +1584,65 @@ describe('draft creation', () => {
     const code = Code.FailedPrecondition
     expect(isDefinitiveTabCreationError(new ChannelError('rpc', 'stopped', { code }))).toBe(false)
     expect(isDefinitiveTabCreationError(new ChannelError('rpc', 'stopped', { code, reason: RpcErrorReason.TAB_CREATION_REFUSED }))).toBe(true)
+    expect(isDefinitiveTabCreationError(new ChannelError('rpc', 'denied', { code: Code.PermissionDenied }))).toBe(true)
+    expect(isDefinitiveTabCreationError(new ChannelError('rpc', 'unimplemented', { code: Code.Unimplemented }))).toBe(true)
+    expect(isDefinitiveTabCreationError(new ConnectError('not found', Code.NotFound))).toBe(true)
+    expect(isDefinitiveTabCreationError(new ConnectError('denied', Code.PermissionDenied))).toBe(true)
+    expect(isDefinitiveTabCreationError(new ConnectError('unavailable', Code.Unavailable))).toBe(false)
+  })
+
+  it('syncs floatingWindowStore focus when a created tab activates on a floating tile', async () => {
+    const setFloatingFocusedTile = vi.fn()
+    const harness = installTestBridge({ workspaceId: 'ws' })
+    const floatingTileId = harness.rootTileId
+    const floatingWindowStore = {
+      getWindowForTile: (tileId: string) => (tileId === floatingTileId
+        ? 'win-1'
+        : null),
+      setFocusedTile: setFloatingFocusedTile,
+    }
+    const publisher = createCanonicalTabPublisher(harness)
+    const stores = createTestTabStores('ws')
+    const repoGitStore = createRepoGitStore()
+    const [userId] = createSignal<string | undefined>(harness.userId)
+    const [activeWorkspaceId, setActiveWorkspaceId] = createSignal<string | undefined>('ws')
+    let coordinator!: ReturnType<typeof useTabCreation>
+    createRoot((dispose) => {
+      disposers.push(dispose)
+      coordinator = useTabCreation({
+        ...stores,
+        userId,
+        state: () => getCRDTBridge()?.speculativeState() ?? null,
+        activeWorkspaceId,
+        floatingWindowStore: floatingWindowStore as never,
+        repoGitStore,
+        settingsPendingAxes: () => new Set(),
+        selectWorkspace: setActiveWorkspaceId,
+        focusEditor: vi.fn(),
+      })
+    })
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => {
+      const id = request.creation!.tabId
+      const publication = publisher.publish(TabType.AGENT, id, { workerId: 'worker', workspaceId: 'ws', tileId: floatingTileId })
+      return Promise.resolve(create(OpenAgentResponseSchema, {
+        agent: create(AgentInfoSchema, {
+          id,
+          workerId: 'worker',
+          workingDir: request.workingDir,
+          agentProvider: request.agentProvider,
+        }),
+        publication,
+      }))
+    })
+    expect(await coordinator.openAgent({
+      workerId: 'worker',
+      workspaceId: 'ws',
+      tileId: floatingTileId,
+      retryKey: 'float-focus-test',
+      onError: vi.fn(),
+      request: { workingDir: '/repo', agentProvider: AgentProvider.CLAUDE_CODE },
+    })).toBe(true)
+    expect(setFloatingFocusedTile).toHaveBeenCalledWith('win-1', floatingTileId)
   })
 
   it('separates equal prompts and retries only the original immutable launch', async () => {

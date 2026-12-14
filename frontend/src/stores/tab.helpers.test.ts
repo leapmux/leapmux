@@ -895,6 +895,14 @@ describe('terminalMetadata', () => {
     const running = terminalMetadata('w1', create(TerminalInfoSchema, { terminalId: 't1', status: TerminalStatus.READY }))
     expect('contentReady' in running).toBe(false)
   })
+
+  it('copies a non-empty shell and omits an empty shell', () => {
+    const withShell = terminalMetadata('w1', create(TerminalInfoSchema, { terminalId: 't1', shell: '/bin/bash' }))
+    expect(withShell.shell).toBe('/bin/bash')
+
+    const withoutShell = terminalMetadata('w1', create(TerminalInfoSchema, { terminalId: 't1', shell: '' }))
+    expect('shell' in withoutShell).toBe(false)
+  })
 })
 
 describe('resolveOptimisticGitInfo', () => {

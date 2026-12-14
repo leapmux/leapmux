@@ -35,8 +35,9 @@ desktop:
         label: "Or with Homebrew"
         command: "homebrew-desktop"
       note: >-
-        Signed and notarized. When you open your first Solo workspace, the app offers to
-        link the `leapmux` CLI into `/usr/local/bin`.
+        Signed and notarized. Turn on **Terminal** in **Preferences → Developer tools**
+        (or accept the first-run setup prompt) to install `leapmux` and `lmx` into
+        `~/.local/bin`.
     - key: "windows"
       title: "Windows"
       button:

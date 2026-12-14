@@ -108,16 +108,18 @@ differences:
   title: "Built for agents that run on your own machines"
   items:
     - key: "relay"
-      title: "Your machines, any browser, and a relay that cannot read your traffic"
+      title: "Your machines, any browser, and a relay that forwards ciphertext only"
       body: >-
         Agents run where your code lives: your laptop, an SSH server with nothing
         pre-installed, or a devbox behind NAT. Connect over SSH from your desktop, or
         let a remote machine dial out to your relay server with no open inbound port. A
-        hybrid post-quantum handshake encrypts everything between your screen and that
-        machine, and the relay forwards ciphertext only.
+        hybrid post-quantum handshake encrypts session content between your screen and that
+        machine, so an observing relay server forwards ciphertext only (it still handles
+        sign-in and sees metadata such as workspace titles and timing; a browser also trusts
+        the relay server for client code).
       points:
         - "Connect over SSH with automatic setup, or dial out from behind NAT"
-        - "The relay cannot read chats, terminal output, files, or diffs"
+        - "An observing relay cannot read chats, terminal output, files, or diffs"
         - "Host one relay for yourself or a whole team, each with private workspaces and their own sign-in"
       link:
         label: "What the relay can and cannot see"
@@ -127,9 +129,9 @@ differences:
       title: "{agents} agents, and every cell of the matrix is tested"
       body: >-
         LeapMux speaks the native protocol of each agent. Chats, diffs, permission
-        prompts, and model switches therefore look the same for every agent. An automated
-        test suite produces the support matrix, so each cell states behavior that a test
-        observed.
+        prompts, and model switches therefore look the same wherever the agent supports
+        them. An automated test suite produces the support matrix, so each cell states
+        behavior that a test observed.
       points:
         - "One chat interface for {agents} agents"
         - "A matrix of {cells} cells, each backed by an end-to-end test"
@@ -197,9 +199,9 @@ cli:
   eyebrow: "Automation"
   title: "Script the whole workspace"
   body: >-
-    Every action of the interface is also a `leapmux` command. An agent, a shell script,
-    or a CI job can open agents in new worktrees, send prompts, wait for a result without
-    polling, and read a reply as JSON.
+    Every workspace, agent, terminal, browser, artifact, and git workflow has a `leapmux`
+    command. An agent, a shell script, or a CI job can open agents in new worktrees, send
+    prompts, wait for a result without polling, and read a reply as JSON.
   points:
     - "Wait for one agent or for the first of several, with `--wait` and `--any`"
     - "Require a JSON schema for the reply of an agent"
@@ -219,8 +221,9 @@ run_modes:
   eyebrow: "Get started"
   title: "Three ways to run it"
   note: >-
-    All three use the same application and the same encryption. You can start on one
-    machine and add remote machines later.
+    All three use the same application and end-to-end encryption (the single-machine
+    desktop mode skips login via local OS-account trust). You can start on one machine
+    and add remote machines later.
   items:
     - key: "desktop"
       title: "On one machine"
@@ -313,7 +316,7 @@ comparison:
       cells:
         - "Pre-release. Expect breaking changes."
         - "Stable for many years"
-        - "Released products with large user communities"
+        - "Released products (several with larger user communities)"
     - label: "License"
       weaker: true
       cells:

@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
+import { formatShortcut } from '~/lib/shortcuts/display'
+import { activateBindings } from '~/lib/shortcuts/keybindings'
 import { TabContextMenu } from './TabContextMenu'
 
 /** Records what the mocked DropdownMenu last received for `contextMenuFor`. */
@@ -12,6 +15,16 @@ vi.mock('~/components/common/DropdownMenu', () => ({
     // eslint-disable-next-line solid/reactivity -- capturing the accessor itself for the assertion, not reading it
     captured.contextMenuFor = props.contextMenuFor
     return <>{props.children}</>
+  },
+  DropdownMenuItemContent(props: any) {
+    return (
+      <>
+        <span>{props.label}</span>
+        {props.detail
+          ? <span>{props.detail}</span>
+          : null}
+      </>
+    )
   },
 }))
 
@@ -144,5 +157,46 @@ describe('TabContextMenu', () => {
       <TabContextMenu onJumpToSourceAgent={() => {}} onClose={() => {}} />
     ))
     expect(container.querySelector('hr')).toBeInTheDocument()
+  })
+
+  it('renders Reopen closed tab with clean dividers and honors canReopenClosedTab disabled state', () => {
+    const onReopen = vi.fn()
+    const { container: reopenOnly, unmount: u1 } = render(() => (
+      <TabContextMenu onReopenClosedTab={onReopen} canReopenClosedTab={false} />
+    ))
+    expect(reopenOnly.querySelectorAll('hr')).toHaveLength(0)
+    const disabledItem = screen.getByTestId('tab-menu-reopen-closed')
+    expect(disabledItem).toBeDisabled()
+    fireEvent.click(disabledItem)
+    expect(onReopen).not.toHaveBeenCalled()
+    u1()
+
+    const { container: full, unmount: u2 } = render(() => (
+      <TabContextMenu onRename={() => {}} onReopenClosedTab={onReopen} canReopenClosedTab onClose={() => {}} />
+    ))
+    expect(full.querySelectorAll('hr')).toHaveLength(2)
+    const enabledItem = screen.getByTestId('tab-menu-reopen-closed')
+    expect(enabledItem).not.toBeDisabled()
+    fireEvent.click(enabledItem)
+    expect(onReopen).toHaveBeenCalledOnce()
+    u2()
+
+    const { container: reopenAndClose } = render(() => (
+      <TabContextMenu onReopenClosedTab={onReopen} canReopenClosedTab onClose={() => {}} />
+    ))
+    expect(reopenAndClose.querySelectorAll('hr')).toHaveLength(1)
+  })
+
+  it('shows only the primary Reopen closed tab shortcut hint in menus when alias bindings exist', () => {
+    activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
+    try {
+      render(() => <TabContextMenu onReopenClosedTab={() => {}} canReopenClosedTab />)
+      const reopenBtn = screen.getByTestId('tab-menu-reopen-closed')
+      expect(reopenBtn.textContent).toContain(formatShortcut('$mod+Shift+t'))
+      expect(reopenBtn.textContent).not.toContain(formatShortcut('$mod+Shift+n'))
+    }
+    finally {
+      activateBindings([], 'workspace')
+    }
   })
 })

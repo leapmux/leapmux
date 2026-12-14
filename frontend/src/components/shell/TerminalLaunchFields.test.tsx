@@ -11,7 +11,7 @@ import { TerminalLaunchFields } from '~/components/shell/TerminalLaunchFields'
 import { setupPanel } from '~/components/shell/WorkerLaunchPanel.css'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
-import { isDraftDirty } from '~/stores/draftTabs.store'
+import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { testLaunch } from '~/test-support/launch'
 import { pickMenuValue } from '~/test-support/menu'
@@ -353,14 +353,49 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
     vi.clearAllMocks()
   })
 
-  it('focuses Open terminal when ready and submits on bare Enter', async () => {
+  it('focuses the initial command input when ready and submits on bare Enter', async () => {
     renderDialog()
     const createButton = await findCreateButton()
+    const commandInput = screen.getByTestId('terminal-initial-command')
     await waitFor(() => expect(createButton).toBeEnabled())
-    await waitFor(() => expect(createButton).toHaveFocus())
+    await waitFor(() => expect(commandInput).toHaveFocus())
 
-    fireEvent.keyDown(createButton, { key: 'Enter' })
+    fireEvent.keyDown(commandInput, { key: 'Enter' })
     await waitFor(() => expect(openTerminalMock).toHaveBeenCalledOnce())
+    expect(openTerminalMock.mock.calls[0]?.[1].initialCommand).toBeUndefined()
+  })
+
+  it('sends the trimmed initial command on Enter, updates the button and tab label, and allows Shift+Enter for new lines', async () => {
+    const launch = testLaunch('terminal', 'w-1', '/tmp')
+    renderDialog(undefined, launch)
+    const commandInput = await screen.findByTestId('terminal-initial-command') as HTMLTextAreaElement
+    await waitFor(() => expect(screen.getByTestId('launch-terminal')).toBeEnabled())
+
+    // Whitespace-only input keeps the draft clean and button as Open terminal.
+    fireEvent.input(commandInput, {
+      target: { value: '   ' },
+    })
+    expect(isDraftDirty(launch.draft)).toBe(false)
+    expect(screen.getByTestId('launch-terminal')).toHaveTextContent('Open terminal')
+
+    fireEvent.input(commandInput, {
+      target: { value: '  git status  ' },
+    })
+    expect(isDraftDirty(launch.draft)).toBe(true)
+    expect(draftTabLabel(launch.draft)).toBe('git status')
+    expect(screen.getByTestId('launch-terminal')).toHaveTextContent('Run in terminal')
+
+    // Shift+Enter does not submit.
+    fireEvent.keyDown(commandInput, { key: 'Enter', shiftKey: true })
+    expect(openTerminalMock).not.toHaveBeenCalled()
+
+    // Bare Enter submits with the trimmed initialCommand.
+    fireEvent.keyDown(commandInput, { key: 'Enter' })
+    await waitFor(() => expect(openTerminalMock).toHaveBeenCalledOnce())
+    expect(openTerminalMock.mock.calls[0]?.[1]).toEqual(expect.objectContaining({
+      workingDir: '/tmp',
+      initialCommand: 'git status',
+    }))
   })
 
   it('falls back to focusing the worker selector when no working directory is selected yet', async () => {
@@ -393,10 +428,19 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
     fireEvent.click(createMoreBtn)
     expect(createMoreBtn).toHaveAttribute('aria-pressed', 'true')
 
-    fireEvent.click(createButton)
+    const commandInput = screen.getByTestId('terminal-initial-command') as HTMLTextAreaElement
+    fireEvent.input(commandInput, {
+      target: { value: 'echo hi' },
+    })
+    expect(isDraftDirty(launch.draft)).toBe(true)
+
+    fireEvent.click(screen.getByTestId('launch-terminal'))
     await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
+    expect(onCreate.mock.calls[0]?.[0].request.initialCommand).toBe('echo hi')
     expect(onCreate.mock.calls[0]?.[2]).toEqual({ background: true })
+    await waitFor(() => expect(launch.form.initialCommand).toBe(''))
     expect(isDraftDirty(launch.draft)).toBe(false)
+    await waitFor(() => expect(commandInput).toHaveFocus())
   })
 
   it('syncs initialShell from the Worker defaultShell after reloading an overridden shell so reverting clears dirty', async () => {
@@ -450,5 +494,122 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
     fireEvent.click(screen.getByTestId('launch-terminal'))
     await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
     expect(onCreate.mock.calls[0]![0].request.shell).toBe('bash')
+  })
+
+  it('does not submit on bare Enter when the command ends with a backslash or has an unclosed quote, and updates the hint', async () => {
+    const onCreate = vi.fn<TerminalLaunchFieldsProps['onCreate']>(async () => true)
+    const launch = testLaunch('terminal', 'w-1', '/tmp')
+    render(withPreferences(() => (
+      <TerminalLaunchFields
+        launch={launch}
+        onCreate={onCreate}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+
+    const createButton = await findCreateButton()
+    await waitFor(() => expect(createButton).toBeEnabled())
+    const commandInput = screen.getByTestId('terminal-initial-command') as HTMLTextAreaElement
+    const hint = screen.getByTestId('terminal-send-hint')
+
+    expect(hint.textContent).toContain('to open')
+
+    // Safari/WebKit IME confirmation fires keydown with keyCode 229 and isComposing false; must not submit.
+    fireEvent.keyDown(commandInput, { key: 'Enter', keyCode: 229 })
+    expect(onCreate).not.toHaveBeenCalled()
+
+    // Trailing unescaped backslash: bare Enter inserts a newline instead of submitting.
+    fireEvent.input(commandInput, {
+      target: { value: 'echo foo \\' },
+    })
+    expect(hint.textContent).toContain('to run · ⏎ for a new line')
+    const continuationEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    commandInput.dispatchEvent(continuationEvent)
+    expect(continuationEvent.defaultPrevented).toBe(false)
+    expect(onCreate).not.toHaveBeenCalled()
+
+    // Unclosed double quote: bare Enter also does not submit.
+    fireEvent.input(commandInput, {
+      target: { value: 'echo "hello' },
+    })
+    expect(hint.textContent).toContain('to run · ⏎ for a new line')
+    const unclosedQuoteEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    commandInput.dispatchEvent(unclosedQuoteEvent)
+    expect(unclosedQuoteEvent.defaultPrevented).toBe(false)
+    expect(onCreate).not.toHaveBeenCalled()
+
+    // Closing the quote makes the full command complete: bare Enter submits even
+    // when the caret sits in the middle of the quoted string.
+    fireEvent.input(commandInput, {
+      target: { value: 'echo "hello world"' },
+    })
+    commandInput.setSelectionRange(11, 11)
+    expect(hint.textContent).toContain('⏎ to run')
+    const completeEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    commandInput.dispatchEvent(completeEvent)
+    expect(completeEvent.defaultPrevented).toBe(true)
+    await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
+    expect(onCreate.mock.calls[0]![0].request.initialCommand).toBe('echo "hello world"')
+  })
+
+  it('uses PowerShell backtick continuation and PS> prompt when pwsh is selected', async () => {
+    vi.mocked(workerTerminal.listAvailableShells).mockResolvedValueOnce({
+      shells: ['pwsh', 'bash'],
+      defaultShell: 'pwsh',
+    } as never)
+    const onCreate = vi.fn<TerminalLaunchFieldsProps['onCreate']>(async () => true)
+    const launch = testLaunch('terminal', 'w-1', '/tmp')
+    render(withPreferences(() => (
+      <TerminalLaunchFields
+        launch={launch}
+        onCreate={onCreate}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+
+    await waitFor(() => expect(launch.form.shell).toBe('pwsh'))
+    expect(screen.getByTestId('terminal-command-prompt').textContent).toBe('PS>')
+
+    const commandInput = screen.getByTestId('terminal-initial-command') as HTMLTextAreaElement
+    fireEvent.input(commandInput, {
+      target: { value: 'Get-ChildItem `' },
+    })
+    const backtickEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    commandInput.dispatchEvent(backtickEvent)
+    expect(backtickEvent.defaultPrevented).toBe(false)
+    expect(onCreate).not.toHaveBeenCalled()
+
+    // In PowerShell a trailing backslash is a literal path separator, not continuation.
+    fireEvent.input(commandInput, {
+      target: { value: 'cd C:\\' },
+    })
+    const pathEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    commandInput.dispatchEvent(pathEvent)
+    expect(pathEvent.defaultPrevented).toBe(true)
+    await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
+    expect(onCreate.mock.calls[0]![0].request.initialCommand).toBe('cd C:\\')
+  })
+
+  it('places the expanded Options panel below the command input and omits Start shell in', async () => {
+    const launch = testLaunch('terminal', 'w-1', '/tmp')
+    render(withPreferences(() => (
+      <TerminalLaunchFields
+        launch={launch}
+        onCreate={vi.fn(async () => true)}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+
+    const optionsToggle = screen.getByTestId('launcher-options')
+    expect(screen.getByTestId('launcher-options-summary')).toHaveTextContent('Title')
+    fireEvent.click(optionsToggle)
+
+    const commandInput = screen.getByTestId('terminal-initial-command')
+    const launchButton = screen.getByTestId('launch-terminal')
+    const optionsPanel = screen.getByTestId('launcher-options-panel')
+    expect(optionsPanel).not.toHaveAttribute('hidden')
+    expect(commandInput.compareDocumentPosition(optionsPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(launchButton.compareDocumentPosition(optionsPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByLabelText('Start shell in')).toBeNull()
   })
 })

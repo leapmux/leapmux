@@ -16,7 +16,7 @@ Do not confuse at-rest encryption with end-to-end encryption (E2EE):
 
 | Data category | Where it lives | Protection at rest |
 | --- | --- | --- |
-| **Sensitive Hub user data & configuration** (password hashes, user preferences, pending email tokens, session IP/user agent, workspace titles & section names, synced layout state & operation batches, tab publication payloads, OAuth provider configs & client secrets, OAuth app registrations & short-lived auth codes, API/delegation token metadata & scopes, passkey public keys & metadata, Hub settings & setting secrets) | Hub database (`hub.db` or external SQL backend) | **Encrypted** with `XChaCha20-Poly1305` using `encryption.key` and per-row/column additional authenticated data (AAD). Account passwords are also hashed with `Argon2id` before encryption. |
+| **Sensitive Hub user data & configuration** (account passwords and preferences, session metadata, workspace titles and layouts, OAuth providers and apps, API/delegation token metadata, passkey public keys, and Hub settings) | Hub database (`hub.db` or external SQL backend) | **Encrypted** with `XChaCha20-Poly1305` using `encryption.key` and per-row/column additional authenticated data (AAD). Account passwords are also hashed with `Argon2id` before encryption. |
 | **Bearer secrets** (session secrets, Worker auth tokens, registration keys, OAuth authorization codes, API/delegation token secrets, confidential app client secrets) | Hub database (device codes live in Hub memory only) | **One-way `HMAC-SHA256` digest** keyed by the dedicated token pepper inside `encryption.key`. No plaintext secret is stored. |
 | **Routing, lookup, and indexing metadata** (IDs, foreign keys, usernames, emails, display names, timestamps, status ordinals, counters, passkey credential IDs & sign counts, Worker pinned public keys) | Hub database | **Unencrypted** — required for SQL lookups, joins, sorting, uniqueness checks, or public key verification. |
 | **Agent transcripts, terminal output, worktree state, saved SSH host configs** | Worker SQLite (`worker.db`) | Unencrypted local SQLite (mode `0600`) on the Worker host. Saved SSH host rows hold connection metadata and identity file paths only — zero SSH private keys or passphrases. |
@@ -76,7 +76,7 @@ flowchart TD
 
 ### Encryption key rotation runbook
 
-Every `leapmux recover encryption-key` command requires an existing `encryption.key`. Pass `--config /path/to/hub.yaml` when using an external SQL backend (or `--data-dir <data_dir>/hub` for `solo`/`dev`). See [Recovery](/docs/admin/recover/).
+Every `leapmux recover encryption-key` command accesses the keystore and database directly — you do not need to stop the Hub during routine rotation, and the restarts below reload `encryption.key`. Pass `--config /path/to/hub.yaml` when using an external SQL backend (or `--data-dir <data_dir>/hub` for `solo`/`dev`). See [Recovery](/docs/admin/recover/).
 
 {{% steps %}}
 
@@ -117,27 +117,31 @@ leapmux daemon hub restart
 
 ### Pepper rotation (emergency credential invalidation)
 
-Routine key rotation never changes the token pepper. To deliberately invalidate all bearer credentials (for example after a suspected `encryption.key` leak), regenerate the pepper and restart the Hub:
+Routine key rotation never changes the token pepper. Use pepper rotation only when you want to invalidate every bearer credential at once (for example, after a suspected `encryption.key` leak).
 
-```bash
-leapmux recover encryption-key rotate-pepper --yes
-leapmux daemon hub restart
-```
-
-Rotating the pepper (or losing `encryption.key`) has these immediate effects on restart:
+{{< callout type="warning" >}}
+Rotating the pepper (or losing `encryption.key`) irreversibly invalidates every bearer credential when the Hub restarts:
 
 - Signs out every browser and desktop session
 - Invalidates every Worker auth token
 - Invalidates every API token, delegation token, and confidential app client secret
 - Invalidates all live Worker registration keys, pending device codes, and pending OAuth authorization codes
 
-Account-recovery links do not use the pepper and remain subject to their normal expiry and attempt limits.
+Account-recovery links do not use the pepper and remain subject to their normal expiry and attempt limits. Because bearer digests are one-way, affected credentials cannot be recovered.
+{{< /callout >}}
 
-Because bearer digests are one-way, affected credentials cannot be recovered:
+To regenerate the pepper and restart the Hub:
 
-1. Users sign in again; confidential app client secrets must be replaced.
-2. `solo` mode and the desktop app automatically reissue their bundled Worker's token.
-3. For each standalone Worker: remove it in the Hub UI or with `leapmux admin worker deregister`, stop the Worker, delete `<data_dir>/state.json`, and register it again with a fresh registration key (creating a new Worker ID).
+```bash
+leapmux recover encryption-key rotate-pepper --yes
+leapmux daemon hub restart
+```
+
+After restarting the Hub, restore access:
+
+1. Users sign in again; replace confidential app client secrets.
+2. `solo` mode and LeapMux Desktop automatically reissue their bundled Worker's token.
+3. For each standalone Worker: remove it in the web app or with `leapmux admin worker deregister`, stop the Worker, delete `<data_dir>/credentials.json`, and register it again with a fresh registration key (creating a new Worker ID).
 4. Re-issue service API tokens online with `leapmux admin api-token issue`.
 
 ## Databases and migrations
@@ -188,7 +192,7 @@ leapmux daemon hub stop
 
 ### Restore the database and matching `encryption.key`
 
-Restore the SQLite file (or load your SQL dump into PostgreSQL/MySQL) and place the matching `encryption.key` at `{data_dir}/encryption.key` (or the path set in `encryption_key_path`). Restore each Worker's `state.json` to its data directory.
+Restore the SQLite file (or load your SQL dump into PostgreSQL/MySQL) and place the matching `encryption.key` at `{data_dir}/encryption.key` (or the path set in `encryption_key_path`). Restore each Worker's `credentials.json` to its data directory.
 
 ### Start the Hub and verify Workers
 
@@ -196,7 +200,7 @@ Restore the SQLite file (or load your SQL dump into PostgreSQL/MySQL) and place 
 leapmux daemon hub start
 ```
 
-The Hub loads `encryption.key`, opens the database, and applies any pending migrations automatically. Any Worker registered *after* the backup has no matching row in the restored database — stop it, delete its `state.json`, and register it again.
+The Hub loads `encryption.key`, opens the database, and applies any pending migrations automatically. Any Worker registered *after* the backup has no matching row in the restored database — stop it, delete its `credentials.json`, and register it again.
 
 {{% /steps %}}
 
@@ -204,8 +208,8 @@ The Hub loads `encryption.key`, opens the database, and applies any pending migr
 
 - **Lost `encryption.key`, database intact:** all encrypted Hub columns are permanently unreadable, and generating a new key file also replaces the token pepper (invalidating all sessions, Worker tokens, and API/delegation tokens). If a `captcha.altcha` settings row exists in the database and cannot decrypt, Hub startup aborts until you restore the matching `encryption.key`. Restore both the database and matching `encryption.key` from backup, or re-initialize the Hub and re-register standalone Workers.
 - **Lost Hub database, key intact:** `encryption.key` alone cannot rebuild accounts or workspaces — restore the database from backup.
-- **Lost Worker `state.json`:** deregister the old Worker entry on the Hub and register fresh with a new registration key (creates a new Worker ID, so clients pin it cleanly with no mismatch warning).
-- **Lost Worker `worker.db`:** local transcripts and scrollback are lost, while the Worker's identity in `state.json` stays intact.
+- **Lost Worker `credentials.json`:** deregister the old Worker entry on the Hub and register fresh with a new registration key (creates a new Worker ID, so clients pin it cleanly with no mismatch warning).
+- **Lost Worker `worker.db`:** local transcripts and scrollback are lost, while the Worker's identity in `credentials.json` stays intact.
 
 ## See also
 

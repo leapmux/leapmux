@@ -15,7 +15,11 @@ The client connection that owns the turn-end notification sound for a workspace.
 
 ### Agent
 
-A coding agent — one of {{< agent-provider-count >}} supported coding-assistant CLIs hosted by LeapMux on a Worker, one process per agent tab. You chat with it, inspect inline tool calls and diffs, adjust its model and reasoning effort, and resume it across restarts. See [Coding Agents](/docs/using/coding-agents/) and [Supported Agents](/docs/reference/supported-agents/).
+A coding agent — one of {{< agent-provider-count >}} supported coding-agent CLIs hosted by LeapMux on a Worker, one process per agent tab. You chat with it, inspect inline tool calls and diffs, adjust its model and reasoning effort, and resume it across restarts. See [Coding Agents](/docs/using/coding-agents/) and [Supported Agents](/docs/reference/supported-agents/).
+
+### Agent Skill
+
+A curated `SKILL.md` playbook bundled with LeapMux (such as `leapmux`, `leapmux-artifacts`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`, `leapmux-handoff`, and `leapmux-help`) that teaches coding agents how to drive the `leapmux` CLI and publish artifacts. See [Agent Skills](/docs/using/agent-skills/).
 
 ### App
 
@@ -28,6 +32,16 @@ One OAuth token pair held by a **connection**: a short-lived access token and a 
 ### App registration
 
 The Hub's record of an **app**: its display name, redirect URIs, permission ceiling, verification state, and whether it may request **step-up** elevation. The Hub evaluates the permission ceiling and elevation setting on every request, so tightening either applies immediately to existing credentials. Manage registrations under **Preferences → Apps**. See [App Authorization](/docs/admin/app-authorization/).
+
+### Artifact
+
+A versioned visual, report, table, diagram, image, PDF, HTML preview, or binary file stored in a Worker's local SQLite database and opened in an **Artifact** tab or browsed in the **Artifacts Library**. See [Interactive Artifacts](/docs/using/interactive-artifacts/).
+
+## B
+
+### Browser tab
+
+A workspace tab displaying a live web page rendered by Chromium on a Worker (reaching that Worker's `localhost` directly, or another Worker's network via a **Network Worker**), controllable by you or by a coding agent via `leapmux browser`. See [Browser Tabs](/docs/using/browser/).
 
 ## C
 
@@ -103,6 +117,12 @@ The Worker-owned queue that holds every input sent to an agent — messages, att
 
 The per-machine label attached to an **app credential** — for example, *Alice's MacBook*. Because an app holds one credential per machine, the installation name lets you distinguish machines in **Preferences → Apps → Connected apps**. See [Accounts & Connected Apps](/docs/using/accounts-and-apps/).
 
+## N
+
+### Network Worker
+
+An optional second Worker selected in the Browser launcher (**Reach the network of**) or via `leapmux browser open --network <worker>` that sends every HTTP/TCP connection for a browser tab while another Worker renders Chromium. See [Browser Tabs — Use another Worker's network](/docs/using/browser/#use-another-workers-network).
+
 ## P
 
 ### Permission (scope)
@@ -112,6 +132,10 @@ A specific capability an app may request, such as `file:read` or `terminal:write
 ### Permission mode
 
 A per-agent setting that controls when the agent asks for approval before acting — such as Claude Code Auto Mode, Goose Smart Approve, or a provider's bypass mode. Change it from the composer's mode chip or **[+]** menu, which also offers **Smart permissions** and **Bypass permissions** shortcuts where supported. See [Coding Agents](/docs/using/coding-agents/).
+
+### Place
+
+A flat grouping header inside a workspace in the left sidebar that groups root tabs by git checkout (`<repo> / <branch>`), non-git folder (`~/dir`), standalone viewers (**Viewers**), or pending/offline tabs. See [Workspaces](/docs/using/workspaces/#organizing-workspaces-in-the-sidebar).
 
 ### Post-quantum encryption
 
@@ -127,9 +151,9 @@ A pseudo-terminal — the operating-system primitive backing each LeapMux termin
 
 ## Q
 
-### Quake-mode terminal
+### Quake terminal
 
-A drop-down shell overlay scoped to one working directory, toggled with ``Ctrl+` `` (or `Ctrl` plus the key under `Esc`) from any tab. One shell is shared per `(Worker, working directory)` across all tabs in that directory and across your devices, while panel visibility stays per-device. It closes when you exit the shell or close the last tab in that directory. See [Terminals](/docs/using/terminals/).
+A drop-down shell overlay scoped to one working directory, toggled with ``Ctrl+` `` (or `Ctrl` plus the key under `Esc`) from any tab. One shell is shared per `(Worker, working directory)` across all tabs in that directory and across your devices, while visibility stays per-device. It closes when you exit the shell or close the last tab in that directory. See [Terminals](/docs/using/terminals/#quake-terminal).
 
 ## R
 
@@ -138,6 +162,10 @@ A drop-down shell overlay scoped to one working directory, toggled with ``Ctrl+`
 A short-lived, single-use secret (5-minute lifetime) minted in the Hub's **Register worker** dialog and passed to `leapmux daemon worker register --registration-key`. Possessing a valid key authorizes the Worker immediately with no separate approval queue. See [Managing Workers](/docs/admin/managing-workers/).
 
 ## S
+
+### Scratch folder
+
+A fresh empty directory created on a Worker from the launcher's **Use Scratch folder** option for quick experiments outside a Git repository. Files stay on the Worker after closing the tab or deleting the workspace. See [Coding Agents — Scratch folders](/docs/using/coding-agents/#scratch-folders).
 
 ### Session (agent session)
 
@@ -172,7 +200,7 @@ Delivering an **input queue** item into an agent's currently running turn rather
 A verification ceremony that proves a factor (password or passkey) and opens an elevation window of {{< duration elevation-window >}} on an existing session or app credential without issuing a new token:
 
 - Browsers verify directly on the Hub.
-- Remote-Hub Desktop sessions and browser-issued CLI credentials use a local loopback ceremony (`GET /oauth/authorize?step_up=...`).
+- Distributed-mode Desktop sessions and browser-issued CLI credentials use a local loopback ceremony (`GET /oauth/authorize?step_up=...`).
 - Device-code and admin-issued credentials call `POST /oauth/step-up` and approve on `/oauth/device`.
 
 See [Security & Authentication](/docs/admin/security-and-auth/).
@@ -181,7 +209,7 @@ See [Security & Authentication](/docs/admin/security-and-auth/).
 
 ### Tab
 
-One piece of content inside a tile. LeapMux has six tab types:
+One piece of content inside a tile. LeapMux has seven tab types:
 
 - **Agent** — a coding-agent chat.
 - **Terminal** — an interactive shell (PTY).
@@ -189,8 +217,9 @@ One piece of content inside a tile. LeapMux has six tab types:
 - **File** — a file viewer or git diff.
 - **Image** — an image returned by a tool call, opened for zoom and pan.
 - **Artifact** — a viewer for a saved revision of a report, diagram, chart, table, or file.
+- **Artifacts Library** — a full-tab sortable catalog of saved artifacts with multi-select hide and restore.
 
-Open Agent, Terminal, and Browser tabs from the tab bar. Open File tabs from the Files sidebar, Image tabs from chat tool results, and Artifact tabs from the Artifacts Library or chat artifact links. Double-click an Agent or Terminal tab to rename it. Close tabs with **X** or middle-click, and drag tabs between tiles and workspaces. See [Tabs & Layout](/docs/using/tabs-and-layout/), [Browser Tabs](/docs/using/browser/), and [Interactive Artifacts](/docs/using/interactive-artifacts/).
+Open Agent, Terminal, and Browser tabs from the tab bar. Open File tabs from the Files sidebar, Image tabs from chat tool results, and Artifact or Artifacts Library tabs from the Artifacts sidebar or chat artifact links. Double-click an Agent or Terminal tab to rename it. Close tabs with **X** or middle-click, and drag tabs between tiles and workspaces. See [Tabs & Layout](/docs/using/tabs-and-layout/), [Browser Tabs](/docs/using/browser/), and [Interactive Artifacts](/docs/using/interactive-artifacts/).
 
 ### Tile (leaf / split / grid)
 

@@ -5,7 +5,7 @@ type: docs
 weight: 2
 ---
 
-Choose the installation method that fits how you plan to run LeapMux:
+Choose the installation method that fits how you plan to run LeapMux. Every setup runs three roles: the **Frontend** (LeapMux Desktop or a browser), a **Hub** (which stores workspaces and relays encrypted traffic), and one or more **Workers** (which run agents and terminals where your code lives). **Solo** runs a Hub and Worker together on one machine; **Distributed** connects to a remote Hub.
 
 | Your goal | Choose | Why |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ The desktop app does not auto-update. To upgrade, download the newer installer a
 After upgrading the standalone binary, run `leapmux down` and `leapmux up` to restart the running service.
 {{< /tip-of-the-day >}}
 
-Each release publishes a **LeapMux Server** archive. The [Download page](/download/) links each one directly, and the [Releases page](https://github.com/leapmux/leapmux/releases) holds the same files. One binary serves every run mode (`solo`, `hub`, `worker`, `dev`) and every control command.
+Each release publishes an archive of the standalone `leapmux` binary. The [Download page](/download/) links each one directly, and the [Releases page](https://github.com/leapmux/leapmux/releases) holds the same files. One binary serves every run mode (`solo`, `hub`, `worker`, `dev`) and every control command.
 
 | Platform | Artifact | Notes |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ For distributed deployments, use `leapmux daemon hub start` on your Hub host and
 Multi-architecture images (`linux/amd64` and `linux/arm64`) are published to GitHub Container Registry (GHCR) at `ghcr.io/leapmux/leapmux`.
 
 - **`LEAPMUX_MODE`** (required) — selects `hub`, `worker`, `dev`, or `solo`.
-- **Volumes** — mount persistent volumes at `/home/leapmux/.config/leapmux` (config files) and `/home/leapmux/.local/share/leapmux` (databases, keys, and Worker credentials).
+- **Volumes** — mount persistent volumes at `/home/leapmux/.config/leapmux` (config files), `/home/leapmux/.local/share/leapmux` (databases, keys, and Worker credentials), and `/home/leapmux/.local/state/leapmux` (logs, pending registration state, CLI credentials, and TOFU pins).
 - **`LEAPMUX_UID`** and **`LEAPMUX_GID`** — the IDs that LeapMux switches to when the container starts as root. By default, the container runs as the unprivileged `leapmux` account (UID 1000). See [Choosing the container user](/docs/admin/running-leapmux/#choosing-the-container-user).
 - Port **`4327`** is the single TCP port for `hub` and `dev`. A `worker` makes only outbound connections and needs no inbound port.
 
@@ -141,6 +141,7 @@ docker run -p 4327:4327 \
   -e LEAPMUX_MODE=hub \
   -v leapmux-config:/home/leapmux/.config/leapmux \
   -v leapmux-data:/home/leapmux/.local/share/leapmux \
+  -v leapmux-state:/home/leapmux/.local/state/leapmux \
   ghcr.io/leapmux/leapmux:latest
 ```
 {{< /tab >}}
@@ -152,6 +153,7 @@ docker run -p 4327:4327 \
   -e LEAPMUX_MODE=dev \
   -v leapmux-config:/home/leapmux/.config/leapmux \
   -v leapmux-data:/home/leapmux/.local/share/leapmux \
+  -v leapmux-state:/home/leapmux/.local/state/leapmux \
   ghcr.io/leapmux/leapmux:latest
 ```
 {{< /tab >}}

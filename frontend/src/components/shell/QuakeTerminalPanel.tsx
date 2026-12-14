@@ -4,10 +4,11 @@ import type { TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabView } from '~/stores/tabView'
 import { X } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
 import { TerminalView } from '~/components/terminal/TerminalView'
 import { usePreferences } from '~/context/PreferencesContext'
+import { createSlidePanel } from '~/hooks/createSlidePanel'
 import { resolveTerminalTheme } from '~/lib/terminal'
 import { themeStore } from '~/lib/themeStore'
 import * as styles from './QuakeTerminalPanel.css'
@@ -84,54 +85,18 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
    */
   const terminals = (): TerminalTab[] => props.view.detachedTerminalTabs()
 
-  /**
-   * Whether the panel painted its closed state at least once.
-   *
-   * False for the render that CREATES the panel, and true from the next
-   * microtask onward. See `armFirstSlide` for why the first open needs that.
-   */
-  const [firstSlideArmed, setFirstSlideArmed] = createSignal(false)
-
-  const open = () => firstSlideArmed() && entry()?.open === true
+  const isEntryOpen = () => entry()?.open === true
+  const slide = createSlidePanel({
+    open: isEntryOpen,
+    // Mounting is owned by `anyPanel()` so background xterm buffers stay alive.
+    animateExit: () => false,
+  })
+  const open = () => slide.isOpen()
   const [focusRequested, setFocusRequested] = createSignal(false)
   let terminalBody: HTMLDivElement | undefined
 
-  /**
-   * The panel element supplies initial layout, inertness and focus scope.
-   *
-   * FIRST SLIDE. A CSS transition interpolates between two computed values,
-   * and the panel does not exist until the first open of its lifetime -- so an
-   * element inserted already carrying `data-quake-open="true"` has no earlier
-   * value to leave, and it appears fully in place instead of sliding. Every LATER open animates on
-   * its own, because the panel stays mounted once it exists. Reading a layout
-   * property supplies the missing value: it forces the browser to compute style
-   * and layout for the CLOSED panel before the open one lands in the same task.
-   * A `requestAnimationFrame` would not, because its callback runs BEFORE the
-   * paint of the frame that inserted the element.
-   *
-   * INERTNESS. The closed panel stays in the DOM, so it must leave the tab
-   * order. Written as an ATTRIBUTE rather than through the `inert` prop, which
-   * Solid sets as a DOM property: an engine without the property drops it
-   * silently, and the closed panel then stays reachable by Tab -- a keyboard
-   * user landing in a terminal that is off screen. The attribute is what every
-   * engine reads, and it is also what a test can see.
-   */
-  const armFirstSlide = (el: HTMLDivElement) => {
-    onMount(() => {
-      void el.offsetHeight
-      setFirstSlideArmed(true)
-    })
-    // Re-armed for the NEXT element. The panel unmounts once the last quake
-    // terminal is released -- the last tab in its directory closed, or its shell
-    // exited -- and the reopen after that builds a new element, which needs the
-    // same two painted values the first one did.
-    onCleanup(() => setFirstSlideArmed(false))
-    createEffect(() => {
-      if (open())
-        el.removeAttribute('inert')
-      else
-        el.setAttribute('inert', '')
-    })
+  const attachPanel = (el: HTMLDivElement) => {
+    slide.panelRef(el)
     createEffect(on(open, (isOpen) => {
       setFocusRequested(isOpen)
       if (!isOpen)
@@ -180,7 +145,7 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
         }}
       >
         <div
-          ref={armFirstSlide}
+          ref={attachPanel}
           class={styles.quakePanel}
           data-testid="quake-panel"
           // The hook the shell's focus restore reads: a close only pulls the
@@ -190,13 +155,9 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
           data-quake-open={open()
             ? 'true'
             : 'false'}
-          // A closed panel is still in the DOM, so it must be out of the
-          // accessibility tree and out of the tab order -- otherwise a keyboard
-          // user tabs into a terminal that is off screen. `inert` covers focus,
-          // `aria-hidden` covers the reader.
-          aria-hidden={open()
-            ? undefined
-            : 'true'}
+          // `attachPanel` forwards to `slide.panelRef`, which synchronizes
+          // `inert` and `aria-hidden` with `isEntryOpen()` so closed panels
+          // stay out of the tab order and accessibility tree.
         >
           {/* The one pointer route to hide the panel.
               A keyboard user has the toggle chord, but the panel covers the

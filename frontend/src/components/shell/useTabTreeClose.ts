@@ -277,7 +277,11 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             finish(false)
             return undefined
           }
-          const outcome = await commitTabTopology(deps, current.topology, current.tabs, current.plan)
+          const removedTabIds = new Set(removals.flatMap(row => row.review.tabs.map(t => t.tabId)))
+          const outcome = await commitTabTopology(deps, current.topology, current.tabs, current.plan, undefined, {
+            excludeTabIds: removedTabIds,
+            showUndoToast: false,
+          })
           if (outcome.status === 'stale')
             return refreshReview()
           if (outcome.status !== 'committed') {
@@ -442,7 +446,10 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         ...descendants.filter(id => inSameLineage(current.tabs[id])),
       ]
       const topology = planTabClose(current, seeds, true)
-      const outcome = await commitTabTopology(deps, topology, topologyTabs(view, topology, current))
+      const closingTabs = topologyTabs(view, topology, current)
+      const outcome = await commitTabTopology(deps, topology, closingTabs, undefined, undefined, {
+        showUndoToast: wsId => wsId === tab.workspaceId,
+      })
       if (outcome.status !== 'committed') {
         showWarnToast(outcome.error)
         return false

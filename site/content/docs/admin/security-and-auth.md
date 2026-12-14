@@ -11,14 +11,12 @@ For cryptographic primitives, hybrid post-quantum `Noise_NK` handshakes, and Wor
 
 ## Trust model and boundaries
 
-LeapMux separates **control-plane metadata** (owned by the Hub) from **session content** (end-to-end encrypted between Frontend and Worker).
+LeapMux separates **control-plane metadata** (owned by the Hub) from **session content** (end-to-end encrypted between Frontend and Worker):
 
-The Hub can read workspace titles, sections and pin membership. Choose a title that does not reveal private paths. A pin contains an opaque ID and Worker ID in the shared layout. The Worker checks ownership and the identity of the checkout before using its private path.
-
-An additional folder requests provider access. The provider still controls approval and write access. An unrestricted process can reach beyond the selected folders. Scratch folders remain on the Worker after tab and workspace deletion. Treat their contents like other local files.
 - **The Hub is trusted for identity.** End-to-end encryption (E2EE) protects agent chats, tool outputs, terminal I/O, and files from a Hub that only observes its database, logs, and relayed traffic.
-- **Browser vs. Desktop code trust.** A browser runs the Frontend served by the Hub, so it trusts the Hub for client code. The desktop app runs its bundled Frontend in both solo and remote-Hub modes, so a remote Hub cannot serve it modified code.
+- **Browser vs. Desktop code trust.** A browser runs the Frontend served by the Hub, so it trusts the Hub for client code. LeapMux Desktop runs its bundled Frontend in both Solo and Distributed modes, so a remote Hub cannot serve it modified code.
 - **What E2EE does not prevent.** Because the Worker relies on the Hub to authenticate callers, E2EE does not protect against a compromised or malicious Hub, an administrator who resets your password, your identity provider, or anyone holding a stolen session cookie.
+- **Additional folders and scratch folders.** Adding an extra folder asks the coding-agent provider for access to that directory; the provider still controls approval and write access, and an unrestricted process can reach beyond selected folders. Scratch folders remain on the Worker after tab and workspace deletion, so treat their contents like other local files.
 
 ```mermaid
 flowchart LR
@@ -42,27 +40,18 @@ flowchart LR
 | An observing Hub **can** see | An observing Hub **cannot** see |
 | --- | --- |
 | Account metadata (usernames, emails, password hashes, session IDs, session IPs and user agents, passkey metadata) | Agent chat transcripts, prompts, tool arguments, or tool outputs |
-| Workspace titles, custom sidebar sections, tab types, hosting Worker IDs, layout geometry, and timestamps | Terminal I/O, shell history, or PTY state |
+| Workspace titles, custom sidebar sections, workspace pin membership (opaque pin ID and Worker ID), tab types, hosting Worker IDs, layout geometry, and timestamps | Terminal I/O, shell history, or PTY state (the Worker verifies ownership and checkout identity locally before using a pinned private path) |
 | File tab display mode, view mode, and diff base (revealing staged/unstaged status) | File contents or diffs |
 | Worker registration records (Worker ID, online status, last-seen time, encryption mode, pinned public keys) | Worker hostname, OS, or filesystem paths (exchanged only inside the E2EE channel) |
 | Account preferences and active presence (active workspace, client, timing) | Any plaintext inside Frontend↔Worker channels |
 | Channel transport metadata (channel ID, correlation ID, ciphertext size, timing) | — |
 
-Traffic analysis (message timing, sizes, and active Worker mappings) remains visible to the Hub host. Separately, `leapmux auth login` labels CLI credentials with `user@host` by default; pass `--device-name` to choose another label. Step-up verification always sends the default `user@host` label regardless of the `--device-name` chosen at login.
-
-### Saved artifacts and HTML
-
-The Worker stores artifact revisions and their original source bytes in its local SQLite database. It compresses a snapshot only when compression uses less space. **Download original** restores the exact bytes for that revision.
-
-Retained transcript messages and open artifact tabs keep references to revisions. A confirmed tab close releases that tab's reference when the Worker applies the confirmation. Artifacts published or revised directly through the Artifacts Library, FileViewer, or a workspace terminal tab stay retained in the library until hidden from the library (`HideArtifact`). The Worker's periodic cleanup removes an artifact family when the newest revision is past the normal message retention cutoff, no transcript or view still refers to a revision in the family, and any library-retained family has been hidden past the retention cutoff.
-
-The Hub receives tab placement and opaque tab IDs. Artifact titles, source messages, and bytes travel over the authenticated, encrypted Worker channel. A revision link carries its reference in the URL fragment, which the browser uses after authentication and an access check. A download gives the recipient a file they can keep or share. **Quote** puts an editable excerpt and its context in the Chat draft. Sending that draft publishes it as an ordinary chat message.
-
-The HTML preview constructs the static document inside an isolated Shadow DOM (`contain: layout paint style; isolation: isolate`) from an allowlisted set of markup and styles. CSS custom properties are restricted to single-level literal values, `url(...)` and `position: fixed` are blocked everywhere, and no external resources can load. When a user selects **Run preview**, a dedicated Web Worker executes supported JavaScript with a virtual document and time, memory, and patch limits. The script can update that projection only through validated attribute and text patches (never `innerHTML`, `src`, `style`, or event-handler attributes). Network, clipboard, storage, and filesystem access are unavailable to the script. Closing or hiding the preview terminates its runtime. **Download HTML source** exports the original document for use outside the preview. See [Interactive Artifacts](/docs/using/interactive-artifacts/#open-html) for the preview controls.
+Traffic analysis (message timing, sizes, and active Worker mappings) remains visible to the Hub host. Choose workspace titles that do not reveal private paths. Separately, `leapmux auth login` labels CLI credentials with `user@host` by default; pass `--device-name` to choose another label. Step-up verification always sends the default `user@host` label regardless of the `--device-name` chosen at login.
 
 ## Worker identity and TOFU pinning
 
-Worker key pinning verifies the identity of the machine. A pinned folder in a workspace is a shortcut and cannot establish trust in a Worker.
+Worker key pinning verifies the identity of the machine. A pinned folder in a workspace is a layout shortcut and cannot establish trust in a Worker.
+
 Each Worker generates a persistent composite static keypair at registration, and the Hub pins the public keys permanently to that Worker ID. Clients also verify Worker identity with **trust on first use (TOFU)** pinning:
 
 - **First contact.** The client pins the Worker automatically after the signature and encrypted Ping succeed.
@@ -117,7 +106,7 @@ The Layer 1 column describes OpenSSH's default `StrictHostKeyChecking` policy. A
 ### Gateway trust boundaries and hardening
 
 - **Zero stored SSH secrets:** Saved SSH host rows in the gateway Worker's `worker.db` (and local CLI `ssh-hosts.json`, mode `0600`) store connection metadata and identity file paths only — never private key material or passphrases.
-- **Owner and scope enforcement:** Managing SSH hosts on a gateway Worker requires the Worker's owning account and `SCOPE_WORKER_ADMIN` over an end-to-end encrypted channel. Because a web browser trusts the Hub to serve client code, a compromised Hub acting as the Worker's owner could ask an SSH-enabled gateway Worker to invoke OpenSSH using that Worker's usable credentials or agent forwarding. Disable SSH supervision on standalone Workers that do not need it (`--ssh-enabled=false`); see [Managing Workers — Worker SSH gateway capability](/docs/admin/managing-workers/#worker-ssh-gateway-capability---ssh-enabled).
+- **Owner and scope enforcement:** Managing SSH hosts on a gateway Worker requires the Worker's owning account and `worker:admin` over an end-to-end encrypted channel. Because a web browser trusts the Hub to serve client code, a compromised Hub acting as the Worker's owner could ask an SSH-enabled gateway Worker to invoke OpenSSH using that Worker's usable credentials or agent forwarding. Disable SSH supervision on standalone Workers that do not need it (`--ssh-enabled=false`); see [Managing Workers — Worker SSH gateway capability](/docs/admin/managing-workers/#worker-ssh-gateway-capability---ssh-enabled).
 - **Option validation and credential delegation:** LeapMux rejects option injection and command-executing OpenSSH directives (`ProxyCommand`, `LocalCommand`, `KnownHostsCommand`) in LeapMux-supplied fields, and restricts custom `--identity` paths on gateway Workers to `~/.ssh` (symlinks resolved before every `ssh` invocation). `--ssh-option` accepts a strict closed allowlist covering transport, keepalive, crypto, authentication, and `GSSAPIDelegateCredentials`. OpenSSH still reads the gateway user's `~/.ssh/config`.
 - **Agent forwarding off by default:** LeapMux passes `ForwardAgent=no` unless **Forward local SSH agent** (`--forward-agent`) is explicitly enabled for a host.
 - **SSH bridge isolation:** The framed SSH bridge exposes only allowlisted Worker connector/channel endpoints, delegation-token endpoints, `/ws/userevents`, and registered Hub RPCs authenticated with `lmx_` bearer tokens. It strips `Cookie`, `Origin`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, and response `Set-Cookie`, rejects `Connection: Authorization` smuggling, and never grants Solo local-IPC privileges to bridged connections.
@@ -129,8 +118,15 @@ In **LeapMux Desktop** (Solo mode, or Distributed mode using the local Worker) o
 
 - **Local-only sidecar IPC and single-use grants:** User-initiated **Test connection** and **Connect** / **Sign in** flows mint a single-use grant (30-second lifetime) directly over the Desktop sidecar IPC channel. Each grant is restricted to one gateway Worker, host record, canonical target, and action (`TEST`, `CONNECT`, or `ADOPT_TEST`). The `SSH_ASKPASS` helper communicates only over a peer-UID-verified local socket (or current-user Windows named pipe) with a 256-bit per-attempt token; prompts and secrets never travel through the Hub or appear in sidecar logs.
 - **Strict TOFU separation:** `SSH_ASKPASS_PROMPT=confirm` and host-key prompts are rejected unconditionally before reaching the UI. Unknown host keys always route through **Verify SSH host key** (Layer 1), and changed host keys are refused with no bypass. Layer 2 (`Noise_NK` Worker pinning) remains separate.
-- **Conditional `IdentityAgent` and `ForwardAgent` / `AddKeysToAgent` isolation:** When zero keys are unlocked in LeapMux's in-memory session vault, LeapMux leaves your system or password-manager `SSH_AUTH_SOCK` and `IdentityAgent` untouched (for example 1Password, Secretive, Bitwarden, or YubiKey agents). When LeapMux unlocks an encrypted key into its in-memory vault, it interposes a read-only local `HostAgentProxy` via `IdentityAgent`, passes `AddKeysToAgent=no` and `UpdateHostKeys=no`, inspects OpenSSH `session-bind@openssh.com` `is_forwarding` metadata to hide LeapMux-unlocked keys from forwarded sessions, and points `ForwardAgent` only at the upstream agent when enabled.
-- **OS keyring consent pinning and `ssh-keyring-index.json`:** Key passphrases default to **Until LeapMux quits** (in-memory vault) when connecting, and **Use once** during standalone **Test connection**. Server passwords and recognized single-step or password-step PAM prompts default to **Use once**. One-time codes and hardware PINs never offer saving. Opt-in OS keyring entries (macOS Keychain, Windows Credential Manager, Linux Secret Service) pin Hub scope, owner user ID, host row ID, hop tuple, verified `known_hosts` host-key fingerprint, authentication method, and exact prompt text. Non-secret lookup metadata lives in `ssh-keyring-index.json` (mode `0600`) so **Forget saved password** and host deletion remove only that host's password entries without touching shared key passphrases. LeapMux never falls back to plaintext files when the OS keyring is unavailable.
+- **Conditional `IdentityAgent` and `ForwardAgent` / `AddKeysToAgent` isolation:**
+  - When zero keys are unlocked in LeapMux's in-memory session vault, LeapMux leaves your system or password-manager `SSH_AUTH_SOCK` and `IdentityAgent` untouched (for example 1Password, Secretive, Bitwarden, or YubiKey agents).
+  - When LeapMux unlocks an encrypted key into its in-memory vault, it interposes a read-only local `HostAgentProxy` via `IdentityAgent` and passes `AddKeysToAgent=no` and `UpdateHostKeys=no`.
+  - `HostAgentProxy` inspects OpenSSH `session-bind@openssh.com` `is_forwarding` metadata to hide LeapMux-unlocked keys from forwarded sessions, and points `ForwardAgent` only at the upstream agent when enabled.
+- **OS keyring consent pinning and `ssh-keyring-index.json`:**
+  - Key passphrases default to **Until LeapMux quits** (in-memory vault) when connecting, and **Use once** during standalone **Test connection**.
+  - Server passwords and recognized single-step or password-step PAM prompts default to **Use once**. One-time codes and hardware PINs never offer saving.
+  - Opt-in OS keyring entries (macOS Keychain, Windows Credential Manager, Linux Secret Service) pin Hub scope, owner user ID, host row ID, hop tuple, verified `known_hosts` host-key fingerprint, authentication method, and exact prompt text.
+  - Non-secret lookup metadata lives in `ssh-keyring-index.json` (mode `0600`) so **Forget saved password** and host deletion remove only that host's password entries without touching shared key passphrases. LeapMux never falls back to plaintext files when the OS keyring is unavailable.
 - **Silent unattended reconnects and vault locking:** Unattended auto-connect and post-sleep reconnects never open a prompt or steal focus. When no unlocked credential or eligible OS keyring entry applies, the host enters **Sign-in required** (`AUTH_REQUIRED`) and stops retrying until you click **Sign in**. The in-memory session vault wipes on **Lock now**, idle timeout (paused while an active bridge uses the key), wall-clock max lifetime, optional OS sleep or screen lock, sign-out, mode switch, local Worker stop or reset, and app quit.
 
 ## Solo mode: a reduced threat model
@@ -156,7 +152,13 @@ The desktop app disables its in-process Hub TCP listener and uses local IPC only
 
 ## Admin authorization and elevation
 
-How a caller authenticates determines whether and how it can run sensitive account or Hub administration actions:
+How a caller authenticates determines whether it can run sensitive account or Hub administration actions:
+
+- **Solo local IPC:** OS-account verification grants unrestricted `solo` admin access without an elevation ceremony.
+- **Browser session:** Requires a recently proven factor (elevation window).
+- **Interactive CLI (`leapmux auth login`):** Requires the relevant `admin:*` scope plus browser step-up — loopback redirect for default login, or `/oauth/step-up` and `/oauth/device` approval for `--device-code`.
+- **Service-account tokens and third-party OAuth apps:** Can elevate via `/oauth/step-up` for most admin actions when granted the scope, but the Hub refuses them for the five durable-authority user actions.
+- **Delegation tokens (agent and terminal tabs):** Can never elevate; the Hub refuses every `leapmux admin` command.
 
 ```mermaid
 flowchart LR
@@ -215,7 +217,7 @@ Key security rules:
 
 - **A credential cannot approve its own step-up.** Only an elevated browser session can approve a browser step-up or `/oauth/device` ceremony, so a stolen CLI credential file cannot self-elevate.
 - **Durable-authority user actions require an elevated browser session or interactive CLI credential.** `admin user create`, `reset-password`, `grant-admin`, `revoke-admin`, and `update --email`/`--email-verified` work from an elevated `leapmux auth login` credential (loopback or `--device-code`) that holds `admin:users` scope. Service-account tokens (`api-token issue`) and third-party OAuth apps can elevate for other admin actions, but the Hub refuses them for these five user actions.
-- **Desktop remote-Hub mode** uses the loopback browser step-up flow (`GET /oauth/authorize?step_up=session:<id>`) through your system browser.
+- **Desktop Distributed mode** uses the loopback browser step-up flow (`GET /oauth/authorize?step_up=session:<id>`) through your system browser.
 
 ### Additional account-change safeguards
 
@@ -260,11 +262,21 @@ Open Noise channels never outlive their authorizing credential. The Hub immediat
 
 Offline revocations written by `leapmux recover` propagate on the Hub's next revocation sweep.
 
+## Saved artifacts and HTML
+
+The Worker stores artifact revisions and their original source bytes in its local SQLite database. It compresses a snapshot only when compression uses less space. **Download original** restores the exact bytes for that revision.
+
+Retained transcript messages and open artifact tabs hold references to revisions, and confirming a tab close releases that tab's reference. Artifacts published or revised directly through the Artifacts Library, the file viewer, or a workspace terminal tab stay retained in the library until you hide them from the library. The Worker's periodic cleanup deletes an artifact family once its newest revision passes the normal message retention cutoff, no transcript or open view refers to any revision in the family, and any library-retained family has been hidden past the retention cutoff.
+
+The Hub receives tab placement and opaque tab IDs. Artifact titles, source messages, and bytes travel over the authenticated, encrypted Worker channel. A revision link carries its identifier in the URL fragment, which the browser checks after authentication. **Quote** copies an editable excerpt and its context into the Chat draft; sending that draft sends an ordinary chat message.
+
+The HTML preview builds the static document inside an isolated Shadow DOM (`contain: layout paint style; isolation: isolate`) from an allowlisted set of markup and styles. CSS custom properties allow only single-level literal values, `url(...)` and `position: fixed` are blocked everywhere, and no external resources can load. When you select **Run preview**, a dedicated Web Worker runs supported JavaScript against a virtual document with time, memory, and patch limits. The script updates that projection only through validated attribute and text patches (never `innerHTML`, `src`, `style`, or event-handler attributes), with no network, clipboard, storage, or filesystem access. Closing or hiding the preview stops its runtime. **Download HTML source** exports the original document for use outside the preview. See [Interactive Artifacts](/docs/using/interactive-artifacts/#open-html) for the preview controls.
+
 ## Administrator hardening checklist
 
 1. **Protect the Hub host and terminate TLS in front of it** — block `/metrics` at the proxy and configure `public_url`, `secure_cookies`, and `trusted_proxy_ranges` ([Reverse Proxy](/docs/admin/reverse-proxy/)).
 2. **Back up `encryption.key` and the database together as an encrypted pair** — see [Encryption & Data](/docs/admin/encryption-and-data/#backup-and-restore).
-3. **Treat Worker registration keys and `state.json` as secrets** — registration keys activate a Worker immediately; close the dialog when done.
+3. **Treat Worker registration keys and `credentials.json` as secrets** — registration keys activate a Worker immediately; close the dialog when done.
 4. **Train users to compare Worker public keys and SHA-256 digests** against the Worker console.
 5. **Revoke compromised credentials promptly** via `leapmux admin session`, `api-token`, `delegation-token`, and `worker deregister`.
 

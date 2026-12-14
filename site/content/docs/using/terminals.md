@@ -1,8 +1,8 @@
 ---
 title: "Terminals"
-description: "Run interactive shell terminals and per-directory Quake panels on any Worker in LeapMux, with automatic remote control and reconnect persistence."
+description: "Run interactive shell terminals and per-directory Quake terminals on any Worker in LeapMux, with automatic remote control and reconnect persistence."
 type: docs
-weight: 6
+weight: 7
 ---
 
 LeapMux gives you full interactive shell terminals running on any Worker and streamed into your browser or desktop app over the same end-to-end encrypted (E2EE) channel as your coding agents. Terminal tabs tile, float, move across workspaces, survive page refreshes, and automatically configure the `leapmux` control CLI inside every shell.
@@ -30,22 +30,23 @@ New terminals receive a generated title (`Terminal <Name>`) that updates automat
 ## Opening a terminal
 
 {{< tip-of-the-day >}}
-Press [[cmd:app.newTerminal]] for an instant shell in the active directory, or [[cmd:app.configureTerminalTab]] for options.
+Press [[cmd:app.newTerminal]] to open the Terminal launcher, optionally type an initial command, and press Enter.
 {{< /tip-of-the-day >}}
 
-Press `⌘T` / `Ctrl+T` or click the terminal icon for a shell in the active tab's directory. You can pick a specific shell from the menu beside **+**. If the Worker or folder is unknown, LeapMux opens the launcher.
+For an instant shell in the active tab's directory without opening the launcher, press ``⌃` `` / ``Ctrl+` `` to slide down the [Quake terminal](#quake-terminal), click the terminal icon in the tab bar, or pick a specific shell from the menu beside **+**.
 
-Click **+** and choose **Terminal**, or press `⇧⌘T` / `Ctrl+Shift+T`. Choose a Worker, a shell, and a working folder from the context chip bar. Expand **Options** to set a title, choose a parent tab, or specify a subdirectory under **Start shell in**. Review any Git action, then click **Open terminal** (or press `Enter` or `⌘Enter` / `Ctrl+Enter`). Toggle **Create more** (or press `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple terminals in the background while keeping the draft open. Changing directories inside the shell leaves its launch checkout unchanged.
+Click **+** and choose **Terminal**, or press `⌘T` / `Ctrl+T`. Choose a Worker, a shell, and a working folder from the context chip bar, and optionally type an initial command to run once the interactive shell finishes loading its startup files. Expand **Options** to set a custom title or choose a parent tab. Review any Git action, then press `Enter` (or `⌘Enter` / `Ctrl+Enter`, or click **Open terminal** / **Run in terminal**); use `Shift+Enter` for a multi-line command. Toggle **Create more** (or press `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple terminals in the background while keeping the draft open. Changing directories inside the shell leaves its launch checkout unchanged.
 
-{{< screenshot src="new-terminal-dialog" alt="Terminal launcher with a Worker, shell and working folder" caption="Review the directory and shell before selecting Open terminal." >}}
+{{< screenshot src="new-terminal-dialog" alt="Terminal launcher with a Worker, shell, working folder, and initial command input" caption="Review the directory and shell, optionally type an initial command, and press Enter to launch." >}}
 
 | Field | What it does |
 | --- | --- |
 | **Worker** | Selects which online Worker hosts the shell. |
-| **Shell** | Picks any shell discovered on the Worker, with a refresh button to re-scan. |
+| **Shell** | Picks any shell discovered by the Worker at startup, with a refresh button to retry loading the list after an error or Worker restart (detecting newly installed shells requires restarting the Worker). |
 | **Folder** | Picks a Pinned or Recent folder, browses the Worker's filesystem, or accepts a typed path with **Go to home directory**, hidden-files toggle, and a Windows drive selector. |
 | **Git options** | Appears inside git repositories to switch branches or launch in a new or existing linked worktree. |
-| **Options** | Holds parent placement, custom tab title (pre-filled with a random `Terminal <Name>`), and **Start shell in** subdirectory. |
+| **Initial command** | Optional command evaluated inside the interactive shell after its startup files run. Leave empty and press `Enter` for a fresh prompt. |
+| **Options** | Holds parent placement and custom tab title (pre-filled with a random `Terminal <Name>`). |
 
 To open terminals from scripts or agents, use `leapmux terminal open` (including `--command` to run an initial command inside the interactive shell after startup files load). See [CLI Guide](/docs/using/cli-guide/) and [Control Command Reference — Terminals](/docs/reference/commands/terminals/).
 
@@ -74,15 +75,15 @@ Selecting terminal text copies automatically, and [[cmd:app.scrollActiveTabPageU
 - **Themes and fonts:** Terminals use your monospace font stack (defaulting to bundled **Hack NF**) and default to **Default (Dimidium)** in **Dark** mode, or can follow your app theme (**Match UI**) or use another palette and renderer. Configure appearance and renderer backend in [Settings & Preferences](/docs/using/settings/#appearance).
 - **Status indicators:** Tabs show a spinner while starting (including git worktree setup), a faded label when the Worker disconnects, a faded struck-through label after the shell exits, and a notification dot when a background terminal rings the bell.
 
-## Quake-mode terminal
+## Quake terminal
 
 {{< tip-of-the-day >}}
-Slide open a persistent Quake shell shared across tabs in the active folder with [[cmd:terminal.toggleQuake]].
+Slide open a persistent Quake terminal shared across tabs in the active folder with [[cmd:terminal.toggleQuake]].
 {{< /tip-of-the-day >}}
 
-{{< screenshot src="quake-terminal" alt="LeapMux translucent Quake-mode terminal sliding down from the top over tiled agent and diff panes running git diff --stat" caption="Press ⌃` / Ctrl+` from any tab to slide down a translucent Quake-mode terminal bound to that tab's working directory." >}}
+{{< screenshot src="quake-terminal" alt="LeapMux translucent Quake terminal sliding down from the top over tiled agent and diff panes running git diff --stat" caption="Press ⌃` / Ctrl+` from any tab to slide down a translucent Quake terminal bound to that tab's working directory." >}}
 
-A **Quake-mode terminal** slides over the center canvas without changing your tile layout. It is keyed to the active tab's **(Worker, working directory)** pair, so any agent, terminal, browser, file, or image tab in that directory shares the same persistent shell.
+A **Quake terminal** slides over the center canvas without changing your tile layout. It is keyed to the active tab's **(Worker, working directory)** pair, so any agent, terminal, browser, file, or image tab in that directory shares the same persistent shell.
 
 - **Toggle:** Press ``⌃` `` / ``Ctrl+` `` (using `Control` on macOS as well, since macOS reserves ``⌘` `` for app windows). The binding follows the physical key below `Esc` across keyboard layouts; on Japanese (JIS) keyboards where that key triggers input-method switching, remap it in **Preferences → Keyboard Shortcuts**. Unbound **Open Quake Terminal** and **Close Quake Terminal** actions are also available to bind separately.
 - **Shared shell, per-device visibility:** Every device signed in to your account attaches to the same running shell and scrollback for that directory, while whether the panel is currently slid open stays local to each screen.
@@ -104,7 +105,7 @@ Remote control requires no checkbox or setup. Every terminal LeapMux spawns is a
 
 The Worker injects `LEAPMUX_CONTROL_*` environment variables — including `LEAPMUX_CONTROL_CLI` pointing at the Worker's matching `leapmux` binary — and strips any inherited parent variables so nested terminals always target themselves. For the complete environment variable table and CLI version-matching rules, see [CLI Guide — Inside a managed tab](/docs/using/cli-guide/#inside-a-managed-tab).
 
-One intentional difference applies inside a **Quake-mode terminal**: because a Quake panel belongs to a directory rather than a single tab, it receives `LEAPMUX_CONTROL_TERMINAL_ID`, `LEAPMUX_CONTROL_WORKING_DIR`, and `LEAPMUX_CONTROL_WORKER_ID`, and omits `LEAPMUX_CONTROL_TAB_ID` and `LEAPMUX_CONTROL_TAB_TYPE`. Commands targeting the panel itself (`leapmux terminal get`, `leapmux terminal quake close`, `leapmux git status`) work with no arguments, while commands targeting a specific tab or agent require an explicit target argument instead of `self`.
+One intentional difference applies inside a **Quake terminal**: because a Quake terminal belongs to a directory rather than a single tab, it receives `LEAPMUX_CONTROL_TERMINAL_ID`, `LEAPMUX_CONTROL_WORKING_DIR`, and `LEAPMUX_CONTROL_WORKER_ID`, and omits `LEAPMUX_CONTROL_TAB_ID` and `LEAPMUX_CONTROL_TAB_TYPE`. Commands targeting the Quake terminal itself (`leapmux terminal get`, `leapmux terminal quake close`, `leapmux git status`) work with no arguments, while commands targeting a specific tab or agent require an explicit target argument instead of `self`.
 
 From outside a terminal, scripts and agents can run commands (`leapmux terminal run`), send keys (`leapmux terminal send --key`), read rendered text (`leapmux terminal read`), and wait without polling (`leapmux terminal wait`). See [CLI Guide](/docs/using/cli-guide/) and [Control Command Reference — Terminals](/docs/reference/commands/terminals/).
 

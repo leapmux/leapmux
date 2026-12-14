@@ -6,7 +6,7 @@ import { expect } from '@playwright/test'
 import { TabType } from '../../src/generated/proto/leapmux/v1/common_pb'
 import { test } from './fixtures'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { clearRecordedToasts, getRecordedToasts } from './helpers/toast'
+import { clearRecordedToasts, dangerToasts } from './helpers/toast'
 import { agentTabs, expectAgentTabCount, loginViaToken, openWorkspace, treeRow } from './helpers/ui'
 import { inspectLastTabCloseViaAPI, waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
@@ -31,7 +31,7 @@ async function toastsAfterFileTabClose(
     const inspection = await inspectLastTabCloseViaAPI(server.hubUrl, server.adminToken, server.workerId, TabType.AGENT, agentTabId)
     expect(inspection.shouldPrompt, 'the Worker treats the agent tab as the last tab of its dirty branch').toBe(true)
   })
-  const toasts = await getRecordedToasts(page)
+  const toasts = await dangerToasts(page)
   return toasts.map(t => `${t.variant}: ${t.message}`).join('\n')
 }
 

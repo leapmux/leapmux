@@ -1,15 +1,11 @@
 import { style } from '@vanilla-extract/css'
 import { chipBase } from '~/styles/shared.css'
-import { motion } from '~/styles/tokens'
-
-/**
- * Same shadow reach derivation as `QuakeTerminalPanel` styles so the closed
- * panel clears the center clip completely with no residual shade.
- */
-const SHADOW_OFFSET_PX = 2
-const SHADOW_BLUR_PX = 8
-const SHADOW_REACH_PX = SHADOW_OFFSET_PX + SHADOW_BLUR_PX
-const SHADOW_COLOR = 'rgb(from var(--shadow-color) r g b / 0.25)'
+import {
+  SLIDE_PANEL_EDGE_SHADOW_REACH_PX,
+  slideClosedTransform,
+  slideEdgeShadow,
+  slidePanelTransition,
+} from '~/styles/slidePanel'
 
 /**
  * Center-area clip matching `QuakeTerminalPanel`'s `quakeClip`: sits inside
@@ -42,12 +38,12 @@ export const overlayPanel = style({
   'outline': 'none',
   'backgroundColor': 'var(--background)',
   'borderBottom': '1px solid var(--border)',
-  'boxShadow': `0 ${SHADOW_OFFSET_PX}px ${SHADOW_BLUR_PX}px ${SHADOW_COLOR}`,
+  'boxShadow': slideEdgeShadow('top'),
   'transform': 'none',
-  'transition': `transform var(--launcher-overlay-duration, ${motion.medium}ms) ease`,
+  'transition': slidePanelTransition(),
   'selectors': {
     '&[data-launcher-overlay-open="false"]': {
-      transform: `translateY(calc(-100% - ${SHADOW_REACH_PX}px))`,
+      transform: slideClosedTransform('top', SLIDE_PANEL_EDGE_SHADOW_REACH_PX),
     },
   },
   '@media': {

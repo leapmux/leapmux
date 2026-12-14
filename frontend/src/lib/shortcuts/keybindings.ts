@@ -69,6 +69,8 @@ export function mergeKeybindings(
   for (const def of defaults) {
     const commandOverrides = overrideMap.get(def.command)
     if (commandOverrides) {
+      if (processedCommands.has(def.command))
+        continue
       processedCommands.add(def.command)
       for (const o of commandOverrides) {
         if (o.key === '')

@@ -114,13 +114,13 @@ leapmux agent open [prompt] [flags]
 
 | Flag | Description |
 |---|---|
-| `--provider string` | agent provider; when neither this flag nor the variable gives one, the only provider that the worker offers; "leapmux agent providers" lists them (default: $LEAPMUX_CONTROL_AGENT_PROVIDER) |
+| `--provider string` | agent provider. When both this flag and the variable are unset, uses the sole provider on the Worker. Run "leapmux agent providers" to list providers (default: $LEAPMUX_CONTROL_AGENT_PROVIDER) |
 | `--model string` | model |
 | `--effort string` | reasoning effort |
 | `--permission-mode string` | permission mode |
 | `--prefer-permissions string` | prefer Smart permissions when the provider can select them (one of: smart) |
-| `--option string` | provider option as key=value; repeat it for more than one; "agent get `--options`" lists them (repeatable) |
-| `--title string` | tab title (default: the worker picks one) |
+| `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run "agent get `--options`" to list options (repeatable) |
+| `--title string` | tab title (default: the Worker picks one) |
 | `-m, --message string` | queue a first message with the agent creation ("-" reads stdin) |
 | `--file string` | read the first message from this file ("-" reads stdin) |
 | `--attach string` | attach this file to the first message; repeat it for more than one (repeatable) |
@@ -539,7 +539,7 @@ leapmux agent set <agent> [flags]
 | `--model string` | model id |
 | `--effort string` | effort id |
 | `--permission-mode string` | permission mode |
-| `--option string` | provider option as key=value; repeat it for more than one; "agent get `--options`" lists them (repeatable) |
+| `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run "agent get `--options`" to list options (repeatable) |
 
 _Common: `<agent>`, `--permissions`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 

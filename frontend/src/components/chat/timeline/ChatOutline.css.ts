@@ -2,6 +2,12 @@ import { globalStyle, keyframes, style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { floatingCardSurface, touchScrollContain } from '~/styles/popover.css'
 import { controlReset, overlineProperties } from '~/styles/shared.css'
+import {
+  SLIDE_PANEL_MEDIUM_SHADOW_REACH_PX,
+  slideClosedTransform,
+  slidePanelTransition,
+  slideScrimTransition,
+} from '~/styles/slidePanel'
 import { breakpoints, iconSize } from '~/styles/tokens'
 import { CHAT_NAV_INSET } from '../chatChromeVars'
 import { OUTLINE_PANEL_WIDTH_PX } from './outlineModel'
@@ -21,20 +27,6 @@ const panelEnter = keyframes({
     opacity: 1,
     transform: 'translateY(0)',
   },
-})
-
-const sheetEnter = keyframes({
-  from: {
-    transform: 'translateY(-100%)',
-  },
-  to: {
-    transform: 'translateY(0)',
-  },
-})
-
-const scrimEnter = keyframes({
-  from: { opacity: 0 },
-  to: { opacity: 1 },
 })
 
 const base = style([
@@ -61,9 +53,18 @@ export const sheetScrim = style({
   'inset': 0,
   'zIndex': 14,
   'backgroundColor': 'var(--scrim)',
+  'opacity': 1,
+  'pointerEvents': 'auto',
+  'transition': slideScrimTransition(),
+  'selectors': {
+    '&[data-outline-open="false"]': {
+      opacity: 0,
+      pointerEvents: 'none',
+    },
+  },
   '@media': {
-    '(prefers-reduced-motion: no-preference)': {
-      animation: `${scrimEnter} ${DESIGN_TOKENS.motion.overlayMs}ms ${DESIGN_TOKENS.motion.easingFast}`,
+    '(prefers-reduced-motion: reduce)': {
+      transition: 'none',
     },
   },
 })
@@ -96,9 +97,16 @@ export const sheet = style([
     'borderTop': 'none',
     'borderTopLeftRadius': 0,
     'borderTopRightRadius': 0,
+    'transform': 'none',
+    'transition': slidePanelTransition(),
+    'selectors': {
+      '&[data-outline-open="false"]': {
+        transform: slideClosedTransform('top', SLIDE_PANEL_MEDIUM_SHADOW_REACH_PX),
+      },
+    },
     '@media': {
-      '(prefers-reduced-motion: no-preference)': {
-        animation: `${sheetEnter} ${DESIGN_TOKENS.motion.drawerMs}ms ${DESIGN_TOKENS.motion.easingPanel}`,
+      '(prefers-reduced-motion: reduce)': {
+        transition: 'none',
       },
     },
   },

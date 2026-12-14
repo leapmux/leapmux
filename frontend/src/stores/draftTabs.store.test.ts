@@ -305,15 +305,15 @@ describe('draftTabs', () => {
     expect(drafts.hasUnsavedAttachments()).toBe(true)
   })
 
-  it('salvages browser URL and terminal start dir alongside agent prompts in deleteWorkspace', () => {
+  it('salvages browser URL, terminal command, and terminal start dir alongside agent prompts in deleteWorkspace', () => {
     const drafts = createDraftTabStore()
     const b = drafts.openDraft({ workspaceId: 'ws', tileId: 't1', mode: 'browser' })
     drafts.edit(b.id, { url: 'http://localhost:3000' })
     const term = drafts.openDraft({ workspaceId: 'ws', tileId: 't2', mode: 'terminal' })
-    drafts.edit(term.id, { shellStartDir: 'apps/web' })
+    drafts.edit(term.id, { initialCommand: 'task test', shellStartDir: 'apps/web' })
 
     drafts.deleteWorkspace('ws')
-    expect(drafts.recoveredText().map(row => row.text)).toEqual(['http://localhost:3000', 'apps/web'])
+    expect(drafts.recoveredText().map(row => row.text)).toEqual(['http://localhost:3000', 'task test', 'apps/web'])
   })
 
   it('spawns detached attempts, resets source drafts cleanly, and routes detached fail states', () => {
@@ -376,6 +376,19 @@ describe('draftTabs', () => {
     const detachedTerm = drafts.spawnDetachedAttempt(termDraft.id)!
     drafts.fail(detachedTerm.id, 'Shell not found', true)
     expect(drafts.get(detachedTerm.id)).toBeUndefined()
+
+    // Definitive failure on a detached Terminal with an initial command unhides it so the command is not lost.
+    const cmdDraft = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'terminal' })
+    drafts.edit(cmdDraft.id, { initialCommand: 'make build' })
+    const detachedCmd = drafts.spawnDetachedAttempt(cmdDraft.id)!
+    drafts.resetAfterBackgroundLaunch(cmdDraft.id)
+    expect(cmdDraft.forms.terminal.initialCommand).toBe('')
+    expect(isDraftDirty(cmdDraft)).toBe(false)
+    drafts.fail(detachedCmd.id, 'Shell rejected command', true)
+    const recoveredCmd = drafts.get(detachedCmd.id)
+    expect(recoveredCmd?.hidden).toBe(false)
+    expect(recoveredCmd?.forms.terminal.initialCommand).toBe('make build')
+    expect(recoveredCmd?.forms.terminal.error).toBe('Shell rejected command')
   })
 
   it('treats retained Scratch selection as meaningful for label and dirty state', () => {

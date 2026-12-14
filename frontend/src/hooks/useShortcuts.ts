@@ -1,10 +1,8 @@
 import type { Accessor } from 'solid-js'
 import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { NewTabTarget, NewWorkspacePayload } from '~/components/shell/AppShellDialogs'
-import type { useAgentOperations } from '~/components/shell/useAgentOperations'
 import type { Launcher } from '~/components/shell/useLauncher'
 import type { useTabOperations } from '~/components/shell/useTabOperations'
-import type { useTerminalOperations } from '~/components/shell/useTerminalOperations'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { UserKeybindingOverride } from '~/lib/shortcuts/types'
 import type { StripItem } from '~/stores/draftStrip'
@@ -38,10 +36,9 @@ export interface UseShortcutsProps {
   getActiveWorkspaceId: () => string | null
   layoutStore: Pick<ReturnType<typeof createLayoutStore>, 'focusedTileId'>
   tabOps: Pick<ReturnType<typeof useTabOperations>, 'handleTabClose' | 'handleTabSelect'>
-  agentOps: Pick<ReturnType<typeof useAgentOperations>, 'handleOpenAgent'>
-  termOps: Pick<ReturnType<typeof useTerminalOperations>, 'handleOpenTerminal'>
 
   launcher?: Launcher
+  onReopenClosedTab?: () => void | Promise<boolean>
   openAgentDraft: (target: NewTabTarget) => void
   openTerminalDraft: (target: NewTabTarget) => void
   openBrowserDraft: (target: NewTabTarget) => void
@@ -116,8 +113,6 @@ export function useShortcuts(props: UseShortcutsProps): void {
     getActiveWorkspaceId,
     layoutStore,
     tabOps,
-    agentOps,
-    termOps,
     openAgentDraft,
     openTerminalDraft,
     openBrowserDraft,
@@ -192,68 +187,28 @@ export function useShortcuts(props: UseShortcutsProps): void {
     props.launcher.changeMode(props.launcher.welcomeDraft(), mode)
     return true
   }
-  cmd('app.newAgent', 'New Agent', () => {
+  const openOrSwitchDraft = (
+    mode: 'agent' | 'terminal' | 'browser',
+    openDraft: (target: NewTabTarget) => void,
+    dialogMode?: 'agent' | 'terminal',
+  ) => {
     if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode('agent'))
-        newWorkspaceDialog.open({ mode: 'agent' })
-      return
-    }
-    const draft = currentDraft()
-    if (draft) {
-      props.launcher?.changeMode(draft, 'agent')
-      return
-    }
-    agentOps.handleOpenAgent()
-  }, 'App')
-  cmd('app.newTerminal', 'New Terminal', () => {
-    if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode('terminal'))
-        newWorkspaceDialog.open({ mode: 'terminal' })
-      return
-    }
-    const draft = currentDraft()
-    if (draft) {
-      props.launcher?.changeMode(draft, 'terminal')
-      return
-    }
-    termOps.handleOpenTerminal()
-  }, 'App')
-  cmd('app.configureAgentTab', 'Configure Agent Tab', () => {
-    if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode('agent'))
-        newWorkspaceDialog.open({ mode: 'agent' })
+      if (!switchWelcomeMode(mode)) {
+        newWorkspaceDialog.open(dialogMode
+          ? { mode: dialogMode }
+          : {})
+      }
       return
     }
     const draft = activeDraftIncludingImplicit()
     if (draft)
-      props.launcher?.changeMode(draft, 'agent')
+      props.launcher?.changeMode(draft, mode)
     else
-      openAgentDraft({})
-  }, 'App')
-  cmd('app.configureTerminalTab', 'Configure Terminal Tab', () => {
-    if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode('terminal'))
-        newWorkspaceDialog.open({ mode: 'terminal' })
-      return
-    }
-    const draft = activeDraftIncludingImplicit()
-    if (draft)
-      props.launcher?.changeMode(draft, 'terminal')
-    else
-      openTerminalDraft({})
-  }, 'App')
-  cmd('app.configureBrowserTab', 'Configure Browser Tab', () => {
-    if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode('browser'))
-        newWorkspaceDialog.open({})
-      return
-    }
-    const draft = activeDraftIncludingImplicit()
-    if (draft)
-      props.launcher?.changeMode(draft, 'browser')
-    else
-      openBrowserDraft({})
-  }, 'App')
+      openDraft({})
+  }
+  cmd('app.newAgent', 'New Agent', () => openOrSwitchDraft('agent', openAgentDraft, 'agent'), 'App')
+  cmd('app.newTerminal', 'New Terminal', () => openOrSwitchDraft('terminal', openTerminalDraft, 'terminal'), 'App')
+  cmd('app.configureBrowserTab', 'Configure Browser Tab', () => openOrSwitchDraft('browser', openBrowserDraft), 'App')
   cmd('app.toggleLauncherFullView', 'Toggle Launcher Full View', () => {
     const draft = activeDraftIncludingImplicit()
     if (!draft || !props.launcher)
@@ -296,8 +251,8 @@ export function useShortcuts(props: UseShortcutsProps): void {
         focusTabBarAfterClose(layoutStore.focusedTileId())
     })()
   }, 'Tab')
-  cmd('app.undoDraftDiscard', 'Undo Discarded Draft', () => {
-    props.launcher?.undoLastDiscard()
+  cmd('app.reopenClosedTab', 'Reopen Closed Tab', () => {
+    void props.onReopenClosedTab?.()
   }, 'Tab')
   cmd('app.toggleLeftSidebar', 'Toggle Left Sidebar', toggleLeftSidebar, 'Layout')
   cmd('app.toggleRightSidebar', 'Toggle Right Sidebar', toggleRightSidebar, 'Layout')
@@ -527,7 +482,6 @@ export function useShortcuts(props: UseShortcutsProps): void {
   registerLazyContext('browserPaneFocused', isFocusInside(`[${BROWSER_PANE_ATTRIBUTE}]`))
 
   registerLazyContext('dialogOpen', () => document.querySelector('dialog[open]') !== null)
-  registerLazyContext('hasUndoableDraftDiscard', () => props.launcher?.hasUndoableDiscard() ?? false)
   registerLazyContext('draftTabActive', () => activeDraftIncludingImplicit() !== undefined)
   registerLazyContext('launcherExpandable', () => {
     const draft = activeDraftIncludingImplicit()
@@ -555,7 +509,6 @@ export function useShortcuts(props: UseShortcutsProps): void {
     for (const cleanup of cleanups)
       cleanup()
     unregisterLazyContext('dialogOpen')
-    unregisterLazyContext('hasUndoableDraftDiscard')
     unregisterLazyContext('draftTabActive')
     unregisterLazyContext('launcherExpandable')
     unregisterLazyContext('inputFocused')

@@ -225,6 +225,8 @@ message TerminalInfo {
   TerminalScreenTimeline screen_timeline = 15;
   // Identifies the current live shell. Each restart installs a different ID.
   string shell_instance_id = 16;
+  // Resolved shell binary path that runs in this terminal (for example, "/bin/zsh").
+  string shell = 17;
 }
 
 message TerminalData {

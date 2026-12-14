@@ -158,10 +158,10 @@ leapmux admin settings set open_app_registration true
 Workspaces, accounts, agents, or terminals reset after restarting a container or daemon.
 
 **Cause**
-The Hub stores its database (`hub.db`) and key file (`encryption.key`) in its data directory, and Workers store `state.json` and `worker.db` in theirs. Running without persistent storage starts fresh on every restart.
+The Hub stores its database (`hub.db`) and key file (`encryption.key`) in its data directory, and Workers store `credentials.json` and `worker.db` in theirs. Running without persistent storage starts fresh on every restart.
 
 **Fix**
-- **Docker:** mount persistent volumes at `/home/leapmux/.config/leapmux` and `/home/leapmux/.local/share/leapmux`.
+- **Docker:** mount persistent volumes at `/home/leapmux/.config/leapmux`, `/home/leapmux/.local/share/leapmux`, and `/home/leapmux/.local/state/leapmux`.
 - **CLI:** use a stable `--data-dir` (or the defaults under `~/.local/share/leapmux/<mode>/`).
 - **Upgrades:** keep the same data directory or volume; migrations run automatically at startup.
 
@@ -175,7 +175,7 @@ The restored Hub database does not match the `encryption.key` file on disk. The 
 
 **Fix**
 - Restore the matching `encryption.key` from the same backup as the database, then restart the Hub.
-- If `encryption.key` was lost permanently and you initialize a fresh key file, existing encrypted data cannot be recovered, all sessions sign out, and standalone Worker tokens become invalid. `solo` mode and Desktop auto-reissue their bundled Worker token; for each standalone Worker, remove it in the Hub UI, stop the Worker, delete `<data-dir>/state.json`, and register it again with a fresh key.
+- If `encryption.key` was lost permanently and you initialize a fresh key file, existing encrypted data cannot be recovered, all sessions sign out, and standalone Worker tokens become invalid. `solo` mode and Desktop auto-reissue their bundled Worker token; for each standalone Worker, remove it in the web app, stop the Worker, delete `<data-dir>/credentials.json`, and register it again with a fresh key.
 - For planned key rotation, run `leapmux recover encryption-key rotate`, restart the Hub as instructed, and run `leapmux recover encryption-key reencrypt`. See [Encryption & Data](/docs/admin/encryption-and-data/) and [Recovery](/docs/admin/recover/).
 
 {{< callout type="warning" >}}

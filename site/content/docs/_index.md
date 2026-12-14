@@ -24,7 +24,7 @@ This manual covers **Getting Started**, **Workflow Recipes**, **Using LeapMux**,
 {{< cards >}}
   {{< card link="/docs/getting-started/" title="Getting Started" icon="book-open" subtitle="Introduction, Installation, Quick Start, and Concepts & Topologies." >}}
   {{< card link="/docs/recipes/" title="Workflow Recipes" icon="sparkles" subtitle="Playbooks for parallel agents, second-opinion reviews, remote devboxes, CLI automation, and migrating." >}}
-  {{< card link="/docs/using/" title="Using LeapMux" icon="view-grid" subtitle="Workspaces, layouts, coding agents, worktrees, terminals, files, device sync, CLI Guide, Agent Skills, and Accounts & Apps." >}}
+  {{< card link="/docs/using/" title="Using LeapMux" icon="view-grid" subtitle="Workspaces, coding agents, transcript navigation, interactive artifacts, worktrees, layouts, terminals, browser tabs, files, skills, CLI Guide, SSH hosts, shortcuts, settings, and accounts." >}}
   {{< card link="/docs/admin/" title="Administration" icon="server" subtitle="Production Checklist, run modes, reverse proxies, configuration, Workers, Security & Auth, encryption, and recovery." >}}
   {{< card link="/docs/reference/" title="Reference" icon="collection" subtitle="Supported Agents matrix, CLI Reference, Control Command Reference, topic-split Troubleshooting, FAQ, glossary, OAuth API, and legal." >}}
 {{< /cards >}}

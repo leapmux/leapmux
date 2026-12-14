@@ -6423,11 +6423,19 @@ describe('chat view virtualized with stubbed deps', () => {
       viewportSizeObserverState.onWidth?.(400)
       fireEvent.click(getByTestId('chat-episode-header-toggle'))
       expect(getByTestId('chat-outline').dataset.layout).toBe('sheet')
+      expect(getByTestId('chat-outline')).toHaveAttribute('data-outline-open', 'true')
 
       fireEvent.click(nextBtn)
       await Promise.resolve()
       expect(scrollStub.jumpToSeq).toHaveBeenLastCalledWith(5n, undefined)
-      // Stepping from the episode header closes the mobile outline sheet.
+      // Stepping from the episode header starts sliding the mobile outline sheet up and marks it inert.
+      const closingAfterNext = getByTestId('chat-outline')
+      expect(closingAfterNext).toHaveAttribute('data-outline-open', 'false')
+      expect(closingAfterNext).toHaveAttribute('aria-hidden', 'true')
+      expect(closingAfterNext.hasAttribute('inert')).toBe(true)
+      const nextCloseEnd = new Event('transitionend', { bubbles: true })
+      Object.defineProperty(nextCloseEnd, 'propertyName', { value: 'transform' })
+      closingAfterNext.dispatchEvent(nextCloseEnd)
       expect(queryByTestId('chat-outline')).toBeNull()
       // At the last prompt (5n), next disables and previous enables.
       expect(prevBtn.disabled).toBe(false)
@@ -6440,12 +6448,19 @@ describe('chat view virtualized with stubbed deps', () => {
       expect(prevBtn.disabled).toBe(true)
       expect(nextBtn.disabled).toBe(false)
 
-      // Open the mobile outline sheet again and verify clicking Back closes it.
+      // Open the mobile outline sheet again and verify clicking Back slides it up and unmounts it.
       fireEvent.click(getByTestId('chat-episode-header-toggle'))
       expect(getByTestId('chat-outline').dataset.layout).toBe('sheet')
       expect(backBtn.disabled).toBe(false)
       fireEvent.click(backBtn)
       await Promise.resolve()
+      const closingAfterBack = getByTestId('chat-outline')
+      expect(closingAfterBack).toHaveAttribute('data-outline-open', 'false')
+      expect(closingAfterBack).toHaveAttribute('aria-hidden', 'true')
+      expect(closingAfterBack.hasAttribute('inert')).toBe(true)
+      const backCloseEnd = new Event('transitionend', { bubbles: true })
+      Object.defineProperty(backCloseEnd, 'propertyName', { value: 'transform' })
+      closingAfterBack.dispatchEvent(backCloseEnd)
       expect(queryByTestId('chat-outline')).toBeNull()
       expect(backBtn.disabled).toBe(true)
     })

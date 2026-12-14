@@ -451,6 +451,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           type: TabType.TERMINAL,
           status: m.terminalStatus,
           shellStartDir: m.shellStartDir,
+          shell: m.shell,
           screen: m.screen,
           cols: m.cols,
           rows: m.rows,

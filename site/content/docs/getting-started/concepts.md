@@ -46,7 +46,7 @@ flowchart TD
 Notes on Solo Desktop:
 
 - By default, closing the **LeapMux Desktop** window quits the app and stops its embedded sidecar's live processes. Enable **Tray icon** / **Menu bar icon** in **Preferences → Desktop** if you want closing the window to hide LeapMux to the tray while live agents and terminals keep running; use **Solo Daemon** (`leapmux up`) or **Distributed** mode when you want agents and shells to keep running across app quits or logouts.
-- Cross-device layout sync requires **Network Access** enabled in Solo mode or a **Distributed** Hub.
+- Cross-device layout sync requires **Network access** enabled in Solo mode or a **Distributed** Hub.
 - The Linux `.AppImage` package bundles no `leapmux` CLI. Use the `.deb` package or the standalone binary on Linux if you want the control CLI or Agent Skills.
 
 ## The three components
@@ -61,7 +61,7 @@ The **Hub** and the **Worker** are roles of one Go binary (`leapmux`). The **Fro
 
 **Your repositories, agent transcripts, and terminal output live on the Worker, never on the Hub.**
 
-The Hub relays encrypted traffic and cannot read agent chats, terminal output, or files. A compromised Hub still controls identity and could serve modified browser client code unless you run the desktop app (which ships its own Frontend) or pin trusted origins. See [Security & Authentication](/docs/admin/security-and-auth/).
+The Hub relays encrypted traffic so an observing Hub cannot read agent chats, terminal output, or files. Because the Worker relies on the Hub to authenticate callers, E2EE does not protect against a compromised Hub. In addition, a web browser trusts the Hub for client code, whereas LeapMux Desktop runs its own bundled Frontend. See [Security & Authentication](/docs/admin/security-and-auth/).
 
 ### Kinds of Workers
 
@@ -88,7 +88,7 @@ LeapMux supports two remote-execution patterns — pick the one that fits your n
 | **Pre-install on remote host** | None — LeapMux uploads or downloads itself over SSH | Install `leapmux`, register once, and start the service |
 | **Network requirement** | Your gateway Worker (or CLI) can reach the remote host over SSH | Remote machine dials out to your Hub over HTTPS/WebSocket — **zero open inbound ports** |
 | **Works with Solo mode?** | Yes (Desktop Solo and `leapmux up`) | Needs a network-reachable Hub (Distributed or exposed Hub) |
-| **Supported remote OS** | `linux/amd64`, `linux/arm64`, `darwin/arm64` | Linux, macOS (Apple Silicon and Intel), Windows |
+| **Supported remote OS** | `linux/amd64`, `linux/arm64`, `darwin/arm64` | Linux, macOS (Apple Silicon prebuilt; Intel macOS requires building from source), Windows |
 | **Stays reachable when your laptop sleeps?** | Only with **Direct** transport to a remote Hub | Yes (runs as an independent OS service) |
 
 In the standalone outbound model — whether one developer with two devboxes behind NAT or a fifty-person team — every Worker **dials out** to the Hub over a persistent WebSocket and reconnects automatically after network drops:
@@ -136,7 +136,7 @@ LeapMux keeps your work intact across disconnects and restarts:
 
 - **Agent sessions** persist in the Worker's local database and re-attach automatically when the Worker reconnects — no manual `--resume`.
 - **Terminals** stay attached across disconnects. After a Worker reboot or Solo Desktop quit ends a shell process, LeapMux restores the last screen and starts a fresh shell when you press **Enter**.
-- **Workspaces, layouts, tabs, and floating windows** persist on the Hub and sync in near real time across your own windows and devices (in Distributed mode, or in Solo mode when **Network Access** is enabled).
+- **Workspaces, layouts, tabs, and floating windows** persist on the Hub and sync in near real time across your own windows and devices (in Distributed mode, or in Solo mode when **Network access** is enabled).
 
 The only presence signal LeapMux tracks is which of your own windows is active, so only the window you are looking at plays turn-end notification sounds. See [Workspaces — Live sync across devices](/docs/using/workspaces/#live-sync-across-devices).
 

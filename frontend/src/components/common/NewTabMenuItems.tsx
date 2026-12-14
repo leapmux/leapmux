@@ -8,7 +8,7 @@ import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuIt
 import { DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
-import { getShortcutHintsText, shortcutHint } from '~/lib/shortcuts/display'
+import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import { menuSectionHeader } from '~/styles/shared.css'
 import * as styles from './NewTabMenuItems.css'
 
@@ -161,11 +161,7 @@ export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
             {provider => (
               <Tooltip
                 ariaLabel={`New ${agentProviderLabel(provider)} agent`}
-                text={props.disabledReason ?? (
-                  props.shortcuts
-                    ? shortcutHint(`New ${agentProviderLabel(provider)} agent`, 'app.newAgent')
-                    : `New ${agentProviderLabel(provider)} agent`
-                )}
+                text={props.disabledReason ?? `New ${agentProviderLabel(provider)} agent`}
               >
                 <button
                   type="button"
@@ -184,7 +180,7 @@ export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
       <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => props.onNewAgentAdvanced()}>
         <DropdownMenuItemContent
           label="New agent..."
-          {...detailProps('app.configureAgentTab')}
+          {...detailProps('app.newAgent')}
         />
       </DisabledReasonMenuItem>
       <hr />
@@ -192,7 +188,7 @@ export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
       <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => props.onNewTerminalAdvanced()}>
         <DropdownMenuItemContent
           label="New terminal..."
-          {...detailProps('app.configureTerminalTab')}
+          {...detailProps('app.newTerminal')}
         />
       </DisabledReasonMenuItem>
       <For each={props.availableShells ?? []}>

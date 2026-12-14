@@ -122,12 +122,6 @@ function makeProps() {
       handleTabClose: vi.fn(),
       handleTabSelect: vi.fn(),
     },
-    agentOps: {
-      handleOpenAgent: vi.fn(),
-    },
-    termOps: {
-      handleOpenTerminal: vi.fn(),
-    },
     openAgentDraft: vi.fn(),
     openTerminalDraft: vi.fn(),
     openBrowserDraft: vi.fn(),
@@ -319,17 +313,13 @@ describe('useShortcuts', () => {
       return props
     }
 
-    it('redirects newAgent and configureAgentTab to the new-workspace dialog', () => {
+    it('redirects newAgent to the new-workspace dialog', () => {
       const props = makeNoWorkspaceProps()
 
       renderShortcuts(props)
 
       executeCommand('app.newAgent')
       expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({ mode: 'agent' })
-      expect(props.agentOps.handleOpenAgent).not.toHaveBeenCalled()
-
-      executeCommand('app.configureAgentTab')
-      expect(props.newWorkspaceDialog.open).toHaveBeenCalledTimes(2)
       expect(props.openAgentDraft).not.toHaveBeenCalled()
     })
 
@@ -339,12 +329,22 @@ describe('useShortcuts', () => {
       renderShortcuts(props)
 
       executeCommand('app.newTerminal')
-      executeCommand('app.configureTerminalTab')
 
-      expect(props.termOps.handleOpenTerminal).not.toHaveBeenCalled()
       expect(props.openTerminalDraft).not.toHaveBeenCalled()
-      expect(props.newWorkspaceDialog.open).toHaveBeenCalledTimes(2)
+      expect(props.newWorkspaceDialog.open).toHaveBeenCalledOnce()
       expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({ mode: 'terminal' })
+    })
+
+    it('opens the Agent and Terminal draft tabs inside an active workspace', () => {
+      const props = makeProps()
+
+      renderShortcuts(props)
+
+      executeCommand('app.newAgent')
+      executeCommand('app.newTerminal')
+
+      expect(props.openAgentDraft).toHaveBeenCalledWith({})
+      expect(props.openTerminalDraft).toHaveBeenCalledWith({})
     })
 
     it('switches the welcome launcher mode when a launcher is attached', () => {
@@ -678,12 +678,6 @@ describe('useShortcuts', () => {
       expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'terminal' })
       press('n', 'KeyN', mod)
       expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'agent' })
-      press('T', 'KeyT', { ...mod, shiftKey: true })
-      expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'terminal' })
-      press('N', 'KeyN', { ...mod, shiftKey: true })
-      expect(drafts.selected('tile')).toMatchObject({ id: draft.id, mode: 'agent' })
-      expect(props.agentOps.handleOpenAgent).not.toHaveBeenCalled()
-      expect(props.termOps.handleOpenTerminal).not.toHaveBeenCalled()
       expect(props.openAgentDraft).not.toHaveBeenCalled()
       expect(props.openTerminalDraft).not.toHaveBeenCalled()
       press('Enter', 'Enter', mod)
@@ -1106,56 +1100,70 @@ describe('useShortcuts', () => {
     dialog.remove()
   })
 
-  it('binds $mod+z to app.undoDraftDiscard only when hasUndoableDraftDiscard is true outside editors and terminals', () => {
-    let undoable = true
-    const undoLastDiscard = vi.fn(() => {
-      undoable = false
-      return true
-    })
+  it('binds $mod+Shift+t and $mod+Shift+n to app.reopenClosedTab across focus states when !dialogOpen and does not register hasUndoableDraftDiscard', () => {
+    const onReopenClosedTab = vi.fn()
     const props = {
       ...makeProps(),
-      launcher: {
-        hasUndoableDiscard: () => undoable,
-        undoLastDiscard,
-      } as unknown as Launcher,
+      onReopenClosedTab,
     }
     renderShortcuts(props)
 
-    expect(getContext('hasUndoableDraftDiscard')).toBe(true)
+    expect(getContext('hasUndoableDraftDiscard')).toBeUndefined()
 
     const mod = /mac/i.test(navigator.platform)
       ? { metaKey: true }
       : { ctrlKey: true }
 
-    // Inside a text input / ProseMirror editor, $mod+z must not hijack editor undo.
+    const dispatchReopen = (key: 'T' | 'N' = 'T') => {
+      window.dispatchEvent(new KeyboardEvent('keydown', {
+        key,
+        code: `Key${key}`,
+        shiftKey: true,
+        ...mod,
+        bubbles: true,
+        cancelable: true,
+      }))
+    }
+
+    // Works from document body for both $mod+Shift+t and $mod+Shift+n.
+    dispatchReopen('T')
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(1)
+    dispatchReopen('N')
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(2)
+
+    // Works from inside a text input / ProseMirror editor.
     const editor = document.createElement('div')
     editor.className = 'ProseMirror'
     editor.contentEditable = 'true'
     document.body.appendChild(editor)
     editor.focus()
-    window.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'z',
-      code: 'KeyZ',
-      ...mod,
-      bubbles: true,
-      cancelable: true,
-    }))
-    expect(undoLastDiscard).not.toHaveBeenCalled()
+    dispatchReopen('T')
+    dispatchReopen('N')
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(4)
     editor.remove()
 
-    // Outside inputs/terminals/browsers/dialogs, $mod+z runs app.undoDraftDiscard.
-    window.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'z',
-      code: 'KeyZ',
-      ...mod,
-      bubbles: true,
-      cancelable: true,
-    }))
-    expect(undoLastDiscard).toHaveBeenCalledOnce()
-    expect(getContext('hasUndoableDraftDiscard')).toBe(false)
+    // Works from inside a focused terminal.
+    const term = document.createElement('div')
+    term.className = 'xterm'
+    term.tabIndex = 0
+    document.body.appendChild(term)
+    term.focus()
+    dispatchReopen('T')
+    dispatchReopen('N')
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(6)
+    term.remove()
+
+    // Blocked while a modal dialog is open.
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+    dispatchReopen('T')
+    dispatchReopen('N')
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(6)
+    dialog.remove()
   })
 
-  it('reuses an implicit empty-tile draft on $mod+Shift+n without opening a second draft', () => {
+  it('reuses an implicit empty-tile draft on $mod+n, $mod+t, and $mod+Shift+b without opening a second draft', () => {
     const props = makeProps()
     const drafts = createDraftTabStore()
     const implicit = drafts.empty({ workspaceId: 'ws-1', tileId: 'tile-empty' })
@@ -1173,15 +1181,24 @@ describe('useShortcuts', () => {
       ? { metaKey: true }
       : { ctrlKey: true }
     window.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'N',
+      key: 'n',
       code: 'KeyN',
       ...mod,
-      shiftKey: true,
       bubbles: true,
       cancelable: true,
     }))
     expect(changeMode).toHaveBeenCalledWith(implicit, 'agent')
     expect(props.openAgentDraft).not.toHaveBeenCalled()
+
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 't',
+      code: 'KeyT',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    expect(changeMode).toHaveBeenCalledWith(implicit, 'terminal')
+    expect(props.openTerminalDraft).not.toHaveBeenCalled()
 
     // $mod+Shift+b switches the implicit draft to browser mode without opening a second draft.
     window.dispatchEvent(new KeyboardEvent('keydown', {
@@ -1195,23 +1212,7 @@ describe('useShortcuts', () => {
     expect(changeMode).toHaveBeenCalledWith(implicit, 'browser')
     expect(props.openBrowserDraft).not.toHaveBeenCalled()
 
-    // $mod+n / $mod+t / $mod+w keep using explicit-only currentDraft() on an empty tile.
-    window.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'n',
-      code: 'KeyN',
-      ...mod,
-      bubbles: true,
-      cancelable: true,
-    }))
-    expect(props.agentOps.handleOpenAgent).toHaveBeenCalledOnce()
-    window.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 't',
-      code: 'KeyT',
-      ...mod,
-      bubbles: true,
-      cancelable: true,
-    }))
-    expect(props.termOps.handleOpenTerminal).toHaveBeenCalledOnce()
+    // $mod+w keeps using explicit-only currentDraft() on an empty tile.
     window.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'w',
       code: 'KeyW',

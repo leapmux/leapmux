@@ -85,7 +85,7 @@ func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Con
 		if pending != nil {
 			return nil, fmt.Errorf("the pending registration in %s may already be committed; complete `leapmux daemon worker register` with the same Hub and key before deregistering", cfg.PendingPath())
 		}
-		// A previous confirmed deletion may have removed state.json before
+		// A previous confirmed deletion may have removed credentials.json before
 		// temporary-copy cleanup failed. Finish both cleanup operations.
 		if err := errors.Join(files.ClearState(), files.RemovePendingRegistration()); err != nil {
 			return nil, err

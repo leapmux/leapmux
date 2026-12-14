@@ -204,8 +204,9 @@ test.describe('chat outline and episode header', () => {
     // Between 560px and 639px the Outline still renders as a docked panel, so the
     // header navigation pill must keep its rail-clearing inset and stay aligned.
     // Crossing the 768px shell breakpoint mounts the single-column mobile shell,
-    // so reopen the Outline before checking panel alignment at 600px.
+    // so wait for it to swap in before reopening the Outline at 600px.
     await page.setViewportSize({ width: 600, height: 600 })
+    await expect(page.getByTestId('mobile-swipe-band')).toBeVisible()
     await openOutline(page)
     await expect(outline).toHaveAttribute('data-layout', 'panel')
     await expect.poll(async () => {

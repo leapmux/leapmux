@@ -78,7 +78,7 @@ describe('TipOfTheDay', () => {
       getCommandBinding: () => undefined,
     })).toBeUndefined()
 
-    expect(resolveTipSegments('Use [[cmd:app.newAgent]] or [[cmd:app.configureAgentTab]].', {
+    expect(resolveTipSegments('Use [[cmd:app.newAgent]] or [[cmd:app.newTerminal]].', {
       platform: 'mac',
       isDesktop: true,
       getCommandBinding: id => (id === 'app.newAgent'

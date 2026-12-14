@@ -30,7 +30,7 @@ func reregistrationAdvice(err error) error {
 // already has credentials. Wiping the state alone would leave the old row
 // ACTIVE: it keeps counting against max_workers_per_user, stays in the owner's
 // list as an offline Worker, and keeps its token valid for any copy of the old
-// state.json.
+// credentials.json.
 func alreadyRegisteredError(state *config.State) error {
 	return fmt.Errorf("this worker is already registered with %s; start it with `leapmux daemon worker start` or `leapmux daemon worker run`, or, to register it again, %s",
 		state.HubURL, reregistrationSteps)

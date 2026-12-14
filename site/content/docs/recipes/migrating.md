@@ -5,7 +5,12 @@ type: docs
 weight: 5
 ---
 
-If you already run multiple coding agents in `tmux`, Orca, Herdr, cmux, T3 Code, or Paseo, the same workflows map directly to LeapMux. LeapMux focuses on self-hosted end-to-end encryption behind network address translation (NAT) with zero inbound ports, native desktop and browser access across Linux, Windows, and macOS, {{< agent-provider-count >}} providers with an end-to-end verified feature matrix, and a built-in control command-line interface (CLI) with Agent Skills.
+If you already run multiple coding agents in `tmux`, Orca, Herdr, cmux, T3 Code, or Paseo, the same workflows map directly to LeapMux. LeapMux adds four core capabilities:
+
+- Self-hosted post-quantum end-to-end encryption behind network address translation (NAT) with zero inbound ports
+- Native desktop and browser access across Linux, Windows, and macOS
+- {{< agent-provider-count >}} providers backed by an end-to-end verified feature matrix
+- A built-in control command-line interface (CLI) and Agent Skills
 
 ## Concept mapping
 
@@ -41,7 +46,7 @@ Already started a Claude Code or Codex session in a terminal? Expand Options in 
 {{< /tip-of-the-day >}}
 
 1. **Create worktrees when opening a tab.** Confirm the workspace title. In the Agent launcher choose your repository, then **Git options → Create new worktree**. You can also pass `--worktree <branch>` to `leapmux agent open`. Each linked worktree has its own checkout row.
-2. **Resume existing CLI sessions without starting over.** Already have an active Claude Code or Codex conversation started inside `tmux`? Open **New agent...**, pick the same directory and provider, and select that conversation under **Resume an existing session**.
+2. **Resume existing CLI sessions without starting over.** Already have an active Claude Code or Codex conversation started inside `tmux`? Open the **Agent launcher**, pick the same directory and provider, and select that conversation under **Resume an existing session**.
 3. **Replace `tmux send-keys` scripts with `leapmux` control commands.** Inside a LeapMux terminal or agent tab, `leapmux` (and its short alias `lmx` on macOS and Linux) is automatically placed on `PATH` and authenticated to the local Worker — except when running the Linux `.AppImage` desktop package (which bundles no CLI; use `.deb` or the standalone binary) or when tab remote control is disabled on the Worker. Use `leapmux terminal attach <id>` when you want an interactive terminal view from your native shell.
 
 ## Let your coding agent help you migrate

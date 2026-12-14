@@ -77,7 +77,7 @@ leapmux admin idp add \
 
 ## Sign in with Apple specifics
 
-Sign in with Apple works end to end with `--type apple` and has two requirements to keep in mind:
+Sign in with Apple works end to end with `--type apple` and has two requirements:
 
 - **HTTPS `public_url` is required.** Apple mandates `response_mode=form_post` whenever `name` or `email` scopes are requested. LeapMux automatically sends `response_mode=form_post` for `https://appleid.apple.com`, accepts the cross-site `POST` callback, parses Apple's string or boolean `email_verified` claim, and captures Apple's first-login `user` JSON display name. Because the flow-binding cookie for cross-site `POST` callbacks uses `SameSite=None; Secure`, browsers send it only over HTTPS.
 - **Rotate the 6-month ES256 client secret JWT in place.** Apple requires an ES256-signed JWT as `--client-secret`, valid for at most 6 months. Before it expires, generate a new JWT and rotate it without changing the provider ID or losing linked accounts:
@@ -102,7 +102,9 @@ How the Hub resolves `<base-url>`:
 | --- | --- | --- | --- | --- |
 | Behind a reverse proxy | `https://hub.example.com` | *(any)* | *(any)* | `https://hub.example.com` |
 | Local dev, no proxy | *(unset)* | `false` | `:4327` / `0.0.0.0:4327` / `[::]:4327` | `http://localhost:4327` |
-| Direct TLS, no proxy | *(unset)* | `true` | `:4327` | `https://localhost:4327` |
+| TLS proxy without `public_url` set | *(unset)* | `true` | `:4327` | `https://localhost:4327` |
+
+The Hub does not terminate TLS itself; always terminate HTTPS at a reverse proxy and set `public_url` in production.
 
 ## Trusting the provider's email
 
@@ -141,13 +143,15 @@ To change immutable settings (`client_id`, `issuer_url`, `scopes`, or `trust_ema
 
 ### Remove a provider
 
+{{< callout type="warning" >}}
+Removing a provider permanently deletes its configuration, client secret, and every linked user identity, and evicts the provider from the Hub's cache immediately. If removal would leave any passwordless user with no remaining login method, the Hub refuses with a `conflict` error unless you pass `--force`.
+{{< /callout >}}
+
 ```bash
 leapmux admin idp remove <providerID>
 ```
 
-Removing a provider permanently deletes its configuration, secret, and every linked user identity, and evicts the provider from the Hub's cache automatically.
-
-If removal would leave any passwordless user with no remaining login method, the Hub refuses with a `conflict` error counting those accounts. Give those users a password or another linked provider first, or pass `--force` to remove the provider anyway (affected accounts with verified emails can recover via **Can't sign in?**; otherwise reset their password with `leapmux admin user reset-password` or `leapmux recover reset-password`).
+Give affected passwordless users a password or another linked provider before removing the provider, or pass `--force` to remove it anyway (affected accounts with verified emails can recover via **Can't sign in?**; otherwise reset their password with `leapmux admin user reset-password` or `leapmux recover reset-password`).
 
 {{< callout type="info" >}}
 If stored client secrets fail to decrypt after an encryption-key rotation, run `leapmux recover encryption-key reencrypt` before removing the old key version. See [Encryption & Data](/docs/admin/encryption-and-data/#encryption-key-rotation-runbook).

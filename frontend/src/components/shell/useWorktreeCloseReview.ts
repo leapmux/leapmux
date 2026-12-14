@@ -153,7 +153,10 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     }
     if (getCRDTBridge() !== bridge || closeState()?.userId !== account)
       return false
-    const outcome = await commitTabTopology(deps, plan.topology, plan.tabs)
+    const removedTabIds = new Set((checkout?.review.tabs ?? []).map(t => t.tabId))
+    const outcome = await commitTabTopology(deps, plan.topology, plan.tabs, undefined, undefined, {
+      excludeTabIds: removedTabIds,
+    })
     if (outcome.status === 'stale') {
       await refreshWorktreeReview(workerId, path, onRefresh)
       return false

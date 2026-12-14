@@ -1,11 +1,11 @@
 ---
 title: "Recovery"
-description: "Offline break-glass administration with leapmux recover: first-admin bootstrap, password reset, encryption key rotation, and database utilities."
+description: "Offline recovery administration with leapmux recover: first-admin bootstrap, password reset, encryption key rotation, and database utilities."
 type: docs
 weight: 14
 ---
 
-`leapmux recover` is the **offline break-glass** command tree. It operates directly against the Hub's database and on-disk `encryption.key` file — no running Hub, no network call, and no login. Run it on the Hub host as the OS account that owns the Hub's data directory.
+`leapmux recover` is the **offline recovery** command tree. It operates directly against the Hub's database and on-disk `encryption.key` file — no running Hub, no network call, and no login required. Because it does not acquire the Hub runtime lease, commands such as `encryption-key rotate`, `reencrypt`, and `remove` also work while a Hub is running. Run it on the Hub host as the OS account that owns the Hub's data directory.
 
 For online administration on a running Hub (users, sessions, Workers, sign-in providers, apps, settings, tokens), use [`leapmux admin`](/docs/admin/admin-cli/) or **Preferences → Administration**.
 
@@ -66,7 +66,11 @@ leapmux recover create-admin alice --config /etc/leapmux/hub.yaml
 
 ## `reset-password`
 
-Resets any user's password offline when no administrator can sign in:
+Resets any user's password directly in the database when no administrator can sign in. While the Hub is running and an administrator can sign in, use [`leapmux admin user reset-password`](/docs/admin/admin-cli/#users-and-administrator-membership) instead.
+
+{{< callout type="warning" >}}
+`reset-password` updates the password, **deletes every passkey on the account**, and revokes all sessions, API tokens, and delegation tokens in the same transaction. It requires an existing `encryption.key` and never auto-migrates.
+{{< /callout >}}
 
 ```bash
 leapmux recover reset-password alice --config /etc/leapmux/hub.yaml
@@ -77,8 +81,6 @@ leapmux recover reset-password alice --config /etc/leapmux/hub.yaml
 | --- | --- |
 | `<user>` | Required: a username, `username:<name>`, or `id:<id>`. |
 | `--password` | New password (8–128 printable ASCII characters); prompted with no echo when omitted. |
-
-On success, `reset-password` updates the password, **deletes every passkey on the account**, and revokes all sessions, API tokens, and delegation tokens in the same transaction. It requires an existing `encryption.key` and never auto-migrates. While the Hub is running, use [`leapmux admin user reset-password`](/docs/admin/admin-cli/#users-and-administrator-membership) instead.
 
 ## `encryption-key`
 
@@ -101,7 +103,7 @@ leapmux recover encryption-key remove 1 --config /etc/leapmux/hub.yaml
 leapmux daemon hub restart --config /etc/leapmux/hub.yaml
 ```
 
-For the full key-rotation runbook, pepper-rotation blast radius, and standalone Worker recovery steps after rotating the pepper, see [Encryption & Data — Key rotation](/docs/admin/encryption-and-data/#key-rotation-vs-pepper-rotation).
+For the full key-rotation runbook, the impact of pepper rotation, and standalone Worker recovery steps after rotating the pepper, see [Encryption & Data — Key rotation](/docs/admin/encryption-and-data/#key-rotation-vs-pepper-rotation).
 
 ## `db` — database utilities
 

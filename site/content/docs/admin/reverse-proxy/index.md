@@ -52,6 +52,8 @@ In Docker, publish the port on loopback only with `-p 127.0.0.1:4327:4327`. See 
 
 ### Set the public URL, secure cookies, and trusted proxies
 
+Enabling `secure_cookies` switches session cookies to `__Host-` prefixed secure cookies and signs out existing plain-cookie sessions immediately. Set it during initial deployment or before inviting users.
+
 Apply the three reverse-proxy settings on the running Hub. All three are `hot` settings and take effect immediately on commit with no restart:
 
 ```bash
@@ -60,12 +62,11 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-- `secure_cookies true` switches session cookies to `__Host-` prefixed secure cookies, signing out existing plain-cookie sessions. Set it during initial deployment.
-- `trusted_proxy_ranges` trusts a proxy on the same host in this example; replace it with the actual IP or CIDR range for a remote proxy. The Hub ignores forwarding headers from untrusted peers. See [Trusted reverse proxies](/docs/admin/configuration/#trusted-reverse-proxies).
+`trusted_proxy_ranges` trusts a proxy on the same host in this example; replace it with the actual IP or CIDR range for a remote proxy. The Hub ignores forwarding headers from untrusted peers. See [Trusted reverse proxies](/docs/admin/configuration/#trusted-reverse-proxies).
 
 ### Register Workers against the external HTTPS URL
 
-Register every standalone Worker with `--hub https://hub.example.com`. Each Worker saves that URL in `state.json` and connects out to it over HTTPS/WSS, requiring no inbound ports of its own.
+Register every standalone Worker with `--hub https://hub.example.com`. Each Worker saves that URL in `credentials.json` and connects out to it over HTTPS/WSS, requiring no inbound ports of its own.
 
 {{% /steps %}}
 

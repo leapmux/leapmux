@@ -45,7 +45,7 @@ Behavioral settings live in the Hub database and are managed with `leapmux admin
 
 Propagation classes:
 
-- **`hot`** — RPC writes (`leapmux admin settings` and the Web UI) apply **immediately** on commit with no restart. (A 30-second cache TTL applies only to out-of-band SQL edits. A singleton runtime lease permits only one serving Hub per database.)
+- **`hot`** — RPC writes (`leapmux admin settings` and the web app) apply **immediately** on commit with no restart. (A 30-second cache TTL applies only to out-of-band SQL edits. A singleton runtime lease permits only one serving Hub per database.)
 - **`restart`** — read at boot; applies after restarting the Hub.
 
 | Setting key | JSON shape | Default | Class & validation rules |
@@ -84,19 +84,19 @@ The following settings remain **active in solo mode**: `public_url`, `open_app_r
 | --- | --- | --- | --- |
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | Supported E2EE mode for the bundled Worker. |
 | `use_login_shell` | `--use-login-shell` | `true` | Wrap the bundled Worker's agent invocation in the user's login shell. |
-| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Maximum in-flight chunked sequences per channel (`0` = 4 default). |
+| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Maximum concurrent in-flight chunked sequences buffered per channel (`0` = 4 default; the Hub relay separately enforces at most 1 per channel and direction). |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | Maximum agents restarted simultaneously after a restart (`0` = 4, or CPU count when lower). |
 | `browser_enabled` | `--browser-enabled` | `true` | Allow browser tabs on the bundled Worker (`LEAPMUX_HUB_BROWSER_ENABLED`). |
 | `browser_executable` | `--browser-executable` | *(empty → pinned Chrome for Testing)* | The browser that the bundled Worker runs for browser tabs (`LEAPMUX_HUB_BROWSER_EXECUTABLE`). |
 | `browser_download` | `--browser-download` | `true` | Download the pinned Chrome for Testing when no browser is installed (`LEAPMUX_HUB_BROWSER_DOWNLOAD`). |
 | `browser_idle_timeout` | `--browser-idle-timeout` | `15m` | Stop the bundled Worker's browser when no browser tab is used for this long (`LEAPMUX_HUB_BROWSER_IDLE_TIMEOUT`). A value that does not parse as a duration fails the start. |
 | `browser_max_sessions` | `--browser-max-sessions` | `16` | Maximum browser tabs that run at once (`LEAPMUX_HUB_BROWSER_MAX_SESSIONS`). |
-| `browser_no_sandbox` | `--browser-no-sandbox` | `false` | Run the browser without its sandbox (`LEAPMUX_HUB_BROWSER_NO_SANDBOX`). A container that runs the Worker as root needs it; an exploit of a page then runs as the Worker's user. |
+| `browser_no_sandbox` | `--browser-no-sandbox` | `false` | Run the browser without its sandbox (`LEAPMUX_HUB_BROWSER_NO_SANDBOX`). Default containers without user namespaces (and containers running as root) need it; an exploit of a page then runs with the Worker process's OS permissions. |
 | `browser_window` | `--browser-window` | `auto` | Give each page of the bundled Worker's browser a window on this computer's display, hidden until you open it (`LEAPMUX_HUB_BROWSER_WINDOW`): `auto`, `on`, or `off`. `auto` is `on` for the bundled Worker. For now, the window works on macOS only. See [Open in a window](/docs/using/browser/#open-in-a-window). A value other than these three fails the start. |
 
 ## Worker configuration
 
-Environment variable prefix: `LEAPMUX_WORKER_`. Each key's CLI flag is `--` followed by the key with underscores replaced by hyphens (for example, `db_max_conns` → `--db-max-conns`). `--hub` and `--registration-key` exist only on `leapmux daemon worker register`; the Worker persists its Hub URL and credentials in `<data_dir>/state.json` (mode `0600`).
+Environment variable prefix: `LEAPMUX_WORKER_`. Each key's CLI flag is `--` followed by the key with underscores replaced by hyphens (for example, `db_max_conns` → `--db-max-conns`). `--hub` and `--registration-key` exist only on `leapmux daemon worker register`; the Worker persists its Hub URL and credentials in `<data_dir>/credentials.json` (mode `0600`).
 
 ### Worker options
 
@@ -116,11 +116,11 @@ The browser that runs the Worker's browser tabs. See [Browser tabs](/docs/using/
 | Config key | CLI flag | Default | Meaning |
 | --- | --- | --- | --- |
 | `browser_enabled` | `--browser-enabled` | `true` | Allow browser tabs on this Worker (`LEAPMUX_WORKER_BROWSER_ENABLED`). |
-| `browser_executable` | `--browser-executable` | *(empty → pinned Chrome for Testing)* | The browser to run (`LEAPMUX_WORKER_BROWSER_EXECUTABLE`). Without it, the Worker runs the pinned Chrome for Testing from `<data_dir>/browser/chrome/`. |
+| `browser_executable` | `--browser-executable` | *(empty → pinned Chrome for Testing)* | The browser to run (`LEAPMUX_WORKER_BROWSER_EXECUTABLE`). Without it, the Worker runs the pinned Chrome for Testing from `~/.cache/leapmux/browser/chrome/` (`$XDG_CACHE_HOME/leapmux/browser/chrome/`). |
 | `browser_download` | `--browser-download` | `true` | Download the pinned Chrome for Testing when no browser is installed (`LEAPMUX_WORKER_BROWSER_DOWNLOAD`). |
 | `browser_idle_timeout` | `--browser-idle-timeout` | `15m` | Stop the browser when no browser tab is used for this long (`LEAPMUX_WORKER_BROWSER_IDLE_TIMEOUT`). The next use starts it again and reloads each tab's page. |
-| `browser_max_sessions` | `--browser-max-sessions` | `16` | Maximum browser tabs that run at once (`LEAPMUX_WORKER_BROWSER_MAX_SESSIONS`). 16 tabs take about 1.3 GB. |
-| `browser_no_sandbox` | `--browser-no-sandbox` | `false` | Run the browser without its sandbox (`LEAPMUX_WORKER_BROWSER_NO_SANDBOX`). A container that runs the Worker as root needs it; an exploit of a page then runs as the Worker's user. |
+| `browser_max_sessions` | `--browser-max-sessions` | `16` | Maximum browser tabs that run at once (`LEAPMUX_WORKER_BROWSER_MAX_SESSIONS`). As a rough baseline, 16 active sessions use about 1.3 GB of memory, depending on page complexity. |
+| `browser_no_sandbox` | `--browser-no-sandbox` | `false` | Run the browser without its sandbox (`LEAPMUX_WORKER_BROWSER_NO_SANDBOX`). Default containers without user namespaces (and containers running as root) need it; an exploit of a page then runs with the Worker process's OS permissions. |
 | `browser_window` | `--browser-window` | `auto` | Give each page of the browser a window on this computer's display, hidden until the user opens it (`LEAPMUX_WORKER_BROWSER_WINDOW`): `auto`, `on`, or `off`. `auto` is `off` for a standalone Worker. For now, the window works on macOS only. See [Open in a window](/docs/using/browser/#open-in-a-window). A value other than these three fails the start. |
 
 ### Timeout and limit options
@@ -129,7 +129,7 @@ All timeout options accept [Duration values](/docs/admin/configuration/#duration
 
 | Config key | CLI flag | Default | Meaning |
 | --- | --- | --- | --- |
-| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Maximum in-flight chunked sequences per channel (`0` = 4 default). |
+| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Maximum concurrent in-flight chunked sequences buffered per channel (`0` = 4 default; the Hub relay separately enforces at most 1 per channel and direction). |
 | `max_message_size` | `--max-message-size` | `0` | Maximum application payload size in bytes (`0` = 16 MiB default; valid range `65519`–`67108864`). Negotiated per channel as `min(hub, worker)` plus 64 KiB of envelope headroom. |
 | `agent_startup_timeout` | `--agent-startup-timeout` | `5m` | Agent startup timeout (`0` = default). |
 | `api_timeout` | `--api-timeout` | `10s` | JSON-RPC request timeout (`0` = default). |

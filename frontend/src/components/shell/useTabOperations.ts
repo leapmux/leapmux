@@ -16,6 +16,7 @@ import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb
 import type { createChatStore } from '~/stores/chat.store'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
+import type { ClosedTabItem } from '~/stores/closedTabs.store'
 import type { DraftTab } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
@@ -43,11 +44,12 @@ import { createLogger } from '~/lib/logger'
 import { claimSoftKeyboardTransfer, isCoarsePointerDevice, isSoftKeyboardVisible, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { browserTabPayload } from '~/lib/tabPayload'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
+import { closedTabItemFromTab } from '~/stores/closedTabs.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isPayloadBackedTabType } from '~/stores/tab.types'
 import { emitRemoveTab, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { lastTabStatus } from './lastTabStatus'
-import { commitTabTopology, refreshCloseState, tabParticipatesInCheckoutClose } from './tabCloseTopology'
+import { closeState, commitTabTopology, refreshCloseState, tabParticipatesInCheckoutClose } from './tabCloseTopology'
 import { focusTile, removeEmptyFloatingWindow } from './tileLifecycle'
 import { usePayloadTabOpen } from './usePayloadTabOpen'
 import { useTabTreeClose } from './useTabTreeClose'
@@ -91,6 +93,7 @@ interface UseTabOperationsOpts {
   isWorkspaceArchived?: ((workspaceId: string) => boolean) | undefined
   onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
   onFocusExistingTab?: (() => void) | undefined
+  onTabsClosed?: ((workspaceId: string, items: readonly ClosedTabItem[], opts: { showUndoToast: boolean }) => void) | undefined
 }
 
 /** A Browser tab to open: where its browser runs, and what it opens. */
@@ -597,6 +600,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
 
   const topologyDeps: CommitTabTopologyDeps = {
     onCheckoutRemoved: opts.onCheckoutRemoved,
+    metadata: opts.metadata,
+    onTabsClosed: opts.onTabsClosed,
     view,
     layoutStore,
     floatingWindowStore,
@@ -645,6 +650,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    */
   const handleTabClose = async (tab: Tab, closeOpts?: { skipBusyConfirm?: boolean }): Promise<boolean> => {
     const bridge = getCRDTBridge()
+    const initialAccount = closeState()?.userId
+    const isStillCurrentAccount = () => getCRDTBridge() === bridge && (!bridge || closeState()?.userId === initialAccount)
+    const closedItem = closedTabItemFromTab(tab, opts.metadata.get(tab.id))
+    let hadDialog = false
+    let workerWasUnreachable = false
     const state = bridge?.commit
       ? bridge.speculativeState()
       : undefined
@@ -662,6 +672,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       addClosingTabKey(key)
       try {
         await closeArtifactTab(tab)
+        if (closedItem && isStillCurrentAccount())
+          opts.onTabsClosed?.(tab.workspaceId, [closedItem], { showUndoToast: true })
         return true
       }
       catch (error) {
@@ -681,6 +693,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         // Its own subagents go with it, for the same reason a root's do.
         closeSubagentTabsUnder(tab)
         await closeTabWithAction(tab, KEEP_WORKTREE)
+        if (closedItem && isStillCurrentAccount())
+          opts.onTabsClosed?.(tab.workspaceId, [closedItem], { showUndoToast: true })
         return true
       }
       finally {
@@ -745,9 +759,13 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         // busy fact, not by dropping it -- the busy reason goes into that dialog,
         // which otherwise offers "Delete worktree" while saying nothing about the
         // process still writing into that directory.
-        if (!status.shouldPrompt && busyReason && !await askBusyTabConfirmation(tab, busyReason))
-          return false
+        if (!status.shouldPrompt && busyReason) {
+          hadDialog = true
+          if (!await askBusyTabConfirmation(tab, busyReason))
+            return false
+        }
         if (status.shouldPrompt) {
+          hadDialog = true
           const choice = await askLastTabConfirmation(workerId, tab.type, tab.id, status, busyReason)
           if (choice.kind === 'cancel') {
             return false
@@ -788,6 +806,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         // when it next learns the tab is gone.
         if (topology?.ordinary.length && tab.workerId && opts.workerOnlineState(tab.workerId) === true && await treeClose.workerMissing(tab.workerId))
           return treeClose.reviewLostWorkerTab(tab)
+        workerWasUnreachable = true
         showInfoToast('Worker is unreachable; removing the tab without closing it.')
         // A REMOVE cannot be honoured with nothing to run `git worktree remove`,
         // so report the downgrade and pin KEEP. Both statements are guards: the
@@ -825,7 +844,10 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       let outcome: Awaited<ReturnType<typeof commitTabTopology>>
       let retryFresh: Awaited<ReturnType<typeof refreshCloseState>>
       try {
-        outcome = await commitTabTopology(topologyDeps, topology, [tab, ...accompanying], undefined, worktree)
+        outcome = await commitTabTopology(topologyDeps, topology, [tab, ...accompanying], undefined, worktree, {
+          showUndoToast: !hadDialog && !workerWasUnreachable,
+          isCurrent: isStillCurrentAccount,
+        })
         if (outcome.status === 'stale') {
           retryFresh = await refreshCloseState([tab.workspaceId])
           if (!retryFresh) {
@@ -872,11 +894,23 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     // what the user was told.
     //
     // Capture synchronous store failures as well as RPC rejection.
-    const closing = Promise.resolve().then(() => closeTabWithAction(tab, worktree))
+    let closing: Promise<TabCloseOutcome | undefined>
+    try {
+      closing = closeTabWithAction(tab, worktree)
+    }
+    catch (err) {
+      showWarnToast('Failed to close tab', err)
+      return false
+    }
+    if (closedItem && isStillCurrentAccount() && worktree.action !== WorktreeAction.REMOVE)
+      opts.onTabsClosed?.(tab.workspaceId, [closedItem], { showUndoToast: !hadDialog && !workerWasUnreachable })
     if (worktree.action === WorktreeAction.REMOVE) {
-      void closing
+      void Promise.resolve(closing)
         .then(reportRemoval)
         .catch(err => showWarnToast('Failed to close tab', err))
+    }
+    else {
+      void Promise.resolve(closing).catch(err => showWarnToast('Failed to close tab', err))
     }
     return true
   }

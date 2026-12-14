@@ -13,8 +13,9 @@ import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCRDTClient } from '~/api/clients'
 import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
+import { closeCheckoutKey } from '~/components/shell/CloseTabTreeDialog'
 import { useTabOperations } from '~/components/shell/useTabOperations'
-import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCheckoutDiscovery, InspectLastTabCloseResponseSchema, InspectTabsCloseResponseSchema, LastTabCloseTarget, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
@@ -30,7 +31,7 @@ import { createDraftTabStore, newDraft } from '~/stores/draftTabs.store'
 import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
 import { buildCloseTileOps } from '~/stores/tileOps'
 import { deferred, flush } from '~/test-support/async'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { makeMessage } from '~/test-support/messageFactory'
 import { answerCloseTab } from '~/test-support/tabCloseOutcomes'
@@ -227,6 +228,7 @@ function setup(
     unbootstrapped?: boolean
     onCheckoutRemoved?: Parameters<typeof useTabOperations>[0]['onCheckoutRemoved']
     onScratchClosed?: (workspaceId: string, workerId: string, path: string) => void
+    onTabsClosed?: Parameters<typeof useTabOperations>[0]['onTabsClosed']
     pins?: Parameters<typeof useTabOperations>[0]['pins']
     emptyWorkspace?: boolean
     busyReason?: TabBusyReason | null
@@ -272,6 +274,9 @@ function setup(
     onCheckoutRemoved: opts.onCheckoutRemoved,
     ...(opts.onScratchClosed
       ? { onScratchClosed: opts.onScratchClosed }
+      : {}),
+    ...(opts.onTabsClosed
+      ? { onTabsClosed: opts.onTabsClosed }
       : {}),
     view,
     metadata,
@@ -5870,6 +5875,737 @@ describe('useTabOperations artifacts library tab', () => {
             dispose()
           }
         })()
+      })
+    })
+  })
+
+  describe('closed-tab recording', () => {
+    it('records routine single-tab closes (Agent, Terminal, File, Browser, Artifact with artifactViewMode, and Subagent) with showUndoToast true', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const onTabsClosed = vi.fn()
+          const { ops, view, metadata } = setup(undefined, undefined, { onTabsClosed })
+
+          // Non-topology Agent, Terminal, File, Browser, Subagent, and Artifact closes.
+          metadata.patch('agent-a', {
+            agentProvider: AgentProvider.CLAUDE_CODE,
+            workingDir: '/repo',
+            title: 'Agent A',
+            agentSessionId: 'sess-a',
+          })
+          emitAddTab({
+            type: TabType.TERMINAL,
+            id: 'term-1',
+            tileId: 'tile-1',
+            position: 'c',
+            workerId: 'w-1',
+          })
+          metadata.patch('term-1', {
+            workingDir: '/repo',
+            shell: '/bin/zsh',
+            shellStartDir: '/repo',
+            title: 'Shell',
+          })
+          emitAddTab({
+            type: TabType.FILE,
+            id: 'file-1',
+            tileId: 'tile-1',
+            position: 'd',
+            workerId: 'w-1',
+          })
+          metadata.patch('file-1', { workingDir: '/repo', filePath: '/repo/a.ts', displayMode: 'source' })
+          emitAddTab({
+            type: TabType.BROWSER,
+            id: 'browser-1',
+            tileId: 'tile-1',
+            position: 'e',
+            workerId: 'w-1',
+          })
+          metadata.patch('browser-1', { workingDir: '/repo', browserUrl: 'https://example.com', browserNetworkWorkerId: '' })
+          emitAddTab({
+            type: TabType.AGENT,
+            id: 'sub-fallback',
+            tileId: 'tile-1',
+            position: 'f',
+            workerId: 'w-1',
+          })
+          metadata.patch('sub-fallback', { parentAgentId: 'agent-b', rootAgentId: 'agent-b', title: 'Sub Fallback' })
+          emitAddTab({
+            type: TabType.ARTIFACT,
+            id: 'art-1',
+            tileId: 'tile-1',
+            position: 'g',
+            workerId: 'w-1',
+          })
+          metadata.patch('art-1', {
+            title: 'Plan',
+            artifactViewMode: 'source',
+            artifactAddress: create(ArtifactAddressSchema, {
+              ref: { artifactId: 'aid-1', revisionId: 'rev-1' },
+              source: {
+                reference: { case: 'tabId', value: 'art-1' },
+              },
+            }),
+          })
+          getCRDTBridge()!.submitConfirmed = vi.fn(async () => {
+            metadata.remove('art-1')
+            emitRemoveTab(TabType.ARTIFACT, 'art-1')
+            return create(BatchCommittedSchema, {
+              closedArtifactPlacements: {
+                'art-1': { workspaceId: 'ws-test', workerId: 'w-1', tileId: 'tile-1' },
+              },
+            })
+          })
+
+          expect(await ops.handleTabClose(view.getAgentTab('agent-a')!)).toBe(true)
+          expect(await ops.handleTabClose(view.getTerminalTab('term-1')!)).toBe(true)
+          expect(await ops.handleTabClose(view.getFileTab('file-1')!)).toBe(true)
+          expect(await ops.handleTabClose(view.getBrowserTab('browser-1')!)).toBe(true)
+          expect(await ops.handleTabClose(view.getAgentTab('sub-fallback')!)).toBe(true)
+          expect(await ops.handleTabClose(view.getArtifactTab('art-1')!)).toBe(true)
+
+          // Native subagent view closed via closeNativeView (topology path).
+          const commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          getCRDTBridge()!.commit = commit
+          publisher.publish(TabType.AGENT, 'sub-native', { workerId: 'w-1', nativeRootAgentId: 'agent-b' })
+          metadata.patch('sub-native', { parentAgentId: 'agent-b', rootAgentId: 'agent-b', title: 'Sub Native' })
+          expect(await ops.handleTabClose(view.getAgentTab('sub-native')!)).toBe(true)
+
+          expect(onTabsClosed).toHaveBeenCalledTimes(7)
+          expect(onTabsClosed.mock.calls.map(c => [c[0], c[1][0].kind, c[2]])).toEqual([
+            [
+              'ws-test',
+              'agent',
+              { showUndoToast: true },
+            ],
+            [
+              'ws-test',
+              'terminal',
+              { showUndoToast: true },
+            ],
+            [
+              'ws-test',
+              'file',
+              { showUndoToast: true },
+            ],
+            [
+              'ws-test',
+              'browser',
+              { showUndoToast: true },
+            ],
+            [
+              'ws-test',
+              'subagent',
+              { showUndoToast: true },
+            ],
+            [
+              'ws-test',
+              'artifact',
+              { showUndoToast: true },
+            ],
+            [
+              'ws-test',
+              'subagent',
+              { showUndoToast: true },
+            ],
+          ])
+          // Pre-close metadata capture preserved artifactViewMode even though submitConfirmed cleared metadata.
+          expect(onTabsClosed.mock.calls[5]![1][0]).toMatchObject({
+            kind: 'artifact',
+            artifactId: 'aid-1',
+            revisionId: 'rev-1',
+            artifactViewMode: 'source',
+          })
+          // Terminal shell preserved.
+          expect(onTabsClosed.mock.calls[1]![1][0]).toMatchObject({
+            kind: 'terminal',
+            shell: '/bin/zsh',
+          })
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('sets showUndoToast false for confirmed busy, keep-worktree last-tab, and unreachable-worker closes', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const onTabsClosed = vi.fn()
+          const busyReason: TabBusyReason = {
+            kind: 'agent-work',
+            activeBackgroundTasks: ['bg-1'],
+            activeChildAgents: [],
+          }
+          const { ops, view, metadata } = setup(undefined, () => false, { onTabsClosed, busyReason })
+
+          metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Busy Agent' })
+          metadata.patch('agent-b', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Last Tab Agent' })
+          emitAddTab({
+            type: TabType.TERMINAL,
+            id: 'term-offline',
+            tileId: 'tile-1',
+            position: 'c',
+            workerId: 'w-1',
+          })
+          metadata.patch('term-offline', { title: 'Offline Term' })
+
+          // 1. Confirmed busy close.
+          mockInspectLastTabClose.mockResolvedValueOnce({ shouldPrompt: false })
+          const busyPromise = ops.handleTabClose(view.getAgentTab('agent-a')!)
+          await flush()
+          ops.busyTabConfirmDialog.value()!.resolve(true)
+          expect(await busyPromise).toBe(true)
+
+          // 2. Keep-worktree last-tab dialog.
+          mockInspectLastTabClose.mockResolvedValueOnce({ shouldPrompt: true })
+          const lastPromise = ops.handleTabClose(view.getAgentTab('agent-b')!)
+          await flush()
+          ops.lastTabConfirmDialog.value()!.resolve({ kind: 'close-anyway' })
+          expect(await lastPromise).toBe(true)
+
+          // 3. Unreachable worker fallback.
+          mockInspectLastTabClose.mockRejectedValueOnce(new ChannelError('transport', 'offline'))
+          expect(await ops.handleTabClose(view.getTerminalTab('term-offline')!)).toBe(true)
+
+          expect(onTabsClosed).toHaveBeenCalledTimes(3)
+          for (const call of onTabsClosed.mock.calls)
+            expect(call[2]).toEqual({ showUndoToast: false })
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('excludes collateral native subagent views when closing a root agent', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const onTabsClosed = vi.fn()
+          const { ops, view, metadata } = setup(undefined, undefined, { onTabsClosed })
+          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          publisher.publish(TabType.AGENT, 'root-1', { workerId: 'w-1' })
+          metadata.patch('root-1', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Root' })
+          publisher.publish(TabType.AGENT, 'sub-collateral', { workerId: 'w-1', nativeRootAgentId: 'root-1' })
+          metadata.patch('sub-collateral', { parentAgentId: 'root-1', rootAgentId: 'root-1', title: 'Collateral' })
+
+          expect(await ops.handleTabClose(view.getAgentTab('root-1')!)).toBe(true)
+          expect(onTabsClosed).toHaveBeenCalledOnce()
+          expect(onTabsClosed.mock.calls[0]![1]).toHaveLength(1)
+          expect(onTabsClosed.mock.calls[0]![1][0]).toMatchObject({ kind: 'agent', originalTabId: 'root-1' })
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('skips recording on worktree removal, lost-worker recovery, cancelled dialogs, rejected artifact close, failed commits, and mid-close account switches', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const onTabsClosed = vi.fn()
+          const { ops, view, metadata } = setup(undefined, undefined, { onTabsClosed })
+          metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'A' })
+          metadata.patch('agent-b', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'B' })
+
+          // 1. WorktreeAction.REMOVE via last-tab dialog.
+          mockInspectLastTabClose.mockResolvedValueOnce({ shouldPrompt: true, worktreePath: '/wt' })
+          const removePromise = ops.handleTabClose(view.getAgentTab('agent-a')!)
+          await flush()
+          ops.lastTabConfirmDialog.value()!.resolve({
+            kind: 'schedule-delete',
+            expectedHeadCommit: REVIEWED_HEAD,
+            force: false,
+            reviewedForceReasons: [],
+          })
+          expect(await removePromise).toBe(true)
+
+          // 2. Cancelled last-tab dialog.
+          mockInspectLastTabClose.mockResolvedValueOnce({ shouldPrompt: true })
+          const cancelPromise = ops.handleTabClose(view.getAgentTab('agent-b')!)
+          await flush()
+          ops.lastTabConfirmDialog.value()!.resolve({ kind: 'cancel' })
+          expect(await cancelPromise).toBe(false)
+
+          // 3. Rejected closeArtifactTab.
+          emitAddTab({
+            type: TabType.ARTIFACT,
+            id: 'art-fail',
+            tileId: 'tile-1',
+            position: 'c',
+            workerId: 'w-1',
+          })
+          metadata.patch('art-fail', {
+            artifactAddress: create(ArtifactAddressSchema, {
+              ref: { artifactId: 'aid', revisionId: 'rev' },
+              source: {
+                reference: { case: 'tabId', value: 'art-fail' },
+              },
+            }),
+          })
+          getCRDTBridge()!.submitConfirmed = vi.fn(async () => {
+            throw new Error('denied')
+          })
+          expect(await ops.handleTabClose(view.getArtifactTab('art-fail')!)).toBe(false)
+
+          // 4. Failed topology commit.
+          getCRDTBridge()!.commit = vi.fn(async () => ({
+            kind: 'rejected' as const,
+            rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_UNSPECIFIED }),
+          }))
+          publisher.publish(TabType.AGENT, 'agent-reject', { workerId: 'w-1' })
+          metadata.patch('agent-reject', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Reject' })
+          expect(await ops.handleTabClose(view.getAgentTab('agent-reject')!)).toBe(false)
+
+          // 5. Account switch mid-close (new bridge commits so isStillCurrentAccount() is the guard exercised).
+          const inspectGate = deferred<{ shouldPrompt: boolean }>()
+          mockInspectLastTabClose.mockReturnValueOnce(inspectGate.promise)
+          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          const switchPromise = ops.handleTabClose(view.getAgentTab('agent-b')!)
+          await flush()
+          installTestBridge({ rootTileId: 'tile-other', userId: 'other-user' })
+          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          inspectGate.resolve({ shouldPrompt: false })
+          expect(await switchPromise).toBe(true)
+
+          // 6. closeReviewedWorktree does not record.
+          const s2 = setup(undefined, undefined, { onTabsClosed })
+          s2.metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'WT' })
+          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+          const review = s2.ops.captureWorktreeTabReview([
+            s2.view.getAgentTab('agent-a')!,
+          ])!
+          mockInspectWorktreeRemoval
+            .mockResolvedValueOnce({
+              liveTabs: [
+                { tabId: 'agent-a', tabType: TabType.AGENT },
+              ],
+              blockedReason: '',
+            })
+            .mockResolvedValueOnce({ blockedReason: '' })
+          mockInspectTabsClose.mockResolvedValueOnce(makeReviewedCheckout('agent-a'))
+          mockRemoveReviewedWorktree.mockResolvedValueOnce({ outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
+          expect(await s2.ops.closeReviewedWorktree({
+            workerId: 'w-1',
+            path: '/reviewed',
+            selectionId: 'sel-1',
+            reviewed: review,
+          })).toBe(true)
+
+          // 7. reviewLostWorkerTab does not record.
+          const s3 = setup(undefined, () => false, { onTabsClosed })
+          s3.metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Lost' })
+          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+          mockGetWorker.mockRejectedValueOnce(new ConnectError('gone', Code.NotFound))
+          const lostPromise = s3.ops.handleTabClose(s3.view.getAgentTab('agent-a')!)
+          await settle()
+          const lostDialog = s3.ops.closeTree()!
+          expect(lostDialog.kind).toBe('lost-worker-recovery')
+          if (lostDialog.kind === 'lost-worker-recovery')
+            await lostDialog.confirm()
+          expect(await lostPromise).toBe(true)
+
+          // 8. Cancelled busy-tab dialog does not record.
+          const s4 = setup(undefined, undefined, {
+            onTabsClosed,
+            busyReason: {
+              kind: 'agent-work',
+              activeBackgroundTasks: ['bg-cancel'],
+              activeChildAgents: [],
+            },
+          })
+          s4.metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'BusyCancel' })
+          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+          const busyCancelPromise = s4.ops.handleTabClose(s4.view.getAgentTab('agent-a')!)
+          await flush()
+          s4.ops.busyTabConfirmDialog.value()!.resolve(false)
+          expect(await busyCancelPromise).toBe(false)
+
+          // 9. Stale topology commit (BATCH_REJECTION_TAB_SUBTREE_CHANGED) does not record.
+          const s5 = setup(undefined, undefined, { onTabsClosed })
+          publisher.publish(TabType.AGENT, 'agent-stale', { workerId: 'w-1' })
+          s5.metadata.patch('agent-stale', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Stale' })
+          getCRDTBridge()!.commit = vi.fn(async () => ({
+            kind: 'rejected' as const,
+            rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED }),
+          }))
+          mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema, { checkouts: [] }))
+          const stalePromise = s5.ops.closeTabTree([
+            s5.view.getAgentTab('agent-stale')!,
+          ])
+          await settle()
+          const staleDialog = s5.ops.closeTree()!
+          expect(staleDialog.kind).toBe('close')
+          if (staleDialog.kind === 'close') {
+            await staleDialog.confirm(new Set())
+            await settle()
+            const refreshedDialog = s5.ops.closeTree()!
+            expect(refreshedDialog.kind).toBe('close')
+            refreshedDialog.cancel()
+          }
+          expect(await stalePromise).toBe(false)
+
+          // 10. Tree close where all checkouts are removed does not record.
+          const s6 = setup(undefined, undefined, { onTabsClosed })
+          publisher.publish(TabType.AGENT, 'agent-all-rm', { workerId: 'w-1' })
+          s6.metadata.patch('agent-all-rm', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'AllRemoved' })
+          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema, {
+            checkouts: [
+              {
+                checkoutPath: '/wt-all-rm',
+                disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
+                removalSelectionId: 'all-rm-sel',
+                tabs: [
+                  { tabType: TabType.AGENT, tabId: 'agent-all-rm' },
+                ],
+              },
+            ],
+          }))
+          mockInspectWorktreeRemoval.mockResolvedValue({ blockedReason: '' })
+          mockRemoveReviewedWorktree.mockResolvedValue({ outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
+          const allRmPromise = s6.ops.closeTabTree([
+            s6.view.getAgentTab('agent-all-rm')!,
+          ])
+          await settle()
+          const allRmDialog = s6.ops.closeTree()!
+          expect(allRmDialog.kind).toBe('close')
+          if (allRmDialog.kind === 'close') {
+            const removeRow = allRmDialog.review.checkouts[0]!
+            await allRmDialog.confirm(new Set([
+              closeCheckoutKey(removeRow),
+            ]))
+          }
+          expect(await allRmPromise).toBe(true)
+
+          expect(onTabsClosed).not.toHaveBeenCalled()
+        }
+        finally {
+          mockInspectTabsClose.mockReset()
+          mockInspectWorktreeRemoval.mockReset()
+          mockRemoveReviewedWorktree.mockReset()
+          mockGetWorker.mockReset()
+          dispose()
+        }
+      })
+    })
+
+    it('records kept tabs on closeTabTree (filtering removed checkouts and grouping by workspace) and on closeWorktreeTabsKeeping', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const onTabsClosed = vi.fn()
+          const harness = installTestBridge({ rootTileId: 'tile-1' })
+          seedWorkspace(harness, 'ws-2', 'tile-2')
+          publisher = createCanonicalTabPublisher(harness)
+          const stores2 = createTestTabStores('ws-test')
+          const ops2 = useTabOperations({
+            openBrowserDraft: vi.fn(),
+            onTabsClosed,
+            view: stores2.view,
+            metadata: stores2.metadata,
+            selection: stores2.selection,
+            chatStore: createChatStore(),
+            layoutStore: stores2.layoutStore,
+            agentOps: {
+              handleAgentClose: vi.fn(),
+              retireAgentTabLocally: vi.fn(),
+            } as never,
+            termOps: {
+              handleTerminalClose: vi.fn(),
+            } as never,
+            activeTab: () => undefined,
+            getCurrentTabContext: () => ({
+              workerId: 'w-1',
+              workingDir: '/tmp',
+              homeDir: '/home',
+              gitToplevel: '',
+            }),
+            focusEditor: vi.fn(),
+            getScrollState: DEFAULT_SCROLL_STATE,
+            getActiveWorkspaceId: () => 'ws-test',
+            busyProbe: {
+              probe: async () => null,
+              checkMany: async () => ({ busyTabs: [], errors: [] }),
+            },
+            workerOnlineState: () => true,
+            creation: createTestTabCreation(stores2),
+          })
+          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+
+          // Cross-workspace tree close: ws-test has removed tab `a-rm` + kept tab `a-keep`, ws-2 has kept tab `t-ws2`.
+          publisher.publish(TabType.AGENT, 'a-rm', { workerId: 'w-1', workspaceId: 'ws-test', tileId: 'tile-1' })
+          stores2.metadata.patch('a-rm', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Removed WT' })
+          publisher.publish(TabType.TERMINAL, 'a-keep', { workerId: 'w-1', workspaceId: 'ws-test', tileId: 'tile-1' })
+          stores2.metadata.patch('a-keep', { title: 'Kept Shell', shell: '/bin/bash' })
+          publisher.publish(TabType.TERMINAL, 't-ws2', { workerId: 'w-1', workspaceId: 'ws-2', tileId: 'tile-2' })
+          stores2.metadata.patch('t-ws2', { title: 'WS2 Shell', shell: '/bin/zsh' })
+
+          const checkoutReply = create(InspectTabsCloseResponseSchema, {
+            checkouts: [
+              {
+                checkoutPath: '/wt-remove',
+                disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
+                removalSelectionId: 'rm-sel',
+                tabs: [
+                  { tabType: TabType.AGENT, tabId: 'a-rm' },
+                ],
+              },
+              {
+                checkoutPath: '/wt-keep',
+                disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
+                removalSelectionId: 'keep-sel',
+                tabs: [
+                  { tabType: TabType.TERMINAL, tabId: 'a-keep' },
+                ],
+              },
+            ],
+          })
+          mockInspectTabsClose.mockResolvedValue(checkoutReply)
+          mockInspectWorktreeRemoval.mockResolvedValue({ blockedReason: '' })
+          mockRemoveReviewedWorktree.mockResolvedValue({ outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
+
+          const treeFlow = ops2.closeTabTree([
+            stores2.view.getAgentTab('a-rm')!,
+            stores2.view.getTerminalTab('a-keep')!,
+            stores2.view.getTerminalTab('t-ws2')!,
+          ])
+          await settle()
+          const dlg = ops2.closeTree()!
+          expect(dlg.kind).toBe('close')
+          if (dlg.kind === 'close') {
+            const removeRow = dlg.review.checkouts.find(row => row.review.checkoutPath === '/wt-remove')!
+            await dlg.confirm(new Set([
+              closeCheckoutKey(removeRow),
+            ]))
+          }
+          expect(await treeFlow).toBe(true)
+
+          expect(onTabsClosed).toHaveBeenCalledTimes(2)
+          expect(onTabsClosed).toHaveBeenCalledWith(
+            'ws-test',
+            [
+              expect.objectContaining({ kind: 'terminal', originalTabId: 'a-keep', shell: '/bin/bash' }),
+            ],
+            { showUndoToast: false },
+          )
+          expect(onTabsClosed).toHaveBeenCalledWith(
+            'ws-2',
+            [
+              expect.objectContaining({ kind: 'terminal', originalTabId: 't-ws2', shell: '/bin/zsh' }),
+            ],
+            { showUndoToast: false },
+          )
+
+          // closeWorktreeTabsKeeping records kept ordinary tabs with showUndoToast: false.
+          onTabsClosed.mockClear()
+          publisher.publish(TabType.AGENT, 'wt-keep-agent', { workerId: 'w-1', workspaceId: 'ws-test', tileId: 'tile-1' })
+          stores2.metadata.patch('wt-keep-agent', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'WT Keep' })
+          const wtReview = ops2.captureWorktreeTabReview([
+            stores2.view.getAgentTab('wt-keep-agent')!,
+          ])!
+          mockInspectWorktreeRemoval.mockResolvedValueOnce({
+            liveTabs: [
+              { tabId: 'wt-keep-agent', tabType: TabType.AGENT },
+            ],
+            blockedReason: '',
+          })
+          expect(await ops2.closeWorktreeTabsKeeping('w-1', '/wt-keep', wtReview)).toBe(true)
+          expect(onTabsClosed).toHaveBeenCalledExactlyOnceWith(
+            'ws-test',
+            [
+              expect.objectContaining({ kind: 'agent', originalTabId: 'wt-keep-agent' }),
+            ],
+            { showUndoToast: false },
+          )
+
+          // closeReviewedWorktree records kept ordinary descendant tabs outside checkout.review.tabs.
+          onTabsClosed.mockClear()
+          publisher.publish(TabType.AGENT, 'wt-rm-root', { workerId: 'w-1', workspaceId: 'ws-test', tileId: 'tile-1' })
+          stores2.metadata.patch('wt-rm-root', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'WT Root' })
+          publisher.publish(TabType.TERMINAL, 'wt-kept-child', {
+            workerId: 'w-1',
+            workspaceId: 'ws-test',
+            tileId: 'tile-1',
+            parentTabId: 'wt-rm-root',
+          })
+          stores2.metadata.patch('wt-kept-child', { title: 'Kept Child', shell: '/bin/sh' })
+          const rmReview = ops2.captureWorktreeTabReview([
+            stores2.view.getAgentTab('wt-rm-root')!,
+          ])!
+          mockInspectWorktreeRemoval.mockResolvedValue({
+            liveTabs: [
+              { tabId: 'wt-rm-root', tabType: TabType.AGENT },
+            ],
+            blockedReason: '',
+          })
+          mockInspectTabsClose.mockResolvedValueOnce(create(InspectTabsCloseResponseSchema, {
+            checkouts: [
+              {
+                checkoutPath: '/wt-remove-only',
+                disposition: TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED,
+                removalSelectionId: 'rm-only-sel',
+                tabs: [
+                  { tabType: TabType.AGENT, tabId: 'wt-rm-root' },
+                ],
+              },
+            ],
+          }))
+          expect(await ops2.closeReviewedWorktree({
+            workerId: 'w-1',
+            path: '/wt-remove-only',
+            selectionId: 'rm-only-sel',
+            reviewed: rmReview,
+          })).toBe(true)
+          expect(onTabsClosed).toHaveBeenCalledExactlyOnceWith(
+            'ws-test',
+            [
+              expect.objectContaining({ kind: 'terminal', originalTabId: 'wt-kept-child' }),
+            ],
+            { showUndoToast: false },
+          )
+
+          // closeTabTree records standalone native subagent tabs whose root stays open.
+          onTabsClosed.mockClear()
+          publisher.publish(TabType.AGENT, 'live-root', { workerId: 'w-1', workspaceId: 'ws-test', tileId: 'tile-1' })
+          publisher.publish(TabType.AGENT, 'popped-sub', {
+            workerId: 'w-1',
+            workspaceId: 'ws-test',
+            tileId: 'tile-1',
+            nativeRootAgentId: 'live-root',
+          })
+          stores2.metadata.patch('popped-sub', { title: 'Popped Sub', parentAgentId: 'live-root', rootAgentId: 'live-root' })
+          mockInspectTabsClose.mockResolvedValueOnce(create(InspectTabsCloseResponseSchema, { checkouts: [] }))
+          const subTreeFlow = ops2.closeTabTree([
+            stores2.view.getAgentTab('popped-sub')!,
+          ], undefined, true)
+          await settle()
+          const subDlg = ops2.closeTree()!
+          expect(subDlg.kind).toBe('close')
+          if (subDlg.kind === 'close')
+            await subDlg.confirm(new Set())
+          expect(await subTreeFlow).toBe(true)
+          expect(onTabsClosed).toHaveBeenCalledExactlyOnceWith(
+            'ws-test',
+            [
+              expect.objectContaining({ kind: 'subagent', childAgentId: 'popped-sub', rootAgentId: 'live-root' }),
+            ],
+            { showUndoToast: false },
+          )
+
+          // closeNativeView records all closed native views in topology.native (parent + child).
+          onTabsClosed.mockClear()
+          publisher.publish(TabType.AGENT, 'sub-parent', {
+            workerId: 'w-1',
+            workspaceId: 'ws-test',
+            tileId: 'tile-1',
+            nativeRootAgentId: 'live-root',
+          })
+          stores2.metadata.patch('sub-parent', { title: 'Sub Parent', parentAgentId: 'live-root', rootAgentId: 'live-root' })
+          publisher.publish(TabType.AGENT, 'sub-child', {
+            workerId: 'w-1',
+            workspaceId: 'ws-test',
+            tileId: 'tile-1',
+            nativeRootAgentId: 'live-root',
+          })
+          stores2.metadata.patch('sub-child', { title: 'Sub Child', parentAgentId: 'sub-parent', rootAgentId: 'live-root' })
+          mockListAgents.mockResolvedValueOnce({
+            agents: [
+              { id: 'sub-parent', parentAgentId: 'live-root' },
+              { id: 'sub-child', parentAgentId: 'sub-parent' },
+            ],
+          })
+          expect(await ops2.handleTabClose(stores2.view.getAgentTab('sub-parent')!)).toBe(true)
+          expect(onTabsClosed).toHaveBeenCalledExactlyOnceWith(
+            'ws-test',
+            [
+              expect.objectContaining({ kind: 'subagent', childAgentId: 'sub-parent' }),
+              expect.objectContaining({ kind: 'subagent', childAgentId: 'sub-child' }),
+            ],
+            { showUndoToast: true },
+          )
+        }
+        finally {
+          mockInspectTabsClose.mockReset()
+          mockInspectWorktreeRemoval.mockReset()
+          mockRemoveReviewedWorktree.mockReset()
+          dispose()
+        }
+      })
+    })
+
+    it('records non-topology fallback close only when closeTabWithAction succeeds', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const onTabsClosed = vi.fn()
+          const s = setup(undefined, undefined, { onTabsClosed })
+          // 1. Failing async closeArtifactTab returns false and does not record.
+          emitAddTab({
+            type: TabType.ARTIFACT,
+            id: 'art-fail',
+            tileId: 'tile-1',
+            position: 'f',
+            workerId: 'w-1',
+          })
+          s.metadata.patch('art-fail', {
+            title: 'Failing Artifact',
+            artifactAddress: create(ArtifactAddressSchema, {
+              ref: { artifactId: 'aid-fail', revisionId: 'rev-fail' },
+              source: {
+                reference: { case: 'tabId', value: 'art-fail' },
+              },
+            }),
+          })
+          getCRDTBridge()!.submitConfirmed = vi.fn(async () => {
+            throw new Error('hub rejected artifact close')
+          })
+          expect(await s.ops.handleTabClose(s.view.getArtifactTab('art-fail')!)).toBe(false)
+          expect(onTabsClosed).not.toHaveBeenCalled()
+
+          // 2. Synchronous failure in non-topology closeTabWithAction returns false and does not record.
+          const bridge = getCRDTBridge()
+          const origConfirmed = bridge!.confirmedState
+          const origSpeculative = bridge!.speculativeState
+          bridge!.confirmedState = () => null
+          bridge!.speculativeState = () => null
+          try {
+            const termTab = {
+              type: TabType.TERMINAL as const,
+              id: 'term-fallback-fail',
+              workspaceId: 'ws-test',
+              workerId: 'w-1',
+              parentTabId: '',
+            }
+            s.metadata.patch('term-fallback-fail', { title: 'Failing Term' })
+            s.handleTerminalClose.mockImplementationOnce(() => {
+              throw new Error('local store failure')
+            })
+            expect(await s.ops.handleTabClose(termTab)).toBe(false)
+            expect(onTabsClosed).not.toHaveBeenCalled()
+
+            // Succeeding non-topology close records normally.
+            expect(await s.ops.handleTabClose(termTab)).toBe(true)
+            expect(onTabsClosed).toHaveBeenCalledExactlyOnceWith(
+              'ws-test',
+              [
+                expect.objectContaining({ kind: 'terminal', originalTabId: 'term-fallback-fail' }),
+              ],
+              { showUndoToast: true },
+            )
+          }
+          finally {
+            if (origConfirmed)
+              bridge!.confirmedState = origConfirmed
+            else
+              delete bridge!.confirmedState
+            bridge!.speculativeState = origSpeculative
+          }
+        }
+        finally {
+          dispose()
+        }
       })
     })
   })

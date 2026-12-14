@@ -2,7 +2,7 @@
 title: "Worktrees & Branches"
 description: "Run multiple coding agents on one repository without conflicts using git worktrees: choose a branch or worktree, switch or delete branches, push changes, and protect uncommitted work."
 type: docs
-weight: 4
+weight: 5
 ---
 
 LeapMux is designed to run multiple coding agents on the same repository at the same time. **Git worktrees keep their work isolated**: each agent or terminal can run in its own linked worktree on its own branch with a separate working copy. This chapter covers creating and switching branches or worktrees, deleting them safely, pushing work, and how LeapMux guards against losing uncommitted changes when you close tabs.
@@ -47,7 +47,7 @@ Open a branch group's **`⋯`** menu (or right-click it, or click the branch chi
 | **Create new branch...** | Opens **Change branch** in create-branch mode. |
 | **Create new worktree...** | Opens **Change branch** in create-worktree mode. |
 | **Delete worktree...** / **Delete branch...** | Opens the delete dialog (labeled **Delete worktree...** for linked worktrees and **Delete branch...** for main-checkout branches). |
-| **Agents** / **Terminals** | Quick-launches a provider or shell directly in that checkout, or opens **New agent...** / **New terminal...** pre-filled with that branch's Worker and directory. |
+| **Agents** / **Terminals** | Quick-launches a provider or shell directly in that checkout, or opens the **Agent launcher** / **Terminal launcher** pre-filled with that branch's Worker and directory. |
 | **Browser** | Opens the [Browser launcher](/docs/using/browser/) for the checkout's Worker. |
 
 All branch actions run on the Worker hosting that repository and are disabled while that Worker is offline. **`(no branch)`** rows and rows inside an archived workspace have no branch menu. On a detached-HEAD row, use **Switch to branch...** or **Create new branch...** to attach to a named branch before deleting.
@@ -92,7 +92,7 @@ flowchart TD
   Sibling --> Search["add-search/ (linked worktree)"]
 ```
 
-If that directory already exists on disk, creation is refused. **Create new worktree** starts cleanly from the base branch's committed state — uncommitted edits stay in the source checkout. **Use existing worktree** lists linked worktrees only, preventing accidental adoption of the main repository checkout.
+If that directory already exists on disk, the Worker refuses creation. **Create new worktree** starts cleanly from the base branch's committed state — uncommitted edits stay in the source checkout. **Use existing worktree** lists linked worktrees only, preventing accidental adoption of the main repository checkout.
 
 ## Changing the branch on a tab
 
@@ -151,26 +151,17 @@ The Worker checks the selected checkout again before Git runs. A dirty checkout,
 
 ### Deleting a branch on a main checkout
 
-For a branch in the main checkout, pick a destination under **Switch this working directory to:** before clicking **Delete branch**. The Worker checks out the target branch and force-deletes (`git branch -D`) the old branch while your tabs keep running on the new branch. If there is pushable work, **Commit and Push** (or **Push**) appears beside **Delete branch**. If only one branch exists, **Delete branch** stays disabled until you create another branch.
-
 {{< callout type="warning" >}}
 Branch deletion runs `git branch -D`. Unmerged, unpushed commits on that branch are permanently lost unless you click **Push** or **Commit and Push** first.
 {{< /callout >}}
 
+For a branch in the main checkout, pick a destination under **Switch this working directory to:** before clicking **Delete branch**. The Worker checks out the target branch and force-deletes (`git branch -D`) the old branch while your tabs keep running on the new branch. If there is pushable work, **Commit and Push** (or **Push**) appears beside **Delete branch**. If only one branch exists, **Delete branch** stays disabled until you create another branch.
+
 ## Dirty-worktree protection when closing tabs
 
-**Close anyway** keeps the files. Select **Pin checkout in this workspace** to keep the sidebar row too. If the pin request is uncertain, choose **Retry pin change** or cancel the close. Canceling cannot undo a pin that the Hub already accepted.
-
-An agent that uses the checkout as an additional folder blocks removal, even with force. Close that agent or reopen it without the extra folder. A confirmed close notice counts the tabs in the Hub request. The Worker reports deletion separately. If you delete a pinned checkout, its row shows **Missing** until you unpin it.
-A parent close checks the full subtree across Workers. The confirmation groups the tabs by their actual checkouts and shows one choice per affected last checkout. **Keep worktree** is selected by default. **Delete worktree** also deletes the checkout's branch. Reviewed pushes send the displayed commit to the displayed destination. LeapMux reports the result of each selected Git operation separately from the tab close.
-
-A removal can fail after the tabs close. If the Worker loses contact after
-starting a Git action, LeapMux can report its outcome as unknown. Check the
-checkout or remote branch before you try the action again.
+Whenever you close the **last tab** pointing at a linked worktree — or the last non-worktree tab on a branch with uncommitted changes, unpushed commits, or no remote branch — LeapMux opens the **Close last tab** dialog.
 
 {{< screenshot src="close-last-tab-dialog" alt="LeapMux Close last tab dialog showing dirty worktree branch status, diff stats, and Cancel, Commit and Push, Delete worktree, and Close anyway buttons" caption="Closing the last tab tied to a worktree or dirty branch opens the Close last tab dialog so you can push, remove the worktree, or keep files on disk." >}}
-
-Whenever you close the **last tab** pointing at a linked worktree — or the last non-worktree tab on a branch with uncommitted changes, unpushed commits, or no remote branch — LeapMux opens the **Close last tab** dialog.
 
 | Button | Shown when | Effect |
 | --- | --- | --- |
@@ -178,6 +169,13 @@ Whenever you close the **last tab** pointing at a linked worktree — or the las
 | **Commit and Push** / **Push** | Pushable work exists | Commits (if dirty) and pushes the branch before you decide whether to close or delete. |
 | **Delete worktree** | Target is a linked worktree | Closes the tab and schedules the worktree and branch for removal (requires confirmation; disabled with a reason if git refuses removal). LeapMux keeps the worktree and its branch when the checkout gained a commit after the dialog read it. |
 | **Close anyway** | Always | Closes the tab and leaves the worktree and any local git changes on disk (requires confirmation). |
+
+### Edge cases and failure recovery
+
+- **Pinning while closing:** **Close anyway** keeps the files on disk; select **Pin checkout in this workspace** to keep the sidebar row too. If the pin request is uncertain, choose **Retry pin change** or cancel the close (canceling cannot undo a pin that the Hub already accepted). Deleting a pinned checkout marks its row **Missing** until you unpin it.
+- **Additional folders blocking removal:** An agent that uses the checkout as an additional folder blocks worktree removal, even with force. Close that agent or reopen it without the extra folder first.
+- **Parent-tab subtree closes:** Closing a parent tab checks its full subtree across Workers, groups tabs by checkout, and shows one choice per affected last checkout (**Keep worktree** is selected by default; **Delete worktree** also deletes the checkout's branch). LeapMux reports the confirmed tab-close count and each Git operation result separately.
+- **Worker disconnect during removal:** A removal can fail after the tabs close. If the Worker loses contact after starting a Git action, LeapMux reports its outcome as unknown — inspect the checkout or remote branch before retrying.
 
 {{< callout type="info" >}}
 If the tab's Worker is offline, LeapMux cannot inspect git state and closes the tab immediately without this dialog. When the Worker reconnects, it finishes retiring the tab and clears its worktree links. The checkout and its branch stay on disk.

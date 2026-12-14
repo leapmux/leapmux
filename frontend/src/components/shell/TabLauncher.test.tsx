@@ -32,7 +32,7 @@ import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-suppo
 import { createTestTabStores } from '~/test-support/tabStores'
 import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import { LauncherFullViewOverlay } from './LauncherFullViewOverlay'
-import { formatLauncherSendHint } from './launcherHelpers'
+import { formatLauncherSendHint, formatTerminalCommandHint } from './launcherHelpers'
 import { isCrampedTile, TabLauncher } from './TabLauncher'
 import { useLauncher } from './useLauncher'
 import * as UserMenuState from './UserMenuState'
@@ -83,6 +83,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
       : stores.view.getAgentTab,
   }
   const openChildFile = vi.fn()
+  const onDraftClosed = vi.fn()
   const repoGitStore = createRepoGitStore()
   const drafts = createDraftTabStore()
   const browser = vi.fn(async (_draft: DraftTab, _origin: TabCreationOrigin) => true)
@@ -101,6 +102,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
     selectWorkspace: vi.fn(),
     selectTab: vi.fn(),
     openChildFile,
+    onDraftClosed,
     pins: createCheckoutPinsStore({
       online: () => true,
       visible: () => true,
@@ -171,6 +173,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
     launcher,
     tileId,
     openChildFile,
+    onDraftClosed,
     setTabs,
     setWorkers,
     workers,
@@ -182,7 +185,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
 }
 
 describe('launcher lifetime', () => {
-  it('focuses the terminal launch button when configuration opens', () => withTestBridge(async () => {
+  it('focuses the terminal initial command input when configuration opens', () => withTestBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       shells: ['/bin/sh'],
@@ -190,7 +193,21 @@ describe('launcher lifetime', () => {
     } as never)
     setup('terminal')
     await waitFor(() => expect(screen.getByTestId('launch-terminal')).toBeEnabled())
-    await waitFor(() => expect(screen.getByTestId('launch-terminal')).toHaveFocus())
+    await waitFor(() => expect(screen.getByTestId('terminal-initial-command')).toHaveFocus())
+  }))
+
+  it('focuses the worker selector instead of initial command when Terminal opens without a working directory', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      shells: ['/bin/sh'],
+      defaultShell: '/bin/sh',
+    } as never)
+    setup('terminal', true, [], undefined, true, {
+      workerId: 'host',
+      workingDir: '',
+    })
+    const workerTrigger = await screen.findByTestId('worker-select-menu-trigger')
+    await waitFor(() => expect(workerTrigger).toHaveFocus())
   }))
 
   it('submits the checkout and separate shell starting folder after an exact Worker reconnects', () => withTestBridge(async (harness) => {
@@ -511,15 +528,23 @@ describe('launcher lifetime', () => {
     expect(retry).toBeDisabled()
   }))
 
-  it('closes an edited explicit draft immediately on Escape and makes it undoable', () => withTestBridge(async () => {
-    const { draft, drafts, launcher } = setup('agent')
+  it('closes an edited explicit draft immediately on Escape and records it via onDraftClosed', () => withTestBridge(async () => {
+    const { draft, drafts, onDraftClosed } = setup('agent')
     drafts.promote(draft.id)
     drafts.edit(draft.id, { prompt: 'Unsaved prompt' })
     const input = await waitForPromptEditor()
     const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     input.dispatchEvent(escape)
     expect(drafts.get(draft.id)).toBeUndefined()
-    expect(launcher.hasUndoableDiscard()).toBe(true)
+    expect(onDraftClosed).toHaveBeenCalledOnce()
+    expect(onDraftClosed.mock.calls[0]![0]).toMatchObject({
+      id: draft.id,
+      forms: expect.objectContaining({
+        agent: expect.objectContaining({
+          prompt: expect.stringContaining('Unsaved prompt'),
+        }),
+      }),
+    })
     expect(escape.defaultPrevented).toBe(true)
   }))
 
@@ -541,7 +566,7 @@ describe('launcher lifetime', () => {
   it('describes and retries distinct pending Agent and Terminal targets', () => withTestBridge(async () => {
     const { draft: visible, drafts, tileId } = setup('agent')
     drafts.edit(visible.id, { prompt: 'Another draft' })
-    const addPending = (mode: LaunchMode, type: TabType, shellStartDir = '') => {
+    const addPending = (mode: LaunchMode, type: TabType, shellStartDir = '', initialCommand = '') => {
       const draft = drafts.openDraft({
         mode,
         workspaceId: 'ws-test',
@@ -549,7 +574,7 @@ describe('launcher lifetime', () => {
         workerId: 'host',
         workingDir: '/checkout',
       })
-      drafts.edit(draft.id, { shellStartDir })
+      drafts.edit(draft.id, { shellStartDir, initialCommand })
       const retry = vi.fn(async () => false)
       drafts.originFor(draft).onPrepared(draft.id, type, 'host', retry)
       drafts.fail(draft.id, 'Connection lost', false)
@@ -558,13 +583,13 @@ describe('launcher lifetime', () => {
     }
     const agent = addPending('agent', TabType.AGENT)
     const firstShell = addPending('terminal', TabType.TERMINAL, '/checkout/first')
-    const secondShell = addPending('terminal', TabType.TERMINAL, '/checkout/second')
+    const secondShell = addPending('terminal', TabType.TERMINAL, '/checkout/second', '  git status -sb  ')
     await settle()
     const name = 'Retry same launch'
     expect(screen.getAllByRole('button', { name })).toHaveLength(3)
     const agentButton = screen.getByRole('button', { name, description: /Agent.*Worker: host.*\/checkout/ })
     const firstButton = screen.getByRole('button', { name, description: /Terminal.*Shell starts in: \/checkout\/first/ })
-    const secondButton = screen.getByRole('button', { name, description: /Terminal.*Shell starts in: \/checkout\/second/ })
+    const secondButton = screen.getByRole('button', { name, description: /Terminal.*Shell starts in: \/checkout\/second.*Command: git status -sb/ })
 
     fireEvent.click(secondButton)
     expect(secondShell).toHaveBeenCalledOnce()
@@ -818,6 +843,51 @@ describe('launcher lifetime', () => {
 
     prefs.setEnterKeyMode('cmd-enter-sends')
     expect(hint.textContent).toBe(formatShortcut('$mod+Enter'))
+  }))
+
+  it('formats the Terminal command hint per platform and submits incomplete commands with $mod+Enter', () => withTestBridge(async (harness) => {
+    expect(formatTerminalCommandHint({ hasCommand: false, incomplete: false }, 'mac')).toBe('⏎ to open · ⇧⏎ for a new line')
+    expect(formatTerminalCommandHint({ hasCommand: true, incomplete: false }, 'mac')).toBe('⏎ to run · ⇧⏎ for a new line')
+    expect(formatTerminalCommandHint({ hasCommand: true, incomplete: true }, 'mac')).toBe('⌘⏎ to run · ⏎ for a new line')
+    expect(formatTerminalCommandHint({ hasCommand: false, incomplete: false }, 'linux')).toBe('⏎ to open · Shift+⏎ for a new line')
+    expect(formatTerminalCommandHint({ hasCommand: true, incomplete: false }, 'windows')).toBe('⏎ to run · Shift+⏎ for a new line')
+    expect(formatTerminalCommandHint({ hasCommand: true, incomplete: true }, 'linux')).toBe('Ctrl+⏎ to run · ⏎ for a new line')
+
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      shells: ['/bin/sh'],
+      defaultShell: '/bin/sh',
+    } as never)
+    using _list = vi.spyOn(workerTerminal, 'listTerminals').mockResolvedValue(create(ListTerminalsResponseSchema))
+    const publisher = createCanonicalTabPublisher(harness)
+    using open = vi.spyOn(workerTerminal, 'openTerminal').mockImplementation(async (workerId, request) => {
+      const target = create(OpenTerminalRequestSchema, request).target
+      if (target.case !== 'creation')
+        throw new Error('Expected ordinary Terminal creation.')
+      return create(OpenTerminalResponseSchema, {
+        terminalId: target.value.tabId,
+        publication: publisher.publishCreation(TabType.TERMINAL, workerId, target.value),
+      })
+    })
+
+    setup('terminal')
+    const commandInput = await screen.findByTestId('terminal-initial-command')
+    await waitFor(() => expect(screen.getByTestId('launch-terminal')).toBeEnabled())
+
+    fireEvent.input(commandInput, {
+      target: { value: 'echo "unclosed' },
+    })
+
+    // Bare Enter does not submit while incomplete.
+    fireEvent.keyDown(commandInput, { key: 'Enter' })
+    expect(open).not.toHaveBeenCalled()
+
+    // $mod+Enter submits even when the command looks incomplete.
+    fireEvent.keyDown(commandInput, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(open).toHaveBeenCalledOnce())
+    expect(open.mock.calls[0]?.[1]).toEqual(expect.objectContaining({
+      initialCommand: 'echo "unclosed',
+    }))
   }))
 
   it('does not promote an untouched implicit draft when typing in a menu filter input', () => withTestBridge(async () => {

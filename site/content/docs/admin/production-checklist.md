@@ -116,7 +116,7 @@ Decide how users join: enable open sign-up (`leapmux admin settings set signup_e
 
 On each developer workstation or build server that will host coding agents and terminals:
 
-1. Open the **Register worker** dialog in the Hub UI (**Workers → +**) to mint a single-use registration key.
+1. Open the **Register worker** dialog in the web app (**Workers → +**) to mint a single-use registration key.
 2. Run the registration command and start the Worker service:
 
 ```bash
@@ -129,7 +129,7 @@ Verify that each Worker connects. Check the public key and SHA-256 digest in the
 ### Set up monitoring and backups
 
 - **Metrics:** Scrape `http://127.0.0.1:4327/metrics` from a host-local Prometheus agent or private network tunnel. Watch `leapmux_sendq_pool_used_bytes`, `leapmux_sendq_pool_overcommits_total`, `leapmux_connections_refused_total`, and `leapmux_active_workers`. See [Configuration Reference — Prometheus metrics](/docs/admin/configuration-reference/#prometheus-metrics).
-- **Backups:** Back up the **Hub database and `encryption.key` together** as an encrypted matched pair. Losing `encryption.key` makes encrypted Hub columns unrecoverable. Back up each Worker's `state.json` if you want to preserve Worker identities across host rebuilds. See [Encryption & Data](/docs/admin/encryption-and-data/#backup-and-restore).
+- **Backups:** Back up the **Hub database and `encryption.key` together** as an encrypted matched pair. Losing `encryption.key` makes encrypted Hub columns unrecoverable. Back up each Worker's `credentials.json` if you want to preserve Worker identities across host rebuilds. See [Encryption & Data](/docs/admin/encryption-and-data/#backup-and-restore).
 
 ### Verify the live deployment
 

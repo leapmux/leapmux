@@ -2564,6 +2564,49 @@ describe('WorkspaceTabTree unified flat places', () => {
     }
   })
 
+  it('threads reopen closed tab actions into the sidebar tab context menu', () => {
+    const onReopenClosedTab = vi.fn()
+    const [canReopen, setCanReopen] = createSignal(false)
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          makeTab(TabType.AGENT, 'a-reopen', 'Agent'),
+        ]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        tabItemOps={{
+          onReopenClosedTab,
+          canReopenClosedTab: wsId => wsId === 'ws-reopen' && canReopen(),
+        }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-reopen"
+      />
+    ))
+
+    const leaf = screen.getByTestId('tab-tree-leaf')
+    vi.useFakeTimers()
+    try {
+      leaf.dispatchEvent(new MouseEvent('contextmenu', {
+        clientX: 10,
+        clientY: 10,
+        bubbles: true,
+        cancelable: true,
+      }))
+      vi.runAllTimers()
+      const reopenItem = screen.getByTestId('tab-menu-reopen-closed')
+      expect(reopenItem).toBeDisabled()
+      setCanReopen(true)
+      expect(reopenItem).toBeEnabled()
+      fireEvent.click(reopenItem)
+      expect(onReopenClosedTab).toHaveBeenCalledExactlyOnceWith('ws-reopen')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('disables only branch mutations on an unborn HEAD checkout while keeping New agent enabled', async () => {
     seedRepo('w1', '/repo/empty', { branch: '', originUrl: '' })
     renderTree(() => (

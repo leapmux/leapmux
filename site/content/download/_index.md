@@ -53,6 +53,7 @@ docker run -d --name leapmux \
   -p 127.0.0.1:4327:4327 \
   -v leapmux-config:/home/leapmux/.config/leapmux \
   -v leapmux-data:/home/leapmux/.local/share/leapmux \
+  -v leapmux-state:/home/leapmux/.local/state/leapmux \
   -e LEAPMUX_MODE=dev \
   ghcr.io/leapmux/leapmux:latest
 ```

@@ -71,7 +71,7 @@ leapmux worker ping name:gpu-box
 
 ### Open an agent and inspect files remotely
 
-In the UI, open **New agent...**, select your remote Worker from the **Worker** menu, pick a repository path on that machine, and choose **Create new worktree**. Or launch it from your laptop's CLI:
+In the UI, open the **Agent launcher**, select your remote Worker from the **Worker** menu, pick a repository path on that machine, and choose **Create new worktree**. Or launch it from your laptop's CLI:
 
 ```sh
 leapmux agent open \
@@ -90,16 +90,15 @@ Agent chats, pseudo-terminal (PTY) shells, and the right-hand **Files** diff vie
 Right-click a Worker in Desktop for port-forward or SOCKS5 tunnels, or run `leapmux tunnel forward` locally.
 {{< /tip-of-the-day >}}
 
-Need to open a dev server, Jupyter notebook, or PostgreSQL port running on `gpu-box`? Forward it over the existing encrypted Worker channel without configuring Secure Shell (SSH) tunnels:
-
-```sh
-# Run in a shell on your laptop, not in a LeapMux tab:
-leapmux tunnel forward 8888:127.0.0.1:8888 --worker name:gpu-box
-```
+Need to open a dev server, Jupyter notebook, or PostgreSQL port running on `gpu-box`? Forward it over the existing encrypted Worker channel without configuring Secure Shell (SSH) tunnels.
 
 {{< callout type="warning" >}}
-`leapmux tunnel forward` listens on the machine that runs it, so run it in a **shell on your laptop**. A tab's shell runs on the tab's Worker, so a tab on `gpu-box` opens the port on the devbox.
+Run `leapmux tunnel forward` in a **shell on your laptop**, not inside a LeapMux tab. The command binds its local port on the machine that runs it, so running it inside a tab on `gpu-box` opens the port on the devbox instead of your laptop.
 {{< /callout >}}
+
+```sh
+leapmux tunnel forward 8888:127.0.0.1:8888 --worker name:gpu-box
+```
 
 In **LeapMux Desktop**, you can also create port-forward or SOCKS5 tunnels from the Worker's right-click menu in the sidebar.
 

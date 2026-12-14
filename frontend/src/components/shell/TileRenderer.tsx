@@ -193,6 +193,8 @@ interface TileRendererOpts {
      * context, as the Agent and Terminal launchers do.
      */
     openBrowser: (target?: NewTabTarget) => void
+    onReopenClosedTab?: () => void
+    canReopenClosedTab?: () => boolean
     /** Online Workers to check for an available browser host. */
     onlineWorkerIds?: () => readonly string[]
   }
@@ -717,10 +719,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
         for (const [from, to] of promoted ?? [])
           drafts.remap(from, to)
         for (const draft of local) {
-          if (draft.phase !== 'editing')
+          if (draft.phase !== 'editing') {
             drafts.closeDraft(draft.id)
-          else if (discard && edited.includes(draft))
-            drafts.remove(draft.id)
+          }
+          else if (discard && edited.includes(draft)) {
+            launcher
+              ? launcher.close(draft, undefined, { showUndoToast: false, selectSibling: false })
+              : drafts.remove(draft.id)
+          }
         }
         if (survivingTileId) {
           for (const sourceTileId of affected)
@@ -1143,6 +1149,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activateTile(tileId)
         openBrowser()
       },
+      ...(opts.newTab.onReopenClosedTab
+        ? {
+            onReopenClosedTab: opts.newTab.onReopenClosedTab,
+            canReopenClosedTab: opts.newTab.canReopenClosedTab?.() ?? false,
+          }
+        : {}),
       ...optionalProp(
         'browserInfo',
         isActiveWorkspaceMutatable() && workerId && workerOnline.isOnline(workerId)
@@ -1178,6 +1190,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // so it re-fires when `mainPredicates` updates without tileId
     // changing.
     const workerId = () => getActiveTabForTile(tileId)?.workerId ?? ''
+    const newTabProps = createMemo(() => buildNewTabProps(tileId, workerId()))
     const fallbackActions = createMemo(() => buildTileActions(tileId))
     const liveActions = actions ?? fallbackActions
     return (
@@ -1197,7 +1210,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         onClose={handleTabClose}
         focusedTileId={layoutStore.focusedTileId}
         onRename={(tab, title) => renameTab({ view, metadata }, tab, title)}
-        newTab={buildNewTabProps(tileId, workerId())}
+        newTab={newTabProps()}
         {...(isMobileLayout()
           ? {
               mobile: {

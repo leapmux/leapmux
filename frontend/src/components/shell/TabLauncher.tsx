@@ -268,6 +268,7 @@ export const TabLauncher: Component<{
     }
     return 'The Worker could not confirm the launch.'
   }
+  const WORKER_SETUP_FOCUS_SELECTOR = '[data-testid="worker-setup-panel"] button:enabled, [data-testid="worker-setup-desktop-settings"]'
   const focusPrimaryControl = () => {
     if (!container?.isConnected)
       return
@@ -275,15 +276,24 @@ export const TabLauncher: Component<{
       focusPrompt()
       return
     }
+    if (draft.mode === 'terminal') {
+      // Only focus the initial-command input when the form is ready to launch;
+      // when a folder is still needed, leave focus for TerminalLaunchFields to
+      // move to the worker/directory picker (or Worker setup when offline).
+      const target = container.querySelector('[data-testid="launch-terminal"]:enabled')
+        ? container.querySelector<HTMLElement>('[data-testid="terminal-initial-command"]:enabled')
+        : container.querySelector<HTMLElement>(WORKER_SETUP_FOCUS_SELECTOR)
+      target?.focus()
+      return
+    }
     const selector = {
       agent: '[data-testid="launcher-editor"] .ProseMirror',
       browser: 'input[aria-label="URL"]',
       file: '[data-testid="file-launch-action"]:enabled',
-      terminal: '[data-testid="launch-terminal"]:enabled',
     }[draft.mode]
     const target = container.querySelector<HTMLElement>(selector)
-      ?? (draft.mode === 'terminal' || draft.mode === 'browser'
-        ? container.querySelector<HTMLElement>('[data-testid="worker-setup-panel"] button:enabled, [data-testid="worker-setup-desktop-settings"]')
+      ?? (draft.mode === 'browser'
+        ? container.querySelector<HTMLElement>(WORKER_SETUP_FOCUS_SELECTOR)
         : undefined)
     target?.focus()
   }

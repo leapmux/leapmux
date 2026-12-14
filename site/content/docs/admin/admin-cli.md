@@ -5,7 +5,7 @@ type: docs
 weight: 13
 ---
 
-`leapmux admin` is the online, authenticated command tree for administering a **running** Hub over RPC. It uses the same target selection (`--hub`, `LEAPMUX_HUB`), output formatting (`--json` envelope `{"data": ...}`), and error conventions as the rest of `leapmux` (see [CLI Guide](/docs/using/cli-guide/)). For every flag and example, see [Admin Command Reference](/docs/reference/commands/admin/). For offline break-glass administration with the Hub stopped, see [Recovery](/docs/admin/recover/).
+`leapmux admin` is the online, authenticated command tree for administering a **running** Hub over RPC. It uses the same target selection (`--hub`, `LEAPMUX_HUB`), output formatting (`--json` envelope `{"data": ...}`), and error conventions as the rest of `leapmux` (see [CLI Guide](/docs/using/cli-guide/)). For every flag and example, see [Admin Command Reference](/docs/reference/commands/admin/). For offline recovery administration directly against the Hub database, see [Recovery](/docs/admin/recover/).
 
 ```text
 leapmux admin settings          list | get <key> | set <key> <value> | set-secret <key> <json> | reset <key>
@@ -41,7 +41,13 @@ leapmux auth login --hub https://hub.example.com --scope "admin:read admin:setti
 
 Every Hub administration command — including reads — requires an administrator account and an active **step-up elevation window** ({{< duration elevation-window >}}, extended by writes up to {{< duration elevation-cap >}}). Listing, retiring (`revoke`), and deleting unused app registrations under `leapmux admin app` require no elevation.
 
-When your CLI credential lacks a current window, `leapmux` triggers browser step-up automatically (a loopback browser prompt via `GET /oauth/authorize?step_up=...` for `leapmux auth login`, or `POST /oauth/step-up` with a verification URL at `/oauth/device` and user code for `--device-code` and service-account tokens) and retries the command once approved. **Durable-authority user commands — `admin user create`, `reset-password`, `grant-admin`, `revoke-admin`, and `update --email`/`--email-verified` — require either an elevated browser session or an elevated `leapmux auth login` CLI credential holding `admin:users` (service-account tokens and third-party OAuth apps are refused).** See [Security & Authentication — Verifying a command-line credential](/docs/admin/security-and-auth/#verifying-a-command-line-credential).
+When your CLI credential lacks a current window, `leapmux` starts browser step-up automatically and retries the command once approved:
+
+- **Loopback login (`leapmux auth login`):** Opens your browser to `GET /oauth/authorize?step_up=...`.
+- **Device-code and service-account tokens:** Calls `POST /oauth/step-up` and prints a `/oauth/device` URL and user code for approval from an elevated browser.
+- **Durable-authority user commands:** `admin user create`, `reset-password`, `grant-admin`, `revoke-admin`, and `update --email`/`--email-verified` require an elevated browser session or an elevated `leapmux auth login` CLI credential holding `admin:users`. The Hub refuses service-account tokens and third-party OAuth apps for these five commands.
+
+See [Security & Authentication — Verifying a command-line credential](/docs/admin/security-and-auth/#verifying-a-command-line-credential).
 
 ## Hub settings
 
@@ -117,6 +123,10 @@ leapmux admin rate-limit reset elevation
 
 ## Users and administrator membership
 
+{{< callout type="warning" >}}
+`user reset-password` deletes every passkey and revokes every session, API token, and delegation token for that user — including your own session if you reset your own password. `user delete` permanently removes the account.
+{{< /callout >}}
+
 With an elevated credential holding `admin:users`, you can manage the full user lifecycle from the CLI:
 
 ```bash
@@ -131,7 +141,7 @@ leapmux admin user delete bob
 
 - **Last-administrator protection:** the Hub always retains at least one active administrator and refuses to delete or demote the last one, even concurrently. Pass `--force` to confirm deleting another administrator (`user delete --force`) or demoting yourself (`user revoke-admin --force`); neither flag overrides the last-administrator rule.
 - **Password prompts:** omitting `--password` on `create` or `reset-password` prompts with no echo so passwords stay out of shell history and process lists.
-- **Reset blast radius:** `user reset-password` deletes every passkey and revokes every session, API token, and delegation token for that user (including your own session if you reset your own password). For offline resets with the Hub stopped, see [`leapmux recover reset-password`](/docs/admin/recover/#reset-password).
+- **Offline resets:** when no administrator can sign in over RPC, use [`leapmux recover reset-password`](/docs/admin/recover/#reset-password).
 
 ## Sign-in providers (`idp`)
 
@@ -183,6 +193,6 @@ Save the printed `access_token` (`lmx_a<id>_<secret>`) on the runner with `leapm
 
 - [CLI Guide](/docs/using/cli-guide/) — authentication, targeting, output formats, and exit codes.
 - [Admin Command Reference](/docs/reference/commands/admin/) — complete flag-by-flag reference for `leapmux admin`.
-- [Recovery](/docs/admin/recover/) — offline break-glass commands when the Hub is stopped.
+- [Recovery](/docs/admin/recover/) — offline recovery commands directly against the Hub database.
 - [Security & Authentication](/docs/admin/security-and-auth/) — elevation windows and step-up ceremonies.
 - [Configuration Reference](/docs/admin/configuration-reference/) — every Hub instance setting.

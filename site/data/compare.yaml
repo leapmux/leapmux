@@ -30,7 +30,7 @@ tools:
   - key: "cmux"
     name: "cmux"
     kind: "A native macOS terminal with vertical tabs, notifications, and an embedded browser"
-    license: "Open source app (GPL 3.0 or later); server software under BSL 1.1"
+    license: "Open source app (GPL 3.0 or later); server software under BUSL 1.1"
   - key: "t3-code"
     name: "T3 Code"
     kind: "A desktop, web, and phone interface for agents that run on your machine"

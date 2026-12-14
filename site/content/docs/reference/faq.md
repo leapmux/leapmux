@@ -82,12 +82,12 @@ Yes, for the **Hub**. The Hub supports six storage backends via `storage.type`: 
 storage:
   type: postgres
   postgres:
-    dsn: "postgres://user:password@db.example.com:5432/leapmux?sslmode=disable"
+    dsn: "postgres://user:password@db.example.com:5432/leapmux?sslmode=require"
 ```
 
 Migrations run automatically at startup. **Workers always use SQLite locally.** Because storage settings are nested keys, set them in YAML or via `--storage-*` flags rather than environment variables. See [Configuration Reference](/docs/admin/configuration-reference/).
 
-## How do multiple agents avoid clobbering each other?
+## How do multiple agents avoid overwriting each other's files?
 
 Through **git worktrees**. When you open an agent or terminal, LeapMux can create a dedicated worktree and branch so parallel agents never touch the same working tree. The sidebar groups tabs by repository and branch, and closing the last tab in a dirty worktree prompts for confirmation. See [Worktrees & Branches](/docs/using/worktrees-and-branches/).
 
@@ -97,7 +97,7 @@ Through **git worktrees**. When you open an agent or terminal, LeapMux can creat
 Agents auto-resume after a Worker restart, and exited terminals keep their scrollback — press `Enter` for a fresh shell in the same folder.
 {{< /tip-of-the-day >}}
 
-Agent sessions do. Agent transcripts and queues live in the Worker's local SQLite database, so when the Worker reconnects, your agent tabs resume automatically using each provider's native session resume. You can also reopen prior CLI sessions from **Resume an existing session** in the **New agent** dialog.
+Agent sessions do. Agent transcripts and queues live in the Worker's local SQLite database, so when the Worker reconnects, your agent tabs resume automatically using each provider's native session resume. You can also reopen prior CLI sessions from **Resume an existing session** in the **Agent launcher**.
 
 Terminals preserve their last screen and scrollback across a Worker restart, though the underlying shell process exits; press **Enter** to start a fresh shell in the same working directory. Transient network disconnects where the Worker stays running keep live shells attached. See [Coding Agents](/docs/using/coding-agents/) and [Terminals](/docs/using/terminals/).
 
@@ -118,11 +118,11 @@ Choose the Desktop app for a self-contained local setup or stronger client integ
 
 | Distribution | How to update |
 |---|---|
-| Desktop app | Download and install the newer release from the [Releases page](https://github.com/leapmux/leapmux/releases) |
-| CLI binary | Replace the `leapmux` binary from the newer release archive |
+| Desktop app | Download and install the newer installer from the [Download page](/download/) (or [GitHub Releases](https://github.com/leapmux/leapmux/releases)), or run `brew upgrade` on macOS if installed with Homebrew |
+| Standalone `leapmux` binary | Run `brew upgrade`, re-run the install script from the [Download page](/download/), or replace the binary from a release archive — then restart the running service (`leapmux down && leapmux up` for solo, or `leapmux daemon <mode> restart`) |
 | Docker | Pull the newer image tag (`:latest`, `:<version>`, or `:<major>`) and recreate the container against the same volumes |
 
-Database migrations run automatically on startup.
+Database migrations run automatically on startup. Back up your Hub database and `encryption.key` together before upgrading.
 
 ## Is it free? What's the license?
 

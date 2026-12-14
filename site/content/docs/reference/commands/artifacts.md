@@ -25,7 +25,7 @@ Publish, download, and manage saved artifacts.
 
 ### `leapmux artifact publish`
 
-Run this command during an active turn in a LeapMux agent tab or inside a workspace terminal tab (quake terminals are not supported). The command uses the tab's local control socket and token and rejects `--hub`, `--ssh`, and `--via-worker`.
+Run this command during an active turn in a LeapMux agent tab or inside a workspace terminal tab (Quake terminals are not supported). The command uses the tab's local control socket and token and rejects `--hub`, `--ssh`, and `--via-worker`.
 
 Pass either a positional [file] path or `--input` (use `--input` - for stdin). `--kind` is inferred from common file extensions when omitted and required for stdin or unknown extensions. `--request-id` is auto-generated when omitted.
 

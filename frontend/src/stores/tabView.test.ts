@@ -1982,4 +1982,22 @@ describe('tabView', () => {
       })
     })
   })
+
+  it('projects shell onto assembled terminal tabs', () => {
+    withTestBridge((harness) => {
+      createRoot((dispose) => {
+        const { view, metadata } = mountView()
+        emitAddTab({
+          type: TabType.TERMINAL,
+          id: 't-shell',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'wkr-1',
+        })
+        metadata.patch('t-shell', { shell: '/bin/zsh' })
+        expect(view.getTerminalTab('t-shell')?.shell).toBe('/bin/zsh')
+        dispose()
+      })
+    })
+  })
 })

@@ -429,4 +429,21 @@ describe('draftTabs.persistence', () => {
     expect(restoredOrdinary.forms.terminal.optionsOpen).toBe(true)
     expect(isDraftDirty(restoredOrdinary)).toBe(true)
   })
+
+  it('persists and restores terminal initialCommand across reload', () => {
+    const store = createDraftTabStore()
+    const term = store.openDraft({
+      workspaceId: 'ws-1',
+      tileId: 'tile-1',
+      mode: 'terminal',
+    })
+    store.editForm(term.id, 'terminal', {
+      initialCommand: 'git status',
+    })
+
+    const restored = deserializeDraftTabs(serializeDraftTabs(store))
+    const restoredTerm = restored.items.find(d => d.id === term.id)!
+    expect(restoredTerm.forms.terminal.initialCommand).toBe('git status')
+    expect(isDraftDirty(restoredTerm)).toBe(true)
+  })
 })

@@ -11,6 +11,12 @@ A LeapMux Hub implements an OAuth 2.1 authorization server (OAuth 2.1 is an Inte
 
 ## Authorization and elevation flows
 
+Clients authenticate and elevate through three flows depending on whether a local browser is available and whether a credential already exists:
+
+- **Flow 1 (Authorization Code + PKCE):** Use when the client can open a browser on the same device (such as default `leapmux auth login` or desktop sign-in).
+- **Flow 2 (Device Authorization):** Use on headless hosts, SSH sessions, and containers with no local browser (such as `leapmux auth login --device-code`); a human approves the short code on `/oauth/device`.
+- **Flow 3 (Step-Up Elevation):** Use to open an elevation window on an *existing* credential without issuing a new token — via loopback `/oauth/authorize?step_up=...` for browser-issued credentials and Desktop sessions, or via `/oauth/step-up` and `/oauth/device` for device-code and admin-issued tokens.
+
 ```mermaid
 sequenceDiagram
   autonumber
@@ -164,7 +170,7 @@ GET /oauth/authorize
 
 - `state` is **required**.
 - `code_challenge_method` must be `S256` (`plain` is rejected), and both `code_challenge` and `code_verifier` must be 43–128 characters from the RFC 7636 unreserved set.
-- Omitting `scope` requests the app's registered ceiling minus all `admin:*` scopes. Admin scopes must be requested explicitly.
+- Omitting `scope` requests the app's registered ceiling minus all `admin:*` scopes and `worker:setup`. Request admin scopes and `worker:setup` explicitly when needed.
 - Passing `step_up` (`session:<id>` or `token:<id>`) requests an elevation window on an existing credential owned by the approving user and issued to the requesting app. `scope` must then be empty, and the app registration must allow elevation.
 
 The Hub renders the consent screen at `GET /oauth/authorize`, and the browser submits the user's decision to `POST /oauth/consent`. Both routes require an elevated browser session (or solo local IPC). Proxies in front of the Hub must allow both routes.
@@ -216,7 +222,7 @@ Because this request carries no user session, it serves **hub-wide apps only**. 
 |---|---|---|
 | `client_id` | Yes | Registered client ID (or supplied via HTTP Basic for confidential apps). |
 | `client_secret` | Confidential only | Client secret in form body or HTTP Basic header. Public apps must not send a secret. |
-| `scope` | No | Space-delimited scopes within the app ceiling. Defaults to the ceiling minus `admin:*` scopes. |
+| `scope` | No | Space-delimited scopes within the app ceiling. Defaults to the ceiling minus `admin:*` scopes and `worker:setup`. |
 | `installation_name` | No | Label for this copy of the app (max 128 bytes after cleanup). |
 
 **Response fields (`200 OK`, `application/json`)**

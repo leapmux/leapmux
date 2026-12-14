@@ -9,7 +9,9 @@ Run your first parallel coding-agent session in under five minutes. You will lau
 
 ## Before you begin
 
-You can create an empty workspace before a Worker connects. The next steps use a local Worker to launch two agents.
+In LeapMux, a **Hub** stores workspaces and layouts, and a **Worker** runs coding agents and terminals on the machine that holds your code. **Solo mode** starts both on your local machine with no separate server setup.
+
+You can create an empty workspace before a Worker connects. The next steps use your local Worker to launch two agents.
 Install at least one supported coding-agent command-line interface (CLI) on your machine (for example `claude` or `codex`) and confirm that your shell resolves it on `PATH`, an alias, or a shell function. Check [Supported Agents](/docs/reference/supported-agents/) for the full provider roster.
 
 ## Run your first parallel session
@@ -81,7 +83,7 @@ Because each agent runs in its own linked worktree and branch, their edits never
 {{% /steps %}}
 
 {{< callout type="info" >}}
-**Persistence and sync in Solo Desktop:** By default, closing the **LeapMux Desktop** window quits the app and stops the embedded sidecar's live processes. Enable **Tray icon** / **Menu bar icon** in **Preferences → Desktop** if you want closing the window to hide LeapMux to the tray while live agents and terminals keep running. When you relaunch after quitting, your workspace layout, agent transcripts, and last terminal screens return (press **Enter** in a terminal to start a fresh shell). For background persistence across app quits or logouts, run `leapmux up` (`leapmux daemon solo start`) or Distributed mode. For live cross-device layout sync, enable **Network Access** in Solo mode or connect your devices to a Distributed Hub.
+**Persistence and sync in Solo Desktop:** By default, closing the **LeapMux Desktop** window quits the app and stops the embedded sidecar's live processes. Enable **Tray icon** / **Menu bar icon** in **Preferences → Desktop** if you want closing the window to hide LeapMux to the tray while live agents and terminals keep running. When you relaunch after quitting, your workspace layout, agent transcripts, and last terminal screens return (press **Enter** in a terminal to start a fresh shell). For background persistence across app quits or logouts, run `leapmux up` (`leapmux daemon solo start`) or Distributed mode. For live cross-device layout sync, enable **Network access** in Solo mode or connect your devices to a Distributed Hub.
 {{< /callout >}}
 
 ## Where to go next

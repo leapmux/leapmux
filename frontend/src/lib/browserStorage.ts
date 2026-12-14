@@ -148,6 +148,8 @@ export const KEY_TAB_TITLES = 'tab-titles'
 export const KEY_WORKER_NAMES = 'worker-names'
 /** Persisted local draft tabs snapshot per account. See draftTabs.persistence. */
 export const KEY_DRAFT_TABS = 'draft-tabs'
+/** Persisted closed-tab reopen stack per account. See closedTabs.persistence. */
+export const KEY_CLOSED_TABS = 'closed-tabs'
 /** Sidebar panel widths, collapse flags, and open/closed sections per account. */
 export const KEY_SIDEBAR = 'sidebar'
 /** Expanded workspace IDs in the sidebar workspace sections per account. */
@@ -382,6 +384,12 @@ export const LOCAL_KEY_SPECS = {
     access: 'sync',
   },
   [KEY_DRAFT_TABS]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'async',
+  },
+  [KEY_CLOSED_TABS]: {
     match: 'exact',
     scope: 'account',
     ttlMs: 30 * DAY_MS,

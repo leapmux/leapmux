@@ -39,10 +39,10 @@ func newWorkerBrowserCommand(deps modeDependencies) *cobra.Command {
 	group.Long = `Install and check the browser that this Worker runs for browser tabs.
 
 The Worker runs the browser that --browser-executable gives, or else the
-pinned Chrome for Testing, which it downloads into its data directory at the
-first browser tab. These commands install that browser ahead of time, list the
-system packages that it needs on Debian and Ubuntu, and start it as the Worker
-does, to check that it runs.`
+pinned Chrome for Testing, which it downloads into the LeapMux cache directory
+at the first browser tab. These commands install that browser ahead of time,
+list the system packages that it needs on Debian and Ubuntu, and start it as
+the Worker does, to check that it runs.`
 	group.AddCommand(
 		newWorkerBrowserInstallCommand(deps),
 		newWorkerBrowserDepsCommand(),
@@ -210,7 +210,7 @@ executable, under its own name or, as Ubuntu 24.04 and later name it, with a
 t64 suffix, whichever apt-cache knows. An entry that no package provides goes
 to standard error.
 
-Without --exe, it reads the pinned Chrome for Testing in the Worker's data
+Without --exe, it reads the pinned Chrome for Testing in the LeapMux cache
 directory. It prints nothing outside Linux, without apt-cache, or for an
 executable that has no deb.deps file, such as a distribution's Chromium.`,
 		Examples: []cli.Example{
@@ -221,7 +221,7 @@ executable that has no deb.deps file, such as a distribution's Chromium.`,
 			},
 		},
 	}, func(fs *pflag.FlagSet) {
-		fs.StringVar(&exe, "exe", "", "the executable of Chrome for Testing (default: the one in the Worker's data directory)")
+		fs.StringVar(&exe, "exe", "", "the executable of Chrome for Testing (default: the one in the LeapMux cache directory)")
 	}, func(inv *cli.Invocation, cfg *config.Config) (any, error) {
 		if !browser.CanResolveDebianPackages() {
 			return browserDepsResult{Packages: []string{}}, nil

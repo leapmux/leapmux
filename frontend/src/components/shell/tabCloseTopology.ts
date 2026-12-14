@@ -8,20 +8,23 @@ import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { OpBuilderCtx } from '~/lib/crdt/bridge'
 import type { TabCloseTopology } from '~/lib/crdt/tabHierarchy'
+import type { ClosedTabItem } from '~/stores/closedTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { Tab } from '~/stores/tab.types'
+import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabView } from '~/stores/tabView'
 import { create, toJsonString } from '@bufbuild/protobuf'
 import { userCRDTClient } from '~/api/clients'
 import { workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition, TabCloseCheckoutReviewSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { BatchRejectionReason, TabClosePlanSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { ctxFromBridge, getCRDTBridge } from '~/lib/crdt/bridge'
 import { guardedTabCloseBatch, planTabClose, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
+import { closedTabItemFromTab, orderClosedTabsForRestore } from '~/stores/closedTabs.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { warnKeptBranch } from './closeResultToast'
 import { KEEP_WORKTREE } from './closeTabOnWorker'
@@ -249,6 +252,8 @@ export async function inspectCheckoutSet(tabs: readonly Tab[], prepareCheckoutAc
 
 export interface CommitTabTopologyDeps {
   onCheckoutRemoved?: ((workerId: string, path: string) => void) | undefined
+  metadata?: Pick<TabMetadataStore, 'get'> | undefined
+  onTabsClosed?: ((workspaceId: string, items: readonly ClosedTabItem[], opts: { showUndoToast: boolean }) => void) | undefined
   view: TabView
   layoutStore: ReturnType<typeof createLayoutStore>
   floatingWindowStore?: ReturnType<typeof createFloatingWindowStore> | undefined
@@ -258,12 +263,72 @@ export interface CommitTabTopologyDeps {
   closeTabWithAction: (tab: Tab, worktree: WorktreeCloseChoice, layoutCommitted?: boolean) => Promise<TabCloseOutcome | undefined>
 }
 
+export interface CommitCloseHistory {
+  excludeTabIds?: ReadonlySet<string> | undefined
+  showUndoToast?: boolean | ((workspaceId: string) => boolean) | undefined
+  isCurrent?: (() => boolean) | undefined
+}
+
+/**
+ * Snapshot closing tabs grouped by workspace, ordered parent-before-child.
+ * Call synchronously before close mutations retire metadata.
+ */
+function captureClosedTabsByWorkspace(
+  tabs: readonly Tab[],
+  metadata?: Pick<TabMetadataStore, 'get'>,
+): Map<string, ClosedTabItem[]> {
+  const tabsByWorkspace = new Map<string, Tab[]>()
+  for (const tab of tabs) {
+    if (!tab.workspaceId)
+      continue
+    const group = tabsByWorkspace.get(tab.workspaceId)
+    if (group)
+      group.push(tab)
+    else
+      tabsByWorkspace.set(tab.workspaceId, [tab])
+  }
+  const itemsByWorkspace = new Map<string, ClosedTabItem[]>()
+  for (const [workspaceId, wsTabs] of tabsByWorkspace) {
+    const ordered = orderClosedTabsForRestore(wsTabs)
+    const items: ClosedTabItem[] = []
+    for (const tab of ordered) {
+      const item = closedTabItemFromTab(tab, metadata?.get(tab.id))
+      if (item)
+        items.push(item)
+    }
+    if (items.length > 0)
+      itemsByWorkspace.set(workspaceId, items)
+  }
+  return itemsByWorkspace
+}
+
+function captureRecordableClosedTabs(
+  topology: TabCloseTopology,
+  tabs: readonly Tab[],
+  worktree: WorktreeCloseChoice,
+  excludeTabIds: ReadonlySet<string> | undefined,
+  metadata?: Pick<TabMetadataStore, 'get'>,
+): Map<string, ClosedTabItem[]> {
+  const closedOrdinaryIds = new Set(topology.ordinary.map(tab => tab.tabId))
+  const nativeRootByTabId = new Map(topology.native.map(tab => [tab.tabId, tab.nativeRootAgentId?.value]))
+  const recordable = tabs.filter((tab) => {
+    if (excludeTabIds?.has(tab.id))
+      return false
+    if (closedOrdinaryIds.has(tab.id))
+      return worktree.action !== WorktreeAction.REMOVE
+    const rootId = nativeRootByTabId.get(tab.id) ?? tab.nativeRootAgentId
+    return Boolean(rootId) && !closedOrdinaryIds.has(rootId!)
+  })
+  return captureClosedTabsByWorkspace(recordable, metadata)
+}
+
 export async function commitTabTopology(
   deps: CommitTabTopologyDeps,
   topology: TabCloseTopology,
   tabs: readonly Tab[],
   structure?: StructuralClosePlan,
   worktree: WorktreeCloseChoice = KEEP_WORKTREE,
+  history?: CommitCloseHistory,
 ) {
   const bridge = getCRDTBridge()
   if (!bridge?.commit)
@@ -300,6 +365,9 @@ export async function commitTabTopology(
     }
   }
   const topologyAccount = closeState()?.userId
+  const closedByWorkspace = deps.onTabsClosed
+    ? captureRecordableClosedTabs(topology, tabs, worktree, history?.excludeTabIds, deps.metadata)
+    : undefined
   const response = await bridge.commit(batch)
   if (response.kind !== 'committed') {
     const stale = response.kind === 'rejected' && (
@@ -345,11 +413,20 @@ export async function commitTabTopology(
       }
     })(),
   ] as const))
+  const isCurrent = () => getCRDTBridge() === bridge && closeState()?.userId === topologyAccount
+  if (closedByWorkspace && isCurrent() && (history?.isCurrent?.() ?? true)) {
+    for (const [workspaceId, items] of closedByWorkspace) {
+      const showUndoToast = typeof history?.showUndoToast === 'function'
+        ? history.showUndoToast(workspaceId)
+        : (history?.showUndoToast ?? false)
+      deps.onTabsClosed?.(workspaceId, items, { showUndoToast })
+    }
+  }
   return {
     status: 'committed' as const,
     closeTargets,
     results,
-    isCurrent: () => getCRDTBridge() === bridge && closeState()?.userId === topologyAccount,
+    isCurrent,
   }
 }
 

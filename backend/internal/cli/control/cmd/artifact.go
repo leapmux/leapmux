@@ -65,7 +65,7 @@ func newArtifactPublishCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use: "publish [file]", Short: "Publish an artifact from the current agent or terminal tab", Mutates: true,
 		Long: `Run this command during an active turn in a LeapMux agent tab or inside a
-workspace terminal tab (quake terminals are not supported). The command uses the
+workspace terminal tab (Quake terminals are not supported). The command uses the
 tab's local control socket and token and rejects --hub, --ssh, and --via-worker.
 
 Pass either a positional [file] path or --input (use --input - for stdin).

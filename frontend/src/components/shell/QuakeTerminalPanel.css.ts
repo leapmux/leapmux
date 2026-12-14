@@ -1,21 +1,11 @@
 import { style } from '@vanilla-extract/css'
-import { motion } from '~/styles/tokens'
-
-/**
- * The shadow the open panel drops on the tile it covers, and how far past its
- * own edge that shadow reaches.
- *
- * The reach is DERIVED, because the closed panel has to travel its own size
- * plus that distance: stopping at `-100%` parks the box out of sight but leaves
- * its shadow spilling back over the centre area, as a band of shade with no
- * terminal above it. Writing the closed offset as its own literal would let a
- * wider blur leave it behind, silently, in the one state where the panel is not
- * on screen to explain it.
- */
-const SHADOW_OFFSET_PX = 2
-const SHADOW_BLUR_PX = 8
-const SHADOW_REACH_PX = SHADOW_OFFSET_PX + SHADOW_BLUR_PX
-const SHADOW_COLOR = 'rgb(from var(--shadow-color) r g b / 0.25)'
+import {
+  SLIDE_PANEL_DURATION_MS,
+  SLIDE_PANEL_EDGE_SHADOW_REACH_PX,
+  slideClosedTransform,
+  slideEdgeShadow,
+  slidePanelTransition,
+} from '~/styles/slidePanel'
 
 /**
  * The clip the panel slides through.
@@ -72,7 +62,7 @@ export const quakeClip = style({
  * The four closed selectors are attribute PAIRS of equal specificity and are
  * mutually exclusive, so the open base rule needs no `:not()` and the order of
  * the block does not matter. Each carries the shadow's reach on top of its own
- * `100%`; see `SHADOW_REACH_PX`.
+ * `100%`; see `SLIDE_PANEL_EDGE_SHADOW_REACH_PX`.
  *
  * The background is translucent, and the TEXT is not: the alpha lives on this
  * surface's own colour rather than on an `opacity` that would fade the terminal
@@ -95,7 +85,7 @@ export const quakePanel = style({
   'outline': 'none',
   'backgroundColor': 'color-mix(in srgb, var(--quake-background) var(--quake-opacity), transparent)',
   'transform': 'none',
-  'transition': `transform var(--quake-duration, ${motion.medium}ms) ease`,
+  'transition': slidePanelTransition(`var(--quake-duration, ${SLIDE_PANEL_DURATION_MS}ms)`),
   'selectors': {
     '&[data-quake-orientation="top"]': {
       top: 0,
@@ -103,7 +93,7 @@ export const quakePanel = style({
       right: 0,
       height: 'var(--quake-size)',
       borderBottom: '1px solid var(--border)',
-      boxShadow: `0 ${SHADOW_OFFSET_PX}px ${SHADOW_BLUR_PX}px ${SHADOW_COLOR}`,
+      boxShadow: slideEdgeShadow('top'),
     },
     '&[data-quake-orientation="bottom"]': {
       bottom: 0,
@@ -111,7 +101,7 @@ export const quakePanel = style({
       right: 0,
       height: 'var(--quake-size)',
       borderTop: '1px solid var(--border)',
-      boxShadow: `0 -${SHADOW_OFFSET_PX}px ${SHADOW_BLUR_PX}px ${SHADOW_COLOR}`,
+      boxShadow: slideEdgeShadow('bottom'),
     },
     '&[data-quake-orientation="left"]': {
       left: 0,
@@ -119,7 +109,7 @@ export const quakePanel = style({
       bottom: 0,
       width: 'var(--quake-size)',
       borderRight: '1px solid var(--border)',
-      boxShadow: `${SHADOW_OFFSET_PX}px 0 ${SHADOW_BLUR_PX}px ${SHADOW_COLOR}`,
+      boxShadow: slideEdgeShadow('left'),
     },
     '&[data-quake-orientation="right"]': {
       right: 0,
@@ -127,19 +117,19 @@ export const quakePanel = style({
       bottom: 0,
       width: 'var(--quake-size)',
       borderLeft: '1px solid var(--border)',
-      boxShadow: `-${SHADOW_OFFSET_PX}px 0 ${SHADOW_BLUR_PX}px ${SHADOW_COLOR}`,
+      boxShadow: slideEdgeShadow('right'),
     },
     '&[data-quake-open="false"][data-quake-orientation="top"]': {
-      transform: `translateY(calc(-100% - ${SHADOW_REACH_PX}px))`,
+      transform: slideClosedTransform('top', SLIDE_PANEL_EDGE_SHADOW_REACH_PX),
     },
     '&[data-quake-open="false"][data-quake-orientation="bottom"]': {
-      transform: `translateY(calc(100% + ${SHADOW_REACH_PX}px))`,
+      transform: slideClosedTransform('bottom', SLIDE_PANEL_EDGE_SHADOW_REACH_PX),
     },
     '&[data-quake-open="false"][data-quake-orientation="left"]': {
-      transform: `translateX(calc(-100% - ${SHADOW_REACH_PX}px))`,
+      transform: slideClosedTransform('left', SLIDE_PANEL_EDGE_SHADOW_REACH_PX),
     },
     '&[data-quake-open="false"][data-quake-orientation="right"]': {
-      transform: `translateX(calc(100% + ${SHADOW_REACH_PX}px))`,
+      transform: slideClosedTransform('right', SLIDE_PANEL_EDGE_SHADOW_REACH_PX),
     },
   },
   '@media': {

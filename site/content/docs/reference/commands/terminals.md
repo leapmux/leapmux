@@ -26,7 +26,7 @@ These selectors and flags repeat across commands on this page.
 | `--scrollback` | also search the retained scrollback from before the wait |
 | `--timeout duration` | stop waiting after this long, such as 90s or 10m; 0 waits without a limit (default: 0s) |
 | `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
-| `--dir string` | the directory whose quake terminal to act on (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | the directory whose Quake terminal to act on (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 ## `leapmux terminal`
 
@@ -386,11 +386,11 @@ leapmux terminal shells
 
 ### `leapmux terminal quake`
 
-Show, hide, inspect, read, and drive the quake terminal of a directory.
+Show, hide, inspect, read, and drive the Quake terminal of a directory.
 
 #### `leapmux terminal quake open`
 
-Show the quake terminal.
+Show the Quake terminal.
 
 _Mutates state._
 
@@ -407,7 +407,7 @@ leapmux terminal quake open --dir ~/src/app --worker name:build-box
 
 #### `leapmux terminal quake close`
 
-Hide the quake terminal.
+Hide the Quake terminal.
 
 _Mutates state._
 
@@ -424,7 +424,7 @@ leapmux terminal quake close --dir ~/src/app --worker name:build-box
 
 #### `leapmux terminal quake toggle`
 
-Show the quake terminal if it is hidden, and hide it otherwise.
+Show the Quake terminal if it is hidden, and hide it otherwise.
 
 _Mutates state._
 
@@ -441,7 +441,7 @@ leapmux terminal quake toggle --dir ~/src/app --worker name:build-box
 
 #### `leapmux terminal quake get`
 
-Show the status and details of the quake terminal for a directory.
+Show the status and details of the Quake terminal for a directory.
 
 ```text
 leapmux terminal quake get [flags]
@@ -449,7 +449,7 @@ leapmux terminal quake get [flags]
 
 | Flag | Description |
 |---|---|
-| `--dir string` | the directory whose quake terminal to inspect (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | the directory whose Quake terminal to inspect (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -460,7 +460,7 @@ leapmux terminal quake get --dir ~/src/app --worker name:build-box
 
 #### `leapmux terminal quake read`
 
-Print what the quake terminal of a directory shows.
+Print what the Quake terminal of a directory shows.
 
 _Aliases: `cat`._
 
@@ -474,7 +474,7 @@ leapmux terminal quake read [flags]
 | `--scrollback` | also print the lines above the screen |
 | `--raw` | print the retained bytes as they are, with their escape sequences |
 | `-f, --follow` | stream live output until Ctrl-C or shell exit |
-| `--dir string` | the directory whose quake terminal to read (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | the directory whose Quake terminal to read (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -485,7 +485,7 @@ leapmux terminal quake read --lines 50
 
 #### `leapmux terminal quake run`
 
-Run a command in the quake terminal of a directory (starts the quake shell if needed).
+Run a command in the Quake terminal of a directory (starts the Quake terminal if needed).
 
 _Mutates state._
 
@@ -500,7 +500,7 @@ leapmux terminal quake run [command] [flags]
 | Flag | Description |
 |---|---|
 | `--file string` | read the command line from this file ("-" reads stdin) |
-| `--dir string` | the directory whose quake terminal to run in (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | the directory whose Quake terminal to run in (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -511,7 +511,7 @@ leapmux terminal quake run 'make build' --dir ~/src/app --worker name:build-box
 
 #### `leapmux terminal quake send`
 
-Type text or press keys in the quake terminal of a directory.
+Type text or press keys in the Quake terminal of a directory.
 
 _Mutates state._
 
@@ -528,7 +528,7 @@ leapmux terminal quake send [text] [flags]
 | `--file string` | read the bytes from this file ("-" reads stdin) |
 | `--key string` | press this key after the text, such as enter, ctrl-c or up; repeat it to press several keys in order (repeatable) |
 | `--paste` | send the text as a paste, between bracketed-paste markers when the program enabled them |
-| `--dir string` | the directory whose quake terminal to type into (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | the directory whose Quake terminal to type into (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 

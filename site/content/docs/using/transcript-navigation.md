@@ -12,7 +12,7 @@ Long coding-agent sessions can accumulate dozens of prompts, tool calls, diffs, 
 ## Reading the scroll rail
 
 {{< tip-of-the-day >}}
-Scan the two-lane scroll rail at a glance: agent events sit on the left lane and your prompts on the right.
+Scan the two-lane scroll rail quickly: agent events sit on the left lane and your prompts on the right.
 {{< /tip-of-the-day >}}
 
 Each overflowing agent tab shows a compact **scroll rail** along the right edge of the transcript. The rail fades out while idle and lights up as you scroll or move the pointer over it.
@@ -118,7 +118,7 @@ The `[ ↩ | ↑ | ↓ ]` pill in the episode header invokes **Go Back in Chat**
 After 10+ minutes away, click the episode header’s New since pill to jump straight to the first unread message.
 {{< /tip-of-the-day >}}
 
-The Worker tracks how far you have read in each agent tab. When you return to a tab after 10 minutes or more away and new messages have arrived, LeapMux surfaces three linked markers:
+The Worker tracks how far you have read in each agent tab. When you return to a tab after 10 minutes or more away and new messages have arrived, LeapMux shows three linked markers:
 
 {{< screenshot src="transcript-read-position" alt="LeapMux chat pane showing the New since split pill in the episode header, a teal horizontal read-position line with a leading dot on the scroll rail, and a full-bleed inline New since divider above the first unread prompt" caption="Returning after 10 minutes with unread messages shows the New since pill in the episode header, a teal read line on the scroll rail, and an inline divider above the first unread row." >}}
 
@@ -134,6 +134,6 @@ Archived workspaces do not track or display read-position markers.
 Query an agent’s Worker-indexed prompts, turns, and errors from scripts with `leapmux agent landmarks`.
 {{< /tip-of-the-day >}}
 
-To find the message behind a saved artifact, open its tab and select **Back to message**. See [Interactive Artifacts](/docs/using/interactive-artifacts/) for revision links and quoting a selection into Chat.
+To find the message behind a saved artifact, open its tab and select **Message** (tooltip: **Back to message**). See [Interactive Artifacts](/docs/using/interactive-artifacts/) for revision links and quoting a selection into Chat.
 
 You can query the same Worker-indexed landmark list from scripts or agent workflows with `leapmux agent landmarks`. See [Control Command Reference — Agents](/docs/reference/commands/agents/#leapmux-agent-landmarks) for all flags and JSON output fields.

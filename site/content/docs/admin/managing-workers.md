@@ -38,7 +38,7 @@ LeapMux has no separate approval queue after a Worker connects. Presenting a val
 
 ```mermaid
 sequenceDiagram
-    participant U as User / Admin (Hub UI)
+    participant U as User / Admin (web app)
     participant H as Hub (reachable address)
     participant W as Worker (behind NAT / firewall)
 
@@ -56,7 +56,7 @@ sequenceDiagram
 
 {{< screenshot src="register-worker-dialog" alt="LeapMux Register worker dialog showing POSIX and PowerShell shell switcher, registration and start commands, and copy buttons" caption="The Register worker dialog mints a single-use registration key and provides copy-ready POSIX or PowerShell commands." >}}
 
-1. In the Hub UI sidebar, click **+** on the **Workers** header (or run `leapmux worker key create`).
+1. In the web app sidebar, click **+** on the **Workers** header (or run `leapmux worker key create`).
 2. Select **POSIX** (macOS/Linux) or **PowerShell** (Windows) and copy the registration and start commands.
 3. Keep the **Register worker** dialog open until registration completes. Keys live for 5 minutes and auto-extend while the dialog stays open; closing the dialog revokes the key.
 
@@ -124,7 +124,7 @@ If the old Hub no longer exists or purged the Worker, stop the Worker, delete `<
 
 Worker **online** status reflects whether the Hub currently holds an open WebSocket stream to that Worker. The Hub probes each stream every 10 seconds (10-second timeout) and disconnects after two consecutive missed pings; the Worker also drops the stream if it receives no pings for 30 seconds.
 
-After any transient drop (Hub restart, network blip, sleep), a registered Worker reconnects with exponential backoff:
+After any transient drop (Hub restart, brief network outage, sleep), a registered Worker reconnects with exponential backoff:
 
 | Property | Value |
 | --- | --- |
@@ -157,7 +157,7 @@ Deregistering tells the Hub to forget the Worker and terminate every active work
 
 {{< screenshot src="worker-context-menu" alt="LeapMux Workers sidebar context menu for gpu-devbox displaying Name, Version, Built at, OS, and the Deregister action" caption="Open a Worker's context menu in the left sidebar to inspect its version, build time, and OS, or to deregister it (LeapMux Desktop also exposes tunnel controls here)." >}}
 
-- **From the Hub UI:** open the Worker's context menu and select **Deregister...** (for SSH-hosted Workers, this action is replaced by **Remove SSH host...**, which deregisters the linked Worker by default unless you clear **Deregister linked LeapMux Worker**).
+- **From the web app:** open the Worker's context menu and select **Deregister...** (for SSH-hosted Workers, this action is replaced by **Remove SSH host...**, which deregisters the linked Worker by default unless you clear **Deregister linked LeapMux Worker**).
 - **As an administrator over RPC:**
 
 ```bash
@@ -213,13 +213,13 @@ Administrators manage all Workers and registration keys on a running Hub with `l
 
 In **LeapMux Desktop**, right-click any online Worker you own in the sidebar and choose **Add tunnel...** (or **Delete all desktop tunnels...** on any Worker that has active desktop tunnels) to reach TCP services through that Worker's encrypted channel:
 
-- **Port forwarding:** maps a local loopback port to a target address and port reachable from the Worker (`targetAddr` defaults to `127.0.0.1`; `bindPort` defaults to `targetPort`; valid ports are `1`–`65535`).
+- **Port forwarding:** maps a local loopback port to a target address and port reachable from the Worker. `targetAddr` defaults to `127.0.0.1`, `bindPort` defaults to `targetPort`, and valid ports are `1`–`65535`.
 - **SOCKS5:** exposes a local SOCKS5 listener (default `127.0.0.1:1080`) that dials destinations from the Worker's network.
 
 Security invariants for desktop tunnels:
 
 - **Loopback bind only:** The bind address must be a loopback address (`127.0.0.1` or `::1`) because the local tunnel listener is unauthenticated. Non-loopback bind addresses such as `0.0.0.0` are rejected.
-- **Sign-out teardown:** In remote-Hub mode, signing out immediately terminates all active desktop tunnels.
+- **Sign-out teardown:** In Distributed mode, signing out immediately terminates all active desktop tunnels.
 - **Shared key pin:** Desktop tunnels share the account's browser Worker key pin and stop before dialing if the Worker's key changes (see [Cryptography & Key Architecture — Tunnel key trust](/docs/admin/cryptography/#tunnel-key-trust)).
 
 ## Tunnels from a tab

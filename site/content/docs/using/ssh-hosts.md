@@ -1,8 +1,8 @@
 ---
 title: "SSH Hosts"
-description: "Connect reachable Linux and Apple Silicon macOS machines to LeapMux over SSH with no remote LeapMux pre-install, from the Web UI, LeapMux Desktop, or the CLI."
+description: "Connect reachable Linux and Apple Silicon macOS machines to LeapMux over SSH with no remote LeapMux pre-install, from the web app, LeapMux Desktop, or the CLI."
 type: docs
-weight: 11
+weight: 12
 ---
 
 Already have SSH access to a remote devbox or GPU server? Connect it from the **Workers** sidebar with no LeapMux pre-install on the remote host. LeapMux runs OpenSSH from an online **gateway Worker** (your local Solo or Desktop Worker, or a standalone Worker that holds your `~/.ssh/config` and keys), installs a matching Worker binary in the remote user's home directory, and relays the remote Worker's Hub connection over an **SSH bridge**.
@@ -15,7 +15,7 @@ The Hub never runs `ssh` and never stores SSH host records or SSH credentials. O
 
 | Requirement | Details |
 | --- | --- |
-| **Supported remote platforms** | `linux/amd64`, `linux/arm64`, and Apple Silicon macOS (`darwin/arm64`). Intel macOS (`darwin/amd64`) and Windows remote hosts are unsupported over SSH — register Windows or Intel macOS machines manually with [Managing Workers](/docs/admin/managing-workers/). |
+| **Supported remote platforms** | `linux/amd64`, `linux/arm64`, and Apple Silicon macOS (`darwin/arm64`). Intel macOS (`darwin/amd64`) and Windows remote hosts are unsupported over SSH — register Windows machines manually (or build from source on Intel macOS, which has no prebuilt binary) using [Managing Workers](/docs/admin/managing-workers/). |
 | **Reachable SSH service** | Your gateway Worker (or local `leapmux` CLI) must reach the remote host over OpenSSH (`ssh` on `PATH`), directly or via `ProxyJump`. For a devbox behind NAT with no reachable SSH port, use [Connect a Remote Devbox Behind NAT](/docs/recipes/remote-devbox/). |
 | **Authentication** | In **LeapMux Desktop** (Solo mode, or Distributed mode with the local Worker) on **OpenSSH 8.5 or newer**, **Interactive SSH authentication** is enabled by default. LeapMux prompts for encrypted key passphrases, server passwords, PAM `keyboard-interactive` challenges (including one-time codes), and FIDO2 security-key touches or PINs, and also detects your system or password-manager SSH agent (such as 1Password, Secretive, or Bitwarden). Turn off interactive prompts globally in **Preferences → Desktop** or per host under **Advanced options** (**Require non-interactive SSH only (`BatchMode=yes`)**). Standalone gateway Workers, CLI runs, and hosts with OpenSSH older than 8.5 always run OpenSSH with `BatchMode=yes` and require key-based authentication. |
 | **Remote directory permissions** | The remote data directory (`~/.local/share/leapmux/ssh-worker` by default) must be writable and mounted without `noexec`, unless you set **Binary source** to `Existing` and provide `leapmux` on `PATH` or `~/.local/bin/leapmux`. |
@@ -83,7 +83,7 @@ A web browser cannot spawn local `ssh` processes, and the Hub never runs OpenSSH
 
 | Setup | Where `ssh` runs | How to start |
 | --- | --- | --- |
-| **Desktop Solo or `leapmux up`** | Bundled local Worker on your workstation | Ready out of the box — open **Workers → Connect SSH host**. |
+| **Desktop Solo or `leapmux up`** | Bundled local Worker on your workstation | Ready with no extra setup — open **Workers → Connect SSH host**. |
 | **LeapMux Desktop → Remote Hub** | Opt-in local Worker on your workstation | Click **Run local Worker on this device** inside **Connect SSH host**, the **Agent** or **Terminal** launcher (or **Use this computer instead? → Run local Worker** in **Register worker**, or toggle it in **Preferences → Desktop**). Once connected, **Connect SSH host** transitions straight into the form. |
 | **Web browser → Remote Hub** | An online standalone Worker with `--ssh-enabled=true`, or a foreground `leapmux ssh bridge` on your workstation | Click **Register a worker...** in **Connect SSH host** and install a standalone Worker on a machine that holds your SSH keys (click **Continue to SSH** once it connects), or expand **Or bridge a single host from the CLI** to copy `leapmux auth login --hub <url>` and `leapmux ssh bridge <host>`. |
 
@@ -94,6 +94,12 @@ A web browser cannot spawn local `ssh` processes, and the Hub never runs OpenSSH
 {{< /callout >}}
 
 ## How SSH hosts work
+
+When you connect an SSH host, traffic flows across three paths:
+
+1. Your Frontend or CLI sends SSH control commands over HTTPS/WebSocket to the Hub, which relays them encrypted to your **gateway Worker**.
+2. The gateway Worker runs OpenSSH to bootstrap a detached **remote Worker** and carries that Worker's Hub connection back through a framed **SSH bridge**.
+3. Once registered, your Frontend or CLI opens a direct end-to-end encrypted (`Noise_NK`) channel to the remote Worker for chats, terminals, files, and TCP tunnels.
 
 ```mermaid
 flowchart LR
@@ -199,7 +205,7 @@ Expand **Advanced options** in **Connect SSH host** to customize the OpenSSH con
 | **Direct** | Remote Worker dials the Hub's HTTP(S) URL directly after bootstrap (no SSH liveness supervision) | Remote Worker dials Hub's HTTP(S) URL directly | Not applicable | Yes | Yes |
 
 {{< callout type="info" >}}
-**Direct mode requires a reachable HTTP(S) Hub URL.** Desktop Solo listens only on local IPC, so **Direct** is refused there. In Solo daemon mode, the default `127.0.0.1:4327` listener points back at the remote host itself — use **Auto** or **SSH bridge** unless you configure a reachable `public_url`.
+**Direct mode requires a reachable HTTP(S) Hub URL.** Desktop Solo listens only on local IPC, so the gateway Worker refuses **Direct** mode there. In Solo daemon mode, the default `127.0.0.1:4327` listener points back at the remote host itself — use **Auto** or **SSH bridge** unless you configure a reachable `public_url`.
 {{< /callout >}}
 
 ### Zero-install Worker binary provisioning
@@ -269,9 +275,9 @@ In **LeapMux Desktop** (with **Interactive SSH authentication** enabled and Open
 
 {{< screenshot src="ssh-host-key-changed" alt="LeapMux SSH host key changed refusal dialog displaying a red warning banner, presented key fingerprint, gateway ssh-keygen -R removal command, and Close button" caption="When a host presents a key that differs from known_hosts, LeapMux refuses the connection with no bypass option." >}}
 
-When a host key changes, verify the new fingerprint independently with the server administrator before running `ssh-keygen -R <host>` **on the gateway machine** (pass `-f <file>` if using a custom `UserKnownHostsFile` or `LEAPMUX_SSH_KNOWN_HOSTS`). Note that `ProxyJump` bastion keys cannot be trusted through LeapMux's host-key dialog — trust the bastion directly in OpenSSH on the gateway first.
+When a host key changes, verify the new fingerprint independently with the server administrator before running `ssh-keygen -R <host>` **on the gateway machine** (pass `-f <file>` if using a custom `UserKnownHostsFile` or `LEAPMUX_SSH_KNOWN_HOSTS`). `ProxyJump` bastion keys cannot be trusted through LeapMux's host-key dialog — trust the bastion directly in OpenSSH on the gateway first.
 
-LeapMux stores **zero SSH secrets** in `ssh_hosts` (only connection settings and file paths; OpenSSH keeps private keys and `known_hosts` on the gateway, and opt-in saved credentials stay in your OS keyring). Every SSH host still passes **two independent identity checks**: OpenSSH verifies the key type and Base64 public key stored in `known_hosts`, while the UI displays its derived `SHA256:` fingerprint; LeapMux verifies its signed Worker channel and durable key pin. For the dual-TOFU sequence diagram, interactive authentication isolation, SSH bridge allowlist, `extra_ssh_options` policy, and blast-radius threat model, see [Security & Authentication — SSH hosts and gateways](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).
+LeapMux stores **zero SSH secrets** in `ssh_hosts` (only connection settings and file paths; OpenSSH keeps private keys and `known_hosts` on the gateway, and opt-in saved credentials stay in your OS keyring). Every SSH host still passes **two independent identity checks**: OpenSSH verifies the key type and Base64 public key stored in `known_hosts`, while the UI displays its derived `SHA256:` fingerprint; LeapMux verifies its signed Worker channel and durable key pin. For the dual-TOFU sequence diagram, interactive authentication isolation, SSH bridge allowlist, `extra_ssh_options` policy, and isolation limits, see [Security & Authentication — SSH hosts and gateways](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).
 
 ## Related chapters
 

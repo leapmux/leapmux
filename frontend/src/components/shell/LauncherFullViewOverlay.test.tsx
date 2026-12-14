@@ -137,4 +137,36 @@ describe('LauncherFullViewOverlay', () => {
     launcher.collapse(draft.id)
     expect(screen.queryByTestId('launcher-full-view')).toBeNull()
   })
+
+  it('arms the first slide from false to true and reverses cleanly when re-expanded mid-close', () => {
+    vi.useFakeTimers()
+    const { launcher, draft } = setupOverlay()
+
+    const observer = new MutationObserver(() => {})
+    observer.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeOldValue: true,
+      attributeFilter: ['data-launcher-overlay-open'],
+    })
+    launcher.expand(draft.id)
+    const flips = observer.takeRecords().map(record => record.oldValue)
+    observer.disconnect()
+    expect(flips).toEqual(['false'])
+
+    const panel = screen.getByTestId('launcher-full-view')
+    expect(panel).toHaveAttribute('data-launcher-overlay-open', 'true')
+
+    launcher.collapse(draft.id)
+    expect(panel).toHaveAttribute('data-launcher-overlay-open', 'false')
+    expect(panel.hasAttribute('inert')).toBe(true)
+
+    vi.advanceTimersByTime(100)
+    launcher.expand(draft.id)
+    expect(panel).toHaveAttribute('data-launcher-overlay-open', 'true')
+    expect(panel.hasAttribute('inert')).toBe(false)
+
+    vi.advanceTimersByTime(500)
+    expect(screen.getByTestId('launcher-full-view')).toBe(panel)
+  })
 })

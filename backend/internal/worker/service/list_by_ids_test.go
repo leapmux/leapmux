@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/terminal"
 )
 
 // --- ListAgents by IDs ---
@@ -258,6 +259,50 @@ func TestListTerminals_StatesTheStatusOfEachTerminal(t *testing.T) {
 	assert.Empty(t, byID["row-only"].GetStartupError())
 	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED, byID["failed"].GetStatus())
 	assert.Equal(t, "shell not found", byID["failed"].GetStartupError())
+}
+
+func TestListTerminals_ReturnsPersistedShell(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	svc, d, w := setupTestService(t)
+	defer drainAllInFlight(svc)
+
+	liveShell := testutil.TestShell()
+	liveDir := t.TempDir()
+	require.NoError(t, svc.Terminals.StartTerminal(ctx, terminal.Options{
+		ID: "live-shell", Shell: liveShell, WorkingDir: liveDir,
+		Cols: 80, Rows: 24,
+	}, func(terminal.Output) {}, nil))
+	testutil.RegisterTerminalCleanup(t, svc.Terminals, "live-shell")
+	require.NoError(t, svc.Queries.UpsertTerminal(ctx, db.UpsertTerminalParams{
+		ID: "live-shell", WorkingDir: liveDir, Shell: liveShell,
+		Cols: 80, Rows: 24, Screen: []byte{},
+	}))
+
+	const dbOnlyShell = "/custom/fish"
+	require.NoError(t, svc.Queries.UpsertTerminal(ctx, db.UpsertTerminalParams{
+		ID: "db-only-shell", WorkingDir: t.TempDir(), Shell: dbOnlyShell,
+		Cols: 80, Rows: 24, Screen: []byte("screen"),
+	}))
+
+	dispatch(d, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, &leapmuxv1.ListTerminalsRequest{
+		TabIds: []string{"live-shell", "db-only-shell"},
+	}, w)
+
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	var resp leapmuxv1.ListTerminalsResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	byID := make(map[string]*leapmuxv1.TerminalInfo, len(resp.GetTerminals()))
+	for _, info := range resp.GetTerminals() {
+		byID[info.GetTerminalId()] = info
+	}
+	require.Len(t, byID, 2)
+	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY, byID["live-shell"].GetStatus())
+	assert.Equal(t, liveShell, byID["live-shell"].GetShell())
+	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED, byID["db-only-shell"].GetStatus())
+	assert.Equal(t, dbOnlyShell, byID["db-only-shell"].GetShell())
 }
 
 func TestListTerminals_EmptyTabIDs_ReturnsEmpty(t *testing.T) {

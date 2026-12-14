@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { formatShortcut, getShortcutHintsText, shortcutHint } from './display'
+import { formatShortcut, getPrimaryShortcutHintText, getShortcutHintsText, shortcutHint } from './display'
 
 const { getBindingsForCommand } = vi.hoisted(() => ({
   getBindingsForCommand: vi.fn((): string[] => []),
@@ -127,6 +127,13 @@ describe('formatShortcut', () => {
     it('joins multiple shortcut hints for a command', () => {
       getBindingsForCommand.mockReturnValue(['$mod+Alt+i', 'F12'])
       expect(getShortcutHintsText('app.openWebInspector')).toBe('Ctrl+Alt+I / F12')
+    })
+
+    it('returns only the first shortcut from getPrimaryShortcutHintText', () => {
+      getBindingsForCommand.mockReturnValue(['$mod+Shift+t', '$mod+Shift+n'])
+      expect(getPrimaryShortcutHintText('app.reopenClosedTab')).toBe('Ctrl+Shift+T')
+      getBindingsForCommand.mockReturnValue([])
+      expect(getPrimaryShortcutHintText('app.nope')).toBeUndefined()
     })
 
     it('returns undefined when a command has no bindings', () => {
