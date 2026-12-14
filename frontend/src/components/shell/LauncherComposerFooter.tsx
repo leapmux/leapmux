@@ -1,5 +1,6 @@
 import type { Accessor, Component } from 'solid-js'
-import type { AgentProvider, AvailableAgentProvider, AvailableOptionGroup, PermissionPreset, PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { LauncherModelPickerProps } from './LauncherModelPicker'
+import type { AgentProvider, AvailableOptionGroup, PermissionPreset, PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import Check from 'lucide-solid/icons/check'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Layers from 'lucide-solid/icons/layers'
@@ -47,19 +48,17 @@ export function resolveFooterOverflowTier(width: number, prev: FooterOverflowTie
   return tier
 }
 
+export interface LauncherComposerModelPickerProps
+  extends Omit<LauncherModelPickerProps, 'provider' | 'modelId' | 'compact' | 'onClose' | 'loading'> {
+  loading?: Accessor<boolean> | undefined
+}
+
 export interface LauncherComposerFooterProps {
   provider: Accessor<AgentProvider | undefined>
-  catalogs: Accessor<readonly AvailableAgentProvider[]>
-  availableProviders: Accessor<readonly AgentProvider[] | undefined>
-  loadingProviders?: boolean | undefined
-  onRefreshProviders?: (() => void) | undefined
-  refreshingProvider?: ((provider: AgentProvider) => boolean) | undefined
-  onRefreshProviderCatalog?: ((provider: AgentProvider) => void) | undefined
-  forkFixedProvider?: boolean | undefined
+  modelPicker: LauncherComposerModelPickerProps
   optionGroups: Accessor<AvailableOptionGroup[]>
   optionValues: Accessor<Record<string, string>>
   permissionPresets: Accessor<readonly PermissionPreset[]>
-  onSelectProviderModel: (provider: AgentProvider, modelId: string | undefined) => void
   onOptionChange: (groupId: string, value: string) => void
   onApplyPermissionPreset: (preset: PermissionPreset) => void
   onAttachFiles?: ((files: File[]) => void) | undefined
@@ -257,14 +256,14 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
         <LauncherModelPicker
           provider={props.provider}
           modelId={currentModelId}
-          catalogs={props.catalogs}
-          availableProviders={props.availableProviders}
-          loading={props.loadingProviders}
-          onRefresh={props.onRefreshProviders}
-          refreshingProvider={props.refreshingProvider}
-          onRefreshProviderCatalog={props.onRefreshProviderCatalog}
-          onSelect={props.onSelectProviderModel}
-          disabled={props.forkFixedProvider}
+          catalogs={props.modelPicker.catalogs}
+          availableProviders={props.modelPicker.availableProviders}
+          loading={props.modelPicker.loading?.()}
+          onRefresh={props.modelPicker.onRefresh}
+          refreshingProvider={props.modelPicker.refreshingProvider}
+          onRefreshProviderCatalog={props.modelPicker.onRefreshProviderCatalog}
+          onSelect={props.modelPicker.onSelect}
+          disabled={props.modelPicker.disabled}
           compact={tier() >= 3}
           onClose={props.onPickerClose}
         />

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -260,4 +261,103 @@ func TestRefreshProviderOptionCatalog_StaticAndStubAndErrorPaths(t *testing.T) {
 	require.Len(t, wErr.errors, 1)
 	assert.Equal(t, int32(codes.FailedPrecondition), wErr.errors[0].code)
 	assert.Contains(t, wErr.errors[0].message, "CLI binary not logged in")
+
+	// 6. ErrCatalogProbeControlRefused maps to actionable interactive-approval guidance.
+	probeErr = agent.ErrCatalogProbeControlRefused
+	wControl := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+		Payload: payloadFail,
+	}, wControl)
+	require.Len(t, wControl.errors, 1)
+	assert.Equal(t, int32(codes.FailedPrecondition), wControl.errors[0].code)
+	assert.Contains(t, wControl.errors[0].message, "start a session to refresh its models")
+}
+
+func TestRefreshProviderOptionCatalog_EmptyProbePreservesPersistedCatalogAndNormalizesAliasDefault(t *testing.T) {
+	t.Parallel()
+
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	reg, ok := testRegistry.Registration(provider)
+	require.True(t, ok)
+	reg.EnvModelKey = ""
+	reg.DefaultModels = []*agent.ModelInfo{{Id: "alias-default", DisplayName: "Alias Default", IsDefault: true}}
+	reg.NormalizeModelID = func(id string) string {
+		if id == "alias-default" || id == "canonical-model" {
+			return "canonical-model"
+		}
+		return id
+	}
+	reg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		return nil, nil
+	}
+
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+	caller := channel.LocalAgentCaller(userid.MustNew("user-1"))
+
+	recordProviderOptionCatalog(t.Context(), svc.Queries, svc.Agents.Registry(), provider, []*leapmuxv1.AvailableOptionGroup{
+		{
+			Id:           agent.OptionIDModel,
+			Label:        "Model",
+			DefaultValue: "other-model",
+			Mutable:      true,
+			Options: []*leapmuxv1.AvailableOption{
+				{Id: "other-model", Name: "Other Model"},
+				{Id: "canonical-model", Name: "Canonical Model"},
+			},
+		},
+	})
+
+	payload, err := proto.Marshal(&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: provider})
+	require.NoError(t, err)
+	w := newTestWriter()
+	dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+		Payload: payload,
+	}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+
+	var resp leapmuxv1.RefreshProviderOptionCatalogResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	mg := optionids.GroupByID(resp.GetProvider().GetOptionGroups(), agent.OptionIDModel)
+	require.NotNil(t, mg)
+	require.Len(t, mg.GetOptions(), 2, "empty probe must preserve persisted catalog in response")
+	assert.Equal(t, "canonical-model", mg.GetCurrentValue(), "alias launch default must resolve to canonical model id")
+}
+
+func TestRefreshProviderOptionCatalog_StopAllMapsToUnavailable(t *testing.T) {
+	t.Parallel()
+
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	reg, ok := testRegistry.Registration(provider)
+	require.True(t, ok)
+	started := make(chan struct{})
+	reg.ProbeCatalog = func(ctx context.Context, _ agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+	caller := channel.LocalAgentCaller(userid.MustNew("user-1"))
+
+	payload, err := proto.Marshal(&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: provider})
+	require.NoError(t, err)
+	w := newTestWriter()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatchTestRequest(dispatcher, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
+			Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+			Payload: payload,
+		}, w)
+	}()
+	<-started
+	svc.Agents.StopAll(2 * time.Second)
+	<-done
+
+	require.Len(t, w.errors, 1)
+	assert.Equal(t, int32(codes.Unavailable), w.errors[0].code)
+	assert.Contains(t, w.errors[0].message, "shutting down")
 }

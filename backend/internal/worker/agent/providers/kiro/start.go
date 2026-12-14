@@ -6,12 +6,47 @@ import (
 	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog runs a Kiro ACP initialize + session/new handshake (plus the
+// single model readback that reveals Kiro's effort axis) without starting
+// usage refresh loops or recovering native goal runs.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
+		Registration: Registration(),
+		ProviderName: "kiro",
+		BaseArgs:     kiroBaseArgs,
+		NewAgent:     func() *Agent { return &Agent{} },
+		Base:         func(a *Agent) *acp.Base { return &a.Base },
+		Configure: func(a *Agent, _ agent.ProviderServices) acp.Hooks {
+			a.stateMu.Lock()
+			a.policy.current = initialPolicyPreset("")
+			a.stateMu.Unlock()
+			return acp.Hooks{
+				ModeChannel:              acp.ModeChannelPermissionMode,
+				EffortConfigID:           contracts.KiroConfigEffortLevel,
+				ModelWriteRevealsOptions: true,
+				DisableHostTerminal:      true,
+				ClientCapabilityMeta:     kiroClientCapabilities(),
+				SessionParams:            a.adjustSessionParams,
+				ModelDecorator:           decorateModel,
+				LocalOptionGroups:        a.localOptionGroups,
+			}
+		},
+		AfterProbeHandshake: func(a *Agent) error {
+			return a.BindDescendants(a.Context())
+		},
+	}, contracts.KiroModeDefault)
+}
 
 // kiroBaseArgs start Kiro's Agent Client Protocol server on its v3 engine.
 //

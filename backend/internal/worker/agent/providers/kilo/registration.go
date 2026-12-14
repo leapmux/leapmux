@@ -34,6 +34,7 @@ func Registration() agent.Registration {
 		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO,
 		Plugin:       kiloProvider{},
 		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
 		Locator:      kiloLocator,
 		OptionGroups: kiloStaticOptionGroups,
 		EnvModelKey:  "LEAPMUX_KILO_DEFAULT_MODEL",

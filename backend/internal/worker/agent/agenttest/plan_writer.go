@@ -69,10 +69,3 @@ func (sink *Sink) LastPlanUpdate() PlanUpdateRecord {
 	record.Content = slices.Clone(record.Content)
 	return record
 }
-
-type nopPlanWriter struct{}
-
-func (nop) PlanWriterFor(agent.CapturedTranscript) (agent.CapturedPlanWriter, error) {
-	return nopPlanWriter{}, nil
-}
-func (nopPlanWriter) UpdatePlan([]byte, leapmuxv1.ContentCompression, string) error { return nil }

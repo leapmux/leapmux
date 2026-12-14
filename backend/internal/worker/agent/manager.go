@@ -1379,6 +1379,7 @@ func (m *Manager) StopAll(timeout time.Duration) []string {
 	m.mu.Unlock()
 
 	for _, probe := range activeProbes {
+		probe.closedByStopAll.Store(true)
 		probe.cancel()
 	}
 

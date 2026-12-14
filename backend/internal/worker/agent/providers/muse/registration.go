@@ -41,7 +41,7 @@ func Registration() agent.Registration {
 	for _, group := range groups[1:] {
 		defaults[group.Id] = group.DefaultValue
 	}
-	return agent.Registration{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, Plugin: museProvider{}, Start: Start, Locator: launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE]...),
+	return agent.Registration{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, Plugin: museProvider{}, Start: Start, ProbeCatalog: ProbeCatalog, Locator: launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE]...),
 		DefaultModels: []*agent.ModelInfo{agent.AccountDefaultModelEntry("Use the model that Muse selects")}, OptionGroups: groups, AdditionalOptionIDs: []string{agent.OptionIDEffort}, ManagesEffort: true, FixedPermissionModes: true,
 		PermissionPresets: agent.PermissionPresets{
 			// The native allowAll mode runs tools without approval prompts.

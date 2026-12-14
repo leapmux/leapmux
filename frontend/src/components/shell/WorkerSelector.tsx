@@ -327,7 +327,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
         fallback={(
           <LabeledField
             label="Worker"
-            actions={<RefreshButton onClick={props.state.refreshWorkers} disabled={props.state.workersRefreshing()} title="Refresh workers" />}
+            actions={<RefreshButton onClick={props.state.refreshWorkers} loading={props.state.workersRefreshing()} title="Refresh workers" />}
             error={sshError()}
             errorId={sshErrorId}
           >

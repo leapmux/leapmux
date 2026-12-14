@@ -13,6 +13,7 @@ import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import { basename, tildify } from '~/lib/paths'
 import { formatCountdown, formatResetTimestamp, getResetsAt, pickUrgentRateLimit, rateLimitPopoverLabel, rateLimitSummaryParts } from '~/lib/rateLimitUtils'
+import { hasDiffStats } from '~/stores/repoGit'
 import * as styles from './ChatView.css'
 import { pluginFor } from './providers/registry'
 import { formatTokenCount } from './rendererUtils'
@@ -156,6 +157,41 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
     return pickUrgentRateLimit(rateLimits)
   })
 
+  const statusInfo = createMemo(() => {
+    const git = gitView()
+    const stats = git?.diffStats
+    const hasStats = hasDiffStats(stats)
+    const badges: string[] = []
+    if (!hasStats && git) {
+      // Preserve dirty-tree visibility before GetGitFileStatus arrives or when
+      // uncommitted edits carry zero line-diff counts (binary edits, pure
+      // renames, empty files, or mode/type changes).
+      if (git.modified)
+        badges.push('Modified')
+      if (git.added)
+        badges.push('Added')
+      if (git.deleted)
+        badges.push('Deleted')
+      if (git.renamed)
+        badges.push('Renamed')
+      if (git.typeChanged)
+        badges.push('Type-changed')
+      if (git.untracked)
+        badges.push('Untracked')
+    }
+    if (git?.conflicted)
+      badges.push('Conflicted')
+    if (git?.stashed)
+      badges.push('Stashed')
+    return {
+      stats: hasStats
+        ? stats
+        : undefined,
+      badgesText: badges.join(', '),
+    }
+  })
+  const hasStatusRow = createMemo(() => statusInfo().stats !== undefined || statusInfo().badgesText.length > 0)
+
   const infoHoverCardContent = () => (
     <>
       {/* Every row reads `agent()` / `sessionInfo()`, never `props.*`. The two
@@ -241,31 +277,19 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
           </div>
         )}
       </Show>
-      {(() => {
-        const git = gitView()
-        const stats = git?.diffStats
-        const hasStats = Boolean(stats && (stats.added > 0 || stats.deleted > 0 || stats.untracked > 0))
-        const badges: string[] = []
-        if (git?.conflicted)
-          badges.push('Conflicted')
-        if (git?.stashed)
-          badges.push('Stashed')
-        return (
-          <Show when={hasStats || badges.length > 0}>
-            <div class={styles.infoRow} data-testid="info-row-status">
-              <span class={styles.infoLabel}>Status</span>
-              <span class={`${styles.infoValueText} ${styles.infoValueWithIcon}`}>
-                <Show when={hasStats && stats}>
-                  {s => <DiffStatsBadge stats={s()} />}
-                </Show>
-                <Show when={badges.length > 0}>
-                  <span>{badges.join(', ')}</span>
-                </Show>
-              </span>
-            </div>
-          </Show>
-        )
-      })()}
+      <Show when={hasStatusRow()}>
+        <div class={styles.infoRow} data-testid="info-row-status">
+          <span class={styles.infoLabel}>Status</span>
+          <span class={`${styles.infoValueText} ${styles.infoValueWithIcon}`}>
+            <Show when={statusInfo().stats}>
+              {s => <DiffStatsBadge stats={s()} />}
+            </Show>
+            <Show when={statusInfo().badgesText}>
+              {text => <span>{text()}</span>}
+            </Show>
+          </span>
+        </div>
+      </Show>
       <Show when={agent()?.workingDir} keyed>
         {workingDir => (
           <div class={styles.infoRow} data-testid="info-row-directory">

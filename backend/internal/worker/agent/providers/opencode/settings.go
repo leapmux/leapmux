@@ -116,6 +116,10 @@ func (s *openCodeSessionRuntime) OptionGroups() []*leapmuxv1.AvailableOptionGrou
 	s.mu.Lock()
 	selectedAgentID, selectedModel, selection, catalog := s.selectedAgentID, s.selectedModel, s.effortSelection, s.catalog
 	s.mu.Unlock()
+	return buildOpenCodeSessionGroups(catalog, selectedAgentID, selectedModel, selection)
+}
+
+func buildOpenCodeSessionGroups(catalog openCodeCatalog, selectedAgentID string, selectedModel *openCodeModelRef, selection string) []*leapmuxv1.AvailableOptionGroup {
 	primary := selectedAgentID
 	if primary == "" {
 		primary = catalog.defaultAgent
@@ -135,6 +139,11 @@ func (s *openCodeSessionRuntime) OptionGroups() []*leapmuxv1.AvailableOptionGrou
 
 	primaryGroup := agent.SelectGroup(agent.OptionIDPrimaryAgent, "Agent", agent.OptionOrderPrimaryAgent, catalog.defaultAgent, catalog.primaryAgents())
 	return append(groups, providerkit.LiveGroup(primaryGroup, primary))
+}
+
+func buildOpenCodeOptionGroups(catalog openCodeCatalog, selectedAgentID string, selectedModel *openCodeModelRef, selection string, automatic bool) []*leapmuxv1.AvailableOptionGroup {
+	groups := buildOpenCodeSessionGroups(catalog, selectedAgentID, selectedModel, selection)
+	return append(groups, providerkit.LiveGroup(AutoApproveGroup, strconv.FormatBool(automatic)))
 }
 
 func (s *openCodeSessionRuntime) SettingsSnapshot() agent.SettingsApplyResult {

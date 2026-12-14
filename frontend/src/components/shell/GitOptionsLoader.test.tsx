@@ -20,6 +20,7 @@ function stubGitInfo(opts: {
     loading: opts.loading,
     showGitOptions: opts.showGitOptions,
     info: opts.info ?? (() => EMPTY_INFO),
+    refresh: () => Promise.resolve(),
   }
 }
 

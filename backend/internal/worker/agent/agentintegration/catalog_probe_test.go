@@ -18,17 +18,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 )
 
-type stubProbedAgent struct {
-	agenttest.IdleAgent
-	groups  []*leapmuxv1.AvailableOptionGroup
-	stopped atomic.Bool
-	waited  atomic.Bool
-}
-
-func (s *stubProbedAgent) OptionGroups() []*leapmuxv1.AvailableOptionGroup { return s.groups }
-func (s *stubProbedAgent) Stop()                                           { s.stopped.Store(true) }
-func (s *stubProbedAgent) Wait() error                                     { s.waited.Store(true); return nil }
-
 func probeTestGroups(modelID string) []*leapmuxv1.AvailableOptionGroup {
 	return []*leapmuxv1.AvailableOptionGroup{
 		{
@@ -108,35 +97,43 @@ func TestProbeProviderOptionCatalog_StaticCatalogProbeSkipsStart(t *testing.T) {
 	assert.False(t, startCalled)
 }
 
-func TestProbeProviderOptionCatalog_FallbackStartsReadsStopsAndClones(t *testing.T) {
+func TestProbeProviderOptionCatalog_RejectsMissingProbeStrategyAndClonesResults(t *testing.T) {
 	t.Parallel()
-	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
-	stub := &stubProbedAgent{groups: probeTestGroups("opus-next")}
-	var controlErr error
-	var observedDir string
+	const missingProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	startCalled := false
 
-	reg := agent.Registration{
-		Provider: provider,
+	regMissing := agent.Registration{
+		Provider: missingProvider,
 		Plugin:   agent.ProviderDefaults{},
 		Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
-		Start: func(_ context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-			observedDir = opts.WorkingDir
-			controlErr = sink.PublishControlRequest(agent.ControlRequest{RequestID: "trust-1"})
-			return stub, nil
+		Start: func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			startCalled = true
+			return nil, errors.New("Start must never run as a fallback")
 		},
 	}
-	m := agent.NewManager(agenttest.MustNewRegistry(reg), nil)
+	const clonedProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	source := probeTestGroups("opus-next")
+	regCloned := agent.Registration{
+		Provider: clonedProvider,
+		Plugin:   agent.ProviderDefaults{},
+		Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
+		Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+		ProbeCatalog: func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+			return source, nil
+		},
+	}
+	m := agent.NewManager(agenttest.MustNewRegistry(regMissing, regCloned), nil)
 
-	groups, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{})
+	_, err := m.ProbeProviderOptionCatalog(t.Context(), missingProvider, agent.Options{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "does not declare a catalog probe")
+	assert.False(t, startCalled)
+
+	groups, err := m.ProbeProviderOptionCatalog(t.Context(), clonedProvider, agent.Options{})
 	require.NoError(t, err)
-	assert.ErrorIs(t, controlErr, agent.ErrCatalogProbeControlRefused)
-	assert.True(t, stub.stopped.Load())
-	assert.True(t, stub.waited.Load())
-	_, statErr := os.Stat(observedDir)
-	assert.True(t, os.IsNotExist(statErr))
 	require.Len(t, groups, 1)
 	groups[0].DefaultValue = "mutated"
-	assert.Equal(t, "opus-next", stub.groups[0].GetDefaultValue(), "returned groups must be cloned")
+	assert.Equal(t, "opus-next", source[0].GetDefaultValue(), "returned groups must be cloned")
 }
 
 func TestProbeProviderOptionCatalog_DeduplicatesAndTracksWaiters(t *testing.T) {
@@ -242,7 +239,7 @@ func TestProbeProviderOptionCatalog_CancelsWhenSoleWaiterCancelsAndOnStopAll(t *
 	}()
 	<-started
 	assert.Empty(t, m.StopAll(2*time.Second))
-	assert.ErrorIs(t, <-done2, context.Canceled)
+	assert.ErrorIs(t, <-done2, agent.ErrManagerClosed)
 	select {
 	case <-probeCanceled:
 	case <-time.After(2 * time.Second):
@@ -251,6 +248,61 @@ func TestProbeProviderOptionCatalog_CancelsWhenSoleWaiterCancelsAndOnStopAll(t *
 
 	_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{})
 	assert.ErrorIs(t, err, agent.ErrManagerClosed)
+}
+
+func TestNewProbeProviderServices_SupportsOrderedTranscriptAndChildLeases(t *testing.T) {
+	t.Parallel()
+
+	sink := agent.NewProbeProviderServices()
+	ordered := agent.NewOrderedProviderServices(sink.OutputQueue(), sink)
+	require.NotNil(t, sink.OutputQueue())
+
+	// WRAPPERS-1: Ordered transcript persistence must not panic on empty tickets.
+	err := ordered.PersistMessage(
+		leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+		agent.MessageContent{Original: []byte(`{"type":"system"}`)},
+		agent.SpanInfo{},
+	)
+	require.NoError(t, err)
+
+	// WRAPPERS-2: TranscriptScopeFor must yield a bound capture whose PersistMessage succeeds.
+	anchor := agent.CaptureTranscript(sink, agent.MessageContent{Original: []byte(`{}`)}, agent.SpanInfo{})
+	scope, err := sink.TranscriptScopeFor(anchor)
+	require.NoError(t, err)
+	captured, err := scope.CaptureTranscript(agent.MessageContent{Original: []byte(`{"ok":true}`)}, agent.SpanInfo{})
+	require.NoError(t, err)
+	require.NoError(t, captured.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT))
+
+	// WRAPPERS-3: ChildSinkLease retains/cleans up as active, shares stable child queue, and clones content.
+	lease1 := sink.AcquireChildSink("child-1")
+	lease2 := sink.AcquireChildSink("child-1")
+	assert.True(t, lease1.RetainTranscriptSpans())
+	assert.True(t, lease1.Cleanup())
+	assert.Same(t, lease1.Sink.OutputQueue(), lease2.Sink.OutputQueue())
+	assert.Same(t, lease1.Sink.OutputQueue(), sink.ChildSink("child-1").OutputQueue())
+
+	raw := []byte("original")
+	cloned := sink.CaptureMessage(agent.MessageContent{Original: raw}, agent.SpanInfo{})
+	raw[0] = 'X'
+	assert.Equal(t, "original", string(cloned.Original))
+	assert.ErrorIs(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "trust-1"}), agent.ErrCatalogProbeControlRefused)
+}
+
+func TestNewRegistry_RejectsStaticCatalogOnlyWithProbeCatalog(t *testing.T) {
+	t.Parallel()
+
+	_, err := agent.NewRegistry(agent.Registration{
+		Provider:          leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP,
+		Plugin:            agent.ProviderDefaults{},
+		Locator:           agenttest.RetryableLocator("amp", func(context.Context) bool { return true }),
+		Start:             func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+		StaticCatalogOnly: true,
+		ProbeCatalog: func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+			return nil, nil
+		},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "StaticCatalogOnly")
 }
 
 func TestProbeProviderOptionCatalog_UnknownProviderReturnsError(t *testing.T) {

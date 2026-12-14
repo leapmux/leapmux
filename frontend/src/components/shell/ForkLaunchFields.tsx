@@ -16,6 +16,7 @@ import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
 import { AgentLaunchFields } from './AgentLaunchFields'
+import { useActionRef } from './launcherHelpers'
 import * as css from './TabLauncher.css'
 
 export interface ForkLaunchFieldsProps {
@@ -26,6 +27,7 @@ export interface ForkLaunchFieldsProps {
   suppressAutoFocus?: (() => boolean) | undefined
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
   submitRef?: ((submit: (() => void) | undefined) => void) | undefined
+  refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
   onPickerClose?: (() => void) | undefined
   source: AgentTab
   sourceActivity: AgentActivityState | undefined
@@ -65,6 +67,15 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
     onError: (_error, probe) => setSnapshot({ probe, info: null }),
   })
   createEffect(on(sourceProbe, probe => void load.run(probe)))
+  let refreshAgentFields: (() => Promise<void>) | undefined
+  useActionRef(() => props.refreshRef, async () => {
+    const tasks: Promise<unknown>[] = [
+      load.run(untrack(sourceProbe)),
+    ]
+    if (refreshAgentFields)
+      tasks.push(refreshAgentFields())
+    await Promise.allSettled(tasks)
+  })
   const [copy, setCopy] = createSignal<'history' | 'settings'>(untrack(() => props.launch.form.history ? 'history' : 'settings'))
   const initialOptions = createMemo(() => {
     const source = info()
@@ -115,6 +126,7 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
       suppressAutoFocus={props.suppressAutoFocus}
       focusPromptRef={props.focusPromptRef}
       submitRef={props.submitRef}
+      refreshRef={(fn) => { refreshAgentFields = fn }}
       onPickerClose={props.onPickerClose}
       defaultAgentProvider={info()?.agentProvider ?? props.source.agentProvider}
       initialOptions={initialOptions()}

@@ -169,6 +169,20 @@ export function useLauncher(opts: LauncherOptions) {
     return true
   }
   const [expandedDraftId, setExpandedDraftId] = createSignal<string | null>(null)
+  const refreshHandlers = new Map<string, () => Promise<void> | void>()
+  function registerRefresh(draftId: string, handler: () => Promise<void> | void): () => void {
+    refreshHandlers.set(draftId, handler)
+    return () => {
+      if (refreshHandlers.get(draftId) === handler)
+        refreshHandlers.delete(draftId)
+    }
+  }
+  function refresh(draftId: string): Promise<void> | undefined {
+    const handler = refreshHandlers.get(draftId)
+    if (!handler)
+      return undefined
+    return Promise.resolve(handler())
+  }
   function expandedDraft(): DraftTab | undefined {
     const id = expandedDraftId()
     return id
@@ -699,6 +713,8 @@ export function useLauncher(opts: LauncherOptions) {
     canExpand,
     expand,
     collapse,
+    registerRefresh,
+    refresh,
     bind,
     changeMode,
     setSharedParent,

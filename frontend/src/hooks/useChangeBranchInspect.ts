@@ -209,6 +209,7 @@ export function useChangeBranchInspect(args: UseChangeBranchInspectArgs): Change
     loading: fetcher.loading,
     info,
     showGitOptions,
+    refresh: runFetch,
   }
 
   return {

@@ -69,6 +69,20 @@ describe('headerTitleClips', () => {
     expect(headerTitleClips(titleBox(FITS, { ...FITS, scrollWidth: 300, clientWidth: 0 }))).toBe(false)
   })
 
+  // A clipping flex child (like PathTail's prefix) shrunk all the way to 0px still hides text.
+  it('answers true for a clipping child shrunk to clientWidth 0 with positive scrollWidth', () => {
+    const box = titleBox(FITS, { ...FITS, scrollWidth: 160, clientWidth: 0 })
+    const part = box.firstElementChild as HTMLElement
+    part.style.overflowX = 'clip'
+    document.body.appendChild(box)
+    try {
+      expect(headerTitleClips(box)).toBe(true)
+    }
+    finally {
+      box.remove()
+    }
+  })
+
   it('ignores a difference below half a pixel', () => {
     expect(headerTitleClips(titleBox({ ...FITS, scrollWidth: 100.4 }))).toBe(false)
   })

@@ -22,137 +22,55 @@ var _ agent.CatalogProbeFunc = ProbeCatalog
 // `session/modelCatalog` and auto-review availability, and stops without
 // opening the Remote stream or creating a session.
 func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	_, groups, err := startDeepSeekHarness(ctx, opts, agent.NewProbeProviderServices(), true)
-	return groups, err
+	a, _, startupCancel, _, err := connectDeepSeekHarness(ctx, opts, agent.NewProbeProviderServices())
+	if err != nil {
+		return nil, err
+	}
+	defer startupCancel()
+	defer func() {
+		a.Stop()
+		_ = a.Wait()
+	}()
+	return a.OptionGroups(), nil
 }
 
 // Start chooses the full native Web profile and opens its Remote stream before input.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-	a, _, err := startDeepSeekHarness(ctx, opts, sink, false)
-	return a, err
-}
-
-func startDeepSeekHarness(ctx context.Context, opts agent.Options, sink agent.ProviderServices, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	registration := Registration()
-	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	a, startup, startupCancel, fail, err := connectDeepSeekHarness(ctx, opts, sink)
 	if err != nil {
-		cancel()
-		return nil, nil, err
+		return nil, err
 	}
-	if opts.AgentDirs == nil {
-		cancel()
-		return nil, nil, fmt.Errorf("DeepSeek Harness requires the Worker's private Agent directories")
-	}
-	directory, err := opts.AgentDirs.New(ctx, agentDirSpec())
-	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
-	imageReceipts, err := prepareImageHook(directory.Path())
-	if err != nil {
-		cancel()
-		return nil, nil, errors.Join(err, directory.Close())
-	}
-	autoReviewOverlay, err := prepareAutoReviewOverlay(directory.Path())
-	if err != nil {
-		cancel()
-		return nil, nil, errors.Join(err, directory.Close())
-	}
-	pinnedEnv := []string{"TMPDIR=" + imageReceipts.Temporary, "TMP=" + imageReceipts.Temporary, "TEMP=" + imageReceipts.Temporary}
-	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec, BaseArgs: []string{"--profile", "web", "--patch", imageReceipts.Overlay, "--patch", autoReviewOverlay, "--host", "127.0.0.1", "--port", "0", "--no-open"}, WorkingDir: opts.WorkingDir, SetEnv: pinnedEnv})
-	if err != nil {
-		cancel()
-		return nil, nil, errors.Join(err, directory.Close())
-	}
-	cmd := prepared.Cmd
-	cmd.Env = envutil.PinEnv(providerkit.FinalizeAgentEnv(cmd.Environ(), opts), pinnedEnv...)
-	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
-	if err != nil {
-		return nil, nil, errors.Join(err, directory.Close())
-	}
-	stdout, stderr := pipes.Stdout(), pipes.Stderr()
-	a := newAgent(agent.NewModelProgressResetSink(sink), opts.WorkingDir)
-	a.Process = providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "dsh", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)
-	a.directory = directory
-	a.imageReceipts = imageReceipts
-	a.sink = agent.NewModelProgressResetSink(newToolTranscript(ctx, sink, a))
-	a.rpc.timeout = opts.EffectiveAPITimeout()
-	if err := a.StartCmd(); err != nil {
-		return nil, nil, errors.Join(err, directory.Close())
-	}
-	a.DrainStderr(stderr)
-	listen := providerkit.NewListenWaiter(nativeListenPattern)
-	go a.ReadLines(a.NewOutputScanner(stdout), func(line []byte) {
-		listen.Observe(line)
-		if !nativeListenPattern.Match(line) {
-			slog.Debug("DeepSeek Harness stdout", "agent_id", a.AgentID(), "line", string(line))
-		}
-	})
-	fail := func(phase string, err error) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
-		a.Stop()
-		_ = a.Wait()
-		return nil, nil, a.FormatStartupError(phase, err)
-	}
-	address, err := listen.Wait(ctx, a.Clock(), a.ProcessDone(), opts.EffectiveStartupTimeout())
-	if err != nil {
-		return fail("listen", err)
-	}
-	startup, startupCancel := context.WithTimeout(ctx, opts.EffectiveStartupTimeout())
 	defer startupCancel()
-	a.rpc.endpoint, err = authenticateNative(startup, address)
-	if err != nil {
-		return fail("authenticate", err)
-	}
-	var nativeCatalog nativeModelCatalog
-	if err := a.rpc.call(startup, "session/modelCatalog", nil, &nativeCatalog); err != nil {
-		return fail("model catalog", err)
-	}
-	a.catalog, err = convertModelCatalog(nativeCatalog)
-	if err != nil {
-		return fail("model catalog", err)
-	}
-	a.selection = a.catalog.defaultSelection
-	autoReview := a.loadAutoReview(startup)
-	if probeOnly {
-		a.Mu.Lock()
-		a.autoReview = autoReview
-		a.Mu.Unlock()
-		groups := a.OptionGroups()
-		a.Stop()
-		_ = a.Wait()
-		return nil, groups, nil
-	}
+	a.Mu.Lock()
+	autoReview := a.autoReview
+	a.Mu.Unlock()
 	if err := opts.CheckRequiredPermissionPreset(func(id string) string {
 		if value := opts.Get(id); id == contracts.DeepseekHarnessOptionPermissions && permissionOffered(value, autoReview) {
 			return value
 		}
 		return ""
 	}); err != nil {
-		return fail("settings", err)
+		return nil, fail("settings", err)
 	}
-	a.Mu.Lock()
-	a.autoReview = autoReview
-	a.Mu.Unlock()
 	if err := a.openConnection(startup); err != nil {
-		return fail("Remote stream", err)
+		return nil, fail("Remote stream", err)
 	}
 	select {
 	case <-a.ready:
 	case <-a.ProcessDone():
-		return fail("Remote stream", providerkit.ErrServerExited)
+		return nil, fail("Remote stream", providerkit.ErrServerExited)
 	case <-startup.Done():
-		return fail("Remote stream", startup.Err())
+		return nil, fail("Remote stream", startup.Err())
 	}
 	sessionID, err := a.createSession(startup, opts.Session.ResumeID())
 	if err != nil {
-		return fail("Session", err)
+		return nil, fail("Session", err)
 	}
 	a.Mu.Lock()
 	a.sessionID = sessionID
 	a.Mu.Unlock()
 	if err := a.followSession(sessionAddress{Kind: "session", SessionID: sessionID}, ""); err != nil {
-		return fail("Session stream", err)
+		return nil, fail("Session stream", err)
 	}
 	a.Mu.Lock()
 	var opening <-chan struct{}
@@ -164,22 +82,112 @@ func startDeepSeekHarness(ctx context.Context, opts agent.Options, sink agent.Pr
 	}
 	a.Mu.Unlock()
 	if opening == nil {
-		return fail("Session stream", fmt.Errorf("DeepSeek Harness has no Session stream"))
+		return nil, fail("Session stream", fmt.Errorf("DeepSeek Harness has no Session stream"))
 	}
 	select {
 	case <-opening:
 	case <-a.ProcessDone():
-		return fail("Session stream", providerkit.ErrServerExited)
+		return nil, fail("Session stream", providerkit.ErrServerExited)
 	case <-startup.Done():
-		return fail("Session stream", startup.Err())
+		return nil, fail("Session stream", startup.Err())
 	}
 	if err := a.applyStartupSettings(sessionID, opts, autoReview); err != nil {
-		return fail("settings", err)
+		return nil, fail("settings", err)
 	}
 	a.sink.UpdateSessionID(sessionID)
 	a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
 	a.sink.BroadcastStatusActive(sessionID)
-	return a, nil, nil
+	return a, nil
+}
+
+func connectDeepSeekHarness(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (*Agent, context.Context, context.CancelFunc, func(string, error) error, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	registration := Registration()
+	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	if err != nil {
+		cancel()
+		return nil, nil, nil, nil, err
+	}
+	if opts.AgentDirs == nil {
+		cancel()
+		return nil, nil, nil, nil, fmt.Errorf("DeepSeek Harness requires the Worker's private Agent directories")
+	}
+	directory, err := opts.AgentDirs.New(ctx, agentDirSpec())
+	if err != nil {
+		cancel()
+		return nil, nil, nil, nil, err
+	}
+	imageReceipts, err := prepareImageHook(directory.Path())
+	if err != nil {
+		cancel()
+		return nil, nil, nil, nil, errors.Join(err, directory.Close())
+	}
+	autoReviewOverlay, err := prepareAutoReviewOverlay(directory.Path())
+	if err != nil {
+		cancel()
+		return nil, nil, nil, nil, errors.Join(err, directory.Close())
+	}
+	pinnedEnv := []string{"TMPDIR=" + imageReceipts.Temporary, "TMP=" + imageReceipts.Temporary, "TEMP=" + imageReceipts.Temporary}
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec, BaseArgs: []string{"--profile", "web", "--patch", imageReceipts.Overlay, "--patch", autoReviewOverlay, "--host", "127.0.0.1", "--port", "0", "--no-open"}, WorkingDir: opts.WorkingDir, SetEnv: pinnedEnv})
+	if err != nil {
+		cancel()
+		return nil, nil, nil, nil, errors.Join(err, directory.Close())
+	}
+	cmd := prepared.Cmd
+	cmd.Env = envutil.PinEnv(providerkit.FinalizeAgentEnv(cmd.Environ(), opts), pinnedEnv...)
+	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
+	if err != nil {
+		return nil, nil, nil, nil, errors.Join(err, directory.Close())
+	}
+	stdout, stderr := pipes.Stdout(), pipes.Stderr()
+	a := newAgent(agent.NewModelProgressResetSink(sink), opts.WorkingDir)
+	a.Process = providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "dsh", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)
+	a.directory = directory
+	a.imageReceipts = imageReceipts
+	a.sink = agent.NewModelProgressResetSink(newToolTranscript(ctx, sink, a))
+	a.rpc.timeout = opts.EffectiveAPITimeout()
+	if err := a.StartCmd(); err != nil {
+		return nil, nil, nil, nil, errors.Join(err, directory.Close())
+	}
+	a.DrainStderr(stderr)
+	listen := providerkit.NewListenWaiter(nativeListenPattern)
+	go a.ReadLines(a.NewOutputScanner(stdout), func(line []byte) {
+		listen.Observe(line)
+		if !nativeListenPattern.Match(line) {
+			slog.Debug("DeepSeek Harness stdout", "agent_id", a.AgentID(), "line", string(line))
+		}
+	})
+	fail := func(phase string, err error) error {
+		a.Stop()
+		_ = a.Wait()
+		return a.FormatStartupError(phase, err)
+	}
+	address, err := listen.Wait(ctx, a.Clock(), a.ProcessDone(), opts.EffectiveStartupTimeout())
+	if err != nil {
+		return nil, nil, nil, nil, fail("listen", err)
+	}
+	startup, startupCancel := context.WithTimeout(ctx, opts.EffectiveStartupTimeout())
+	a.rpc.endpoint, err = authenticateNative(startup, address)
+	if err != nil {
+		startupCancel()
+		return nil, nil, nil, nil, fail("authenticate", err)
+	}
+	var nativeCatalog nativeModelCatalog
+	if err := a.rpc.call(startup, "session/modelCatalog", nil, &nativeCatalog); err != nil {
+		startupCancel()
+		return nil, nil, nil, nil, fail("model catalog", err)
+	}
+	a.catalog, err = convertModelCatalog(nativeCatalog)
+	if err != nil {
+		startupCancel()
+		return nil, nil, nil, nil, fail("model catalog", err)
+	}
+	a.selection = a.catalog.defaultSelection
+	autoReview := a.loadAutoReview(startup)
+	a.Mu.Lock()
+	a.autoReview = autoReview
+	a.Mu.Unlock()
+	return a, startup, startupCancel, fail, nil
 }
 
 // applyStartupSettings selects the stored model, effort, mode and permissions in the opened

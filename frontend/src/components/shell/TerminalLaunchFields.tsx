@@ -23,7 +23,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { randomTerminalTitle } from '~/lib/tabTitles'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { LaunchDirectories } from './LaunchDirectories'
-import { findFolderCancelButton, hasOpenNonTooltipPopover } from './launcherHelpers'
+import { findFolderCancelButton, hasOpenNonTooltipPopover, useActionRef } from './launcherHelpers'
 import { formatOptionsHint, LaunchOptionsDisclosure } from './LaunchOptionsDisclosure'
 import { TabParentPicker } from './TabParentPicker'
 import { useWorkerLaunchFieldState } from './useWorkerLaunchFieldState'
@@ -34,6 +34,7 @@ export interface TerminalLaunchFieldsProps {
   suppressAutoFocus?: (() => boolean) | undefined
   submitRef?: ((submit: (() => void) | undefined) => void) | undefined
   submitBackgroundRef?: ((submit: (() => void) | undefined) => void) | undefined
+  refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
   onPickerClose?: (() => void) | undefined
   /**
    * A returned reason disables submit and appears in the dialog. It reports
@@ -60,6 +61,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
     launch: () => props.launch,
     parentOptions: () => props.parentOptions,
     blockedReason: () => props.blockedReason,
+    repoGitStore: () => props.repoGitStore,
     submitFallback: 'Failed to create terminal',
     randomTitle: randomTerminalTitle,
     submitRef: () => props.submitRef,
@@ -83,6 +85,8 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
     blockedReason,
     baseOptionsOverrides,
     bindSubmit,
+    refreshCommon,
+    refreshGitOptionsRef,
   } = fieldState
   const shellState = useAvailableShells(
     () => worker.workerId(),
@@ -95,6 +99,12 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
     () => setError(''),
   )
   const { shell } = shellState
+  useActionRef(() => props.refreshRef, async () => {
+    await Promise.allSettled([
+      refreshCommon(),
+      shellState.refresh(),
+    ])
+  })
   const boundShellState = {
     ...shellState,
     setShell: (choice: string | null) => {
@@ -314,6 +324,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
               gitMode={gitMode}
               tree={tree}
               branchResetNonce={branchResetNonce}
+              refreshRef={refreshGitOptionsRef}
               {...(props.onPickerClose
                 ? { onClose: props.onPickerClose }
                 : {})}

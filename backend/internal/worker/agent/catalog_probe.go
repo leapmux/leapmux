@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
-	"time"
+	"sync"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -14,11 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
-	"github.com/leapmux/leapmux/internal/worker/bgtask"
-	"github.com/leapmux/leapmux/internal/worker/todoevents"
 )
-
-const catalogProbeStopWait = 5 * time.Second
 
 // ErrCatalogProbeControlRefused is returned when a probed provider emits an
 // interactive control request (such as folder trust) during a non-interactive
@@ -28,11 +24,12 @@ var ErrCatalogProbeControlRefused = errors.New("interactive control request refu
 // catalogProbeCall tracks one in-flight live catalog probe shared by concurrent
 // callers for the same provider.
 type catalogProbeCall struct {
-	done    chan struct{}
-	cancel  context.CancelFunc
-	waiters int
-	groups  []*leapmuxv1.AvailableOptionGroup
-	err     error
+	done            chan struct{}
+	cancel          context.CancelFunc
+	waiters         int
+	closedByStopAll atomic.Bool
+	groups          []*leapmuxv1.AvailableOptionGroup
+	err             error
 }
 
 // ProbeProviderOptionCatalog discovers a provider's live model, effort, and
@@ -53,6 +50,9 @@ func (m *Manager) ProbeProviderOptionCatalog(
 	}
 	if reg.StaticCatalogOnly {
 		return nil, nil
+	}
+	if reg.ProbeCatalog == nil {
+		return nil, fmt.Errorf("provider %v does not declare a catalog probe", provider)
 	}
 
 	m.mu.Lock()
@@ -96,6 +96,9 @@ func (m *Manager) ProbeProviderOptionCatalog(
 
 	select {
 	case <-call.done:
+		if call.err != nil && call.closedByStopAll.Load() {
+			return nil, ErrManagerClosed
+		}
 		return cloneCatalogProbeGroups(call.groups), call.err
 	case <-ctx.Done():
 		m.mu.Lock()
@@ -129,16 +132,12 @@ func runCatalogProbe(
 	opts Options,
 	agentDirs *agentdir.Dirs,
 ) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	var tempDir string
 	if opts.WorkingDir == "" {
-		var err error
-		tempDir, err = os.MkdirTemp("", "leapmux-catalog-probe-*")
+		tempDir, err := os.MkdirTemp("", "leapmux-catalog-probe-*")
 		if err != nil {
 			return nil, fmt.Errorf("create catalog probe directory: %w", err)
 		}
-		defer func() {
-			_ = os.RemoveAll(tempDir)
-		}()
+		defer func() { _ = os.RemoveAll(tempDir) }()
 		opts.WorkingDir = tempDir
 	}
 	if opts.AgentID == "" {
@@ -154,33 +153,7 @@ func runCatalogProbe(
 		opts.Options = make(optionmap.Map)
 	}
 
-	if reg.ProbeCatalog != nil {
-		return reg.ProbeCatalog(ctx, opts)
-	}
-
-	a, err := reg.Start(ctx, opts, NewProbeProviderServices())
-	if err != nil {
-		return nil, err
-	}
-	groups := a.OptionGroups()
-	stopProbedAgent(reg.Provider, a)
-	return groups, nil
-}
-
-func stopProbedAgent(provider leapmuxv1.AgentProvider, a Agent) {
-	a.Stop()
-	waited := make(chan struct{})
-	go func() {
-		defer close(waited)
-		_ = a.Wait()
-	}()
-	timer := time.NewTimer(catalogProbeStopWait)
-	defer timer.Stop()
-	select {
-	case <-waited:
-	case <-timer.C:
-		slog.Warn("catalog probe process teardown exceeded grace wait; reaping in background", "provider", provider)
-	}
+	return reg.ProbeCatalog(ctx, opts)
 }
 
 func cloneCatalogProbeGroups(groups []*leapmuxv1.AvailableOptionGroup) []*leapmuxv1.AvailableOptionGroup {
@@ -204,173 +177,61 @@ func NewProbeProviderServices() ProviderServices {
 }
 
 type probeSink struct {
-	queue *OutputQueue
+	NopServiceFacets
+	queue    *OutputQueue
+	mu       sync.Mutex
+	children map[string]*probeSink
 }
 
 var _ ServiceFacets = (*probeSink)(nil)
 
 func (s *probeSink) OutputQueue() *OutputQueue { return s.queue }
-func (*probeSink) CaptureSteerReport(int, SteerOutcome) func() error {
-	return func() error { return nil }
-}
-func (*probeSink) CaptureSteerResolution(SteerResolution) func() error {
-	return func() error { return nil }
-}
-func (*probeSink) CaptureBackgroundTaskExit(bool) func() error     { return nil }
-func (*probeSink) CaptureBackgroundTaskStartFailure() func() error { return nil }
 
-func (*probeSink) ReportSteersEchoed(int)    {}
-func (*probeSink) ReportSteersDropped(int)   {}
-func (*probeSink) ReportSteersUncertain(int) {}
-
-func (*probeSink) ReserveTranscriptOutput(*OutputQueue, ...OutputWrite) ([]*OutputTicket, error) {
-	return nil, nil
-}
-func (*probeSink) ValidateTranscriptOutput(*OutputTicket) error           { return nil }
-func (*probeSink) PersistWorkerNotification(MessageContent) (bool, error) { return false, nil }
-func (*probeSink) CaptureMessage(content MessageContent, _ SpanInfo) MessageContent {
-	return content
-}
-func (*probeSink) TranscriptScopeFor(CapturedTranscript) (TranscriptScope, error) {
-	return &probeTranscriptScope{}, nil
-}
-func (*probeSink) HistoricalTranscriptScopeFor(CapturedTranscript) (TranscriptScope, error) {
-	return &probeTranscriptScope{}, nil
-}
-func (*probeSink) ReadMessageByIdempotencyKey(string, string) (*StoredMessage, error) {
-	return nil, nil
-}
-func (*probeSink) RetractMessagesByIdempotencyKey(MessageContent, []string) error { return nil }
-func (*probeSink) IsMessageRetracted(MessageContent, string) (bool, error)        { return false, nil }
-func (*probeSink) ReadToolRequest(string) (*StoredMessage, error)                 { return nil, nil }
-func (*probeSink) ReadToolResult(string) (*StoredMessage, error)                  { return nil, nil }
-func (*probeSink) ReadToolResultBySeq(int64) (*StoredMessage, error)              { return nil, nil }
-func (*probeSink) ReadToolResultForSession(string, string) (*StoredMessage, error) {
-	return nil, nil
-}
-func (*probeSink) PersistMessage(leapmuxv1.MessageSource, MessageContent, SpanInfo) error {
-	return nil
-}
-func (*probeSink) EnrichMessage(MessageEnrichment) (bool, error) { return false, nil }
-func (*probeSink) PersistNotification(leapmuxv1.MessageSource, MessageContent) (bool, error) {
-	return false, nil
-}
-func (*probeSink) PersistTurnEnd(MessageContent, SpanInfo) error            { return nil }
-func (*probeSink) PersistTurnEndUnpublished(MessageContent, SpanInfo) error { return nil }
-
-func (*probeSink) BindNativeInputTurn(NativeInputReceipt, string) error { return nil }
-func (*probeSink) RetireNativeInputTurn(NativeInputReceipt, leapmuxv1.AgentInputTurnOutcome) error {
-	return nil
-}
-func (*probeSink) PublishNativeReplyTurn(NativeReplyTurn) error     { return nil }
-func (*probeSink) SetNativeControlInputs(NativeControlInputs) error { return nil }
-func (*probeSink) SetTurnState(TurnState, uint64)                   {}
-func (*probeSink) RequeueDroppedInput(SteerRequest) error           { return nil }
-
-func (*probeSink) OpenSpan(string, string)               {}
-func (*probeSink) CloseSpan(string)                      {}
-func (*probeSink) ResetSpans()                           {}
-func (*probeSink) SetSpanType(string, string)            {}
-func (*probeSink) GetSpanType(string) string             { return "" }
-func (*probeSink) ReserveSpanColor(string, string) int32 { return 0 }
-
-func (*probeSink) ReportProgress(ProgressUpdate) {}
-
-func (*probeSink) PublishControlRequest(ControlRequest) error  { return ErrCatalogProbeControlRefused }
-func (*probeSink) CancelControlRequest(string)                 {}
-func (*probeSink) CancelControlRequestInstance(string, string) {}
-
-func (*probeSink) SessionObservationWriterFor(CapturedTranscript) (CapturedSessionObservationWriter, error) {
-	return probeSessionObservationWriter{}, nil
-}
-func (*probeSink) MessageSessionID() string                                { return "" }
-func (*probeSink) UpdateSessionID(string)                                  {}
-func (*probeSink) UpdateSessionHandle(string)                              {}
-func (*probeSink) BindChildSessionID(string) error                         { return nil }
-func (*probeSink) AdoptNativeSession(string)                               {}
-func (*probeSink) UpdatePermissionMode(string)                             {}
-func (*probeSink) NotifyPermissionModeChanged(string, string)              {}
-func (*probeSink) PersistSettingsRefresh(optionmap.Map)                    {}
-func (*probeSink) BroadcastStatusActive(string)                            {}
-func (*probeSink) BroadcastSessionInfo(map[string]interface{})             {}
-func (*probeSink) PublishInputProcessState()                               {}
-func (*probeSink) PersistLeapMuxNotification(map[string]interface{})       {}
-func (*probeSink) PersistSubagentReport(SubagentReportWrite) (bool, error) { return false, nil }
-func (*probeSink) PersistChildSubagentReport(ChildSubagentReportWrite) (bool, error) {
-	return false, nil
+func (s *probeSink) TranscriptScopeFor(CapturedTranscript) (TranscriptScope, error) {
+	return &probeTranscriptScope{sink: s}, nil
 }
 
-func (*probeSink) PlanWriterFor(CapturedTranscript) (CapturedPlanWriter, error) {
-	return probePlanWriter{}, nil
-}
-func (*probeSink) StorePlanModeToolUse(string, string)                {}
-func (*probeSink) LoadAndDeletePlanModeToolUse(string) (string, bool) { return "", false }
-func (*probeSink) UpdatePlan([]byte, leapmuxv1.ContentCompression, string) {
+func (s *probeSink) HistoricalTranscriptScopeFor(CapturedTranscript) (TranscriptScope, error) {
+	return &probeTranscriptScope{sink: s}, nil
 }
 
-func (*probeSink) PrepareTodoSnapshot(CapturedTranscript, []todoevents.Item) (CapturedTodoSnapshot, error) {
-	return probeTodoSnapshot{}, nil
-}
+func (*probeSink) PublishControlRequest(ControlRequest) error { return ErrCatalogProbeControlRefused }
 
-func (*probeSink) UpsertGoal(GoalUpdate)                   {}
-func (*probeSink) UpdateGoalStatus(GoalStatus, GoalStatus) {}
-func (*probeSink) ClearGoal(bool)                          {}
-func (*probeSink) PublishGoalCapabilities()                {}
 func (*probeSink) GoalWriterFor(CapturedTranscript) (CapturedGoalWriter, error) {
 	return probeGoalWriter{}, nil
 }
 
-func (*probeSink) ScheduleUsageLimitRetry(time.Time, []byte) {}
-func (*probeSink) ScheduleServerErrorRetry([]byte)           {}
-func (*probeSink) CancelUsageLimitRetry()                    {}
-func (*probeSink) CancelServerErrorRetry()                   {}
-func (s *probeSink) CaptureAutoRetry() AutoRetryWriter       { return s }
+func (s *probeSink) childSink(childID string) ProviderServices {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.children == nil {
+		s.children = make(map[string]*probeSink)
+	}
+	child, ok := s.children[childID]
+	if !ok {
+		child = &probeSink{queue: &OutputQueue{}}
+		s.children[childID] = child
+	}
+	return NewProviderServices(child)
+}
 
-func (s *probeSink) AcquireChildSink(string) ChildSinkLease {
-	child := NewProbeProviderServices()
+func (s *probeSink) AcquireChildSink(childID string) ChildSinkLease {
+	child := s.childSink(childID)
 	return ChildSinkLease{
 		Sink:                  child,
-		CaptureMessage:        func(c MessageContent, _ SpanInfo) MessageContent { return c },
-		RetainTranscriptSpans: func() bool { return false },
+		CaptureMessage:        func(c MessageContent, _ SpanInfo) MessageContent { return c.Clone() },
+		RetainTranscriptSpans: func() bool { return true },
 		Activate:              func() {},
-		Cleanup:               func() bool { return false },
+		Cleanup:               func() bool { return true },
 	}
 }
+
 func (s *probeSink) AcquireChildStateSink(id string) ChildSinkLease { return s.AcquireChildSink(id) }
-func (*probeSink) EnsureChildAgent(ChildAgentSpec) (string, error)  { return "", nil }
-func (*probeSink) ChildSpawnSpan(string) (string, error)            { return "", nil }
-func (*probeSink) ChildSink(string) ProviderServices                { return NewProbeProviderServices() }
-func (*probeSink) PersistChildMessage(string, leapmuxv1.MessageSource, []byte, SpanInfo) error {
-	return nil
-}
-func (*probeSink) PersistChildTurnEnd(string, MessageContent, SpanInfo) error { return nil }
-func (*probeSink) PersistChildPrompt(string, string) error                    { return nil }
-func (*probeSink) PersistChildUserMessage(string, string) error               { return nil }
-func (*probeSink) CleanupChildAgent(string)                                   {}
+func (s *probeSink) ChildSink(childID string) ProviderServices      { return s.childSink(childID) }
 
-func (*probeSink) UpsertBackgroundTask(bgtask.Upsert) error             { return nil }
-func (*probeSink) UpdateBackgroundTaskDescription(string, string) error { return nil }
-func (*probeSink) UpdateBackgroundTaskStatus(string, bgtask.Status, string) error {
-	return nil
+type probeTranscriptScope struct {
+	sink *probeSink
 }
-func (*probeSink) CloseBackgroundTask(string, bgtask.Status) error { return nil }
-func (*probeSink) RenameBackgroundTask(string, string) error       { return nil }
-func (*probeSink) LookupBackgroundTask(string) (string, bgtask.Status, bool, error) {
-	return "", 0, false, nil
-}
-func (*probeSink) LookupChildIdentity(bgtask.RowIdentity) (ChildIdentity, bool, error) {
-	return ChildIdentity{}, false, nil
-}
-func (*probeSink) ReviveBackgroundTask(string) error { return nil }
-func (*probeSink) LookupBackgroundTaskGroupLabel(string) (string, bool, error) {
-	return "", false, nil
-}
-func (*probeSink) RelabelBackgroundTaskGroup(string, string) error { return nil }
-func (*probeSink) ListBackgroundTaskGroupRowKeys(string) ([]string, error) {
-	return nil, nil
-}
-
-type probeTranscriptScope struct{}
 
 func (*probeTranscriptScope) OpenSpan(string, string)               {}
 func (*probeTranscriptScope) CloseSpan(string)                      {}
@@ -378,23 +239,9 @@ func (*probeTranscriptScope) ResetSpans()                           {}
 func (*probeTranscriptScope) SetSpanType(string, string)            {}
 func (*probeTranscriptScope) GetSpanType(string) string             { return "" }
 func (*probeTranscriptScope) ReserveSpanColor(string, string) int32 { return 0 }
-func (*probeTranscriptScope) CaptureTranscript(MessageContent, SpanInfo) (CapturedTranscript, error) {
-	return CapturedTranscript{}, nil
+func (s *probeTranscriptScope) CaptureTranscript(content MessageContent, span SpanInfo) (CapturedTranscript, error) {
+	return CaptureTranscript(s.sink, content, span), nil
 }
-
-type probeSessionObservationWriter struct{}
-
-func (probeSessionObservationWriter) PersistSettingsRefresh(optionmap.Map)           {}
-func (probeSessionObservationWriter) PublishSessionInfo(map[string]interface{}) bool { return false }
-func (probeSessionObservationWriter) Retire()                                        {}
-
-type probePlanWriter struct{}
-
-func (probePlanWriter) UpdatePlan([]byte, leapmuxv1.ContentCompression, string) error { return nil }
-
-type probeTodoSnapshot struct{}
-
-func (probeTodoSnapshot) Persist() (bool, error) { return false, nil }
 
 type probeGoalWriter struct{}
 

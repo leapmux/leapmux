@@ -241,7 +241,11 @@ func recordProviderOptionCatalog(ctx context.Context, queries *db.Queries, regis
 		return
 	}
 	sanitized := registry.SanitizeProviderOptionCatalog(provider, groups)
-	if len(sanitized) == 0 {
+	persistSanitizedProviderOptionCatalog(ctx, queries, provider, sanitized)
+}
+
+func persistSanitizedProviderOptionCatalog(ctx context.Context, queries *db.Queries, provider leapmuxv1.AgentProvider, sanitized []*leapmuxv1.AvailableOptionGroup) {
+	if queries == nil || provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || len(sanitized) == 0 {
 		return
 	}
 	catalog, err := marshalOptionGroups(sanitized)
@@ -257,4 +261,22 @@ func recordProviderOptionCatalog(ctx context.Context, queries *db.Queries, regis
 	}); err != nil {
 		slog.Warn("failed to persist provider option-group catalog", "provider", provider, "error", err)
 	}
+}
+
+func loadCachedProviderOptionCatalogs(ctx context.Context, queries *db.Queries) map[leapmuxv1.AgentProvider][]*leapmuxv1.AvailableOptionGroup {
+	cached := map[leapmuxv1.AgentProvider][]*leapmuxv1.AvailableOptionGroup{}
+	if queries == nil {
+		return cached
+	}
+	rows, err := queries.ListProviderOptionCatalogs(ctx)
+	if err != nil {
+		slog.Warn("failed to load cached provider option catalogs; falling back to static defaults", "error", err)
+		return cached
+	}
+	for _, row := range rows {
+		if groups := parseOptionGroups(row.OptionGroups); len(groups) > 0 {
+			cached[row.AgentProvider] = groups
+		}
+	}
+	return cached
 }

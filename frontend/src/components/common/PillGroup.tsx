@@ -28,8 +28,12 @@ interface SelectionMetrics {
   right: number
 }
 
+function isIconOnlyPill(icon: LucideIcon | undefined, showLabel: boolean | undefined): boolean {
+  return icon !== undefined && showLabel !== true
+}
+
 /** The content shared by a radio and its selection-overlay copy. */
-const PillOptionContent: Component<Pick<PillOptionSpec<unknown>, 'label' | 'icon' | 'showLabel'>> = props => (
+const PillOptionContent: Component<{ label: string, icon?: LucideIcon | undefined, showLabel?: boolean | undefined }> = props => (
   <Show when={props.icon} fallback={props.label}>
     {icon => (
       <>
@@ -50,15 +54,15 @@ function PillOption(props: {
   separated: boolean
   small: boolean
   label: string
-  icon?: LucideIcon
-  showLabel?: boolean
+  icon?: LucideIcon | undefined
+  showLabel?: boolean | undefined
   onClick: () => void
   onFocus: () => void
   ref: (element: HTMLButtonElement) => void
 }) {
   const optionRefused = () => props.state.kind === 'option-refused'
   const groupRefused = () => props.state.kind === 'group-refused'
-  const iconOnly = () => props.icon !== undefined && props.showLabel !== true
+  const iconOnly = () => isIconOnlyPill(props.icon, props.showLabel)
   /**
    * What the tooltip says: the reason this option refuses selection, else the
    * option's own name.
@@ -119,12 +123,8 @@ function PillOption(props: {
     >
       <PillOptionContent
         label={props.label}
-        {...(props.icon !== undefined
-          ? { icon: props.icon }
-          : {})}
-        {...(props.showLabel !== undefined
-          ? { showLabel: props.showLabel }
-          : {})}
+        icon={props.icon}
+        showLabel={props.showLabel}
       />
     </button>
   )
@@ -447,18 +447,14 @@ export function PillGroup<K>(props: {
                         classList={{
                           [styles.pillOptionSeparated]: index() > 0,
                           [styles.pillOptionSmall]: props.small === true,
-                          [styles.pillOptionSmallIcon]: props.small === true && option().icon !== undefined && option().showLabel !== true,
+                          [styles.pillOptionSmallIcon]: props.small === true && isIconOnlyPill(option().icon, option().showLabel),
                         }}
                         data-label={option().label}
                       >
                         <PillOptionContent
                           label={option().label}
-                          {...(option().icon !== undefined
-                            ? { icon: option().icon }
-                            : {})}
-                          {...(option().showLabel !== undefined
-                            ? { showLabel: option().showLabel }
-                            : {})}
+                          icon={option().icon}
+                          showLabel={option().showLabel}
                         />
                       </span>
                     )}
@@ -482,12 +478,8 @@ export function PillGroup<K>(props: {
                 separated={index() > 0}
                 small={props.small === true}
                 label={option().label}
-                {...(option().icon !== undefined
-                  ? { icon: option().icon }
-                  : {})}
-                {...(option().showLabel !== undefined
-                  ? { showLabel: option().showLabel }
-                  : {})}
+                icon={option().icon}
+                showLabel={option().showLabel}
                 onClick={() => select(key)}
                 onFocus={() => setFocusedKey({ value: key })}
                 ref={(element) => {

@@ -30,9 +30,16 @@ export function headerTitleClips(box: HTMLElement): boolean {
   if (box.scrollWidth > box.clientWidth + 0.5 || box.scrollHeight > box.clientHeight + 1)
     return true
   for (const part of box.querySelectorAll<HTMLElement>('*')) {
-    // An inline box has no client width of its own, and no clip either.
-    if (part.clientWidth > 0 && part.scrollWidth > part.clientWidth + 0.5)
-      return true
+    // An inline box has no client width of its own, and no clip either. A
+    // clipping flex child (such as `<PathTail>`'s `.pathTailPrefix`) can shrink
+    // all the way to `clientWidth === 0` while still hiding text (`scrollWidth > 0`).
+    if (part.scrollWidth > part.clientWidth + 0.5) {
+      if (part.clientWidth > 0)
+        return true
+      const overflowX = getComputedStyle(part).overflowX
+      if (overflowX === 'clip' || overflowX === 'hidden' || overflowX === 'scroll' || overflowX === 'auto')
+        return true
+    }
   }
   return false
 }

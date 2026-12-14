@@ -1,10 +1,24 @@
-import type { JSX } from 'solid-js'
+import type { Component, JSX } from 'solid-js'
 import type { ToolRowView } from './renderer'
 import { For } from 'solid-js'
 import { PathTail } from '~/components/common/PathTail'
 import { relativizePath } from '~/lib/paths'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { toolInputCode, toolInputPath, toolInputSummary, toolInputText } from '../../toolStyles.css'
+
+/** Relativized tool-header file path with prefix-first truncation and full-path hover tooltip. */
+export const ToolPath: Component<{
+  path: string
+  cwd?: string | undefined
+  homeDir?: string | undefined
+}> = props => (
+  <PathTail
+    path={relativizePath(props.path, props.cwd, props.homeDir)}
+    class={toolInputPath}
+    mutedPrefix
+    tooltip={props.path}
+  />
+)
 
 export function renderReadTitle(path?: string, offset?: number, limit?: number, cwd?: string, homeDir?: string): JSX.Element | null {
   if (!path)
@@ -25,7 +39,7 @@ export function renderReadTitle(path?: string, offset?: number, limit?: number, 
       : ''
   return (
     <>
-      <PathTail path={relativizePath(path, cwd, homeDir)} class={toolInputPath} mutedPrefix tooltip={path} />
+      <ToolPath path={path} cwd={cwd} homeDir={homeDir} />
       <span class={toolInputText}>{rangeStr}</span>
     </>
   )
@@ -41,7 +55,7 @@ export function renderSearchTitle(pattern?: string, path?: string, cwd?: string,
         ? (
             <>
               {' '}
-              <PathTail path={relativizePath(path, cwd, homeDir)} class={toolInputPath} mutedPrefix tooltip={path} />
+              <ToolPath path={path} cwd={cwd} homeDir={homeDir} />
             </>
           )
         : null}

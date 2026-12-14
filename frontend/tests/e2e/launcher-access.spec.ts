@@ -10,7 +10,7 @@ import { holdWorkerReplies } from './helpers/holdWorkerReplies'
 import { withExtraClients } from './helpers/multiClient'
 import { applySimulatedSafeArea } from './helpers/safeArea'
 import { activeXterm } from './helpers/terminal'
-import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, expandWorkspaceRow, loginViaToken, openAgentLauncher, openWorkspace, PLATFORM_MOD, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceChildren, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, expandWorkspaceRow, loginViaToken, openAgentLauncher, openWorkspace, PLATFORM_MOD, selectScratchFolder, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceChildren, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
 
@@ -39,10 +39,7 @@ for (const colorScheme of ['dark', 'light'] as const) {
     await expect(draft).toHaveCount(1)
     await draft.getByRole('tab', { selected: true }).press('Enter')
     await expect(prompt).toHaveText('한국어')
-    const scratchBtn = launcher.getByRole('button', { name: 'Use Scratch folder', exact: true })
-    if (!await scratchBtn.isVisible())
-      await launcher.getByTestId('choose-primary').click()
-    await scratchBtn.click()
+    await selectScratchFolder(launcher)
 
     const send = launcher.getByTestId('launch-agent')
     await expect(send).toBeEnabled()
@@ -341,10 +338,7 @@ test('sends an Agent launch by keyboard and retries its lost Worker reply inside
     const launcher = visibleLauncher(owner)
     await launcher.getByTestId('launcher-model-picker-trigger').press('Enter')
     await owner.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).press('Enter')
-    const scratchBtn = launcher.getByRole('button', { name: 'Use Scratch folder', exact: true })
-    if (!await scratchBtn.isVisible())
-      await launcher.getByTestId('choose-primary').click()
-    await scratchBtn.press('Enter')
+    await selectScratchFolder(launcher, { viaKeyboard: true })
     await modelScript.queue({ text: 'One keyboard launch received.' })
     const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
     await prompt.focus()

@@ -39,6 +39,10 @@ Press [[cmd:app.newWorkspaceDialog]] for New Workspace; `Esc` dismisses search, 
 Jump to tile tabs with [[cmd:app.switchToTab1]]–[[cmd:app.switchToTab9]], or cycle tabs with [[cmd:app.previousTab]] and [[cmd:app.nextTab]].
 {{< /tip-of-the-day >}}
 
+{{< tip-of-the-day >}}
+Press [[cmd:app.refreshNewTab]] on the New Tab view to refresh Workers, the selected agent's models, shells, Git branches, and the Files sidebar.
+{{< /tip-of-the-day >}}
+
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
 | New Agent | `⌘N` | `Ctrl+N` | Opens directly in a known tab context. Otherwise shows the Agent launcher. |
@@ -48,6 +52,7 @@ Jump to tile tabs with [[cmd:app.switchToTab1]]–[[cmd:app.switchToTab9]], or c
 | Configure Agent Tab | `⇧⌘N` | `Ctrl+Shift+N` | Shows the Agent launcher (or switches an open draft to Agent mode). |
 | Configure Terminal Tab | `⇧⌘T` | `Ctrl+Shift+T` | Shows the Terminal launcher (or switches an open draft to Terminal mode). |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Shows the Browser launcher (or switches an open draft to Browser mode). |
+| Refresh New Tab | `⌘R` or `F5` | `Ctrl+R` or `F5` | Refreshes Workers, providers, the selected provider's models, shells, Git info, and the Files sidebar while a New Tab draft is active (outside browsers, and outside focused terminals on Windows and Linux). |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Pops the active tab into a floating window, or docks a focused floating tab back into the main canvas. |
 | Switch to Tab 1–9 | `⌘1`–`⌘9` or `⌥1`–`⌥9` | `Ctrl+1`–`Ctrl+9` or `Alt+1`–`Alt+9` | Selects the Nth visible tab in the focused tile. |
 | Previous Tab | `⌘[` or `⌘PageUp` | `Ctrl+[` or `Ctrl+PageUp` | Wraps through tabs in the focused tile. |
@@ -71,7 +76,7 @@ Without an active workspace, Agent, Terminal, and Browser shortcuts switch the w
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| Refresh Directory Tree | `⌘R` or `F5` | `Ctrl+R` or `F5` | Reloads git status and directory listings in the Files sidebar. |
+| Refresh Directory Tree | `⌘R` or `F5` | `Ctrl+R` or `F5` | Reloads git status and directory listings in the Files sidebar (outside browsers, and outside focused terminals on Windows and Linux; runs **Refresh New Tab** while a New Tab draft is active). |
 | Toggle Hidden Files | `⇧⌘H` | `Ctrl+Shift+H` | Shows or hides dotfiles in the Files sidebar. |
 
 ### Chat & input queue
@@ -205,7 +210,7 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 ]
 ```
 
-**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`), `draftActive`, `hasUndoableDraftDiscard`, `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
+**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`), `draftTabActive`, `launcherExpandable`, `hasUndoableDraftDiscard`, `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
 
 **Bindable workspace command IDs:**
 
@@ -214,7 +219,7 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 | `app.newAgent`, `app.newTerminal`, `app.closeActiveTab`, `app.undoDraftDiscard` | New Agent, New Terminal, Close Active Tab, Undo Discarded Draft |
 | `app.configureAgentTab`, `app.configureTerminalTab`, `app.configureBrowserTab`, `app.newWorkspaceDialog` | Configure Agent / Terminal / Browser Tab, New Workspace Dialog |
 | `app.toggleFloatingTab`, `app.toggleLauncherFullView`, `app.openPreferences`, `app.openInExternalApp` | Toggle Floating Tab, Toggle Launcher Full View, Open Preferences, Open in External App |
-| `app.refreshDirectoryTree`, `app.toggleHiddenFiles` | Refresh Directory Tree, Toggle Hidden Files |
+| `app.refreshNewTab`, `app.refreshDirectoryTree`, `app.toggleHiddenFiles` | Refresh New Tab, Refresh Directory Tree, Toggle Hidden Files |
 | `app.switchToTab1` … `app.switchToTab9` | Switch to Tab 1–9 |
 | `app.previousTab`, `app.nextTab` | Previous / Next Tab |
 | `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` | Scroll Active Tab Up / Down One Page |

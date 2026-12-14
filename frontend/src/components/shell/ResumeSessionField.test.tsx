@@ -41,6 +41,7 @@ interface FieldOverrides {
   // override (fall back to CLAUDE_CODE); the `in` check in renderField below
   // tells the two apart.
   agentProvider?: AgentProvider | undefined
+  refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
 }
 
 // Each prop is passed explicitly rather than spread. Solid's `mergeProps`
@@ -58,6 +59,7 @@ function renderField(overrides: FieldOverrides = {}) {
       workerId={overrides.workerId ?? 'w-1'}
       workingDir={overrides.workingDir ?? '/repo'}
       agentProvider={provider}
+      refreshRef={overrides.refreshRef}
     />
   ))
   return { state }
@@ -437,5 +439,29 @@ describe('ResumeSessionField', () => {
     expect(describedBy).toBe(RESUME_SESSION_ERROR_ID)
     // The id must resolve to the live message, not merely be present.
     expect(document.getElementById(describedBy!)?.textContent).toBe(state.error())
+  })
+
+  it('re-fetches sessions via refreshRef when source is complete and skips when incomplete', async () => {
+    listAgentSessions.mockResolvedValue(response('ses_a'))
+    let refresh: (() => Promise<void>) | undefined
+    renderField({
+      refreshRef: (fn) => { refresh = fn },
+    })
+    await flush()
+    expect(listAgentSessions).toHaveBeenCalledTimes(1)
+
+    await refresh?.()
+    expect(listAgentSessions).toHaveBeenCalledTimes(2)
+
+    cleanup()
+    listAgentSessions.mockClear()
+    const incompleteRef: { fn?: (() => Promise<void>) | undefined } = {}
+    renderField({
+      agentProvider: undefined,
+      refreshRef: (fn) => { incompleteRef.fn = fn },
+    })
+    await flush()
+    await incompleteRef.fn?.()
+    expect(listAgentSessions).not.toHaveBeenCalled()
   })
 })

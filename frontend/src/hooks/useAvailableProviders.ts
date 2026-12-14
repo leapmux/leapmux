@@ -12,25 +12,51 @@ interface WorkerProviders {
   request: AbortController | undefined
 }
 
+interface CatalogRefreshRequest {
+  controller: AbortController
+  promise: Promise<void>
+}
+
+interface CatalogOverlay {
+  seq: number
+  record: AvailableAgentProvider
+}
+
 function catalogRefreshKey(workerId: string, provider: AgentProvider): string {
   return `${workerId}:${provider}`
+}
+
+function mergeProviderRecord(
+  records: readonly AvailableAgentProvider[],
+  updated: AvailableAgentProvider,
+): AvailableAgentProvider[] {
+  const idx = records.findIndex(item => item.provider === updated.provider)
+  if (idx >= 0) {
+    return records.map((item, i) => (i === idx
+      ? updated
+      : item))
+  }
+  return [...records, updated]
 }
 
 /** Share the latest successful answer and the current request for each worker. */
 export function createAvailableProvidersStore() {
   const [workers, setWorkers] = createStore<Record<string, WorkerProviders | undefined>>({})
   const [refreshingCatalogs, setRefreshingCatalogs] = createStore<Record<string, boolean | undefined>>({})
-  const catalogControllers = new Map<string, AbortController>()
+  const catalogRequests = new Map<string, CatalogRefreshRequest>()
+  const catalogOverlays = new Map<string, Map<AgentProvider, CatalogOverlay>>()
   const observers = new Map<string, number>()
+  let seq = 0
   let disposed = false
 
   onCleanup(() => {
     disposed = true
     for (const worker of Object.values(workers))
       worker?.request?.abort()
-    for (const controller of catalogControllers.values())
-      controller.abort()
-    catalogControllers.clear()
+    for (const entry of catalogRequests.values())
+      entry.controller.abort()
+    catalogRequests.clear()
+    catalogOverlays.clear()
     observers.clear()
   })
 
@@ -39,14 +65,14 @@ export function createAvailableProvidersStore() {
       return
 
     const previous = untrack(() => workers[workerId])
-    const records = previous?.records
     if (previous?.request) {
       if (!refresh)
         return
       previous.request.abort()
     }
+    const scanSeq = ++seq
     const request = new AbortController()
-    setWorkers(workerId, { records, request })
+    setWorkers(workerId, { records: previous?.records, request })
 
     let discovered: AvailableAgentProvider[]
     try {
@@ -54,61 +80,90 @@ export function createAvailableProvidersStore() {
       discovered = response.providers
     }
     catch (error) {
-      if (!request.signal.aborted) {
-        setWorkers(workerId, { records, request: undefined })
+      if (!request.signal.aborted && !disposed) {
+        // Clear only the in-flight request handle so concurrent catalog
+        // refreshes that completed while `scan` was running are preserved.
+        setWorkers(workerId, 'request', undefined)
         showWarnToastUnlessDisconnected('Failed to load available agent providers', error)
       }
       return
     }
 
-    if (!request.signal.aborted)
-      setWorkers(workerId, { records: discovered, request: undefined })
+    if (request.signal.aborted || disposed)
+      return
+
+    // Overlay any per-provider catalog refresh that finished after this scan
+    // started, and prune older overlays now superseded by this scan.
+    let merged = discovered
+    const overlays = catalogOverlays.get(workerId)
+    if (overlays) {
+      for (const [provider, overlay] of overlays) {
+        if (overlay.seq > scanSeq)
+          merged = mergeProviderRecord(merged, overlay.record)
+        else
+          overlays.delete(provider)
+      }
+      if (overlays.size === 0)
+        catalogOverlays.delete(workerId)
+    }
+    setWorkers(workerId, { records: merged, request: undefined })
   }
 
-  const refreshProviderCatalog = async (workerId: string, provider: AgentProvider): Promise<void> => {
+  const refreshProviderCatalog = (workerId: string, provider: AgentProvider): Promise<void> => {
     if (!workerId || disposed)
-      return
+      return Promise.resolve()
     const key = catalogRefreshKey(workerId, provider)
-    if (catalogControllers.has(key))
-      return
+    const inFlight = catalogRequests.get(key)
+    if (inFlight)
+      return inFlight.promise
 
     const controller = new AbortController()
-    catalogControllers.set(key, controller)
-    setRefreshingCatalogs(key, true)
-
-    try {
-      const response = await workerAgent.refreshProviderOptionCatalog(
-        workerId,
-        { provider },
-        { signal: controller.signal, waitWhileConnected: true, retryUnavailable: false },
-      )
-      const updated = response.provider
-      if (controller.signal.aborted || disposed || !updated)
-        return
-      const current = untrack(() => workers[workerId])
-      const existing = current?.records ?? []
-      const idx = existing.findIndex(item => item.provider === updated.provider)
-      const nextRecords = idx >= 0
-        ? existing.map((item, i) => (i === idx
-            ? updated
-            : item))
-        : [...existing, updated]
-      setWorkers(workerId, { records: nextRecords, request: current?.request })
-    }
-    catch (error) {
-      if (!controller.signal.aborted && !disposed) {
-        showWarnToastUnlessDisconnected(
-          `Failed to refresh ${agentProviderLabel(provider)} models`,
-          error,
+    const promise = (async () => {
+      try {
+        const response = await workerAgent.refreshProviderOptionCatalog(
+          workerId,
+          { provider },
+          { signal: controller.signal, waitWhileConnected: true, retryUnavailable: false },
         )
+        const updated = response.provider
+        if (controller.signal.aborted || disposed || !updated)
+          return
+        const overlaySeq = ++seq
+        let overlays = catalogOverlays.get(workerId)
+        if (!overlays) {
+          overlays = new Map()
+          catalogOverlays.set(workerId, overlays)
+        }
+        overlays.set(updated.provider, { seq: overlaySeq, record: updated })
+
+        const current = untrack(() => workers[workerId])
+        if (current?.records !== undefined) {
+          setWorkers(workerId, 'records', mergeProviderRecord(current.records, updated))
+        }
+        else if (!current?.request) {
+          // Avoid publishing a 1-element list before the full worker scan loads.
+          void scan(workerId, false)
+        }
       }
-    }
-    finally {
-      if (catalogControllers.get(key) === controller)
-        catalogControllers.delete(key)
-      if (!disposed)
-        setRefreshingCatalogs(key, undefined)
-    }
+      catch (error) {
+        if (!controller.signal.aborted && !disposed) {
+          showWarnToastUnlessDisconnected(
+            `Failed to refresh ${agentProviderLabel(provider)} models`,
+            error,
+          )
+        }
+      }
+      finally {
+        if (catalogRequests.get(key)?.controller === controller)
+          catalogRequests.delete(key)
+        if (!disposed)
+          setRefreshingCatalogs(key, undefined)
+      }
+    })()
+
+    catalogRequests.set(key, { controller, promise })
+    setRefreshingCatalogs(key, true)
+    return promise
   }
 
   const observe = (workerId: string): (() => void) => {

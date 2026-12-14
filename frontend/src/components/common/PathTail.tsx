@@ -20,16 +20,15 @@ export interface PathTailProps {
    * clipped when it matches `path`).
    */
   'tooltip'?: string | boolean | undefined
-  /** Explicit override for the tooltip visibility mode. */
-  'tooltipShowWhen'?: 'always' | 'clipped' | undefined
   'data-testid'?: string | undefined
   'data-full-path'?: string | undefined
 }
 
 /**
- * Renders a filesystem path as a shrinkable parent prefix followed by a
- * non-shrinking final segment (`prefix + name === path`). Narrow containers
- * ellipsize the prefix while keeping the filename or folder name visible.
+ * Renders a filesystem path as a shrinkable parent prefix, its separator, and
+ * a non-shrinking final segment (`prefix + sep + name === path`). Narrow
+ * containers ellipsize the prefix while keeping the filename or folder name
+ * visible.
  */
 export const PathTail: Component<PathTailProps> = (props) => {
   const parts = createMemo(() => splitPathTail(props.path))
@@ -38,9 +37,17 @@ export const PathTail: Component<PathTailProps> = (props) => {
     : typeof props.tooltip === 'string'
       ? props.tooltip
       : '')
-  const tooltipShowWhen = () => props.tooltipShowWhen ?? (tooltipText() === props.path
+  const tooltipShowWhen = () => (tooltipText() === props.path
     ? 'clipped'
     : 'always')
+  const nameClass = () => {
+    const classes = [styles.pathTailName]
+    if (parts().sep)
+      classes.push(styles.pathTailNameWithSep)
+    if (props.strongName)
+      classes.push(styles.pathTailNameStrong)
+    return classes.join(' ')
+  }
   const renderSpan = () => (
     <span
       class={props.class
@@ -67,11 +74,7 @@ export const PathTail: Component<PathTailProps> = (props) => {
           {parts().sep}
         </span>
       </Show>
-      <span
-        class={props.strongName
-          ? `${styles.pathTailName} ${styles.pathTailNameStrong}`
-          : styles.pathTailName}
-      >
+      <span class={nameClass()}>
         {parts().name}
       </span>
     </span>

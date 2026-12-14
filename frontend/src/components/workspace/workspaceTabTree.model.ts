@@ -17,7 +17,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { cleanPath, detectFlavor, parentDirectory } from '~/lib/paths'
 import { shallowEqualExcept } from '~/lib/shallowEqual'
 import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
-import { repoGitView } from '~/stores/repoGit'
+import { hasDiffStats, repoGitView } from '~/stores/repoGit'
 import { isSubagentTab, tabKey } from '~/stores/tab.helpers'
 import { isAgentTab, isBrowserTab, isFileTab, isTerminalTab } from '~/stores/tab.types'
 import {
@@ -420,9 +420,9 @@ export function sumDiffStatsFromTabs(tabs: Tab[], store: RepoGitStore): { added:
     const git = repoGitView(t, store)
     if (!git.originUrl && !git.toplevel && !t.gitToplevel)
       continue
-    const { added: a, deleted: d, untracked: u } = git.diffStats
-    if (a === 0 && d === 0 && u === 0)
+    if (!hasDiffStats(git.diffStats))
       continue
+    const { added: a, deleted: d, untracked: u } = git.diffStats
     const key = tabBranchKey(t, store, git)
     if (seen.has(key))
       continue
@@ -784,7 +784,7 @@ export function buildTree(
       let diffUntracked = 0
       for (const node of c.nodes) {
         const stats = repoGitView(node.tab, store).diffStats
-        if (stats.added > 0 || stats.deleted > 0 || stats.untracked > 0) {
+        if (hasDiffStats(stats)) {
           diffAdded = stats.added
           diffDeleted = stats.deleted
           diffUntracked = stats.untracked

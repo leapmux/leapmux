@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/shortcuts/context'
-import { createDraftTabStore } from '~/stores/draftTabs.store'
+import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { BROWSER_PANE_ATTRIBUTE, registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
 import { tabKey } from '~/stores/tab.helpers'
@@ -16,6 +16,7 @@ import { editorApp, fileManagerApp } from '~/test-support/externalAppFixtures'
 import { useShortcuts } from './useShortcuts'
 
 const refreshFileTree = vi.fn()
+const refreshDialogFileTree = vi.fn()
 const toggleHiddenFiles = vi.fn()
 
 const openInExternalAppMock = vi.fn()
@@ -56,6 +57,7 @@ vi.mock('~/components/shell/UserMenuState', () => ({
 }))
 
 vi.mock('~/lib/fileTreeOps', () => ({
+  refreshDialogFileTree: () => refreshDialogFileTree(),
   refreshFileTree: () => refreshFileTree(),
   toggleHiddenFiles: () => toggleHiddenFiles(),
 }))
@@ -64,6 +66,7 @@ afterEach(() => {
   cleanup()
   document.body.innerHTML = ''
   resetCommands()
+  refreshDialogFileTree.mockReset()
   refreshFileTree.mockReset()
   toggleHiddenFiles.mockReset()
   // Reset to a RESOLVED promise, not to undefined: `openInExternalApp` is
@@ -1219,7 +1222,7 @@ describe('useShortcuts', () => {
     expect(close).not.toHaveBeenCalled()
   })
 
-  it('registers $mod+Shift+b (openBrowserDraft) and $mod+Shift+f (toggleLauncherFullView scoped to draftActive)', () => {
+  it('registers $mod+Shift+b (openBrowserDraft) and $mod+Shift+f (toggleLauncherFullView scoped to draftTabActive)', () => {
     const props = makeProps()
     const drafts = createDraftTabStore()
     const realTab = makeTab(TabType.AGENT, { id: 'agent-1', tileId: 'tile-1' })
@@ -1245,8 +1248,8 @@ describe('useShortcuts', () => {
       ? { metaKey: true }
       : { ctrlKey: true }
 
-    // On a real tab, draftActive is false so $mod+Shift+f must NOT claim the chord.
-    expect(getContext('draftActive')).toBe(false)
+    // On a real tab, draftTabActive is false so $mod+Shift+f must NOT claim the chord.
+    expect(getContext('draftTabActive')).toBe(false)
     const onRealTab = new KeyboardEvent('keydown', {
       key: 'F',
       code: 'KeyF',
@@ -1270,9 +1273,9 @@ describe('useShortcuts', () => {
     }))
     expect(props.openBrowserDraft).toHaveBeenCalledOnce()
 
-    // On an explicit draft, draftActive is true and $mod+Shift+f toggles Full View.
+    // On an explicit draft, draftTabActive is true and $mod+Shift+f toggles Full View.
     const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' }, tabs, realTab.id)
-    expect(getContext('draftActive')).toBe(true)
+    expect(getContext('draftTabActive')).toBe(true)
     window.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'F',
       code: 'KeyF',
@@ -1292,8 +1295,165 @@ describe('useShortcuts', () => {
     }))
     expect(launcher.collapse).toHaveBeenCalledWith(draft.id)
 
+    // On a welcome draft (canExpand === false), $mod+Shift+f must not claim the chord.
+    ;(launcher.canExpand as ReturnType<typeof vi.fn>).mockReturnValue(false)
+    expect(getContext('launcherExpandable')).toBe(false)
+    const onNonExpandable = new KeyboardEvent('keydown', {
+      key: 'F',
+      code: 'KeyF',
+      ...mod,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    window.dispatchEvent(onNonExpandable)
+    expect(onNonExpandable.defaultPrevented).toBe(false)
+
     tabs = []
     cleanup()
-    expect(getContext('draftActive')).toBeUndefined()
+    expect(getContext('draftTabActive')).toBeUndefined()
+    expect(getContext('launcherExpandable')).toBeUndefined()
+  })
+
+  it('routes $mod+r and F5 to app.refreshNewTab on draft and welcome tabs, falls back to app.refreshDirectoryTree on real tabs, and yields to focused terminals', () => {
+    const props = makeProps()
+    const drafts = createDraftTabStore()
+    const realTab = makeTab(TabType.AGENT, { id: 'agent-1', tileId: 'tile-1' })
+    let tabs: Tab[] = [realTab]
+    let hasWorkspace = true
+    props.hasActiveWorkspace = () => hasWorkspace
+    props.layoutStore.focusedTileId = () => (hasWorkspace ? 'tile-1' : '')
+    props.view.forTile = () => tabs
+    props.selection.activeKeyForTile = () => (tabs.length
+      ? tabKey(realTab)
+      : null)
+
+    const refresh = vi.fn()
+    const launcher = {
+      drafts,
+      refresh,
+    } as unknown as Launcher
+
+    renderShortcuts({ ...props, launcher })
+    const mod = /mac/i.test(navigator.platform)
+      ? { metaKey: true }
+      : { ctrlKey: true }
+
+    const pressModR = () => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'r',
+        code: 'KeyR',
+        ...mod,
+        bubbles: true,
+        cancelable: true,
+      })
+      window.dispatchEvent(event)
+      return event
+    }
+    const pressF5 = () => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'F5',
+        code: 'F5',
+        bubbles: true,
+        cancelable: true,
+      })
+      window.dispatchEvent(event)
+      return event
+    }
+
+    // Real tab: falls through to app.refreshDirectoryTree.
+    expect(getContext('draftTabActive')).toBe(false)
+    expect(pressModR().defaultPrevented).toBe(true)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(refreshFileTree).toHaveBeenCalledTimes(1)
+
+    // Explicit draft tab: routes both $mod+r and F5 to app.refreshNewTab.
+    const explicit = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' }, tabs, realTab.id)
+    expect(getContext('draftTabActive')).toBe(true)
+    expect(pressModR().defaultPrevented).toBe(true)
+    expect(refresh).toHaveBeenCalledWith(explicit.id)
+    expect(refreshFileTree).toHaveBeenCalledTimes(2)
+    expect(pressF5().defaultPrevented).toBe(true)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(refreshFileTree).toHaveBeenCalledTimes(3)
+
+    // Focused terminal (e.g. Quake terminal over New Tab):
+    // on non-macOS, Ctrl+R yields to shell reverse-history search; on macOS,
+    // Cmd+R stays active so it does not trigger a browser page reload.
+    const xterm = document.createElement('div')
+    xterm.className = 'xterm'
+    const termInput = document.createElement('textarea')
+    xterm.appendChild(termInput)
+    document.body.appendChild(xterm)
+    termInput.focus()
+    try {
+      setContext('platform', 'linux')
+      expect(pressModR().defaultPrevented).toBe(false)
+      expect(pressF5().defaultPrevented).toBe(false)
+      expect(refresh).toHaveBeenCalledTimes(2)
+      expect(refreshFileTree).toHaveBeenCalledTimes(3)
+
+      setContext('platform', 'mac')
+      expect(pressModR().defaultPrevented).toBe(true)
+      expect(refresh).toHaveBeenCalledTimes(3)
+      expect(refreshFileTree).toHaveBeenCalledTimes(4)
+      expect(pressF5().defaultPrevented).toBe(false)
+    }
+    finally {
+      setContext('platform', undefined)
+      xterm.remove()
+    }
+
+    // Implicit empty-tile draft: routes $mod+r to app.refreshNewTab.
+    drafts.remove(explicit.id)
+    tabs = []
+    const implicit = drafts.empty({ workspaceId: 'ws-1', tileId: 'tile-1' })
+    expect(getContext('draftTabActive')).toBe(true)
+    expect(pressModR().defaultPrevented).toBe(true)
+    expect(refresh).toHaveBeenLastCalledWith(implicit.id)
+
+    // No-workspace welcome screen draft: draftTabActive is true and routes $mod+r to welcome draft.
+    hasWorkspace = false
+    const welcome = drafts.empty({ workspaceId: '', tileId: NO_WORKSPACE_TILE_ID })
+    expect(getContext('draftTabActive')).toBe(true)
+    expect(pressModR().defaultPrevented).toBe(true)
+    expect(refresh).toHaveBeenLastCalledWith(welcome.id)
+
+    // Open modal dialog: app.refreshNewTab does not run; app.refreshDirectoryTree blocks browser reload
+    // and refreshes only dialog-scoped file trees rather than the background sidebar.
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+    const refreshCallsBeforeDialog = refresh.mock.calls.length
+    const treeCallsBeforeDialog = refreshFileTree.mock.calls.length
+    const dialogTreeCallsBeforeDialog = refreshDialogFileTree.mock.calls.length
+    try {
+      expect(pressModR().defaultPrevented).toBe(true)
+      expect(refresh).toHaveBeenCalledTimes(refreshCallsBeforeDialog)
+      expect(refreshFileTree).toHaveBeenCalledTimes(treeCallsBeforeDialog)
+      expect(refreshDialogFileTree).toHaveBeenCalledTimes(dialogTreeCallsBeforeDialog + 1)
+    }
+    finally {
+      dialog.remove()
+    }
+
+    // Focused browser viewport: neither app.refreshNewTab nor app.refreshDirectoryTree claims the chord.
+    const viewport = document.createElement('div')
+    viewport.setAttribute('data-browser-viewport', '')
+    const browserInput = document.createElement('input')
+    viewport.appendChild(browserInput)
+    document.body.appendChild(viewport)
+    browserInput.focus()
+    const refreshCallsBeforeBrowser = refresh.mock.calls.length
+    const treeCallsBeforeBrowser = refreshFileTree.mock.calls.length
+    try {
+      expect(pressModR().defaultPrevented).toBe(false)
+      expect(pressF5().defaultPrevented).toBe(false)
+      expect(refresh).toHaveBeenCalledTimes(refreshCallsBeforeBrowser)
+      expect(refreshFileTree).toHaveBeenCalledTimes(treeCallsBeforeBrowser)
+    }
+    finally {
+      viewport.remove()
+    }
   })
 })

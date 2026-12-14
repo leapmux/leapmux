@@ -15,6 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -30,19 +31,51 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.Availab
 	if _, err := providerkit.ResolveLaunch(ctx, opts, Registration()); err != nil {
 		return nil, err
 	}
-	return probeCatalogLocal(opts, os.Getenv), nil
+	getenv := os.Getenv
+	if snapshot, result := launch.ShellEnv(ctx, shellenv.Options{
+		Shell:      opts.Shell,
+		LoginShell: opts.LoginShell,
+		Variables:  []string{"CMD_LOCAL_ONLY", "COMMANDCODE_API_ENV"},
+	}); result == launch.ProbeYes {
+		values := snapshot.Values
+		getenv = func(key string) string { return values[key] }
+	}
+	return probeCatalogLocal(opts, getenv), nil
 }
 
 func probeCatalogLocal(opts agent.Options, getenv func(string) string) []*leapmuxv1.AvailableOptionGroup {
 	home := userHome(agent.StoredSessionQuery{HomeDir: opts.HomeDir})
-	val := getenv("CMD_LOCAL_ONLY")
-	localOnly := val == "1" || val == "true"
+	localOnly := resolveLocalOnly(home, getenv)
 	models := loadModels(home, "", localOnly)
 	var groups []*leapmuxv1.AvailableOptionGroup
 	if len(models) > 0 {
 		groups = providerkit.ModelAndEffortGroups(models, "", "", "Effort", nil)
 	}
 	return append(groups, providerkit.LiveGroup(permissionModeGroup, contracts.CommandCodePermissionModeDefault))
+}
+
+func resolveLocalOnly(home string, getenv func(string) string) bool {
+	if val := getenv("CMD_LOCAL_ONLY"); val == "1" || val == "true" {
+		return true
+	}
+	if home == "" {
+		return false
+	}
+	configFile := "config.json"
+	switch getenv("COMMANDCODE_API_ENV") {
+	case "local":
+		configFile = "config.local.json"
+	case "staging":
+		configFile = "config.staging.json"
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".commandcode", configFile))
+	if err != nil {
+		return false
+	}
+	var cfg struct {
+		LocalOnly bool `json:"localOnly"`
+	}
+	return json.Unmarshal(raw, &cfg) == nil && cfg.LocalOnly
 }
 
 // Start launches the native RPC host and confirms its session before input can arrive.

@@ -95,6 +95,12 @@ func Registry() *agent.Registry {
 	if missing := unregistered(r); len(missing) > 0 {
 		panic(fmt.Sprintf("providers: no registration for %v", missing))
 	}
+	for _, p := range r.Providers() {
+		reg, _ := r.Registration(p)
+		if !reg.StaticCatalogOnly && reg.ProbeCatalog == nil {
+			panic(fmt.Sprintf("providers: %v must set StaticCatalogOnly or ProbeCatalog", p))
+		}
+	}
 	return r
 }
 

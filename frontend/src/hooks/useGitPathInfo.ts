@@ -92,6 +92,8 @@ export interface GitPathInfo {
   info: Accessor<GitInfoFields>
   /** True iff the path resolves to a git repo root or a worktree root. */
   showGitOptions: Accessor<boolean>
+  /** Re-run the Git info probe for the current `(workerId, path)` pair. */
+  refresh: () => Promise<void>
 }
 
 /**
@@ -269,5 +271,6 @@ export function useGitPathInfo(
     loading: fetcher.loading,
     info,
     showGitOptions,
+    refresh: fetch,
   }
 }

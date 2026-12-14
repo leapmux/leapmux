@@ -15,7 +15,7 @@ import { holdWorkerReplies } from './helpers/holdWorkerReplies'
 import { openLocalDraft } from './helpers/localDraft'
 import { withExtraClients } from './helpers/multiClient'
 import { createTestDirectory } from './helpers/runDirectory'
-import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspaceViaUI, expandSidebarSection, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, sendMessage, sidebarSectionHeader, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspaceViaUI, expandSidebarSection, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, selectScratchFolder, sendMessage, sidebarSectionHeader, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
 
 const submitOpsPath = procedureOf(UserCRDT.method.submitOps)
@@ -133,10 +133,7 @@ test('preserves text while a peer archives and unarchives an empty workspace', a
   const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
   await waitForWorker(page)
   await prompt.fill('Keep text through archive')
-  const scratchBtn = launcher.getByRole('button', { name: 'Use Scratch folder', exact: true })
-  if (!await scratchBtn.isVisible())
-    await launcher.getByTestId('choose-primary').click()
-  await scratchBtn.click()
+  await selectScratchFolder(launcher)
   const send = launcher.getByTestId('launch-agent')
   await expect(send).toBeEnabled()
   await withExtraClients(browser, leapmuxServer, 1, async ([peer]) => {
@@ -165,10 +162,7 @@ test('joins an early publication and retries the lost reply with one initial inp
     const panel = visibleLauncher(owner)
     await panel.getByTestId('launcher-model-picker-trigger').click()
     await owner.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
-    const scratchBtn = panel.getByRole('button', { name: 'Use Scratch folder', exact: true })
-    if (!await scratchBtn.isVisible())
-      await panel.getByTestId('choose-primary').click()
-    await scratchBtn.click()
+    await selectScratchFolder(panel)
     await modelScript.queue({ text: 'One launch received.' })
     const prompt = panel.locator('[data-testid="launcher-editor"] .ProseMirror')
     await prompt.fill(modelScript.prompt('Only one initial input.'))
@@ -506,10 +500,7 @@ test('delivers a pre-launch image attachment atomically with the initial message
   const launcher = visibleLauncher(page)
   await launcher.getByTestId('launcher-model-picker-trigger').click()
   await page.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
-  const scratchBtn = launcher.getByRole('button', { name: 'Use Scratch folder', exact: true })
-  if (!await scratchBtn.isVisible())
-    await launcher.getByTestId('choose-primary').click()
-  await scratchBtn.click()
+  await selectScratchFolder(launcher)
 
   // Minimal valid 1x1 PNG buffer.
   const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64')

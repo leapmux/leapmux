@@ -55,11 +55,12 @@ var qwenLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentP
 // of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Directories: agent.DirectorySupport{Fresh: true, Resume: true, NoCommaOrOuterSpace: true},
-		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_QWEN_CODE,
-		Plugin:      qwenProvider{},
-		Start:       Start,
-		Locator:     qwenLocator,
+		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, NoCommaOrOuterSpace: true},
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_QWEN_CODE,
+		Plugin:       qwenProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      qwenLocator,
 		// Qwen lists its models from the user's settings and environment, so the
 		// session is the only source of the catalog.
 		DefaultModels: nil,

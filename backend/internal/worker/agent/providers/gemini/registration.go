@@ -17,6 +17,7 @@ func Registration() agent.Registration {
 		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI,
 		Plugin:       geminiProvider{},
 		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
 		Locator:      launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI]...),
 		OptionGroups: geminiStaticOptionGroups,
 		PermissionPresets: agent.PermissionPresets{

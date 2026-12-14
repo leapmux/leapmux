@@ -108,6 +108,7 @@ function makeGitInfo(overrides: Partial<GitInfoFields> = {}): GitPathInfo {
     loading: () => false,
     info: () => info,
     showGitOptions: () => true,
+    refresh: () => Promise.resolve(),
   }
 }
 
@@ -1378,6 +1379,7 @@ describe('GitOptions attached branch identity', () => {
         info: snapshot,
         loading: () => false,
         showGitOptions: () => true,
+        refresh: () => Promise.resolve(),
       },
       preloadedBranches: () => branches,
       onGitModeChange,
@@ -1642,5 +1644,84 @@ describe('GitOptions automatic base selection', () => {
     wtPanel!.showPopover()
     wtPanel!.hidePopover()
     expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes the active mode via refreshRef and invalidates cached inactive-mode lists', async () => {
+    prepareGitMocks()
+    vi.mocked(workerGit.listGitBranches)
+      .mockResolvedValueOnce({
+        $typeName: 'leapmux.v1.ListGitBranchesResponse',
+        branches: [
+          entry('main'),
+          entry('old-branch'),
+        ],
+        currentBranch: 'main',
+        attachedBranch: 'main',
+      })
+      .mockResolvedValueOnce({
+        $typeName: 'leapmux.v1.ListGitBranchesResponse',
+        branches: [
+          entry('main'),
+          entry('fresh-branch'),
+        ],
+        currentBranch: 'main',
+        attachedBranch: 'main',
+      })
+    vi.mocked(workerGit.listGitWorktrees)
+      .mockResolvedValueOnce({
+        $typeName: 'leapmux.v1.ListGitWorktreesResponse',
+        worktrees: [
+          {
+            $typeName: 'leapmux.v1.GitWorktreeEntry',
+            path: '/repo-wt-1',
+            branch: 'wt-old',
+            isMain: false,
+            locked: false,
+            lockReason: '',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        $typeName: 'leapmux.v1.ListGitWorktreesResponse',
+        worktrees: [
+          {
+            $typeName: 'leapmux.v1.GitWorktreeEntry',
+            path: '/repo-wt-2',
+            branch: 'wt-fresh',
+            isMain: false,
+            locked: false,
+            lockReason: '',
+          },
+        ],
+      })
+
+    const [mode, setMode] = createSignal(GitMode.SwitchBranch)
+    let refresh: (() => Promise<void>) | undefined
+    render(() => (
+      <GitOptions
+        variant="chip"
+        workerId="w1"
+        selectedPath="/repo"
+        gitInfo={makeGitInfo()}
+        gitMode={mode}
+        onGitModeChange={intent => setMode(intent.mode)}
+        refreshRef={(fn) => { refresh = fn }}
+      />
+    ))
+
+    await waitFor(() => expect(workerGit.listGitBranches).toHaveBeenCalledTimes(1))
+    // Switch to existing-worktree so worktrees get cached, then back to switch-branch.
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use existing worktree', hidden: true }))
+    await waitFor(() => expect(workerGit.listGitWorktrees).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Switch to branch', hidden: true }))
+
+    // Refresh while in SwitchBranch refreshes branches immediately and invalidates cached worktrees.
+    await refresh?.()
+    expect(workerGit.listGitBranches).toHaveBeenCalledTimes(2)
+    expect(workerGit.listGitWorktrees).toHaveBeenCalledTimes(1)
+
+    // Returning to UseWorktree fetches fresh worktrees instead of serving the stale cache.
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use existing worktree', hidden: true }))
+    await waitFor(() => expect(workerGit.listGitWorktrees).toHaveBeenCalledTimes(2))
   })
 })

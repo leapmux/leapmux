@@ -71,10 +71,11 @@ var staticOptionGroups = []*leapmuxv1.AvailableOptionGroup{effortGroup, permissi
 // any of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID,
-		Plugin:   droidProvider{},
-		Start:    Start,
-		Locator:  droidLocator,
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID,
+		Plugin:       droidProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      droidLocator,
 		// The running agent reports the models of its BYOK configuration
 		// (catalog.go). The static catalog is empty because a model list would
 		// be Factory's account catalog, which a mock-backed run never reaches.

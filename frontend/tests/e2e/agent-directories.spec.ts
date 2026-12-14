@@ -9,7 +9,7 @@ import { currentNativeAgent, nativeAgentById, selectedAgentTabId } from './helpe
 import { withNativeWorker } from './helpers/nativeWorker'
 import { deliberateWorkingDir } from './helpers/providerWorkingDir'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { branchGroupRow, chooseGitMode, clickBranchMenuItem, expectPrimaryDirectory, openAgentLauncher, openFileInDiffMode, pickMenuOption, setWorkingDir, sidebarLeafIds, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady } from './helpers/ui'
+import { branchGroupRow, chooseGitMode, clickBranchMenuItem, expectPrimaryDirectory, openAgentLauncher, openFileInDiffMode, pickMenuOption, selectScratchFolder, setWorkingDir, sidebarLeafIds, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady } from './helpers/ui'
 import { waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { addWorktree, createGitRepo, git, managedWorktreePath } from './helpers/worktree'
 import { restartWorker, processTest as test } from './process-control-fixtures'
@@ -19,10 +19,7 @@ test('keeps Scratch folders across process restart and reopens the exact saved d
   const openScratch = async () => {
     await waitForActiveTabContext(page)
     const form = await openAgentLauncher(page)
-    const scratchBtn = form.getByRole('button', { name: 'Use Scratch folder', exact: true })
-    if (!await scratchBtn.isVisible())
-      await form.getByTestId('choose-primary').click()
-    await scratchBtn.click()
+    await selectScratchFolder(form)
     const confirm = page.getByRole('dialog', { name: 'Confirm draft change' })
     if (await confirm.isVisible())
       await confirm.getByRole('button', { name: 'Continue' }).click()

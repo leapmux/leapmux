@@ -11,12 +11,14 @@ import { RESUME_SESSION_ERROR_ID, RESUME_SESSION_LABEL } from '~/components/shel
 import { SessionIdInput } from '~/components/shell/SessionIdInput'
 import { SessionSelect, TYPE_A_HANDLE_VALUE } from '~/components/shell/SessionSelect'
 import { useResumableSessions } from '~/hooks/useResumableSessions'
+import { useActionRef } from './launcherHelpers'
 
 interface ResumeSessionFieldProps {
   state: SessionIdState
   workerId: string
   workingDir: string
   agentProvider: AgentProvider | undefined
+  refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
 }
 
 /**
@@ -69,6 +71,11 @@ export const ResumeSessionField: Component<ResumeSessionFieldProps> = (props) =>
   }
 
   const { sessions, loading, settled, refresh } = useResumableSessions(source)
+
+  useActionRef(() => props.refreshRef, async () => {
+    if (source() !== null)
+      await refresh()
+  })
 
   // Set when the user asks for the text box although the menu has options.
   const [typing, setTyping] = createSignal(false)
@@ -156,7 +163,8 @@ export const ResumeSessionField: Component<ResumeSessionFieldProps> = (props) =>
           </Show>
           <RefreshButton
             onClick={() => void refresh()}
-            disabled={loading() || source() === null}
+            loading={loading()}
+            disabled={source() === null}
             title="Refresh sessions"
             data-testid="session-field-refresh"
           />

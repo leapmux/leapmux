@@ -37,6 +37,10 @@ export function refreshFileTree(): void {
   activeOps()?.refresh()
 }
 
+export function refreshDialogFileTree(): void {
+  dialogOpsStack.at(-1)?.refresh()
+}
+
 export function toggleHiddenFiles(): void {
   activeOps()?.toggleHiddenFiles()
 }

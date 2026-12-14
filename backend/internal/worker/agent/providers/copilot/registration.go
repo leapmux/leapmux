@@ -71,10 +71,11 @@ var copilotLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Age
 // before any of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT,
-		Plugin:   copilotProvider{},
-		Start:    Start,
-		Locator:  copilotLocator,
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT,
+		Plugin:       copilotProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      copilotLocator,
 		// The account decides which models exist, so the catalog is read from the
 		// open session rather than declared here.
 		DefaultModels:       nil,

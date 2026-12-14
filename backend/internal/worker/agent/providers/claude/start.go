@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -113,12 +114,58 @@ func claudeAgentEnv(environ []string, loginShell bool) []string {
 	return env
 }
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog spawns Claude Code, sends only the control-protocol `initialize`
+// request to read the live model catalog, output styles, and fast-mode state,
+// and exits without sending permission-mode, flag-settings, or settings-refresh
+// mutations.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	a, cleanup, removeStagedTranscript, err := spawnClaude(ctx, opts, agent.NewProbeProviderServices())
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		cleanup()
+		removeStagedTranscript()
+	}()
+	if err := a.initializeControl(ctx, opts); err != nil {
+		return nil, a.FormatStartupError("", err)
+	}
+	return a.OptionGroups(), nil
+}
 
 // Start spawns Claude Code and completes its control-protocol startup handshake.
 // The output reader delivers native replies while the handshake waits for them.
 // The sink receives parsed output through Agent.HandleOutput.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	a, cleanup, removeStagedTranscript, err := spawnClaude(ctx, opts, sink)
+	if err != nil {
+		return nil, err
+	}
+	// Run the control-protocol startup handshake (initialize -> extract settings ->
+	// permission mode -> apply persisted flag settings -> refresh). On a hard failure
+	// tear down the just-spawned process so no orphan process or goroutine survives.
+	if err := a.runStartupHandshake(ctx, opts); err != nil {
+		cleanup()
+		removeStagedTranscript()
+		return nil, a.FormatStartupError("", err)
+	}
+	// A forked Claude session launched with --resume <src> --fork-session --session-id <new>
+	// does not write <new>.jsonl during initialize; Claude creates the forked transcript only
+	// when turn 1 executes and emits system/init. Skip persisting the unmaterialized UUID here
+	// so pre-turn-1 relaunches keep the fork session origin instead of failing --resume <new>.
+	if !opts.Session.IsFork() {
+		a.sink.UpdateSessionID(a.sessionID)
+	}
+
+	return a, nil
+}
+
+func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (*Agent, func(), func(), error) {
 	agent.TraceStartupPhase(opts.AgentID, "claude_begin")
 	ctx, cancel := context.WithCancel(ctx)
 
@@ -149,12 +196,12 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 	if err := opts.ValidateSessionSource(); err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, err
 	}
 	sessionArgs, activeSessionID, err := claudeSessionArgs(opts.Session)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, err
 	}
 	for _, dir := range opts.AdditionalDirs {
 		baseArgs = append(baseArgs, "--add-dir", dir)
@@ -188,7 +235,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, err
 	}
 	var modelEffortGate *shellwrap.EnvGatedArgs
 	if !thirdPartyFromSettings {
@@ -206,7 +253,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	})
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, err
 	}
 	cmd := prepared.Cmd
 
@@ -241,7 +288,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
 		removeStagedTranscript()
-		return nil, err
+		return nil, nil, nil, err
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
@@ -260,7 +307,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	agent.TraceStartupPhase(opts.AgentID, "before_exec_start")
 	if err := a.StartCmd(); err != nil {
 		removeStagedTranscript()
-		return nil, err
+		return nil, nil, nil, err
 	}
 	agent.TraceStartupPhase(opts.AgentID, "after_exec_start")
 
@@ -280,38 +327,12 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		_ = a.Wait()
 	}
 
-	// Run the control-protocol startup handshake (initialize -> extract settings ->
-	// permission mode -> apply persisted flag settings -> refresh). On a hard failure
-	// tear down the just-spawned process so no orphan process or goroutine survives.
-	if err := a.runStartupHandshake(ctx, opts); err != nil {
-		cleanup()
-		removeStagedTranscript()
-		return nil, a.FormatStartupError("", err)
-	}
-	// A forked Claude session launched with --resume <src> --fork-session --session-id <new>
-	// does not write <new>.jsonl during initialize; Claude creates the forked transcript only
-	// when turn 1 executes and emits system/init. Skip persisting the unmaterialized UUID here
-	// so pre-turn-1 relaunches keep the fork session origin instead of failing --resume <new>.
-	if !opts.Session.IsFork() {
-		a.sink.UpdateSessionID(a.sessionID)
-	}
-
-	return a, nil
+	return a, cleanup, removeStagedTranscript, nil
 }
 
-// runStartupHandshake drives the control-protocol exchange that must complete before
-// Start hands back a usable agent: it sends initialize, captures the model
-// catalog and the other settings the response carries, applies the permission mode and
-// any persisted flag settings, then refreshes the stored settings from the CLI. It
-// returns the phase and cause on a hard failure. Start stops the process before
-// adding diagnostics. Every field write here runs on the Start
-// goroutine before the agent is registered with the manager -- the same lock-free
-// pre-registration window buildStartupFlagSettings documents -- so a bare field write
-// needs no a.Mu. The permission-mode writes still go through their own locked helpers
-// (sendSetPermissionMode, setAutoModeAvailable), because the READER goroutine already
-// runs: HandleOutput delivers the control responses this handshake waits for, and a
-// deferred one reaches claudeCodeHandleControlResponse, which writes the same fields.
-func (a *Agent) runStartupHandshake(ctx context.Context, opts agent.Options) error {
+// initializeControl runs the control-protocol `initialize` exchange and records
+// the model catalog, available output styles, and fast-mode state it reports.
+func (a *Agent) initializeControl(ctx context.Context, opts agent.Options) error {
 	timeout := opts.EffectiveStartupTimeout()
 
 	// Send "initialize" first to establish the Agent SDK control protocol.
@@ -344,6 +365,26 @@ func (a *Agent) runStartupHandshake(ctx context.Context, opts agent.Options) err
 	} else {
 		a.fastMode = FastModeOff
 	}
+	return nil
+}
+
+// runStartupHandshake drives the control-protocol exchange that must complete before
+// Start hands back a usable agent: it sends initialize, captures the model
+// catalog and the other settings the response carries, applies the permission mode and
+// any persisted flag settings, then refreshes the stored settings from the CLI. It
+// returns the phase and cause on a hard failure. Start stops the process before
+// adding diagnostics. Every field write here runs on the Start
+// goroutine before the agent is registered with the manager -- the same lock-free
+// pre-registration window buildStartupFlagSettings documents -- so a bare field write
+// needs no a.Mu. The permission-mode writes still go through their own locked helpers
+// (sendSetPermissionMode, setAutoModeAvailable), because the READER goroutine already
+// runs: HandleOutput delivers the control responses this handshake waits for, and a
+// deferred one reaches claudeCodeHandleControlResponse, which writes the same fields.
+func (a *Agent) runStartupHandshake(ctx context.Context, opts agent.Options) error {
+	if err := a.initializeControl(ctx, opts); err != nil {
+		return err
+	}
+	timeout := opts.EffectiveStartupTimeout()
 
 	agent.TraceStartupPhase(opts.AgentID, "before_permission_mode")
 	// applyStartupPermissionMode records the acknowledged mode as the confirmed one, so

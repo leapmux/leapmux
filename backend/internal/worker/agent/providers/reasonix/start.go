@@ -8,11 +8,37 @@ import (
 	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog runs a Reasonix ACP initialize + session/new handshake to read
+// its live model and option groups without spawning tool-transcript observers
+// or applying startup mode/model mutations.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	registration := Registration()
+	model := registration.DefaultModel()
+	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
+		Registration: registration,
+		ProviderName: "reasonix",
+		BaseArgs:     []string{"acp", "--model", model},
+		NewAgent:     func() *Agent { return &Agent{} },
+		Base:         func(a *Agent) *acp.Base { return &a.Base },
+		Configure: func(_ *Agent, _ agent.ProviderServices) acp.Hooks {
+			return acp.Hooks{
+				InitialModel:    model,
+				ModeChannel:     acp.ModeChannelPermissionMode,
+				EffortAutoValue: reasonixEffortAuto,
+			}
+		},
+	}, contracts.ReasonixModeNormal)
+}
 
 // Start starts a Reasonix ACP agent process and performs the handshake.
 //

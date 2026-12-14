@@ -27,7 +27,7 @@ Every provider supports live chat and streamed tool calls. LeapMux disables buil
 Press [[cmd:app.newAgent]] to launch an agent in the active folder, or [[cmd:app.configureAgentTab]] to pick options first.
 {{< /tip-of-the-day >}}
 
-Click **+** and choose **Agent**, or press `⇧⌘N` / `Ctrl+Shift+N`. The focused tile of an empty workspace — and the welcome screen when no workspace exists — already shows the launcher. Type your opening prompt into the Markdown composer at the top, or attach images and files by clicking the attach button, pasting from the clipboard, or dropping files onto the editor.
+Click **+** and choose **Agent**, or press `⇧⌘N` / `Ctrl+Shift+N`. The focused tile of an empty workspace — and the welcome screen when no workspace exists — already shows the launcher. Type your opening prompt into the Markdown composer, or attach images and files by clicking the attach button, pasting from the clipboard, or dropping files onto the editor.
 
 {{< screenshot src="new-agent-dialog" alt="Agent launcher with a prompt-first Markdown composer, provider/model and option chips, and Worker/folder context bar" caption="Write a first message, tune model and permission options before launch, or open an agent with an empty prompt." >}}
 

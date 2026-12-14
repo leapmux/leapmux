@@ -1,8 +1,11 @@
 import type { AdditionalDirectoryCapability } from './LaunchDirectories'
-import { fireEvent, render, screen, within } from '@solidjs/testing-library'
+import { create } from '@bufbuild/protobuf'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { workerPrivate } from '~/api/workerRpc'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
+import { ListScratchFoldersResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { GitMode } from '~/hooks/useGitModeState'
 import { useWorkerDialog } from '~/hooks/useWorkerDialog'
@@ -599,5 +602,36 @@ describe('LaunchDirectories', () => {
     expect(binding.form.workingDir).toBe('/source-repo')
     expect(binding.form.checkoutPinId).toBe('')
     expect(binding.form.git?.mode ?? GitMode.Current).toBe(GitMode.Current)
+  })
+
+  it('retries failed Scratch inventory loads when refreshScratchRef is called', async () => {
+    using listScratch = vi.spyOn(workerPrivate, 'listScratchFolders')
+      .mockRejectedValueOnce(new Error('worker busy'))
+      .mockResolvedValueOnce(create(ListScratchFoldersResponseSchema, { folders: [] }))
+
+    const launch = testLaunch('agent', 'host', '/work/repo')
+    let refreshScratch: (() => Promise<void>) | undefined
+    render(() => (
+      <LaunchDirectories
+        binding={launch}
+        location={{
+          workerId: () => 'host',
+          setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent
+        additionalDirectoryCapability="supported"
+        refreshScratchRef={(fn) => { refreshScratch = fn }}
+      />
+    ))
+
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Previous Scratch folders', hidden: true }))
+    await waitFor(() => expect(listScratch).toHaveBeenCalledTimes(1))
+
+    // Initial load failed (error set, inventory still undefined); refreshScratchRef must retry it.
+    await refreshScratch?.()
+    expect(listScratch).toHaveBeenCalledTimes(2)
   })
 })

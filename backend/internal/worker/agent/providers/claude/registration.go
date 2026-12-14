@@ -61,6 +61,7 @@ func Registration() agent.Registration {
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		Plugin:        claudeProvider{},
 		Start:         Start,
+		ProbeCatalog:  ProbeCatalog,
 		Locator:       claudeLocator,
 		DefaultModels: claudeCodeAvailableModels,
 		OptionGroups:  claudeStaticOptionGroups,

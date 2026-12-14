@@ -7,6 +7,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 )
@@ -22,7 +23,30 @@ const (
 	junieShareStatisticsEnv = "JUNIE_SHARE_ANONYMOUS_STATISTICS=false"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog runs a Junie ACP initialize + session/new handshake to read live
+// models and option groups without spawning tool-transcript observers or
+// applying startup mode mutations.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
+		Registration: Registration(),
+		ProviderName: "junie",
+		BaseArgs:     junieBaseArgs(opts),
+		PinnedEnv:    []string{junieSkipUpdateEnv, junieShareStatisticsEnv},
+		NewAgent:     func() *Agent { return &Agent{} },
+		Base:         func(a *Agent) *acp.Base { return &a.Base },
+		Configure: func(_ *Agent, _ agent.ProviderServices) acp.Hooks {
+			return acp.Hooks{
+				ModeChannel:       acp.ModeChannelPermissionMode,
+				ModelIDNormalizer: normalizeJunieModelID,
+			}
+		},
+	}, contracts.JunieModeDefault)
+}
 
 // Start starts a Junie ACP process and performs the handshake.
 //

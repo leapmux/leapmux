@@ -216,11 +216,12 @@ export interface WorkingTreeInfo extends WorkingTreeKind {
 
 export interface WorkingTreeRowsProps extends WorkingTreeInfo {
   /**
-   * Render the directory row with prefix-first `<PathTail>` truncation and a
-   * full-path `<Tooltip>`. Enable in dialog bodies; omit inside
-   * `WorkingTreeTooltip` where nested tooltips are unreachable.
+   * Render both the branch name and directory rows on single lines using
+   * prefix-first `<PathTail>` truncation with hover `<Tooltip>`s. Enable in
+   * dialog bodies; omit inside `WorkingTreeTooltip`, where long text must wrap
+   * and nested tooltips are unreachable.
    */
-  truncatePath?: boolean | undefined
+  singleLine?: boolean | undefined
 }
 
 /**
@@ -235,11 +236,12 @@ export interface WorkingTreeRowsProps extends WorkingTreeInfo {
  * checkout. In the main checkout the label is plain `Branch`. The directory
  * is the row below.
  *
- * It renders NO interactive child and NO nested `Tooltip`. Most callers pass it
- * as `Tooltip`'s `content`, and a tooltip's portal sets `pointer-events: none`
- * over everything inside it -- so a button or a nested tooltip there can never
- * be reached. A caller that wants a copy affordance builds its own rows; see
- * `AgentInfoCard`, which keeps its three-column grid for exactly that reason.
+ * By default (`singleLine` omitted), it renders NO interactive child and NO
+ * nested `Tooltip`, because most callers pass it as `Tooltip`'s `content` where
+ * `pointer-events: none` makes nested tooltips unreachable and long values must
+ * wrap. Dialog callers pass `singleLine` to opt into `<PathTail tooltip />`. A
+ * caller that wants a copy affordance builds its own rows; see `AgentInfoCard`,
+ * which keeps its three-column grid for exactly that reason.
  */
 export const WorkingTreeRows: Component<WorkingTreeRowsProps> = props => (
   <div class={styles.rows} data-testid="working-tree-rows">
@@ -250,7 +252,7 @@ export const WorkingTreeRows: Component<WorkingTreeRowsProps> = props => (
           needs no `label`, because the column beside it prints the noun. */}
       <WorkingTreeIcon isWorktree={props.isWorktree} size="xs" />
       <Show
-        when={props.truncatePath}
+        when={props.singleLine}
         fallback={<span class={styles.nameValue} data-testid="working-tree-name">{props.name}</span>}
       >
         <PathTail
@@ -266,7 +268,7 @@ export const WorkingTreeRows: Component<WorkingTreeRowsProps> = props => (
     </span>
     <span class={styles.label}>Directory</span>
     <Show
-      when={props.truncatePath}
+      when={props.singleLine}
       fallback={(
         <span class={styles.pathValue} data-testid="working-tree-directory">
           {tildify(props.directory, props.homeDir, props.flavor)}

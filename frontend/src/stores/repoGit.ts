@@ -8,6 +8,10 @@ export type RepoKey = `${string}\0${string}`
 
 export interface DiffStats { added: number, deleted: number, untracked: number }
 
+export function hasDiffStats(stats: DiffStats | null | undefined): stats is DiffStats {
+  return Boolean(stats && (stats.added > 0 || stats.deleted > 0 || stats.untracked > 0))
+}
+
 const ZERO_DIFF_STATS: DiffStats = { added: 0, deleted: 0, untracked: 0 }
 
 export interface RepoGitState {

@@ -4,11 +4,33 @@ import (
 	"context"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog runs a Gemini CLI ACP initialize + session/new handshake to read
+// live models and option groups without spawning tool-transcript observers.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
+		Registration: Registration(),
+		ProviderName: "gemini",
+		BaseArgs:     []string{"--acp", "--approval-mode", "default"},
+		PinnedEnv:    []string{"GEMINI_CLI_NO_RELAUNCH=1"},
+		NewAgent:     func() *Agent { return &Agent{} },
+		Base:         func(a *Agent) *acp.Base { return &a.Base },
+		Configure: func(_ *Agent, _ agent.ProviderServices) acp.Hooks {
+			return acp.Hooks{
+				ModeChannel: acp.ModeChannelPermissionMode,
+			}
+		},
+	}, contracts.GeminiModeDefault)
+}
 
 // Start opens Gemini CLI's native ACP session and recovers omitted tool records.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {

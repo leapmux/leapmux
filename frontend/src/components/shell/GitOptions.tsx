@@ -27,6 +27,7 @@ import { generateSlug } from '~/lib/wordSlugs'
 import { warningText } from '~/styles/shared.css'
 import * as styles from './GitOptions.css'
 import * as contextCss from './LauncherContextBar.css'
+import { useActionRef } from './launcherHelpers'
 
 const log = createLogger('GitOptions')
 
@@ -60,6 +61,8 @@ interface GitOptionsProps {
    */
   onGitModeChange: (intent: GitModeIntent) => void
   refreshKey?: number
+  /** Imperative async refresh handle that clears inactive caches and awaits active Git fetches. */
+  refreshRef?: ((fn: (() => Promise<void>) | undefined) => void) | undefined
   /**
    * Which git modes to render as selectable radios. Defaults to all five.
    * Pre-seed the parent's intent via `useGitModeState(initial)` to
@@ -405,14 +408,31 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     mode === GitMode.SwitchBranch || mode === GitMode.CreateBranch || mode === GitMode.CreateWorktree
   const modeNeedsWorktrees = (mode: GitMode) => mode === GitMode.UseWorktree
 
-  const refetchForMode = (mode: GitMode) => {
+  const refetchForMode = async (mode: GitMode) => {
+    const tasks: Promise<unknown>[] = []
     if (dirtyWarningCopy(mode) !== null)
-      fetchWorkingTree()
+      tasks.push(fetchWorkingTree())
+    else
+      setWorkingTreeState({ kind: 'unrequested' })
     if (modeNeedsBranches(mode))
-      fetchBranches()
+      tasks.push(fetchBranches())
+    else
+      setInternalBranches([])
     if (modeNeedsWorktrees(mode))
-      fetchWorktrees()
+      tasks.push(fetchWorktrees())
+    else
+      setWorktrees([])
+    await Promise.allSettled(tasks)
   }
+
+  let skipNextRefreshKey = false
+  useActionRef(() => props.refreshRef, () => {
+    skipNextRefreshKey = true
+    queueMicrotask(() => {
+      skipNextRefreshKey = false
+    })
+    return refetchForMode(activeMode())
+  })
 
   // The folder reset selects the default mode before this effect runs.
   // A path dependency could request status with the previous mode while browsing.
@@ -440,7 +460,11 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
 
   // Re-fetch branches/worktrees when the refresh button is clicked.
   createEffect(on(() => props.refreshKey, () => {
-    refetchForMode(activeMode())
+    if (skipNextRefreshKey) {
+      skipNextRefreshKey = false
+      return
+    }
+    void refetchForMode(activeMode())
   }, { defer: true }))
 
   // Re-roll the generated branch name after a background launch so consecutive

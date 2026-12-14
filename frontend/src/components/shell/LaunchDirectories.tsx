@@ -25,6 +25,7 @@ import { splitQuickFolderLabel } from '~/lib/paths'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { DirectorySelector } from './DirectorySelector'
 import * as contextCss from './LauncherContextBar.css'
+import { useActionRef } from './launcherHelpers'
 import * as css from './TabLauncher.css'
 import { loadLaunchDirectory } from './useLauncher'
 
@@ -209,6 +210,7 @@ export const LaunchDirectories: Component<{
   agent?: boolean
   additionalDirectoryCapability?: AdditionalDirectoryCapability
   retryProviderDiscovery?: () => void
+  refreshScratchRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
   onClose?: () => void
 }> = (props) => {
   const [picker, setPicker] = createSignal<'primary' | 'extra'>()
@@ -374,13 +376,17 @@ export const LaunchDirectories: Component<{
     else
       select()
   }
-  const reloadScratchInventory = (closeFirst: boolean) => {
+  const reloadScratchInventory = (closeFirst: boolean): Promise<void> => {
     if (closeFirst)
       closePicker()
     setInventory(undefined)
     setAfterId('')
-    void list()
+    return list()
   }
+  useActionRef(() => props.refreshScratchRef, async () => {
+    if (props.agent && (inventory() !== undefined || error() !== undefined) && props.location.workerId())
+      await reloadScratchInventory(false)
+  })
   const isFolderSelected = (dir: string, pinId = '') => (
     (form().workingDir === dir && (!pinId || !form().checkoutPinId || form().checkoutPinId === pinId))
     || additionalDirs().includes(dir)
@@ -626,11 +632,10 @@ export const LaunchDirectories: Component<{
           </DropdownMenu>
         </Show>
         <Show when={showAddFolder()}>
-          <Tooltip text="Add folder">
+          <Tooltip text="Add folder" ariaLabel>
             <button
               type="button"
               class={contextCss.chipIconAddon}
-              aria-label="Add folder"
               disabled={!canLaunchWithAdditionalDirs(props.additionalDirectoryCapability)}
               onClick={() => pick('extra')}
             >

@@ -227,7 +227,7 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
         isWorktree={props.branch.isWorktree}
         name={props.branch.branchName}
         directory={props.branch.directory}
-        truncatePath
+        singleLine
         {...(props.branch.homeDir !== undefined
           ? { homeDir: props.branch.homeDir }
           : {})}

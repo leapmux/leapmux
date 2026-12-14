@@ -251,6 +251,7 @@ type Registry struct {
 //   - a second Registration for the same Provider;
 //   - a nil Plugin or a nil Start;
 //   - a Locator that states no way, or two ways, to find the program;
+//   - StaticCatalogOnly combined with a non-nil ProbeCatalog;
 //   - FixedPermissionModes without a static permission-mode group;
 //   - a permission preset that validatePermissionPresets refuses;
 //   - a helper with a blank name or a nil HelperFunc;
@@ -301,6 +302,9 @@ func validateRegistration(reg Registration) error {
 	}
 	if !reg.Locator.Valid() {
 		errs = append(errs, errors.New("the Locator states no single way to find the program"))
+	}
+	if reg.StaticCatalogOnly && reg.ProbeCatalog != nil {
+		errs = append(errs, errors.New("StaticCatalogOnly cannot be combined with ProbeCatalog"))
 	}
 	if reg.FixedPermissionModes && optionids.GroupByID(reg.OptionGroups, OptionIDPermissionMode) == nil {
 		errs = append(errs, errors.New("FixedPermissionModes with no static permission-mode group"))

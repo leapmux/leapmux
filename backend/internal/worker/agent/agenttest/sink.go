@@ -2418,21 +2418,16 @@ func (s *Sink) LastAutoCancel() leapmuxv1.AgentInputKind {
 	return s.autoCancels[len(s.autoCancels)-1]
 }
 
-// nop is a no-op implementation of ServiceFacets.
-type nop struct{}
+// nop is a no-op implementation of ServiceFacets for tests.
+type nop struct {
+	agent.NopServiceFacets
+}
 
 var _ agent.ServiceFacets = nop{}
 
 // Nop returns provider services that discard all output.
 func Nop() agent.ProviderServices { return agent.NewProviderServices(nop{}) }
 
-func (nop) PersistMessage(leapmuxv1.MessageSource, agent.MessageContent, agent.SpanInfo) error {
-	return nil
-}
-func (nop) LookupChildIdentity(bgtask.RowIdentity) (agent.ChildIdentity, bool, error) {
-	return agent.ChildIdentity{}, false, nil
-}
-func (nop) EnrichMessage(agent.MessageEnrichment) (bool, error) { return false, nil }
 func (nop) TranscriptScopeFor(agent.CapturedTranscript) (agent.TranscriptScope, error) {
 	return nil, errors.New("the transcript sink has no captured authority")
 }
@@ -2440,119 +2435,35 @@ func (nop) TranscriptScopeFor(agent.CapturedTranscript) (agent.TranscriptScope, 
 func (nop) HistoricalTranscriptScopeFor(agent.CapturedTranscript) (agent.TranscriptScope, error) {
 	return nil, errors.New("the no-op sink has no historical transcript authority")
 }
-func (nop) ReadToolRequest(string) (*agent.StoredMessage, error)                     { return nil, nil }
-func (nop) ReadToolResult(string) (*agent.StoredMessage, error)                      { return nil, nil }
-func (nop) ReadToolResultBySeq(int64) (*agent.StoredMessage, error)                  { return nil, nil }
-func (nop) ReadToolResultForSession(string, string) (*agent.StoredMessage, error)    { return nil, nil }
-func (nop) ReadMessageByIdempotencyKey(string, string) (*agent.StoredMessage, error) { return nil, nil }
-func (nop) RetractMessagesByIdempotencyKey(agent.MessageContent, []string) error {
-	return nil
-}
-func (nop) IsMessageRetracted(agent.MessageContent, string) (bool, error)        { return false, nil }
-func (nop) PersistWorkerNotification(agent.MessageContent) (bool, error)         { return false, nil }
-func (nop) PersistTurnEnd(agent.MessageContent, agent.SpanInfo) error            { return nil }
-func (nop) PersistTurnEndUnpublished(agent.MessageContent, agent.SpanInfo) error { return nil }
-func (nop) SetTurnState(agent.TurnState, uint64)                                 {}
-func (nop) SetNativeControlInputs(agent.NativeControlInputs) error               { return nil }
-func (nop) PublishNativeReplyTurn(agent.NativeReplyTurn) error                   { return nil }
-func (nop) BindNativeInputTurn(agent.NativeInputReceipt, string) error           { return nil }
-func (nop) RetireNativeInputTurn(agent.NativeInputReceipt, leapmuxv1.AgentInputTurnOutcome) error {
-	return nil
-}
-func (nop) RequeueDroppedInput(agent.SteerRequest) error    { return nil }
-func (nop) CaptureBackgroundTaskExit(bool) func() error     { return nil }
-func (nop) CaptureBackgroundTaskStartFailure() func() error { return nil }
-func (nop) OutputQueue() *agent.OutputQueue                 { return nil }
-func (nop) CaptureSteerReport(int, agent.SteerOutcome) func() error {
-	return func() error { return nil }
-}
-func (nop) CaptureSteerResolution(agent.SteerResolution) func() error {
-	return func() error { return nil }
-}
-func (nop) ReportSteersEchoed(int)    {}
-func (nop) ReportSteersUncertain(int) {}
-func (nop) ReportSteersDropped(int)   {}
+
 func (nop) PersistNotification(leapmuxv1.MessageSource, agent.MessageContent) (bool, error) {
 	return true, nil
 }
-func (nop) CaptureMessage(content agent.MessageContent, _ agent.SpanInfo) agent.MessageContent {
-	return content.Clone()
-}
-func (nop) OpenSpan(string, string)                           {}
-func (nop) CloseSpan(string)                                  {}
-func (nop) ResetSpans()                                       {}
-func (nop) SetSpanType(string, string)                        {}
-func (nop) GetSpanType(string) string                         { return "" }
-func (nop) ReserveSpanColor(string, string) int32             { return 0 }
-func (nop) ReportProgress(agent.ProgressUpdate)               {}
-func (nop) PublishControlRequest(agent.ControlRequest) error  { return nil }
-func (nop) CancelControlRequest(string)                       {}
-func (nop) CancelControlRequestInstance(string, string)       {}
-func (nop) MessageSessionID() string                          { return "" }
-func (nop) UpdateSessionID(string)                            {}
-func (nop) UpdateSessionHandle(string)                        {}
-func (nop) BindChildSessionID(string) error                   { return nil }
-func (nop) AdoptNativeSession(string)                         {}
-func (nop) UpdatePermissionMode(string)                       {}
-func (nop) NotifyPermissionModeChanged(string, string)        {}
-func (nop) PersistSettingsRefresh(optionmap.Map)              {}
-func (nop) BroadcastStatusActive(string)                      {}
-func (nop) BroadcastSessionInfo(map[string]interface{})       {}
-func (nop) PublishInputProcessState()                         {}
-func (nop) PersistLeapMuxNotification(map[string]interface{}) {}
+
 func (nop) PersistSubagentReport(write agent.SubagentReportWrite) (bool, error) {
 	payload, err := write.NotificationPayload()
 	return payload != nil, err
 }
+
 func (nop) PersistChildSubagentReport(agent.ChildSubagentReportWrite) (bool, error) { return true, nil }
-func (nop) StorePlanModeToolUse(string, string)                                     {}
-func (nop) LoadAndDeletePlanModeToolUse(string) (string, bool)                      { return "", false }
-func (nop) UpdatePlan([]byte, leapmuxv1.ContentCompression, string)                 {}
-func (nop) UpsertGoal(agent.GoalUpdate)                                             {}
-func (nop) UpdateGoalStatus(agent.GoalStatus, agent.GoalStatus)                     {}
-func (nop) ClearGoal(bool)                                                          {}
-func (nop) PublishGoalCapabilities()                                                {}
+
 func (nop) GoalWriterFor(agent.CapturedTranscript) (agent.CapturedGoalWriter, error) {
 	return nil, errors.New("the nop sink captures no goal authority")
 }
-func (nop) CaptureAutoRetry() agent.AutoRetryWriter               { return nop{} }
-func (nop) ScheduleUsageLimitRetry(time.Time, []byte)             {}
-func (nop) ScheduleServerErrorRetry([]byte)                       {}
-func (nop) CancelUsageLimitRetry()                                {}
-func (nop) CancelServerErrorRetry()                               {}
-func (nop) EnsureChildAgent(agent.ChildAgentSpec) (string, error) { return "", nil }
-func (nop) ChildSpawnSpan(string) (string, error)                 { return "", nil }
-func (nop) ChildSink(string) agent.ProviderServices               { return Nop() }
+
+func (nop) ChildSink(string) agent.ProviderServices { return Nop() }
+
 func (nop) AcquireChildSink(string) agent.ChildSinkLease {
-	return agent.ChildSinkLease{Sink: Nop(), CaptureMessage: func(content agent.MessageContent, _ agent.SpanInfo) agent.MessageContent { return content.Clone() }, Cleanup: func() bool { return true }}
+	return agent.ChildSinkLease{
+		Sink:           Nop(),
+		CaptureMessage: func(content agent.MessageContent, _ agent.SpanInfo) agent.MessageContent { return content.Clone() },
+		Cleanup:        func() bool { return true },
+	}
 }
+
 func (n nop) AcquireChildStateSink(childID string) agent.ChildSinkLease {
 	return n.AcquireChildSink(childID)
 }
-
-func (nop) PersistChildMessage(string, leapmuxv1.MessageSource, []byte, agent.SpanInfo) error {
-	return nil
-}
-func (nop) PersistChildTurnEnd(string, agent.MessageContent, agent.SpanInfo) error { return nil }
-func (nop) PersistChildPrompt(string, string) error                                { return nil }
-func (nop) UpsertBackgroundTask(bgtask.Upsert) error                               { return nil }
-func (nop) UpdateBackgroundTaskStatus(string, bgtask.Status, string) error {
-	return nil
-}
-func (nop) CloseBackgroundTask(string, bgtask.Status) error { return nil }
-func (nop) RenameBackgroundTask(string, string) error       { return nil }
-func (nop) LookupBackgroundTask(string) (string, bgtask.Status, bool, error) {
-	var noStatus bgtask.Status
-	return "", noStatus, false, nil
-}
-func (nop) ReviveBackgroundTask(string) error { return nil }
-func (nop) LookupBackgroundTaskGroupLabel(string) (string, bool, error) {
-	return "", false, nil
-}
-func (nop) RelabelBackgroundTaskGroup(string, string) error         { return nil }
-func (nop) ListBackgroundTaskGroupRowKeys(string) ([]string, error) { return nil, nil }
-func (nop) PersistChildUserMessage(string, string) error            { return nil }
-func (nop) CleanupChildAgent(string)                                {}
 
 // LastSessionInfoValue returns the most recent value recorded for a session-info
 // key, and whether any payload carried it.
@@ -2651,18 +2562,7 @@ func (sink *Sink) ReserveTranscriptOutput(queue *agent.OutputQueue, writes ...ag
 	return queue.Append(writes...), nil
 }
 
-func (nop) ReserveTranscriptOutput(queue *agent.OutputQueue, writes ...agent.OutputWrite) ([]*agent.OutputTicket, error) {
-	if queue == nil {
-		return nil, errors.New("the transcript reservation has no output queue")
-	}
-	return queue.Append(writes...), nil
-}
-
 func (sink *Sink) ValidateTranscriptOutput(ticket *agent.OutputTicket) error {
-	return agent.ValidateTranscriptOutputTicket(ticket)
-}
-
-func (nop) ValidateTranscriptOutput(ticket *agent.OutputTicket) error {
 	return agent.ValidateTranscriptOutputTicket(ticket)
 }
 

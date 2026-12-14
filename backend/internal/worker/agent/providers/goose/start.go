@@ -4,12 +4,35 @@ import (
 	"context"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog runs a Goose ACP initialize + session/new handshake to read its
+// live model and option groups without applying startup mode mutations.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
+		Registration: Registration(),
+		ProviderName: "goose",
+		BaseArgs:     []string{"acp"},
+		NewAgent:     func() *Agent { return &Agent{} },
+		Base:         func(a *Agent) *acp.Base { return &a.Base },
+		Configure: func(_ *Agent, _ agent.ProviderServices) acp.Hooks {
+			return acp.Hooks{
+				ModeChannel:        acp.ModeChannelPermissionMode,
+				PreferredFirstMode: contracts.GooseModeSmartApprove,
+				EffortConfigID:     contracts.GooseConfigThinkingEffort,
+			}
+		},
+	}, contracts.GooseModeAuto)
+}
 
 // Start starts a Goose CLI ACP agent process and performs the handshake.
 //

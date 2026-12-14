@@ -11,14 +11,16 @@ import { BrowserLaunchFields } from './BrowserLaunchFields'
 
 // The names that each Worker's system info states.
 const names = vi.hoisted(() => new Map<string, string>())
-const fetchWorkerInfo = vi.hoisted(() => vi.fn(async (_workerId: string) => null))
+const fetchWorkerInfo = vi.hoisted(() => vi.fn(async (_workerId: string, _opts?: { force?: boolean }) => null))
 const shouldPrefetchOnline = vi.hoisted(() => vi.fn((_workerId: string) => true))
+const resetOnlinePrefetch = vi.hoisted(() => vi.fn())
 vi.mock('~/stores/workerInfo.store', () => ({
   workerInfoStore: {
     fetchWorkerInfo,
     getName: (id: string) => names.get(id) ?? '',
   },
   shouldPrefetchOnline,
+  resetOnlinePrefetch,
 }))
 
 const HOST = 'new-browser-tab-host'
@@ -293,5 +295,94 @@ describe('BrowserLaunchFields', () => {
     setLoaded(true)
     expect(screen.getByTestId('worker-setup-panel')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open' })).toBeNull()
+  })
+
+  it('refreshes workers and force-fetches selected host and network worker info via refreshRef', async () => {
+    resetOnlinePrefetch.mockReset()
+    fetchWorkerInfo.mockReset()
+    const onRefreshWorkers = vi.fn(async () => {})
+    const launch = testLaunch('browser', 'w-laptop')
+    launch.edit({ networkWorkerId: 'w-build' })
+    let refresh: (() => Promise<void>) | undefined
+    render(() => (
+      <BrowserLaunchFields
+        launch={launch}
+        workers={() => online('w-laptop', 'w-build')}
+        onRefreshWorkers={onRefreshWorkers}
+        refreshRef={(fn) => { refresh = fn }}
+        onOpen={vi.fn()}
+      />
+    ))
+    fetchWorkerInfo.mockClear()
+
+    await refresh?.()
+
+    expect(resetOnlinePrefetch).toHaveBeenCalledOnce()
+    expect(onRefreshWorkers).toHaveBeenCalledOnce()
+    expect(fetchWorkerInfo).toHaveBeenCalledWith('w-laptop', { force: true })
+    expect(fetchWorkerInfo).toHaveBeenCalledWith('w-build', { force: true })
+  })
+
+  it('deduplicates worker info fetch when host equals network and tolerates onRefreshWorkers failure', async () => {
+    resetOnlinePrefetch.mockReset()
+    fetchWorkerInfo.mockReset()
+    const onRefreshWorkers = vi.fn(async () => {
+      throw new Error('fleet offline')
+    })
+    const launch = testLaunch('browser', 'w-laptop')
+    let refresh: (() => Promise<void>) | undefined
+    render(() => (
+      <BrowserLaunchFields
+        launch={launch}
+        workers={() => online('w-laptop')}
+        onRefreshWorkers={onRefreshWorkers}
+        refreshRef={(fn) => { refresh = fn }}
+        onOpen={vi.fn()}
+      />
+    ))
+    fetchWorkerInfo.mockClear()
+
+    await expect(refresh?.()).resolves.toBeUndefined()
+
+    expect(resetOnlinePrefetch).toHaveBeenCalledOnce()
+    expect(onRefreshWorkers).toHaveBeenCalledOnce()
+    expect(fetchWorkerInfo).toHaveBeenCalledTimes(1)
+    expect(fetchWorkerInfo).toHaveBeenCalledWith('w-laptop', { force: true })
+  })
+
+  it('overlaps selected worker info refresh with worker registry refresh and skips follow-up fetches after unmount', async () => {
+    resetOnlinePrefetch.mockReset()
+    fetchWorkerInfo.mockReset()
+    let resolveWorkers!: () => void
+    const onRefreshWorkers = vi.fn(() => new Promise<void>((resolve) => {
+      resolveWorkers = resolve
+    }))
+    const [workers, setWorkers] = createSignal(online('w-laptop'))
+    const launch = testLaunch('browser', 'w-laptop')
+    let refresh: (() => Promise<void>) | undefined
+    const view = render(() => (
+      <BrowserLaunchFields
+        launch={launch}
+        workers={workers}
+        onRefreshWorkers={onRefreshWorkers}
+        refreshRef={(fn) => { refresh = fn }}
+        onOpen={vi.fn()}
+      />
+    ))
+    fetchWorkerInfo.mockClear()
+
+    const pending = refresh?.()
+    // Initial host info fetch starts immediately without waiting for onRefreshWorkers to finish.
+    expect(onRefreshWorkers).toHaveBeenCalledOnce()
+    expect(fetchWorkerInfo).toHaveBeenCalledExactlyOnceWith('w-laptop', { force: true })
+
+    // Changing selected worker and unmounting before onRefreshWorkers finishes skips any follow-up fetch.
+    setWorkers(online('w-new'))
+    launch.edit({ workerId: 'w-new' })
+    view.unmount()
+    resolveWorkers()
+    await pending
+
+    expect(fetchWorkerInfo).toHaveBeenCalledTimes(1)
   })
 })

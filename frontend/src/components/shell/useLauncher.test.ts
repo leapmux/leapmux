@@ -818,4 +818,24 @@ describe('launch eligibility', () => {
     }, undefined, { stickyGitKey: 'host:/other-repo' })).toBe(true)
     expect(stickySet).toHaveBeenCalledWith('workspace-git-mode:host:/other-repo', 'create-worktree')
   }))
+
+  it('registers, invokes, and identity-guards draft refresh handlers', () => withLauncher(async ({ launcher, a }) => {
+    expect(launcher.refresh('missing-draft')).toBeUndefined()
+
+    const first = vi.fn(async () => {})
+    const second = vi.fn(async () => {})
+    const unregisterFirst = launcher.registerRefresh(a.id, first)
+    await launcher.refresh(a.id)
+    expect(first).toHaveBeenCalledOnce()
+
+    const unregisterSecond = launcher.registerRefresh(a.id, second)
+    // Stale cleanup from an earlier mount must not delete the newer handler.
+    unregisterFirst()
+    await launcher.refresh(a.id)
+    expect(first).toHaveBeenCalledOnce()
+    expect(second).toHaveBeenCalledOnce()
+
+    unregisterSecond()
+    expect(launcher.refresh(a.id)).toBeUndefined()
+  }))
 })

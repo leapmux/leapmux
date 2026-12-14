@@ -27,19 +27,26 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.Availab
 	return probeCatalogLocal(ctx, opts, os.Getenv)
 }
 
-func probeCatalogLocal(ctx context.Context, opts agent.Options, getenv func(string) string) ([]*leapmuxv1.AvailableOptionGroup, error) {
+func resolveClineSelection(ctx context.Context, opts agent.Options, getenv func(string) string) (providerSelection, error) {
 	home := opts.HomeDir
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
 	env, home := settingsEnvironment(ctx, opts.Shell, opts.LoginShell, getenv, home)
-	selection, err := readProviderSelection(providerSettingsPath(env, home))
+	return readProviderSelection(providerSettingsPath(env, home))
+}
+
+func probeCatalogLocal(ctx context.Context, opts agent.Options, getenv func(string) string) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	selection, err := resolveClineSelection(ctx, opts, getenv)
 	if err != nil {
 		return nil, err
 	}
-	models := sessionCatalog(selection.Provider, selection.Model)
-	groups := providerkit.ModelAndEffortGroups(models, selection.Model, "", agent.EffortGroupLabel, nil)
-	return append(groups, permissionGroup(defaultPermissionMode), thinkingGroup(thinkingAuto), agentTeamsGroup(agentTeamsOn)), nil
+	return buildClineOptionGroups(selection, clineSettings{
+		model:          selection.Model,
+		permissionMode: defaultPermissionMode,
+		thinking:       thinkingAuto,
+		agentTeams:     agentTeamsOn,
+	}), nil
 }
 
 // Start starts a private Cline hub daemon, connects to it, and opens the
@@ -71,12 +78,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	if err != nil {
 		return nil, err
 	}
-	home := opts.HomeDir
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	getenv, home := settingsEnvironment(ctx, opts.Shell, opts.LoginShell, deps.getenv, home)
-	selection, err := readProviderSelection(providerSettingsPath(getenv, home))
+	selection, err := resolveClineSelection(ctx, opts, deps.getenv)
 	if err != nil {
 		return nil, err
 	}

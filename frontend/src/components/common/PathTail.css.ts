@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { clippedText } from '~/styles/shared.css'
 
 /**
  * Single-line path display that truncates the parent prefix first so the final
@@ -9,14 +10,11 @@ export const pathTail = style({
   alignItems: 'baseline',
   minWidth: 0,
   maxWidth: '100%',
+  overflowX: 'clip',
+  overflowY: 'visible',
 })
 
-export const pathTailPrefix = style({
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  minWidth: 0,
-})
+export const pathTailPrefix = style([clippedText])
 
 export const pathTailPrefixMuted = style({
   color: 'var(--muted-foreground)',
@@ -27,12 +25,18 @@ export const pathTailSep = style({
   whiteSpace: 'nowrap',
 })
 
-export const pathTailName = style({
-  flexShrink: 0,
-  maxWidth: '100%',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
+export const pathTailName = style([
+  clippedText,
+  {
+    flexShrink: 0,
+    maxWidth: '100%',
+  },
+])
+
+// Reserve one character for the preceding `/` or `\` separator so a long final
+// segment ellipsizes cleanly inside `.pathTail` instead of overflowing by `sep`.
+export const pathTailNameWithSep = style({
+  maxWidth: 'calc(100% - 1ch)',
 })
 
 export const pathTailNameStrong = style({

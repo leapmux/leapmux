@@ -2247,6 +2247,7 @@ type StartSpec[T any] struct {
 	Base                 func(*T) *Base                                   // accessor for the agent's embedded Base
 	Configure            func(a *T, sink agentapi.ProviderServices) Hooks // the hooks of the provider; the start applies them before the process starts
 	AfterHandshake       func(*T, *SessionResult, agentapi.Options) error // post-handshake apply step; nil for none
+	AfterProbeHandshake  func(*T) error                                   // optional hook run after handshake during ProbeCatalog (e.g., BindDescendants); nil for none
 }
 
 // Start starts an ACP agent process and performs the initialize and session handshakes that every ACP provider shares.
@@ -2257,12 +2258,81 @@ type StartSpec[T any] struct {
 //   - The hooks that Configure returns.
 //   - The settings step after the handshake.
 func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.ProviderServices, spec StartSpec[T]) (_ agentapi.Agent, retErr error) {
+	a, b, handshake, cancel, err := startACP(ctx, opts, sink, spec)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if retErr != nil {
+			cancel()
+		}
+	}()
+
+	if spec.AfterHandshake != nil {
+		if err := spec.AfterHandshake(a, handshake, opts); err != nil {
+			return nil, err
+		}
+	}
+	b.finishSessionUpdates()
+	// Every concrete ACP agent (*T) implements Agent through its embedded Base and its own overrides.
+	// Assert that interface here so Start can remain generic over T.
+	agent, ok := any(a).(agentapi.Agent)
+	if !ok {
+		return nil, fmt.Errorf("acp agent %T does not implement Agent", a)
+	}
+	return agent, nil
+}
+
+// ProbeCatalog runs an ACP initialize + session/new handshake against an
+// ephemeral probe sink, populates the reported models, modes, and config
+// options, and stops the process without running StartSpec.AfterHandshake or
+// mutating startup settings.
+func ProbeCatalog[T any](ctx context.Context, opts agentapi.Options, spec StartSpec[T], defaultSecondary string) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	spec.AfterHandshake = nil
+	a, b, handshake, _, err := startACP(ctx, opts, agentapi.NewProbeProviderServices(), spec)
+	if err != nil {
+		return nil, err
+	}
+	defer b.stopAndWait()
+	if spec.AfterProbeHandshake != nil {
+		if err := spec.AfterProbeHandshake(a); err != nil {
+			return nil, err
+		}
+	}
+	b.applyHandshakeModels(handshake)
+	switch b.hooks.ModeChannel {
+	case ModeChannelPermissionMode:
+		b.applyHandshakeMode(handshake, defaultSecondary)
+	case ModeChannelPrimaryAgent:
+		available := b.buildPrimaryAgentOptions(handshake.Modes, handshake.CurrentModeID)
+		current := handshake.CurrentModeID
+		if len(available) == 0 {
+			available = b.secondaryFallback
+			if current == "" {
+				current = defaultSecondary
+			}
+		}
+		current = reconcileCurrentOptionID(available, current, "")
+		b.Mu.Lock()
+		b.availablePrimaryAgents = available
+		b.currentPrimaryAgent = current
+		b.Mu.Unlock()
+	case ModeChannelUnmapped:
+	}
+	if b.hooks.ModelWriteRevealsOptions {
+		b.finishSessionUpdates()
+		b.trySetStartupModel("")
+	}
+	return b.OptionGroups(), nil
+}
+
+func startACP[T any](ctx context.Context, opts agentapi.Options, sink agentapi.ProviderServices, spec StartSpec[T]) (_ *T, _ *Base, _ *SessionResult, _ context.CancelFunc, retErr error) {
 	ctx, cancel := context.WithCancel(ctx)
 
 	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, spec.Registration)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	wrap := shellwrap.WrapSpec{
 		Shell:      opts.Shell,
@@ -2281,7 +2351,7 @@ func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.Prov
 	prepared, err := launch.Wrap(ctx, wrap)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	cmd := prepared.Cmd
 
@@ -2306,7 +2376,7 @@ func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.Prov
 
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
@@ -2343,10 +2413,10 @@ func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.Prov
 	initParams, err := acpStandardInitParams(&b.hooks)
 	if err != nil {
 		cancel()
-		return nil, errors.Join(err, pipes.Close())
+		return nil, nil, nil, nil, errors.Join(err, pipes.Close())
 	}
 	if err := b.StartCmd(); err != nil {
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	// The process now runs.
 	// Every later startup failure must stop it because Start returns no Agent on error.
@@ -2364,22 +2434,9 @@ func Start[T any](ctx context.Context, opts agentapi.Options, sink agentapi.Prov
 	}
 	handshake, err := b.startACPHandshake(stdout, stderrPipe, opts, initParams, sessionCfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
-
-	if spec.AfterHandshake != nil {
-		if err := spec.AfterHandshake(a, handshake, opts); err != nil {
-			return nil, err
-		}
-	}
-	b.finishSessionUpdates()
-	// Every concrete ACP agent (*T) implements Agent through its embedded Base and its own overrides.
-	// Assert that interface here so Start can remain generic over T.
-	agent, ok := any(a).(agentapi.Agent)
-	if !ok {
-		return nil, fmt.Errorf("acp agent %T does not implement Agent", a)
-	}
-	return agent, nil
+	return a, b, handshake, cancel, nil
 }
 
 // OptionGroups returns one ACP provider's configuration groups in this order:

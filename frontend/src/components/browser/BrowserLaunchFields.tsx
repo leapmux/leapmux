@@ -6,11 +6,12 @@ import type { SshGatewayWorker } from '~/lib/sshGateways'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { LabeledField } from '~/components/common/LabeledField'
 import { LoadingMenu } from '~/components/common/LoadingMenu'
+import { useActionRef } from '~/components/shell/launcherHelpers'
 import * as launcherStyles from '~/components/shell/TabLauncher.css'
 import { WorkerSetupFallback } from '~/components/shell/WorkerLaunchPanel'
 import * as setupStyles from '~/components/shell/WorkerLaunchPanel.css'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
-import { shouldPrefetchOnline, workerInfoStore } from '~/stores/workerInfo.store'
+import { resetOnlinePrefetch, shouldPrefetchOnline, workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './BrowserLaunchFields.css'
 import { browserUrlFromInput } from './browserUrl'
 
@@ -47,6 +48,7 @@ export interface BrowserLaunchFieldsProps {
   sshGatewayWorkers?: Accessor<readonly SshGatewayWorker[]> | undefined
   onRefreshWorkers?: (() => Promise<void> | void) | undefined
   submitRef?: ((submit: (() => void) | undefined) => void) | undefined
+  refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
   onPickerClose?: (() => void) | undefined
   /** Open the tab. The dialog closes after it returns. */
   onOpen: (choice: NewBrowserTabChoice) => void
@@ -144,12 +146,45 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
     triggerSubmit()
   }
 
-  createEffect(() => {
-    const register = props.submitRef
-    if (!register)
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+
+  useActionRef(() => props.submitRef, triggerSubmit)
+
+  useActionRef(() => props.refreshRef, async () => {
+    resetOnlinePrefetch()
+    const initialIds = new Set<string>()
+    const initialHost = untrack(hostWorkerId)
+    const initialNetwork = untrack(networkWorkerId)
+    if (initialHost)
+      initialIds.add(initialHost)
+    if (initialNetwork)
+      initialIds.add(initialNetwork)
+
+    const initialFetches = [...initialIds].map(id => workerInfoStore.fetchWorkerInfo(id, { force: true }))
+    const workersRefresh = (async () => {
+      try {
+        await refreshWorkers()
+      }
+      catch {
+        // Worker registry surfaces fleet errors through its own error state.
+      }
+    })()
+    await Promise.allSettled([workersRefresh, ...initialFetches])
+    if (disposed)
       return
-    register(triggerSubmit)
-    onCleanup(() => register(undefined))
+
+    const followUpIds = new Set<string>()
+    const nextHost = untrack(hostWorkerId)
+    const nextNetwork = untrack(networkWorkerId)
+    if (nextHost && !initialIds.has(nextHost))
+      followUpIds.add(nextHost)
+    if (nextNetwork && !initialIds.has(nextNetwork))
+      followUpIds.add(nextNetwork)
+    if (followUpIds.size > 0)
+      await Promise.allSettled([...followUpIds].map(id => workerInfoStore.fetchWorkerInfo(id, { force: true })))
   })
 
   return (

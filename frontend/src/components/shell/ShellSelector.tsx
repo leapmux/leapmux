@@ -61,7 +61,7 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
           actions={(
             <RefreshButton
               onClick={() => void props.state.refresh()}
-              disabled={props.state.loading()}
+              loading={props.state.loading()}
               title="Refresh shells"
               data-testid="shell-selector-refresh"
             />

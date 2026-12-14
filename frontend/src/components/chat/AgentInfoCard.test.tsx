@@ -418,6 +418,30 @@ describe('agent info card branch row', () => {
     expect(screen.getByText('main')).toBeInTheDocument()
   })
 
+  it('shows dirty boolean status labels when diffStats are absent or all zero', () => {
+    const { unmount } = render(() => (
+      <InfoCardContent
+        agent={withGit({})}
+        branchName="main"
+        gitView={{ modified: true, untracked: true } as RepoGitView}
+      />
+    ))
+    expect(screen.getByTestId('info-row-status')).toHaveTextContent('Modified, Untracked')
+    unmount()
+
+    render(() => (
+      <InfoCardContent
+        agent={withGit({})}
+        branchName="main"
+        gitView={{
+          renamed: true,
+          diffStats: { added: 0, deleted: 0, untracked: 0 },
+        } as RepoGitView}
+      />
+    ))
+    expect(screen.getByTestId('info-row-status')).toHaveTextContent('Renamed')
+  })
+
   // The card is where a user checks which checkout the agent runs in, and a
   // worktree deletes as a whole directory while a main-repo branch does not.
   //

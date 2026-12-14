@@ -49,7 +49,7 @@ export function useWorkerAgentProviderSelection(workerId: Accessor<string>, enab
     : availability.records()?.find(r => r.provider === provider)
   return {
     ...selection,
-    directorySupport: findRecord,
+    providerRecord: findRecord,
     providerCatalog: (provider: AgentProvider | undefined): ProviderPreLaunchCatalog | undefined => {
       const record = findRecord(provider)
       if (!record)

@@ -98,7 +98,7 @@ export const ContextChipMenu: Component<ContextChipMenuProps> = (props) => {
           <span>{props.label}</span>
           <RefreshButton
             onClick={props.onRefresh}
-            disabled={props.refreshing}
+            loading={props.refreshing}
             title={props.refreshTitle}
             {...(props.refreshTestId
               ? { 'data-testid': props.refreshTestId }

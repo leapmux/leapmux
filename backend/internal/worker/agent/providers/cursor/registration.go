@@ -50,6 +50,7 @@ func Registration() agent.Registration {
 		Provider:         leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
 		Plugin:           cursorProvider{},
 		Start:            Start,
+		ProbeCatalog:     ProbeCatalog,
 		Locator:          cursorLocator,
 		DefaultModels:    cursorCLIAvailableModels,
 		OptionGroups:     cursorStaticOptionGroups,

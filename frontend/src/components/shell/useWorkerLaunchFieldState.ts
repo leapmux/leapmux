@@ -1,7 +1,8 @@
 import type { Accessor } from 'solid-js'
 import type { TabParentOptions } from './TabParentPicker'
 import type { CheckoutLaunchBinding } from './useLauncher'
-import { createEffect, createMemo, createSignal, on, onCleanup, untrack } from 'solid-js'
+import type { createRepoGitStore } from '~/stores/repoGit.store'
+import { createEffect, createMemo, createSignal, on, untrack } from 'solid-js'
 import { gitModeStickyKey } from '~/components/workspace/workspaceStartPoint'
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { createTitleState } from '~/hooks/createTitleState'
@@ -9,13 +10,16 @@ import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { formatErrorMessage } from '~/lib/errors'
 import { hasMeaningfulFormContent } from '~/stores/draftTabs.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { useLaunchLocation } from './LaunchDirectories'
+import { useActionRef } from './launcherHelpers'
 import { useLaunchParentDraft } from './TabParentPicker'
 
 export interface WorkerLaunchFieldStateOptions {
   launch: Accessor<CheckoutLaunchBinding>
   parentOptions: Accessor<TabParentOptions | undefined>
   blockedReason: Accessor<(() => string | undefined) | undefined>
+  repoGitStore: Accessor<ReturnType<typeof createRepoGitStore>>
   fixedWorkerId?: Accessor<string | undefined>
   submitFallback: string
   randomTitle: () => string
@@ -153,23 +157,33 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
       triggerSubmit()
     }
 
-    createEffect(() => {
-      const register = opts.submitRef()
-      if (!register)
-        return
-      register(() => triggerSubmit())
-      onCleanup(() => register(undefined))
-    })
-
-    createEffect(() => {
-      const register = opts.submitBackgroundRef()
-      if (!register)
-        return
-      register(() => triggerSubmit(true))
-      onCleanup(() => register(undefined))
-    })
+    useActionRef(opts.submitRef, () => triggerSubmit())
+    useActionRef(opts.submitBackgroundRef, () => triggerSubmit(true))
 
     return { triggerSubmit, handleSubmit }
+  }
+
+  let refreshGitOptions: (() => Promise<void>) | undefined
+  const refreshGitOptionsRef = (fn: (() => Promise<void>) | undefined) => {
+    refreshGitOptions = fn
+  }
+
+  const refreshCommon = async () => {
+    const tasks: Promise<unknown>[] = [
+      worker.refreshWorkers(),
+    ]
+    const wid = untrack(worker.workerId)
+    const dir = untrack(worker.workingDir)
+    if (wid)
+      tasks.push(workerInfoStore.fetchWorkerInfo(wid, { force: true }))
+    if (wid && dir) {
+      tasks.push(pathInfo.refresh())
+      tasks.push(opts.repoGitStore().refresh(wid, dir))
+    }
+    if (refreshGitOptions)
+      tasks.push(refreshGitOptions())
+    tree.refreshTree()
+    await Promise.allSettled(tasks)
   }
 
   return {
@@ -191,5 +205,7 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
     blockedReason,
     baseOptionsOverrides,
     bindSubmit,
+    refreshCommon,
+    refreshGitOptionsRef,
   }
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -22,7 +23,24 @@ import (
 	"github.com/leapmux/leapmux/util/validate"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog spawns CodeBuddy, initializes its capabilities, loads its live
+// model catalog, and exits cleanly without publishing session state.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	a, _, catalogErr, cleanup, err := launchCodebuddy(ctx, opts, agent.NewProbeProviderServices(), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	if catalogErr != nil {
+		return nil, fmt.Errorf("codebuddy model catalog: %w", catalogErr)
+	}
+	return a.OptionGroups(), nil
+}
 
 // codebuddyDisableAutoUpdaterEnv turns off the updater of CodeBuddy Code, which
 // installs a newer release over the running one. The `-p` mode that the worker
@@ -81,30 +99,53 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 }
 
 func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices, clock quartz.Clock) (agent.Agent, error) {
+	a, resumeState, catalogErr, cleanup, err := launchCodebuddy(ctx, opts, sink, clock)
+	if err != nil {
+		return nil, err
+	}
+	if catalogErr != nil {
+		slog.Warn("codebuddy: model catalog unavailable", "agent_id", a.AgentID(), "error", catalogErr)
+	}
+	if resumeState != nil {
+		resumeErr, err := providerkit.AwaitReply(&a.Process, ctx, resumeState.done, "CodeBuddy history replay", opts.EffectiveStartupTimeout())
+		if err == nil {
+			err = resumeErr
+		}
+		if err != nil {
+			cleanup()
+			return nil, a.FormatStartupError("session restore", err)
+		}
+	}
+
+	a.sink.UpdateSessionID(a.sessionID)
+	return a, nil
+}
+
+func launchCodebuddy(ctx context.Context, opts agent.Options, sink agent.ProviderServices, clock quartz.Clock) (*Agent, *codebuddyResumeState, error, func(), error) {
 	ctx, cancel := context.WithCancel(ctx)
 	thinking := codebuddyThinkingValue(opts.Get(OptionThinking))
 	thinkingOverride, err := codebuddyThinkingOverride(thinking)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 
 	registration := Registration()
 	swarm, err := opts.Options.Bool(OptionSwarmMode)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 
 	sessionArgs, sessionID, err := codebuddySessionArgs(opts.Session.ResumeID())
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 
 	effort := opts.Effort()
@@ -130,7 +171,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	directory, settingsArgs, err := writeStartupSettings(ctx, opts.AgentDirs, settings)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	startupComplete := false
 	defer func() {
@@ -152,7 +193,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	})
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	cmd := prepared.Cmd
 
@@ -162,7 +203,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 	var resumeState *codebuddyResumeState
@@ -186,13 +227,18 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	}
 	if err := a.StartCmd(); err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, nil, nil, err
+	}
+	cleanup := func() {
+		a.Stop()
+		_ = a.Wait()
+		providerkit.RemoveAgentDir("codebuddy", opts.AgentID, directory)
 	}
 	// A failed startup returns no agent. Stop waits for process completion
 	// before formatting the error and rolling back startup settings.
-	fail := func(phase string, err error) (agent.Agent, error) {
+	fail := func(phase string, err error) (*Agent, *codebuddyResumeState, error, func(), error) {
 		a.Stop()
-		return nil, a.FormatStartupError(phase, err)
+		return nil, nil, nil, nil, a.FormatStartupError(phase, err)
 	}
 	a.DrainStderr(stderrPipe)
 	scanner := a.NewOutputScanner(stdout)
@@ -216,22 +262,8 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 		return fail("model catalog", catalogErr)
 	default:
 	}
-	if catalogErr != nil {
-		slog.Warn("codebuddy: model catalog unavailable", "agent_id", a.AgentID(), "error", catalogErr)
-	}
-	if resumeState != nil {
-		resumeErr, err := providerkit.AwaitReply(&a.Process, ctx, resumeState.done, "CodeBuddy history replay", opts.EffectiveStartupTimeout())
-		if err == nil {
-			err = resumeErr
-		}
-		if err != nil {
-			return fail("session restore", err)
-		}
-	}
-
-	a.sink.UpdateSessionID(sessionID)
 	startupComplete = true
-	return a, nil
+	return a, resumeState, catalogErr, cleanup, nil
 }
 
 // startupSettingsFileName is the file in the agent's private directory that

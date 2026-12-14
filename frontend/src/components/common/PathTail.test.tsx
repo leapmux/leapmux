@@ -46,7 +46,7 @@ describe('PathTail', () => {
   })
 
   it('handles Windows paths cleanly without dropping characters', () => {
-    render(() => <PathTail path={'C:\\Users\\alice\\repo\\main.go'} data-testid="win" />)
+    const { unmount } = render(() => <PathTail path={'C:\\Users\\alice\\repo\\main.go'} data-testid="win" />)
     const el = screen.getByTestId('win')
     expect(el).toHaveTextContent('C:\\Users\\alice\\repo\\main.go')
     const spans = el.querySelectorAll('span')
@@ -54,6 +54,24 @@ describe('PathTail', () => {
     expect(spans[0]).toHaveTextContent('C:\\Users\\alice\\repo')
     expect(spans[1]).toHaveTextContent('\\')
     expect(spans[2]).toHaveTextContent('main.go')
+    expect(spans[2]!.className).toContain(styles.pathTailNameWithSep)
+    unmount()
+
+    // Tildified and relative Windows paths (no drive prefix) must still split on `\`.
+    const { unmount: unmountTilde } = render(() => <PathTail path={'~\\repo\\src\\app.ts'} data-testid="win-tilde" />)
+    const tildeSpans = screen.getByTestId('win-tilde').querySelectorAll('span')
+    expect(tildeSpans).toHaveLength(3)
+    expect(tildeSpans[0]).toHaveTextContent('~\\repo\\src')
+    expect(tildeSpans[1]).toHaveTextContent('\\')
+    expect(tildeSpans[2]).toHaveTextContent('app.ts')
+    unmountTilde()
+
+    render(() => <PathTail path={'src\\components\\App.tsx'} data-testid="win-rel" />)
+    const relSpans = screen.getByTestId('win-rel').querySelectorAll('span')
+    expect(relSpans).toHaveLength(3)
+    expect(relSpans[0]).toHaveTextContent('src\\components')
+    expect(relSpans[1]).toHaveTextContent('\\')
+    expect(relSpans[2]).toHaveTextContent('App.tsx')
   })
 
   it('shows the full path tooltip on hover when tooltip differs from the relativized label', () => {

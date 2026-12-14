@@ -195,7 +195,7 @@ export const FilesSectionHeaderActions: Component<FilesSectionHeaderActionsProps
       <RefreshButton
         title={shortcutHint('Refresh', 'app.refreshDirectoryTree')}
         onClick={() => props.onRefresh()}
-        disabled={props.gitRefreshing?.() ?? false}
+        loading={props.gitRefreshing?.() ?? false}
         data-testid="files-refresh"
       />
     </>

@@ -28,8 +28,18 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.Availab
 	if err != nil {
 		return nil, err
 	}
-	_, groups, err := startServerWith(ctx, opts, agent.NewProbeProviderServices(), spec, registration.ShutdownGrace, true)
-	return groups, err
+	a, cleanup, err := connectKimiServer(ctx, opts, agent.NewProbeProviderServices(), spec, registration.ShutdownGrace, false)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	a.Mu.Lock()
+	hasModel := a.catalog.launchModel("") != ""
+	a.Mu.Unlock()
+	if !hasModel {
+		return nil, errKimiNoModel
+	}
+	return a.OptionGroups(), nil
 }
 
 // Start launches `kimi web`, connects to it, and opens the agent's session.
@@ -44,11 +54,33 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 // startServer launches the native server and completes its authenticated handshake.
 func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration) (agent.Agent, error) {
-	a, _, err := startServerWith(ctx, opts, sink, spec, shutdownGrace, false)
-	return a, err
+	a, cleanup, err := connectKimiServer(ctx, opts, sink, spec, shutdownGrace, true)
+	if err != nil {
+		return nil, err
+	}
+	timeout := opts.EffectiveStartupTimeout()
+	if err := a.openStartupSession(opts, timeout); err != nil {
+		cleanup()
+		if resumeID := opts.Session.ResumeID(); resumeID != "" {
+			return nil, providerkit.ResumeFailedError(resumeID, err)
+		}
+		return nil, a.FormatStartupError("session open", err)
+	}
+
+	a.Mu.Lock()
+	sessionID := a.sessionID
+	a.Mu.Unlock()
+	a.flushStartupConfigWarnings()
+	a.persistStartupConfigDiagnostics(ctx, opts, spec)
+	a.persistSessionWarnings(ctx, sessionID)
+	a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
+	a.sink.BroadcastStatusActive(sessionID)
+	go a.checkWorkspaceTrust()
+	a.requestUsageRefresh()
+	return a, nil
 }
 
-func startServerWith(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
+func connectKimiServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec shellwrap.Spec, shutdownGrace time.Duration, openStream bool) (*Agent, func(), error) {
 	ctx, cancel := context.WithCancel(ctx)
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:      opts.Shell,
@@ -96,43 +128,20 @@ func startServerWith(ctx context.Context, opts agent.Options, sink agent.Provide
 		cleanup()
 		return nil, nil, a.FormatStartupError("server start", err)
 	}
-	if err := a.connectWithMode(ctx, address, ready.token(), opts, timeout, probeOnly); err != nil {
+	if err := a.connectWithStream(ctx, address, ready.token(), opts, timeout, openStream); err != nil {
 		cleanup()
 		return nil, nil, a.FormatStartupError("server connection", err)
 	}
-	if probeOnly {
-		groups := a.OptionGroups()
-		cleanup()
-		return nil, groups, nil
-	}
-	if err := a.openStartupSession(opts, timeout); err != nil {
-		cleanup()
-		if resumeID := opts.Session.ResumeID(); resumeID != "" {
-			return nil, nil, providerkit.ResumeFailedError(resumeID, err)
-		}
-		return nil, nil, a.FormatStartupError("session open", err)
-	}
-
-	a.Mu.Lock()
-	sessionID := a.sessionID
-	a.Mu.Unlock()
-	a.flushStartupConfigWarnings()
-	a.persistStartupConfigDiagnostics(ctx, opts, spec)
-	a.persistSessionWarnings(ctx, sessionID)
-	a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
-	a.sink.BroadcastStatusActive(sessionID)
-	go a.checkWorkspaceTrust()
-	a.requestUsageRefresh()
-	return a, nil, nil
+	return a, cleanup, nil
 }
 
 // connect builds the REST client and the event stream, and reads what the
 // server offers.
 func (a *Agent) connect(ctx context.Context, address, token string, opts agent.Options, timeout time.Duration) error {
-	return a.connectWithMode(ctx, address, token, opts, timeout, false)
+	return a.connectWithStream(ctx, address, token, opts, timeout, true)
 }
 
-func (a *Agent) connectWithMode(ctx context.Context, address, token string, opts agent.Options, timeout time.Duration, probeOnly bool) error {
+func (a *Agent) connectWithStream(ctx context.Context, address, token string, opts agent.Options, timeout time.Duration, openStream bool) error {
 	if token == "" {
 		return errors.New("the Kimi Code server stated no access token")
 	}
@@ -161,7 +170,7 @@ func (a *Agent) connectWithMode(ctx context.Context, address, token string, opts
 		}
 	}
 
-	if !probeOnly {
+	if openStream {
 		a.stream = newKimiStream(endpoint, a.AgentID(), a.clock, a.handleFrame, a.resyncSession)
 		a.stream.recovering = a.beginInvocationRecovery
 		a.stream.confirmControls = a.confirmControlReplay

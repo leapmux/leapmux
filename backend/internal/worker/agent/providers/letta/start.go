@@ -37,7 +37,15 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.Availab
 	if err != nil {
 		return nil, err
 	}
-	return probeServerCatalog(ctx, opts, spec, registration.ShutdownGrace)
+	a, cleanup, err := connectServer(ctx, opts, agent.NewProbeProviderServices(), spec, registration.ShutdownGrace)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	if err := a.loadModelCatalogForce(opts.EffectiveStartupTimeout(), true); err != nil {
+		return nil, a.FormatStartupError("model catalog", err)
+	}
+	return a.OptionGroups(), nil
 }
 
 // lettaDisableAutoUpdaterEnv turns off the update that Letta Code starts from its
@@ -62,18 +70,6 @@ func startServer(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 		return nil, a.FormatStartupError("session setup", err)
 	}
 	return a, nil
-}
-
-func probeServerCatalog(ctx context.Context, opts agent.Options, spec shellwrap.Spec, shutdownGrace time.Duration) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	a, cleanup, err := connectServer(ctx, opts, agent.NewProbeProviderServices(), spec, shutdownGrace)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanup()
-	if err := a.loadModelCatalogForce(opts.EffectiveStartupTimeout(), true); err != nil {
-		return nil, a.FormatStartupError("model catalog", err)
-	}
-	return a.OptionGroups(), nil
 }
 
 // connectServer launches `letta server --listen`, waits for its WebSocket URL,

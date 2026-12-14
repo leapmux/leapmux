@@ -377,4 +377,30 @@ describe('LauncherModelPicker', () => {
     expect(screen.queryByTestId(`launcher-provider-refresh-${AgentProvider.AMP}`)).toBeNull()
     expect(screen.getByTestId(`launcher-provider-refresh-${AgentProvider.CLAUDE_CODE}`)).toBeInTheDocument()
   })
+
+  it('defers rendering model menu rows until the menu opens and shows failure label when discovery failed', () => {
+    const catalogs = makeCatalogs()
+    const [available, setAvailable] = createSignal<AgentProvider[] | undefined>(catalogs.map(c => c.provider))
+
+    render(() => (
+      <LauncherModelPicker
+        provider={() => AgentProvider.CLAUDE_CODE}
+        modelId={() => 'opus'}
+        catalogs={() => available()
+          ? catalogs
+          : []}
+        availableProviders={available}
+        onRefresh={vi.fn()}
+        onSelect={vi.fn()}
+      />
+    ))
+
+    // Menu rows stay unmounted while the dropdown is closed.
+    expect(screen.queryByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-opus`)).toBeNull()
+
+    // Opening mounts rows, and when discovery failed (availableProviders === undefined), empty state reports failure.
+    setAvailable(undefined)
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    expect(screen.getByRole('menu', { name: 'Agent and model' })).toHaveTextContent('Agents unavailable')
+  })
 })

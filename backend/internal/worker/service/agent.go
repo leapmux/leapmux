@@ -1338,19 +1338,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendUnavailable(sender, "provider scan did not finish; retry")
 			return
 		}
-		cached := map[leapmuxv1.AgentProvider][]*leapmuxv1.AvailableOptionGroup{}
-		if svc.Queries != nil {
-			rows, err := svc.Queries.ListProviderOptionCatalogs(ctx)
-			if err != nil {
-				slog.Warn("failed to load cached provider option catalogs; falling back to static defaults", "error", err)
-			} else {
-				for _, row := range rows {
-					if groups := parseOptionGroups(row.OptionGroups); len(groups) > 0 {
-						cached[row.AgentProvider] = groups
-					}
-				}
-			}
-		}
+		cached := loadCachedProviderOptionCatalogs(ctx, svc.Queries)
 		available := make([]*leapmuxv1.AvailableAgentProvider, 0, len(providers))
 		for _, provider := range providers {
 			available = append(available, buildAvailableAgentProvider(registry, provider, cached[provider]))
@@ -1388,26 +1376,19 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendUnavailable(sender, "worker is shutting down")
 			case errors.Is(err, agent.ErrStartupCanceled):
 				sendFailedPrecondition(sender, "provider requires interactive credential approval; start a session to refresh its models")
+			case errors.Is(err, agent.ErrCatalogProbeControlRefused):
+				sendFailedPrecondition(sender, "provider requires interactive approval; start a session to refresh its models")
 			default:
 				sendFailedPrecondition(sender, err.Error())
 			}
 			return
 		}
 		var cachedForResponse []*leapmuxv1.AvailableOptionGroup
-		if len(groups) > 0 {
-			if sanitized := registry.SanitizeProviderOptionCatalog(provider, groups); len(sanitized) > 0 {
-				recordProviderOptionCatalog(bgCtx(), svc.Queries, registry, provider, groups)
-				cachedForResponse = sanitized
-			} else if svc.Queries != nil {
-				if rows, readErr := svc.Queries.ListProviderOptionCatalogs(ctx); readErr == nil {
-					for _, row := range rows {
-						if row.AgentProvider == provider {
-							cachedForResponse = parseOptionGroups(row.OptionGroups)
-							break
-						}
-					}
-				}
-			}
+		if sanitized := registry.SanitizeProviderOptionCatalog(provider, groups); len(sanitized) > 0 {
+			persistSanitizedProviderOptionCatalog(bgCtx(), svc.Queries, provider, sanitized)
+			cachedForResponse = sanitized
+		} else {
+			cachedForResponse = loadCachedProviderOptionCatalogs(ctx, svc.Queries)[provider]
 		}
 		sendProtoResponse(sender, &leapmuxv1.RefreshProviderOptionCatalogResponse{
 			Provider: buildAvailableAgentProvider(registry, provider, cachedForResponse),
@@ -1425,10 +1406,8 @@ func buildAvailableAgentProvider(
 	reg, _ := registry.Registration(provider)
 	launchDefaults := resolveLaunchOptions(registry, nil, provider, false).Options
 	preLaunch := registry.PreLaunchOptionGroups(provider, cached, launchDefaults[agent.OptionIDModel])
-	if mg := optionids.GroupByID(preLaunch, agent.OptionIDModel); mg != nil && len(mg.GetOptions()) > 0 {
-		if m := launchDefaults[agent.OptionIDModel]; m == "" || !registry.ModelGroupContains(mg, provider, m) {
-			launchDefaults[agent.OptionIDModel] = mg.GetDefaultValue()
-		}
+	if resolved := registry.ResolvePreLaunchModel(preLaunch, provider, launchDefaults[agent.OptionIDModel]); resolved != "" {
+		launchDefaults[agent.OptionIDModel] = resolved
 	}
 	optionGroups := overlayOptionGroupCurrents(preLaunch, launchDefaults)
 	return &leapmuxv1.AvailableAgentProvider{
@@ -1439,7 +1418,7 @@ func buildAvailableAgentProvider(
 		Provider:                       provider,
 		PermissionPresets:              registry.PermissionPresets(provider),
 		OptionGroups:                   optionGroups,
-		SupportsCatalogRefresh:         !reg.StaticCatalogOnly,
+		SupportsCatalogRefresh:         !reg.StaticCatalogOnly && reg.ProbeCatalog != nil,
 	}
 }
 

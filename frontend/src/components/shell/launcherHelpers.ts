@@ -4,6 +4,7 @@ import FileText from 'lucide-solid/icons/file-text'
 import Globe from 'lucide-solid/icons/globe'
 import Sparkles from 'lucide-solid/icons/sparkles'
 import Terminal from 'lucide-solid/icons/terminal'
+import { createEffect, onCleanup } from 'solid-js'
 import { formatShortcut } from '~/lib/shortcuts/display'
 
 /**
@@ -36,4 +37,18 @@ export function hasOpenNonTooltipPopover(): boolean {
 /** Locate the active inline folder-selection cancel button inside a launcher container. */
 export function findFolderCancelButton(container?: HTMLElement | null): HTMLButtonElement | null {
   return container?.querySelector<HTMLButtonElement>('[data-cancel-folder-selection]') ?? null
+}
+
+/** Register an imperative action callback with a parent ref prop and clear it on cleanup. */
+export function useActionRef<T>(
+  getRegister: () => ((fn: T | undefined) => void) | undefined,
+  handler: T,
+): void {
+  createEffect(() => {
+    const register = getRegister()
+    if (!register)
+      return
+    register(handler)
+    onCleanup(() => register(undefined))
+  })
 }

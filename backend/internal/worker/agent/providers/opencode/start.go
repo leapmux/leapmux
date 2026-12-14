@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -36,100 +35,43 @@ var _ agent.CatalogProbeFunc = ProbeCatalog
 // ProbeCatalog launches `opencode serve --stdio`, loads the model and agent
 // catalog, and stops without opening the SSE event stream or creating a session
 // row in OpenCode's database.
-func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	_, groups, err := startOpenCode(ctx, opts, agent.NewProbeProviderServices(), true)
-	return groups, err
+func ProbeCatalog(ctx context.Context, opts agent.Options) (_ []*leapmuxv1.AvailableOptionGroup, retErr error) {
+	a, stop, err := launchOpenCodeServer(ctx, opts, agent.NewProbeProviderServices())
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		waitErr := stop()
+		if retErr != nil {
+			retErr = errors.Join(a.FinalizeStartupCause(retErr), waitErr)
+		}
+	}()
+	catalog, err := awaitOpenCodeCatalog(ctx, a.rpc, a.Clock(), opts.EffectiveStartupTimeout())
+	if err != nil {
+		return nil, a.FormatStartupError("model catalog", err)
+	}
+	return buildOpenCodeOptionGroups(catalog, catalog.defaultAgent, nil, "", false), nil
 }
 
 // Start opens the native stream before creating or restoring its root session.
-func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-	a, _, err := startOpenCode(ctx, opts, sink, false)
-	return a, err
-}
-
-func startOpenCode(ctx context.Context, opts agent.Options, sink agent.ProviderServices, probeOnly bool) (_ agent.Agent, _ []*leapmuxv1.AvailableOptionGroup, retErr error) {
-	ctx, cancel := context.WithCancel(ctx)
-	registration := Registration()
-	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
-	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
+func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (_ agent.Agent, retErr error) {
 	automatic, err := autoApproveFromOptions(opts.Options)
 	if err != nil {
-		cancel()
-		return nil, nil, fmt.Errorf("auto-approve: %w", err)
+		return nil, fmt.Errorf("auto-approve: %w", err)
 	}
-	secret, err := providerkit.NewServerSecret()
+	a, stop, err := launchOpenCodeServer(ctx, opts, sink)
 	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
-	pins := []string{"OPENCODE_PASSWORD=" + secret, "OPENCODE_CLIENT=leapmux", openCodeDisableAutoUpdateEnv + "=1"}
-	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
-		Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec, WorkingDir: opts.WorkingDir,
-		BaseArgs: openCodeServeArgs, StripEnvKeys: openCodeServerEnvKeys, SetEnv: pins,
-	})
-	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
-	cmd := prepared.Cmd
-	cmd.Env = envutil.PinEnv(providerkit.FinalizeAgentEnv(cmd.Environ(), opts), pins...)
-	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
-	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
-	stdout, stderr := pipes.Stdout(), pipes.Stderr()
-	a := &Agent{
-		sink: agent.NewModelProgressResetSink(sink), rpc: openCodeRPC{timeout: opts.EffectiveAPITimeout()},
-		runs: make(map[string]*openCodeRun), nativeCancel: cancel,
-	}
-	a.Process = providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "opencode", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)
-	if err := a.StartCmd(); err != nil {
-		cancel()
-		return nil, nil, err
+		return nil, err
 	}
 	defer func() {
-		if retErr != nil || probeOnly {
-			a.Stop()
-			waitErr := a.Wait()
-			if retErr != nil {
-				retErr = errors.Join(a.FinalizeStartupCause(retErr), waitErr)
-			}
+		if retErr != nil {
+			waitErr := stop()
+			retErr = errors.Join(a.FinalizeStartupCause(retErr), waitErr)
 		}
 	}()
-	a.DrainStderr(stderr)
-	listener := providerkit.NewListenWaiter(openCodeListenPattern)
-	go a.ReadLines(a.NewOutputScanner(stdout), func(line []byte) {
-		if !listener.Observe(line) {
-			slog.Debug("OpenCode emitted a non-readiness stdout line", "agent_id", a.AgentID(), "bytes", len(line))
-		}
-	})
-	address, err := listener.Wait(ctx, a.Clock(), a.ProcessDone(), opts.EffectiveStartupTimeout())
-	if err != nil {
-		return nil, nil, a.FormatStartupError("listen", err)
-	}
-	a.rpc.endpoint, err = providerkit.NewHTTPEndpoint(address, providerkit.BasicAuth("opencode", secret))
-	if err != nil {
-		return nil, nil, a.FormatStartupError("listen", err)
-	}
-	if probeOnly {
-		catalog, err := awaitOpenCodeCatalogWithModel(ctx, a.rpc, a.Clock(), opts.EffectiveStartupTimeout(), "")
-		if err != nil {
-			return nil, nil, a.FormatStartupError("model catalog", err)
-		}
-		primary := catalog.defaultAgent
-		model, _ := catalog.effectiveModel(nil, primary)
-		groups := providerkit.ModelAndEffortGroups(catalog.modelOptions(), openCodeModelKey(model), "", agent.EffortGroupLabel, nil)
-		primaryGroup := agent.SelectGroup(agent.OptionIDPrimaryAgent, "Agent", agent.OptionOrderPrimaryAgent, catalog.defaultAgent, catalog.primaryAgents())
-		groups = append(groups, providerkit.LiveGroup(primaryGroup, primary), providerkit.LiveGroup(AutoApproveGroup, strconv.FormatBool(automatic)))
-		return nil, groups, nil
-	}
 	a.controls, err = newOpenCodeControls(ctx, a.rpc, a.requestRecovery)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	a.controls.setAutoApprove(automatic)
 	stream, err := startOpenCodeStream(ctx, openCodeStreamConfig{
@@ -137,7 +79,7 @@ func startOpenCode(ctx context.Context, opts agent.Options, sink agent.ProviderS
 		dispatch: a.acceptNativeEvent, restoreSessions: a.restoreStream,
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	a.Mu.Lock()
 	a.stream = stream
@@ -145,7 +87,7 @@ func startOpenCode(ctx context.Context, opts agent.Options, sink agent.ProviderS
 	a.streamWatchDone = make(chan struct{})
 	go a.watchStream()
 	if err := a.stream.awaitConnected(ctx, opts.EffectiveStartupTimeout()); err != nil {
-		return nil, nil, a.FormatStartupError("event stream", err)
+		return nil, a.FormatStartupError("event stream", err)
 	}
 	requestedModel := ""
 	if !opts.NewSessionDefaultOptionIDs[agent.OptionIDModel] {
@@ -153,14 +95,14 @@ func startOpenCode(ctx context.Context, opts agent.Options, sink agent.ProviderS
 	}
 	catalog, err := awaitOpenCodeCatalogWithModel(ctx, a.rpc, a.Clock(), opts.EffectiveStartupTimeout(), requestedModel)
 	if err != nil {
-		return nil, nil, a.FormatStartupError("model catalog", err)
+		return nil, a.FormatStartupError("model catalog", err)
 	}
 	a.Mu.Lock()
 	a.catalog = catalog
 	a.Mu.Unlock()
 	info, effortSelection, err := a.openRootSession(ctx, opts)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	a.dispatch.Lock()
 	run, err := a.newRun(info, a.sink)
@@ -196,12 +138,77 @@ func startOpenCode(ctx context.Context, opts agent.Options, sink agent.ProviderS
 	}
 	a.dispatch.Unlock()
 	if err != nil {
-		return nil, nil, a.FormatStartupError("session restore", err)
+		return nil, a.FormatStartupError("session restore", err)
 	}
 	a.sink.ClearGoal(true)
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
 	a.sink.BroadcastStatusActive(info.ID)
-	return a, nil, nil
+	return a, nil
+}
+
+// launchOpenCodeServer starts `opencode serve --stdio` and waits for its HTTP
+// endpoint without opening the SSE stream or creating a session.
+func launchOpenCodeServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (*Agent, func() error, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	registration := Registration()
+	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	secret, err := providerkit.NewServerSecret()
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	pins := []string{"OPENCODE_PASSWORD=" + secret, "OPENCODE_CLIENT=leapmux", openCodeDisableAutoUpdateEnv + "=1"}
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
+		Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec, WorkingDir: opts.WorkingDir,
+		BaseArgs: openCodeServeArgs, StripEnvKeys: openCodeServerEnvKeys, SetEnv: pins,
+	})
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	cmd := prepared.Cmd
+	cmd.Env = envutil.PinEnv(providerkit.FinalizeAgentEnv(cmd.Environ(), opts), pins...)
+	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	stdout, stderr := pipes.Stdout(), pipes.Stderr()
+	a := &Agent{
+		sink: agent.NewModelProgressResetSink(sink), rpc: openCodeRPC{timeout: opts.EffectiveAPITimeout()},
+		runs: make(map[string]*openCodeRun), nativeCancel: cancel,
+	}
+	a.Process = providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "opencode", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)
+	if err := a.StartCmd(); err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	stop := func() error {
+		a.Stop()
+		return a.Wait()
+	}
+	a.DrainStderr(stderr)
+	listener := providerkit.NewListenWaiter(openCodeListenPattern)
+	go a.ReadLines(a.NewOutputScanner(stdout), func(line []byte) {
+		if !listener.Observe(line) {
+			slog.Debug("OpenCode emitted a non-readiness stdout line", "agent_id", a.AgentID(), "bytes", len(line))
+		}
+	})
+	address, err := listener.Wait(ctx, a.Clock(), a.ProcessDone(), opts.EffectiveStartupTimeout())
+	if err != nil {
+		waitErr := stop()
+		return nil, nil, errors.Join(a.FinalizeStartupCause(a.FormatStartupError("listen", err)), waitErr)
+	}
+	a.rpc.endpoint, err = providerkit.NewHTTPEndpoint(address, providerkit.BasicAuth("opencode", secret))
+	if err != nil {
+		waitErr := stop()
+		return nil, nil, errors.Join(a.FinalizeStartupCause(a.FormatStartupError("listen", err)), waitErr)
+	}
+	return a, stop, nil
 }
 
 func openCodeSameDirectory(a, b string) bool {

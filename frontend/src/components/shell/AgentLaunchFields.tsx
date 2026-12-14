@@ -32,7 +32,7 @@ import { formatShortcut } from '~/lib/shortcuts/display'
 import { randomAgentTitle } from '~/lib/tabTitles'
 import { projectOptionGroups } from '~/stores/tab.helpers'
 import { canLaunchWithAdditionalDirs, LaunchDirectories } from './LaunchDirectories'
-import { findFolderCancelButton, formatLauncherSendHint, hasOpenNonTooltipPopover, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX } from './launcherHelpers'
+import { findFolderCancelButton, formatLauncherSendHint, hasOpenNonTooltipPopover, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX, useActionRef } from './launcherHelpers'
 import { formatOptionsHint, LaunchOptionsDisclosure } from './LaunchOptionsDisclosure'
 import * as css from './TabLauncher.css'
 import { TabParentPicker } from './TabParentPicker'
@@ -128,6 +128,7 @@ export interface AgentLaunchFieldsProps {
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
   submitRef?: ((submit: (() => void) | undefined) => void) | undefined
   submitBackgroundRef?: ((submit: (() => void) | undefined) => void) | undefined
+  refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
   onPickerClose?: (() => void) | undefined
   fixedWorkerId?: Accessor<string | undefined>
   defaultAgentProvider?: AgentProvider | undefined
@@ -160,6 +161,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     launch: () => props.launch,
     parentOptions: () => props.parentOptions,
     blockedReason: () => props.blockedReason,
+    repoGitStore: () => props.repoGitStore,
     fixedWorkerId: () => props.fixedWorkerId?.(),
     submitFallback: 'Failed to create agent',
     randomTitle: randomAgentTitle,
@@ -184,6 +186,8 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     blockedReason,
     baseOptionsOverrides,
     bindSubmit,
+    refreshCommon,
+    refreshGitOptionsRef,
   } = fieldState
 
   const providerSelection = useWorkerAgentProviderSelection(worker.workerId)
@@ -200,7 +204,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     ? requestedProvider()
     : undefined
   const additionalDirectoryCapability = (): AdditionalDirectoryCapability => {
-    const support = providerSelection.directorySupport(agentProvider())
+    const support = providerSelection.providerRecord(agentProvider())
     if (!support)
       return picker.loading ? 'checking' : 'unknown'
     const supported = props.forkHeader && form.history
@@ -356,6 +360,36 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   let readPrompt: (() => string) | undefined
   let writePrompt: ((markdown: string) => void) | undefined
   let focusPrompt: (() => void) | undefined
+  let refreshSessions: (() => Promise<void>) | undefined
+  let refreshScratch: (() => Promise<void>) | undefined
+
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+
+  const refreshProvidersAndCatalog = async () => {
+    await picker.onRefresh()
+    if (disposed)
+      return
+    const provider = untrack(agentProvider)
+    if (provider !== undefined && untrack(() => providerSelection.providerRecord(provider)?.supportsCatalogRefresh))
+      await picker.onRefreshProviderCatalog(provider)
+  }
+
+  const refreshAll = async () => {
+    const tasks: Promise<unknown>[] = [
+      refreshCommon(),
+      refreshProvidersAndCatalog(),
+    ]
+    if (refreshSessions)
+      tasks.push(refreshSessions())
+    if (refreshScratch)
+      tasks.push(refreshScratch())
+    await Promise.allSettled(tasks)
+  }
+
+  useActionRef(() => props.refreshRef, refreshAll)
 
   const syncPrompt = () => {
     if (!readPrompt || props.editorDisabled)
@@ -496,6 +530,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             agent
             additionalDirectoryCapability={additionalDirectoryCapability()}
             retryProviderDiscovery={picker.onRefresh}
+            refreshScratchRef={(fn) => { refreshScratch = fn }}
             {...(props.onPickerClose
               ? { onClose: props.onPickerClose }
               : {})}
@@ -507,6 +542,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
               gitMode={gitMode}
               tree={tree}
               branchResetNonce={branchResetNonce}
+              refreshRef={refreshGitOptionsRef}
               {...(props.onPickerClose
                 ? { onClose: props.onPickerClose }
                 : {})}
@@ -523,7 +559,13 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             <TitleInput state={title} />
             <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={setStartupValue} disabled={submitting.loading()} />
             <Show when={!props.forkHeader && !form.scratch}>
-              <ResumeSessionField state={sessionId} workerId={worker.workerId()} workingDir={worker.workingDir()} agentProvider={agentProvider()} />
+              <ResumeSessionField
+                state={sessionId}
+                workerId={worker.workerId()}
+                workingDir={worker.workingDir()}
+                agentProvider={agentProvider()}
+                refreshRef={(fn) => { refreshSessions = fn }}
+              />
             </Show>
           </LaunchOptionsDisclosure>
         </LauncherContextBar>
@@ -591,17 +633,19 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             node: () => (
               <LauncherComposerFooter
                 provider={agentProvider}
-                catalogs={providerSelection.allProviderCatalogs}
-                availableProviders={() => picker.availableProviders}
-                loadingProviders={picker.loading}
-                onRefreshProviders={picker.onRefresh}
-                refreshingProvider={picker.refreshingProvider}
-                onRefreshProviderCatalog={provider => void picker.onRefreshProviderCatalog(provider)}
-                forkFixedProvider={Boolean(props.forkHeader)}
+                modelPicker={{
+                  catalogs: providerSelection.allProviderCatalogs,
+                  availableProviders: () => picker.availableProviders,
+                  loading: () => picker.loading,
+                  onRefresh: picker.onRefresh,
+                  refreshingProvider: picker.refreshingProvider,
+                  onRefreshProviderCatalog: provider => void picker.onRefreshProviderCatalog(provider),
+                  disabled: Boolean(props.forkHeader),
+                  onSelect: handleSelectProviderModel,
+                }}
                 optionGroups={projectedOptionGroups}
                 optionValues={effectiveOptionValues}
                 permissionPresets={permissionPresets}
-                onSelectProviderModel={handleSelectProviderModel}
                 onOptionChange={handleOptionChange}
                 onApplyPermissionPreset={handleApplyPermissionPreset}
                 onAttachFiles={files => void draftAttachments.addFiles(files)}

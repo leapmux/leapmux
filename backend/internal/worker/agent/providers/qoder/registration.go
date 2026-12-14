@@ -127,11 +127,12 @@ func qoderOutputStyleGroup(current string, styles []string) *leapmuxv1.Available
 func Registration() agent.Registration {
 	directory := agentDirSpec()
 	return agent.Registration{
-		AgentDir: &directory,
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER,
-		Plugin:   qoderProvider{},
-		Start:    Start,
-		Locator:  qoderLocator,
+		AgentDir:     &directory,
+		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER,
+		Plugin:       qoderProvider{},
+		Start:        Start,
+		ProbeCatalog: ProbeCatalog,
+		Locator:      qoderLocator,
 		// The account decides which models exist, so the catalog is read from the
 		// open session rather than declared here.
 		DefaultModels: nil,

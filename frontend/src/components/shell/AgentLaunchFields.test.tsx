@@ -86,6 +86,7 @@ vi.mock('~/api/workerRpc', () => ({
         ? AgentProvider.CLAUDE_CODE
         : AgentProvider.CODEX,
     ])),
+    refreshProviderOptionCatalog: vi.fn(async () => ({})),
   },
 }))
 
@@ -1219,5 +1220,49 @@ describe('AgentLaunchFields background launch and Create more', () => {
     const submitted = onCreate.mock.calls[0]![0]
     expect(submitted.request.options?.model).toBe('haiku')
     expect(submitted.request.options?.effort).toBeUndefined()
+  })
+
+  it('skips provider catalog refresh if AgentLaunchFields unmounts while provider discovery is still in flight', async () => {
+    let resolveSecondScan!: () => void
+    let callCount = 0
+    const response = create(ListAvailableProvidersResponseSchema, {
+      providers: [
+        create(AvailableAgentProviderSchema, {
+          provider: AgentProvider.CLAUDE_CODE,
+          supportsCatalogRefresh: true,
+        }),
+      ],
+    })
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(() => {
+      callCount += 1
+      if (callCount === 1)
+        return Promise.resolve(response)
+      return new Promise((resolve) => {
+        resolveSecondScan = () => resolve(response)
+      })
+    })
+    const refreshCatalogSpy = vi.mocked(workerAgent.refreshProviderOptionCatalog)
+    refreshCatalogSpy.mockClear()
+
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    let refresh: (() => Promise<void>) | undefined
+    const view = render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={launch}
+        refreshRef={(fn) => { refresh = fn }}
+        onCreate={vi.fn<AgentLaunchFieldsProps['onCreate']>(async () => true)}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+
+    await waitFor(() => expect(callCount).toBe(1))
+    const pending = refresh?.()
+    await waitFor(() => expect(callCount).toBe(2))
+
+    view.unmount()
+    resolveSecondScan()
+    await pending
+
+    expect(refreshCatalogSpy).not.toHaveBeenCalled()
   })
 })

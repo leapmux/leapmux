@@ -92,8 +92,27 @@ var _ agent.CatalogProbeFunc = ProbeCatalog
 // handshake to query `get_available_models`, and exits without creating a
 // session file or writing runtime extensions.
 func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	_, groups, err := startWithMode(ctx, opts, agent.NewProbeProviderServices(), nil, true)
-	return groups, err
+	a, cleanup, err := launchOhMyPi(ctx, opts, agent.NewProbeProviderServices(), nil, ohMyPiLaunchSpec{
+		baseArgs:    []string{"--mode", "rpc-ui", "--no-session"},
+		outputStyle: outputStyleGroup.DefaultValue,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	a.sessionMu.Lock()
+	err = a.handshakeWithMode(opts.EffectiveStartupTimeout(), true)
+	a.sessionMu.Unlock()
+	if err != nil {
+		return nil, a.FormatStartupError("", err)
+	}
+	a.Mu.Lock()
+	hasModels := len(a.availableModels) > 0
+	a.Mu.Unlock()
+	if !hasModels {
+		return nil, errors.New("omp model discovery returned no models")
+	}
+	return a.OptionGroups(), nil
 }
 
 // Start starts an `omp --mode rpc-ui` process and runs the startup handshake.
@@ -106,152 +125,88 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 }
 
 func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices, clock quartz.Clock) (agent.Agent, error) {
-	a, _, err := startWithMode(ctx, opts, sink, clock, false)
-	return a, err
-}
-
-func startWithMode(ctx context.Context, opts agent.Options, sink agent.ProviderServices, clock quartz.Clock, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
-	ctx, cancel := context.WithCancel(ctx)
 	outputStyle, err := launchOutputStyle(opts)
 	if err != nil {
-		cancel()
-		return nil, nil, err
+		return nil, err
 	}
-
-	registration := Registration()
-	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
-	if err != nil {
-		cancel()
-		return nil, nil, err
+	if err := opts.ValidateSessionSource(); err != nil {
+		return nil, err
+	}
+	if opts.AgentDirs == nil {
+		return nil, fmt.Errorf("the Oh My Pi provider requires the Worker's private agent directories")
 	}
 	var (
-		baseArgs    []string
-		forkedPath  string
-		directory   *agentdir.Dir
-		steerBridge ompSteerBridge
+		resume     []string
+		forkedPath string
 	)
 	removeForkedSession := func() {
 		if forkedPath != "" {
 			_ = os.Remove(forkedPath)
 		}
 	}
-	failLaunch := func(err error) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
-		cancel()
-		removeForkedSession()
-		if directory != nil {
-			return nil, nil, errors.Join(err, directory.Close())
+	if opts.Session.IsFork() {
+		launchEnv := providerkit.FinalizeAgentEnv(os.Environ(), opts)
+		var forkErr error
+		forkedPath, forkErr = forkOhMyPiSessionFile(
+			providerkit.StoredSessionQueryForLaunch(opts.HomeDir, launchEnv),
+			opts.Session.ForkID(),
+			opts.Session.ForkSourceWorkingDir(),
+			opts.WorkingDir,
+		)
+		if forkErr != nil {
+			return nil, forkErr
 		}
-		return nil, nil, err
-	}
-	if probeOnly {
-		baseArgs = []string{"--mode", "rpc-ui", "--no-session"}
+		resume = []string{"--resume", forkedPath}
 	} else {
-		if err := opts.ValidateSessionSource(); err != nil {
-			cancel()
-			return nil, nil, err
-		}
-		if opts.AgentDirs == nil {
-			cancel()
-			return nil, nil, fmt.Errorf("the Oh My Pi provider requires the Worker's private agent directories")
-		}
-		var resume []string
-		if opts.Session.IsFork() {
-			launchEnv := providerkit.FinalizeAgentEnv(os.Environ(), opts)
-			var forkErr error
-			forkedPath, forkErr = forkOhMyPiSessionFile(
-				providerkit.StoredSessionQueryForLaunch(opts.HomeDir, launchEnv),
-				opts.Session.ForkID(),
-				opts.Session.ForkSourceWorkingDir(),
-				opts.WorkingDir,
-			)
-			if forkErr != nil {
-				cancel()
-				return nil, nil, forkErr
-			}
-			resume = []string{"--resume", forkedPath}
-		} else {
-			resume, err = resumeArgs(opts.Session.ResumeID(), opts.HomeDir)
-			if err != nil {
-				cancel()
-				return nil, nil, err
-			}
-		}
-		directory, err = opts.AgentDirs.New(ctx, *registration.AgentDir)
+		resume, err = resumeArgs(opts.Session.ResumeID(), opts.HomeDir)
 		if err != nil {
-			cancel()
-			removeForkedSession()
-			return nil, nil, err
+			return nil, err
 		}
-		// Native goals otherwise continue only in interactive mode. This overlay changes
-		// this process alone and leaves the user's persistent configuration untouched.
-		configPath := filepath.Join(directory.Path(), "config.yml")
-		configuration := map[string]any{"goal": map[string]any{"enabled": true, "continuationModes": []string{"rpc"}}}
-		if outputStyle != outputStyleGroup.DefaultValue {
-			configuration["personality"] = outputStyle
-		}
-		configBytes, err := json.Marshal(configuration)
-		if err != nil {
-			return failLaunch(fmt.Errorf("encode the Oh My Pi runtime configuration: %w", err))
-		}
-		if err := os.WriteFile(configPath, configBytes, 0o600); err != nil {
-			return failLaunch(fmt.Errorf("write the Oh My Pi runtime configuration: %w", err))
-		}
-		var steerExtension string
-		steerExtension, steerBridge, err = writeOMPSteerBridge(directory.Path())
-		if err != nil {
-			return failLaunch(err)
-		}
-		baseArgs = append(launchArgs(opts, resume), "--config", configPath, "--extension", steerExtension)
 	}
-	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
-		Shell:        opts.Shell,
-		LoginShell:   opts.LoginShell,
-		Launch:       launchSpec,
-		StripEnvKeys: terminalIdentityEnvKeys,
-		BaseArgs:     baseArgs,
-		WorkingDir:   opts.WorkingDir,
+	registration := Registration()
+	directory, err := opts.AgentDirs.New(ctx, *registration.AgentDir)
+	if err != nil {
+		removeForkedSession()
+		return nil, err
+	}
+	failPrepare := func(err error) (agent.Agent, error) {
+		removeForkedSession()
+		return nil, errors.Join(err, directory.Close())
+	}
+	// Native goals otherwise continue only in interactive mode. This overlay changes
+	// this process alone and leaves the user's persistent configuration untouched.
+	configPath := filepath.Join(directory.Path(), "config.yml")
+	configuration := map[string]any{"goal": map[string]any{"enabled": true, "continuationModes": []string{"rpc"}}}
+	if outputStyle != outputStyleGroup.DefaultValue {
+		configuration["personality"] = outputStyle
+	}
+	configBytes, err := json.Marshal(configuration)
+	if err != nil {
+		return failPrepare(fmt.Errorf("encode the Oh My Pi runtime configuration: %w", err))
+	}
+	if err := os.WriteFile(configPath, configBytes, 0o600); err != nil {
+		return failPrepare(fmt.Errorf("write the Oh My Pi runtime configuration: %w", err))
+	}
+	steerExtension, steerBridge, err := writeOMPSteerBridge(directory.Path())
+	if err != nil {
+		return failPrepare(err)
+	}
+	baseArgs := append(launchArgs(opts, resume), "--config", configPath, "--extension", steerExtension)
+
+	a, cleanup, err := launchOhMyPi(ctx, opts, sink, clock, ohMyPiLaunchSpec{
+		baseArgs:            baseArgs,
+		outputStyle:         outputStyle,
+		directory:           directory,
+		steerBridge:         steerBridge,
+		removeForkedSession: removeForkedSession,
 	})
 	if err != nil {
-		return failLaunch(err)
+		return nil, err
 	}
-	cmd := prepared.Cmd
 
-	cmd.Env = providerkit.FinalizeAgentEnv(cmd.Environ(), opts)
-
-	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
-	if err != nil {
-		return failLaunch(err)
-	}
-	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
-
-	a := &Agent{
-		directory:     directory,
-		Process:       providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "omp", ShutdownGrace: registration.ShutdownGrace, Clock: clock}, pipes, ctx, cancel),
-		sink:          agent.NewModelProgressResetSink(sink),
-		workingDir:    opts.WorkingDir,
-		ready:         make(chan readyFrame, 1),
-		model:         opts.Model(),
-		thinkingLevel: opts.Effort(),
-		approvalMode:  launchApprovalMode(opts),
-		outputStyle:   outputStyle,
-		steerBridge:   steerBridge,
-	}
-	a.startupSnapshot.Store(true)
-
-	if err := a.StartCmd(); err != nil {
-		return failLaunch(err)
-	}
-	a.DrainStderr(stderrPipe)
-	go a.ReadOutput(a.NewOutputScanner(stdout), a.interceptFrame, a.handleFrame)
-
-	cleanup := func() {
-		a.Stop()
-		_ = a.Wait()
-		removeForkedSession()
-	}
 	a.sessionMu.Lock()
 	err = a.handshake(opts.EffectiveStartupTimeout())
-	if err == nil && !probeOnly {
+	if err == nil {
 		if value := opts.Options[OptionFastMode]; value != "" {
 			a.Mu.Lock()
 			current := strconv.FormatBool(a.fastMode)
@@ -264,12 +219,7 @@ func startWithMode(ctx context.Context, opts agent.Options, sink agent.ProviderS
 	a.sessionMu.Unlock()
 	if err != nil {
 		cleanup()
-		return nil, nil, a.FormatStartupError("", err)
-	}
-	if probeOnly {
-		groups := a.OptionGroups()
-		cleanup()
-		return nil, groups, nil
+		return nil, a.FormatStartupError("", err)
 	}
 
 	a.Mu.Lock()
@@ -282,7 +232,83 @@ func startWithMode(ctx context.Context, opts agent.Options, sink agent.ProviderS
 	a.sink.BroadcastStatusActive(sessionID)
 	a.startupSnapshot.Store(false)
 	a.refreshSessionStatsAsync()
-	return a, nil, nil
+	return a, nil
+}
+
+type ohMyPiLaunchSpec struct {
+	baseArgs            []string
+	outputStyle         string
+	directory           *agentdir.Dir
+	steerBridge         ompSteerBridge
+	removeForkedSession func()
+}
+
+func launchOhMyPi(ctx context.Context, opts agent.Options, sink agent.ProviderServices, clock quartz.Clock, spec ohMyPiLaunchSpec) (*Agent, func(), error) {
+	ctx, cancel := context.WithCancel(ctx)
+	removeForked := func() {
+		if spec.removeForkedSession != nil {
+			spec.removeForkedSession()
+		}
+	}
+	failLaunch := func(err error) (*Agent, func(), error) {
+		cancel()
+		removeForked()
+		if spec.directory != nil {
+			return nil, nil, errors.Join(err, spec.directory.Close())
+		}
+		return nil, nil, err
+	}
+	registration := Registration()
+	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	if err != nil {
+		return failLaunch(err)
+	}
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
+		Shell:        opts.Shell,
+		LoginShell:   opts.LoginShell,
+		Launch:       launchSpec,
+		StripEnvKeys: terminalIdentityEnvKeys,
+		BaseArgs:     spec.baseArgs,
+		WorkingDir:   opts.WorkingDir,
+	})
+	if err != nil {
+		return failLaunch(err)
+	}
+	cmd := prepared.Cmd
+	cmd.Env = providerkit.FinalizeAgentEnv(cmd.Environ(), opts)
+
+	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
+	if err != nil {
+		return failLaunch(err)
+	}
+	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
+
+	a := &Agent{
+		directory:     spec.directory,
+		Process:       providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "omp", ShutdownGrace: registration.ShutdownGrace, Clock: clock}, pipes, ctx, cancel),
+		sink:          agent.NewModelProgressResetSink(sink),
+		workingDir:    opts.WorkingDir,
+		ready:         make(chan readyFrame, 1),
+		model:         opts.Model(),
+		thinkingLevel: opts.Effort(),
+		approvalMode:  launchApprovalMode(opts),
+		outputStyle:   spec.outputStyle,
+		steerBridge:   spec.steerBridge,
+	}
+	a.startupSnapshot.Store(true)
+
+	if err := a.StartCmd(); err != nil {
+		return failLaunch(err)
+	}
+	a.DrainStderr(stderrPipe)
+	go a.ReadOutput(a.NewOutputScanner(stdout), a.interceptFrame, a.handleFrame)
+
+	cleanup := func() {
+		a.Stop()
+		_ = a.Wait()
+		removeForked()
+	}
+	return a, cleanup, nil
 }
 
 // handshake performs the native startup steps in order:
@@ -291,6 +317,10 @@ func startWithMode(ctx context.Context, opts agent.Options, sink agent.ProviderS
 //   - Request delta-only root message updates.
 //   - Read the session and model catalog.
 func (a *Agent) handshake(timeout time.Duration) error {
+	return a.handshakeWithMode(timeout, false)
+}
+
+func (a *Agent) handshakeWithMode(timeout time.Duration, requireModels bool) error {
 	ready, err := a.awaitReady(timeout)
 	if err != nil {
 		return fmt.Errorf("ready: %w", err)
@@ -304,15 +334,17 @@ func (a *Agent) handshake(timeout time.Duration) error {
 		return fmt.Errorf("protocol negotiation: %w", err)
 	}
 
-	// Without the subscription omp sends no subagent frame at all: a subagent
-	// then has no registry row and no transcript, and its result reaches the
-	// parent as text alone.
-	if _, err := a.sendCommand(CommandSetSubagentSubscription, map[string]any{"level": subagentSubscriptionEvents}, timeout); err != nil {
-		return fmt.Errorf("%s: %w", CommandSetSubagentSubscription, err)
-	}
+	if !requireModels {
+		// Without the subscription omp sends no subagent frame at all: a subagent
+		// then has no registry row and no transcript, and its result reaches the
+		// parent as text alone.
+		if _, err := a.sendCommand(CommandSetSubagentSubscription, map[string]any{"level": subagentSubscriptionEvents}, timeout); err != nil {
+			return fmt.Errorf("%s: %w", CommandSetSubagentSubscription, err)
+		}
 
-	if _, err := a.sendCommand(CommandSetEventFilter, map[string]any{"events": nil, "messageUpdates": "delta"}, timeout); err != nil {
-		return fmt.Errorf("%s: %w", CommandSetEventFilter, err)
+		if _, err := a.sendCommand(CommandSetEventFilter, map[string]any{"events": nil, "messageUpdates": "delta"}, timeout); err != nil {
+			return fmt.Errorf("%s: %w", CommandSetEventFilter, err)
+		}
 	}
 
 	state, err := a.sendCommand(CommandGetState, nil, timeout)
@@ -321,9 +353,13 @@ func (a *Agent) handshake(timeout time.Duration) error {
 	}
 	a.applyState(state)
 
-	// A catalog failure leaves the current model readable but the picker unpopulated.
-	// omp waits for native model discovery before it returns the catalog.
+	// A catalog failure leaves the current model readable during normal startup,
+	// whereas a catalog probe must surface the failure instead of overwriting the
+	// persisted catalog with an empty or stub model list.
 	if models, err := a.sendCommand(CommandGetAvailableModels, nil, timeout); err != nil {
+		if requireModels {
+			return fmt.Errorf("%s: %w", CommandGetAvailableModels, err)
+		}
 		slog.Warn("omp get_available_models failed", "agent_id", a.AgentID(), "error", err)
 	} else {
 		a.applyAvailableModels(models)

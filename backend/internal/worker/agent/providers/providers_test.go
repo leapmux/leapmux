@@ -54,40 +54,17 @@ func TestUnregisteredReportsAMissingProvider(t *testing.T) {
 	assert.Equal(t, []leapmuxv1.AgentProvider{leapmuxv1.AgentProvider_AGENT_PROVIDER_PI}, unregistered(r))
 }
 
-// TestProvidersRegisterSafeCatalogProbes ensures every provider that would
-// leak persistent resources, spawn unnecessary processes for local files, or
-// create empty sessions supplies an explicit ProbeCatalog override (or marks
-// itself StaticCatalogOnly).
+// TestProvidersRegisterSafeCatalogProbes ensures every registered provider
+// declares an explicit catalog-probe strategy: either StaticCatalogOnly or a
+// dedicated ProbeCatalog function, with no silent fallback to Start.
 func TestProvidersRegisterSafeCatalogProbes(t *testing.T) {
 	t.Parallel()
 
 	r := Registry()
-	staticOnly := []leapmuxv1.AgentProvider{
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT,
-	}
-	for _, provider := range staticOnly {
+	for _, provider := range r.Providers() {
 		reg, ok := r.Registration(provider)
 		require.True(t, ok, "missing registration for %v", provider)
-		assert.True(t, reg.StaticCatalogOnly, "provider %v must set StaticCatalogOnly", provider)
-	}
-	required := []leapmuxv1.AgentProvider{
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_LETTA,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI,
-	}
-	for _, provider := range required {
-		reg, ok := r.Registration(provider)
-		require.True(t, ok, "missing registration for %v", provider)
-		assert.NotNil(t, reg.ProbeCatalog, "provider %v must register a safe ProbeCatalog override", provider)
+		assert.NotEqual(t, reg.StaticCatalogOnly, reg.ProbeCatalog != nil,
+			"provider %v must declare exactly one of StaticCatalogOnly or ProbeCatalog", provider)
 	}
 }

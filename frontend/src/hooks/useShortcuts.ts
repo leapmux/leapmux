@@ -19,13 +19,14 @@ import { openPreferences } from '~/components/shell/UserMenuState'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { launchExternalApp, loadExternalApps, resolvePreferredExternalApp } from '~/lib/externalApps'
-import { refreshFileTree, toggleHiddenFiles } from '~/lib/fileTreeOps'
+import { refreshDialogFileTree, refreshFileTree, toggleHiddenFiles } from '~/lib/fileTreeOps'
 import { registerCommand } from '~/lib/shortcuts/commands'
-import { registerLazyContext, setContext, unregisterLazyContext } from '~/lib/shortcuts/context'
+import { getContext, registerLazyContext, setContext, unregisterLazyContext } from '~/lib/shortcuts/context'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, mergeKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { syncMacMenuAccelerator } from '~/lib/shortcuts/tauriAccelerator'
 import { isTypingContext } from '~/lib/textInputBehavior'
+import { NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { BROWSER_PANE_ATTRIBUTE, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { getActiveChatPanel, getFocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import { quakeKeyForTab } from '~/stores/quakeTerminal.store'
@@ -169,6 +170,11 @@ export function useShortcuts(props: UseShortcutsProps): void {
       : undefined
   }
   const activeDraftIncludingImplicit = () => {
+    if (!hasActiveWorkspace()) {
+      const drafts = props.launcher?.drafts
+      return drafts?.selected(NO_WORKSPACE_TILE_ID)
+        ?? drafts?.all().find(d => d.tileId === NO_WORKSPACE_TILE_ID && d.implicit && !d.hidden)
+    }
     const explicit = currentDraft()
     if (explicit)
       return explicit
@@ -258,7 +264,18 @@ export function useShortcuts(props: UseShortcutsProps): void {
       props.launcher.expand(draft.id)
   }, 'View')
   cmd('app.newWorkspaceDialog', 'New Workspace Dialog', () => newWorkspaceDialog.open({}), 'App')
-  cmd('app.refreshDirectoryTree', 'Refresh Directory Tree', () => refreshFileTree(), 'Files')
+  cmd('app.refreshNewTab', 'Refresh New Tab', () => {
+    const draft = activeDraftIncludingImplicit()
+    if (draft)
+      void props.launcher?.refresh(draft.id)
+    refreshFileTree()
+  }, 'App')
+  cmd('app.refreshDirectoryTree', 'Refresh Directory Tree', () => {
+    if (getContext('dialogOpen'))
+      refreshDialogFileTree()
+    else
+      refreshFileTree()
+  }, 'Files')
   cmd('app.toggleHiddenFiles', 'Toggle Hidden Files', () => toggleHiddenFiles(), 'Files')
   cmd('app.toggleFloatingTab', 'Toggle Floating Tab', toggleFloatingTab, 'Tab')
   cmd('app.closeActiveTab', 'Close Active Tab', () => {
@@ -511,7 +528,13 @@ export function useShortcuts(props: UseShortcutsProps): void {
 
   registerLazyContext('dialogOpen', () => document.querySelector('dialog[open]') !== null)
   registerLazyContext('hasUndoableDraftDiscard', () => props.launcher?.hasUndoableDiscard() ?? false)
-  registerLazyContext('draftActive', () => activeDraftIncludingImplicit() !== undefined)
+  registerLazyContext('draftTabActive', () => activeDraftIncludingImplicit() !== undefined)
+  registerLazyContext('launcherExpandable', () => {
+    const draft = activeDraftIncludingImplicit()
+    if (!draft || !props.launcher)
+      return false
+    return props.launcher.isExpanded(draft.id) || props.launcher.canExpand(draft)
+  })
   createEffect(() => {
     const type = activeTabType()
     setContext('activeTabType', type !== null
@@ -533,7 +556,8 @@ export function useShortcuts(props: UseShortcutsProps): void {
       cleanup()
     unregisterLazyContext('dialogOpen')
     unregisterLazyContext('hasUndoableDraftDiscard')
-    unregisterLazyContext('draftActive')
+    unregisterLazyContext('draftTabActive')
+    unregisterLazyContext('launcherExpandable')
     unregisterLazyContext('inputFocused')
     unregisterLazyContext('editorFocused')
     unregisterLazyContext('chatInputFocused')

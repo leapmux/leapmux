@@ -2,11 +2,10 @@ import type { JSX } from 'solid-js'
 import type { ToolKindRenderer } from './renderer'
 import FolderSearch from 'lucide-solid/icons/folder-search'
 import { Show } from 'solid-js'
-import { PathTail } from '~/components/common/PathTail'
 import { relativizePath } from '~/lib/paths'
-import { toolInputCode, toolInputPath } from '../../toolStyles.css'
+import { toolInputCode } from '../../toolStyles.css'
 import { SearchResultBody, searchResultCollapsible, searchResultCopyable } from '../searchResult'
-import { pathLines } from './titleParts'
+import { pathLines, ToolPath } from './titleParts'
 
 /** A glob's title: the pattern, and the one path it ran in when it states any. */
 export function renderGlobTitle(pattern?: string, path?: string, cwd?: string, homeDir?: string): JSX.Element | null {
@@ -29,7 +28,7 @@ export function renderGlobTitle(pattern?: string, path?: string, cwd?: string, h
               {displayPattern
                 ? ' '
                 : null}
-              <PathTail path={relativizePath(path, cwd, homeDir)} class={toolInputPath} mutedPrefix tooltip={path} />
+              <ToolPath path={path} cwd={cwd} homeDir={homeDir} />
             </>
           )
         : null}

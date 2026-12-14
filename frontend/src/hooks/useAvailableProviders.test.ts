@@ -415,4 +415,93 @@ describe('useAvailableProviders', () => {
       }
     })
   })
+
+  it('preserves a newer catalog refresh when an older in-flight scan finishes later or fails', async () => {
+    const initial = availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX])
+    const staleScan = deferred<ListAvailableProvidersResponse>()
+    const failingScan = deferred<ListAvailableProvidersResponse>()
+    listAvailableProviders
+      .mockResolvedValueOnce(initial)
+      .mockReturnValueOnce(staleScan.promise)
+      .mockReturnValueOnce(failingScan.promise)
+
+    const refreshedRecord = create(AvailableAgentProviderSchema, {
+      provider: AgentProvider.CODEX,
+      optionGroups: [
+        create(AvailableOptionGroupSchema, {
+          id: 'model',
+          label: 'Model',
+          defaultValue: 'gpt-5.6',
+          mutable: true,
+          options: [
+            create(AvailableOptionSchema, { id: 'gpt-5.6', name: 'GPT-5.6' }),
+          ],
+        }),
+      ],
+    })
+    refreshProviderOptionCatalog.mockResolvedValue(create(RefreshProviderOptionCatalogResponseSchema, { provider: refreshedRecord }))
+
+    await createRoot(async (dispose) => {
+      try {
+        const store = createAvailableProvidersStore()
+        const hook = useAvailableProviders(() => 'A', () => true, store)
+        await flush()
+
+        // Start a full scan, then refresh Codex's catalog while that scan is still in flight.
+        const slowScan = hook.refresh()
+        await hook.refreshProviderCatalog(AgentProvider.CODEX)
+        expect(hook.records()?.find(r => r.provider === AgentProvider.CODEX)?.optionGroups[0]?.defaultValue).toBe('gpt-5.6')
+
+        // Stale scan completes with older Codex catalog: overlay keeps the newer Codex record.
+        staleScan.resolve(initial)
+        await slowScan
+        expect(hook.records()?.find(r => r.provider === AgentProvider.CODEX)?.optionGroups[0]?.defaultValue).toBe('gpt-5.6')
+
+        // Start another scan that fails after a fresh catalog refresh: existing records stay intact.
+        const badScan = hook.refresh()
+        await hook.refreshProviderCatalog(AgentProvider.CODEX)
+        failingScan.reject(new Error('temporary glitch'))
+        await badScan
+        expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX])
+        expect(hook.records()?.find(r => r.provider === AgentProvider.CODEX)?.optionGroups[0]?.defaultValue).toBe('gpt-5.6')
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('does not collapse an uninitialized provider list into a single-provider array on catalog refresh', async () => {
+    listAvailableProviders.mockRejectedValueOnce(new Error('offline'))
+    const refreshedRecord = create(AvailableAgentProviderSchema, {
+      provider: AgentProvider.CODEX,
+      optionGroups: [
+        create(AvailableOptionGroupSchema, {
+          id: 'model',
+          label: 'Model',
+          defaultValue: 'gpt-5.6',
+          mutable: true,
+          options: [
+            create(AvailableOptionSchema, { id: 'gpt-5.6', name: 'GPT-5.6' }),
+          ],
+        }),
+      ],
+    })
+    refreshProviderOptionCatalog.mockResolvedValueOnce(create(RefreshProviderOptionCatalogResponseSchema, { provider: refreshedRecord }))
+
+    await createRoot(async (dispose) => {
+      try {
+        const store = createAvailableProvidersStore()
+        const hook = useAvailableProviders(() => 'A', () => true, store)
+        await flush()
+        expect(hook.records()).toBeUndefined()
+
+        await hook.refreshProviderCatalog(AgentProvider.CODEX)
+        expect(hook.records()).toBeUndefined()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
 })

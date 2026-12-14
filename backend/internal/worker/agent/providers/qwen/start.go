@@ -8,12 +8,38 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-var _ agent.StartFunc = Start
+var (
+	_ agent.StartFunc        = Start
+	_ agent.CatalogProbeFunc = ProbeCatalog
+)
+
+// ProbeCatalog runs a Qwen Code ACP initialize + session/new handshake to read
+// its live model and option groups without applying startup mode mutations.
+func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
+		Registration: Registration(),
+		ProviderName: "qwen",
+		BaseArgs:     []string{"--acp", "--approval-mode", launchApprovalMode("")},
+		PinnedEnv:    []string{qwenNoRelaunchEnv, qwenDisableCronEnv, qwenSkipUpdateCheckEnv},
+		NewAgent:     func() *Agent { return &Agent{} },
+		Base:         func(a *Agent) *acp.Base { return &a.Base },
+		Configure: func(a *Agent, _ agent.ProviderServices) acp.Hooks {
+			return acp.Hooks{
+				ModeChannel:       acp.ModeChannelPermissionMode,
+				EffortConfigID:    contracts.QwenConfigReasoningEffort,
+				EffortAutoValue:   qwenEffortDefault,
+				ModelDecorator:    decorateModel,
+				LocalOptionGroups: a.outputStyleGroups,
+			}
+		},
+	}, contracts.QwenModeDefault)
+}
 
 // qwenNoRelaunchEnv stops Qwen's CLI from relaunching itself with a larger
 // heap. The relaunch adds a process between LeapMux and the agent, and a stop

@@ -12,12 +12,12 @@ import ExternalLink from 'lucide-solid/icons/external-link'
 import Eye from 'lucide-solid/icons/eye'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import Link2 from 'lucide-solid/icons/link-2'
-import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import { createMemo, createSelector, createSignal, For, Show } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
 import { ClippedText } from '~/components/common/ClippedText'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
+import { RefreshButton } from '~/components/common/RefreshButton'
 import { showWarnToast } from '~/components/common/Toast'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
@@ -419,9 +419,9 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           </label>
         </div>
         <div class={styles.libraryControls}>
-          <IconButton
-            icon={RefreshCw}
+          <RefreshButton
             size="md"
+            loading={catalog.loading()}
             title="Refresh artifacts"
             onClick={catalog.triggerRefresh}
           />

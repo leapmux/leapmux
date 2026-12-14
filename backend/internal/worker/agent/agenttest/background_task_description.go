@@ -13,5 +13,3 @@ func (sink *Sink) UpdateBackgroundTaskDescription(rowKey, description string) er
 	}
 	return nil
 }
-
-func (nop) UpdateBackgroundTaskDescription(string, string) error { return nil }

@@ -753,48 +753,38 @@ async function captureDialogsAndMenus(
     await page.setViewportSize(viewport)
     await page.waitForTimeout(150)
     const content = launcher.locator(':scope > div').first()
-    const launcherClip = async () => {
-      await launcher.evaluate(element => element.scrollTo(0, 0))
-      await page.mouse.move(0, 0)
-      const box = await requireBox(content, 'launcher contents')
-      if (box.y + box.height > viewport.height)
-        throw new Error('The launcher does not fit the capture viewport.')
-      return clampClip({
-        x: box.x - 16,
-        y: box.y - 12,
-        width: box.width + 32,
-        height: box.height + 24,
-      }, viewport)
-    }
-    const launcherWithPopoverClip = async (popover: Locator, name: string) => {
+    const launcherClip = async (popover?: { locator: Locator, name: string }) => {
       await launcher.evaluate(element => element.scrollTo(0, 0))
       await page.mouse.move(0, 0)
       const base = await requireBox(content, 'launcher contents')
-      const menu = await requireBox(popover, name)
-      const combined = unionRects(base, menu)
+      if (!popover && base.y + base.height > viewport.height)
+        throw new Error('The launcher does not fit the capture viewport.')
+      const region = popover
+        ? unionRects(base, await requireBox(popover.locator, popover.name))
+        : base
       return clampClip({
-        x: combined.x - 16,
-        y: combined.y - 12,
-        width: combined.width + 32,
-        height: combined.height + 24,
+        x: region.x - 16,
+        y: region.y - 12,
+        width: region.width + 32,
+        height: region.height + 24,
       }, viewport)
     }
     await launcher.getByTestId('launcher-model-picker-trigger').click()
     const modelMenu = page.getByTestId('launcher-model-picker-menu').filter({ visible: true }).first()
     await modelMenu.waitFor({ state: 'visible', timeout: 10_000 })
     await page.waitForTimeout(150)
-    await snap(page, 'launcher-model-picker', theme, () => launcherWithPopoverClip(modelMenu, 'model picker menu'), recorded)
+    await snap(page, 'launcher-model-picker', theme, () => launcherClip({ locator: modelMenu, name: 'model picker menu' }), recorded)
     await page.locator(`[data-testid="agent-provider-option-${AgentProvider.CLAUDE_CODE}"], [data-testid^="launcher-model-option-${AgentProvider.CLAUDE_CODE}-"]`).filter({ visible: true }).first().click()
     await modelMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
     await launcher.locator('[data-testid="launcher-editor"] .ProseMirror').fill('Add a rate limit to the checkout endpoint and test the retry response.')
-    await snap(page, 'new-agent-dialog', theme, launcherClip, recorded)
+    await snap(page, 'new-agent-dialog', theme, () => launcherClip(), recorded)
     const gitTrigger = launcher.getByTestId('git-mode-trigger')
     await gitTrigger.waitFor({ state: 'visible', timeout: 10_000 })
     await gitTrigger.click()
     const gitMenu = page.locator('[popover][aria-label="Git options"]:visible').first()
     await gitMenu.waitFor({ state: 'visible', timeout: 10_000 })
     await page.waitForTimeout(150)
-    await snap(page, 'launcher-git-options', theme, () => launcherWithPopoverClip(gitMenu, 'git mode menu'), recorded)
+    await snap(page, 'launcher-git-options', theme, () => launcherClip({ locator: gitMenu, name: 'git mode menu' }), recorded)
     await page.keyboard.press('Escape')
     await gitMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
     await launcher.getByRole('button', { name: 'Add folder' }).click()

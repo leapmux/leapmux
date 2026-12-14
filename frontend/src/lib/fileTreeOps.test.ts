@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  refreshDialogFileTree,
   refreshFileTree,
   registerDialogFileTreeOps,
+  registerInlineFileTreeOps,
   registerSidebarFileTreeOps,
   toggleHiddenFiles,
 } from './fileTreeOps'
@@ -108,7 +110,36 @@ describe('fileTreeOps', () => {
   it('is a no-op when nothing is registered', () => {
     expect(() => {
       refreshFileTree()
+      refreshDialogFileTree()
       toggleHiddenFiles()
     }).not.toThrow()
+  })
+
+  it('refreshDialogFileTree dispatches only to dialog ops and skips inline or sidebar ops', () => {
+    const sidebar = {
+      refresh: vi.fn(),
+      toggleHiddenFiles: vi.fn(),
+    }
+    const inline = {
+      refresh: vi.fn(),
+      toggleHiddenFiles: vi.fn(),
+    }
+    const dialog = {
+      refresh: vi.fn(),
+      toggleHiddenFiles: vi.fn(),
+    }
+
+    unregisters.push(registerSidebarFileTreeOps(sidebar))
+    unregisters.push(registerInlineFileTreeOps(inline, () => true))
+
+    refreshDialogFileTree()
+    expect(sidebar.refresh).not.toHaveBeenCalled()
+    expect(inline.refresh).not.toHaveBeenCalled()
+
+    unregisters.push(registerDialogFileTreeOps(dialog))
+    refreshDialogFileTree()
+    expect(dialog.refresh).toHaveBeenCalledOnce()
+    expect(sidebar.refresh).not.toHaveBeenCalled()
+    expect(inline.refresh).not.toHaveBeenCalled()
   })
 })

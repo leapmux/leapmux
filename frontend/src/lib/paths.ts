@@ -695,16 +695,15 @@ export function splitQuickFolderLabel(dir: string): { name: string, parent: stri
 export function splitPathTail(dir: string): { prefix: string, sep: string, name: string } {
   if (!dir)
     return { prefix: '', sep: '', name: '' }
-  const flavor = detectFlavor(dir)
-  let end = dir.length
-  while (end > 0 && (flavor === 'win32'
-    ? isSep(dir[end - 1])
-    : dir[end - 1] === '/')) {
-    end--
-  }
-  if (end === 0)
+  // Tildified (`~\repo\file`) and relative (`src\app.ts`) Windows paths carry
+  // backslashes without a drive/UNC prefix; treat backslash-only paths as win32.
+  const flavor: PathFlavor = detectFlavor(dir) === 'win32' || (dir.includes('\\') && !dir.includes('/'))
+    ? 'win32'
+    : 'posix'
+  const trimmed = stripTrailingSep(dir, flavor)
+  if (!trimmed)
     return { prefix: '', sep: '', name: dir }
-  const idx = lastSepIndex(dir.slice(0, end), flavor)
+  const idx = lastSepIndex(trimmed, flavor)
   if (idx < 0)
     return { prefix: '', sep: '', name: dir }
   return {

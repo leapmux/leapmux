@@ -1556,6 +1556,8 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/common/Alert.test.tsx',
   'src/components/common/BootSplash.test.tsx',
   'src/components/common/ClippedText.test.tsx',
+  'src/components/common/PathTail.test.tsx',
+  'src/components/common/RefreshButton.test.tsx',
   'src/components/common/ConfirmButton.test.tsx',
   'src/components/common/Dialog.test.tsx',
   'src/components/common/DisabledReasonMenuItem.test.tsx',

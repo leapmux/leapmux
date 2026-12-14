@@ -887,4 +887,33 @@ describe('useGitPathInfo attached branch identity', () => {
       expect(result.info().attachedBranch).toBe('')
     })
   })
+
+  it('re-probes the current worker and path when refresh is called', async () => {
+    getGitInfo
+      .mockResolvedValueOnce(gitResp({
+        isGitRepo: false,
+        isRepoRoot: false,
+        repoRoot: '',
+        currentBranch: '',
+        attachedBranch: '',
+      }))
+      .mockResolvedValueOnce(gitResp({
+        isGitRepo: true,
+        isRepoRoot: true,
+        repoRoot: '/repo',
+        currentBranch: 'main',
+        attachedBranch: 'main',
+      }))
+    await createRoot(async (dispose) => {
+      onTestFinished(dispose)
+      const result = useGitPathInfo(() => 'worker', () => '/repo')
+      await flush()
+      expect(result.showGitOptions()).toBe(false)
+
+      await result.refresh()
+      expect(getGitInfo).toHaveBeenCalledTimes(2)
+      expect(result.showGitOptions()).toBe(true)
+      expect(result.info().currentBranch).toBe('main')
+    })
+  })
 })

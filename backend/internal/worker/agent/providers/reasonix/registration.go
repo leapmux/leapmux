@@ -29,6 +29,7 @@ func Registration() agent.Registration {
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_REASONIX,
 		Plugin:        reasonixProvider{},
 		Start:         Start,
+		ProbeCatalog:  ProbeCatalog,
 		Locator:       reasonixLocator,
 		DefaultModels: reasonixAvailableModels,
 		// The session supplies available modes and config options.

@@ -112,12 +112,14 @@ describe('LauncherComposerFooter', () => {
     render(() => (
       <LauncherComposerFooter
         provider={() => AgentProvider.CLAUDE_CODE}
-        catalogs={() => [catalog]}
-        availableProviders={() => [AgentProvider.CLAUDE_CODE]}
+        modelPicker={{
+          catalogs: () => [catalog],
+          availableProviders: () => [AgentProvider.CLAUDE_CODE],
+          onSelect: vi.fn(),
+        }}
         optionGroups={() => groups}
         optionValues={() => ({ model: 'opus', permissionMode: 'default' })}
         permissionPresets={() => presets}
-        onSelectProviderModel={vi.fn()}
         onOptionChange={vi.fn()}
         onApplyPermissionPreset={onApplyPreset}
         showCreateMore
@@ -206,12 +208,14 @@ describe('LauncherComposerFooter', () => {
     render(() => (
       <LauncherComposerFooter
         provider={() => AgentProvider.GOOSE}
-        catalogs={() => [catalog]}
-        availableProviders={() => [AgentProvider.GOOSE]}
+        modelPicker={{
+          catalogs: () => [catalog],
+          availableProviders: () => [AgentProvider.GOOSE],
+          onSelect: vi.fn(),
+        }}
         optionGroups={() => groups}
         optionValues={values}
         permissionPresets={() => []}
-        onSelectProviderModel={vi.fn()}
         onOptionChange={vi.fn()}
         onApplyPermissionPreset={vi.fn()}
         hasContent={false}
@@ -273,12 +277,14 @@ describe('LauncherComposerFooter', () => {
     render(() => (
       <LauncherComposerFooter
         provider={() => AgentProvider.GITHUB_COPILOT}
-        catalogs={() => []}
-        availableProviders={() => [AgentProvider.GITHUB_COPILOT]}
+        modelPicker={{
+          catalogs: () => [],
+          availableProviders: () => [AgentProvider.GITHUB_COPILOT],
+          onSelect: vi.fn(),
+        }}
         optionGroups={() => groups}
         optionValues={() => ({ copilot_assisted_approval: 'on', allow_all: 'on' })}
         permissionPresets={() => presets}
-        onSelectProviderModel={vi.fn()}
         onOptionChange={vi.fn()}
         onApplyPermissionPreset={vi.fn()}
         hasContent={false}

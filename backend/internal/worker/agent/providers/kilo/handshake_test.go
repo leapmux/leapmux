@@ -119,6 +119,23 @@ func TestStartKilo_NewSessionHandshakeReadsConfigOptionModels(t *testing.T) {
 	require.NotNil(t, optionids.GroupByID(groups, agent.OptionIDPrimaryAgent))
 }
 
+func TestProbeCatalogKilo_ReturnsLiveModelsAndStopsCleanly(t *testing.T) {
+	installFakeKiloACP(t, "")
+
+	groups, err := ProbeCatalog(context.Background(), agent.Options{
+		AgentID:       "kilo-probe",
+		WorkingDir:    t.TempDir(),
+		Shell:         testutil.TestShell(),
+		LoginShell:    false,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO,
+	})
+	require.NoError(t, err)
+	modelGroup := optionids.GroupByID(groups, agent.OptionIDModel)
+	require.NotNil(t, modelGroup)
+	assert.Equal(t, "anthropic/claude-sonnet-4", modelGroup.GetDefaultValue())
+	require.Len(t, modelGroup.GetOptions(), 2)
+}
+
 // Kilo starts through the OpenCode family, so it takes FamilyHooks and steers
 // with a second session/prompt, as OpenCode does.
 func TestStartKilo_TheFamilyStartSteers(t *testing.T) {

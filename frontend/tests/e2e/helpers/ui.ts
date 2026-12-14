@@ -2694,6 +2694,16 @@ export function launcherPrompt(scope: Page | Locator): Locator {
   return scope.locator('[data-testid="launcher-editor"] .ProseMirror')
 }
 
+export async function selectScratchFolder(launcher: Locator, options?: { viaKeyboard?: boolean }): Promise<void> {
+  const scratchBtn = launcher.getByRole('button', { name: 'Use Scratch folder', exact: true })
+  if (!await scratchBtn.isVisible())
+    await launcher.getByTestId('choose-primary').click()
+  if (options?.viaKeyboard)
+    await scratchBtn.press('Enter')
+  else
+    await scratchBtn.click()
+}
+
 async function openTabLauncher(page: Page, item: string): Promise<Locator> {
   await page.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first().click()
   await page.getByRole('menuitem', { name: item }).click()

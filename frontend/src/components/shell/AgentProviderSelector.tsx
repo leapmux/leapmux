@@ -41,7 +41,7 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
     <LabeledField
       label="Agent Provider"
       actions={props.onRefresh && (
-        <RefreshButton onClick={() => props.onRefresh?.()} disabled={props.loading ?? false} title="Refresh available providers" />
+        <RefreshButton onClick={() => props.onRefresh?.()} loading={props.loading ?? false} title="Refresh available providers" />
       )}
     >
       <Show

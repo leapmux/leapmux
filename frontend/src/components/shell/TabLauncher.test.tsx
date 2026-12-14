@@ -12,8 +12,9 @@ import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { usePreferences } from '~/context/PreferencesContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
-import { AgentActivityState, AgentProvider, AgentStatus, ListAgentsResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentProvider, AgentStatus, AvailableAgentProviderSchema, ListAgentsResponseSchema, ListAvailableProvidersResponseSchema, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GetGitFileStatusResponseSchema, GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { ListTerminalsResponseSchema, OpenTerminalRequestSchema, OpenTerminalResponseSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { ChannelError } from '~/lib/channelError'
@@ -55,6 +56,7 @@ vi.mock('~/stores/workerInfo.store', () => ({
     getName: (id: string) => id,
   },
   shouldPrefetchOnline: () => false,
+  resetOnlinePrefetch: vi.fn(),
 }))
 
 afterEach(cleanup)
@@ -172,6 +174,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
     setTabs,
     setWorkers,
     workers,
+    refetch: target.refetch,
     get prefs() {
       return capturedPrefs!
     },
@@ -1291,5 +1294,231 @@ describe('launcher lifetime', () => {
     )))
     expect(screen.getByRole('status')).toHaveTextContent('The selected parent is unavailable. Choose another tab.')
     expect(launcher.blocked(reloaded)).toContain('The selected parent is unavailable.')
+  }))
+
+  it('refreshes workers, providers before the selected live catalog, and Git state on Agent draft refresh', () => withTestBridge(async () => {
+    const order: string[] = []
+    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockImplementation(async () => {
+      order.push('listAvailableProviders')
+      return create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          { provider: AgentProvider.CODEX, supportsCatalogRefresh: true },
+          { provider: AgentProvider.CLAUDE_CODE, supportsCatalogRefresh: true },
+        ],
+      })
+    })
+    using refreshCatalog = vi.spyOn(workerAgent, 'refreshProviderOptionCatalog').mockImplementation(async (_workerId, req) => {
+      order.push(`refreshCatalog:${req.provider}`)
+      return create(RefreshProviderOptionCatalogResponseSchema, {
+        provider: create(AvailableAgentProviderSchema, {
+          ...(req.provider !== undefined
+            ? { provider: req.provider }
+            : {}),
+          supportsCatalogRefresh: true,
+        }),
+      })
+    })
+    using getGitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
+      isGitRepo: true,
+      repoRoot: '/checkout',
+      mainWorktreeRoot: '/checkout',
+      repoDirName: 'checkout',
+      isRepoRoot: true,
+      currentBranch: 'main',
+      attachedBranch: 'main',
+    }))
+    using getGitFileStatus = vi.spyOn(workerGit, 'getGitFileStatus').mockResolvedValue(create(GetGitFileStatusResponseSchema, {
+      repoRoot: '/checkout',
+      files: [],
+    }))
+
+    const { draft, launcher, refetch } = setup('agent')
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(getGitInfo).toHaveBeenCalledTimes(1))
+
+    order.length = 0
+    refetch.mockClear()
+    listProviders.mockClear()
+    refreshCatalog.mockClear()
+    getGitInfo.mockClear()
+    getGitFileStatus.mockClear()
+
+    await launcher.refresh(draft.id)
+
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(getGitInfo).toHaveBeenCalledOnce()
+    expect(getGitFileStatus).toHaveBeenCalledOnce()
+    expect(order).toEqual(['listAvailableProviders', `refreshCatalog:${AgentProvider.CODEX}`])
+    expect(refreshCatalog).toHaveBeenCalledTimes(1)
+  }))
+
+  it('skips live catalog probe on refresh when the selected provider has supportsCatalogRefresh=false', () => withTestBridge(async () => {
+    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(
+      create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+        ],
+      }),
+    )
+    using refreshCatalog = vi.spyOn(workerAgent, 'refreshProviderOptionCatalog')
+
+    const { draft, launcher } = setup('agent')
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+    listProviders.mockClear()
+
+    await launcher.refresh(draft.id)
+
+    expect(listProviders).toHaveBeenCalledOnce()
+    expect(refreshCatalog).not.toHaveBeenCalled()
+  }))
+
+  it('refreshes workers, shells, and Git state on Terminal draft refresh', () => withTestBridge(async () => {
+    using listShells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      $typeName: 'leapmux.v1.ListAvailableShellsResponse',
+      shells: ['/bin/zsh', '/bin/bash'],
+      defaultShell: '/bin/zsh',
+    })
+    using getGitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {}))
+
+    const { draft, launcher, refetch } = setup('terminal')
+    await waitFor(() => expect(listShells).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(getGitInfo).toHaveBeenCalledTimes(1))
+
+    refetch.mockClear()
+    listShells.mockClear()
+    getGitInfo.mockClear()
+
+    await launcher.refresh(draft.id)
+
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(listShells).toHaveBeenCalledOnce()
+    expect(getGitInfo).toHaveBeenCalledOnce()
+  }))
+
+  it('shows refreshing state on the header button and deduplicates concurrent refreshes', () => withTestBridge(async () => {
+    let resolveProviders!: () => void
+    let callCount = 0
+    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockImplementation(() => {
+      callCount += 1
+      const response = create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+        ],
+      })
+      if (callCount === 1)
+        return Promise.resolve(response)
+      return new Promise((resolve) => {
+        resolveProviders = () => resolve(response)
+      })
+    })
+    using _gitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {}))
+
+    const { draft, launcher } = setup('agent')
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+
+    const button = screen.getByTestId('launcher-refresh')
+    expect(button).not.toHaveAttribute('data-refreshing', 'true')
+
+    fireEvent.click(button)
+    await waitFor(() => expect(button).toHaveAttribute('data-refreshing', 'true'))
+
+    // Second refresh while in flight returns the same promise and does not trigger another scan.
+    const second = launcher.refresh(draft.id)
+    expect(listProviders).toHaveBeenCalledTimes(2)
+
+    resolveProviders()
+    await second
+    await waitFor(() => expect(button).not.toHaveAttribute('data-refreshing', 'true'))
+  }))
+
+  it('disables refresh when draft is not editing and hands refresh ownership to Full view overlay cleanly', () => withTestBridge(async () => {
+    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(
+      create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+        ],
+      }),
+    )
+    using _gitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {}))
+
+    const { draft, drafts, launcher, refetch } = setup('agent', true, [], undefined, true, undefined, true)
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+
+    // Non-editing phase: button is disabled and launcher.refresh is a no-op.
+    drafts.update(draft.id, { phase: 'sending' })
+    const button = screen.getByTestId('launcher-refresh')
+    expect(button).toBeDisabled()
+    refetch.mockClear()
+    listProviders.mockClear()
+    await launcher.refresh(draft.id)
+    expect(refetch).not.toHaveBeenCalled()
+    expect(listProviders).not.toHaveBeenCalled()
+
+    // Restoring editing + expanding into Full view transfers refresh ownership cleanly.
+    drafts.update(draft.id, { phase: 'editing' })
+    launcher.expand(draft.id)
+    await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+    refetch.mockClear()
+    listProviders.mockClear()
+
+    await launcher.refresh(draft.id)
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(listProviders).toHaveBeenCalledOnce()
+
+    // Collapsing back restores tile refresh ownership.
+    launcher.collapse(draft.id)
+    await waitFor(() => expect(screen.getByTestId('tab-launcher')).toBeInTheDocument())
+    refetch.mockClear()
+    listProviders.mockClear()
+
+    await launcher.refresh(draft.id)
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(listProviders).toHaveBeenCalledOnce()
+  }))
+
+  it('invalidates an in-flight refresh when switching launcher modes so the new mode refreshes immediately', () => withTestBridge(async () => {
+    let resolveProviders!: () => void
+    let callCount = 0
+    using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockImplementation(() => {
+      callCount += 1
+      const response = create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+        ],
+      })
+      if (callCount === 1)
+        return Promise.resolve(response)
+      return new Promise((resolve) => {
+        resolveProviders = () => resolve(response)
+      })
+    })
+    using listShells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
+      $typeName: 'leapmux.v1.ListAvailableShellsResponse',
+      shells: ['/bin/zsh'],
+      defaultShell: '/bin/zsh',
+    })
+    using _gitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {}))
+
+    const { draft, drafts, launcher } = setup('agent')
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1))
+
+    const staleRefresh = launcher.refresh(draft.id)
+    await waitFor(() => expect(screen.getByTestId('launcher-refresh')).toHaveAttribute('data-refreshing', 'true'))
+
+    // Switch mode while the Agent refresh is still pending: refreshing clears immediately.
+    drafts.update(draft.id, { mode: 'terminal' })
+    await waitFor(() => expect(screen.getByTestId('launcher-refresh')).not.toHaveAttribute('data-refreshing', 'true'))
+    await waitFor(() => expect(listShells).toHaveBeenCalledTimes(1))
+
+    // Terminal mode can refresh right away without being blocked by the stale Agent promise.
+    listShells.mockClear()
+    await launcher.refresh(draft.id)
+    expect(listShells).toHaveBeenCalledOnce()
+
+    // Stale Agent promise resolving afterward does not disturb the new mode's state.
+    resolveProviders()
+    await staleRefresh
+    expect(screen.getByTestId('launcher-refresh')).not.toHaveAttribute('data-refreshing', 'true')
   }))
 })

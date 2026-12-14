@@ -2,6 +2,22 @@ import { style } from '@vanilla-extract/css'
 import { chipBase, overlineProperties } from '~/styles/shared.css'
 
 export const PROVIDER_ICON_PX = 15
+const MODEL_INDENT = `calc(var(--space-3) + ${PROVIDER_ICON_PX}px + var(--space-2))`
+
+const menuRowBase = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  width: '100%',
+  border: 'none',
+  borderRadius: 0,
+  backgroundColor: 'transparent',
+  fontFamily: 'var(--font-sans)',
+  fontSize: 'var(--text-8)',
+  textAlign: 'left',
+  cursor: 'pointer',
+})
 
 export const trigger = style([
   chipBase,
@@ -23,7 +39,7 @@ export const trigger = style([
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     userSelect: 'none',
-    transition: 'background-color 120ms ease, color 120ms ease',
+    transition: 'background-color var(--transition-fast), color var(--transition-fast)',
     selectors: {
       '&:hover:not(:disabled)': {
         backgroundColor: 'var(--muted)',
@@ -132,32 +148,23 @@ export const sectionLabel = style({
   padding: 'var(--space-1) var(--space-3) 2px',
 })
 
-export const recentItem = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  width: '100%',
-  padding: 'var(--space-1) var(--space-3)',
-  border: 'none',
-  borderRadius: 0,
-  backgroundColor: 'transparent',
-  color: 'var(--foreground)',
-  fontFamily: 'var(--font-sans)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-normal)',
-  textAlign: 'left',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--muted)',
-    },
-    '&[data-selected="true"]': {
-      backgroundColor: 'var(--secondary)',
-      fontWeight: 'var(--font-medium)',
+export const recentItem = style([
+  menuRowBase,
+  {
+    padding: 'var(--space-1) var(--space-3)',
+    color: 'var(--foreground)',
+    fontWeight: 'var(--font-normal)',
+    selectors: {
+      '&:hover': {
+        backgroundColor: 'var(--muted)',
+      },
+      '&[data-selected="true"]': {
+        backgroundColor: 'var(--secondary)',
+        fontWeight: 'var(--font-medium)',
+      },
     },
   },
-})
+])
 
 export const recentItemLeft = style({
   display: 'inline-flex',
@@ -243,7 +250,7 @@ export const providerRefreshBtn = style({
   padding: 0,
   color: 'var(--muted-foreground)',
   opacity: 0.45,
-  transition: 'opacity 120ms ease, background-color 120ms ease, color 120ms ease',
+  transition: 'opacity var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast)',
   selectors: {
     [`${providerHeaderRow}:hover &, ${providerHeaderRow}:focus-within &, ${providerHeaderRow}[data-expanded="true"] &`]: {
       opacity: 1,
@@ -267,7 +274,7 @@ export const providerExpandBtn = style({
   gap: '2px',
   flexShrink: 0,
   height: '24px',
-  padding: '0 4px',
+  padding: '0 var(--space-1)',
   border: 'none',
   borderRadius: 'var(--radius-small)',
   backgroundColor: 'transparent',
@@ -276,7 +283,7 @@ export const providerExpandBtn = style({
   fontSize: '11px',
   fontVariantNumeric: 'tabular-nums',
   cursor: 'pointer',
-  transition: 'background-color 120ms ease, color 120ms ease',
+  transition: 'background-color var(--transition-fast), color var(--transition-fast)',
   selectors: {
     '&:hover': {
       backgroundColor: 'var(--muted)',
@@ -296,58 +303,43 @@ export const providerHeaderLeft = style({
   minWidth: 0,
 })
 
-export const modelItem = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  width: '100%',
-  padding: `var(--space-1) var(--space-3) var(--space-1) calc(var(--space-3) + ${PROVIDER_ICON_PX}px + var(--space-2))`,
-  border: 'none',
-  borderRadius: 0,
-  backgroundColor: 'transparent',
-  color: 'var(--foreground)',
-  fontFamily: 'var(--font-sans)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-normal)',
-  textAlign: 'left',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--muted)',
-    },
-    '&[data-selected="true"]': {
-      backgroundColor: 'var(--secondary)',
-      fontWeight: 'var(--font-medium)',
+export const modelItem = style([
+  menuRowBase,
+  {
+    padding: `var(--space-1) var(--space-3) var(--space-1) ${MODEL_INDENT}`,
+    color: 'var(--foreground)',
+    fontWeight: 'var(--font-normal)',
+    selectors: {
+      '&:hover': {
+        backgroundColor: 'var(--muted)',
+      },
+      '&[data-selected="true"]': {
+        backgroundColor: 'var(--secondary)',
+        fontWeight: 'var(--font-medium)',
+      },
     },
   },
-})
+])
 
-export const showMoreBtn = style({
-  display: 'flex',
-  alignItems: 'center',
-  width: '100%',
-  padding: `var(--space-1) var(--space-3) var(--space-1) calc(var(--space-3) + ${PROVIDER_ICON_PX}px + var(--space-2))`,
-  border: 'none',
-  borderRadius: 0,
-  backgroundColor: 'transparent',
-  color: 'var(--muted-foreground)',
-  fontFamily: 'var(--font-sans)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-medium)',
-  textAlign: 'left',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--muted)',
-      color: 'var(--foreground)',
-    },
-    '&:focus-visible': {
-      outline: '2px solid var(--ring)',
-      outlineOffset: '-2px',
+export const showMoreBtn = style([
+  menuRowBase,
+  {
+    justifyContent: 'flex-start',
+    padding: `var(--space-1) var(--space-3) var(--space-1) ${MODEL_INDENT}`,
+    color: 'var(--muted-foreground)',
+    fontWeight: 'var(--font-medium)',
+    selectors: {
+      '&:hover': {
+        backgroundColor: 'var(--muted)',
+        color: 'var(--foreground)',
+      },
+      '&:focus-visible': {
+        outline: '2px solid var(--ring)',
+        outlineOffset: '-2px',
+      },
     },
   },
-})
+])
 
 export const modelItemName = style({
   overflow: 'hidden',

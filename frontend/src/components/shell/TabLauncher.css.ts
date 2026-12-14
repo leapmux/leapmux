@@ -77,6 +77,7 @@ export const headerActions = style({
   alignItems: 'center',
   gap: 'var(--space-1)',
   flexShrink: 0,
+  marginInlineStart: 'auto',
 })
 
 export const headerAction = style([

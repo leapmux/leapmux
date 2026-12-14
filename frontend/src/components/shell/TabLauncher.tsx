@@ -13,11 +13,13 @@ import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
+import { RefreshButton } from '~/components/common/RefreshButton'
 import { ThemeChooser } from '~/components/common/ThemeChooser'
 import { Tooltip } from '~/components/common/Tooltip'
 import { useThemeChooser } from '~/components/common/useThemeChooser'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { shortcutHint } from '~/lib/shortcuts/display'
 import { themeStore } from '~/lib/themeStore'
 import { draftFormError, draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { srOnly } from '~/styles/shared.css'
@@ -154,6 +156,54 @@ export const TabLauncher: Component<{
   let focusPrompt: (() => void) | undefined
   let submitForeground: (() => void) | undefined
   let submitBackground: (() => void) | undefined
+  let refreshFields: (() => Promise<void>) | undefined
+  let refreshInFlight: Promise<void> | undefined
+  let refreshGeneration = 0
+  let disposed = false
+  const [refreshing, setRefreshing] = createSignal(false)
+  onCleanup(() => {
+    disposed = true
+  })
+  createEffect(on(() => draft.mode, () => {
+    refreshGeneration++
+    refreshInFlight = undefined
+    setRefreshing(false)
+  }, { defer: true }))
+  const handleRefresh = (): Promise<void> => {
+    if (draft.phase !== 'editing')
+      return Promise.resolve()
+    if (refreshInFlight)
+      return refreshInFlight
+    const gen = refreshGeneration
+    setRefreshing(true)
+    const run = (async () => {
+      try {
+        if (refreshFields)
+          await refreshFields()
+        else
+          await registry?.refetch()
+      }
+      catch {
+        // Individual refresh hooks surface their own error states/toasts.
+      }
+      finally {
+        if (gen === refreshGeneration) {
+          refreshInFlight = undefined
+          if (!disposed)
+            setRefreshing(false)
+        }
+      }
+    })()
+    refreshInFlight = run
+    return run
+  }
+  createEffect(() => {
+    if (expandedInOverlay() || props.closing)
+      return
+    const unregister = launcher.registerRefresh?.(draft.id, handleRefresh)
+    if (unregister)
+      onCleanup(unregister)
+  })
   onMount(() => {
     if (isOverlay())
       return
@@ -435,14 +485,21 @@ export const TabLauncher: Component<{
                     onSelect={mode => launcher.changeMode(draft, mode)}
                   />
                 </Show>
-                <Show when={showFullViewAction()}>
-                  <div class={css.headerActions}>
+                <div class={css.headerActions}>
+                  <RefreshButton
+                    loading={refreshing()}
+                    disabled={draft.phase !== 'editing'}
+                    onClick={() => void handleRefresh()}
+                    title={shortcutHint('Refresh', 'app.refreshNewTab')}
+                    data-testid="launcher-refresh"
+                  />
+                  <Show when={showFullViewAction()}>
                     <button type="button" class={css.headerAction} onClick={openFullView}>
                       <Icon icon={Maximize2} size="xs" />
                       Full view
                     </button>
-                  </div>
-                </Show>
+                  </Show>
+                </div>
               </header>
               <Show when={draft.review}>
                 <div class={css.statusBanner} role="status">
@@ -476,6 +533,7 @@ export const TabLauncher: Component<{
                           focusPromptRef={(fn) => { focusPrompt = fn }}
                           submitRef={(fn) => { submitForeground = fn }}
                           submitBackgroundRef={(fn) => { submitBackground = fn }}
+                          refreshRef={(fn) => { refreshFields = fn }}
                           onPickerClose={restoreFocus}
                           parentOptions={sharedParent
                             ? undefined
@@ -517,6 +575,7 @@ export const TabLauncher: Component<{
                             suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
                             focusPromptRef={(fn) => { focusPrompt = fn }}
                             submitRef={(fn) => { submitForeground = fn }}
+                            refreshRef={(fn) => { refreshFields = fn }}
                             onPickerClose={restoreFocus}
                             source={agent()}
                             sourceActivity={props.activity(agent().id)}
@@ -535,6 +594,7 @@ export const TabLauncher: Component<{
                       suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
                       submitRef={(fn) => { submitForeground = fn }}
                       submitBackgroundRef={(fn) => { submitBackground = fn }}
+                      refreshRef={(fn) => { refreshFields = fn }}
                       onPickerClose={restoreFocus}
                       parentOptions={sharedParent
                         ? undefined
@@ -566,6 +626,7 @@ export const TabLauncher: Component<{
                       workers={online}
                       blocked={!!blocked()}
                       submitRef={(fn) => { submitForeground = fn }}
+                      refreshRef={(fn) => { refreshFields = fn }}
                       onPickerClose={restoreFocus}
                       onOpen={(choice) => {
                         const { workerId, networkWorkerId, url, workingDir, checkoutPinId } = draft.forms.browser

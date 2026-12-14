@@ -65,6 +65,7 @@ interface WorkerGitOptionsSectionProps {
   tree: DirectoryTreeState
   onClose?: () => void
   branchResetNonce?: Accessor<number>
+  refreshRef?: ((fn: (() => Promise<void>) | undefined) => void) | undefined
 }
 
 /**
@@ -90,6 +91,9 @@ export function WorkerGitOptionsSection(props: WorkerGitOptionsSectionProps): JS
               : {})}
             {...(props.branchResetNonce
               ? { branchResetNonce: props.branchResetNonce }
+              : {})}
+            {...(props.refreshRef
+              ? { refreshRef: props.refreshRef }
               : {})}
           />
         )}

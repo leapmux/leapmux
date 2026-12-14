@@ -84,164 +84,81 @@ var _ agent.CatalogProbeFunc = ProbeCatalog
 // `get_available_models`, and exits without creating a session file or writing
 // a steer extension.
 func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	_, groups, err := startPi(ctx, opts, agent.NewProbeProviderServices(), true)
-	return groups, err
+	a, cleanup, err := launchPi(ctx, opts, agent.NewProbeProviderServices(), piLaunchSpec{
+		baseArgs: []string{"--mode", "rpc", "--no-session"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	timeout := opts.EffectiveStartupTimeout()
+	modelsRaw, err := a.sendPiCommand(CommandGetAvailableModels, nil, timeout)
+	if err != nil {
+		return nil, a.FormatStartupError(CommandGetAvailableModels, err)
+	}
+	a.applyAvailableModels(modelsRaw)
+	return a.OptionGroups(), nil
 }
 
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-	a, _, err := startPi(ctx, opts, sink, false)
-	return a, err
-}
-
-func startPi(ctx context.Context, opts agent.Options, sink agent.ProviderServices, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
-	ctx, cancel := context.WithCancel(ctx)
-
-	registration := Registration()
-	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
-	if err != nil {
-		cancel()
-		return nil, nil, err
+	if err := opts.ValidateSessionSource(); err != nil {
+		return nil, err
+	}
+	if opts.AgentDirs == nil {
+		return nil, fmt.Errorf("the Pi provider requires the Worker's private agent directories")
 	}
 	var (
-		baseArgs    []string
-		forkedPath  string
-		directory   *agentdir.Dir
-		steerBridge *piSteerBridge
+		resumeArgs []string
+		forkedPath string
+		err        error
 	)
 	removeForkedSession := func() {
 		if forkedPath != "" {
 			_ = os.Remove(forkedPath)
 		}
 	}
-	failLaunch := func(err error) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
-		cancel()
-		removeForkedSession()
-		if directory != nil {
-			return nil, nil, errors.Join(err, directory.Close())
+	if opts.Session.IsFork() {
+		launchEnv := providerkit.FinalizeAgentEnv(os.Environ(), opts)
+		forkedPath, err = forkPiSessionFile(
+			providerkit.StoredSessionQueryForLaunch(opts.HomeDir, launchEnv),
+			opts.Session.ForkID(),
+			opts.Session.ForkSourceWorkingDir(),
+			opts.WorkingDir,
+		)
+		if err != nil {
+			return nil, err
 		}
-		return nil, nil, err
-	}
-	if probeOnly {
-		baseArgs = []string{"--mode", "rpc", "--no-session"}
+		resumeArgs = []string{"--session", forkedPath}
 	} else {
-		if err := opts.ValidateSessionSource(); err != nil {
-			cancel()
-			return nil, nil, err
-		}
-		if opts.AgentDirs == nil {
-			cancel()
-			return nil, nil, fmt.Errorf("the Pi provider requires the Worker's private agent directories")
-		}
-		var resumeArgs []string
-		if opts.Session.IsFork() {
-			launchEnv := providerkit.FinalizeAgentEnv(os.Environ(), opts)
-			var forkErr error
-			forkedPath, forkErr = forkPiSessionFile(
-				providerkit.StoredSessionQueryForLaunch(opts.HomeDir, launchEnv),
-				opts.Session.ForkID(),
-				opts.Session.ForkSourceWorkingDir(),
-				opts.WorkingDir,
-			)
-			if forkErr != nil {
-				cancel()
-				return nil, nil, forkErr
-			}
-			resumeArgs = []string{"--session", forkedPath}
-		} else {
-			resumeArgs, err = piResumeArgs(opts.Session.ResumeID(), opts.HomeDir)
-			if err != nil {
-				cancel()
-				return nil, nil, err
-			}
-		}
-		directory, err = opts.AgentDirs.New(ctx, *registration.AgentDir)
+		resumeArgs, err = piResumeArgs(opts.Session.ResumeID(), opts.HomeDir)
 		if err != nil {
-			cancel()
-			removeForkedSession()
-			return nil, nil, err
+			return nil, err
 		}
-		var extensionPath string
-		extensionPath, steerBridge, err = writePiSteerBridge(directory.Path())
-		if err != nil {
-			return failLaunch(err)
-		}
-		baseArgs = append([]string{"--mode", "rpc", "--extension", extensionPath}, resumeArgs...)
 	}
-	// Pi has no --working-dir flag (it uses the process cwd). Wrap
-	// already sets cmd.Dir to opts.WorkingDir, so the agent picks up the right
-	// directory implicitly.
-	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
-		Shell:      opts.Shell,
-		LoginShell: opts.LoginShell,
-		Launch:     launchSpec,
-		BaseArgs:   baseArgs,
-		WorkingDir: opts.WorkingDir,
+	registration := Registration()
+	directory, err := opts.AgentDirs.New(ctx, *registration.AgentDir)
+	if err != nil {
+		removeForkedSession()
+		return nil, err
+	}
+	extensionPath, steerBridge, err := writePiSteerBridge(directory.Path())
+	if err != nil {
+		removeForkedSession()
+		return nil, errors.Join(err, directory.Close())
+	}
+	baseArgs := append([]string{"--mode", "rpc", "--extension", extensionPath}, resumeArgs...)
+
+	a, _, err := launchPi(ctx, opts, sink, piLaunchSpec{
+		baseArgs:            baseArgs,
+		directory:           directory,
+		steerBridge:         steerBridge,
+		removeForkedSession: removeForkedSession,
 	})
 	if err != nil {
-		return failLaunch(err)
-	}
-	cmd := prepared.Cmd
-
-	cmd.Env = providerkit.FinalizeAgentEnv(cmd.Environ(), opts)
-
-	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
-	if err != nil {
-		return failLaunch(err)
-	}
-	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
-
-	// The thinking level starts empty. The first get_state records the level that the
-	// session runs (effectiveThinkingLevel), and applyLaunchSettings then states the
-	// stored effort.
-	a := &Agent{
-		Process:     providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "pi", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
-		model:       opts.Model(),
-		provider:    cmp.Or(opts.Options[OptionProvider], DefaultProvider),
-		workingDir:  opts.WorkingDir,
-		sink:        sink,
-		directory:   directory,
-		steerBridge: steerBridge,
-	}
-	a.sink = agent.NewModelProgressResetSink(a.sink)
-
-	if err := a.StartCmd(); err != nil {
-		return failLaunch(err)
-	}
-	a.DrainStderr(stderrPipe)
-
-	scanner := a.NewOutputScanner(stdout)
-	go a.ReadOutput(scanner, a.handlePiResponse, a.handleOutput)
-
-	cleanup := func() {
-		a.Stop()
-		_ = a.Wait()
-		removeForkedSession()
+		return nil, err
 	}
 
 	timeout := opts.EffectiveStartupTimeout()
-
-	// 1. get_state — confirms the process is alive and yields the session
-	//    handle plus the in-process model/thinking values that act as the
-	//    starting point for any opts overrides. A resume already happened:
-	//    `--session` selected the session before Pi entered RPC mode, so this
-	//    reports the resumed session's file and needs no follow-up.
-	stateRaw, err := a.sendPiCommand(CommandGetState, nil, timeout)
-	if err != nil {
-		cleanup()
-		return nil, nil, a.FormatStartupError(CommandGetState, err)
-	}
-	a.applyStateResponse(stateRaw)
-	if probeOnly {
-		modelsRaw, err := a.sendPiCommand(CommandGetAvailableModels, nil, timeout)
-		if err != nil {
-			cleanup()
-			return nil, nil, a.FormatStartupError(CommandGetAvailableModels, err)
-		}
-		a.applyAvailableModels(modelsRaw)
-		groups := a.OptionGroups()
-		cleanup()
-		return nil, groups, nil
-	}
 	commandsKnown := a.refreshPiCommands(timeout)
 	a.schedulePiGoalRefresh(true)
 
@@ -277,7 +194,101 @@ func startPi(ctx context.Context, opts agent.Options, sink agent.ProviderService
 		_, _ = a.refreshPiSessionStats(piSessionStatsTimeout(timeout))
 	}()
 
-	return a, nil, nil
+	return a, nil
+}
+
+type piLaunchSpec struct {
+	baseArgs            []string
+	directory           *agentdir.Dir
+	steerBridge         *piSteerBridge
+	removeForkedSession func()
+}
+
+func launchPi(ctx context.Context, opts agent.Options, sink agent.ProviderServices, spec piLaunchSpec) (*Agent, func(), error) {
+	ctx, cancel := context.WithCancel(ctx)
+	removeForked := func() {
+		if spec.removeForkedSession != nil {
+			spec.removeForkedSession()
+		}
+	}
+	failLaunch := func(err error) (*Agent, func(), error) {
+		cancel()
+		removeForked()
+		if spec.directory != nil {
+			return nil, nil, errors.Join(err, spec.directory.Close())
+		}
+		return nil, nil, err
+	}
+	registration := Registration()
+	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, registration)
+	if err != nil {
+		return failLaunch(err)
+	}
+	// Pi has no --working-dir flag (it uses the process cwd). Wrap
+	// already sets cmd.Dir to opts.WorkingDir, so the agent picks up the right
+	// directory implicitly.
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
+		Shell:      opts.Shell,
+		LoginShell: opts.LoginShell,
+		Launch:     launchSpec,
+		BaseArgs:   spec.baseArgs,
+		WorkingDir: opts.WorkingDir,
+	})
+	if err != nil {
+		return failLaunch(err)
+	}
+	cmd := prepared.Cmd
+
+	cmd.Env = providerkit.FinalizeAgentEnv(cmd.Environ(), opts)
+
+	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
+	if err != nil {
+		return failLaunch(err)
+	}
+	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
+
+	// The thinking level starts empty. The first get_state records the level that the
+	// session runs (effectiveThinkingLevel), and applyLaunchSettings then states the
+	// stored effort.
+	a := &Agent{
+		Process:     providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "pi", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
+		model:       opts.Model(),
+		provider:    cmp.Or(opts.Options[OptionProvider], DefaultProvider),
+		workingDir:  opts.WorkingDir,
+		sink:        sink,
+		directory:   spec.directory,
+		steerBridge: spec.steerBridge,
+	}
+	a.sink = agent.NewModelProgressResetSink(a.sink)
+
+	if err := a.StartCmd(); err != nil {
+		return failLaunch(err)
+	}
+	a.DrainStderr(stderrPipe)
+
+	scanner := a.NewOutputScanner(stdout)
+	go a.ReadOutput(scanner, a.handlePiResponse, a.handleOutput)
+
+	cleanup := func() {
+		a.Stop()
+		_ = a.Wait()
+		removeForked()
+	}
+
+	timeout := opts.EffectiveStartupTimeout()
+
+	// 1. get_state — confirms the process is alive and yields the session
+	//    handle plus the in-process model/thinking values that act as the
+	//    starting point for any opts overrides. A resume already happened:
+	//    `--session` selected the session before Pi entered RPC mode, so this
+	//    reports the resumed session's file and needs no follow-up.
+	stateRaw, err := a.sendPiCommand(CommandGetState, nil, timeout)
+	if err != nil {
+		cleanup()
+		return nil, nil, a.FormatStartupError(CommandGetState, err)
+	}
+	a.applyStateResponse(stateRaw)
+	return a, cleanup, nil
 }
 
 // applyLaunchSettings makes the new session run the stored model and effort.

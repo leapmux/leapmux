@@ -51,7 +51,7 @@ The LeapMux window has four areas: the **titlebar** at the top, the **left sideb
 
 1. On first launch with no workspace, you can start right from the welcome **New tab** launcher (which creates a workspace automatically), or open the **`⋯` actions menu** on **In progress** in the left sidebar and choose **New workspace...** to name one up front.
 2. If creating a named workspace, keep the suggested title or type your own, then click **Create**. Your workspace opens with an empty tile showing the launcher.
-3. In **Agent**, choose an installed provider and model in the composer footer, and select the Worker in the context bar below. If no Worker is available, use the setup controls in the tile.
+3. In **Agent**, choose an installed provider and model in the composer footer, and select the Worker in the context bar above. If no Worker is available, use the setup controls in the tile.
 4. Choose your repository and click **Use folder**. Under **Git options**, choose **Create new worktree** and enter a branch such as `feat/refactor-parser`.
 5. Click **Open without sending** (or enter a first prompt and click **Send**). LeapMux creates the worktree and opens your first agent there.
 

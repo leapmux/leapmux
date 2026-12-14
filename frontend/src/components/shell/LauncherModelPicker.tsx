@@ -1,10 +1,10 @@
-import type { Accessor, Component } from 'solid-js'
+import type { Accessor, Component, JSX, Setter } from 'solid-js'
 import type { AgentProvider, AvailableAgentProvider, AvailableOption } from '~/generated/proto/leapmux/v1/agent_pb'
 import Bot from 'lucide-solid/icons/bot'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { batch, createMemo, createSignal, For, Show } from 'solid-js'
 import { OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
@@ -32,6 +32,8 @@ export function selectPreviewModels(
   defaultId: string,
   limit = PROVIDER_MODEL_PREVIEW_LIMIT,
 ): AvailableOption[] {
+  if (limit <= 0)
+    return []
   if (models.length <= limit)
     return [...models]
   const indices = new Set<number>()
@@ -44,21 +46,44 @@ export function selectPreviewModels(
     if (idx < 0 || indices.has(idx))
       return
     // Evict the furthest non-pinned slot so total count stays capped at `limit`.
+    let evicted = false
     const sorted = [...indices].sort((a, b) => b - a)
     for (const candidate of sorted) {
       const m = models[candidate]
       if (m && m.id !== selectedId && m.id !== defaultId) {
         indices.delete(candidate)
+        evicted = true
         break
       }
     }
-    indices.add(idx)
+    if (evicted || indices.size < limit)
+      indices.add(idx)
   }
-  pin(defaultId)
+  // Pin selectedId before defaultId so the active selection wins when limit === 1.
   pin(selectedId)
+  pin(defaultId)
   return [...indices]
     .sort((a, b) => a - b)
     .map(i => models[i]!)
+}
+
+function toggleSetMember<T>(setter: Setter<ReadonlySet<T>>, value: T): void {
+  setter((prev) => {
+    const next = new Set(prev)
+    if (next.has(value))
+      next.delete(value)
+    else
+      next.add(value)
+    return next
+  })
+}
+
+function resolveEffectiveModelId(
+  selectedModelId: string,
+  currentValue: string | undefined,
+  defaultValue: string | undefined,
+): string {
+  return selectedModelId || currentValue || defaultValue || ''
 }
 
 export interface LauncherModelPickerProps {
@@ -80,9 +105,193 @@ export interface LauncherModelPickerProps {
 interface ProviderSection {
   provider: AgentProvider
   label: string
+  currentModelId: string
   defaultModelId: string
   models: AvailableOption[]
   supportsCatalogRefresh: boolean
+}
+
+const PickerRadioItem: Component<{
+  selected: boolean
+  class: string
+  testId: string
+  onClick: () => void
+  children: JSX.Element
+}> = props => (
+  <button
+    type="button"
+    role="menuitemradio"
+    aria-checked={props.selected}
+    class={props.class}
+    data-testid={props.testId}
+    data-selected={props.selected
+      ? 'true'
+      : undefined}
+    onClick={() => props.onClick()}
+  >
+    {props.children}
+    <Show when={props.selected}>
+      <Icon icon={Check} size="xs" class={styles.checkIcon} />
+    </Show>
+  </button>
+)
+
+const ProviderModelSection: Component<{
+  section: Accessor<ProviderSection>
+  activeProvider: Accessor<AgentProvider | undefined>
+  selectedModelId: Accessor<string>
+  searching: Accessor<boolean>
+  singleProvider: Accessor<boolean>
+  expandedProviders: Accessor<ReadonlySet<AgentProvider>>
+  showAllModelsFor: Accessor<ReadonlySet<AgentProvider>>
+  refreshingProvider?: ((provider: AgentProvider) => boolean) | undefined
+  onRefreshProviderCatalog?: ((provider: AgentProvider) => void) | undefined
+  onToggleExpand: (provider: AgentProvider) => void
+  onEnsureExpanded: (provider: AgentProvider) => void
+  onToggleShowAll: (provider: AgentProvider) => void
+  onChoose: (provider: AgentProvider, modelId: string | undefined) => void
+}> = (props) => {
+  const provider = () => props.section().provider
+  const isExpanded = createMemo(() =>
+    props.searching()
+    || props.singleProvider()
+    || props.expandedProviders().has(provider()),
+  )
+  const showingAll = createMemo(() =>
+    props.searching() || props.showAllModelsFor().has(provider()),
+  )
+  const effectiveModelId = createMemo(() => {
+    const sec = props.section()
+    return props.activeProvider() === sec.provider
+      ? resolveEffectiveModelId(props.selectedModelId(), sec.currentModelId, sec.defaultModelId)
+      : ''
+  })
+  const displayedModels = createMemo(() => {
+    if (!isExpanded())
+      return []
+    const sec = props.section()
+    if (showingAll())
+      return sec.models
+    return selectPreviewModels(
+      sec.models,
+      effectiveModelId(),
+      sec.defaultModelId,
+      PROVIDER_MODEL_PREVIEW_LIMIT,
+    )
+  })
+  const hasOverflow = () =>
+    isExpanded()
+    && !props.searching()
+    && props.section().models.length > PROVIDER_MODEL_PREVIEW_LIMIT
+  const isRefreshing = () => props.refreshingProvider?.(provider()) ?? false
+  const showExpandBtn = () => !props.searching() && props.section().models.length > 0 && !props.singleProvider()
+  const showRefreshBtn = () => Boolean(props.onRefreshProviderCatalog) && props.section().supportsCatalogRefresh
+  const showHeaderActions = () => showExpandBtn() || showRefreshBtn()
+  const isProviderHeaderSelected = () => props.activeProvider() === provider() && props.section().models.length === 0
+
+  return (
+    <div class={styles.providerGroup}>
+      <div
+        class={styles.providerHeaderRow}
+        data-expanded={isExpanded()
+          ? 'true'
+          : undefined}
+      >
+        <PickerRadioItem
+          selected={isProviderHeaderSelected()}
+          class={styles.providerHeader}
+          testId={`agent-provider-option-${provider()}`}
+          onClick={() => props.onChoose(provider(), undefined)}
+        >
+          <span class={styles.providerHeaderLeft}>
+            <AgentProviderIcon provider={provider()} size={styles.PROVIDER_ICON_PX} />
+            <span>{props.section().label}</span>
+          </span>
+        </PickerRadioItem>
+        <Show when={showHeaderActions()}>
+          <div class={styles.providerHeaderActions}>
+            <Show when={showExpandBtn()}>
+              <button
+                type="button"
+                class={styles.providerExpandBtn}
+                data-testid={`launcher-provider-toggle-${provider()}`}
+                aria-expanded={isExpanded()
+                  ? 'true'
+                  : 'false'}
+                aria-label={isExpanded()
+                  ? `Collapse ${props.section().label} models`
+                  : `Expand ${props.section().label} models`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  props.onToggleExpand(provider())
+                }}
+              >
+                <span>{props.section().models.length}</span>
+                <Icon
+                  icon={isExpanded()
+                    ? ChevronDown
+                    : ChevronRight}
+                  size="xs"
+                />
+              </button>
+            </Show>
+            <Show when={showRefreshBtn()}>
+              <RefreshButton
+                size="sm"
+                iconSize="xs"
+                class={styles.providerRefreshBtn}
+                loading={isRefreshing()}
+                data-testid={`launcher-provider-refresh-${provider()}`}
+                title={isRefreshing()
+                  ? `Refreshing ${props.section().label} models…`
+                  : `Refresh ${props.section().label} models and options`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  props.onEnsureExpanded(provider())
+                  props.onRefreshProviderCatalog?.(provider())
+                }}
+              />
+            </Show>
+          </div>
+        </Show>
+      </div>
+      <For each={displayedModels()}>
+        {(opt) => {
+          const isSelected = () => effectiveModelId() === opt.id
+          return (
+            <PickerRadioItem
+              selected={isSelected()}
+              class={styles.modelItem}
+              testId={`launcher-model-option-${provider()}-${opt.id}`}
+              onClick={() => props.onChoose(provider(), opt.id)}
+            >
+              <span class={styles.modelItemName}>
+                {opt.name || opt.id}
+                <Show when={opt.id === props.section().defaultModelId}>
+                  <span class={styles.modelDefaultTag}>default</span>
+                </Show>
+              </span>
+            </PickerRadioItem>
+          )
+        }}
+      </For>
+      <Show when={hasOverflow()}>
+        <button
+          type="button"
+          class={styles.showMoreBtn}
+          data-testid={`launcher-provider-show-all-${provider()}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            props.onToggleShowAll(provider())
+          }}
+        >
+          {showingAll()
+            ? 'Show fewer'
+            : `Show all (${props.section().models.length})`}
+        </button>
+      </Show>
+    </div>
+  )
 }
 
 export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) => {
@@ -118,38 +327,30 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
   const normalizedQuery = createMemo(() => query().trim().toLowerCase())
 
   const matchedModelsByProvider = createMemo(() => {
+    const result = new Map<AgentProvider, ProviderSection>()
+    if (!menuOpen())
+      return result
     const q = normalizedQuery()
     const map = catalogByProvider()
-    const result = new Map<AgentProvider, ProviderSection>()
     for (const provider of visibleProviders()) {
       const label = agentProviderLabel(provider)
       const record = map.get(provider)
       const modelGroup = optionGroup(record?.optionGroups, OPTION_ID_MODEL)
       const allModels = modelGroup?.options ?? []
-      const defaultModelId = modelGroup?.defaultValue ?? ''
-      const supportsCatalogRefresh = record?.supportsCatalogRefresh ?? false
-      if (!q || label.toLowerCase().includes(q)) {
+      const models = !q || label.toLowerCase().includes(q)
+        ? allModels
+        : allModels.filter(m =>
+            m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q),
+          )
+      if (!q || label.toLowerCase().includes(q) || models.length > 0) {
         result.set(provider, {
           provider,
           label,
-          defaultModelId,
-          models: allModels,
-          supportsCatalogRefresh,
+          currentModelId: modelGroup?.currentValue ?? '',
+          defaultModelId: modelGroup?.defaultValue ?? '',
+          models,
+          supportsCatalogRefresh: record?.supportsCatalogRefresh ?? false,
         })
-      }
-      else {
-        const matched = allModels.filter(m =>
-          m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q),
-        )
-        if (matched.length > 0) {
-          result.set(provider, {
-            provider,
-            label,
-            defaultModelId,
-            models: matched,
-            supportsCatalogRefresh,
-          })
-        }
       }
     }
     return result
@@ -164,7 +365,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
     const modelGroup = optionGroup(record?.optionGroups, OPTION_ID_MODEL)
     if (!modelGroup || modelGroup.options.length === 0)
       return ''
-    const currentId = props.modelId() || modelGroup.currentValue || modelGroup.defaultValue
+    const currentId = resolveEffectiveModelId(props.modelId(), modelGroup.currentValue, modelGroup.defaultValue)
     if (!currentId)
       return ''
     const found = modelGroup.options.find(o => o.id === currentId)
@@ -204,32 +405,20 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
   }
 
   const choose = (provider: AgentProvider, modelId: string | undefined) => {
-    if (modelId) {
+    if (modelId)
       touchRecentLauncherModel(provider, modelId)
-      setRecentVersion(v => v + 1)
-    }
     props.onSelect(provider, modelId)
     closeMenu()
   }
 
-  const toggleProviderExpanded = (provider: AgentProvider) => {
+  const toggleProviderExpanded = (provider: AgentProvider) => toggleSetMember(setExpandedProviders, provider)
+  const toggleShowAllModels = (provider: AgentProvider) => toggleSetMember(setShowAllModelsFor, provider)
+  const ensureProviderExpanded = (provider: AgentProvider) => {
+    if (expandedProviders().has(provider))
+      return
     setExpandedProviders((prev) => {
       const next = new Set(prev)
-      if (next.has(provider))
-        next.delete(provider)
-      else
-        next.add(provider)
-      return next
-    })
-  }
-
-  const toggleShowAllModels = (provider: AgentProvider) => {
-    setShowAllModelsFor((prev) => {
-      const next = new Set(prev)
-      if (next.has(provider))
-        next.delete(provider)
-      else
-        next.add(provider)
+      next.add(provider)
       return next
     })
   }
@@ -315,21 +504,26 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
         data-testid="launcher-model-picker-menu"
         popoverRef={(el) => { menuRef = el }}
         onToggle={(open) => {
-          setMenuOpen(open)
-          if (open) {
-            setQuery('')
-            const active = activeProvider()
-            setExpandedProviders(new Set(active !== undefined
-              ? [active]
-              : []))
-            setShowAllModelsFor(new Set<AgentProvider>())
-            setRecentVersion(v => v + 1)
+          batch(() => {
+            if (open) {
+              setQuery('')
+              const active = activeProvider()
+              setExpandedProviders(new Set(active !== undefined
+                ? [active]
+                : []))
+              setShowAllModelsFor(new Set<AgentProvider>())
+              setRecentVersion(v => v + 1)
+              setMenuOpen(true)
+            }
+            else {
+              setMenuOpen(false)
+              setQuery('')
+            }
+          })
+          if (open)
             queueMicrotask(() => searchInputRef?.focus())
-          }
-          else {
-            setQuery('')
+          else
             props.onClose?.()
-          }
         }}
         trigger={triggerProps => (
           <Tooltip text={tooltipText()}>
@@ -372,7 +566,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
           <Show when={props.onRefresh}>
             <RefreshButton
               onClick={() => props.onRefresh?.()}
-              disabled={props.loading ?? false}
+              loading={props.loading ?? false}
               title="Refresh available providers"
             />
           </Show>
@@ -394,19 +588,17 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                   <div class={styles.sectionLabel}>Recent</div>
                   <For each={recentItems()}>
                     {(item) => {
-                      const isSelected = () =>
-                        activeProvider() === item.provider
-                        && (props.modelId() || optionGroup(catalogByProvider().get(item.provider)?.optionGroups, OPTION_ID_MODEL)?.defaultValue || '') === item.modelId
+                      const isSelected = () => {
+                        if (activeProvider() !== item.provider)
+                          return false
+                        const mg = optionGroup(catalogByProvider().get(item.provider)?.optionGroups, OPTION_ID_MODEL)
+                        return resolveEffectiveModelId(props.modelId(), mg?.currentValue, mg?.defaultValue) === item.modelId
+                      }
                       return (
-                        <button
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isSelected()}
+                        <PickerRadioItem
+                          selected={isSelected()}
                           class={styles.recentItem}
-                          data-testid={`launcher-recent-model-${item.provider}-${item.modelId}`}
-                          data-selected={isSelected()
-                            ? 'true'
-                            : undefined}
+                          testId={`launcher-recent-model-${item.provider}-${item.modelId}`}
                           onClick={() => choose(item.provider, item.modelId)}
                         >
                           <span class={styles.recentItemLeft}>
@@ -417,10 +609,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                               <span class={styles.recentModel}>{item.modelLabel}</span>
                             </span>
                           </span>
-                          <Show when={isSelected()}>
-                            <Icon icon={Check} size="xs" class={styles.checkIcon} />
-                          </Show>
-                        </button>
+                        </PickerRadioItem>
                       )
                     }}
                   </For>
@@ -431,165 +620,23 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                   const section = () => matchedModelsByProvider().get(provider)
                   return (
                     <Show when={section()}>
-                      {(sec) => {
-                        const searching = () => normalizedQuery().length > 0
-                        const isExpanded = () =>
-                          searching()
-                          || visibleProviders().length === 1
-                          || expandedProviders().has(provider)
-                        const showingAll = () => searching() || showAllModelsFor().has(provider)
-                        const activeModelForProvider = () => (activeProvider() === provider
-                          ? (props.modelId() || sec().defaultModelId)
-                          : '')
-                        const displayedModels = createMemo(() => {
-                          if (!isExpanded())
-                            return []
-                          if (showingAll())
-                            return sec().models
-                          return selectPreviewModels(
-                            sec().models,
-                            activeModelForProvider(),
-                            sec().defaultModelId,
-                            PROVIDER_MODEL_PREVIEW_LIMIT,
-                          )
-                        })
-                        const hasOverflow = () =>
-                          isExpanded()
-                          && !searching()
-                          && sec().models.length > PROVIDER_MODEL_PREVIEW_LIMIT
-                        const isRefreshing = () => props.refreshingProvider?.(provider) ?? false
-                        const showExpandBtn = () => !searching() && sec().models.length > 0 && visibleProviders().length > 1
-                        const showRefreshBtn = () => Boolean(props.onRefreshProviderCatalog) && sec().supportsCatalogRefresh
-                        const showHeaderActions = () => showExpandBtn() || showRefreshBtn()
-
-                        return (
-                          <div class={styles.providerGroup}>
-                            <div
-                              class={styles.providerHeaderRow}
-                              data-expanded={isExpanded()
-                                ? 'true'
-                                : undefined}
-                            >
-                              <button
-                                type="button"
-                                role="menuitemradio"
-                                aria-checked={activeProvider() === provider && sec().models.length === 0}
-                                class={styles.providerHeader}
-                                data-testid={`agent-provider-option-${provider}`}
-                                data-selected={activeProvider() === provider && sec().models.length === 0
-                                  ? 'true'
-                                  : undefined}
-                                onClick={() => choose(provider, undefined)}
-                              >
-                                <span class={styles.providerHeaderLeft}>
-                                  <AgentProviderIcon provider={provider} size={styles.PROVIDER_ICON_PX} />
-                                  <span>{sec().label}</span>
-                                </span>
-                                <Show when={activeProvider() === provider && sec().models.length === 0}>
-                                  <Icon icon={Check} size="xs" class={styles.checkIcon} />
-                                </Show>
-                              </button>
-                              <Show when={showHeaderActions()}>
-                                <div class={styles.providerHeaderActions}>
-                                  <Show when={showExpandBtn()}>
-                                    <button
-                                      type="button"
-                                      class={styles.providerExpandBtn}
-                                      data-testid={`launcher-provider-toggle-${provider}`}
-                                      aria-expanded={isExpanded()
-                                        ? 'true'
-                                        : 'false'}
-                                      aria-label={isExpanded()
-                                        ? `Collapse ${sec().label} models`
-                                        : `Expand ${sec().label} models`}
-                                      onClick={(e) => {
-                                        e.stopPropagation()
-                                        toggleProviderExpanded(provider)
-                                      }}
-                                    >
-                                      <span>{sec().models.length}</span>
-                                      <Icon
-                                        icon={isExpanded()
-                                          ? ChevronDown
-                                          : ChevronRight}
-                                        size="xs"
-                                      />
-                                    </button>
-                                  </Show>
-                                  <Show when={showRefreshBtn()}>
-                                    <RefreshButton
-                                      size="sm"
-                                      iconSize="xs"
-                                      class={styles.providerRefreshBtn}
-                                      loading={isRefreshing()}
-                                      data-testid={`launcher-provider-refresh-${provider}`}
-                                      title={isRefreshing()
-                                        ? `Refreshing ${sec().label} models…`
-                                        : `Refresh ${sec().label} models and options`}
-                                      onClick={(e) => {
-                                        e.stopPropagation()
-                                        if (!expandedProviders().has(provider)) {
-                                          setExpandedProviders((prev) => {
-                                            const next = new Set(prev)
-                                            next.add(provider)
-                                            return next
-                                          })
-                                        }
-                                        props.onRefreshProviderCatalog?.(provider)
-                                      }}
-                                    />
-                                  </Show>
-                                </div>
-                              </Show>
-                            </div>
-                            <For each={displayedModels()}>
-                              {(opt) => {
-                                const isSelected = () =>
-                                  activeProvider() === provider
-                                  && (props.modelId() || sec().defaultModelId) === opt.id
-                                return (
-                                  <button
-                                    type="button"
-                                    role="menuitemradio"
-                                    aria-checked={isSelected()}
-                                    class={styles.modelItem}
-                                    data-testid={`launcher-model-option-${provider}-${opt.id}`}
-                                    data-selected={isSelected()
-                                      ? 'true'
-                                      : undefined}
-                                    onClick={() => choose(provider, opt.id)}
-                                  >
-                                    <span class={styles.modelItemName}>
-                                      {opt.name || opt.id}
-                                      <Show when={opt.id === sec().defaultModelId}>
-                                        <span class={styles.modelDefaultTag}>default</span>
-                                      </Show>
-                                    </span>
-                                    <Show when={isSelected()}>
-                                      <Icon icon={Check} size="xs" class={styles.checkIcon} />
-                                    </Show>
-                                  </button>
-                                )
-                              }}
-                            </For>
-                            <Show when={hasOverflow()}>
-                              <button
-                                type="button"
-                                class={styles.showMoreBtn}
-                                data-testid={`launcher-provider-show-all-${provider}`}
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  toggleShowAllModels(provider)
-                                }}
-                              >
-                                {showingAll()
-                                  ? 'Show fewer'
-                                  : `Show all (${sec().models.length})`}
-                              </button>
-                            </Show>
-                          </div>
-                        )
-                      }}
+                      {sec => (
+                        <ProviderModelSection
+                          section={sec}
+                          activeProvider={activeProvider}
+                          selectedModelId={props.modelId}
+                          searching={() => normalizedQuery().length > 0}
+                          singleProvider={() => visibleProviders().length === 1}
+                          expandedProviders={expandedProviders}
+                          showAllModelsFor={showAllModelsFor}
+                          refreshingProvider={props.refreshingProvider}
+                          onRefreshProviderCatalog={props.onRefreshProviderCatalog}
+                          onToggleExpand={toggleProviderExpanded}
+                          onEnsureExpanded={ensureProviderExpanded}
+                          onToggleShowAll={toggleShowAllModels}
+                          onChoose={choose}
+                        />
+                      )}
                     </Show>
                   )
                 }}

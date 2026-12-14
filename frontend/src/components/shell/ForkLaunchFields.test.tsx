@@ -3,7 +3,7 @@ import type { AgentLaunchFields } from './AgentLaunchFields'
 import type { AgentTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentInfoSchema, AgentProvider, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -13,6 +13,7 @@ import { testLaunch } from '~/test-support/launch'
 import { ForkLaunchFields } from './ForkLaunchFields'
 
 const listAgents = vi.fn()
+const innerRefresh = vi.fn(async () => {})
 const validateLocation = () => undefined
 
 vi.mock('~/api/workerRpc', () => ({
@@ -22,25 +23,34 @@ vi.mock('~/api/workerRpc', () => ({
 }))
 
 vi.mock('./AgentLaunchFields', () => ({
-  AgentLaunchFields: (props: ComponentProps<typeof AgentLaunchFields>) => (
-    <>
-      {props.forkHeader}
-      <output aria-label="Fixed Worker">{props.fixedWorkerId?.()}</output>
-      <output aria-label="Default Parent">{props.parentOptions?.defaultParentId ?? ''}</output>
-      <p role="status" aria-label="Reason">{props.blockedReason?.()}</p>
-      <button
-        type="button"
-        disabled={Boolean(props.blockedReason?.())}
-        onClick={() => void props.onCreate({
-          workerId: props.fixedWorkerId?.() ?? 'destination-worker',
-          request: { workingDir: '/destination' },
-          onError: () => {},
-        }, validateLocation)}
-      >
-        Submit
-      </button>
-    </>
-  ),
+  AgentLaunchFields: (props: ComponentProps<typeof AgentLaunchFields>) => {
+    createEffect(() => {
+      const register = props.refreshRef
+      if (!register)
+        return
+      register(() => innerRefresh())
+      onCleanup(() => register(undefined))
+    })
+    return (
+      <>
+        {props.forkHeader}
+        <output aria-label="Fixed Worker">{props.fixedWorkerId?.()}</output>
+        <output aria-label="Default Parent">{props.parentOptions?.defaultParentId ?? ''}</output>
+        <p role="status" aria-label="Reason">{props.blockedReason?.()}</p>
+        <button
+          type="button"
+          disabled={Boolean(props.blockedReason?.())}
+          onClick={() => void props.onCreate({
+            workerId: props.fixedWorkerId?.() ?? 'destination-worker',
+            request: { workingDir: '/destination' },
+            onError: () => {},
+          }, validateLocation)}
+        >
+          Submit
+        </button>
+      </>
+    )
+  },
 }))
 
 describe('ForkLaunchFields', () => {
@@ -219,5 +229,54 @@ describe('ForkLaunchFields', () => {
     setTitle('Renamed title')
     await Promise.resolve()
     expect(listAgents).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes both the source agent snapshot and inner agent fields via refreshRef', async () => {
+    listAgents.mockReset()
+    innerRefresh.mockReset()
+    listAgents.mockResolvedValue({
+      agents: [
+        create(AgentInfoSchema, {
+          id: 'source',
+          workerId: 'source-worker',
+          status: AgentStatus.ACTIVE,
+          supportsFork: true,
+          activityState: AgentActivityState.IDLE,
+          agentProvider: AgentProvider.CLAUDE_CODE,
+        }),
+      ],
+    })
+    const source: AgentTab = {
+      id: 'source',
+      type: TabType.AGENT,
+      workerId: 'source-worker',
+      workspaceId: 'ws',
+      tileId: 'tile',
+      position: 'a',
+      supportsFork: true,
+      workingDir: '/source',
+      agentStatus: AgentStatus.ACTIVE,
+    }
+    const launch = testLaunch('agent', 'source-worker', '/source', 'source')
+    let refresh: (() => Promise<void>) | undefined
+    render(() => (
+      <ForkLaunchFields
+        launch={launch}
+        source={source}
+        sourceActivity={AgentActivityState.IDLE}
+        tabs={() => [source]}
+        repoGitStore={createRepoGitStore()}
+        refreshRef={(fn) => { refresh = fn }}
+        onCreate={() => Promise.resolve(true)}
+      />
+    ))
+
+    await waitFor(() => expect(listAgents).toHaveBeenCalledTimes(1))
+    listAgents.mockClear()
+
+    await refresh?.()
+
+    expect(listAgents).toHaveBeenCalledTimes(1)
+    expect(innerRefresh).toHaveBeenCalledTimes(1)
   })
 })

@@ -37,6 +37,7 @@ import * as styles from './artifactsLibrary.css'
 
 export interface ArtifactsSectionHandle {
   refresh: () => void
+  loading?: () => boolean
   locateArtifact: (workerId: string, artifactId: string) => void
 }
 
@@ -197,6 +198,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   createEffect(() => {
     props.ref?.({
       refresh: catalog.triggerRefresh,
+      loading: catalog.loading,
       locateArtifact,
     })
     onCleanup(() => props.ref?.(undefined))

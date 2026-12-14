@@ -25,8 +25,12 @@ var _ agent.CatalogProbeFunc = ProbeCatalog
 // catalog, and stops without opening the SSE event stream or creating a session
 // in MiMo's SQLite database.
 func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	_, groups, err := startMimo(ctx, opts, agent.NewProbeProviderServices(), true)
-	return groups, err
+	a, cleanup, err := launchMimoServer(ctx, opts, agent.NewProbeProviderServices())
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	return a.OptionGroups(), nil
 }
 
 // mimoServeArgs start MiMo's server on a loopback port the server picks.
@@ -48,11 +52,42 @@ var errCredentialRefused = errors.New("MiMo refused LeapMux's server credential.
 // The event stream opens before the session exists, so it can receive every session event.
 // The catalog loads before settings resolve because the catalog validates a requested model.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-	a, _, err := startMimo(ctx, opts, sink, false)
-	return a, err
+	a, cleanup, err := launchMimoServer(ctx, opts, sink)
+	if err != nil {
+		return nil, err
+	}
+	timeout := opts.EffectiveStartupTimeout()
+	if err := a.openEventStream(ctx, timeout); err != nil {
+		cleanup()
+		return nil, a.FormatStartupError("event stream", err)
+	}
+	resumeID := opts.Session.ResumeID()
+	session, err := a.openSession(ctx, resumeID)
+	if err != nil {
+		cleanup()
+		if resumeID != "" {
+			return nil, err
+		}
+		return nil, a.FormatStartupError("session", err)
+	}
+	a.Mu.Lock()
+	a.sessionID = session.ID
+	a.Mu.Unlock()
+	if resumeID != "" {
+		a.restoreResumedSession(ctx, session.ID)
+	}
+	a.applyStartupSettings(ctx, opts)
+
+	// MiMo holds a goal in memory only, so the new process holds none, whatever
+	// the agent row stored for an earlier process. The clear restates that
+	// absence and writes no transcript row.
+	a.sink.ClearGoal(true)
+	a.sink.UpdateSessionID(session.ID)
+	a.sink.BroadcastStatusActive(session.ID)
+	return a, nil
 }
 
-func startMimo(ctx context.Context, opts agent.Options, sink agent.ProviderServices, probeOnly bool) (agent.Agent, []*leapmuxv1.AvailableOptionGroup, error) {
+func launchMimoServer(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (*Agent, func(), error) {
 	ctx, cancel := context.WithCancel(ctx)
 
 	registration := Registration()
@@ -124,47 +159,11 @@ func startMimo(ctx context.Context, opts agent.Options, sink agent.ProviderServi
 		cleanup()
 		return nil, nil, a.FormatStartupError("connect", err)
 	}
-	if probeOnly {
-		if err := a.loadCatalog(ctx); err != nil {
-			cleanup()
-			return nil, nil, a.FormatStartupError("model catalog", err)
-		}
-		groups := a.OptionGroups()
-		cleanup()
-		return nil, groups, nil
-	}
-	if err := a.openEventStream(ctx, timeout); err != nil {
-		cleanup()
-		return nil, nil, a.FormatStartupError("event stream", err)
-	}
 	if err := a.loadCatalog(ctx); err != nil {
 		cleanup()
 		return nil, nil, a.FormatStartupError("model catalog", err)
 	}
-	resumeID := opts.Session.ResumeID()
-	session, err := a.openSession(ctx, resumeID)
-	if err != nil {
-		cleanup()
-		if resumeID != "" {
-			return nil, nil, err
-		}
-		return nil, nil, a.FormatStartupError("session", err)
-	}
-	a.Mu.Lock()
-	a.sessionID = session.ID
-	a.Mu.Unlock()
-	if resumeID != "" {
-		a.restoreResumedSession(ctx, session.ID)
-	}
-	a.applyStartupSettings(ctx, opts)
-
-	// MiMo holds a goal in memory only, so the new process holds none, whatever
-	// the agent row stored for an earlier process. The clear restates that
-	// absence and writes no transcript row.
-	a.sink.ClearGoal(true)
-	a.sink.UpdateSessionID(session.ID)
-	a.sink.BroadcastStatusActive(session.ID)
-	return a, nil, nil
+	return a, cleanup, nil
 }
 
 // checkCredential asks the server for its health with the worker's credential.

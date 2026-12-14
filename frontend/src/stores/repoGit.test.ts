@@ -7,6 +7,7 @@ import {
   findCanonicalRepoKey,
   focusedRepoKeyFromTab,
   gitStatusProbePath,
+  hasDiffStats,
   hasHealthyRepoForProbe,
   hasPreservableRepoGitState,
   isStampOnlyRepoGitState,
@@ -18,6 +19,17 @@ import {
   upsertRepoGitFromProtoStatus,
 } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+
+describe('hasDiffStats', () => {
+  it('returns true only when at least one diff counter is positive', () => {
+    expect(hasDiffStats(undefined)).toBe(false)
+    expect(hasDiffStats(null)).toBe(false)
+    expect(hasDiffStats({ added: 0, deleted: 0, untracked: 0 })).toBe(false)
+    expect(hasDiffStats({ added: 1, deleted: 0, untracked: 0 })).toBe(true)
+    expect(hasDiffStats({ added: 0, deleted: 2, untracked: 0 })).toBe(true)
+    expect(hasDiffStats({ added: 0, deleted: 0, untracked: 3 })).toBe(true)
+  })
+})
 
 describe('gitStatusProbePath', () => {
   it('prefers gitToplevel over workingDir', () => {
