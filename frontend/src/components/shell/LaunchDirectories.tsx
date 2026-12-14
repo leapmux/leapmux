@@ -23,7 +23,7 @@ import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatErrorMessage } from '~/lib/errors'
 import { splitQuickFolderLabel } from '~/lib/paths'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
-import { readLastWorkerDirectory } from '~/lib/workerLaunchDirectory'
+import { resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { DirectorySelector } from './DirectorySelector'
 import * as contextCss from './LauncherContextBar.css'
@@ -66,14 +66,16 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
   }
   const applyWorkerSwitch = (previousId: string, nextId: string, user: boolean, updateWorkerId: boolean) => {
     batch(() => {
+      const previousWorkingDir = updateWorkerId
+        ? worker.workingDir()
+        : form.workingDir
+      const shouldCachePrevious = Boolean(previousId && (previousWorkingDir || form.directoryChoice !== 'suggested'))
       const directoriesByWorker = {
         ...form.directoriesByWorker,
-        ...(previousId
+        ...(shouldCachePrevious
           ? {
               [previousId]: {
-                workingDir: updateWorkerId
-                  ? worker.workingDir()
-                  : form.workingDir,
+                workingDir: previousWorkingDir,
                 directoryChoice: form.directoryChoice,
               },
             }
@@ -81,7 +83,7 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
       }
       const choice = directoriesByWorker[nextId]
       const suggestedDir = choice === undefined && !binding.draft.origin.showInventory
-        ? (readLastWorkerDirectory(nextId) ?? workerInfoStore.getHomeDir(nextId) ?? '')
+        ? resolveDefaultWorkerDirectory(nextId, workerInfoStore.getHomeDir(nextId))
         : ''
       const nextWorkingDir = choice !== undefined
         ? choice.workingDir
@@ -126,7 +128,8 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
     }
     const hasCustomGit = (form.git?.mode ?? form.initialGitMode) !== form.initialGitMode
     const hasAgentGrants = binding.mode === 'agent' && (binding.form.additionalDirs.length > 0 || binding.form.scratch)
-    if (form.directoryChoice === 'selected' || hasAgentGrants || hasCustomGit)
+    const hasExplicitPrimary = Boolean(form.workingDir && form.directoryChoice !== 'suggested')
+    if (hasExplicitPrimary || hasAgentGrants || hasCustomGit)
       binding.confirm('Changing Workers clears the current directory grants and Git options.', change)
     else
       change()
@@ -250,6 +253,7 @@ export const LaunchDirectories: Component<{
     : undefined)
   const isScratch = () => agentBinding()?.form.scratch ?? false
   const additionalDirs = () => agentBinding()?.form.additionalDirs ?? []
+  const hasConfirmedDirectories = () => Boolean(form().workingDir && form().directoryChoice !== 'suggested') || additionalDirs().length > 0
   const showAddFolder = () => props.agent && !!form().workingDir && form().directoryChoice !== 'retained'
   const pinnedPaths = createMemo(() => new Set(props.binding.pins.map(pin => pin.path)))
   const recentDirs = createMemo(() => props.binding.recent.filter(dir => !pinnedPaths().has(dir)))
@@ -352,8 +356,7 @@ export const LaunchDirectories: Component<{
       }
       closePicker()
     }
-    const hasSelectedPrimary = Boolean(form().workingDir && form().directoryChoice === 'selected')
-    if (retained && (hasSelectedPrimary || additionalDirs().length))
+    if (retained && hasConfirmedDirectories())
       binding.confirm('Use this Scratch folder and remove the selected folders from this launch?', select)
     else
       select()
@@ -390,8 +393,7 @@ export const LaunchDirectories: Component<{
         agentBinding()?.edit({ scratch: true, additionalDirs: [] })
       })
     }
-    const hasSelectedPrimary = Boolean(form().workingDir && form().directoryChoice === 'selected')
-    if (hasSelectedPrimary || additionalDirs().length)
+    if (hasConfirmedDirectories())
       props.binding.confirm('Use a new Scratch folder and remove the selected folders from this launch?', select)
     else
       select()

@@ -110,7 +110,7 @@ describe('sameTreeEntries', () => {
 })
 
 describe('serializeExpandedPaths and deserializeExpandedPaths', () => {
-  it('round-trips sorted expanded paths and skips falsy/empty entries', () => {
+  it('round-trips sorted expanded paths, skips falsy/empty entries, and omits rootPath when provided', () => {
     const serialized = serializeExpandedPaths({
       '/a/z': true,
       '/a': true,
@@ -118,6 +118,8 @@ describe('serializeExpandedPaths and deserializeExpandedPaths', () => {
       '': true,
     })
     expect(serialized).toEqual(['/a', '/a/z'])
+    expect(serializeExpandedPaths({ '/a': true, '/a/z': true }, '/a')).toEqual(['/a/z'])
+    expect(serializeExpandedPaths({ '/a': true }, '/a')).toEqual([])
     expect(deserializeExpandedPaths(serialized)).toEqual({
       '/a': true,
       '/a/z': true,

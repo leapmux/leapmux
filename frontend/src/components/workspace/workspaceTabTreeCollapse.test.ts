@@ -1,22 +1,22 @@
-import { IDBFactory } from 'fake-indexeddb'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import {
   accountStorageKey,
   deliverStorageChangeForTests,
   flushStorageWrites,
-  hydrateStorageAccount,
+  KEY_EXPANDED_WORKSPACES,
   localStorageGet,
   localStorageSet,
   PREFIX_TAB_TREE,
   resetBrowserStorageForTests,
-  resetStorageAccountForTests,
-  setStorageAccount,
   setStorageAccountForTests,
-  storageAccountFor,
   storedKeyFor,
-  TEST_HUB,
 } from '~/lib/browserStorage'
 import { readKvRow } from '~/lib/browserStorageDb'
+import {
+  hydrateTestStorageAccount,
+  rehydrateTestStorageAccount,
+  useTestStorage,
+} from '~/test-support/persistentStorage'
 import {
   evictWorkspaceTreeCollapse,
   isWorkspaceTreeRowCollapsed,
@@ -30,10 +30,6 @@ beforeEach(() => {
   resetBrowserStorageForTests()
   setStorageAccountForTests('u-1')
   resetWorkspaceTreeCollapseForTests()
-})
-
-afterEach(() => {
-  vi.unstubAllGlobals()
 })
 
 describe('workspaceTabTreeCollapse', () => {
@@ -98,38 +94,43 @@ describe('workspaceTabTreeCollapse', () => {
     expect(isWorkspaceTreeRowCollapsed('ws-shared', 'place-b')).toBe(false)
   })
 
-  it('re-reads tracked workspace collapse maps on peer storage notifications', () => {
+  it('re-reads tracked workspace collapse maps on matching or full peer notifications and ignores unrelated keys', () => {
     toggleWorkspaceTreeRowCollapsed('ws-a', 'place-1')
     expect(isWorkspaceTreeRowCollapsed('ws-a', 'place-2')).toBe(false)
+
+    // Unrelated key broadcast leaves existing snapshot identity untouched.
+    const before = workspaceTreeCollapsed('ws-a')
+    deliverStorageChangeForTests(new Set([
+      storedKeyFor(KEY_EXPANDED_WORKSPACES)!,
+    ]))
+    expect(workspaceTreeCollapsed('ws-a')).toBe(before)
 
     localStorageSet(`${PREFIX_TAB_TREE}ws-a`, { 'place-1': true, 'place-2': true })
     const key = storedKeyFor(`${PREFIX_TAB_TREE}ws-a`)!
     deliverStorageChangeForTests(new Set([key]))
 
     expect(isWorkspaceTreeRowCollapsed('ws-a', 'place-2')).toBe(true)
+
+    localStorageSet(`${PREFIX_TAB_TREE}ws-a`, { 'place-1': false })
+    deliverStorageChangeForTests(null)
+    expect(isWorkspaceTreeRowCollapsed('ws-a', 'place-1')).toBe(false)
   })
 
-  it('persists workspace tab-tree collapse maps under the account key in IndexedDB', async () => {
-    vi.stubGlobal('indexedDB', new IDBFactory())
-    resetBrowserStorageForTests()
-    resetStorageAccountForTests()
-    const account = storageAccountFor(TEST_HUB, 'u-idb')
-    await hydrateStorageAccount(account)
-    setStorageAccount(account)
-    resetWorkspaceTreeCollapseForTests()
+  describe('IndexedDB persistence', () => {
+    useTestStorage()
 
-    toggleWorkspaceTreeRowCollapsed('ws-1', 'place-branch')
-    await flushStorageWrites()
+    it('persists workspace tab-tree collapse maps under the account key in IndexedDB', async () => {
+      const account = await hydrateTestStorageAccount('u-idb', resetWorkspaceTreeCollapseForTests)
 
-    const row = await readKvRow(accountStorageKey(account, `${PREFIX_TAB_TREE}ws-1`))
-    expect(row?.v).toEqual({ 'place-branch': true })
+      toggleWorkspaceTreeRowCollapsed('ws-1', 'place-branch')
+      await flushStorageWrites()
 
-    resetBrowserStorageForTests()
-    resetStorageAccountForTests()
-    resetWorkspaceTreeCollapseForTests()
-    await hydrateStorageAccount(account)
-    setStorageAccount(account)
+      const row = await readKvRow(accountStorageKey(account, `${PREFIX_TAB_TREE}ws-1`))
+      expect(row?.v).toEqual({ 'place-branch': true })
 
-    expect(isWorkspaceTreeRowCollapsed('ws-1', 'place-branch')).toBe(true)
+      await rehydrateTestStorageAccount(account, resetWorkspaceTreeCollapseForTests)
+
+      expect(isWorkspaceTreeRowCollapsed('ws-1', 'place-branch')).toBe(true)
+    })
   })
 })

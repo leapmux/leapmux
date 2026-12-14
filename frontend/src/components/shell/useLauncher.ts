@@ -17,7 +17,7 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import { formatErrorMessage } from '~/lib/errors'
 import { parentDirectory } from '~/lib/paths'
-import { readLastWorkerDirectory, rememberLastWorkerDirectory } from '~/lib/workerLaunchDirectory'
+import { rememberLastWorkerDirectory, resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import {
   draftCheckoutPinId,
   FORM_LAUNCH_MODES,
@@ -57,10 +57,17 @@ export function newTabBlockedReason(id: string, writable: boolean, projected: (i
   return undefined
 }
 
-export function resolveLaunchSeed(target: NewTabTarget, active: (Pick<Tab, 'workerId' | 'workingDir'> & Pick<FileTab, 'filePath'>) | undefined) {
-  const directory = active?.workingDir || (active?.filePath
-    ? parentDirectory(active.filePath)
-    : '')
+export function resolveLaunchSeed(
+  target: NewTabTarget,
+  active: (Pick<Tab, 'workerId' | 'workingDir'> & Pick<FileTab, 'filePath'>) | undefined,
+  opts?: { inheritWorkingDir?: boolean },
+) {
+  const inheritWorkingDir = opts?.inheritWorkingDir ?? true
+  const directory = inheritWorkingDir
+    ? (active?.workingDir || (active?.filePath
+        ? parentDirectory(active.filePath)
+        : ''))
+    : ''
   return {
     ...target,
     workerId: target.workerId || active?.workerId || '',
@@ -68,26 +75,6 @@ export function resolveLaunchSeed(target: NewTabTarget, active: (Pick<Tab, 'work
       ? ''
       : directory),
     exact: !!target.workingDir || !!target.workerId,
-  }
-}
-
-/**
- * Resolve the seed for opening the interactive TabLauncher UI.
- *
- * Unlike one-click instant opens (`resolveLaunchSeed`), untargeted launcher
- * opens do NOT inherit the active tab's `workingDir` (which may be a linked
- * worktree or unrelated tab). Instead they keep `workingDir: ''` so the
- * launcher restores the selected Worker's last selected directory or falls back
- * to the Worker user's home directory. Explicitly targeted opens (with a
- * non-empty `target.workingDir`) honor that path as-is.
- */
-export function resolveLauncherOpenSeed(target: NewTabTarget, active: Pick<Tab, 'workerId'> | undefined) {
-  const explicitWorkingDir = target.workingDir ?? ''
-  return {
-    ...target,
-    workerId: target.workerId || active?.workerId || '',
-    workingDir: explicitWorkingDir,
-    exact: !!explicitWorkingDir || !!target.workerId,
   }
 }
 
@@ -334,9 +321,13 @@ export function useLauncher(opts: LauncherOptions) {
     const tab = displayed?.kind === 'crdt'
       ? displayed.tab
       : undefined
+    // Untargeted Agent/Terminal launcher opens do not inherit the active tab's
+    // working directory (they use the Worker's remembered directory or homeDir).
+    // Browser drafts have no folder picker, so they keep the active checkout's
+    // workingDir for WorkspaceTabTree grouping and openAgentOnBranch.
     const seed = {
       ...target,
-      ...resolveLauncherOpenSeed(target, tab),
+      ...resolveLaunchSeed(target, tab, { inheritWorkingDir: mode === 'browser' }),
       ...(tab?.id && !target.parentTabId
         ? { focusedTabId: tab.id }
         : {}),
@@ -345,6 +336,11 @@ export function useLauncher(opts: LauncherOptions) {
       mode,
     }
     const d = drafts.openDraft(seed, tabs, active?.id)
+    if (mode !== 'browser' && !target.workingDir) {
+      const browserWorkingDir = resolveLaunchSeed(target, tab).workingDir
+      if (browserWorkingDir)
+        drafts.editForm(d.id, 'browser', { workingDir: browserWorkingDir }, false)
+    }
     const sticky = readStickyGitMode(target.stickyKey)
     if (sticky !== undefined && (d.mode === 'agent' || d.mode === 'terminal')) {
       drafts.editForm(d.id, d.mode, {
@@ -767,6 +763,13 @@ export function useLauncher(opts: LauncherOptions) {
 
 export type Launcher = ReturnType<typeof useLauncher>
 
+/** Whether `binding` is eligible to auto-suggest a default launch directory. */
+export function canSuggestLaunchDirectory(binding: CheckoutLaunchBinding): boolean {
+  return binding.form.directoryChoice === 'suggested'
+    && !(binding.mode === 'agent' && binding.form.scratch)
+    && !binding.draft.origin.showInventory
+}
+
 /**
  * Populate a suggested working directory on `binding` for `workerId`: prefer
  * the Worker's remembered last launch directory in IndexedDB, falling back to
@@ -777,14 +780,9 @@ export function loadLaunchDirectory(
   workerId: string,
   homeDir = '',
 ): void {
-  const canSuggest = () => binding.form.workerId === workerId
-    && binding.form.directoryChoice === 'suggested'
-    && !binding.form.workingDir
-    && !(binding.mode === 'agent' && binding.form.scratch)
-    && !binding.draft.origin.showInventory
-  if (!workerId || !canSuggest())
+  if (!workerId || binding.form.workerId !== workerId || binding.form.workingDir || !canSuggestLaunchDirectory(binding))
     return
-  const path = readLastWorkerDirectory(workerId) ?? (homeDir || '')
+  const path = resolveDefaultWorkerDirectory(workerId, homeDir)
   if (path)
     binding.edit({ workingDir: path }, false)
 }

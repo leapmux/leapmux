@@ -549,7 +549,7 @@ test('shows Pinned and Recent inline when no folder is selected and inside the f
   await clickBranchMenuItem(page, branchRow, 'Pin checkout')
   await expect(branchRow.getByLabel('Pinned')).toBeVisible()
 
-  // Opening a new draft from the active tab inherits its folder, so Pinned/Recent live inside the folder chip popover.
+  // Opening a new untargeted draft defaults to the Worker's home (or remembered) folder, so Pinned/Recent live inside the folder chip popover.
   await page.locator('[data-testid="new-tab-button"]:visible').first().click()
   const launcher = visibleLauncher(page)
   await waitForWorker(page)

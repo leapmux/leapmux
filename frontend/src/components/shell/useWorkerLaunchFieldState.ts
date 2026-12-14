@@ -14,6 +14,7 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { useLaunchLocation } from './LaunchDirectories'
 import { useActionRef } from './launcherHelpers'
 import { useLaunchParentDraft } from './TabParentPicker'
+import { canSuggestLaunchDirectory } from './useLauncher'
 
 export interface WorkerLaunchFieldStateOptions {
   launch: Accessor<CheckoutLaunchBinding>
@@ -61,9 +62,8 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
           || !!launch.draft.origin.exact
           || hasMeaningfulFormContent(launch.draft.forms, launch.draft.origin, launch.mode)
       },
-      suggestDefaultDir: () => form.directoryChoice === 'suggested'
-        && !(launch.mode === 'agent' && launch.form.scratch)
-        && !launch.draft.origin.showInventory,
+      suggestDefaultDir: () => canSuggestLaunchDirectory(launch),
+      readSessionDir: wid => form.directoriesByWorker[wid]?.workingDir,
       ...(opts.fixedWorkerId
         ? { fixedWorkerId: opts.fixedWorkerId }
         : {}),

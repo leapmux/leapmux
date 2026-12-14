@@ -565,17 +565,6 @@ type worktreeTabUsage struct {
 	secondaryOnly int
 }
 
-// countLiveTabsInWorktree counts live tabs whose primary or link directory is
-// inside canonicalTop. Tabs that use canonicalTop only through additionalDirs
-// are excluded here and reported as secondaryOnly by liveWorktreeUsage.
-func (svc *Service) countLiveTabsInWorktree(ctx context.Context, canonicalTop string) (int, error) {
-	usage, err := svc.liveWorktreeUsage(ctx, canonicalTop)
-	if err != nil {
-		return 0, err
-	}
-	return usage.primary, nil
-}
-
 // liveWorktreeUsage classifies live tabs using canonicalTop into primary
 // occupants and secondary-only additional-directory users.
 func (svc *Service) liveWorktreeUsage(ctx context.Context, canonicalTop string) (worktreeTabUsage, error) {
@@ -594,33 +583,57 @@ func (svc *Service) liveWorktreeUsage(ctx context.Context, canonicalTop string) 
 }
 
 func classifyWorktreeUsers(tabs []liveWorktreeTab, top string) (worktreeTabUsage, error) {
+	matched := make(map[string]bool)
+	checkDir := func(dir string) (bool, error) {
+		if dir == "" {
+			return false, nil
+		}
+		if hit, seen := matched[dir]; seen {
+			return hit, nil
+		}
+		candidate, err := worktreeDirectoryCandidate(dir, top)
+		if err != nil {
+			return false, err
+		}
+		hit := candidate != ""
+		matched[dir] = hit
+		return hit, nil
+	}
+
 	primary := make(map[ownedTabKey]bool)
 	secondary := make(map[ownedTabKey]bool)
 	for _, tab := range tabs {
 		if tab.err != nil {
 			return worktreeTabUsage{}, tab.err
 		}
-		primaryDirs := []string{tab.workingDir}
-		if tab.linkDir != tab.workingDir {
-			primaryDirs = append(primaryDirs, tab.linkDir)
+		hit, err := checkDir(tab.workingDir)
+		if err != nil {
+			return worktreeTabUsage{}, err
 		}
-		for _, dir := range primaryDirs {
-			candidate, err := worktreeDirectoryCandidate(dir, top)
+		if !hit && tab.linkDir != tab.workingDir {
+			hit, err = checkDir(tab.linkDir)
 			if err != nil {
 				return worktreeTabUsage{}, err
 			}
-			if candidate != "" {
-				primary[tab.key] = true
+		}
+		if !hit {
+			for _, dir := range tab.additionalDirs {
+				dirHit, err := checkDir(dir)
+				if err != nil {
+					return worktreeTabUsage{}, err
+				}
+				if dirHit {
+					break
+				}
 			}
 		}
-		for _, dir := range tab.additionalDirs {
-			candidate, err := worktreeDirectoryCandidate(dir, top)
-			if err != nil {
-				return worktreeTabUsage{}, err
-			}
-			if candidate != "" {
-				secondary[tab.key] = true
-			}
+		if !tab.touchesCheckout(matched) {
+			continue
+		}
+		if tab.secondaryOnly(matched) {
+			secondary[tab.key] = true
+		} else {
+			primary[tab.key] = true
 		}
 	}
 	secondaryOnly := 0

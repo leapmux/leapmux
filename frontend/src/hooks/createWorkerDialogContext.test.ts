@@ -2,13 +2,13 @@ import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
-import { createComponent, createRoot, createSignal } from 'solid-js'
+import { createComponent, createEffect, createRoot, createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerClient } from '~/api/clients'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createWorkerDialogContext } from '~/hooks/createWorkerDialogContext'
-import { PREFIX_LAUNCH_DIRECTORY, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { localStorageGet, PREFIX_LAUNCH_DIRECTORY, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { rememberLastWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import { settle } from '~/test-support/async'
 
@@ -226,7 +226,9 @@ describe('createWorkerDialogContext worker auto-selection', () => {
       const state = createWorkerDialogContext({ preselectedWorkerId: 'w-1' })
       await settle()
       expect(state.workingDir()).toBe('/home/other')
-      expect(PREFIX_LAUNCH_DIRECTORY).toBe('launch-directory:')
+      expect(localStorageGet(`${PREFIX_LAUNCH_DIRECTORY}w-1`)).toBeUndefined()
+      setStorageAccountForTests('worker-dialog-user')
+      expect(localStorageGet(`${PREFIX_LAUNCH_DIRECTORY}w-1`)).toBe('/work/alice-repo')
       dispose()
     })
   })
@@ -318,6 +320,78 @@ describe('createWorkerDialogContext worker auto-selection', () => {
       const state = createWorkerDialogContext({ defaultWorkingDir: '/home/me/repo' })
       await settle()
       expect(state.workingDir()).toBe('/home/me/repo')
+      dispose()
+    })
+  })
+
+  it('does not cache empty string when switching away before homeDir resolves', async () => {
+    setHomeDirs({ 'w-1': '', 'w-2': '/home/w2' })
+    mockWorkers([
+      { id: 'w-1', online: true },
+      { id: 'w-2', online: true },
+    ])
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext({ preselectedWorkerId: 'w-1' })
+      await settle()
+      expect(state.workerId()).toBe('w-1')
+      expect(state.workingDir()).toBe('')
+
+      // Switch to w-2 before w-1's homeDir resolves.
+      state.setWorkerId('w-2')
+      expect(state.workingDir()).toBe('/home/w2')
+
+      // Now w-1's homeDir resolves; switching back must populate /home/w1.
+      setHomeDirs({ 'w-1': '/home/w1', 'w-2': '/home/w2' })
+      state.setWorkerId('w-1')
+      expect(state.workingDir()).toBe('/home/w1')
+      dispose()
+    })
+  })
+
+  it('batches workerId and workingDir updates on worker switch without torn intermediate pairs', async () => {
+    setHomeDirs({ 'w-1': '/home/w1', 'w-2': '/home/w2' })
+    rememberLastWorkerDirectory('w-2', '/srv/w2')
+    mockWorkers([
+      { id: 'w-1', online: true },
+      { id: 'w-2', online: true },
+    ])
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext({ preselectedWorkerId: 'w-1', defaultWorkingDir: '/w1/repo' })
+      await settle()
+      const seen: Array<[string, string]> = []
+      createEffect(() => {
+        seen.push([
+          state.workerId(),
+          state.workingDir(),
+        ])
+      })
+      seen.length = 0
+
+      state.setWorkerId('w-2')
+      expect(seen).toEqual([
+        ['w-2', '/srv/w2'],
+      ])
+      dispose()
+    })
+  })
+
+  it('populates default directory when suggestDefaultDir transitions from false to true', async () => {
+    setHomeDirs({ 'w-1': '/home/w1' })
+    rememberLastWorkerDirectory('w-1', '/srv/w1')
+    mockWorkers([
+      { id: 'w-1', online: true },
+    ])
+    const [canSuggest, setCanSuggest] = createSignal(false)
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext({
+        preselectedWorkerId: 'w-1',
+        suggestDefaultDir: canSuggest,
+      })
+      await settle()
+      expect(state.workingDir()).toBe('')
+
+      setCanSuggest(true)
+      expect(state.workingDir()).toBe('/srv/w1')
       dispose()
     })
   })

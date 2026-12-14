@@ -1,5 +1,5 @@
-import { createAccountScopedSignal } from '~/lib/accountScopedSignal'
-import { KEY_COLLAPSED_WORKERS, localStorageGet, localStorageSet } from '~/lib/browserStorage'
+import { createAccountScopedStringSet } from '~/lib/accountScopedSignal'
+import { KEY_COLLAPSED_WORKERS } from '~/lib/browserStorage'
 import { registerTestResetHook } from '~/lib/testResetHooks'
 
 /**
@@ -12,34 +12,16 @@ import { registerTestResetHook } from '~/lib/testResetHooks'
  * accounts.
  */
 
-const EMPTY: ReadonlySet<string> = new Set()
-
-const collapsed = createAccountScopedSignal<ReadonlySet<string>>(EMPTY, {
-  storageKey: KEY_COLLAPSED_WORKERS,
-  read: () => {
-    const stored = localStorageGet<string[]>(KEY_COLLAPSED_WORKERS)
-    return Array.isArray(stored)
-      ? new Set(stored.filter((id): id is string => typeof id === 'string'))
-      : EMPTY
-  },
-  write: current => localStorageSet(KEY_COLLAPSED_WORKERS, [...current]),
-})
+const collapsed = createAccountScopedStringSet(KEY_COLLAPSED_WORKERS)
 
 /** Whether `workerId`'s tunnel subtree is collapsed. Reactive. */
 export function isWorkerCollapsed(workerId: string): boolean {
-  return collapsed.get().has(workerId)
+  return collapsed.has(workerId)
 }
 
 /** Flip `workerId` between collapsed and expanded. */
 export function toggleWorkerCollapsed(workerId: string): void {
-  collapsed.set((prev) => {
-    const next = new Set(prev)
-    if (next.has(workerId))
-      next.delete(workerId)
-    else
-      next.add(workerId)
-    return next
-  })
+  collapsed.toggle(workerId)
 }
 
 /**
@@ -52,4 +34,4 @@ export function resetCollapsedWorkersForTests(): void {
   collapsed.reset()
 }
 
-registerTestResetHook(resetCollapsedWorkersForTests)
+registerTestResetHook(resetCollapsedWorkersForTests, 'afterStorageAccount')

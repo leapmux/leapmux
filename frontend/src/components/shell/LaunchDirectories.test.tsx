@@ -740,4 +740,90 @@ describe('LaunchDirectories', () => {
     expect(confirm).not.toHaveBeenCalled()
     expect(launch.form).toMatchObject({ scratch: true, workingDir: '' })
   })
+
+  it('confirms before replacing a retained Scratch folder via Scratch button or Worker switch', () => {
+    const confirm = vi.fn()
+    const launch = {
+      ...testLaunch('agent', 'host', '/scratch/retained-1'),
+      confirm,
+    }
+    launch.edit({ directoryChoice: 'retained' }, false)
+
+    const registry = {
+      workers: () => [],
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn(),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+    let location!: ReturnType<typeof useLaunchLocation>
+    function Harness() {
+      const dialog = useWorkerDialog({
+        worker: { exact: true, preselectedWorkerId: 'host', defaultWorkingDir: '/scratch/retained-1' },
+      })
+      location = useLaunchLocation(launch, dialog)
+      return (
+        <LaunchDirectories
+          binding={launch}
+          location={location}
+          tree={createDirectoryTreeState()}
+          repoGitStore={createRepoGitStore()}
+          agent
+          additionalDirectoryCapability="supported"
+        />
+      )
+    }
+    render(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <Harness />
+      </WorkerRegistryProvider>
+    ))
+
+    // Clicking "Use Scratch folder" must prompt confirmation when a retained Scratch folder is active.
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(launch.form.workingDir).toBe('/scratch/retained-1')
+
+    // Switching Workers must also prompt confirmation when a retained Scratch folder is active.
+    location.setWorkerId('other-worker', () => true)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(launch.form.workerId).toBe('host')
+  })
+
+  it('closes the folder picker and discards an unconfirmed typed path when switching Workers', () => {
+    const launch = testLaunch('terminal', 'w-a', '/home/a')
+    launch.edit({ directoryChoice: 'suggested' }, false)
+    const [activeWorkerId, setActiveWorkerId] = createSignal('w-a')
+    render(() => (
+      <LaunchDirectories
+        binding={launch}
+        location={{
+          workerId: activeWorkerId,
+          setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+      />
+    ))
+
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    const input = screen.getByLabelText('Folder path') as HTMLInputElement
+    fireEvent.input(input, {
+      target: { value: '/unconfirmed/typed/path' },
+    })
+    expect(input.value).toBe('/unconfirmed/typed/path')
+
+    // Switch Workers: picker closes and unconfirmed input is discarded.
+    launch.edit({ workerId: 'w-b', workingDir: '/home/b', directoryChoice: 'suggested' }, false)
+    setActiveWorkerId('w-b')
+    expect(screen.queryByLabelText('Folder path')).toBeNull()
+
+    // Reopening the picker shows the new Worker's path, not the old typed value.
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    const reopened = screen.getByLabelText('Folder path') as HTMLInputElement
+    expect(reopened.value).toBe('/home/b')
+  })
 })

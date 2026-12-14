@@ -420,10 +420,6 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     return !isWorkerCollapsed(id)
   }
 
-  function toggleExpanded(id: string) {
-    toggleWorkerCollapsed(id)
-  }
-
   function tunnelLabel(t: TunnelInfo): string {
     const bind = formatHostPort(t.bindAddr, t.bindPort)
     return t.type === 'socks5'
@@ -802,7 +798,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   data-ssh-host-id={linkedSsh()?.host.id}
                   onClick={() => {
                     if (!isRenamingRow(renameRowKey))
-                      toggleExpanded(workerId)
+                      toggleWorkerCollapsed(workerId)
                   }}
                   onDblClick={(e) => {
                     if (!canRename() || isRenamingRow(renameRowKey))

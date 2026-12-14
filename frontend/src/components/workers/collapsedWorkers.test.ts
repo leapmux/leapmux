@@ -1,23 +1,22 @@
-import { IDBFactory } from 'fake-indexeddb'
 import { createRoot } from 'solid-js'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import {
   accountStorageKey,
   deliverStorageChangeForTests,
   flushStorageWrites,
-  hydrateStorageAccount,
   KEY_COLLAPSED_WORKERS,
   localStorageGet,
   localStorageSet,
   resetBrowserStorageForTests,
-  resetStorageAccountForTests,
-  setStorageAccount,
   setStorageAccountForTests,
-  storageAccountFor,
   storedKeyFor,
-  TEST_HUB,
 } from '~/lib/browserStorage'
 import { readKvRow } from '~/lib/browserStorageDb'
+import {
+  hydrateTestStorageAccount,
+  rehydrateTestStorageAccount,
+  useTestStorage,
+} from '~/test-support/persistentStorage'
 import {
   isWorkerCollapsed,
   resetCollapsedWorkersForTests,
@@ -43,10 +42,6 @@ describe('collapsedWorkers', () => {
     resetBrowserStorageForTests()
     setStorageAccountForTests('u-1')
     resetCollapsedWorkersForTests()
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
   })
 
   it('defaults workers to expanded and persists collapsed IDs in IndexedDB', () => {
@@ -102,7 +97,7 @@ describe('collapsedWorkers', () => {
     r.dispose()
   })
 
-  it('syncs collapsed worker IDs on peer storage notifications and survives IndexedDB re-hydration', async () => {
+  it('syncs collapsed worker IDs on peer storage notifications', () => {
     const r = reader()
     r.toggle('w-local')
     localStorageSet(KEY_COLLAPSED_WORKERS, ['w-local', 'w-peer'])
@@ -110,27 +105,23 @@ describe('collapsedWorkers', () => {
     deliverStorageChangeForTests(new Set([key]))
     expect(r.sees('w-peer')).toBe(true)
     r.dispose()
+  })
 
-    vi.stubGlobal('indexedDB', new IDBFactory())
-    resetBrowserStorageForTests()
-    resetStorageAccountForTests()
-    const account = storageAccountFor(TEST_HUB, 'u-idb')
-    await hydrateStorageAccount(account)
-    setStorageAccount(account)
-    resetCollapsedWorkersForTests()
+  describe('IndexedDB persistence', () => {
+    useTestStorage()
 
-    toggleWorkerCollapsed('w-persist')
-    await flushStorageWrites()
+    it('survives IndexedDB re-hydration under the account key', async () => {
+      const account = await hydrateTestStorageAccount('u-idb', resetCollapsedWorkersForTests)
 
-    const row = await readKvRow(accountStorageKey(account, KEY_COLLAPSED_WORKERS))
-    expect(row?.v).toEqual(['w-persist'])
+      toggleWorkerCollapsed('w-persist')
+      await flushStorageWrites()
 
-    resetBrowserStorageForTests()
-    resetStorageAccountForTests()
-    resetCollapsedWorkersForTests()
-    await hydrateStorageAccount(account)
-    setStorageAccount(account)
+      const row = await readKvRow(accountStorageKey(account, KEY_COLLAPSED_WORKERS))
+      expect(row?.v).toEqual(['w-persist'])
 
-    expect(isWorkerCollapsed('w-persist')).toBe(true)
+      await rehydrateTestStorageAccount(account, resetCollapsedWorkersForTests)
+
+      expect(isWorkerCollapsed('w-persist')).toBe(true)
+    })
   })
 })

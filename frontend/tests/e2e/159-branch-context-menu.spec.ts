@@ -184,7 +184,12 @@ test.describe('Branch context menu', () => {
       const options = page.locator('[data-testid="launcher-model-picker-menu"]:visible [data-testid^="agent-provider-option-"]')
       // Switching Workers closes the folder popover, discards the unconfirmed path
       // from the previous Worker, and defaults to the new Worker's home directory.
-      await expectPrimaryDirectory(dialog, realpathSync(agentEnv.HOME!))
+      const newWorkerHome = realpathSync(agentEnv.HOME!)
+      await expect(candidate).toBeHidden()
+      await expectPrimaryDirectory(dialog, newWorkerHome)
+      await dialog.getByTestId('choose-primary').click()
+      await expect(candidate).not.toHaveValue(repo)
+      await page.keyboard.press('Escape')
       await expect(picker).toContainText('Codex')
       await picker.click()
       await expect(options).toHaveCount(1)

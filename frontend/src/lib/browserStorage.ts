@@ -1277,11 +1277,11 @@ function writeWrapped(storage: Storage, key: string, value: unknown, ttl: number
  * `~/lib/browserStorageDb`, which is a separate function for a separate store
  * and shares no wording this one could drift from.
  *
- * A failed write is still not an error a caller can act on -- a tab pointer or a
- * sidebar layout has nowhere else to go -- so it stays swallowed. But a REFUSAL
- * must not be silent: the usual cause is the origin quota, every key is
- * partitioned per account, and the symptom a user reports is "my layout stops
- * saving" with nothing anywhere to point at the cause.
+ * A failed write is still not an error a caller can act on -- a scroll position
+ * or a directory listing cache has nowhere else to go -- so it stays swallowed.
+ * But a REFUSAL must not be silent: the usual cause is the origin quota, every
+ * key is partitioned per account, and the symptom a user reports is "my tab
+ * cache stops saving" with nothing anywhere to point at the cause.
  *
  * A `ReferenceError` is the other case and it is not a refusal: it means the
  * environment has no such global at all, which is true of Node -- server-side
@@ -2511,19 +2511,72 @@ export function flushStorageWrites(): Promise<void> {
  * queued browser-storage writes synchronously when the database is already open.
  * Returns a cleanup function that removes both listeners.
  */
-export function installStorageFlushListeners(): () => void {
-  const flush = () => {
-    void flushStorageWrites()
+const beforeFlushHooks = new Set<() => void>()
+let flushListenerRefCount = 0
+
+function runUnloadFlush(): void {
+  // Run hooks in reverse registration (LIFO) order so inner/child writers
+  // (such as MarkdownEditor) flush into outer stores before outer stores
+  // serialize into IndexedDB, then commit once.
+  const hooks = [...beforeFlushHooks].reverse()
+  for (const hook of hooks) {
+    try {
+      hook()
+    }
+    catch (err) {
+      log.warn('Storage pre-flush hook failed', err)
+    }
   }
-  const onVisibilityChange = () => {
-    if (document.visibilityState === 'hidden')
-      flush()
+  void flushStorageWrites()
+}
+
+function onUnloadVisibilityChange(): void {
+  if (document.visibilityState === 'hidden')
+    runUnloadFlush()
+}
+
+function acquireFlushListeners(): () => void {
+  if (flushListenerRefCount === 0) {
+    window.addEventListener('pagehide', runUnloadFlush)
+    document.addEventListener('visibilitychange', onUnloadVisibilityChange)
   }
-  window.addEventListener('pagehide', flush)
-  document.addEventListener('visibilitychange', onVisibilityChange)
+  flushListenerRefCount++
+  let released = false
   return () => {
-    window.removeEventListener('pagehide', flush)
-    document.removeEventListener('visibilitychange', onVisibilityChange)
+    if (released)
+      return
+    released = true
+    flushListenerRefCount = Math.max(0, flushListenerRefCount - 1)
+    if (flushListenerRefCount === 0) {
+      window.removeEventListener('pagehide', runUnloadFlush)
+      document.removeEventListener('visibilitychange', onUnloadVisibilityChange)
+    }
+  }
+}
+
+/**
+ * Install `pagehide` and `visibilitychange` (when `hidden`) listeners that
+ * drain registered {@link onBeforeStorageFlush} hooks and commit queued
+ * browser-storage writes synchronously when the database is already open.
+ * Reference-counted so `<App />` and debounced writers share one listener pair.
+ */
+export function installStorageFlushListeners(): () => void {
+  return acquireFlushListeners()
+}
+
+/**
+ * Register a synchronous pre-flush hook invoked on `pagehide` and
+ * `visibilitychange` (`hidden`) before {@link flushStorageWrites} commits
+ * queued IndexedDB writes. Hooks run in reverse registration (LIFO) order.
+ * Returns a cleanup function that unregisters the hook and releases the
+ * shared unload listener reference.
+ */
+export function onBeforeStorageFlush(cb: () => void): () => void {
+  beforeFlushHooks.add(cb)
+  const release = acquireFlushListeners()
+  return () => {
+    beforeFlushHooks.delete(cb)
+    release()
   }
 }
 
@@ -2563,6 +2616,14 @@ export function mirrorEntryForTests(storedKey: string): { v: unknown, e: number 
  * awaiting an in-flight flush here would hang the wrong test.
  */
 export function resetBrowserStorageForTests(): void {
+  if (flushListenerRefCount > 0) {
+    if (typeof window !== 'undefined')
+      window.removeEventListener('pagehide', runUnloadFlush)
+    if (typeof document !== 'undefined')
+      document.removeEventListener('visibilitychange', onUnloadVisibilityChange)
+    flushListenerRefCount = 0
+  }
+  beforeFlushHooks.clear()
   resetKvForTests()
   preferenceReadToken = undefined
   preferenceHydration = undefined

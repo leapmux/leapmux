@@ -1,6 +1,15 @@
+import type { StorageAccount } from '~/lib/browserStorage'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, vi } from 'vitest'
-import { resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import {
+  hydrateStorageAccount,
+  resetBrowserStorageForTests,
+  resetStorageAccountForTests,
+  setStorageAccount,
+  setStorageAccountForTests,
+  storageAccountFor,
+  TEST_HUB,
+} from '~/lib/browserStorage'
 import { TEST_USER_ID } from './crdtBridge'
 
 /**
@@ -42,4 +51,34 @@ export function useTestStorage(): void {
     resetBrowserStorageForTests()
     vi.unstubAllGlobals()
   })
+}
+
+/**
+ * Drop the in-memory storage mirror and re-hydrate `account` from the current
+ * fake IndexedDB instance, simulating a fresh browser tab or full page reload.
+ * Call inside a test suite that installed {@link useTestStorage}.
+ */
+export async function hydrateTestStorageAccount(
+  userId = 'u-idb',
+  beforeSetAccount?: () => void,
+): Promise<StorageAccount> {
+  const account = storageAccountFor(TEST_HUB, userId)
+  await rehydrateTestStorageAccount(account, beforeSetAccount)
+  return account
+}
+
+/**
+ * Drop the in-memory storage mirror and re-hydrate an existing `account` from
+ * IndexedDB. Runs `beforeSetAccount` after resetting browser/account state so
+ * module-level caches can reset before the hydrated account becomes active.
+ */
+export async function rehydrateTestStorageAccount(
+  account: StorageAccount,
+  beforeSetAccount?: () => void,
+): Promise<void> {
+  resetBrowserStorageForTests()
+  resetStorageAccountForTests()
+  beforeSetAccount?.()
+  await hydrateStorageAccount(account)
+  setStorageAccount(account)
 }

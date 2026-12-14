@@ -1,5 +1,4 @@
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import { expect } from '@playwright/test'
 import {
@@ -13,6 +12,7 @@ import {
 import { IDB_TRUST_DATABASE_NAME } from '../../src/lib/idb'
 import { test } from './fixtures'
 import { overrideThemeOnThisDevice } from './helpers/preferences'
+import { createTestDirectory } from './helpers/runDirectory'
 import { databaseStores, readEntry, webStorageKeys } from './helpers/storage'
 import { agentTabs, loginViaToken, openAppAs, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
@@ -146,59 +146,54 @@ test.describe('browser storage medium', () => {
   })
 
   test('persists Files directory tree expansion in account- and worker-scoped IndexedDB across a fresh tab', async ({ page, leapmuxServer }) => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leapmux-files-idb-'))
+    const tempDir = createTestDirectory('leapmux-files-idb-')
     const nestedDir = path.join(tempDir, 'nested-folder')
     fs.mkdirSync(nestedDir)
     fs.writeFileSync(path.join(nestedDir, 'hello.txt'), 'hello\n')
     const realRoot = fs.realpathSync(tempDir)
     const realNested = path.join(realRoot, 'nested-folder')
 
+    const { workspaceId } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Files IDB Persist', { workingDir: realRoot })
+    await loginViaToken(page, leapmuxServer.adminToken)
+    await openWorkspace(page, workspaceId)
+    await agentTabs(page).first().waitFor()
+
+    const filesSection = page.locator('[data-testid="section-header-files"]:visible').first()
+    const folderRow = filesSection.getByRole('treeitem', { name: 'nested-folder' })
+    await expect(folderRow).toHaveAttribute('aria-expanded', 'false')
+    await folderRow.click()
+    await expect(folderRow).toHaveAttribute('aria-expanded', 'true')
+    await expect(filesSection.getByRole('treeitem', { name: 'hello.txt' })).toBeVisible()
+
+    // Verify expandedPaths landed in IndexedDB under account + worker + rootPath + files,
+    // while the directory listing cache stayed in sessionStorage.
+    const account = storageAccountFor(new URL(leapmuxServer.hubUrl).origin, leapmuxServer.adminUserId)
+    const expandedKey = accountStorageKey(account, `${PREFIX_DIRECTORY_TREE_EXPANDED}${leapmuxServer.workerId}:${realRoot}:files`)
+    const cacheKey = accountStorageKey(account, `${PREFIX_DIRECTORY_TREE}${leapmuxServer.workerId}:${realRoot}:files`)
+    await expect.poll(async () => {
+      const entry = await readEntry(page, expandedKey)
+      const paths = Array.isArray(entry?.v)
+        ? entry.v
+        : []
+      return paths.includes(realNested)
+    }, 'DirectoryTree expandedPaths must commit to IndexedDB under account + worker key').toBe(true)
+
+    await expect.poll(async () => (await webStorageKeys(page, 'session')).includes(cacheKey), 'listing cache must stay in sessionStorage').toBe(true)
+
+    // Open a brand-new browser tab (empty sessionStorage, shared IndexedDB):
+    // the expanded folder must restore from IndexedDB and fetch fresh children.
+    const second = await page.context().newPage()
     try {
-      const { workspaceId } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Files IDB Persist', { workingDir: realRoot })
-      await loginViaToken(page, leapmuxServer.adminToken)
-      await openWorkspace(page, workspaceId)
-      await agentTabs(page).first().waitFor()
+      await second.goto('/')
+      await waitForWorkspaceReady(second)
+      await agentTabs(second).first().waitFor()
 
-      const filesSection = page.locator('[data-testid="section-header-files"]:visible').first()
-      const folderRow = filesSection.getByRole('treeitem', { name: 'nested-folder' })
-      await expect(folderRow).toHaveAttribute('aria-expanded', 'false')
-      await folderRow.click()
-      await expect(folderRow).toHaveAttribute('aria-expanded', 'true')
-      await expect(filesSection.getByRole('treeitem', { name: 'hello.txt' })).toBeVisible()
-
-      // Verify expandedPaths landed in IndexedDB under account + worker + rootPath + files,
-      // while the directory listing cache stayed in sessionStorage.
-      const account = storageAccountFor(new URL(leapmuxServer.hubUrl).origin, leapmuxServer.adminUserId)
-      const expandedKey = accountStorageKey(account, `${PREFIX_DIRECTORY_TREE_EXPANDED}${leapmuxServer.workerId}:${realRoot}:files`)
-      const cacheKey = accountStorageKey(account, `${PREFIX_DIRECTORY_TREE}${leapmuxServer.workerId}:${realRoot}:files`)
-      await expect.poll(async () => {
-        const entry = await readEntry(page, expandedKey)
-        const paths = Array.isArray(entry?.v)
-          ? entry.v
-          : []
-        return paths.includes(realNested)
-      }, 'DirectoryTree expandedPaths must commit to IndexedDB under account + worker key').toBe(true)
-
-      await expect.poll(async () => (await webStorageKeys(page, 'session')).includes(cacheKey), 'listing cache must stay in sessionStorage').toBe(true)
-
-      // Open a brand-new browser tab (empty sessionStorage, shared IndexedDB):
-      // the expanded folder must restore from IndexedDB and fetch fresh children.
-      const second = await page.context().newPage()
-      try {
-        await second.goto('/')
-        await waitForWorkspaceReady(second)
-        await agentTabs(second).first().waitFor()
-
-        const secondFiles = second.locator('[data-testid="section-header-files"]:visible').first()
-        await expect(secondFiles.getByRole('treeitem', { name: 'nested-folder' })).toHaveAttribute('aria-expanded', 'true')
-        await expect(secondFiles.getByRole('treeitem', { name: 'hello.txt' })).toBeVisible()
-      }
-      finally {
-        await second.close()
-      }
+      const secondFiles = second.locator('[data-testid="section-header-files"]:visible').first()
+      await expect(secondFiles.getByRole('treeitem', { name: 'nested-folder' })).toHaveAttribute('aria-expanded', 'true')
+      await expect(secondFiles.getByRole('treeitem', { name: 'hello.txt' })).toBeVisible()
     }
     finally {
-      fs.rmSync(tempDir, { recursive: true, force: true })
+      await second.close()
     }
   })
 })

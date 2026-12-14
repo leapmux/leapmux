@@ -62,6 +62,9 @@ test.describe('creation dialog on a phone', () => {
     await submit.click()
     await expect(dialog).toBeHidden()
     const launcher = page.locator('[data-testid="tab-launcher"]:visible')
+    // Clear the auto-suggested homeDir chip so the inline directory picker renders inside the launcher.
+    await launcher.getByTestId('choose-primary').click()
+    await launcher.getByRole('button', { name: 'Remove', exact: true }).click()
     await expect(launcher.getByTestId('tree-root-node')).toBeVisible()
     const size = await launcher.evaluate((panel) => {
       const tree = panel.querySelector('[data-testid="tree-root-node"]')

@@ -2,10 +2,13 @@ import type { AutoCollapseInput } from './DesktopLayout'
 import { createComponent, createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  deliverStorageChangeForTests,
   KEY_SIDEBAR,
   localStorageGet,
+  localStorageSet,
   resetBrowserStorageForTests,
   setStorageAccountForTests,
+  storedKeyFor,
 } from '~/lib/browserStorage'
 import { decideAutoCollapse, DesktopLayout, useSidebarSide } from './DesktopLayout'
 
@@ -293,5 +296,78 @@ describe('DesktopLayout sidebar persistence', () => {
     expect(otherAccount.leftOpts.initialOpenSections).toBeUndefined()
     expect(otherAccount.rightOpts.initialOpenSections).toBeUndefined()
     otherAccount.dispose()
+  })
+
+  it('does not flush outgoing account sidebar state into the incoming account on switch or unmount', () => {
+    vi.useFakeTimers()
+    try {
+      let toggleLeft: (() => void) | undefined
+      const layout = mountDesktopLayout({
+        setToggleLeftSidebar: (fn) => { toggleLeft = fn },
+      })
+
+      // Trigger a debounced save (300ms trailing) on account 1.
+      toggleLeft?.()
+      expect(layout.leftOpts.isCollapsed()).toBe(true)
+
+      // Account 2 has its own saved state; switch before the 300ms timer fires.
+      setStorageAccountForTests('sidebar-u-2')
+      localStorageSet(KEY_SIDEBAR, {
+        leftSize: 320,
+        rightSize: 280,
+        leftCollapsed: false,
+        rightCollapsed: false,
+        autoCollapsedLeft: false,
+        autoCollapsedRight: false,
+        leftOpenSections: { in_progress: true },
+        leftSectionSizes: {},
+        rightOpenSections: {},
+        rightSectionSizes: {},
+      })
+
+      // Disposing the old layout flushes its debounced save; it must not clobber account 2.
+      layout.dispose()
+      vi.advanceTimersByTime(500)
+
+      expect(localStorageGet(KEY_SIDEBAR)).toMatchObject({
+        leftSize: 320,
+        leftCollapsed: false,
+        leftOpenSections: { in_progress: true },
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('syncs peer-tab KEY_SIDEBAR updates so a later right-sidebar edit preserves peer left-sidebar changes', () => {
+    const layout = mountDesktopLayout({ activeWorkspaceId: null })
+    layout.leftOpts.onStateChange?.({ in_progress: true, archived: false }, { in_progress: 1 })
+
+    // Simulate a peer tab opening the archived section in IndexedDB.
+    localStorageSet(KEY_SIDEBAR, {
+      leftSize: 250,
+      rightSize: 250,
+      leftCollapsed: false,
+      rightCollapsed: false,
+      autoCollapsedLeft: false,
+      autoCollapsedRight: false,
+      leftOpenSections: { in_progress: true, archived: true },
+      leftSectionSizes: { in_progress: 0.5, archived: 0.5 },
+      rightOpenSections: {},
+      rightSectionSizes: {},
+    })
+    deliverStorageChangeForTests(new Set([
+      storedKeyFor(KEY_SIDEBAR)!,
+    ]))
+
+    // Editing the right sidebar in this tab must keep the peer tab's leftOpenSections.
+    layout.rightOpts.onStateChange?.({ files: true }, { files: 1 })
+    layout.dispose()
+
+    expect(localStorageGet(KEY_SIDEBAR)).toMatchObject({
+      leftOpenSections: { in_progress: true, archived: true },
+      rightOpenSections: { files: true },
+    })
   })
 })

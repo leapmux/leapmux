@@ -927,6 +927,9 @@ export async function captureRemoteWorkersClip(
       const confirmation = p.getByRole('dialog', { name: 'Confirm draft change' })
       if (await confirmation.isVisible())
         await recorder.clickLocator(confirmation.getByRole('button', { name: 'Continue' }), 280)
+      const choosePrimary = launcher.getByTestId('choose-primary')
+      if (await choosePrimary.isVisible().catch(() => false))
+        await recorder.clickLocator(choosePrimary, 280)
       const titleInput = launcher.getByTestId('title-input')
       const homeBtn = launcher.getByTestId('directory-selector-home')
       await waitFor('ml-train home directory button enabled', async () => {

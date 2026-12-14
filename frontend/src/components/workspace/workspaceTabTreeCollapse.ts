@@ -1,5 +1,5 @@
 import type { SyncLocalKey } from '~/lib/browserStorage'
-import { createSignal } from 'solid-js'
+import { createSignal, untrack } from 'solid-js'
 import {
   hasStorageAccount,
   localStorageGet,
@@ -48,16 +48,27 @@ function onAccountMoved() {
 }
 
 function onPeerStorageChanged(storedKeys: ReadonlySet<string> | null) {
-  if (!hasStorageAccount())
+  if (!hasStorageAccount() || signals.size === 0)
     return
-  for (const [workspaceId, [, setMap]] of signals) {
-    const expected = storedKeyFor(storageKeyFor(workspaceId))
-    if (expected === null)
-      continue
-    if (storedKeys === null || storedKeys.has(expected)) {
+  if (storedKeys === null) {
+    for (const [workspaceId, [, setMap]] of signals) {
       const next = readCollapseMap(workspaceId)
       setMap(() => next)
     }
+    return
+  }
+  const prefix = storedKeyFor(PREFIX_TAB_TREE)
+  if (prefix === null)
+    return
+  for (const storedKey of storedKeys) {
+    if (!storedKey.startsWith(prefix))
+      continue
+    const workspaceId = storedKey.slice(prefix.length)
+    const pair = signals.get(workspaceId)
+    if (!pair)
+      continue
+    const next = readCollapseMap(workspaceId)
+    pair[1](() => next)
   }
 }
 
@@ -84,12 +95,11 @@ export function isWorkspaceTreeRowCollapsed(workspaceId: string, key: string): b
 }
 
 export function toggleWorkspaceTreeRowCollapsed(workspaceId: string, key: string): void {
-  const [, setMap] = getOrCreateSignal(workspaceId)
-  setMap((prev) => {
-    const next = { ...prev, [key]: !prev[key] }
-    writeCollapseMap(workspaceId, next)
-    return next
-  })
+  const [getMap, setMap] = getOrCreateSignal(workspaceId)
+  const prev = untrack(getMap)
+  const next = { ...prev, [key]: !prev[key] }
+  writeCollapseMap(workspaceId, next)
+  setMap(() => next)
 }
 
 export function setWorkspaceTreeRowsCollapsed(
@@ -100,16 +110,14 @@ export function setWorkspaceTreeRowsCollapsed(
   if (keys.length === 0)
     return
   const [getMap, setMap] = getOrCreateSignal(workspaceId)
-  const current = getMap()
-  if (keys.every(key => (current[key] ?? false) === value))
+  const prev = untrack(getMap)
+  if (keys.every(key => (prev[key] ?? false) === value))
     return
-  setMap((prev) => {
-    const next = { ...prev }
-    for (const key of keys)
-      next[key] = value
-    writeCollapseMap(workspaceId, next)
-    return next
-  })
+  const next = { ...prev }
+  for (const key of keys)
+    next[key] = value
+  writeCollapseMap(workspaceId, next)
+  setMap(() => next)
 }
 
 /** Evict cached collapse signals and persisted entry when a workspace is deleted. */
@@ -126,4 +134,4 @@ export function resetWorkspaceTreeCollapseForTests(): void {
   onStorageChanged(onPeerStorageChanged)
 }
 
-registerTestResetHook(resetWorkspaceTreeCollapseForTests)
+registerTestResetHook(resetWorkspaceTreeCollapseForTests, 'afterStorageAccount')

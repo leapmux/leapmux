@@ -1,30 +1,30 @@
-import { IDBFactory } from 'fake-indexeddb'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import {
   accountStorageKey,
   flushStorageWrites,
-  hydrateStorageAccount,
   localStorageGet,
   localStorageSet,
   PREFIX_LAUNCH_DIRECTORY,
   resetBrowserStorageForTests,
   resetStorageAccountForTests,
-  setStorageAccount,
   setStorageAccountForTests,
-  storageAccountFor,
-  TEST_HUB,
 } from '~/lib/browserStorage'
 import { readKvRow } from '~/lib/browserStorageDb'
-import { readLastWorkerDirectory, rememberLastWorkerDirectory } from '~/lib/workerLaunchDirectory'
+import {
+  readLastWorkerDirectory,
+  rememberLastWorkerDirectory,
+  resolveDefaultWorkerDirectory,
+} from '~/lib/workerLaunchDirectory'
+import {
+  hydrateTestStorageAccount,
+  rehydrateTestStorageAccount,
+  useTestStorage,
+} from '~/test-support/persistentStorage'
 
 describe('workerLaunchDirectory', () => {
   beforeEach(() => {
     resetBrowserStorageForTests()
     setStorageAccountForTests('u-1')
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
   })
 
   it('persists and reads per-Worker directories isolated by account', () => {
@@ -42,6 +42,10 @@ describe('workerLaunchDirectory', () => {
 
     setStorageAccountForTests('u-1')
     expect(readLastWorkerDirectory('w-1')).toBe('/home/alice/app')
+    expect(resolveDefaultWorkerDirectory('w-1', '/home/alice')).toBe('/home/alice/app')
+    expect(resolveDefaultWorkerDirectory('w-unseen', '/home/alice')).toBe('/home/alice')
+    expect(resolveDefaultWorkerDirectory('w-unseen')).toBe('')
+    expect(resolveDefaultWorkerDirectory('', '/home/alice')).toBe('')
   })
 
   it('ignores empty inputs, missing storage accounts, and malformed stored values', () => {
@@ -64,25 +68,21 @@ describe('workerLaunchDirectory', () => {
     expect(localStorageGet(`${PREFIX_LAUNCH_DIRECTORY}w-1`)).toBeUndefined()
   })
 
-  it('persists under the account key in IndexedDB and restores after hydration', async () => {
-    vi.stubGlobal('indexedDB', new IDBFactory())
-    resetBrowserStorageForTests()
-    resetStorageAccountForTests()
-    const account = storageAccountFor(TEST_HUB, 'u-idb')
-    await hydrateStorageAccount(account)
-    setStorageAccount(account)
+  describe('IndexedDB persistence', () => {
+    useTestStorage()
 
-    rememberLastWorkerDirectory('w-1', '/work/repo')
-    await flushStorageWrites()
+    it('persists under the account key in IndexedDB and restores after hydration', async () => {
+      const account = await hydrateTestStorageAccount('u-idb')
 
-    const row = await readKvRow(accountStorageKey(account, `${PREFIX_LAUNCH_DIRECTORY}w-1`))
-    expect(row?.v).toBe('/work/repo')
+      rememberLastWorkerDirectory('w-1', '/work/repo')
+      await flushStorageWrites()
 
-    resetBrowserStorageForTests()
-    resetStorageAccountForTests()
-    await hydrateStorageAccount(account)
-    setStorageAccount(account)
+      const row = await readKvRow(accountStorageKey(account, `${PREFIX_LAUNCH_DIRECTORY}w-1`))
+      expect(row?.v).toBe('/work/repo')
 
-    expect(readLastWorkerDirectory('w-1')).toBe('/work/repo')
+      await rehydrateTestStorageAccount(account)
+
+      expect(readLastWorkerDirectory('w-1')).toBe('/work/repo')
+    })
   })
 })

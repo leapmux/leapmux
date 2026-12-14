@@ -21,6 +21,7 @@ import {
   localStorageDrop,
   localStorageLoad,
   localStorageStore,
+  onBeforeStorageFlush,
   onStorageAccountChange,
   storageAccountId,
 } from '~/lib/browserStorage'
@@ -679,7 +680,7 @@ export function createDraftTabsPersistence(drafts: DraftTabStore, opts: DraftTab
     }
   }
 
-  const flushNow = () => {
+  const queueFlush = () => {
     cancelDebounce()
     if (!canWrite())
       return
@@ -687,6 +688,10 @@ export function createDraftTabsPersistence(drafts: DraftTabStore, opts: DraftTab
     if (isEmptySnapshot(snapshot) && lastPersistedEmpty)
       return
     writeOrDrop(snapshot)
+  }
+
+  const flushNow = () => {
+    queueFlush()
     void flushStorageWrites()
   }
 
@@ -749,13 +754,7 @@ export function createDraftTabsPersistence(drafts: DraftTabStore, opts: DraftTab
     loadForCurrentAccount()
   })
 
-  const onPageHide = () => flushNow()
-  const onVisibilityChange = () => {
-    if (document.visibilityState === 'hidden')
-      flushNow()
-  }
-  window.addEventListener('pagehide', onPageHide)
-  document.addEventListener('visibilitychange', onVisibilityChange)
+  const stopUnloadFlush = onBeforeStorageFlush(queueFlush)
 
   loadForCurrentAccount()
 
@@ -764,8 +763,7 @@ export function createDraftTabsPersistence(drafts: DraftTabStore, opts: DraftTab
     cancelDebounce()
     stopAccountEnd()
     stopAccountChange()
-    window.removeEventListener('pagehide', onPageHide)
-    document.removeEventListener('visibilitychange', onVisibilityChange)
+    stopUnloadFlush()
     drafts.clearAccount()
   })
 }

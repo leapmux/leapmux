@@ -13,7 +13,7 @@ import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { branchGroupRow, chooseGitMode, closeDraftTab, createWorkspaceAndOpenLauncherAt, expectPrimaryDirectory, openAgentLauncher, openTerminalLauncher, openWorkspace, setWorkingDir, waitForActiveTabContext, waitForWorker, workspaceChildren } from './helpers/ui'
+import { branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, createWorkspaceAndOpenLauncherAt, expandWorkspaceRow, expectPrimaryDirectory, openAgentLauncher, openTerminalLauncher, openWorkspace, setWorkingDir, waitForActiveTabContext, waitForWorker, workspaceChildren } from './helpers/ui'
 import { listTerminalsViaAPI, waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { addWorktree, createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
@@ -439,10 +439,11 @@ test.describe('git checkout metadata', () => {
       await waitForActiveTabContext(page)
       await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', checkout)
 
-      if (kind === 'agent')
-        await openAgentLauncher(page)
-      else
-        await openTerminalLauncher(page)
+      await expandWorkspaceRow(page, workspaceId)
+      const branchRow = branchGroupRow(workspaceChildren(page, workspaceId))
+      await clickBranchMenuItem(page, branchRow, kind === 'agent'
+        ? 'New agent...'
+        : 'New terminal...')
       await waitForWorker(page)
       const dialog = page.locator('[data-testid="tab-launcher"]:visible')
       // No directory edit occurs after opening. These controls can appear
@@ -450,6 +451,7 @@ test.describe('git checkout metadata', () => {
       await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use current state')
       await expectPrimaryDirectory(dialog, checkout)
       const title = `approved-bare-${kind}`
+      await dialog.getByTestId('launcher-options').click()
       await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill(title)
       await dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible').click()
       await expect(dialog).not.toBeVisible()

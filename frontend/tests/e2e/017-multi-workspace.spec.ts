@@ -188,6 +188,9 @@ test.describe('Multi-Workspace', () => {
     // Open the Archived section (closed by default) to prove DesktopLayout
     // persists sidebar section state under account-scoped KEY_SIDEBAR.
     const archivedSection = page.locator('[data-testid="section-header-workspaces_archived"]:visible').first()
+    const archivedHandleTestId = await archivedSection.locator('[data-testid^="section-drag-handle-"]').getAttribute('data-testid')
+    const archivedSectionId = archivedHandleTestId?.replace(/^section-drag-handle-/, '') ?? ''
+    expect(archivedSectionId).toBeTruthy()
     await expect(archivedSection).toHaveAttribute('data-closed', '')
     await archivedSection.locator('[data-testid="section-header-workspaces_archived-summary"]').click()
     await expect(archivedSection).not.toHaveAttribute('data-closed')
@@ -216,7 +219,7 @@ test.describe('Multi-Workspace', () => {
       return expandedIds.includes(ws1)
         && expandedIds.includes(ws2)
         && Object.values(tabTreeMap).includes(true)
-        && Object.values(sidebarState.leftOpenSections ?? {}).some(Boolean)
+        && sidebarState.leftOpenSections?.[archivedSectionId] === true
     }, 'IndexedDB keys must commit before reloading').toBe(true)
 
     const sessionKeys = await webStorageKeys(page, 'session')
@@ -224,33 +227,29 @@ test.describe('Multi-Workspace', () => {
     expect(sessionKeys).not.toContain(tabTreeKey)
     expect(sessionKeys).not.toContain(sidebarKey)
 
+    const expectRestoredSidebarState = async (target: Page) => {
+      await waitForWorkspaceReady(target)
+      await agentTabs(target).first().waitFor()
+
+      await expect(workspaceRow(target, ws1)).toHaveAttribute('data-active', 'true')
+      await expect(workspaceRow(target, ws2)).toHaveAttribute('data-active', 'false')
+      await expect(workspaceRow(target, ws2)).toHaveAttribute('data-expanded', 'true')
+      await expect(sidebarLeaves(target, ws2)).toBeVisible()
+      await expect(workspaceChildren(target, ws1).locator('button[aria-label="Toggle group"]:visible').first()).toHaveAttribute('aria-expanded', 'false')
+      await expect(target.locator('[data-testid="section-header-workspaces_archived"]:visible').first()).not.toHaveAttribute('data-closed')
+    }
+
     // 1. Reload the same tab: non-active ws2 must stay expanded, ws1's group
     //    must stay collapsed, and Archived must stay open.
     await page.reload()
-    await waitForWorkspaceReady(page)
-    await agentTabs(page).first().waitFor()
-
-    await expect(workspaceRow(page, ws1)).toHaveAttribute('data-active', 'true')
-    await expect(workspaceRow(page, ws2)).toHaveAttribute('data-active', 'false')
-    await expect(workspaceRow(page, ws2)).toHaveAttribute('data-expanded', 'true')
-    await expect(sidebarLeaves(page, ws2)).toBeVisible()
-    await expect(workspaceChildren(page, ws1).locator('button[aria-label="Toggle group"]:visible').first()).toHaveAttribute('aria-expanded', 'false')
-    await expect(page.locator('[data-testid="section-header-workspaces_archived"]:visible').first()).not.toHaveAttribute('data-closed')
+    await expectRestoredSidebarState(page)
 
     // 2. Open a fresh browser tab (empty sessionStorage, shared IndexedDB):
     //    all persisted tree/section states must restore there as well.
     const second = await page.context().newPage()
     try {
       await second.goto('/')
-      await waitForWorkspaceReady(second)
-      await agentTabs(second).first().waitFor()
-
-      await expect(workspaceRow(second, ws1)).toHaveAttribute('data-active', 'true')
-      await expect(workspaceRow(second, ws2)).toHaveAttribute('data-active', 'false')
-      await expect(workspaceRow(second, ws2)).toHaveAttribute('data-expanded', 'true')
-      await expect(sidebarLeaves(second, ws2)).toBeVisible()
-      await expect(workspaceChildren(second, ws1).locator('button[aria-label="Toggle group"]:visible').first()).toHaveAttribute('aria-expanded', 'false')
-      await expect(second.locator('[data-testid="section-header-workspaces_archived"]:visible').first()).not.toHaveAttribute('data-closed')
+      await expectRestoredSidebarState(second)
 
       // 3. Cross-tab sync: collapsing ws2 in tab 1 updates tab 2 without a reload.
       await collapseWorkspaceRow(page, ws2)

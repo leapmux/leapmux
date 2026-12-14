@@ -81,14 +81,13 @@ export async function maxVisibleCountDuring(page: Page, scope: VisibleCountScope
     await navigate()
     return await page.evaluate((name) => {
       const record: unknown = Reflect.get(window, name)
+      let max: unknown
       if (typeof record === 'object' && record !== null) {
         const sample: unknown = Reflect.get(record, 'sample')
         if (typeof sample === 'function')
           (sample as () => void)()
+        max = Reflect.get(record, 'max')
       }
-      const max: unknown = typeof record === 'object' && record !== null
-        ? Reflect.get(record, 'max')
-        : undefined
       if (typeof max !== 'number')
         throw new TypeError('The page holds no visible count: the navigation did not start a new document after the recorder was added.')
       return max

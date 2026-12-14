@@ -27,3 +27,13 @@ export function rememberLastWorkerDirectory(workerId: string, directory: string)
     return
   localStorageSetIfChanged(`${PREFIX_LAUNCH_DIRECTORY}${workerId}`, directory)
 }
+
+/**
+ * Resolve the default directory for `workerId`: prefer the Worker's remembered
+ * last launch directory, falling back to `homeDir` when none is stored.
+ */
+export function resolveDefaultWorkerDirectory(workerId: string, homeDir?: string): string {
+  if (!workerId)
+    return ''
+  return readLastWorkerDirectory(workerId) ?? (homeDir || '')
+}

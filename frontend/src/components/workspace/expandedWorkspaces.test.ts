@@ -1,23 +1,22 @@
-import { IDBFactory } from 'fake-indexeddb'
 import { createRoot } from 'solid-js'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import {
   accountStorageKey,
   deliverStorageChangeForTests,
   flushStorageWrites,
-  hydrateStorageAccount,
   KEY_EXPANDED_WORKSPACES,
   localStorageGet,
   localStorageSet,
   resetBrowserStorageForTests,
-  resetStorageAccountForTests,
-  setStorageAccount,
   setStorageAccountForTests,
-  storageAccountFor,
   storedKeyFor,
-  TEST_HUB,
 } from '~/lib/browserStorage'
 import { readKvRow } from '~/lib/browserStorageDb'
+import {
+  hydrateTestStorageAccount,
+  rehydrateTestStorageAccount,
+  useTestStorage,
+} from '~/test-support/persistentStorage'
 import {
   isWorkspaceExpanded,
   resetExpandedWorkspacesForTests,
@@ -167,10 +166,6 @@ describe('expandedWorkspaces', () => {
     r.dispose()
   })
 
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
   // The mirror must not carry one account's rows into another's sidebar, even
   // when the second account has nothing stored.
   it('does not leak one account\'s expanded rows into an account with none', () => {
@@ -204,31 +199,25 @@ describe('expandedWorkspaces', () => {
     r.dispose()
   })
 
-  it('persists expanded workspaces under the account key in IndexedDB and restores across hydration', async () => {
-    vi.stubGlobal('indexedDB', new IDBFactory())
-    resetBrowserStorageForTests()
-    resetStorageAccountForTests()
-    const account = storageAccountFor(TEST_HUB, 'u-idb')
-    await hydrateStorageAccount(account)
-    setStorageAccount(account)
-    resetExpandedWorkspacesForTests()
+  describe('IndexedDB persistence', () => {
+    useTestStorage()
 
-    toggleWorkspaceExpanded('ws-active')
-    toggleWorkspaceExpanded('ws-inactive')
-    await flushStorageWrites()
+    it('persists expanded workspaces under the account key in IndexedDB and restores across hydration', async () => {
+      const account = await hydrateTestStorageAccount('u-idb', resetExpandedWorkspacesForTests)
 
-    const expectedKey = accountStorageKey(account, KEY_EXPANDED_WORKSPACES)
-    const row = await readKvRow(expectedKey)
-    expect(row?.v).toEqual(['ws-active', 'ws-inactive'])
+      toggleWorkspaceExpanded('ws-active')
+      toggleWorkspaceExpanded('ws-inactive')
+      await flushStorageWrites()
 
-    // Simulate a fresh browser tab / full reload: drop the in-memory mirror and re-hydrate.
-    resetBrowserStorageForTests()
-    resetStorageAccountForTests()
-    resetExpandedWorkspacesForTests()
-    await hydrateStorageAccount(account)
-    setStorageAccount(account)
+      const expectedKey = accountStorageKey(account, KEY_EXPANDED_WORKSPACES)
+      const row = await readKvRow(expectedKey)
+      expect(row?.v).toEqual(['ws-active', 'ws-inactive'])
 
-    expect(isWorkspaceExpanded('ws-active')).toBe(true)
-    expect(isWorkspaceExpanded('ws-inactive')).toBe(true)
+      // Simulate a fresh browser tab / full reload: drop the in-memory mirror and re-hydrate.
+      await rehydrateTestStorageAccount(account, resetExpandedWorkspacesForTests)
+
+      expect(isWorkspaceExpanded('ws-active')).toBe(true)
+      expect(isWorkspaceExpanded('ws-inactive')).toBe(true)
+    })
   })
 })

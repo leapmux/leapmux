@@ -1,6 +1,7 @@
 import type { WorkspaceSortOrder } from '~/lib/workspaceSort'
 import { createAccountScopedSignal } from '~/lib/accountScopedSignal'
-import { KEY_WORKSPACE_SORT, localStorageGet, localStorageSet } from '~/lib/browserStorage'
+import { KEY_WORKSPACE_SORT } from '~/lib/browserStorage'
+import { registerTestResetHook } from '~/lib/testResetHooks'
 import {
   canReorderWithin as canReorderForOrder,
   DEFAULT_WORKSPACE_SORT_ORDER,
@@ -31,8 +32,7 @@ const EMPTY_FILTERS: ReadonlyMap<string, string> = new Map()
 
 const sort = createAccountScopedSignal<WorkspaceSortOrder>(DEFAULT_WORKSPACE_SORT_ORDER, {
   storageKey: KEY_WORKSPACE_SORT,
-  read: () => parseWorkspaceSortOrder(localStorageGet(KEY_WORKSPACE_SORT)),
-  write: order => localStorageSet(KEY_WORKSPACE_SORT, order),
+  decode: parseWorkspaceSortOrder,
 })
 
 /** `undefined` for a section means the filter input is not shown at all. */
@@ -99,3 +99,5 @@ export function resetWorkspaceListStateForTests(): void {
   sort.reset()
   filters.reset()
 }
+
+registerTestResetHook(resetWorkspaceListStateForTests, 'afterStorageAccount')

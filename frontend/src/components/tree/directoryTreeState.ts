@@ -85,12 +85,13 @@ export interface PersistedTreeState {
 /**
  * Serialize expanded directory paths for IndexedDB (`PREFIX_DIRECTORY_TREE_EXPANDED`).
  *
- * Sorted so `localStorageSetIfChanged` can compare arrays by value and skip
- * redundant IndexedDB writes when only the listing cache changed.
+ * Excludes `rootPath` when provided because the chevron-less root row is always
+ * open on restore, avoiding default-only IndexedDB rows on untouched trees.
+ * Sorted so `localStorageSetIfChanged` can compare arrays by value.
  */
-export function serializeExpandedPaths(expandedPaths: Record<string, boolean>): string[] {
+export function serializeExpandedPaths(expandedPaths: Record<string, boolean>, rootPath?: string): string[] {
   return Object.keys(expandedPaths)
-    .filter(path => expandedPaths[path] === true && path.length > 0)
+    .filter(path => expandedPaths[path] === true && path.length > 0 && path !== rootPath)
     .sort()
 }
 

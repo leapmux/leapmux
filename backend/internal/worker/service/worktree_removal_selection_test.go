@@ -88,9 +88,9 @@ func TestReviewedWorktreeRemovalWaitsForRetiringTerminal(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.Queries.CloseTerminal(ctx, terminalID)
 	require.NoError(t, err)
-	live, err := svc.countLiveTabsInWorktree(ctx, worktree.WorkingDir)
+	usage, err := svc.liveWorktreeUsage(ctx, worktree.WorkingDir)
 	require.NoError(t, err)
-	require.Zero(t, live, "the terminal remains a reference after it leaves the live directory view")
+	require.Zero(t, usage.primary+usage.secondaryOnly, "the terminal remains a reference after it leaves the live directory view")
 
 	request := &leapmuxv1.RemoveReviewedWorktreeRequest{Path: worktree.WorkingDir, RemovalSelectionId: selection}
 	caller := channel.LocalAgentCaller(owner)

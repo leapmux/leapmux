@@ -1,22 +1,11 @@
 import type { WorkerDialogContextOptions } from '~/hooks/createWorkerDialogContext'
 import type { UseDialogSubmitOptions } from '~/hooks/useDialogSubmit'
 import type { GitModeIntent } from '~/hooks/useGitModeState'
-import type { GitPathInfoSeed } from '~/hooks/useGitPathInfo'
+import type { UseGitPathInfoOptions } from '~/hooks/useGitPathInfo'
 import { createWorkerDialogContext } from '~/hooks/createWorkerDialogContext'
 import { useDialogSubmit } from '~/hooks/useDialogSubmit'
 import { useGitModeState } from '~/hooks/useGitModeState'
 import { useGitPathInfo } from '~/hooks/useGitPathInfo'
-
-/**
- * Path-info options exposed by useWorkerDialog.
- *
- * Pass `{ seed }` when the caller already knows the path is a repo/worktree
- * root and wants a flicker-free first paint while the probe refines volatile
- * fields. Worktree roots are never auto-remapped to the main repository root.
- */
-export interface WorkerDialogPathInfoOptions {
-  seed?: GitPathInfoSeed
-}
 
 export interface WorkerDialogGitModeOptions {
   /**
@@ -40,7 +29,7 @@ export interface UseWorkerDialogOptions {
   /** Options for the `useGitModeState` sub-hook. */
   gitMode?: WorkerDialogGitModeOptions
   /** Options for the `useGitPathInfo` sub-hook. */
-  pathInfo?: WorkerDialogPathInfoOptions
+  pathInfo?: UseGitPathInfoOptions
 }
 
 /**
@@ -61,11 +50,7 @@ export function useWorkerDialog(options: UseWorkerDialogOptions = {}) {
     onError: submit.setError,
   })
   const gitMode = useGitModeState(options.gitMode?.initialIntent)
-  const pathInfo = useGitPathInfo(worker.workerId, worker.workingDir, {
-    ...(options.pathInfo?.seed !== undefined
-      ? { seed: options.pathInfo.seed }
-      : {}),
-  })
+  const pathInfo = useGitPathInfo(worker.workerId, worker.workingDir, options.pathInfo)
   return { submit, worker, gitMode, pathInfo }
 }
 

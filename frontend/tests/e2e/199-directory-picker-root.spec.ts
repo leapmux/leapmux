@@ -19,6 +19,7 @@ test.describe('Directory picker root', () => {
     await openAppAs(page, leapmuxServer.adminToken)
     await createEmptyWorkspaceViaUI(page)
 
+    await page.getByTestId('choose-primary').click()
     const rootNode = page.locator('[data-testid="tree-root-node"]:visible')
     await expect(rootNode).toBeVisible()
     await expect(rootNode.locator('[data-testid="tree-row-name"]')).toHaveText('/')
@@ -28,6 +29,7 @@ test.describe('Directory picker root', () => {
     await openAppAs(page, leapmuxServer.adminToken)
     await createEmptyWorkspaceViaUI(page)
 
+    await page.getByTestId('choose-primary').click()
     await expect(page.locator('[data-testid="tree-root-node"]:visible')).toBeVisible()
 
     // `/tmp` exists on every POSIX host the suite runs on and is never under
@@ -53,15 +55,18 @@ test.describe('Directory picker root', () => {
     await expect(pathBox).toHaveValue(/^\/(private|tmp)/)
   })
 
-  test('reveals the home directory without a click', async ({ page, leapmuxServer }) => {
+  test('reveals the home directory without a click when no folder is selected', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
     await createEmptyWorkspaceViaUI(page)
 
+    // Clear the auto-suggested homeDir chip so the inline picker opens with no selection.
+    await page.getByTestId('choose-primary').click()
+    await page.getByRole('button', { name: 'Remove', exact: true }).click()
     await expect(page.locator('[data-testid="tree-root-node"]:visible')).toBeVisible()
 
-    // The dialog opens with no selection, so the tree walks itself open toward
-    // the Worker's home directory. Its own row is visible with zero clicks,
-    // and nothing is selected: `revealPath` expands, it never selects.
+    // With no selection, the tree walks itself open toward the Worker's home
+    // directory. Its own row is visible with zero clicks, and nothing is
+    // selected: `revealPath` expands, it never selects.
     //
     // The leading segment only, for the merge reason the test above states: a
     // single-user host renders `/home` as `home/<user>` in one row.
@@ -78,8 +83,10 @@ test.describe('Directory picker root', () => {
     await openAppAs(page, leapmuxServer.adminToken)
     await createEmptyWorkspaceViaUI(page)
 
+    // Clear the auto-suggested homeDir chip so the picker opens unarmed.
+    await page.getByTestId('choose-primary').click()
+    await page.getByRole('button', { name: 'Remove', exact: true }).click()
     await expect(page.locator('[data-testid="tree-root-node"]:visible')).toBeVisible()
-    // The dialog opens unarmed -- the test above states why.
     await expect(page.locator('[data-testid="tree-row"][data-active="true"]:visible')).toHaveCount(0)
 
     await page.locator('[data-testid="directory-selector-home"]:visible').click()

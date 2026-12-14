@@ -23,7 +23,7 @@ import { deferred, settle } from '~/test-support/async'
 import { seedWorkspace, withTestBridge } from '~/test-support/crdtBridge'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { loadLaunchDirectory, newTabBlockedReason, resolveLauncherOpenSeed, resolveLaunchSeed, useLauncher } from './useLauncher'
+import { loadLaunchDirectory, newTabBlockedReason, resolveLaunchSeed, useLauncher } from './useLauncher'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
 
 describe('launcher placement', () => {
@@ -45,17 +45,17 @@ describe('launcher placement', () => {
 
   it('does not inherit the active tab workingDir for untargeted launcher opens, while honoring explicit targets', () => {
     const current = { workerId: 'w', workingDir: '/repo-worktrees/feature' }
-    expect(resolveLauncherOpenSeed({}, current)).toMatchObject({
+    expect(resolveLaunchSeed({}, current, { inheritWorkingDir: false })).toMatchObject({
       workerId: 'w',
       workingDir: '',
       exact: false,
     })
-    expect(resolveLauncherOpenSeed({ workerId: 'other' }, current)).toMatchObject({
+    expect(resolveLaunchSeed({ workerId: 'other' }, current, { inheritWorkingDir: false })).toMatchObject({
       workerId: 'other',
       workingDir: '',
       exact: true,
     })
-    expect(resolveLauncherOpenSeed({ workerId: 'w', workingDir: '/repo-worktrees/feature' }, current)).toMatchObject({
+    expect(resolveLaunchSeed({ workerId: 'w', workingDir: '/repo-worktrees/feature' }, current, { inheritWorkingDir: false })).toMatchObject({
       workerId: 'w',
       workingDir: '/repo-worktrees/feature',
       exact: true,
@@ -148,6 +148,8 @@ function setup(first: string, tile: string) {
   return {
     layout: stores.layoutStore,
     metadata: stores.metadata,
+    selection: stores.selection,
+    view: stores.view,
     windows: stores.floatingWindowStore,
     first,
     a,
@@ -160,6 +162,14 @@ function setup(first: string, tile: string) {
     ensureWorkspace,
     loader,
   }
+}
+
+function launchDirectoryWrites(
+  write: { mock: { calls: unknown[][] } },
+  workerId = 'host',
+): Array<[unknown, unknown]> {
+  const key = `launch-directory:${workerId}`
+  return write.mock.calls.filter(([k]) => k === key).map(([k, v]) => [k, v])
 }
 
 describe('launch eligibility', () => {
@@ -184,8 +194,7 @@ describe('launch eligibility', () => {
       request: { workingDir: '/selected' },
       onError: vi.fn(),
     })).toBe(true)
-    const writes = write.mock.calls.filter(([key]) => key === 'launch-directory:host').map(([key, value]) => [key, value])
-    expect(writes).toEqual(scratchId
+    expect(launchDirectoryWrites(write)).toEqual(scratchId
       ? []
       : [
           ['launch-directory:host', '/canonical'],
@@ -220,8 +229,7 @@ describe('launch eligibility', () => {
       request: { workingDir: '/repo' },
       onError: vi.fn(),
     })).toBe(true)
-    const writes = write.mock.calls.filter(([key]) => key === 'launch-directory:host').map(([key, value]) => [key, value])
-    expect(writes).toEqual([
+    expect(launchDirectoryWrites(write)).toEqual([
       ['launch-directory:host', '/repo'],
     ])
   }))
@@ -260,7 +268,7 @@ describe('launch eligibility', () => {
     await settle()
     h.metadata.patch(older, { hydrated: true, terminalStatus: TerminalStatus.READY, workingDir: '/older' })
     await settle()
-    expect(write.mock.calls.filter(([key]) => key === 'launch-directory:host').map(([k, v]) => [k, v])).toEqual([
+    expect(launchDirectoryWrites(write)).toEqual([
       ['launch-directory:host', '/newer'],
     ])
   }))
@@ -275,13 +283,13 @@ describe('launch eligibility', () => {
     const { a, drafts, metadata } = h
     const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
     const terminalId = await publishTerminal(h, a)
-    expect(write.mock.calls.filter(([key]) => key === 'launch-directory:host')).toEqual([])
+    expect(launchDirectoryWrites(write)).toEqual([])
     if (changed)
       drafts.clearAccount()
     if (status === TerminalStatus.READY) {
       metadata.patchLiveStatus(terminalId, { terminalStatus: status })
       await settle()
-      expect(write.mock.calls.filter(([key]) => key === 'launch-directory:host')).toEqual([])
+      expect(launchDirectoryWrites(write)).toEqual([])
     }
     metadata.patch(terminalId, {
       hydrated: true,
@@ -290,7 +298,7 @@ describe('launch eligibility', () => {
       terminalStatus: status,
     })
     await settle()
-    const writes = () => write.mock.calls.filter(([key]) => key === 'launch-directory:host').map(([k, v]) => [k, v])
+    const writes = () => launchDirectoryWrites(write)
     if (changed || status !== TerminalStatus.READY)
       expect(writes()).toEqual([])
     metadata.patchLiveStatus(terminalId, { terminalStatus: TerminalStatus.READY })
@@ -371,6 +379,22 @@ describe('launch eligibility', () => {
     const binding = launcher.bind(a, 'terminal')
     loadLaunchDirectory(binding, 'other', '/home/other')
     expect(binding.form.workingDir).toBe('/home/other')
+  }))
+
+  it('inherits the active tab workingDir for untargeted browser drafts while leaving agent/terminal drafts blank', () => withLauncher(async ({ a, drafts, metadata, selection, view, launcher, publisher }) => {
+    publisher.publish(TabType.AGENT, 'agent-1', { tileId: a.tileId, workerId: 'host' })
+    metadata.patch('agent-1', { workingDir: '/repo/checkout' })
+    const tab = view.forTile(a.tileId).find(t => t.id === 'agent-1')!
+    selection.setActive(tab)
+    drafts.selectReal(a.tileId)
+
+    const browserDraft = launcher.open('browser', {}, a.tileId)
+    expect(browserDraft?.forms.browser.workingDir).toBe('/repo/checkout')
+
+    drafts.selectReal(a.tileId)
+    const agentDraft = launcher.open('agent', {}, a.tileId)
+    expect(agentDraft?.forms.agent.workingDir).toBe('')
+    expect(agentDraft?.forms.browser.workingDir).toBe('/repo/checkout')
   }))
 
   it('suggests the selected Worker’s remembered directory after configuration edits', () => withLauncher(async ({ a, drafts, launcher }) => {
