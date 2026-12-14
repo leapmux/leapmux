@@ -697,6 +697,55 @@ describe('tabBar row identity', () => {
     expect(stillThere, 'the rename input must survive a sibling row updating').toBe(input)
     expect(stillThere.value, 'and keep what the user typed').toBe('half-typed name')
   })
+
+  it('ignores a browser dblclick whose preceding click landed on a different tab', () => {
+    const tabs = [
+      makeTab(TabType.AGENT, 'a1', 'Alpha'),
+      makeTab(TabType.AGENT, 'a2', 'Beta'),
+    ]
+    render(() => (
+      <PreferencesProvider>
+        <TabBar {...defaultProps} tabs={tabs} activeTabKey={`${TabType.AGENT}:a1`} />
+      </PreferencesProvider>
+    ))
+
+    const rows = screen.getAllByTestId('tab')
+    const alpha = nthOf(rows, 0)
+    const beta = nthOf(rows, 1)
+
+    // Two rapid clicks on different tabs (e.g. after strip scroll/resize)
+    // can cause the browser to synthesize `dblclick` on the second tab.
+    fireEvent.click(alpha)
+    fireEvent.click(beta)
+    fireEvent.dblClick(beta)
+    expect(screen.queryByTestId('tab-rename-input')).toBeNull()
+
+    // Clicking the same tab a second time followed by dblclick still renames.
+    fireEvent.click(beta)
+    fireEvent.dblClick(beta)
+    expect(screen.getByTestId('tab-rename-input')).toBeInTheDocument()
+  })
+
+  it('ignores a browser dblclick after closing another tab slides a neighbor under the pointer', () => {
+    const tabs = [
+      makeTab(TabType.AGENT, 'a1', 'Alpha'),
+      makeTab(TabType.AGENT, 'a2', 'Beta'),
+    ]
+    render(() => (
+      <PreferencesProvider>
+        <TabBar {...defaultProps} tabs={tabs} activeTabKey={`${TabType.AGENT}:a1`} />
+      </PreferencesProvider>
+    ))
+
+    const rows = screen.getAllByTestId('tab')
+    const alphaClose = within(nthOf(rows, 0)).getByTestId('tab-close')
+    const beta = nthOf(rows, 1)
+
+    fireEvent.click(alphaClose)
+    fireEvent.click(beta)
+    fireEvent.dblClick(beta)
+    expect(screen.queryByTestId('tab-rename-input')).toBeNull()
+  })
 })
 
 /**

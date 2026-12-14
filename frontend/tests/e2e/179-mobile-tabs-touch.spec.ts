@@ -147,7 +147,7 @@ test.describe('mobile tab sheet (phone)', () => {
     const chip = page.getByTestId('tab-chip')
     await chip.tap()
     await expect(chip).toHaveAttribute('aria-expanded', 'true')
-    const draft = page.getByTestId('tab-sheet').getByRole('tab', { name: 'New tab', selected: true })
+    const draft = page.getByTestId('tab-sheet').getByRole('tab', { name: 'Keep this launch local', selected: true })
     await expect(draft).toBeInViewport()
     await draft.tap()
     await expect(prompt).toHaveText('Keep this launch local')

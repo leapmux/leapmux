@@ -224,6 +224,17 @@ export const TabBar: Component<TabBarProps> = (props) => {
 
   let editCancelled = false
   let tabListRef: HTMLDivElement | undefined
+  // Blink synthesizes `dblclick` on the second click's target whenever two
+  // clicks land close in time and viewport coordinates, even if the strip
+  // scrolled or resized between them and the first click hit another tab.
+  // Track the last two strip click targets so `onDblClick` ignores cross-tab
+  // rapid clicks while still allowing direct synthetic `dblclick` events.
+  let prevStripClickTarget: string | null = null
+  let lastStripClickTarget: string | null = null
+  const recordStripClick = (target: string) => {
+    prevStripClickTarget = lastStripClickTarget
+    lastStripClickTarget = target
+  }
 
   const realSelection = () => props.tabs.find(tab => tabKey(tab) === props.activeTabKey)
   const displayed = createMemo(() => props.launcher?.drafts.displayedItem(props.tileId, realSelection(), props.tabs))
@@ -576,6 +587,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
             wasDragging = false
             return
           }
+          recordStripClick(tabKey(tab()))
           surface.activate()
         }}
         onAuxClick={surface.onAuxClick}
@@ -628,6 +640,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
             onPointerDown={e => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation()
+              recordStripClick('__close__')
               if (isClosing())
                 return
               void closeReal(e.currentTarget, tab())
@@ -713,8 +726,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
     onDblClick: (e: MouseEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      if (canRenameTab(props.archived, tab()))
-        startEditing(tab())
+      const current = tab()
+      if (prevStripClickTarget !== null && prevStripClickTarget !== tabKey(current))
+        return
+      if (canRenameTab(props.archived, current))
+        startEditing(current)
     },
   })
 
@@ -779,6 +795,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           onFocus={() => setRoving(key)}
           onKeyDown={event => moveFocus(event, key, () => close(event.currentTarget))}
           onClick={() => {
+            recordStripClick(key)
             props.launcher?.drafts.selectDraft(d.id)
             props.mobile?.onCloseSheet()
           }}
@@ -802,6 +819,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           onPointerDown={e => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
+            recordStripClick('__close__')
             close(e.currentTarget)
           }}
         />

@@ -77,7 +77,7 @@ export const tabClose = style({
 // On coarse pointers (touch tablets showing the horizontal tab strip), hide
 // close buttons on inactive tabs so tapping to switch tabs cannot close them
 // by mistake, and enlarge the active tab's close button for touch accuracy.
-globalStyle(`${tab}:not([aria-selected="true"]) ${tabClose}`, {
+globalStyle(`${tab}:not([data-selected="true"]) ${tabClose}`, {
   '@media': {
     '(pointer: coarse)': {
       display: 'none',
@@ -85,7 +85,7 @@ globalStyle(`${tab}:not([aria-selected="true"]) ${tabClose}`, {
   },
 })
 
-globalStyle(`${tab}[aria-selected="true"] ${tabClose}`, {
+globalStyle(`${tab}[data-selected="true"] ${tabClose}`, {
   '@media': {
     '(pointer: coarse)': {
       width: '28px',
@@ -217,7 +217,7 @@ globalStyle(`[data-tile-size="compact"] ${tab}:hover ${tabClose}`, {
   },
 })
 
-globalStyle(`[data-tile-size="compact"] ${tab}[aria-selected="true"] ${tabClose}`, {
+globalStyle(`[data-tile-size="compact"] ${tab}[data-selected="true"] ${tabClose}`, {
   '@media': {
     '(pointer: coarse)': {
       display: 'inline-flex',
