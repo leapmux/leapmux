@@ -847,14 +847,78 @@ describe('useClosedTabReopen', () => {
       expect.objectContaining({ durationMs: 5000 }),
     )
 
-    // Clicking Undo on toast B reopens Tab B only.
+    // Clicking Undo on toast B reopens Tab B only and dismisses toast B immediately.
     const toastBAction = mockShowInfoToast.mock.calls[1]![1] as { run: () => void }
     toastBAction.run()
     await Promise.resolve()
     await Promise.resolve()
+    expect(dismissB).toHaveBeenCalledOnce()
     expect(h.openTerminal).toHaveBeenCalledOnce()
     expect(h.openTerminal.mock.calls[0]![0].request.title).toBe('Tab B')
     expect(h.closedTabs.peek('ws-1')?.label).toBe('Tab A')
+
+    // Waiting past the 5s Undo toast duration keeps the entry on the stack so it still reopens.
+    const dismissExpire = vi.fn()
+    mockShowInfoToast.mockReturnValueOnce(dismissExpire)
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'terminal',
+        originalTabId: 't-exp',
+        label: 'Expiring Tab',
+        workerId: 'w-1',
+        workingDir: '/r',
+        shell: '',
+        shellStartDir: '',
+        title: 'Expiring Tab',
+      },
+    ], { showUndoToast: true })
+    const expireOpts = mockShowInfoToast.mock.calls.at(-1)![2] as { durationMs?: number, onDismiss?: () => void }
+    expect(expireOpts.durationMs).toBe(5000)
+    await vi.advanceTimersByTimeAsync(5001)
+    expect(h.closedTabs.peek('ws-1')?.label).toBe('Expiring Tab')
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.openTerminal.mock.calls.at(-1)![0].request.title).toBe('Expiring Tab')
+
+    // Manual close-button dismissal (onDismiss) clears the active toast handle without dropping the entry.
+    const dismissManual = vi.fn()
+    mockShowInfoToast.mockReturnValueOnce(dismissManual)
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'terminal',
+        originalTabId: 't-manual-dismiss',
+        label: 'Manual Dismiss Tab',
+        workerId: 'w-1',
+        workingDir: '/r',
+        shell: '',
+        shellStartDir: '',
+        title: 'Manual Dismiss Tab',
+      },
+    ], { showUndoToast: true })
+    const manualOpts = mockShowInfoToast.mock.calls.at(-1)![2] as { onDismiss?: () => void }
+    manualOpts.onDismiss?.()
+    expect(h.closedTabs.peek('ws-1')?.label).toBe('Manual Dismiss Tab')
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.openTerminal.mock.calls.at(-1)![0].request.title).toBe('Manual Dismiss Tab')
+    // Already dismissed manually, so reopening does not invoke the stale dismiss handle.
+    expect(dismissManual).not.toHaveBeenCalled()
+
+    // Calling reopenLast while an Undo toast is active dismisses the active toast immediately.
+    const dismissReopenLast = vi.fn()
+    mockShowInfoToast.mockReturnValueOnce(dismissReopenLast)
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'terminal',
+        originalTabId: 't-rl',
+        label: 'ReopenLast Tab',
+        workerId: 'w-1',
+        workingDir: '/r',
+        shell: '',
+        shellStartDir: '',
+        title: 'ReopenLast Tab',
+      },
+    ], { showUndoToast: true })
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(dismissReopenLast).toHaveBeenCalledOnce()
 
     // Lifecycle triggers dismiss active toast (workspace switch, account end, storage account change).
     const dismissC = vi.fn()
@@ -928,6 +992,12 @@ describe('useClosedTabReopen', () => {
       workerOnline: () => workerOnline,
     })
 
+    // Empty stack returns false without popping.
+    mutatable = true
+    expect(await h.reopener.reopenLast()).toBe(false)
+    expect(h.closedTabs.count('ws-1')).toBe(0)
+
+    mutatable = false
     h.reopener.recordClosedItems('ws-1', [
       {
         kind: 'terminal',
@@ -941,13 +1011,17 @@ describe('useClosedTabReopen', () => {
       },
     ], { showUndoToast: false })
 
-    // Archived / unprojected guards do not pop.
+    // Archived / unprojected guards and missing entryId return false without popping.
     expect(await h.reopener.reopenLast()).toBe(false)
     expect(h.closedTabs.count('ws-1')).toBe(1)
 
     mutatable = true
     projected = false
     expect(await h.reopener.reopenLast()).toBe(false)
+    expect(h.closedTabs.count('ws-1')).toBe(1)
+
+    projected = true
+    expect(await h.reopener.reopenEntry('ws-1', 'missing-entry')).toBe(false)
     expect(h.closedTabs.count('ws-1')).toBe(1)
 
     // Offline Worker warns without popping (including for subagent's parent Worker), while draft still reopens offline.
@@ -1040,6 +1114,8 @@ describe('useClosedTabReopen', () => {
       },
     ], { showUndoToast: false })
 
+    const retryEntryId = h.closedTabs.peek('ws-1')!.id
+
     // Attempt 1: Parent fails with ConnectError(Code.Unknown) (retryable).
     const retryableErr = new ConnectError('fetch failed', Code.Unknown)
     h.openAgent.mockImplementationOnce(async (input) => {
@@ -1050,6 +1126,25 @@ describe('useClosedTabReopen', () => {
     expect(mockShowWarnToast).toHaveBeenCalledWith('Cannot reopen tab', retryableErr)
     expect(h.closedTabs.count('ws-1')).toBe(1)
     const firstRetryKey = h.openAgent.mock.calls.at(-1)![0].retryKey
+    expect(firstRetryKey).toBe(`reopen:${retryEntryId}:p-old`)
+
+    // Exercise remaining retryable error classifications: transport, client, rpc Internal, ConnectError Unavailable.
+    for (const err of [
+      new ChannelError('transport', 'socket dropped'),
+      new ChannelError('client', 'channel closing'),
+      new ChannelError('rpc', 'transient internal', { code: Code.Internal }),
+      new ConnectError('unavailable', Code.Unavailable),
+    ]) {
+      mockShowWarnToast.mockClear()
+      h.openAgent.mockImplementationOnce(async (input) => {
+        input.onError(err)
+        return false
+      })
+      expect(await h.reopener.reopenLast()).toBe(false)
+      expect(mockShowWarnToast).toHaveBeenCalledWith('Cannot reopen tab', err)
+      expect(h.closedTabs.count('ws-1')).toBe(1)
+      expect(h.openAgent.mock.calls.at(-1)![0].retryKey).toBe(firstRetryKey)
+    }
 
     // Attempt 2: Parent succeeds via onObserved (simulating prepareAttempt keeping stale onCommitted),
     // Child fails retryably with ChannelError(FailedPrecondition without TAB_CREATION_REFUSED).
@@ -1076,6 +1171,7 @@ describe('useClosedTabReopen', () => {
       parentTabId: 'p-remapped',
     })
     const childRetryKey = h.openTerminal.mock.calls.at(-1)![0].retryKey
+    expect(childRetryKey).toBe(`reopen:${retryEntryId}:c-old`)
 
     // Attempt 3: Child retries with same retryKey and remapped parentTabId (with parent live in workspace).
     h.wsTabs.push({
@@ -1092,11 +1188,25 @@ describe('useClosedTabReopen', () => {
     expect(h.closedTabs.hasClosedTabs('ws-1')).toBe(false)
 
     // Non-retryable failure (TAB_CREATION_REFUSED or ConnectError(NotFound)) warns, drops failing item,
-    // and continues restoring remaining healthy items with select: true on the first item that succeeds.
+    // continues restoring remaining healthy items with select: true on the first item that succeeds,
+    // and leaves the next stack entry underneath reachable.
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'terminal',
+        originalTabId: 't-underneath',
+        label: 'Underneath',
+        workerId: 'w-1',
+        workingDir: '/r',
+        shell: '',
+        shellStartDir: '',
+        title: 'Underneath',
+      },
+    ], { showUndoToast: false })
     const refusedErr = new ChannelError('rpc', 'refused', {
       code: Code.FailedPrecondition,
       reason: RpcErrorReason.TAB_CREATION_REFUSED,
     })
+    const notFoundErr = new ConnectError('not found', Code.NotFound)
     h.reopener.recordClosedItems('ws-1', [
       {
         kind: 'terminal',
@@ -1129,19 +1239,26 @@ describe('useClosedTabReopen', () => {
         title: 'Healthy',
       },
     ], { showUndoToast: false })
+    mockShowWarnToast.mockClear()
     h.openTerminal
       .mockImplementationOnce(async (input) => {
         input.onError(refusedErr)
         return false
       })
       .mockImplementationOnce(async (input) => {
-        input.onError(new ConnectError('not found', Code.NotFound))
+        input.onError(notFoundErr)
         return false
       })
       .mockResolvedValueOnce(true)
 
     expect(await h.reopener.reopenLast()).toBe(true)
+    expect(mockShowWarnToast).toHaveBeenCalledWith('Cannot reopen tab', refusedErr)
+    expect(mockShowWarnToast).toHaveBeenCalledWith('Cannot reopen tab', notFoundErr)
     expect(h.openTerminal.mock.calls.at(-1)![0].select).toBe(true)
+    expect(h.closedTabs.peek('ws-1')?.label).toBe('Underneath')
+    h.openTerminal.mockResolvedValueOnce(true)
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.openTerminal.mock.calls.at(-1)![0].request.title).toBe('Underneath')
     expect(h.closedTabs.hasClosedTabs('ws-1')).toBe(false)
 
     // clearAccount() bumping generation mid-multi-item restore stops cleanly without pushing back.
