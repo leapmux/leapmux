@@ -193,6 +193,8 @@ interface TileRendererOpts {
      * context, as the Agent and Terminal launchers do.
      */
     openBrowser: (target?: NewTabTarget) => void
+    onReopenClosedTab?: () => void
+    canReopenClosedTab?: () => boolean
     /** Online Workers to check for an available browser host. */
     onlineWorkerIds?: () => readonly string[]
   }
@@ -1143,6 +1145,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activateTile(tileId)
         openBrowser()
       },
+      ...(opts.newTab.onReopenClosedTab
+        ? {
+            onReopenClosedTab: opts.newTab.onReopenClosedTab,
+            canReopenClosedTab: opts.newTab.canReopenClosedTab?.() ?? false,
+          }
+        : {}),
       ...optionalProp(
         'browserInfo',
         isActiveWorkspaceMutatable() && workerId && workerOnline.isOnline(workerId)

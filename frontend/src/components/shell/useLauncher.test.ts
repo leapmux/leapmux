@@ -114,6 +114,7 @@ function setup(first: string, tile: string) {
   })
   const browser = vi.fn(async () => true)
   const ensureWorkspace = vi.fn(async () => ({ workspaceId: first, tileId: tile }))
+  const onDraftClosed = vi.fn()
   const creation = createTestTabCreation(stores)
   const launcher = useLauncher({
     metadata: stores.metadata,
@@ -132,6 +133,7 @@ function setup(first: string, tile: string) {
     openChildFile: vi.fn(),
     browser,
     ensureWorkspace,
+    onDraftClosed,
   })
   const a = drafts.openDraft({
     workspaceId: first,
@@ -160,6 +162,7 @@ function setup(first: string, tile: string) {
     list,
     browser,
     ensureWorkspace,
+    onDraftClosed,
     loader,
   }
 }
@@ -530,96 +533,50 @@ describe('launch eligibility', () => {
     expect(implicit.implicit).toBe(true)
   }))
 
-  it('closes a dirty draft immediately with a 5s Undo toast and protects slot B from fading toast A close clicks', () => withLauncher(async ({ a, drafts, launcher }) => {
-    const mountedToasts: HTMLElement[] = []
-    vi.stubGlobal('ot', {
-      toast: {
-        el: (el: HTMLElement) => {
-          const clone = el.cloneNode(true) as HTMLElement
-          document.body.appendChild(clone)
-          mountedToasts.push(clone)
-          return clone
-        },
-      },
+  it('invokes onDraftClosed only for editing dirty workspace drafts and skips clean, welcome, and non-editing drafts', () => withLauncher(async ({ a, drafts, launcher, onDraftClosed }) => {
+    // 1. Clean draft: no callback.
+    const clean = launcher.open('agent', {}, a.tileId)!
+    launcher.close(clean)
+    expect(drafts.get(clean.id)).toBeUndefined()
+    expect(onDraftClosed).not.toHaveBeenCalled()
+
+    // 2. Welcome draft (empty workspaceId): even when dirty, no callback.
+    const welcome = launcher.welcomeDraft()
+    drafts.edit(welcome.id, { prompt: 'Welcome edits' })
+    launcher.close(welcome)
+    expect(onDraftClosed).not.toHaveBeenCalled()
+
+    // 3. Non-editing (sending) draft: no callback.
+    const sending = launcher.open('agent', {}, a.tileId)!
+    drafts.edit(sending.id, { prompt: 'In flight' })
+    drafts.update(sending.id, { phase: 'sending' })
+    launcher.close(sending)
+    expect(onDraftClosed).not.toHaveBeenCalled()
+
+    // 4. Editing dirty workspace draft: closed immediately with zero confirm modal, invokes onDraftClosed.
+    const dirty = launcher.open('agent', {}, a.tileId)!
+    drafts.edit(dirty.id, { prompt: 'First draft prompt' })
+    launcher.close(dirty)
+    expect(launcher.confirmation()).toBeUndefined()
+    expect(drafts.get(dirty.id)).toBeUndefined()
+    expect(onDraftClosed).toHaveBeenCalledOnce()
+    expect(onDraftClosed.mock.calls[0]![0]).toMatchObject({
+      id: dirty.id,
+      workspaceId: dirty.workspaceId,
+      forms: expect.objectContaining({
+        agent: expect.objectContaining({ prompt: 'First draft prompt' }),
+      }),
     })
-    try {
-      launcher.changeMode(a, 'agent')
-      drafts.edit(a.id, { prompt: 'First draft prompt' })
-      launcher.close(a)
-
-      // Closed immediately with zero confirm modal.
-      expect(launcher.confirmation()).toBeUndefined()
-      expect(drafts.get(a.id)).toBeUndefined()
-      expect(launcher.hasUndoableDiscard()).toBe(true)
-      expect(mountedToasts).toHaveLength(1)
-
-      // Open and close a second dirty draft -> toast A is dismissed (fading), slot holds B.
-      const second = launcher.open('agent', {}, a.tileId)!
-      drafts.edit(second.id, { prompt: 'Second draft prompt' })
-      launcher.close(second)
-      expect(mountedToasts).toHaveLength(2)
-      expect(mountedToasts[0]).toHaveAttribute('data-exiting')
-
-      // Clicking the fading toast A's close button must NOT clear slot B.
-      mountedToasts[0]!.querySelector<HTMLButtonElement>('[data-close]')!.click()
-      expect(launcher.hasUndoableDiscard()).toBe(true)
-
-      // Undo restores draft B cleanly.
-      expect(launcher.undoLastDiscard()).toBe(true)
-      expect(drafts.get(second.id)?.forms.agent.prompt).toBe('Second draft prompt')
-      expect(launcher.hasUndoableDiscard()).toBe(false)
-
-      // Account clear evicts any pending undo slot.
-      launcher.close(drafts.get(second.id)!)
-      expect(launcher.hasUndoableDiscard()).toBe(true)
-      drafts.clearAccount()
-      await settle()
-      expect(launcher.hasUndoableDiscard()).toBe(false)
-    }
-    finally {
-      for (const el of mountedToasts)
-        el.remove()
-      vi.unstubAllGlobals()
-    }
+    expect(onDraftClosed.mock.calls[0]![1]).toEqual([])
   }))
 
-  it('expires the Undo slot after 5s and applies remembered sticky Git mode without marking the draft dirty', () => withLauncher(async ({ a, drafts, launcher }) => {
-    vi.useFakeTimers()
-    const mountedToasts: HTMLElement[] = []
-    vi.stubGlobal('ot', {
-      toast: {
-        el: (el: HTMLElement) => {
-          const clone = el.cloneNode(true) as HTMLElement
-          document.body.appendChild(clone)
-          mountedToasts.push(clone)
-          return clone
-        },
-      },
-    })
-    try {
-      launcher.changeMode(a, 'agent')
-      drafts.edit(a.id, { prompt: 'Expiring draft' })
-      launcher.close(a)
-      expect(launcher.hasUndoableDiscard()).toBe(true)
-
-      vi.advanceTimersByTime(5_000)
-      expect(launcher.hasUndoableDiscard()).toBe(false)
-      expect(launcher.undoLastDiscard()).toBe(false)
-      expect(mountedToasts[0]).toHaveAttribute('data-exiting')
-
-      const stickyKey = 'ws-sticky-key'
-      rememberStickyGitMode(stickyKey, GitMode.CreateWorktree)
-      const stickyDraft = launcher.open('agent', { stickyKey }, a.tileId)!
-      expect(stickyDraft.forms.agent.git?.mode).toBe(GitMode.CreateWorktree)
-      expect(stickyDraft.forms.agent.initialGitMode).toBe(GitMode.CreateWorktree)
-      expect(isDraftDirty(stickyDraft)).toBe(false)
-    }
-    finally {
-      vi.useRealTimers()
-      for (const el of mountedToasts)
-        el.remove()
-      vi.unstubAllGlobals()
-    }
+  it('applies remembered sticky Git mode without marking the draft dirty', () => withLauncher(async ({ a, launcher }) => {
+    const stickyKey = 'ws-sticky-key'
+    rememberStickyGitMode(stickyKey, GitMode.CreateWorktree)
+    const stickyDraft = launcher.open('agent', { stickyKey }, a.tileId)!
+    expect(stickyDraft.forms.agent.git?.mode).toBe(GitMode.CreateWorktree)
+    expect(stickyDraft.forms.agent.initialGitMode).toBe(GitMode.CreateWorktree)
+    expect(isDraftDirty(stickyDraft)).toBe(false)
   }))
 
   it('clears dirty when setSharedParent reverts back to the origin parentTabId', () => withLauncher(async ({ first, drafts, launcher }) => {
@@ -636,7 +593,7 @@ describe('launch eligibility', () => {
     expect(isDraftDirty(d)).toBe(false)
   }))
 
-  it('captures and restores binary attachment cache before restoreDraft on Undo', () => withLauncher(async ({ first, drafts, launcher }) => {
+  it('captures binary attachment cache before closeDraft clears it and passes it to onDraftClosed', () => withLauncher(async ({ first, drafts, launcher, onDraftClosed }) => {
     const d = drafts.openDraft({
       workspaceId: first,
       tileId: 'tile-att',
@@ -668,10 +625,10 @@ describe('launch eligibility', () => {
     expect(drafts.get(d.id)).toBeUndefined()
     // Closing evicted the live attachment cache.
     expect(getAttachments(draftAttachmentKey(d.id))).toEqual([])
-
-    expect(launcher.undoLastDiscard()).toBe(true)
-    expect(drafts.get(d.id)?.forms.agent.attachments).toHaveLength(1)
-    expect(getAttachments(draftAttachmentKey(d.id)).map(a => a.filename)).toEqual(['clip.png'])
+    expect(onDraftClosed).toHaveBeenCalledOnce()
+    const [snapshot, savedAttachments] = onDraftClosed.mock.calls[0]!
+    expect(snapshot.forms.agent.attachments).toHaveLength(1)
+    expect(savedAttachments.map((att: { filename: string }) => att.filename)).toEqual(['clip.png'])
   }))
 
   it('runs background launches with select:false, unique retryKey, skip cross-mode confirm, and clean failure routing', () => withLauncher(async ({ first, drafts, launcher, creation, layout }) => {

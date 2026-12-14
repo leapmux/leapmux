@@ -5,6 +5,7 @@ import type { SectionNamePayload } from './SectionNameDialog'
 import type { SectionActions } from './sectionUtils'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
+import type { ClosedTabReopener } from './useClosedTabReopen'
 import type { AutoWorkspaceCreationRequest, WorkspacePinIntent } from './useWorkspaceCreation'
 import type { ArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
@@ -104,6 +105,8 @@ import { createChatStore } from '~/stores/chat.store'
 import { childTabBackgroundTasks, createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
 import { hasGoalSurface, shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
+import { createClosedTabsPersistence } from '~/stores/closedTabs.persistence'
+import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createControlStore } from '~/stores/control.store'
 import { createDraftTabsPersistence, useDraftBeforeUnloadGuard } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
@@ -156,6 +159,7 @@ import { createTileRenderer } from './TileRenderer'
 import { createTurnEndRefreshGate } from './turnEndRefresh'
 import { useAgentOperations } from './useAgentOperations'
 import { useAgentSettled } from './useAgentSettled'
+import { useClosedTabReopen } from './useClosedTabReopen'
 import { useCrdtRuntime } from './useCrdtRuntime'
 import { useCrossWorkspaceMove } from './useCrossWorkspaceMove'
 import { useFloatingWindowOps } from './useFloatingWindowOps'
@@ -362,6 +366,9 @@ export const AppShell: Component = () => {
   const drafts = createDraftTabStore()
   createDraftTabsPersistence(drafts, { onAccountEnd: auth.onAccountEnd })
   useDraftBeforeUnloadGuard(drafts)
+  const closedTabs = createClosedTabStore()
+  createClosedTabsPersistence(closedTabs, { onAccountEnd: auth.onAccountEnd })
+  let closedTabReopen!: ClosedTabReopener
   const selection = createTabSelectionStore(tabView, tabMetadata, drafts.selectReal)
   const landmarkLabels = createLandmarkLabelCache()
   const chatStore = createChatStore({ landmarkLabels })
@@ -1277,6 +1284,7 @@ export const AppShell: Component = () => {
   const tabOps = useTabOperations({
     onCheckoutRemoved: pins.checkoutRemoved,
     onScratchClosed,
+    onTabsClosed: (wsId, items, o) => closedTabReopen.recordClosedItems(wsId, items, o),
     openBrowserDraft,
     pins,
     creation,
@@ -1479,6 +1487,34 @@ export const AppShell: Component = () => {
     }),
     browser: tabOps.submitBrowserDraft,
     ensureWorkspace: ensureWorkspaceForDraft,
+    onDraftClosed: (draft, atts) => closedTabReopen.recordClosedDraft(draft, atts),
+  })
+
+  closedTabReopen = useClosedTabReopen({
+    closedTabs,
+    drafts,
+    launcher,
+    creation,
+    view: tabView,
+    metadata: tabMetadata,
+    selection,
+    layoutStore,
+    floatingWindowStore,
+    activeWorkspaceId: workspace.activeWorkspaceId,
+    isWorkspaceMutatable: isWorkspaceMutatableById,
+    workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
+    supportsAdditionalDirsOnResume: (workerId, provider) =>
+      agentOps.providerStore.records(workerId)?.find(r => r.provider === provider)?.supportsAdditionalDirsOnResume === true,
+    openSubagentDeps: {
+      view: tabView,
+      layoutStore,
+      hasFloatingTile: tileId => floatingWindowStore.getWindowForTile(tileId) !== null,
+      selection,
+      metadata: tabMetadata,
+      speculativeTabs: () => getCRDTBridge()?.speculativeState()?.tabs ?? {},
+      revealTab,
+    },
+    onAccountEnd: auth.onAccountEnd,
   })
 
   const scratchNotice = 'scratch-retained'
@@ -1827,6 +1863,10 @@ export const AppShell: Component = () => {
         ...floatingWindowStore.getAllTileIdsFor(id),
       ]
       drafts.reconcileDrafts(id, leaves, tabId => current.tabs[tabId]?.tileId?.value)
+    }
+    for (const id of closedTabs.workspaceIds()) {
+      if (!confirmed.workspaces[id] && !current.workspaces[id])
+        untrack(() => closedTabs.deleteWorkspace(id))
     }
   })
   useLayoutFocusSweep(() => projection(), layoutStore, isBootstrapped)
@@ -2283,6 +2323,7 @@ export const AppShell: Component = () => {
   // same archive-aware MRU fallback policy.
   const handleDeleteWorkspace = (deletedId: string) => {
     drafts.deleteWorkspace(deletedId)
+    closedTabs.deleteWorkspace(deletedId)
     creation.retireWorkspace(deletedId)
     evictWorkspaceTreeCollapse(deletedId)
   }
@@ -2595,6 +2636,8 @@ export const AppShell: Component = () => {
       openTerminalDraft,
       launcher,
       openBrowser: target => tabOps.requestBrowserOpen(target),
+      onReopenClosedTab: () => { void closedTabReopen.reopenLast() },
+      canReopenClosedTab: () => closedTabReopen.canReopen(),
       onlineWorkerIds: () => workerSection.workers().filter(w => w.online).map(w => w.id),
     },
     chrome: {
@@ -2681,6 +2724,7 @@ export const AppShell: Component = () => {
     openTerminalDraft,
     openBrowserDraft,
     launcher,
+    onReopenClosedTab: () => closedTabReopen.reopenLast(),
     newWorkspaceDialog,
     hasActiveWorkspace: () => activeWorkspace() !== null,
     toggleFloatingTab: handleToggleFloatingTab,

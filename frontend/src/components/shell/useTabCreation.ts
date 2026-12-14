@@ -38,6 +38,7 @@ import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
 export interface TabCreationOrigin {
   draftOrigin?: DraftOrigin | undefined
   parentTabId?: string | undefined
+  tileId?: string | undefined
   onParentInvalid?: ((parentTabId: string) => void) | undefined
   workspaceId: string
   workerId: string
@@ -73,7 +74,6 @@ export interface PayloadTabCreation extends TabCreationOrigin {
   request: Omit<MessageInitShape<typeof RegisterTabPayloadRequestSchema>, 'creation' | '$typeName'>
   fileOpenSource?: FileOpenSource
   presentation?: MessageInitShape<typeof TabPresentationSchema>
-  tileId?: string
   explicitFile?: {
     requestKey: string
     checkoutRoot: string
@@ -842,7 +842,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       origin: input,
       frame,
       operation,
-      placement: () => capturePlacement(input.workspaceId, input.parentTabId, undefined, input.draftOrigin),
+      placement: () => capturePlacement(input.workspaceId, input.parentTabId, input.tileId, input.draftOrigin),
       prepare: (prepared) => {
         if (request.initialMessage || request.initialAttachments.length > 0)
           request.initialMessageId = generateId()
@@ -916,7 +916,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         operation,
         origin: input,
         frame,
-        placement: () => capturePlacement(input.workspaceId, input.parentTabId, undefined, input.draftOrigin),
+        placement: () => capturePlacement(input.workspaceId, input.parentTabId, input.tileId, input.draftOrigin),
         prepare: (prepared) => {
           request.target = { case: 'creation', value: prepared.creation }
           options.metadata.patch(prepared.creation.tabId, {
@@ -925,6 +925,9 @@ export function useTabCreation(options: UseTabCreationOptions) {
               : {}),
             ...(!request.gitSetup && request.shellStartDir
               ? { shellStartDir: request.shellStartDir }
+              : {}),
+            ...(request.shell
+              ? { shell: request.shell }
               : {}),
             ...(request.title
               ? { title: request.title }

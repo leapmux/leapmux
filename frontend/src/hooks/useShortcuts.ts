@@ -38,6 +38,7 @@ export interface UseShortcutsProps {
   tabOps: Pick<ReturnType<typeof useTabOperations>, 'handleTabClose' | 'handleTabSelect'>
 
   launcher?: Launcher
+  onReopenClosedTab?: () => void | Promise<boolean>
   openAgentDraft: (target: NewTabTarget) => void
   openTerminalDraft: (target: NewTabTarget) => void
   openBrowserDraft: (target: NewTabTarget) => void
@@ -264,8 +265,8 @@ export function useShortcuts(props: UseShortcutsProps): void {
         focusTabBarAfterClose(layoutStore.focusedTileId())
     })()
   }, 'Tab')
-  cmd('app.undoDraftDiscard', 'Undo Discarded Draft', () => {
-    props.launcher?.undoLastDiscard()
+  cmd('app.reopenClosedTab', 'Reopen Closed Tab', () => {
+    void props.onReopenClosedTab?.()
   }, 'Tab')
   cmd('app.toggleLeftSidebar', 'Toggle Left Sidebar', toggleLeftSidebar, 'Layout')
   cmd('app.toggleRightSidebar', 'Toggle Right Sidebar', toggleRightSidebar, 'Layout')
@@ -495,7 +496,6 @@ export function useShortcuts(props: UseShortcutsProps): void {
   registerLazyContext('browserPaneFocused', isFocusInside(`[${BROWSER_PANE_ATTRIBUTE}]`))
 
   registerLazyContext('dialogOpen', () => document.querySelector('dialog[open]') !== null)
-  registerLazyContext('hasUndoableDraftDiscard', () => props.launcher?.hasUndoableDiscard() ?? false)
   registerLazyContext('draftTabActive', () => activeDraftIncludingImplicit() !== undefined)
   registerLazyContext('launcherExpandable', () => {
     const draft = activeDraftIncludingImplicit()
@@ -523,7 +523,6 @@ export function useShortcuts(props: UseShortcutsProps): void {
     for (const cleanup of cleanups)
       cleanup()
     unregisterLazyContext('dialogOpen')
-    unregisterLazyContext('hasUndoableDraftDiscard')
     unregisterLazyContext('draftTabActive')
     unregisterLazyContext('launcherExpandable')
     unregisterLazyContext('inputFocused')

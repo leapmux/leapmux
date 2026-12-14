@@ -168,6 +168,8 @@ export interface TerminalTab extends BaseTab {
   status?: TerminalStatus | undefined
   /** Working directory the shell was originally spawned in. */
   shellStartDir?: string | undefined
+  /** Resolved shell binary path running in this terminal (for example, `/bin/zsh`). */
+  shell?: string | undefined
   /** Last-known screen snapshot for fast visual restore. */
   screen?: Uint8Array | undefined
   // `lastOffset` is deliberately NOT here -- see `TerminalMeta.lastOffset`.

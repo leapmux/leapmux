@@ -13,6 +13,16 @@ vi.mock('~/components/common/DropdownMenu', () => ({
     captured.contextMenuFor = props.contextMenuFor
     return <>{props.children}</>
   },
+  DropdownMenuItemContent(props: any) {
+    return (
+      <>
+        <span>{props.label}</span>
+        {props.detail
+          ? <span>{props.detail}</span>
+          : null}
+      </>
+    )
+  },
 }))
 
 describe('TabContextMenu', () => {
@@ -144,5 +154,33 @@ describe('TabContextMenu', () => {
       <TabContextMenu onJumpToSourceAgent={() => {}} onClose={() => {}} />
     ))
     expect(container.querySelector('hr')).toBeInTheDocument()
+  })
+
+  it('renders Reopen closed tab with clean dividers and honors canReopenClosedTab disabled state', () => {
+    const onReopen = vi.fn()
+    const { container: reopenOnly, unmount: u1 } = render(() => (
+      <TabContextMenu onReopenClosedTab={onReopen} canReopenClosedTab={false} />
+    ))
+    expect(reopenOnly.querySelectorAll('hr')).toHaveLength(0)
+    const disabledItem = screen.getByTestId('tab-menu-reopen-closed')
+    expect(disabledItem).toBeDisabled()
+    fireEvent.click(disabledItem)
+    expect(onReopen).not.toHaveBeenCalled()
+    u1()
+
+    const { container: full, unmount: u2 } = render(() => (
+      <TabContextMenu onRename={() => {}} onReopenClosedTab={onReopen} canReopenClosedTab onClose={() => {}} />
+    ))
+    expect(full.querySelectorAll('hr')).toHaveLength(2)
+    const enabledItem = screen.getByTestId('tab-menu-reopen-closed')
+    expect(enabledItem).not.toBeDisabled()
+    fireEvent.click(enabledItem)
+    expect(onReopen).toHaveBeenCalledOnce()
+    u2()
+
+    const { container: reopenAndClose } = render(() => (
+      <TabContextMenu onReopenClosedTab={onReopen} canReopenClosedTab onClose={() => {}} />
+    ))
+    expect(reopenAndClose.querySelectorAll('hr')).toHaveLength(1)
   })
 })

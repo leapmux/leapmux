@@ -8,9 +8,11 @@ import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { OpBuilderCtx } from '~/lib/crdt/bridge'
 import type { TabCloseTopology } from '~/lib/crdt/tabHierarchy'
+import type { ClosedTabItem } from '~/stores/closedTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { Tab } from '~/stores/tab.types'
+import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabView } from '~/stores/tabView'
 import { create, toJsonString } from '@bufbuild/protobuf'
 import { userCRDTClient } from '~/api/clients'
@@ -22,6 +24,7 @@ import { UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { BatchRejectionReason, TabClosePlanSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { ctxFromBridge, getCRDTBridge } from '~/lib/crdt/bridge'
 import { guardedTabCloseBatch, planTabClose, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
+import { closedTabItemFromTab, orderClosedTabsForRestore } from '~/stores/closedTabs.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { warnKeptBranch } from './closeResultToast'
 import { KEEP_WORKTREE } from './closeTabOnWorker'
@@ -249,6 +252,8 @@ export async function inspectCheckoutSet(tabs: readonly Tab[], prepareCheckoutAc
 
 export interface CommitTabTopologyDeps {
   onCheckoutRemoved?: ((workerId: string, path: string) => void) | undefined
+  metadata?: Pick<TabMetadataStore, 'get'> | undefined
+  onTabsClosed?: ((workspaceId: string, items: readonly ClosedTabItem[], opts: { showUndoToast: boolean }) => void) | undefined
   view: TabView
   layoutStore: ReturnType<typeof createLayoutStore>
   floatingWindowStore?: ReturnType<typeof createFloatingWindowStore> | undefined
@@ -256,6 +261,39 @@ export interface CommitTabTopologyDeps {
   ownerWorkspaceFor: (tab: Tab) => string | null
   migrateFocusAfterTabClose: (sourceTileId: string | undefined) => void
   closeTabWithAction: (tab: Tab, worktree: WorktreeCloseChoice, layoutCommitted?: boolean) => Promise<TabCloseOutcome | undefined>
+}
+
+/**
+ * Snapshot closing tabs grouped by workspace, ordered parent-before-child.
+ * Call synchronously before close mutations retire metadata.
+ */
+export function captureClosedTabsByWorkspace(
+  tabs: readonly Tab[],
+  metadata?: Pick<TabMetadataStore, 'get'>,
+): Map<string, ClosedTabItem[]> {
+  const tabsByWorkspace = new Map<string, Tab[]>()
+  for (const tab of tabs) {
+    if (!tab.workspaceId)
+      continue
+    const group = tabsByWorkspace.get(tab.workspaceId)
+    if (group)
+      group.push(tab)
+    else
+      tabsByWorkspace.set(tab.workspaceId, [tab])
+  }
+  const itemsByWorkspace = new Map<string, ClosedTabItem[]>()
+  for (const [workspaceId, wsTabs] of tabsByWorkspace) {
+    const ordered = orderClosedTabsForRestore(wsTabs)
+    const items: ClosedTabItem[] = []
+    for (const tab of ordered) {
+      const item = closedTabItemFromTab(tab, metadata?.get(tab.id))
+      if (item)
+        items.push(item)
+    }
+    if (items.length > 0)
+      itemsByWorkspace.set(workspaceId, items)
+  }
+  return itemsByWorkspace
 }
 
 export async function commitTabTopology(

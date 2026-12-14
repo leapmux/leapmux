@@ -809,6 +809,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				GitStatus:       gitStatuses[e.ID],
 				ExitCode:        state.exitCode,
 				ShellInstanceId: state.shellInstanceID,
+				Shell:           row.Shell,
 			}
 			terminals = append(terminals, ti)
 		}
@@ -841,6 +842,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				GitStatus:       gitStatuses[ts.ID],
 				ExitCode:        state.exitCode,
 				ShellInstanceId: state.shellInstanceID,
+				Shell:           ts.Shell,
 			}
 			terminals = append(terminals, ti)
 		}

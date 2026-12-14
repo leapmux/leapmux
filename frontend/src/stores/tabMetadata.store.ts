@@ -139,6 +139,7 @@ export interface AgentMeta {
 export interface TerminalMeta {
   terminalStatus?: TerminalStatus | undefined
   shellStartDir?: string | undefined
+  shell?: string | undefined
   screen?: Uint8Array | undefined
   /**
    * Cumulative PTY byte offset this tab has already applied to its xterm.

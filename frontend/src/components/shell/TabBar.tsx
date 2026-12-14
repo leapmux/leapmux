@@ -19,11 +19,12 @@ import PanelLeft from 'lucide-solid/icons/panel-left'
 import PanelRight from 'lucide-solid/icons/panel-right'
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
+import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { DragHandle } from '~/components/common/DragHandle'
-import { createContextMenuAnchor, DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
+import { createContextMenuAnchor, DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { NewTabMenuItems } from '~/components/common/NewTabMenuItems'
@@ -40,7 +41,7 @@ import { useMruProviders } from '~/hooks/useMruProviders'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
-import { shortcutHint } from '~/lib/shortcuts/display'
+import { getShortcutHintsText, shortcutHint } from '~/lib/shortcuts/display'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { canCloseTab, canRenameTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
 import { canParentTab, isAgentTab } from '~/stores/tab.types'
@@ -102,6 +103,8 @@ interface TabBarNewTabProps {
   onNewAgentAdvanced?: () => void
   onNewTerminalAdvanced?: () => void
   onNewBrowser?: () => void
+  onReopenClosedTab?: () => void
+  canReopenClosedTab?: boolean
   /** The browser part of the target Worker's system info; see `NewTabMenuItems`. */
   browserInfo?: WorkerBrowserInfo
   availableProviders?: AgentProvider[]
@@ -666,6 +669,12 @@ export const TabBar: Component<TabBarProps> = (props) => {
                 onClose: () => props.onClose(tab()),
               }
             : {})}
+          {...(!props.archived && props.newTab.onReopenClosedTab
+            ? {
+                onReopenClosedTab: () => props.newTab.onReopenClosedTab?.(),
+                canReopenClosedTab: Boolean(props.newTab.canReopenClosedTab),
+              }
+            : {})}
           isClosing={isClosing()}
           {...(() => {
             const actions = props.hierarchyActions
@@ -857,6 +866,30 @@ export const TabBar: Component<TabBarProps> = (props) => {
         onNewBrowser={() => props.newTab.onNewBrowser?.()}
         browserInfo={props.newTab.browserInfo}
       />
+      <Show when={props.newTab.onReopenClosedTab}>
+        <hr />
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="menu-reopen-closed-tab"
+          disabled={!props.newTab.canReopenClosedTab}
+          onClick={() => {
+            if (props.newTab.canReopenClosedTab)
+              props.newTab.onReopenClosedTab?.()
+          }}
+        >
+          <Icon icon={Undo2} size="sm" />
+          <DropdownMenuItemContent
+            label="Reopen closed tab"
+            {...(() => {
+              const hints = getShortcutHintsText('app.reopenClosedTab')
+              return hints !== undefined
+                ? { detail: hints }
+                : {}
+            })()}
+          />
+        </button>
+      </Show>
       <hr />
       <li class={menuSectionHeader}>Advanced</li>
       <DropdownMenuCheckableItem

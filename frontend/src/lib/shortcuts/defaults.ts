@@ -20,7 +20,7 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+n', command: 'app.newAgent', when: '!dialogOpen' },
   { key: '$mod+t', command: 'app.newTerminal', when: '!dialogOpen' },
   { key: '$mod+w', command: 'app.closeActiveTab', when: '!dialogOpen' },
-  { key: '$mod+z', command: 'app.undoDraftDiscard', when: 'hasUndoableDraftDiscard && !inputFocused && !terminalFocused && !browserFocused && !dialogOpen' },
+  { key: '$mod+Shift+t', command: 'app.reopenClosedTab', when: '!dialogOpen' },
   { key: '$mod+Shift+b', command: 'app.configureBrowserTab', when: '!dialogOpen' },
   { key: '$mod+Shift+f', command: 'app.toggleLauncherFullView', when: 'launcherExpandable && !dialogOpen' },
   { key: '$mod+Alt+n', command: 'app.newWorkspaceDialog', when: '!dialogOpen' },

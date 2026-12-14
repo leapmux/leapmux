@@ -311,7 +311,7 @@ test('restores keyboard focus to the File tab after closing the launcher', async
   const fileTab = tabById(page, file.id).getByRole('tab')
   await fileTab.click()
 
-  const newTab = page.getByRole('button', { name: 'New tab', exact: true })
+  const newTab = page.locator('[data-testid="new-tab-button"]:visible').first()
   await newTab.click()
   const launcher = visibleLauncher(page)
   const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
@@ -362,7 +362,7 @@ test('keeps separate edits through split, promotion, grid replacement and floati
     '0.8',
   ])
   const frame = page.getByTestId('floating-window')
-  await frame.getByRole('button', { name: 'New tab', exact: true }).click()
+  await frame.locator('[data-testid="new-tab-button"]:visible').first().click()
   await frame.locator('[data-testid="launcher-editor"] .ProseMirror').fill(second)
   await frame.getByTestId('floating-window-close').click()
   await page.getByRole('dialog', { name: 'Edited drafts in this layout' }).getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -455,7 +455,7 @@ test('persists local draft text across immediate page.reload without blocking be
   await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Persist across reload')
 })
 
-test('discards a dirty draft immediately with dynamic TabBar label, dirty dot, middle-click close, and Undo via $mod+z and toast button', async ({ page, authenticatedWorkspace }) => {
+test('discards a dirty draft immediately with dynamic TabBar label, dirty dot, middle-click close, and reopen via $mod+Shift+t, toast button, and reload', async ({ page, authenticatedWorkspace }) => {
   void authenticatedWorkspace
   await waitForActiveTabContext(page)
   await page.locator('[data-testid="new-tab-button"]:visible').first().click()
@@ -470,12 +470,14 @@ test('discards a dirty draft immediately with dynamic TabBar label, dirty dot, m
   await draftRow.getByRole('tab').click({ button: 'middle' })
   await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
   await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+  const undoToast = page.locator('output:not([data-exiting])').filter({ hasText: 'Closed Undo this draft' })
+  await expect(undoToast).toBeVisible()
 
-  // Blur any input so $mod+z triggers app.undoDraftDiscard.
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-  await page.keyboard.press(`${PLATFORM_MOD}+z`)
+  // Reopen via $mod+Shift+t and confirm the Undo toast dismisses immediately.
+  await page.keyboard.press(`${PLATFORM_MOD}+Shift+t`)
   await expect(page.getByTestId('draft-tab')).toHaveCount(1)
   await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Undo this draft')
+  await expect(undoToast).toHaveCount(0)
 
   // Close again via $mod+w and restore via the Undo toast action button.
   await page.keyboard.press(`${PLATFORM_MOD}+w`)
@@ -484,15 +486,31 @@ test('discards a dirty draft immediately with dynamic TabBar label, dirty dot, m
   await expect(page.getByTestId('draft-tab')).toHaveCount(1)
   await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Undo this draft')
 
-  // Closing again and waiting past the 5s Undo toast expiry makes $mod+z a no-op.
+  // Move pointer away from bottom-right toast area so oat's hover-pause does not block auto-dismiss.
+  await page.mouse.move(0, 0)
+
+  // Closing again and waiting past the 5s Undo toast expiry still allows reopen via $mod+Shift+t.
   await page.keyboard.press(`${PLATFORM_MOD}+w`)
   await expect(page.getByTestId('draft-tab')).toHaveCount(0)
   const undoToastAction = page.locator('output:not([data-exiting]) [data-toast-action]').filter({ hasText: 'Undo' })
   await expect(undoToastAction).toBeVisible()
-  await expect(undoToastAction).toHaveCount(0)
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-  await page.keyboard.press(`${PLATFORM_MOD}+z`)
+  await expect(undoToastAction).toHaveCount(0, { timeout: 10_000 })
+  await page.keyboard.press(`${PLATFORM_MOD}+Shift+t`)
+  await expect(page.getByTestId('draft-tab')).toHaveCount(1)
+  await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Undo this draft')
+
+  // Discarded draft persists in the closed-tab stack across page reload and reopens from the menu.
+  await page.keyboard.press(`${PLATFORM_MOD}+w`)
   await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+  await page.reload()
+  await waitForActiveTabContext(page)
+  await page.locator('[data-testid="tab-more-menu"]:visible').first().click()
+  const openMenu = page.locator('menu[popover]:visible')
+  const reopenItem = openMenu.getByTestId('menu-reopen-closed-tab')
+  await expect(reopenItem).toBeEnabled()
+  await reopenItem.click()
+  await expect(page.getByTestId('draft-tab')).toHaveCount(1)
+  await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Undo this draft')
 })
 
 test('delivers a pre-launch image attachment atomically with the initial message', async ({ page, authenticatedEmptyWorkspace, modelScript }) => {
@@ -568,6 +586,7 @@ test('persists pre-launch Model, Effort, and Mode selections onto the spawned li
 
   // Open the unified Model picker and select a non-default Claude model that supports effort.
   await launcher.getByTestId('launcher-model-picker-trigger').click()
+  await expect(page.getByRole('menu', { name: 'Agent and model' })).toBeVisible()
   const claudeModels = page.locator(`[data-testid^="launcher-model-option-${AgentProvider.CLAUDE_CODE}-"]`)
   if (!await claudeModels.first().isVisible()) {
     const toggle = page.getByTestId(`launcher-provider-toggle-${AgentProvider.CLAUDE_CODE}`)

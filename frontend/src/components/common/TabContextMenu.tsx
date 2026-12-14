@@ -1,7 +1,8 @@
 import type { Component } from 'solid-js'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import { Show } from 'solid-js'
-import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
+import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import { dangerMenuItem } from '~/styles/shared.css'
 
 /**
@@ -24,6 +25,10 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'onOpenChild'?: () => void
   'onFork'?: () => void
   'onJumpToSourceAgent'?: () => void
+  /** Reopen the most recently closed tab in this workspace. Omit to hide (e.g., archived workspace). */
+  'onReopenClosedTab'?: () => void
+  /** Whether the workspace has at least one reopenable closed tab. */
+  'canReopenClosedTab'?: boolean
   /** Close the tab. Omit to hide the item -- a tab the surface refuses to close has no Close. */
   'onClose'?: () => void
   /** A close is already in flight. The item stays visible, so the row's menu does not reshape mid-click. */
@@ -51,7 +56,22 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
  * a right-click that falls through to the browser's own.
  */
 export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
-  const hasAnyItem = () => Boolean(props.onRename || props.onClose || props.pop || props.onChooseParent || props.onDetach || props.onOpenChild || props.onFork || props.onJumpToSourceAgent)
+  const hasPrimaryItems = () => Boolean(
+    props.onRename
+    || props.pop
+    || props.onOpenChild
+    || props.onFork
+    || props.onChooseParent
+    || props.onDetach
+    || props.onJumpToSourceAgent,
+  )
+  const hasAnyItem = () => hasPrimaryItems() || Boolean(props.onReopenClosedTab || props.onClose)
+  const reopenDetailProps = () => {
+    const hints = getShortcutHintsText('app.reopenClosedTab')
+    return hints !== undefined
+      ? { detail: hints }
+      : {}
+  }
 
   return (
     <Show when={hasAnyItem()}>
@@ -92,9 +112,27 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           {jump => <button type="button" role="menuitem" data-testid="tab-menu-jump-source-agent" onClick={() => jump()()}>Jump to source agent</button>}
         </Show>
 
+        <Show when={props.onReopenClosedTab}>
+          <Show when={hasPrimaryItems()}>
+            <hr />
+          </Show>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="tab-menu-reopen-closed"
+            disabled={!props.canReopenClosedTab}
+            onClick={() => {
+              if (props.canReopenClosedTab)
+                props.onReopenClosedTab!()
+            }}
+          >
+            <DropdownMenuItemContent label="Reopen closed tab" {...reopenDetailProps()} />
+          </button>
+        </Show>
+
         <Show when={props.onClose}>
           {/* Only when something precedes it, so a Close-only menu has no leading rule. */}
-          <Show when={props.onRename || props.pop || props.onOpenChild || props.onFork || props.onChooseParent || props.onDetach || props.onJumpToSourceAgent}>
+          <Show when={hasPrimaryItems() || Boolean(props.onReopenClosedTab)}>
             <hr />
           </Show>
           <button

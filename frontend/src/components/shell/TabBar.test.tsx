@@ -1852,3 +1852,107 @@ it('gives draft close button data-testid="tab-close" with stopPropagation, close
   ))
   expect(screen.getByTestId('tab-chip')).toHaveTextContent('Fix auth retry backoff')
 })
+
+it('renders Reopen closed tab in More options, mobile menu, and TabContextMenu, disabling when empty and hiding in archived workspaces', () => {
+  activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
+  const onReopen = vi.fn()
+  const tab = makeTab(TabType.TERMINAL, 't1', 'Shell')
+
+  // Disabled when stack is empty.
+  const { unmount: u1 } = render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[tab]}
+        activeTabKey={tabKey(tab)}
+        newTab={{
+          ...defaultProps.newTab,
+          onReopenClosedTab: onReopen,
+          canReopenClosedTab: false,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  const menuItemsDisabled = screen.getAllByTestId('menu-reopen-closed-tab')
+  expect(menuItemsDisabled.length).toBeGreaterThan(0)
+  for (const item of menuItemsDisabled)
+    expect(item).toBeDisabled()
+  const ctxDisabled = screen.getByTestId('tab-menu-reopen-closed')
+  expect(ctxDisabled).toBeDisabled()
+  fireEvent.click(menuItemsDisabled[0]!)
+  fireEvent.click(ctxDisabled)
+  expect(onReopen).not.toHaveBeenCalled()
+  u1()
+
+  // Enabled when closed tabs exist; invokes callback from More options and TabContextMenu.
+  const { unmount: u2 } = render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[tab]}
+        activeTabKey={tabKey(tab)}
+        newTab={{
+          ...defaultProps.newTab,
+          onReopenClosedTab: onReopen,
+          canReopenClosedTab: true,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  const menuItemEnabled = screen.getAllByTestId('menu-reopen-closed-tab')[0]!
+  expect(menuItemEnabled).not.toBeDisabled()
+  fireEvent.click(menuItemEnabled)
+  expect(onReopen).toHaveBeenCalledTimes(1)
+
+  const ctxEnabled = screen.getByTestId('tab-menu-reopen-closed')
+  expect(ctxEnabled).not.toBeDisabled()
+  fireEvent.click(ctxEnabled)
+  expect(onReopen).toHaveBeenCalledTimes(2)
+  u2()
+
+  // Mobile layout exposes the same menu-reopen-closed-tab action.
+  const mobile = createMobileOverlayState()
+  const { unmount: u3 } = render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[tab]}
+        activeTabKey={tabKey(tab)}
+        newTab={{
+          ...defaultProps.newTab,
+          onReopenClosedTab: onReopen,
+          canReopenClosedTab: true,
+        }}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  const mobileReopen = screen.getAllByTestId('menu-reopen-closed-tab')[0]!
+  expect(mobileReopen).not.toBeDisabled()
+  fireEvent.click(mobileReopen)
+  expect(onReopen).toHaveBeenCalledTimes(3)
+  u3()
+
+  // Archived workspace omits tab-menu-reopen-closed from TabContextMenu.
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        archived
+        tabs={[tab]}
+        activeTabKey={tabKey(tab)}
+        newTab={{
+          ...defaultProps.newTab,
+          onReopenClosedTab: onReopen,
+          canReopenClosedTab: true,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  expect(screen.queryByTestId('tab-menu-reopen-closed')).not.toBeInTheDocument()
+})

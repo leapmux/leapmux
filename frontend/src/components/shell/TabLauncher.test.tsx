@@ -83,6 +83,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
       : stores.view.getAgentTab,
   }
   const openChildFile = vi.fn()
+  const onDraftClosed = vi.fn()
   const repoGitStore = createRepoGitStore()
   const drafts = createDraftTabStore()
   const browser = vi.fn(async (_draft: DraftTab, _origin: TabCreationOrigin) => true)
@@ -101,6 +102,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
     selectWorkspace: vi.fn(),
     selectTab: vi.fn(),
     openChildFile,
+    onDraftClosed,
     pins: createCheckoutPinsStore({
       online: () => true,
       visible: () => true,
@@ -171,6 +173,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
     launcher,
     tileId,
     openChildFile,
+    onDraftClosed,
     setTabs,
     setWorkers,
     workers,
@@ -525,15 +528,23 @@ describe('launcher lifetime', () => {
     expect(retry).toBeDisabled()
   }))
 
-  it('closes an edited explicit draft immediately on Escape and makes it undoable', () => withTestBridge(async () => {
-    const { draft, drafts, launcher } = setup('agent')
+  it('closes an edited explicit draft immediately on Escape and records it via onDraftClosed', () => withTestBridge(async () => {
+    const { draft, drafts, onDraftClosed } = setup('agent')
     drafts.promote(draft.id)
     drafts.edit(draft.id, { prompt: 'Unsaved prompt' })
     const input = await waitForPromptEditor()
     const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     input.dispatchEvent(escape)
     expect(drafts.get(draft.id)).toBeUndefined()
-    expect(launcher.hasUndoableDiscard()).toBe(true)
+    expect(onDraftClosed).toHaveBeenCalledOnce()
+    expect(onDraftClosed.mock.calls[0]![0]).toMatchObject({
+      id: draft.id,
+      forms: expect.objectContaining({
+        agent: expect.objectContaining({
+          prompt: expect.stringContaining('Unsaved prompt'),
+        }),
+      }),
+    })
     expect(escape.defaultPrevented).toBe(true)
   }))
 

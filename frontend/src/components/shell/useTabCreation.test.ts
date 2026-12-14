@@ -233,6 +233,34 @@ describe('useTabCreation', () => {
     expect(mockOpenAgent).toHaveBeenCalledOnce()
     expect(s.repoGitStore.get(repoKey('worker', '/repo'))?.branch).toBe('original')
   })
+
+  it('forwards explicit tileId on openAgent and openTerminal and seeds shell metadata', async () => {
+    const s = setup()
+    mockOpenAgent.mockReturnValueOnce(new Promise(() => {}))
+    mockOpenTerminal.mockReturnValueOnce(new Promise(() => {}))
+
+    void s.coordinator.openAgent({
+      ...s.origin,
+      tileId: 'tile-2',
+      request: s.request,
+    })
+    void s.coordinator.openTerminal({
+      ...s.origin,
+      tileId: 'tile-2',
+      request: {
+        workingDir: '/repo',
+        shell: '/bin/bash',
+        cols: 80,
+        rows: 24,
+      },
+    })
+    await settle()
+
+    expect(sentAgent().creation?.placement?.destination).toMatchObject({ case: 'tileId', value: 'tile-2' })
+    const termCreation = sentCreation('terminal')
+    expect(termCreation.placement?.destination).toMatchObject({ case: 'tileId', value: 'tile-2' })
+    expect(s.metadata.get(termCreation.tabId)?.shell).toBe('/bin/bash')
+  })
 })
 
 describe('useTabCreation Git snapshot freshness', () => {

@@ -113,6 +113,13 @@ describe('default keybindings', () => {
     ])
   })
 
+  it('maps $mod+Shift+t to app.reopenClosedTab when !dialogOpen and removes app.undoDraftDiscard', () => {
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.reopenClosedTab')).toEqual([
+      { key: '$mod+Shift+t', command: 'app.reopenClosedTab', when: '!dialogOpen' },
+    ])
+    expect(ALL_DEFAULTS.filter(b => b.command === 'app.undoDraftDiscard')).toEqual([])
+  })
+
   it('binds no key twice in the same when-context', () => {
     const seen = new Map<string, string>()
     // An empty key is "no chord by default", not a chord, so several commands

@@ -48,7 +48,7 @@ Press [[cmd:app.refreshNewTab]] on the New Tab view to refresh Workers, the sele
 | New Agent | `⌘N` | `Ctrl+N` | Shows the Agent launcher (or switches an open draft to Agent mode). |
 | New Terminal | `⌘T` | `Ctrl+T` | Shows the Terminal launcher with an optional initial command (or switches an open draft to Terminal mode). For an instant shell without leaving your current tab, use ``⌃` `` / ``Ctrl+` `` ([Quake-mode terminal](/docs/using/terminals/#quake-mode-terminal)). |
 | Close Active Tab | `⌘W` | `Ctrl+W` | Closes the displayed tab or local draft. |
-| Undo Discarded Draft | `⌘Z` | `Ctrl+Z` | Restores a recently discarded dirty draft within 5 seconds when focus is outside editors, terminals, and browser panes. |
+| Reopen Closed Tab | `⇧⌘T` | `Ctrl+Shift+T` | Reopens the most recently closed tab or dirty draft in the active workspace (up to 20 entries per workspace). |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Shows the Browser launcher (or switches an open draft to Browser mode). |
 | Refresh New Tab | `⌘R` or `F5` | `Ctrl+R` or `F5` | Refreshes Workers, providers, the selected provider's models, shells, Git info, and the Files sidebar while a New Tab draft is active (outside browsers, and outside focused terminals on Windows and Linux). |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Pops the active tab into a floating window, or docks a focused floating tab back into the main canvas. |
@@ -208,13 +208,13 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 ]
 ```
 
-**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`), `draftTabActive`, `launcherExpandable`, `hasUndoableDraftDiscard`, `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
+**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`), `draftTabActive`, `launcherExpandable`, `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
 
 **Bindable workspace command IDs:**
 
 | Command ID | Action |
 | --- | --- |
-| `app.newAgent`, `app.newTerminal`, `app.closeActiveTab`, `app.undoDraftDiscard` | New Agent, New Terminal, Close Active Tab, Undo Discarded Draft |
+| `app.newAgent`, `app.newTerminal`, `app.closeActiveTab`, `app.reopenClosedTab` | New Agent, New Terminal, Close Active Tab, Reopen Closed Tab |
 | `app.configureBrowserTab`, `app.newWorkspaceDialog` | Configure Browser Tab, New Workspace Dialog |
 | `app.toggleFloatingTab`, `app.toggleLauncherFullView`, `app.openPreferences`, `app.openInExternalApp` | Toggle Floating Tab, Toggle Launcher Full View, Open Preferences, Open in External App |
 | `app.refreshNewTab`, `app.refreshDirectoryTree`, `app.toggleHiddenFiles` | Refresh New Tab, Refresh Directory Tree, Toggle Hidden Files |

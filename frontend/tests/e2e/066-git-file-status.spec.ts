@@ -11,7 +11,7 @@ import { test } from './fixtures'
 import { domSamplesDuring } from './helpers/domSamples'
 import { createTestDirectory } from './helpers/runDirectory'
 import { installRpcListeners } from './helpers/timingFixture'
-import { clearRecordedToasts, getRecordedToasts } from './helpers/toast'
+import { clearRecordedToasts, dangerToasts } from './helpers/toast'
 import { composerEditor, openFileInDiffMode, treeRow, visibleOnly, visibleText } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, initGitRepo } from './helpers/worktree'
@@ -113,7 +113,7 @@ test.describe('Git File Status', () => {
       await fileTab.getByTestId('tab-close').click()
       // Close inspection displays its warning before removing the tab.
       await expect(fileTab).toHaveCount(0)
-      expect(await getRecordedToasts(page)).toEqual([])
+      expect(await dangerToasts(page)).toEqual([])
 
       unlinkSync(join(tempDir, 'HEAD'))
       initGitRepo(tempDir)

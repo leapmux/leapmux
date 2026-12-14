@@ -1100,53 +1100,62 @@ describe('useShortcuts', () => {
     dialog.remove()
   })
 
-  it('binds $mod+z to app.undoDraftDiscard only when hasUndoableDraftDiscard is true outside editors and terminals', () => {
-    let undoable = true
-    const undoLastDiscard = vi.fn(() => {
-      undoable = false
-      return true
-    })
+  it('binds $mod+Shift+t to app.reopenClosedTab across focus states when !dialogOpen and does not register hasUndoableDraftDiscard', () => {
+    const onReopenClosedTab = vi.fn()
     const props = {
       ...makeProps(),
-      launcher: {
-        hasUndoableDiscard: () => undoable,
-        undoLastDiscard,
-      } as unknown as Launcher,
+      onReopenClosedTab,
     }
     renderShortcuts(props)
 
-    expect(getContext('hasUndoableDraftDiscard')).toBe(true)
+    expect(getContext('hasUndoableDraftDiscard')).toBeUndefined()
 
     const mod = /mac/i.test(navigator.platform)
       ? { metaKey: true }
       : { ctrlKey: true }
 
-    // Inside a text input / ProseMirror editor, $mod+z must not hijack editor undo.
+    const dispatchReopen = () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'T',
+        code: 'KeyT',
+        shiftKey: true,
+        ...mod,
+        bubbles: true,
+        cancelable: true,
+      }))
+    }
+
+    // Works from document body.
+    dispatchReopen()
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(1)
+
+    // Works from inside a text input / ProseMirror editor.
     const editor = document.createElement('div')
     editor.className = 'ProseMirror'
     editor.contentEditable = 'true'
     document.body.appendChild(editor)
     editor.focus()
-    window.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'z',
-      code: 'KeyZ',
-      ...mod,
-      bubbles: true,
-      cancelable: true,
-    }))
-    expect(undoLastDiscard).not.toHaveBeenCalled()
+    dispatchReopen()
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(2)
     editor.remove()
 
-    // Outside inputs/terminals/browsers/dialogs, $mod+z runs app.undoDraftDiscard.
-    window.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'z',
-      code: 'KeyZ',
-      ...mod,
-      bubbles: true,
-      cancelable: true,
-    }))
-    expect(undoLastDiscard).toHaveBeenCalledOnce()
-    expect(getContext('hasUndoableDraftDiscard')).toBe(false)
+    // Works from inside a focused terminal.
+    const term = document.createElement('div')
+    term.className = 'xterm'
+    term.tabIndex = 0
+    document.body.appendChild(term)
+    term.focus()
+    dispatchReopen()
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(3)
+    term.remove()
+
+    // Blocked while a modal dialog is open.
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+    dispatchReopen()
+    expect(onReopenClosedTab).toHaveBeenCalledTimes(3)
+    dialog.remove()
   })
 
   it('reuses an implicit empty-tile draft on $mod+n, $mod+t, and $mod+Shift+b without opening a second draft', () => {

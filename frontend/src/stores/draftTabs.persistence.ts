@@ -542,9 +542,8 @@ function deserializeSeed(raw: unknown, workspaceId: string, tileId: string): Dra
   }
 }
 
-export function serializeDraftTabs(drafts: DraftTabStore, now = Date.now()): PersistedDraftTabsSnapshot {
-  const exported = drafts.exportPersisted()
-  const items: PersistedDraftRecord[] = exported.items.map(d => ({
+export function serializeDraftRecord(d: DraftTab, now = Date.now()): PersistedDraftRecord {
+  return {
     id: d.id,
     workspaceId: d.workspaceId,
     tileId: d.tileId,
@@ -569,7 +568,58 @@ export function serializeDraftTabs(drafts: DraftTabStore, now = Date.now()): Per
     implicit: d.implicit,
     review: d.review,
     updatedAt: now,
-  }))
+  }
+}
+
+export function deserializeDraftRecord(raw: unknown): DraftTab | undefined {
+  if (!isRecord(raw) || typeof raw.id !== 'string' || !raw.id)
+    return undefined
+  if (typeof raw.workspaceId !== 'string' || typeof raw.tileId !== 'string' || !raw.tileId)
+    return undefined
+  const origin = deserializeSeed(raw.origin, raw.workspaceId, raw.tileId)
+  const rawForms = isRecord(raw.forms)
+    ? raw.forms
+    : {}
+  const forms = {
+    agent: deserializeAgentForm(rawForms.agent, origin),
+    terminal: deserializeTerminalForm(rawForms.terminal, origin),
+    browser: deserializeBrowserForm(rawForms.browser, origin),
+  }
+  const hasSharedParent = Boolean(origin.parentTabId && !origin.forkId)
+  const sharedParent = hasSharedParent
+    ? deserializeParentChoice(raw.sharedParent, parentChoiceFromSeed(origin.parentTabId))
+    : undefined
+  return {
+    id: raw.id,
+    generation: 0,
+    workspaceId: raw.workspaceId,
+    tileId: raw.tileId,
+    ...(typeof raw.leftId === 'string'
+      ? { leftId: raw.leftId }
+      : {}),
+    ...(typeof raw.rightId === 'string'
+      ? { rightId: raw.rightId }
+      : {}),
+    origin,
+    mode: isLaunchMode(raw.mode)
+      ? raw.mode
+      : 'agent',
+    ...(sharedParent !== undefined
+      ? { sharedParent }
+      : {}),
+    forms,
+    phase: 'editing',
+    hidden: false,
+    implicit: raw.implicit === true,
+    review: typeof raw.review === 'string'
+      ? raw.review
+      : '',
+  }
+}
+
+export function serializeDraftTabs(drafts: DraftTabStore, now = Date.now()): PersistedDraftTabsSnapshot {
+  const exported = drafts.exportPersisted()
+  const items: PersistedDraftRecord[] = exported.items.map(d => serializeDraftRecord(d, now))
   return {
     items,
     selected: { ...exported.selected },
@@ -588,50 +638,10 @@ export function deserializeDraftTabs(raw: unknown): {
   const seenIds = new Set<string>()
   if (Array.isArray(raw.items)) {
     for (const entry of raw.items) {
-      if (!isRecord(entry) || typeof entry.id !== 'string' || !entry.id || seenIds.has(entry.id))
+      const draft = deserializeDraftRecord(entry)
+      if (!draft || seenIds.has(draft.id))
         continue
-      if (typeof entry.workspaceId !== 'string' || typeof entry.tileId !== 'string' || !entry.tileId)
-        continue
-      seenIds.add(entry.id)
-      const origin = deserializeSeed(entry.origin, entry.workspaceId, entry.tileId)
-      const rawForms = isRecord(entry.forms)
-        ? entry.forms
-        : {}
-      const forms = {
-        agent: deserializeAgentForm(rawForms.agent, origin),
-        terminal: deserializeTerminalForm(rawForms.terminal, origin),
-        browser: deserializeBrowserForm(rawForms.browser, origin),
-      }
-      const hasSharedParent = Boolean(origin.parentTabId && !origin.forkId)
-      const sharedParent = hasSharedParent
-        ? deserializeParentChoice(entry.sharedParent, parentChoiceFromSeed(origin.parentTabId))
-        : undefined
-      const draft: DraftTab = {
-        id: entry.id,
-        generation: 0,
-        workspaceId: entry.workspaceId,
-        tileId: entry.tileId,
-        ...(typeof entry.leftId === 'string'
-          ? { leftId: entry.leftId }
-          : {}),
-        ...(typeof entry.rightId === 'string'
-          ? { rightId: entry.rightId }
-          : {}),
-        origin,
-        mode: isLaunchMode(entry.mode)
-          ? entry.mode
-          : 'agent',
-        ...(sharedParent !== undefined
-          ? { sharedParent }
-          : {}),
-        forms,
-        phase: 'editing',
-        hidden: false,
-        implicit: entry.implicit === true,
-        review: typeof entry.review === 'string'
-          ? entry.review
-          : '',
-      }
+      seenIds.add(draft.id)
       items.push(draft)
     }
   }
