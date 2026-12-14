@@ -6,6 +6,7 @@ import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/compone
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
+import type { WorkerRenameTarget } from '~/components/workers/WorkerSectionContent'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
@@ -112,6 +113,10 @@ export interface SidebarSharedOptionalProps {
   onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
   onOpenArtifactsLibrary?: ((workerId: string, workingDir: string) => void) | undefined
   onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => void | Promise<boolean>) | undefined
+  /** Cached display-name lookup for Workers before full `WorkerInfo` hydrates. */
+  workerNameFn?: ((id: string) => string) | undefined
+  /** Rename a Worker or SSH host inline from the Workers sidebar section. */
+  onRenameWorker?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
 }
 
 /**

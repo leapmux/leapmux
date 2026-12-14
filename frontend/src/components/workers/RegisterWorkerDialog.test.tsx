@@ -548,4 +548,47 @@ describe('RegisterWorkerDialog', () => {
       infoSpy.mockRestore()
     }
   })
+
+  it('updates POSIX, PowerShell, and emailed commands when a worker name is typed', async () => {
+    render(() => <RegisterWorkerDialog onClose={vi.fn()} />)
+    const cmdEl = await screen.findByTestId('registration-command')
+    expect(cmdEl.textContent).not.toContain('--name')
+
+    const input = screen.getByTestId('register-worker-name-input')
+    fireEvent.input(input, {
+      target: { value: '  GPU   Box  ' },
+    })
+    expect(cmdEl.textContent).toContain(`--name 'GPU Box'`)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'PowerShell' }))
+    expect(cmdEl.textContent).toContain(`--name "GPU Box"`)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'POSIX' }))
+    fireEvent.click(screen.getByTestId('email-registration-instructions'))
+    await waitFor(() => expect(mockEmail).toHaveBeenCalledOnce())
+    expect(mockEmail.mock.calls[0]?.[0]).toMatchObject({
+      command: expect.stringContaining(`--name 'GPU Box'`),
+    })
+
+    // Editing the name after sending email allows resending with the updated name.
+    fireEvent.input(input, {
+      target: { value: 'GPU Box 2' },
+    })
+    expect(screen.queryByTestId('email-registration-sent')).not.toBeInTheDocument()
+    expect(screen.getByTestId('email-registration-instructions')).not.toBeDisabled()
+
+    // Editing the name while an email send is in flight prevents marking the edited command as sent.
+    let resolveInflight!: () => void
+    mockEmail.mockImplementationOnce(() => new Promise<void>((r) => {
+      resolveInflight = r
+    }))
+    fireEvent.click(screen.getByTestId('email-registration-instructions'))
+    await waitFor(() => expect(mockEmail).toHaveBeenCalledTimes(2))
+    fireEvent.input(input, {
+      target: { value: 'GPU Box 3' },
+    })
+    resolveInflight()
+    await waitFor(() => expect(screen.getByTestId('email-registration-instructions')).not.toBeDisabled())
+    expect(screen.queryByTestId('email-registration-sent')).not.toBeInTheDocument()
+  })
 })

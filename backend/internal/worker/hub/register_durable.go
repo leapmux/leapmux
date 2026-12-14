@@ -113,6 +113,12 @@ type DurableRegistrationOptions struct {
 	// RejectIncompleteState refuses a non-nil state.json that is missing
 	// required registration fields instead of treating it as unregistered.
 	RejectIncompleteState bool
+	// BeforePendingCleanup, when non-nil, runs after credentials are durably
+	// saved and before pending-registration.json is removed on Registered,
+	// RecoveredPending, and FinishedCleanup outcomes. Returning an error keeps
+	// pending-registration.json intact so a retry resumes FinishedCleanup and
+	// invokes this hook again idempotently.
+	BeforePendingCleanup func(ctx context.Context, state *workerconfig.State, outcome DurableRegistrationOutcome) error
 	// RequireUsableKeypair validates and restores the saved keypair via
 	// state.UsableKeypair when reusing an existing saved registration.
 	RequireUsableKeypair bool
@@ -224,7 +230,7 @@ func EnsureDurableRegistration(ctx context.Context, opts DurableRegistrationOpti
 		return nil, fmt.Errorf("%w; preserve %s and recover its registration before registering again", ErrIncompleteSavedState, opts.Config.StatePath())
 	}
 	if state != nil && state.Registered() {
-		reused, replace, reuseErr := reuseExistingState(opts, store, targetHubURL, sameHubURL, state)
+		reused, replace, reuseErr := reuseExistingState(ctx, opts, store, targetHubURL, sameHubURL, state)
 		if reuseErr != nil {
 			return nil, reuseErr
 		}
@@ -259,6 +265,7 @@ func EnsureDurableRegistration(ctx context.Context, opts DurableRegistrationOpti
 }
 
 func reuseExistingState(
+	ctx context.Context,
 	opts DurableRegistrationOptions,
 	store DurableRegistrationStore,
 	targetHubURL string,
@@ -322,6 +329,11 @@ func reuseExistingState(
 			// Reconfirm durable credentials before deleting recovery material.
 			if err := store.SaveState(state); err != nil {
 				return nil, false, fmt.Errorf("confirm durable saved credentials: %w", err)
+			}
+			if opts.BeforePendingCleanup != nil {
+				if err := opts.BeforePendingCleanup(ctx, state, DurableOutcomeFinishedCleanup); err != nil {
+					return nil, false, err
+				}
 			}
 		}
 		if err := removeCompletedPending(opts, store, "finish the interrupted registration's cleanup"); err != nil {
@@ -388,6 +400,11 @@ func recoverPendingRegistration(
 		}
 		if saveErr := store.SaveState(st); saveErr != nil {
 			return nil, false, fmt.Errorf("save recovered worker state: %w", saveErr)
+		}
+		if opts.BeforePendingCleanup != nil {
+			if hookErr := opts.BeforePendingCleanup(ctx, st, DurableOutcomeRecoveredPending); hookErr != nil {
+				return nil, false, hookErr
+			}
 		}
 		if rmErr := removeCompletedPending(opts, store, "remove recovered pending registration"); rmErr != nil {
 			return nil, false, rmErr
@@ -521,6 +538,11 @@ func registerFresh(
 		// The Hub committed registration, but durable local publication is
 		// unconfirmed. Retain pending-registration.json for recovery.
 		return nil, fmt.Errorf("save worker state: %w", err)
+	}
+	if opts.BeforePendingCleanup != nil {
+		if hookErr := opts.BeforePendingCleanup(ctx, st, DurableOutcomeRegistered); hookErr != nil {
+			return nil, hookErr
+		}
 	}
 	if err := removeCompletedPending(opts, store, "remove completed pending registration"); err != nil {
 		return nil, err

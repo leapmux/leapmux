@@ -23,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/backoffutil"
 	"github.com/leapmux/leapmux/internal/util/filelock"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	workerhub "github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
@@ -33,6 +34,7 @@ import (
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/leapmux/leapmux/util/useronly"
+	"github.com/leapmux/leapmux/util/validate"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -1287,7 +1289,10 @@ func wakeOrSpawnDetachedWorker(
 	}
 	defer releaseOp()
 
-	reconnected, recErr := lifecycle.Reconnect(ctx, lifecycle.RoleWorker, dataDir)
+	cleanedName := validate.CleanName(env.WorkerName)
+	reconnected, recErr := lifecycle.ReconnectWithOptions(ctx, lifecycle.RoleWorker, dataDir, lifecycle.ReconnectOptions{
+		DisplayName: cleanedName,
+	})
 	if recErr != nil {
 		if errors.Is(recErr, lifecycle.ErrInstanceStopping) {
 			waitCtx, cancel := context.WithTimeout(ctx, opts.StopTimeout)
@@ -1319,6 +1324,16 @@ func wakeOrSpawnDetachedWorker(
 	if _, statErr := os.Stat(workerConfigPath); errors.Is(statErr, os.ErrNotExist) {
 		if writeErr := atomicfile.WriteFile(workerConfigPath, []byte("{}\n"), 0o600); writeErr != nil {
 			return fmt.Errorf("write isolated worker.yaml: %w", writeErr)
+		}
+	}
+
+	// Sync the gateway-managed display name into worker.db before spawning so
+	// offline renames and SshHostDialog/CLI updates override any stale persisted
+	// name from an earlier online RenameWorker call.
+	if cleanedName != "" {
+		dbPath := (&workerconfig.Config{DataDir: dataDir}).DBPath()
+		if err := workerdb.SaveDisplayName(ctx, dbPath, cleanedName); err != nil {
+			return fmt.Errorf("persist ssh worker display name: %w", err)
 		}
 	}
 

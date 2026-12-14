@@ -248,14 +248,20 @@ func TestControlReconnectEndpoint(t *testing.T) {
 			t.Fatal("expected ReconnectSignal to fire")
 		}
 
-		// High-level lifecycle.Reconnect succeeds on live Worker.
-		ok, err := Reconnect(ctx, RoleWorker, root)
+		// High-level lifecycle.ReconnectWithOptions delivers DisplayName before waking.
+		var appliedName string
+		r.SetDisplayNameHandler(func(_ context.Context, name string) error {
+			appliedName = name
+			return nil
+		})
+		ok, err := ReconnectWithOptions(ctx, RoleWorker, root, ReconnectOptions{DisplayName: "Renamed GPU"})
 		require.NoError(t, err)
 		assert.True(t, ok)
+		assert.Equal(t, "Renamed GPU", appliedName)
 		select {
 		case <-r.ReconnectSignal():
 		default:
-			t.Fatal("expected ReconnectSignal to fire on lifecycle.Reconnect")
+			t.Fatal("expected ReconnectSignal to fire on lifecycle.ReconnectWithOptions")
 		}
 
 		// Stopping Worker refuses reconnect with Accepted=false / ErrInstanceStopping

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/huburl"
@@ -36,6 +38,7 @@ import (
 type workerRegisterResult struct {
 	Status    string `json:"status"`
 	WorkerID  string `json:"worker_id"`
+	Name      string `json:"name,omitempty"`
 	HubURL    string `json:"hub_url"`
 	StatePath string `json:"state_path"`
 }
@@ -124,6 +127,14 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 			registerSucceeded = true
 			return regRes, nil
 		},
+		BeforePendingCleanup: func(hookCtx context.Context, _ *config.State, _ hub.DurableRegistrationOutcome) error {
+			saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(hookCtx), 10*time.Second)
+			defer cancelSave()
+			if commandOptions.name != "" {
+				return workerdb.SaveDisplayName(saveCtx, cfg.DBPath(), commandOptions.name)
+			}
+			return workerdb.ClearDisplayName(saveCtx, cfg.DBPath())
+		},
 	})
 	if err != nil {
 		if registerFailed {
@@ -145,20 +156,15 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	switch res.Outcome {
 	case hub.DurableOutcomeReusedState:
 		return nil, alreadyRegisteredError(res.State)
-	case hub.DurableOutcomeFinishedCleanup:
-		printWorkerRegistration(out, cfg)
+	case hub.DurableOutcomeFinishedCleanup, hub.DurableOutcomeRecoveredPending, hub.DurableOutcomeRegistered:
+		printWorkerRegistration(out, cfg, commandOptions.name)
+		if res.Outcome != hub.DurableOutcomeFinishedCleanup {
+			printWorkerNextCommands(out, cfg, commandOptions.configFile, []string{"start", "status"}, nil)
+		}
 		return &workerRegisterResult{
 			Status:    "registered",
 			WorkerID:  res.State.WorkerID,
-			HubURL:    res.State.HubURL,
-			StatePath: cfg.StatePath(),
-		}, nil
-	case hub.DurableOutcomeRecoveredPending, hub.DurableOutcomeRegistered:
-		printWorkerRegistration(out, cfg)
-		printWorkerNextCommands(out, cfg, commandOptions.configFile, []string{"start", "status"}, nil)
-		return &workerRegisterResult{
-			Status:    "registered",
-			WorkerID:  res.State.WorkerID,
+			Name:      commandOptions.name,
 			HubURL:    res.State.HubURL,
 			StatePath: cfg.StatePath(),
 		}, nil
@@ -167,8 +173,11 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	}
 }
 
-func printWorkerRegistration(w io.Writer, cfg *config.Config) {
+func printWorkerRegistration(w io.Writer, cfg *config.Config, name string) {
 	_, _ = fmt.Fprintln(w, "Worker registered.")
+	if name != "" {
+		_, _ = fmt.Fprintf(w, "Worker name: %s\n", name)
+	}
 	_, _ = fmt.Fprintf(w, "Credentials saved to %s\n", cfg.StatePath())
 }
 

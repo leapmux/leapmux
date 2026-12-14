@@ -1256,7 +1256,15 @@ CREATE TABLE provider_option_catalogs (
     updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+-- Singleton table for Worker-local persisted settings (such as display_name).
+CREATE TABLE worker_settings (
+    singleton    INTEGER PRIMARY KEY CHECK (singleton = 1),
+    display_name TEXT NOT NULL DEFAULT '',
+    updated_at   DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 -- +goose Down
+DROP TABLE IF EXISTS worker_settings;
 DROP TABLE IF EXISTS provider_option_catalogs;
 DROP TABLE IF EXISTS artifact_publication_receipts;
 DROP TABLE IF EXISTS artifact_tab_refs;

@@ -60,6 +60,13 @@ export interface BaseTab {
    */
   workspaceId: string
   title?: string | undefined
+  /**
+   * Last-known display label restored from IndexedDB (`KEY_TAB_TITLES`) before
+   * the hosting Worker hydrates live metadata. Used only as a pre-hydration
+   * fallback so live `title`, `ptyTitle`, `filePath`, and `browserTitle` always
+   * take precedence.
+   */
+  cachedTitle?: string | undefined
   hasNotification?: boolean | undefined
   attentionEvent?: TabAttentionEvent | undefined
   position?: string | undefined

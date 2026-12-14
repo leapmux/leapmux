@@ -12,6 +12,7 @@ import (
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/hub"
+	"github.com/leapmux/leapmux/util/validate"
 )
 
 // The one-line descriptions of the credential commands. The worker's command
@@ -35,6 +36,7 @@ type workerRegisterOptions struct {
 	workerCredentialOptions
 	hubURL          string
 	registrationKey string
+	name            string
 }
 
 // workerCredentialOptions holds what every credential command takes besides
@@ -61,6 +63,7 @@ again: it finishes that registration instead of using a second key.`,
 		QuietUnsupported: true,
 		Examples: []cli.Example{
 			{Comment: "Register with the key from the Register worker dialog of the Hub.", Command: "leapmux daemon worker register --hub https://hub.example.com --registration-key KEY"},
+			{Comment: "Register with an explicit display name.", Command: `leapmux daemon worker register --hub https://hub.example.com --registration-key KEY --name "GPU Box"`},
 			{Comment: "Register an instance in a data directory of its own.", Command: "leapmux daemon worker register --hub unix:/run/leapmux/hub.sock --registration-key KEY --data-dir /srv/leapmux-worker"},
 		},
 		Flags: func(fs *pflag.FlagSet) { flags = registerWorkerRegisterFlags(fs) },
@@ -118,12 +121,13 @@ registration usable.`,
 }
 
 // workerRegisterFlags is what the registration of `leapmux daemon worker register`
-// binds: the flags every credential command takes, plus the Hub URL and the
-// registration key.
+// binds: the flags every credential command takes, plus the Hub URL, the
+// registration key, and the optional Worker display name.
 type workerRegisterFlags struct {
 	credential      *workerCredentialFlags
 	hubURL          string
 	registrationKey string
+	name            string
 }
 
 func registerWorkerRegisterFlags(fs *pflag.FlagSet) *workerRegisterFlags {
@@ -132,6 +136,7 @@ func registerWorkerRegisterFlags(fs *pflag.FlagSet) *workerRegisterFlags {
 	cli.MarkRequired(fs, "hub")
 	fs.StringVar(&f.registrationKey, "registration-key", "", "registration key from the Register worker dialog of the Hub")
 	cli.MarkRequired(fs, "registration-key")
+	fs.StringVar(&f.name, "name", "", "worker display name (default: hostname)")
 	f.credential = registerWorkerCredentialFlags(fs, hub.DefaultRegistrationDeadline)
 	return f
 }
@@ -146,6 +151,13 @@ func (f *workerRegisterFlags) load(fs *pflag.FlagSet) (*config.Config, workerReg
 	}
 	if options.registrationKey == "" {
 		return nil, options, cli.Usagef("--registration-key is empty").WithHint("generate a key in the Register worker dialog of the Hub")
+	}
+	if fs.Changed("name") {
+		cleaned := validate.CleanName(f.name)
+		if cleaned == "" {
+			return nil, options, cli.Usagef("--name is empty").WithHint("give a non-empty worker display name or omit --name to use the hostname")
+		}
+		options.name = cleaned
 	}
 	cfg, credentialOptions, err := f.credential.load(fs)
 	if err != nil {

@@ -2017,7 +2017,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 fallbackWorkerId: () => libraryTab()?.workerId,
                 fallbackWorkingDir: () => libraryTab()?.workingDir,
                 isWorkerOnline: opts.branch?.isWorkerKnownOnline,
-                workerNameFn: wId => workerInfoStore.workerInfo(wId)?.name,
+                workerNameFn: wId => workerInfoStore.getName(wId) || undefined,
               })
               const fallbackOpenArtifacts = createOpenArtifactTabsIndex(
                 libraryWorkspaceTabs,

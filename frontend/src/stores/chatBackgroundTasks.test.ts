@@ -603,4 +603,32 @@ describe('childTabBackgroundTasks', () => {
     expect(countActiveBackgroundTasks(tasks)).toBe(0)
     expect(filterBackgroundTasksByKind(tasks, 'subagent')).toEqual(tasks)
   })
+
+  it('uses cachedTitle when an unhydrated child agent tab has no live title', () => {
+    const tasks = childTabBackgroundTasks('parent-1', [
+      {
+        type: TabType.AGENT,
+        id: 'child-cached',
+        parentTabId: 'parent-1',
+        workspaceId: 'workspace',
+        cachedTitle: 'Cached Subagent',
+      },
+      {
+        type: TabType.AGENT,
+        id: 'child-live',
+        parentTabId: 'parent-1',
+        workspaceId: 'workspace',
+        title: 'Live Subagent',
+        cachedTitle: 'Stale Cached Subagent',
+      },
+      {
+        type: TabType.AGENT,
+        id: 'child-untitled',
+        parentTabId: 'parent-1',
+        workspaceId: 'workspace',
+      },
+    ], () => AgentActivityState.IDLE)
+
+    expect(tasks.map(t => t.title)).toEqual(['Cached Subagent', 'Live Subagent', 'Agent'])
+  })
 })

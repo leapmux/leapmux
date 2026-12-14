@@ -38,6 +38,7 @@ const mockUpdate = vi.hoisted(() => vi.fn())
 const mockConnect = vi.hoisted(() => vi.fn())
 const mockGetWorker = vi.hoisted(() => vi.fn())
 const mockRevokeKey = vi.hoisted(() => vi.fn())
+const mockRenameWorker = vi.hoisted(() => vi.fn())
 const unavailableConnectRunner: InternalConnectRunner = () =>
   Promise.reject(new Error('SSH reconnect handler is unavailable.'))
 const mockRetryConnect = vi.fn<InternalConnectRunner>()
@@ -60,6 +61,12 @@ vi.mock('~/api/clients', () => ({
     revokeRegistrationKey: (...a: unknown[]) => mockRevokeKey(...a),
     createRegistrationKey: vi.fn(async () => ({ registrationKey: 'rk-dialog' })),
     extendRegistrationKey: vi.fn(async () => ({})),
+  },
+}))
+
+vi.mock('~/api/workerRpc', () => ({
+  workerSystem: {
+    renameWorker: (...a: unknown[]) => mockRenameWorker(...a),
   },
 }))
 
@@ -157,6 +164,7 @@ beforeEach(() => {
     worker: create(WorkerSchema, { id: 'wrk-42', online: true }),
   })
   mockRevokeKey.mockResolvedValue({})
+  mockRenameWorker.mockResolvedValue({ name: '' })
   mockDiscover.mockResolvedValue({
     hosts: [
       create(SshConfigHostSchema, {
@@ -901,6 +909,47 @@ describe('SshHostDialog', () => {
         }),
       }))
       expect(onSaved).toHaveBeenCalledWith({ gatewayWorkerId: 'gw-2', host: updated })
+      expect(onClose).toHaveBeenCalledOnce()
+    })
+  })
+
+  it('syncs displayName changes to the linked remote Worker when online and not reconnecting', async () => {
+    const existingHost = makeHost({
+      id: 'ssh-linked',
+      target: 'gpu-box',
+      displayName: 'Old GPU',
+      workerId: 'w-gpu',
+      state: SshHostState.CONNECTED,
+    })
+    const updated = makeHost({
+      id: 'ssh-linked',
+      target: 'gpu-box',
+      displayName: 'New GPU',
+      workerId: 'w-gpu',
+      state: SshHostState.CONNECTED,
+    })
+    mockUpdate.mockResolvedValueOnce(updated)
+    mockRenameWorker.mockResolvedValueOnce({ name: 'New GPU' })
+    const onClose = vi.fn()
+
+    render(() => (
+      <SshHostDialog
+        existingHost={{ gatewayWorkerId: 'gw-1', host: existingHost }}
+        gatewayWorkers={SINGLE_GATEWAY}
+        workers={[
+          create(WorkerSchema, { id: 'w-gpu', online: true }),
+        ]}
+        onClose={onClose}
+      />
+    ))
+
+    fireEvent.input(screen.getByTestId('ssh-host-display-name-input'), {
+      target: { value: 'New GPU' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-save'))
+
+    await waitFor(() => {
+      expect(mockRenameWorker).toHaveBeenCalledWith('w-gpu', { name: 'New GPU' })
       expect(onClose).toHaveBeenCalledOnce()
     })
   })

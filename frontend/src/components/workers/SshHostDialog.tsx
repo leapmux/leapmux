@@ -27,6 +27,7 @@ import { LabeledField } from '~/components/common/LabeledField'
 import { PillGroup } from '~/components/common/PillGroup'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Spinner } from '~/components/common/Spinner'
+import { showWarnToast } from '~/components/common/Toast'
 import { openPreferences } from '~/components/shell/UserMenuState'
 import {
   SshBinarySource,
@@ -38,7 +39,9 @@ import {
 import { formatErrorMessage } from '~/lib/errors'
 import { deriveCurrentSshGatewayWorkers, isCurrentLocalWorker, resolveGatewayName } from '~/lib/sshGateways'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
+import { cleanName } from '~/lib/validate'
 import { generateSlug } from '~/lib/wordSlugs'
+import { syncRemoteWorkerName } from '~/lib/workerRename'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, fieldTriggerChevron } from '~/styles/shared.css'
@@ -367,7 +370,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     }
     return {
       target: trimmedTarget,
-      displayName: displayName().trim(),
+      displayName: cleanName(displayName()),
       user: user().trim(),
       port,
       identityFile: identityFile().trim(),
@@ -653,6 +656,29 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
             ? { knownHubWorkerIds: known }
             : {}),
         })
+        const linkedWorkerId = host.workerId || liveEntry?.workerId || ''
+        const previousName = liveEntry?.config?.displayName ?? ''
+        if (disposed || seq !== connectSeq)
+          return
+        if (linkedWorkerId && config.displayName && config.displayName !== previousName && !willReconnect) {
+          const isOnline = props.workers?.some(w => w.id === linkedWorkerId && w.online) ?? false
+          try {
+            await syncRemoteWorkerName({
+              workerId: linkedWorkerId,
+              name: config.displayName,
+              online: isOnline,
+              isCurrent: () => !disposed && seq === connectSeq,
+            })
+          }
+          catch (renameErr) {
+            if (!disposed) {
+              showWarnToast(
+                'SSH host saved, but worker rename failed',
+                formatErrorMessage(renameErr, 'Could not rename remote worker.'),
+              )
+            }
+          }
+        }
       }
       else {
         host = await createSshHost({

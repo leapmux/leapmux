@@ -5331,6 +5331,8 @@ func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEven
 		return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
 	case *leapmuxv1.WorkerPrivateEvent_TabCloseFinished:
 		return callerMaySeeCloseOutcome(caller, event.TabCloseFinished)
+	case *leapmuxv1.WorkerPrivateEvent_WorkerRenamed:
+		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
 	default:
 		return false
 	}

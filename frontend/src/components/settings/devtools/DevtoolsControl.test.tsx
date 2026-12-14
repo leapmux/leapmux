@@ -34,6 +34,7 @@ const [workerMetadata, setWorkerMetadata] = createSignal<Record<string, { name: 
 vi.mock('~/stores/workerInfo.store', () => ({
   workerInfoStore: {
     workerInfo: (id: string) => workerMetadata()[id],
+    getName: (id: string) => workerMetadata()[id]?.name ?? '',
   },
 }))
 

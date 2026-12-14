@@ -885,3 +885,60 @@ func TestEnsureDurableRegistration_InputValidation(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "empty key")
 }
+
+func TestEnsureDurableRegistration_BeforePendingCleanupRetriesIdempotently(t *testing.T) {
+	t.Parallel()
+
+	cfg := &workerconfig.Config{DataDir: t.TempDir()}
+	ep, err := hubtransport.New("https://hub.example")
+	require.NoError(t, err)
+	t.Cleanup(ep.CloseIdleConnections)
+
+	registerCalls := 0
+	hookCalls := 0
+	hookErr := errors.New("db busy")
+
+	opts := DurableRegistrationOptions{
+		Config:                       cfg,
+		Endpoint:                     ep,
+		TargetHubURL:                 "https://hub.example",
+		VerifyPendingAgreesWithState: true,
+		AcquireKey: func(context.Context) (string, error) {
+			return "rk-test", nil
+		},
+		Register: func(_ context.Context, _ *hubtransport.Endpoint, _ RegistrationOptions) (*RegistrationResult, error) {
+			registerCalls++
+			return &RegistrationResult{
+				WorkerID:       "wrk-hook",
+				AuthToken:      "tok-hook",
+				HubAuthorityID: "hub-auth",
+			}, nil
+		},
+		BeforePendingCleanup: func(_ context.Context, st *workerconfig.State, outcome DurableRegistrationOutcome) error {
+			hookCalls++
+			assert.Equal(t, "wrk-hook", st.WorkerID)
+			if hookCalls == 1 {
+				assert.Equal(t, DurableOutcomeRegistered, outcome)
+				return hookErr
+			}
+			assert.Equal(t, DurableOutcomeFinishedCleanup, outcome)
+			return nil
+		},
+	}
+
+	// First run saves credentials, fails in BeforePendingCleanup, and keeps pending-registration.json.
+	_, err = EnsureDurableRegistration(t.Context(), opts)
+	require.ErrorIs(t, err, hookErr)
+	assert.FileExists(t, cfg.StatePath())
+	assert.FileExists(t, cfg.PendingPath())
+	assert.Equal(t, 1, registerCalls)
+
+	// Retry finishes cleanup idempotently without re-registering against the Hub.
+	res, err := EnsureDurableRegistration(t.Context(), opts)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, DurableOutcomeFinishedCleanup, res.Outcome)
+	assert.Equal(t, 1, registerCalls)
+	assert.Equal(t, 2, hookCalls)
+	assert.NoFileExists(t, cfg.PendingPath())
+}

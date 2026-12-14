@@ -25,6 +25,7 @@ import { openWorkerPrivateEventStream } from '~/lib/workerPrivateEvents'
 import { createWorkerRetryWaits } from '~/lib/workerRetryWaits'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { tabPayloadMetadata } from '~/stores/tabMetadata.store'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 
 /**
  * Open one `WatchWorkerPrivateEvents` subscription per WORKER that hosts a tab
@@ -386,6 +387,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           else if (!streamEntry.departedWhileOpen) {
             streamEntry.bufferedSshHosts = hosts
           }
+        },
+        onWorkerRenamed: (evt) => {
+          if (isCurrent() && evt.name)
+            workerInfoStore.applyRenamed(workerId, evt.name)
         },
         onTabStatusChanged: (evt) => {
           // A clear applies to any tab: dropping a status is never wrong.

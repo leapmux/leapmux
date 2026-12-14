@@ -36,6 +36,11 @@ service WorkerSystemService {
   rpc DiffWorkerSkills(DiffWorkerSkillsRequest) returns (DiffWorkerSkillsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
   }
+  // Persist a new display name for this Worker and broadcast WorkerRenamed to
+  // connected clients of the owner.
+  rpc RenameWorker(RenameWorkerRequest) returns (RenameWorkerResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
 }
 
 message PingRequest {}
@@ -45,7 +50,7 @@ message PingResponse {}
 message GetWorkerSystemInfoRequest {}
 
 message GetWorkerSystemInfoResponse {
-  string name = 1;     // Worker display name (from LEAPMUX_WORKER_NAME, defaults to hostname)
+  string name = 1;     // Worker display name (persisted name, LEAPMUX_WORKER_NAME / --name, or hostname)
   string os = 2;
   string arch = 3;
   string home_dir = 4;
@@ -54,6 +59,15 @@ message GetWorkerSystemInfoResponse {
   bool ssh_hosts_enabled = 6;
   // Whether an OpenSSH client executable was found on PATH at probe time.
   bool ssh_available = 7;
+}
+
+message RenameWorkerRequest {
+  string name = 1;
+}
+
+message RenameWorkerResponse {
+  // The cleaned display name persisted by the Worker.
+  string name = 1;
 }
 
 message GetBrowserAvailabilityRequest {}

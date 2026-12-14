@@ -24,13 +24,14 @@ export function browserActorLabel(tab: Tab | undefined): string | undefined {
   switch (tab.type) {
     case TabType.AGENT: {
       const provider = agentProviderLabel(tab.agentProvider)
-      return tab.title
-        ? `${provider} · ${tab.title}`
+      const label = tab.title || tab.cachedTitle
+      return label
+        ? `${provider} · ${label}`
         : provider
     }
     case TabType.TERMINAL:
       // With no title of either kind, the display label is "Terminal" itself.
-      return tab.title || tab.ptyTitle
+      return tab.title || tab.ptyTitle || tab.cachedTitle
         ? `Terminal · ${tabDisplayLabel(tab)}`
         : 'Terminal'
     default:

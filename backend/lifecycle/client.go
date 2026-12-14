@@ -307,15 +307,32 @@ func RequestStop(ctx context.Context, record RuntimeRecord) (StopResponse, error
 	return client.RequestStop(ctx, StopRequest{InstanceID: record.InstanceID, AttemptID: record.AttemptID})
 }
 
+// ReconnectOptions configures an authenticated /v1/reconnect request.
+type ReconnectOptions struct {
+	// DisplayName, when non-empty, updates the running Worker's persisted and
+	// in-memory display name before waking the Hub reconnect loop.
+	DisplayName string
+}
+
 // RequestReconnect asks a running Worker instance to wake its Hub reconnect
 // loop immediately.
 func RequestReconnect(ctx context.Context, record RuntimeRecord) (ReconnectResponse, error) {
+	return RequestReconnectWithOptions(ctx, record, ReconnectOptions{})
+}
+
+// RequestReconnectWithOptions asks a running Worker instance to apply opts and
+// wake its Hub reconnect loop immediately.
+func RequestReconnectWithOptions(ctx context.Context, record RuntimeRecord, opts ReconnectOptions) (ReconnectResponse, error) {
 	client, err := openControlClientForRecord(record)
 	if err != nil {
 		return ReconnectResponse{}, err
 	}
 	defer client.http.CloseIdleConnections()
-	return client.RequestReconnect(ctx, ReconnectRequest{InstanceID: record.InstanceID, AttemptID: record.AttemptID})
+	return client.RequestReconnect(ctx, ReconnectRequest{
+		InstanceID:  record.InstanceID,
+		AttemptID:   record.AttemptID,
+		DisplayName: opts.DisplayName,
+	})
 }
 
 // WaitForRuntimeRelease waits until no process holds the runtime lock of

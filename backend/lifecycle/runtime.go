@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -45,15 +46,17 @@ type Runtime struct {
 
 	// state is the live view the control endpoint serves. The mode
 	// runtime reports transitions through SetReadiness and friends.
-	stateMu      sync.Mutex
-	state        liveState
-	stopOnce     sync.Once
-	stopCh       chan struct{}
-	reconnectCh  chan struct{}
-	readyOnce    sync.Once
-	readyCh      chan struct{}
-	shutdownOnce sync.Once
-	shutdownErr  error
+	stateMu            sync.Mutex
+	state              liveState
+	stopOnce           sync.Once
+	stopCh             chan struct{}
+	reconnectCh        chan struct{}
+	displayNameMu      sync.RWMutex
+	displayNameHandler func(context.Context, string) error
+	readyOnce          sync.Once
+	readyCh            chan struct{}
+	shutdownOnce       sync.Once
+	shutdownErr        error
 }
 
 // liveState is the mutable half of the control snapshot.
@@ -403,6 +406,29 @@ func (r *Runtime) RequestReconnect() bool {
 // ReconnectSignal returns the channel signalled by authenticated /v1/reconnect
 // control requests on Worker runtimes (nil for non-worker roles).
 func (r *Runtime) ReconnectSignal() <-chan struct{} { return r.reconnectCh }
+
+// SetDisplayNameHandler binds (or clears when nil) the callback that persists
+// and applies an updated display name sent on /v1/reconnect.
+func (r *Runtime) SetDisplayNameHandler(fn func(context.Context, string) error) {
+	r.displayNameMu.Lock()
+	r.displayNameHandler = fn
+	r.displayNameMu.Unlock()
+}
+
+// ApplyDisplayName delegates an optional display_name from /v1/reconnect to the
+// running Worker service.
+func (r *Runtime) ApplyDisplayName(ctx context.Context, name string) error {
+	if r.StopRequested() {
+		return ErrInstanceStopping
+	}
+	r.displayNameMu.RLock()
+	fn := r.displayNameHandler
+	r.displayNameMu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(ctx, name)
+}
 
 // Finish records the process outcome and releases runtime resources.
 // The caller retains the original cause; Finish returns cleanup failures.

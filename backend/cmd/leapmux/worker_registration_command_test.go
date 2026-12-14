@@ -68,10 +68,10 @@ func TestWorkerCredentialCommandsRefuseOtherFlags(t *testing.T) {
 		args    []string
 		flag    string
 	}{
-		{"register", []string{"--hub", "https://hub.example", "--registration-key", "key", "--name", "box"}, "--name"},
 		{"register", []string{"--hub", "https://hub.example", "--registration-key", "key", "--log-level", "debug"}, "--log-level"},
 		{"deregister", []string{"--hub", "https://hub.example"}, "--hub"},
 		{"deregister", []string{"--registration-key", "key"}, "--registration-key"},
+		{"deregister", []string{"--name", "box"}, "--name"},
 		{"deregister", []string{"--agent-startup-timeout", "1m"}, "--agent-startup-timeout"},
 	} {
 		t.Run(tc.command+" "+tc.flag, func(t *testing.T) {
@@ -126,8 +126,8 @@ func TestWorkerCredentialCommandHelp(t *testing.T) {
 		{
 			command: "register",
 			summary: workerRegisterSummary,
-			present: []string{"--hub string", "--registration-key string", "--timeout duration", "--data-dir string", "--config string", "(required)"},
-			absent:  []string{"--name ", "--log-level ", "--agent-startup-timeout ", "--db-max-conns ", "127.0.0.1:4327", "first run"},
+			present: []string{"--hub string", "--registration-key string", "--name string", "--timeout duration", "--data-dir string", "--config string", "(required)"},
+			absent:  []string{"--log-level ", "--agent-startup-timeout ", "--db-max-conns ", "127.0.0.1:4327", "first run"},
 		},
 		{
 			command: "deregister",

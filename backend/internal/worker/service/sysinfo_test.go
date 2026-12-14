@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -244,4 +246,130 @@ func TestBrowserAvailabilityPassesOneDeadlineAndCancellationToTheProbe(t *testin
 	testutil.Receive(t, done, "canceled availability request")
 	assert.ErrorIs(t, probeCtx.Err(), context.Canceled)
 	requireRejection(t, writer, codes.Canceled)
+}
+
+func TestRenameWorkerPersistsUpdatesSysInfoAndBroadcasts(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t)
+	owner := svc.RegisteredBy()
+
+	// Subscribe to WatchWorkerPrivateEvents before renaming.
+	subCtx, cancelSub := context.WithCancel(t.Context())
+	defer cancelSub()
+	events := make(chan *leapmuxv1.WorkerPrivateEvent, 4)
+	subDone := make(chan error, 1)
+	go func() {
+		subDone <- svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil, nil, func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+			events <- evt
+			return nil
+		})
+	}()
+	require.Eventually(t, func() bool {
+		return svc.PrivateEvents.HasSubscribers(owner)
+	}, 2*time.Second, 5*time.Millisecond)
+
+	renameWriter := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{
+		Name: "  GPU   Box\n",
+	}, renameWriter)
+	require.Empty(t, renameWriter.errors)
+	require.Len(t, renameWriter.responses, 1)
+
+	var renameResp leapmuxv1.RenameWorkerResponse
+	require.NoError(t, proto.Unmarshal(renameWriter.responses[0].GetPayload(), &renameResp))
+	assert.Equal(t, "GPU Box", renameResp.GetName())
+
+	persisted, err := svc.Queries.GetWorkerDisplayName(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "GPU Box", persisted)
+
+	infoWriter := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, infoWriter)
+	require.Empty(t, infoWriter.errors)
+	require.Len(t, infoWriter.responses, 1)
+
+	var infoResp leapmuxv1.GetWorkerSystemInfoResponse
+	require.NoError(t, proto.Unmarshal(infoWriter.responses[0].GetPayload(), &infoResp))
+	assert.Equal(t, "GPU Box", infoResp.GetName())
+
+	evt := testutil.Receive(t, events, "WorkerRenamed private event")
+	require.NotNil(t, evt.GetWorkerRenamed())
+	assert.Equal(t, "GPU Box", evt.GetWorkerRenamed().GetName())
+
+	cancelSub()
+	require.NoError(t, testutil.Receive(t, subDone, "private event subscription exit"))
+}
+
+func TestRenameWorkerRejectsEmptyOrControlOnlyName(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		label string
+		name  string
+	}{
+		{"empty", ""},
+		{"whitespace", "   \t\n  "},
+		{"control only", "\x00\x01\u200B"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
+			svc, d, w := setupTestService(t)
+			initial := svc.DisplayName()
+
+			dispatch(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{
+				Name: tc.name,
+			}, w)
+			requireRejection(t, w, codes.InvalidArgument)
+			assert.Equal(t, initial, svc.DisplayName())
+		})
+	}
+}
+
+func TestRenameWorkerReturnsFailedPreconditionWithoutDB(t *testing.T) {
+	t.Parallel()
+
+	svc, d, w := setupTestService(t)
+	svc.Queries = nil
+
+	dispatch(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{
+		Name: "New Box",
+	}, w)
+	requireRejection(t, w, codes.FailedPrecondition)
+}
+
+func TestRenameWorkerConcurrentCallsStayConsistent(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t)
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			w := newTestWriter()
+			dispatch(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{
+				Name: fmt.Sprintf("Box %d", idx),
+			}, w)
+			assert.Empty(t, w.errors)
+		}(i)
+	}
+	wg.Wait()
+
+	persisted, err := svc.Queries.GetWorkerDisplayName(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, persisted, svc.DisplayName())
+}
+
+func TestRenameWorkerReturnsCanceledWhenContextCanceled(t *testing.T) {
+	t.Parallel()
+
+	_, d, w := setupTestService(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	dispatchWithContext(d, ctx, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{
+		Name: "Canceled Box",
+	}, w)
+	requireRejection(t, w, codes.Canceled)
 }

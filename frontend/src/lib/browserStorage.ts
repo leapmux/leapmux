@@ -142,6 +142,10 @@ export const PREFIX_CRDT_OUTBOX_BATCH = 'crdt-outbox-batch:'
 export const PREFIX_LAUNCH_DIRECTORY = 'launch-directory:'
 /** Per-tab MRU stamp map (`Record<tabId, number>`), single blob. See tabMetadata.store. */
 export const KEY_TAB_MRU = 'tab-mru'
+/** Per-tab display title cache (`Record<tabId, string>`), single blob. See tabMetadata.store. */
+export const KEY_TAB_TITLES = 'tab-titles'
+/** Per-Worker display name cache (`Record<workerId, string>`), single blob. See workerInfo.store. */
+export const KEY_WORKER_NAMES = 'worker-names'
 /** Persisted local draft tabs snapshot per account. See draftTabs.persistence. */
 export const KEY_DRAFT_TABS = 'draft-tabs'
 
@@ -411,6 +415,23 @@ export const LOCAL_KEY_SPECS = {
   // Per-tab MRU stamp map. Stored in IndexedDB (sync tier) so tab recency
   // survives closing/reopening browser tabs and Desktop app restarts.
   [KEY_TAB_MRU]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  // Per-tab display title cache. Stored in IndexedDB (sync tier, account-scoped)
+  // so tabs render their last-known title on frame 0 and while their Worker is
+  // offline, until live Worker metadata hydrates.
+  [KEY_TAB_TITLES]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  // Per-Worker display name cache. Stored in IndexedDB (sync tier, account-scoped)
+  // so Worker rows and pickers render names on frame 0 and while offline.
+  [KEY_WORKER_NAMES]: {
     match: 'exact',
     scope: 'account',
     ttlMs: 30 * DAY_MS,

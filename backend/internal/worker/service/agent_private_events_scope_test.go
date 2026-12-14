@@ -245,6 +245,9 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 				Outcome: &leapmuxv1.TabCloseOutcome{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED},
 			},
 		}},
+		"worker_renamed": {Event: &leapmuxv1.WorkerPrivateEvent_WorkerRenamed{
+			WorkerRenamed: &leapmuxv1.WorkerRenamed{Name: "GPU Box"},
+		}},
 	}
 	owner := userid.MustNew("u1")
 	callers := map[string]channel.Caller{

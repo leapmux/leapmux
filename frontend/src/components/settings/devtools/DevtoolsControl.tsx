@@ -53,7 +53,11 @@ function machinePresentation(machine: SetupMachine): SetupMachine {
   const identity = [machine.status?.account, hostname].filter(Boolean).join('@')
   const name = machine.route === 'desktop'
     ? machine.label
-    : info?.name.trim() || machine.workerName
+    : info?.name.trim()
+      || (machine.workerId
+        ? workerInfoStore.getName(machine.workerId).trim()
+        : '')
+      || machine.workerName
   const label = [
     name === hostname
       ? undefined

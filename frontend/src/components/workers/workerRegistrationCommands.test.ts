@@ -231,6 +231,45 @@ describe('workerRegistrationCommands', () => {
     expect(workerRegistrationCommands({ hubUrl: '', registrationKey: 'k', shell: 'posix' })).toBeNull()
     expect(workerRegistrationCommands({ hubUrl: 'https://hub.example', registrationKey: '', shell: 'posix' })).toBeNull()
   })
+
+  it('appends a quoted --name flag for both POSIX and PowerShell when workerName is set', () => {
+    const posix = workerRegistrationCommands({
+      hubUrl: 'https://hub.example',
+      registrationKey: 'KEY',
+      shell: 'posix',
+      workerName: `  Alice's GPU Box  `,
+    })
+    expect(posix?.register).toBe(
+      `leapmux daemon worker register --hub 'https://hub.example' --registration-key 'KEY' --name 'Alice'\\''s GPU Box'`,
+    )
+
+    const ps = workerRegistrationCommands({
+      hubUrl: 'https://hub.example',
+      registrationKey: 'KEY',
+      shell: 'powershell',
+      workerName: `Alice's "GPU" Box`,
+    })
+    expect(ps?.register).toContain(`--name "Alice''s \\"GPU\\" Box"`)
+
+    const blank = workerRegistrationCommands({
+      hubUrl: 'https://hub.example',
+      registrationKey: 'KEY',
+      shell: 'posix',
+      workerName: '   ',
+    })
+    expect(blank?.register).not.toContain('--name')
+  })
+
+  it('rejects prohibited control characters in workerName', () => {
+    for (const shell of ['posix', 'powershell'] as const) {
+      expect(workerRegistrationCommands({
+        hubUrl: 'https://hub.example',
+        registrationKey: 'KEY',
+        shell,
+        workerName: 'bad\nname',
+      })).toBeNull()
+    }
+  })
 })
 
 describe('cliAuthLoginCommand', () => {

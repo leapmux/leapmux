@@ -73,6 +73,8 @@ type fakeGatewayWorker struct {
 	disconnectCalls     int
 	deleteCalls         int
 	testCalls           int
+	renameCalls         int
+	lastRenameName      string
 	lastTrustWrite      bool
 	lastTrustExpectedFP string
 }
@@ -99,6 +101,22 @@ func (gw *fakeGatewayWorker) buildDispatcherWithSysInfo(onSysInfo func(ctx conte
 				info = &leapmuxv1.GetWorkerSystemInfoResponse{Build: version.BuildInfoProto()}
 			}
 			writeProtoResponse(w, info)
+		})
+	d.Handle(leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, channel.Registration{},
+		func(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+			var in leapmuxv1.RenameWorkerRequest
+			if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+				_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+				return
+			}
+			gw.mu.Lock()
+			gw.renameCalls++
+			gw.lastRenameName = in.GetName()
+			if gw.info != nil {
+				gw.info.Name = in.GetName()
+			}
+			gw.mu.Unlock()
+			writeProtoResponse(w, &leapmuxv1.RenameWorkerResponse{Name: in.GetName()})
 		})
 	d.Handle(leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, channel.Registration{},
 		func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {

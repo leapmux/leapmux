@@ -4,6 +4,7 @@ import type { LocalWorkerStatus } from '~/api/platformBridge'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
+import type { WorkerRenameTarget } from '~/components/workers/WorkerSectionContent'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { OpenRegisterWorkerOptions, WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
@@ -15,6 +16,7 @@ import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platfo
 import {
   deleteSshHost,
   disconnectSshHost,
+  updateSshHost,
 } from '~/api/sshHosts'
 import { channelManager, setConfirmKeyPin } from '~/api/workerRpc'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
@@ -34,7 +36,9 @@ import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import { listAllWorkers } from '~/lib/listAllWorkers'
 import { createLogger } from '~/lib/logger'
-import { deriveCurrentSshGatewayWorkers } from '~/lib/sshGateways'
+import { deriveCurrentSshGatewayWorkers, isCurrentLocalWorker } from '~/lib/sshGateways'
+import { cleanName } from '~/lib/validate'
+import { syncRemoteWorkerName } from '~/lib/workerRename'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -97,6 +101,7 @@ export interface WorkerSection {
   tunnelStore: ReturnType<typeof createTunnelStore>
   openAddTunnel: (target: AddTunnelTarget) => void
   openWorkerSettings: (worker: Worker) => void
+  renameWorker: (target: WorkerRenameTarget) => Promise<void>
   openRegisterWorker: (opts?: OpenRegisterWorkerOptions) => void
   sshHostActions: SshHostActions
   Dialogs: Component
@@ -178,8 +183,10 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       setOfflineGatewayLinks(links)
       setWorkers(stable)
     })
-    for (const w of returned)
+    for (const w of returned) {
       opts.wakeWorkerStreams(w.id)
+      void workerInfoStore.fetchWorkerInfo(w.id, { force: true })
+    }
   }
 
   async function fetchWorkers(capturedScope: WorkerTrustScope): Promise<string | null> {
@@ -191,6 +198,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         return null
       const stable = workerIdentity.stabilize(fetched)
       untrack(() => acceptPresence(stable))
+      workerInfoStore.pruneNames(new Set(stable.map(w => w.id)))
       setWorkersError(null)
       setWorkersLoaded(true)
       for (const w of stable) {
@@ -508,6 +516,97 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     setShowRegisterWorker(true)
   }
 
+  async function renameWorker(target: WorkerRenameTarget): Promise<void> {
+    const cleaned = cleanName(target.name)
+    if (!cleaned)
+      return
+    const scope = opts.workerTrustScope()
+    const isCurrent = () => isScopeLive(scope)
+    const currentWorkers = workers()
+    const updateSshDisplayName = async (sshHost: ManagedSshHost, displayName: string) => {
+      const existingCfg = sshHost.host.config
+      if (!existingCfg)
+        throw new Error('SSH host configuration is missing.')
+      await updateSshHost({
+        gatewayWorkerId: sshHost.gatewayWorkerId,
+        id: sshHost.host.id,
+        config: {
+          ...existingCfg,
+          displayName,
+        },
+        connectNow: false,
+        isLocalGateway: isCurrentLocalWorker(currentWorkers, sshHost.gatewayWorkerId),
+      })
+    }
+
+    const updateSiblingSshHosts = async (primary: ManagedSshHost | undefined, workerId: string, displayName: string) => {
+      const siblings = sshHostsStore.hosts().filter(entry =>
+        entry.host.workerId === workerId
+        && (primary === undefined || entry.gatewayWorkerId !== primary.gatewayWorkerId || entry.host.id !== primary.host.id),
+      )
+      if (siblings.length === 0)
+        return
+      const failures: unknown[] = []
+      await Promise.all(siblings.map(async (entry) => {
+        try {
+          await updateSshDisplayName(entry, displayName)
+        }
+        catch (err) {
+          failures.push(err)
+        }
+      }))
+      if (failures.length > 0 && isCurrent()) {
+        showWarnToast(
+          'Renamed worker, but some SSH gateway copies did not update',
+          formatErrorMessage(failures[0], 'Could not update all linked SSH gateway entries.'),
+        )
+      }
+    }
+
+    try {
+      if (target.kind === 'sshHost') {
+        await updateSshDisplayName(target.sshHost, cleaned)
+        return
+      }
+      if (target.sshHost) {
+        if (target.worker.online) {
+          // Rename the remote Worker before mutating SSH host metadata so a
+          // rejected or failed remote RPC never leaves the sidebar row ahead.
+          const finalName = await syncRemoteWorkerName({
+            workerId: target.worker.id,
+            name: cleaned,
+            online: true,
+            isCurrent,
+          })
+          const appliedName = finalName || cleaned
+          await updateSshDisplayName(target.sshHost, appliedName)
+          await updateSiblingSshHosts(target.sshHost, target.worker.id, appliedName)
+          return
+        }
+        await updateSshDisplayName(target.sshHost, cleaned)
+        await syncRemoteWorkerName({
+          workerId: target.worker.id,
+          name: cleaned,
+          online: false,
+          isCurrent,
+        })
+        await updateSiblingSshHosts(target.sshHost, target.worker.id, cleaned)
+        return
+      }
+      const finalName = await syncRemoteWorkerName({
+        workerId: target.worker.id,
+        name: cleaned,
+        online: true,
+        isCurrent,
+      })
+      await updateSiblingSshHosts(undefined, target.worker.id, finalName || cleaned)
+    }
+    catch (err) {
+      if (isCurrent())
+        showWarnToast('Failed to rename worker', formatErrorMessage(err, 'Could not rename worker.'))
+    }
+  }
+
   function openConnectSsh(): void {
     setShowRegisterWorker(false)
     setRegisterReturnToSsh(false)
@@ -543,6 +642,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
             // outlive the deregistration, so it should too.
             onDeregistered={() => {
               const id = target().id
+              workerInfoStore.removeName(id)
               setWorkers(prev => prev.filter(w => w.id !== id))
               setDeregisterTarget(null)
             }}
@@ -666,6 +766,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         setAddTunnelTarget(target)
     },
     openWorkerSettings: setDeregisterTarget,
+    renameWorker,
     openRegisterWorker,
     sshHostActions: {
       onOpenConnect: openConnectSsh,

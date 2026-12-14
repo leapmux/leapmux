@@ -20,6 +20,7 @@ import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
 import { hasDiffStats, repoGitView } from '~/stores/repoGit'
 import { isSubagentTab, tabKey } from '~/stores/tab.helpers'
 import { isAgentTab, isBrowserTab, isFileTab, isTerminalTab } from '~/stores/tab.types'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import {
   branchKey,
   checkoutPlaceKey,
@@ -135,6 +136,7 @@ export function tabBuildKey(t: Tab, store: RepoGitStore): string {
 export interface WorkerProjectionEntry {
   id: string
   info: WorkerInfo | null
+  cachedName?: string | undefined
 }
 
 /**
@@ -154,6 +156,8 @@ export function workerProjectionsEqual(
       return false
     if (x.id !== y.id)
       return false
+    if (x.cachedName !== y.cachedName)
+      return false
     if (x.info === y.info)
       continue
     if (!x.info || !y.info)
@@ -162,6 +166,21 @@ export function workerProjectionsEqual(
       return false
   }
   return true
+}
+
+function resolveWorkerDisplayName(
+  workerId: string,
+  workerInfoFn?: (id: string) => WorkerInfo | null,
+): string {
+  const fromInfo = workerInfoFn?.(workerId)?.name
+  if (fromInfo)
+    return fromInfo
+  if (workerInfoFn === workerInfoStore.workerInfo) {
+    const cached = workerInfoStore.getName(workerId)
+    if (cached)
+      return cached
+  }
+  return workerId
 }
 
 // --- Tree & Place types ---
@@ -454,7 +473,7 @@ export function childContextFor(
     ? workerInfoFn?.(tabWorker)
     : null
   const workerLabel = workerDiffers
-    ? (info?.name || tabWorker)
+    ? resolveWorkerDisplayName(tabWorker, workerInfoFn)
     : ''
 
   const tabGit = repoGitView(tab, store)
@@ -575,7 +594,7 @@ export function buildTree(
         kind: 'scratch',
         key,
         workerId,
-        displayLabel: `Scratch · ${workerInfoFn?.(workerId)?.name || workerId}`,
+        displayLabel: `Scratch · ${resolveWorkerDisplayName(workerId, workerInfoFn)}`,
         nodes: [],
       }
       group.nodes.push(root)
@@ -771,8 +790,8 @@ export function buildTree(
         if (bc !== 0)
           return bc
       }
-      const aw = workerInfoFn?.(a.workerId)?.name ?? a.workerId
-      const bw = workerInfoFn?.(b.workerId)?.name ?? b.workerId
+      const aw = resolveWorkerDisplayName(a.workerId, workerInfoFn)
+      const bw = resolveWorkerDisplayName(b.workerId, workerInfoFn)
       const wc = aw.localeCompare(bw)
       if (wc !== 0)
         return wc
@@ -801,7 +820,7 @@ export function buildTree(
       const baseDisplay = formatCheckoutLabel(shortRepo, c.branchName)
       const suffixes: string[] = []
       if (workerCount > 1)
-        suffixes.push(info?.name || c.workerId)
+        suffixes.push(resolveWorkerDisplayName(c.workerId, workerInfoFn))
       if (toplevelSuffix)
         suffixes.push(toplevelSuffix)
       const displayLabel = suffixes.length > 0
@@ -865,7 +884,7 @@ export function buildTree(
     .map(({ raw, info, baseLabel }) => {
       const workerCount = dirLabelWorkers.get(baseLabel)?.size ?? 1
       const workerLabel = workerCount > 1
-        ? (info?.name || raw.workerId)
+        ? resolveWorkerDisplayName(raw.workerId, workerInfoFn)
         : ''
       const displayLabel = workerLabel
         ? `${baseLabel} (${workerLabel})`
@@ -917,7 +936,7 @@ export function buildTree(
   ]
     .map((p) => {
       const workerName = p.workerId
-        ? (workerInfoFn?.(p.workerId)?.name || p.workerId)
+        ? resolveWorkerDisplayName(p.workerId, workerInfoFn)
         : ''
       const displayLabel = p.offline
         ? (workerName

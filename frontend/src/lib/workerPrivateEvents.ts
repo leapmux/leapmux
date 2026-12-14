@@ -127,6 +127,8 @@ interface OpenStreamOpts {
    * CRUD or status change.
    */
   onSshHostsChanged?: (hosts: SshHost[]) => void
+  /** The Worker's display name changed via `RenameWorker`. Live-only. */
+  onWorkerRenamed?: (evt: { name: string }) => void
   /**
    * A close that a client requested with a close_id ended. Fires for each live
    * outcome, and during the bootstrap replay for every outcome that the Worker
@@ -307,6 +309,10 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts) {
                 }
                 case 'sshHostsChanged': {
                   opts.onSshHostsChanged?.(evt.event.value.hosts)
+                  break
+                }
+                case 'workerRenamed': {
+                  opts.onWorkerRenamed?.({ name: evt.event.value.name })
                   break
                 }
                 case 'tabCloseFinished': {

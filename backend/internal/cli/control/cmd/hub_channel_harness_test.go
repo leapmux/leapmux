@@ -182,6 +182,7 @@ var harnessWorkerProcedures = []string{
 	leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure,
 	leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure,
 	leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure,
+	leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure,
 }
 
 // harnessDispatcher answers the Ping that tunnel.OpenChannel sends to verify a

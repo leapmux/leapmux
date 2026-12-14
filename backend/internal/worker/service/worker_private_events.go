@@ -295,6 +295,16 @@ func sshHostsChangedEvent(hosts []*leapmuxv1.SshHost) *leapmuxv1.WorkerPrivateEv
 	}
 }
 
+// PublishWorkerRenamed broadcasts a live WorkerRenamed event to owner's
+// subscribers when this Worker's display name changes.
+func (b *PrivateEventsBus) PublishWorkerRenamed(owner userid.UserID, name string) {
+	b.publish(owner, &leapmuxv1.WorkerPrivateEvent{
+		Event: &leapmuxv1.WorkerPrivateEvent_WorkerRenamed{
+			WorkerRenamed: &leapmuxv1.WorkerRenamed{Name: name},
+		},
+	})
+}
+
 // SnapshotAndSubscribe registers the subscriber under the bus mutex, takes the
 // snapshot after releasing it, then streams that snapshot before any live event.
 // This is the bootstrap-replay pattern the CRDT plan requires for
