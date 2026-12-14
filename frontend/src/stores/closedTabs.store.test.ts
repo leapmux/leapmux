@@ -95,72 +95,48 @@ describe('createClosedTabStore', () => {
     expect(store.peek('ws-1')?.id).toBe(e2.id)
 
     const popped1 = store.pop('ws-1')
-    expect(popped1?.entry.id).toBe(e2.id)
+    expect(popped1?.id).toBe(e2.id)
     expect(store.count('ws-1')).toBe(1)
     expect(store.count('ws-2')).toBe(1)
 
     const popped2 = store.pop('ws-1')
-    expect(popped2?.entry.id).toBe(e1.id)
+    expect(popped2?.id).toBe(e1.id)
     expect(store.hasClosedTabs('ws-1')).toBe(false)
     expect(store.workspaceIds()).toEqual(['ws-2'])
     expect(store.peek('ws-2')?.id).toBe(eOther.id)
   })
 
-  it('caps each workspace at 20 entries on push and pushBack and evicts draft attachments', () => {
+  it('caps each workspace at 20 entries on push and pushBack and retains colocated draft attachments only on surviving entries', () => {
     const store = createClosedTabStore()
-    const draftIds: string[] = []
     for (let i = 0; i < 25; i++) {
-      if (i < 5) {
-        const draft = makeDraft('ws-1', `Prompt ${i}`, `draft-${i}`)
-        draftIds.push(draft.id)
-        store.push({
-          id: `entry-${i}`,
-          workspaceId: 'ws-1',
-          label: `Draft ${i}`,
-          items: [
-            { kind: 'draft', label: `Draft ${i}`, draft },
-          ],
-          attachments: new Map([
-            [
-              draft.id,
-              [
-                makeAttachment(`att-${i}`),
-              ],
+      const draft = makeDraft('ws-1', `Prompt ${i}`, `draft-${i}`)
+      store.push({
+        id: `entry-${i}`,
+        workspaceId: 'ws-1',
+        label: `Draft ${i}`,
+        items: [
+          {
+            kind: 'draft',
+            label: `Draft ${i}`,
+            draft,
+            attachments: [
+              makeAttachment(`att-${i}`),
             ],
-          ]),
-        })
-      }
-      else {
-        const draft = makeDraft('ws-1', `Prompt ${i}`, `draft-${i}`)
-        draftIds.push(draft.id)
-        store.push({
-          id: `entry-${i}`,
-          workspaceId: 'ws-1',
-          label: `Draft ${i}`,
-          items: [
-            { kind: 'draft', label: `Draft ${i}`, draft },
-          ],
-          attachments: new Map([
-            [
-              draft.id,
-              [
-                makeAttachment(`att-${i}`),
-              ],
-            ],
-          ]),
-        })
-      }
+          },
+        ],
+      })
     }
 
     expect(store.count('ws-1')).toBe(MAX_CLOSED_TABS_PER_WORKSPACE)
     expect(store.forWorkspace('ws-1').map(e => e.id)).toEqual(
       Array.from({ length: 20 }, (_, i) => `entry-${i + 5}`),
     )
-    for (let i = 0; i < 5; i++)
-      expect(store.attachmentsForDraft(draftIds[i]!)).toBeUndefined()
-    expect(store.attachmentsForDraft('draft-5')).toHaveLength(1)
+    const survivingFirst = store.forWorkspace('ws-1')[0]!.items[0]!
+    expect(survivingFirst.kind === 'draft'
+      ? survivingFirst.attachments
+      : undefined).toHaveLength(1)
 
-    // Pushing back onto a full 20-entry stack evicts the oldest remaining entry (`entry-5`) and its attachments.
+    // Pushing back onto a full 20-entry stack evicts the oldest remaining entry (`entry-5`).
     const extraDraft = makeDraft('ws-1', 'Retry', 'draft-retry')
     store.pushBack({
       id: 'entry-retry',
@@ -168,22 +144,24 @@ describe('createClosedTabStore', () => {
       closedAt: Date.now(),
       label: 'Retry',
       items: [
-        { kind: 'draft', label: 'Retry', draft: extraDraft },
+        {
+          kind: 'draft',
+          label: 'Retry',
+          draft: extraDraft,
+          attachments: [
+            makeAttachment('att-retry'),
+          ],
+        },
       ],
-    }, new Map([
-      [
-        extraDraft.id,
-        [
-          makeAttachment('att-retry'),
-        ],
-      ],
-    ]))
+    })
 
     expect(store.count('ws-1')).toBe(MAX_CLOSED_TABS_PER_WORKSPACE)
     expect(store.forWorkspace('ws-1')[0]?.id).toBe('entry-6')
+    const topItem = store.peek('ws-1')?.items[0]
     expect(store.peek('ws-1')?.id).toBe('entry-retry')
-    expect(store.attachmentsForDraft('draft-5')).toBeUndefined()
-    expect(store.attachmentsForDraft('draft-retry')).toHaveLength(1)
+    expect(topItem?.kind === 'draft'
+      ? topItem.attachments
+      : undefined).toHaveLength(1)
   })
 
   it('removes a middle entry by ID and restores an entry to top via pushBack', () => {
@@ -209,10 +187,10 @@ describe('createClosedTabStore', () => {
     }
 
     const removed = store.removeById('ws-1', 'e2')
-    expect(removed?.entry.id).toBe('e2')
+    expect(removed?.id).toBe('e2')
     expect(store.forWorkspace('ws-1').map(e => e.id)).toEqual(['e1', 'e3'])
 
-    store.pushBack(removed!.entry, removed!.attachments)
+    store.pushBack(removed!)
     expect(store.forWorkspace('ws-1').map(e => e.id)).toEqual(['e1', 'e3', 'e2'])
     expect(store.peek('ws-1')?.id).toBe('e2')
   })
@@ -226,44 +204,43 @@ describe('createClosedTabStore', () => {
       workspaceId: 'ws-1',
       label: 'One',
       items: [
-        { kind: 'draft', label: 'One', draft: d1 },
-      ],
-      attachments: new Map([
-        [
-          d1.id,
-          [
+        {
+          kind: 'draft',
+          label: 'One',
+          draft: d1,
+          attachments: [
             makeAttachment('a1'),
           ],
-        ],
-      ]),
+        },
+      ],
     })
     store.push({
       id: 'e2',
       workspaceId: 'ws-2',
       label: 'Two',
       items: [
-        { kind: 'draft', label: 'Two', draft: d2 },
-      ],
-      attachments: new Map([
-        [
-          d2.id,
-          [
+        {
+          kind: 'draft',
+          label: 'Two',
+          draft: d2,
+          attachments: [
             makeAttachment('a2'),
           ],
-        ],
-      ]),
+        },
+      ],
     })
 
     const initialGen = store.generation()
     store.deleteWorkspace('ws-1')
     expect(store.hasClosedTabs('ws-1')).toBe(false)
-    expect(store.attachmentsForDraft('d1')).toBeUndefined()
     expect(store.hasClosedTabs('ws-2')).toBe(true)
-    expect(store.attachmentsForDraft('d2')).toHaveLength(1)
+    const ws2Item = store.peek('ws-2')?.items[0]
+    expect(ws2Item?.kind === 'draft'
+      ? ws2Item.attachments
+      : undefined).toHaveLength(1)
 
     store.clearAccount()
     expect(store.workspaceIds()).toEqual([])
-    expect(store.attachmentsForDraft('d2')).toBeUndefined()
     expect(store.generation()).toBe(initialGen + 1)
   })
 })
@@ -335,6 +312,17 @@ describe('closedTabItemFromTab', () => {
 
     const sessionless = closedTabItemFromTab(baseAgent)
     expect(sessionless?.kind === 'agent' && 'resumeSessionId' in sessionless).toBe(false)
+  })
+
+  it('rejects agents with AgentProvider.UNSPECIFIED', () => {
+    const bad: AgentTab = {
+      type: TabType.AGENT,
+      id: 'a-unspecified',
+      workspaceId: 'ws-1',
+      workerId: 'w1',
+      agentProvider: AgentProvider.UNSPECIFIED,
+    }
+    expect(closedTabItemFromTab(bad)).toBeUndefined()
   })
 
   it('converts subagent tabs using rootAgentId or nativeRootAgentId and omits tileId', () => {

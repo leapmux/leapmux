@@ -4,6 +4,7 @@ import type { AgentInfo, OpenAgentRequest } from '~/generated/proto/leapmux/v1/a
 import type { PublishedTab, TabCreation, TabPlacement, TabPresentation } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { DraftOrigin } from '~/stores/draftTabs.store'
+import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { OptimisticRepoGitSource } from '~/stores/tab.helpers'
@@ -12,7 +13,7 @@ import type { TabMetadataStore, TabWritesLanded } from '~/stores/tabMetadata.sto
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { clone, create, toJsonString } from '@bufbuild/protobuf'
-import { Code } from '@connectrpc/connect'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { batch, createComputed, createEffect, createSignal, on, onCleanup, untrack } from 'solid-js'
 import { userCRDTClient } from '~/api/clients'
 import { workerAgent, workerPrivate, workerTerminal } from '~/api/workerRpc'
@@ -34,6 +35,7 @@ import { primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { tabPayloadTypeForView, tabPayloadView } from '~/lib/tabPayload'
 import { parseTabKey, planOptimisticRepoGit, protoToAgentTabFields, tabKey, withoutLiveStatusFields } from '~/stores/tab.helpers'
 import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
+import { focusTile } from './tileLifecycle'
 
 export interface TabCreationOrigin {
   draftOrigin?: DraftOrigin | undefined
@@ -99,6 +101,7 @@ export interface UseTabCreationOptions {
   metadata: TabMetadataStore
   selection: TabSelectionStore
   layoutStore: ReturnType<typeof createLayoutStore>
+  floatingWindowStore?: ReturnType<typeof createFloatingWindowStore> | undefined
   repoGitStore: ReturnType<typeof createRepoGitStore>
   settingsPendingAxes: (id: string) => ReadonlySet<string>
   selectWorkspace: (id: string) => void
@@ -231,10 +234,22 @@ function captureAgentRequest(input: AgentTabCreation['request']): OpenAgentReque
   return request
 }
 
-export function isDefinitiveTabCreationError(error: unknown): error is ChannelError {
-  return error instanceof ChannelError && error.source === 'rpc'
-    && (error.code === Code.Aborted || error.code === Code.InvalidArgument || error.code === Code.NotFound
-      || (error.code === Code.FailedPrecondition && error.reason === RpcErrorReason.TAB_CREATION_REFUSED))
+export function isDefinitiveTabCreationError(error: unknown): boolean {
+  if (error instanceof ChannelError && error.source === 'rpc') {
+    return error.code === Code.Aborted
+      || error.code === Code.InvalidArgument
+      || error.code === Code.NotFound
+      || error.code === Code.PermissionDenied
+      || error.code === Code.Unimplemented
+      || (error.code === Code.FailedPrecondition && error.reason === RpcErrorReason.TAB_CREATION_REFUSED)
+  }
+  if (error instanceof ConnectError) {
+    return error.code === Code.InvalidArgument
+      || error.code === Code.NotFound
+      || error.code === Code.PermissionDenied
+      || error.code === Code.Unimplemented
+  }
+  return false
 }
 
 function isParentTabCreationError(error: unknown): error is ChannelError {
@@ -552,7 +567,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
               options.selectWorkspace(tab.workspaceId)
             options.selection.setActive(tab)
             if (tab.tileId)
-              options.layoutStore.setFocusedTile(tab.tileId, tab.workspaceId)
+              focusTile(options.layoutStore, options.floatingWindowStore, tab.tileId, tab.workspaceId)
           }
           runLocalCallback(() => observer.onObserved?.(tab))
           observer.resolve(true)

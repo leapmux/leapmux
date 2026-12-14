@@ -844,7 +844,10 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       let outcome: Awaited<ReturnType<typeof commitTabTopology>>
       let retryFresh: Awaited<ReturnType<typeof refreshCloseState>>
       try {
-        outcome = await commitTabTopology(topologyDeps, topology, [tab, ...accompanying], undefined, worktree)
+        outcome = await commitTabTopology(topologyDeps, topology, [tab, ...accompanying], undefined, worktree, {
+          showUndoToast: !hadDialog && !workerWasUnreachable,
+          isCurrent: isStillCurrentAccount,
+        })
         if (outcome.status === 'stale') {
           retryFresh = await refreshCloseState([tab.workspaceId])
           if (!retryFresh) {
@@ -864,8 +867,6 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       }
       if (outcome.isCurrent() && scratchPath && tab.workerId)
         opts.onScratchClosed?.(tab.workspaceId, tab.workerId, scratchPath)
-      if (closedItem && outcome.isCurrent() && isStillCurrentAccount() && worktree.action !== WorktreeAction.REMOVE)
-        opts.onTabsClosed?.(tab.workspaceId, [closedItem], { showUndoToast: !hadDialog && !workerWasUnreachable })
       if (worktree.action === WorktreeAction.REMOVE) {
         const result = await outcome.results.get(tab.id)
         if (outcome.isCurrent())
@@ -893,13 +894,23 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     // what the user was told.
     //
     // Capture synchronous store failures as well as RPC rejection.
-    const closing = Promise.resolve().then(() => closeTabWithAction(tab, worktree))
+    let closing: Promise<TabCloseOutcome | undefined>
+    try {
+      closing = closeTabWithAction(tab, worktree)
+    }
+    catch (err) {
+      showWarnToast('Failed to close tab', err)
+      return false
+    }
     if (closedItem && isStillCurrentAccount() && worktree.action !== WorktreeAction.REMOVE)
       opts.onTabsClosed?.(tab.workspaceId, [closedItem], { showUndoToast: !hadDialog && !workerWasUnreachable })
     if (worktree.action === WorktreeAction.REMOVE) {
-      void closing
+      void Promise.resolve(closing)
         .then(reportRemoval)
         .catch(err => showWarnToast('Failed to close tab', err))
+    }
+    else {
+      void Promise.resolve(closing).catch(err => showWarnToast('Failed to close tab', err))
     }
     return true
   }

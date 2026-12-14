@@ -163,7 +163,7 @@ describe('closedTabs.persistence', () => {
       ],
     })
 
-    const serialized = serializeClosedTabs(store, 1797240002000)
+    const serialized = serializeClosedTabs(store)
     const restored = deserializeClosedTabs(serialized)
 
     expect(Object.keys(restored).sort()).toEqual(['ws-1', 'ws-2'])
@@ -569,5 +569,120 @@ describe('closedTabs.persistence', () => {
     await Promise.resolve()
     expect(store.workspaceIds()).toEqual([])
     dispose()
+  })
+
+  it('rejects AgentProvider.UNSPECIFIED and out-of-enum provider integers, drops corrupt payloads, and skips rewriting clean hydrated data', async () => {
+    expect(deserializeClosedTabs({
+      byWorkspace: {
+        'ws-1': [
+          {
+            id: 'bad-provider-0',
+            workspaceId: 'ws-1',
+            closedAt: 1,
+            label: 'Zero',
+            items: [
+              {
+                kind: 'agent',
+                originalTabId: 'a0',
+                label: 'Zero',
+                workerId: 'w1',
+                workingDir: '/r',
+                agentProvider: 0,
+                title: '',
+              },
+            ],
+          },
+          {
+            id: 'bad-provider-9999',
+            workspaceId: 'ws-1',
+            closedAt: 2,
+            label: 'OutOfRange',
+            items: [
+              {
+                kind: 'agent',
+                originalTabId: 'a9',
+                label: 'Out',
+                workerId: 'w1',
+                workingDir: '/r',
+                agentProvider: 9999,
+                title: '',
+              },
+            ],
+          },
+        ],
+      },
+    })).toEqual({})
+
+    // Clean load with valid persisted data does NOT rewrite unchanged state to IndexedDB.
+    const validRaw = {
+      byWorkspace: {
+        'ws-1': [
+          {
+            id: 'ok-1',
+            workspaceId: 'ws-1',
+            closedAt: 100,
+            label: 'Shell',
+            items: [
+              {
+                kind: 'terminal' as const,
+                originalTabId: 't1',
+                label: 'Shell',
+                workerId: 'w1',
+                workingDir: '/r',
+                shell: '/bin/zsh',
+                shellStartDir: '',
+                title: 'Shell',
+              },
+            ],
+          },
+        ],
+      },
+    }
+    const loadSpy = vi.spyOn(storage, 'localStorageLoad').mockResolvedValueOnce(validRaw)
+    const storeSpy = vi.spyOn(storage, 'localStorageStore')
+    const dropSpy = vi.spyOn(storage, 'localStorageDrop')
+
+    const cleanStore = createClosedTabStore()
+    let disposeClean!: () => void
+    createRoot((d) => {
+      disposeClean = d
+      createClosedTabsPersistence(cleanStore, {
+        onAccountEnd: () => () => {},
+      })
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(cleanStore.count('ws-1')).toBe(1)
+    expect(storeSpy).not.toHaveBeenCalled()
+    expect(dropSpy).not.toHaveBeenCalled()
+    disposeClean()
+
+    // Non-empty corrupt payload that decodes to `{}` triggers localStorageDrop to clean up IndexedDB.
+    loadSpy.mockResolvedValueOnce({
+      byWorkspace: {
+        'ws-1': [
+          {
+            id: 'bad',
+            items: [
+              { kind: 'bogus' },
+            ],
+          },
+        ],
+      },
+    })
+    const corruptStore = createClosedTabStore()
+    let disposeCorrupt!: () => void
+    createRoot((d) => {
+      disposeCorrupt = d
+      createClosedTabsPersistence(corruptStore, {
+        onAccountEnd: () => () => {},
+      })
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(dropSpy).toHaveBeenCalledWith(storage.KEY_CLOSED_TABS)
+    disposeCorrupt()
   })
 })

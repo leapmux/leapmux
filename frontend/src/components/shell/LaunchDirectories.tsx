@@ -211,6 +211,8 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
         })
         if (binding.mode === 'agent')
           binding.edit({ scratch: false })
+        else
+          binding.edit({ shellStartDir: '' })
         worker.setWorkingDir(workingDir)
       })
     },

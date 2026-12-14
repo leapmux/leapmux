@@ -1,5 +1,6 @@
 import type { Accessor } from 'solid-js'
 import { createRenderEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js'
+import { createOwnedTimers } from '~/lib/ownedTimers'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { SLIDE_PANEL_DURATION_MS, SLIDE_PANEL_EXIT_BUFFER_MS } from '~/styles/slidePanel'
 
@@ -37,7 +38,7 @@ export interface SlidePanelController {
   /**
    * Ref callback for the sliding panel element.
    * Forces layout of the initial closed state in `onMount`, arms the slide, and
-   * keeps the `inert` attribute synchronized with logical `open()`.
+   * keeps the `inert` and `aria-hidden` attributes synchronized with logical `open()`.
    */
   panelRef: (el: HTMLElement) => void
   /**
@@ -60,17 +61,10 @@ export function createSlidePanel(options: CreateSlidePanelOptions): SlidePanelCo
   const [present, setPresent] = createSignal(untrack(options.open))
   const [armed, setArmed] = createSignal(false)
   let panelEl: HTMLElement | undefined
-  let exitTimer: ReturnType<typeof setTimeout> | undefined
-
-  const clearExitTimer = () => {
-    if (exitTimer !== undefined) {
-      clearTimeout(exitTimer)
-      exitTimer = undefined
-    }
-  }
+  const timers = createOwnedTimers()
 
   createRenderEffect(() => {
-    clearExitTimer()
+    timers.clear()
     if (options.open()) {
       setPresent(true)
       return
@@ -84,28 +78,30 @@ export function createSlidePanel(options: CreateSlidePanelOptions): SlidePanelCo
       setPresent(false)
       return
     }
-    exitTimer = setTimeout(() => {
-      exitTimer = undefined
+    timers.after(ms + SLIDE_PANEL_EXIT_BUFFER_MS, () => {
       if (!untrack(options.open))
         setPresent(false)
-    }, ms + SLIDE_PANEL_EXIT_BUFFER_MS)
+    })
   })
-
-  onCleanup(clearExitTimer)
 
   const isOpen = () => armed() && options.open()
 
   const panelRef = (el: HTMLElement) => {
     panelEl = el
-    // Write `inert` as an attribute (not a DOM property, which engines without
-    // `HTMLElement.prototype.inert` drop silently). Drive it from logical `open()`
-    // rather than `isOpen()` so focus calls inside a consumer's `onMount` never
-    // target an `inert` element during the same-task layout probe.
+    // Write `inert` and `aria-hidden` as attributes (engines without
+    // `HTMLElement.prototype.inert` drop the property silently). Drive both
+    // from logical `open()` rather than `isOpen()` so focus calls inside a
+    // consumer's `onMount` never target an `inert` element during the
+    // same-task layout probe, and assistive tech hides closing/closed panels.
     createRenderEffect(() => {
-      if (options.open())
+      if (options.open()) {
         el.removeAttribute('inert')
-      else
+        el.removeAttribute('aria-hidden')
+      }
+      else {
         el.setAttribute('inert', '')
+        el.setAttribute('aria-hidden', 'true')
+      }
     })
     onMount(() => {
       void el.offsetHeight
@@ -125,7 +121,7 @@ export function createSlidePanel(options: CreateSlidePanelOptions): SlidePanelCo
       return
     if (untrack(options.open))
       return
-    clearExitTimer()
+    timers.clear()
     setPresent(false)
   }
 

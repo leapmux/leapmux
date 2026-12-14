@@ -1,11 +1,9 @@
 import { style } from '@vanilla-extract/css'
 import {
   SLIDE_PANEL_DURATION_MS,
-  SLIDE_PANEL_EDGE_SHADOW_BLUR_PX,
-  SLIDE_PANEL_EDGE_SHADOW_COLOR,
-  SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX,
   SLIDE_PANEL_EDGE_SHADOW_REACH_PX,
   slideClosedTransform,
+  slideEdgeShadow,
   slidePanelTransition,
 } from '~/styles/slidePanel'
 
@@ -64,7 +62,7 @@ export const quakeClip = style({
  * The four closed selectors are attribute PAIRS of equal specificity and are
  * mutually exclusive, so the open base rule needs no `:not()` and the order of
  * the block does not matter. Each carries the shadow's reach on top of its own
- * `100%`; see `SHADOW_REACH_PX`.
+ * `100%`; see `SLIDE_PANEL_EDGE_SHADOW_REACH_PX`.
  *
  * The background is translucent, and the TEXT is not: the alpha lives on this
  * surface's own colour rather than on an `opacity` that would fade the terminal
@@ -95,7 +93,7 @@ export const quakePanel = style({
       right: 0,
       height: 'var(--quake-size)',
       borderBottom: '1px solid var(--border)',
-      boxShadow: `0 ${SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX}px ${SLIDE_PANEL_EDGE_SHADOW_BLUR_PX}px ${SLIDE_PANEL_EDGE_SHADOW_COLOR}`,
+      boxShadow: slideEdgeShadow('top'),
     },
     '&[data-quake-orientation="bottom"]': {
       bottom: 0,
@@ -103,7 +101,7 @@ export const quakePanel = style({
       right: 0,
       height: 'var(--quake-size)',
       borderTop: '1px solid var(--border)',
-      boxShadow: `0 -${SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX}px ${SLIDE_PANEL_EDGE_SHADOW_BLUR_PX}px ${SLIDE_PANEL_EDGE_SHADOW_COLOR}`,
+      boxShadow: slideEdgeShadow('bottom'),
     },
     '&[data-quake-orientation="left"]': {
       left: 0,
@@ -111,7 +109,7 @@ export const quakePanel = style({
       bottom: 0,
       width: 'var(--quake-size)',
       borderRight: '1px solid var(--border)',
-      boxShadow: `${SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX}px 0 ${SLIDE_PANEL_EDGE_SHADOW_BLUR_PX}px ${SLIDE_PANEL_EDGE_SHADOW_COLOR}`,
+      boxShadow: slideEdgeShadow('left'),
     },
     '&[data-quake-orientation="right"]': {
       right: 0,
@@ -119,7 +117,7 @@ export const quakePanel = style({
       bottom: 0,
       width: 'var(--quake-size)',
       borderLeft: '1px solid var(--border)',
-      boxShadow: `-${SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX}px 0 ${SLIDE_PANEL_EDGE_SHADOW_BLUR_PX}px ${SLIDE_PANEL_EDGE_SHADOW_COLOR}`,
+      boxShadow: slideEdgeShadow('right'),
     },
     '&[data-quake-open="false"][data-quake-orientation="top"]': {
       transform: slideClosedTransform('top', SLIDE_PANEL_EDGE_SHADOW_REACH_PX),

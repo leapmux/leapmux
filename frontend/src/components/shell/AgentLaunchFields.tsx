@@ -668,20 +668,27 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         />
       </div>
       <Show when={!showSetupFallback()}>
-        <LaunchOptionsPanel open={form.optionsOpen} id={optionsPanelId}>
-          <Show when={props.parentOptions}><TabParentPicker draft={parentDraft} disabled={submitting.loading()} /></Show>
-          <TitleInput state={title} />
-          <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={setStartupValue} disabled={submitting.loading()} />
-          <Show when={!props.forkHeader && !form.scratch}>
-            <ResumeSessionField
-              state={sessionId}
-              workerId={worker.workerId()}
-              workingDir={worker.workingDir()}
-              agentProvider={agentProvider()}
-              refreshRef={(fn) => { refreshSessions = fn }}
-            />
-          </Show>
-        </LaunchOptionsPanel>
+        <form
+          aria-label="Agent options"
+          class={css.form}
+          onSubmit={e => void handleSubmit(e)}
+          aria-busy={submitting.loading()}
+        >
+          <LaunchOptionsPanel open={form.optionsOpen} id={optionsPanelId}>
+            <Show when={props.parentOptions}><TabParentPicker draft={parentDraft} disabled={submitting.loading()} /></Show>
+            <TitleInput state={title} />
+            <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={setStartupValue} disabled={submitting.loading()} />
+            <Show when={!props.forkHeader && !form.scratch}>
+              <ResumeSessionField
+                state={sessionId}
+                workerId={worker.workerId()}
+                workingDir={worker.workingDir()}
+                agentProvider={agentProvider()}
+                refreshRef={(fn) => { refreshSessions = fn }}
+              />
+            </Show>
+          </LaunchOptionsPanel>
+        </form>
       </Show>
     </>
   )

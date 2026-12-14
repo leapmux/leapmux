@@ -3,9 +3,10 @@ import type { SyntaxThemePair } from '~/lib/syntaxThemes'
 import type { CachedToken } from '~/lib/tokenCache'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { usePreferences } from '~/context/PreferencesContext'
+import { clamp } from '~/lib/clamp'
 import { tokenizeUncached } from '~/lib/highlightWorkerClient'
 import { shellHighlightLanguage, shellPromptGlyph } from '~/lib/shellCommand'
-import { resolveTerminalTheme, resolveTerminalThemeMode } from '~/lib/terminal'
+import { resolveTerminalThemeMode, terminalThemeFor } from '~/lib/terminal'
 import { themeStore } from '~/lib/themeStore'
 import { resolveThemeSelection, resolveVariant } from '~/styles/themes'
 import * as css from './TerminalCommandInput.css'
@@ -32,44 +33,56 @@ interface PendingHighlightJob {
   themeKey: string
 }
 
-interface HighlightSegment {
-  content: string
-  className?: string | undefined
-}
-
 interface CursorSplit {
-  before: HighlightSegment[]
-  cursorChar: HighlightSegment | null
-  after: HighlightSegment[]
+  before: CachedToken[]
+  cursorChar: CachedToken | null
+  after: CachedToken[]
 }
 
 const PLACEHOLDER_TEXT = 'Run a command on start (optional)'
 
-function flattenTokenLines(lines: ReadonlyArray<ReadonlyArray<CachedToken>>, tail: string): HighlightSegment[] {
-  const segments: HighlightSegment[] = []
+const GRAPHEME_SEGMENTER = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  : null
+
+function firstGraphemeLength(text: string): number {
+  if (!text)
+    return 0
+  if (GRAPHEME_SEGMENTER) {
+    const first = GRAPHEME_SEGMENTER.segment(text).containing(0)
+    if (first)
+      return first.segment.length
+  }
+  const cp = text.codePointAt(0)!
+  return cp > 0xFFFF
+    ? 2
+    : 1
+}
+
+function flattenTokenLines(lines: ReadonlyArray<ReadonlyArray<CachedToken>>): CachedToken[] {
+  const segments: CachedToken[] = []
   for (let i = 0; i < lines.length; i++) {
     if (i > 0)
       segments.push({ content: '\n' })
     for (const token of lines[i]!) {
-      if (token.content.length > 0) {
-        segments.push({
-          content: token.content,
-          className: token.className,
-        })
-      }
+      if (token.content.length > 0)
+        segments.push(token)
     }
   }
-  if (tail.length > 0)
-    segments.push({ content: tail })
   return segments
 }
 
-function splitSegmentsAtCaret(segments: readonly HighlightSegment[], caretPos: number): CursorSplit {
-  const before: HighlightSegment[] = []
-  const after: HighlightSegment[] = []
-  let cursorChar: HighlightSegment | null = null
+function splitSegmentsAtCaret(segments: readonly CachedToken[], caretPos: number): CursorSplit {
+  const before: CachedToken[] = []
+  const after: CachedToken[] = []
+  let cursorChar: CachedToken | null = null
   let offset = 0
   let splitDone = false
+
+  const tokenSlice = (content: string, className: string | undefined): CachedToken =>
+    className !== undefined
+      ? { content, className }
+      : { content }
 
   for (const seg of segments) {
     const len = seg.content.length
@@ -84,35 +97,18 @@ function splitSegmentsAtCaret(segments: readonly HighlightSegment[], caretPos: n
       continue
     }
     const localIdx = caretPos - offset
-    if (localIdx > 0) {
-      before.push({
-        content: seg.content.slice(0, localIdx),
-        className: seg.className,
-      })
-    }
+    if (localIdx > 0)
+      before.push(tokenSlice(seg.content.slice(0, localIdx), seg.className))
     const ch = seg.content[localIdx]!
     if (ch === '\n') {
-      after.push({
-        content: seg.content.slice(localIdx),
-        className: seg.className,
-      })
+      after.push(tokenSlice(seg.content.slice(localIdx), seg.className))
     }
     else {
-      const cp = seg.content.codePointAt(localIdx)!
-      const charLen = cp > 0xFFFF
-        ? 2
-        : 1
+      const charLen = firstGraphemeLength(seg.content.slice(localIdx))
       const endIdx = Math.min(localIdx + charLen, len)
-      cursorChar = {
-        content: seg.content.slice(localIdx, endIdx),
-        className: seg.className,
-      }
-      if (endIdx < len) {
-        after.push({
-          content: seg.content.slice(endIdx),
-          className: seg.className,
-        })
-      }
+      cursorChar = tokenSlice(seg.content.slice(localIdx, endIdx), seg.className)
+      if (endIdx < len)
+        after.push(tokenSlice(seg.content.slice(endIdx), seg.className))
     }
     splitDone = true
     offset += len
@@ -136,7 +132,7 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
     const mode = resolveTerminalThemeMode(pref.mode, ui.mode, prefersDark)
     const { theme, chosen } = resolveThemeSelection(pref, ui)
     const variant = resolveVariant(theme, chosen?.[mode], mode)
-    const xtermTheme = resolveTerminalTheme(pref, ui, prefersDark)
+    const xtermTheme = terminalThemeFor(theme.id, mode, chosen?.[mode])
     return {
       mode,
       theme: xtermTheme,
@@ -243,10 +239,26 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
     drain()
   })
 
+  // Disabling the textarea cancels an active IME composition without firing
+  // `compositionend` in Chromium/WebKit, so clear composing when disabled.
+  createEffect(() => {
+    if (props.disabled)
+      setComposing(false)
+  })
+
+  // Memoize flattened snapshot tokens so existing segment references stay stable
+  // across tail edits until the worker delivers refreshed tokens.
+  const baseSnapshotSegments = createMemo<readonly CachedToken[]>(() => {
+    const snap = snapshot()
+    return snap
+      ? flattenTokenLines(snap.lines)
+      : []
+  })
+
   // Keep the underlay's visible characters identical to `props.value` on every
   // frame so the transparent textarea's caret never drifts while the worker is
   // in flight or unavailable.
-  const segments = createMemo<HighlightSegment[]>(() => {
+  const segments = createMemo<readonly CachedToken[]>(() => {
     const code = props.value
     if (!code)
       return []
@@ -255,9 +267,15 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
     const themeKey = terminalSurface().themeKey
     if (snap && snap.lang === lang && snap.themeKey === themeKey) {
       if (snap.code === code)
-        return flattenTokenLines(snap.lines, '')
-      if (snap.code.length > 0 && code.startsWith(snap.code))
-        return flattenTokenLines(snap.lines, code.slice(snap.code.length))
+        return baseSnapshotSegments()
+      if (snap.code.length > 0 && code.startsWith(snap.code)) {
+        return [
+          ...baseSnapshotSegments(),
+          {
+            content: code.slice(snap.code.length),
+          },
+        ]
+      }
     }
     return [
       { content: code },
@@ -265,24 +283,22 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
   })
 
   const showBlockCursor = () => !props.disabled && !composing() && !hasSelection()
-  const clampedCaretPos = () => Math.max(0, Math.min(caretPos(), props.value.length))
+  const clampedCaretPos = () => clamp(caretPos(), 0, props.value.length)
   const cursorSplit = createMemo(() => splitSegmentsAtCaret(segments(), clampedCaretPos()))
 
-  const cursorCharClass = () => {
+  const cursorClass = (base: string, inactive: string, phaseA: string, phaseB: string) => {
     if (!focused())
-      return `${css.cursorChar} ${css.cursorCharInactive}`
+      return `${base} ${inactive}`
     return blinkPhase() % 2 === 0
-      ? `${css.cursorChar} ${css.cursorCharBlinkPhaseA}`
-      : `${css.cursorChar} ${css.cursorCharBlinkPhaseB}`
+      ? `${base} ${phaseA}`
+      : `${base} ${phaseB}`
   }
 
-  const cursorEolClass = () => {
-    if (!focused())
-      return `${css.cursorEol} ${css.cursorEolInactive}`
-    return blinkPhase() % 2 === 0
-      ? `${css.cursorEol} ${css.cursorEolBlinkPhaseA}`
-      : `${css.cursorEol} ${css.cursorEolBlinkPhaseB}`
-  }
+  const cursorCharClass = () =>
+    cursorClass(css.cursorChar, css.cursorCharInactive, css.cursorCharBlinkPhaseA, css.cursorCharBlinkPhaseB)
+
+  const cursorEolClass = () =>
+    cursorClass(css.cursorEol, css.cursorEolInactive, css.cursorEolBlinkPhaseA, css.cursorEolBlinkPhaseB)
 
   // A trailing newline at EOF collapses inside `<pre>` unless followed by a
   // zero-width sentinel, whereas `<textarea>` renders the empty final line.
@@ -310,7 +326,7 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
     textareaRef.focus()
   }
 
-  const renderSegment = (seg: HighlightSegment) => (
+  const renderSegment = (seg: CachedToken) => (
     seg.className
       ? <span class={seg.className} data-syntax-token="">{seg.content}</span>
       : seg.content
@@ -436,6 +452,7 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
           }}
           onBlur={() => {
             setFocused(false)
+            setComposing(false)
             syncCaret(false)
           }}
           onSelect={() => syncCaret(false)}

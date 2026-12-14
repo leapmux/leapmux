@@ -1,7 +1,7 @@
 import type { ClosedTabReopenLauncher, UseClosedTabReopenOpts } from './useClosedTabReopen'
 import type { AgentTabCreation, PayloadTabCreation, TerminalTabCreation } from './useTabCreation'
 import type { FileAttachment } from '~/components/chat/attachments'
-import type { ArtifactTab, FileTab, Tab } from '~/stores/tab.types'
+import type { ArtifactTab, FileTab, ImageTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
@@ -89,7 +89,7 @@ function createHarness(overrides?: {
   const openTerminal = vi.fn<(input: TerminalTabCreation) => Promise<boolean>>()
   const registerPayload = vi.fn<(input: PayloadTabCreation) => Promise<boolean>>()
 
-  const launcherOpen = vi.fn<ClosedTabReopenLauncher['open']>((mode = 'agent', target = {}, tile) => {
+  const launcherOpen = vi.fn<ClosedTabReopenLauncher['open']>((mode = 'agent', target = {}, tile, openOpts) => {
     const tileId = tile ?? 'tile-1'
     return drafts.openDraft({
       workspaceId: target.workspaceId ?? 'ws-1',
@@ -107,7 +107,7 @@ function createHarness(overrides?: {
       ...(target.parentTabId
         ? { parentTabId: target.parentTabId }
         : {}),
-    })
+    }, [], undefined, openOpts?.select ?? true)
   })
 
   const setActive = vi.fn()
@@ -304,7 +304,7 @@ describe('useClosedTabReopen', () => {
     h.dispose()
   })
 
-  it('resumes agents without scratch flag, gates additionalDirs on provider capability, and reopens sessionless agents as pre-filled drafts', async () => {
+  it('resumes agents without scratch flag, restricts additionalDirs on provider capability, and reopens sessionless agents as pre-filled drafts', async () => {
     let allowAdditional = false
     const h = createHarness({
       supportsAdditionalDirsOnResume: () => allowAdditional,
@@ -1293,6 +1293,289 @@ describe('useClosedTabReopen', () => {
     expect(await h.reopener.reopenLast()).toBe(false)
     expect(h.openTerminal).toHaveBeenCalledTimes(callsBeforeGen + 1)
     expect(h.closedTabs.workspaceIds()).toEqual([])
+    h.dispose()
+  })
+
+  it('exposes reactive canReopen and imperative dismissUndoToast helpers', () => {
+    let mutatable = true
+    let projected = true
+    const h = createHarness({
+      mutatable: () => mutatable,
+      projected: () => projected,
+    })
+
+    expect(h.reopener.canReopen()).toBe(false)
+    const dismissSpy = vi.fn()
+    mockShowInfoToast.mockReturnValueOnce(dismissSpy)
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'terminal',
+        originalTabId: 't-can',
+        label: 'Shell',
+        workerId: 'w-1',
+        workingDir: '/r',
+        shell: '',
+        shellStartDir: '',
+        title: 'Shell',
+      },
+    ], { showUndoToast: true })
+
+    expect(h.reopener.canReopen()).toBe(true)
+    expect(h.reopener.canReopen('ws-2')).toBe(false)
+    mutatable = false
+    expect(h.reopener.canReopen('ws-1')).toBe(false)
+    mutatable = true
+    projected = false
+    expect(h.reopener.canReopen('ws-1')).toBe(false)
+    projected = true
+    expect(h.reopener.canReopen('ws-1')).toBe(true)
+
+    h.reopener.dismissUndoToast()
+    expect(dismissSpy).toHaveBeenCalledOnce()
+    // Repeated dismissal is a no-op once the toast slot is cleared.
+    h.reopener.dismissUndoToast()
+    expect(dismissSpy).toHaveBeenCalledOnce()
+    h.dispose()
+  })
+
+  it('does not leak binary attachments when a closed draft has no fallback tile', async () => {
+    const h = createHarness({ liveTiles: [] })
+    const d = h.drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-gone', mode: 'agent' })
+    const att = makeAttachment('leak-guard')
+    const snapshot = structuredClone(unwrap(h.drafts.get(d.id)!))
+    h.drafts.closeDraft(d.id)
+    clearAttachments(draftAttachmentKey(d.id))
+
+    h.reopener.recordClosedDraft(snapshot, [att], { showUndoToast: false })
+    expect(await h.reopener.reopenLast()).toBe(false)
+    expect(getAttachments(draftAttachmentKey(d.id))).toEqual([])
+    expect(h.drafts.get(d.id)).toBeUndefined()
+    h.dispose()
+  })
+
+  it('pushes back subagent entries on transient error without double-toasting and skips orphaned subagents in mixed entries', async () => {
+    const rootTab: Tab = {
+      type: TabType.AGENT,
+      id: 'root-live',
+      workspaceId: 'ws-1',
+      workerId: 'w-1',
+      parentTabId: '',
+    }
+    const h = createHarness({
+      initialTabs: [rootTab],
+    })
+
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'subagent',
+        originalTabId: 'sub-err',
+        label: 'Sub Err',
+        childAgentId: 'sub-err',
+        rootAgentId: 'root-live',
+      },
+    ], { showUndoToast: false })
+    mockShowWarnToast.mockClear()
+    mockOpenSubagentTab.mockResolvedValueOnce('error')
+    expect(await h.reopener.reopenLast()).toBe(false)
+    expect(h.closedTabs.count('ws-1')).toBe(1)
+    expect(h.closedTabs.peek('ws-1')?.items[0]).toMatchObject({ kind: 'subagent', childAgentId: 'sub-err' })
+    // openSubagentTab already reports the warning; reopener must not double-toast.
+    expect(mockShowWarnToast).not.toHaveBeenCalled()
+
+    // Mixed entry: healthy terminal + orphaned subagent skips only the subagent and restores the terminal.
+    h.closedTabs.deleteWorkspace('ws-1')
+    h.openTerminal.mockResolvedValueOnce(true)
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'terminal',
+        originalTabId: 't-mix',
+        label: 'Mix Term',
+        workerId: 'w-1',
+        workingDir: '/r',
+        shell: '',
+        shellStartDir: '',
+        title: 'Mix Term',
+      },
+      {
+        kind: 'subagent',
+        originalTabId: 'sub-orphan',
+        label: 'Orphan Sub',
+        childAgentId: 'sub-orphan',
+        rootAgentId: 'missing-root',
+      },
+    ], { showUndoToast: false })
+    mockShowWarnToast.mockClear()
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.openTerminal).toHaveBeenCalledTimes(1)
+    expect(mockShowWarnToast).toHaveBeenCalledWith('Cannot reopen subagent tab because its parent agent is closed.')
+    expect(h.closedTabs.count('ws-1')).toBe(0)
+    h.dispose()
+  })
+
+  it('passes select: false for secondary sessionless agents and scopes reopen concurrency per workspace and account', async () => {
+    const h = createHarness()
+    h.openTerminal.mockResolvedValueOnce(true)
+
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'terminal',
+        originalTabId: 't-primary',
+        label: 'Primary',
+        workerId: 'w-1',
+        workingDir: '/r',
+        shell: '',
+        shellStartDir: '',
+        title: 'Primary',
+      },
+      {
+        kind: 'agent',
+        originalTabId: 'a-secondary',
+        label: 'Secondary Agent',
+        workerId: 'w-1',
+        workingDir: '/r',
+        agentProvider: AgentProvider.CLAUDE_CODE,
+        title: 'Secondary Agent',
+      },
+    ], { showUndoToast: false })
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.launcherOpen).toHaveBeenCalledWith(
+      'agent',
+      expect.objectContaining({ workspaceId: 'ws-1', workerId: 'w-1' }),
+      undefined,
+      { select: false },
+    )
+    expect(h.drafts.selected('tile-1')).toBeUndefined()
+
+    // In-flight reopen on ws-1 does not block ws-2, and account end clears the lock.
+    const gate = deferred<boolean>()
+    h.openTerminal.mockReturnValueOnce(gate.promise).mockResolvedValueOnce(true)
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'terminal',
+        originalTabId: 't-ws1',
+        label: 'WS1',
+        workerId: 'w-1',
+        workingDir: '/r',
+        shell: '',
+        shellStartDir: '',
+        title: 'WS1',
+      },
+    ], { showUndoToast: false })
+    h.reopener.recordClosedItems('ws-2', [
+      {
+        kind: 'terminal',
+        originalTabId: 't-ws2',
+        label: 'WS2',
+        workerId: 'w-1',
+        workingDir: '/r',
+        shell: '',
+        shellStartDir: '',
+        title: 'WS2',
+      },
+    ], { showUndoToast: false })
+    const ws1Pending = h.reopener.reopenLast('ws-1')
+    expect(await h.reopener.reopenLast('ws-2')).toBe(true)
+    // Account end resets reopening lock so a fresh reopen on ws-1 is not wedged.
+    h.triggerAccountEnd()
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'terminal',
+        originalTabId: 't-after-reset',
+        label: 'After Reset',
+        workerId: 'w-1',
+        workingDir: '/r',
+        shell: '',
+        shellStartDir: '',
+        title: 'After Reset',
+      },
+    ], { showUndoToast: false })
+    h.openTerminal.mockResolvedValueOnce(true)
+    expect(await h.reopener.reopenLast('ws-1')).toBe(true)
+    gate.resolve(true)
+    await ws1Pending
+    h.dispose()
+  })
+
+  it('deduplicates open image tabs and normalized file paths when reopening', async () => {
+    const existingImage: ImageTab = {
+      type: TabType.IMAGE,
+      id: 'img-open',
+      workspaceId: 'ws-1',
+      workerId: 'w-1',
+      imageAgentId: 'root-1',
+      imageSeq: 123n,
+      imageIndex: 2,
+      tileId: 'tile-1',
+      parentTabId: '',
+    }
+    const existingPosixFile: FileTab = {
+      type: TabType.FILE,
+      id: 'file-posix',
+      workspaceId: 'ws-1',
+      workerId: 'w-1',
+      filePath: '/repo/open.ts',
+      tileId: 'tile-1',
+      parentTabId: '',
+    }
+    const existingWinFile: FileTab = {
+      type: TabType.FILE,
+      id: 'file-win',
+      workspaceId: 'ws-1',
+      workerId: 'w-1',
+      filePath: 'C:\\Repo\\Win.ts',
+      tileId: 'tile-1',
+      parentTabId: '',
+    }
+    const h = createHarness({
+      initialTabs: [existingImage, existingPosixFile, existingWinFile],
+    })
+    h.registerPayload.mockResolvedValue(true)
+
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'image',
+        originalTabId: 'img-old',
+        label: 'shot.png',
+        workerId: 'w-1',
+        imageAgentId: 'root-1',
+        imageSeq: '123',
+        imageIndex: 2,
+        title: 'shot.png',
+      },
+    ], { showUndoToast: false })
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.registerPayload).not.toHaveBeenCalled()
+    expect(h.setActive).toHaveBeenCalledWith(existingImage)
+
+    h.setActive.mockClear()
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'file',
+        originalTabId: 'f-posix-old',
+        label: 'open.ts',
+        workerId: 'w-1',
+        filePath: '/repo//open.ts',
+        workingDir: '/repo',
+      },
+    ], { showUndoToast: false })
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.registerPayload).not.toHaveBeenCalled()
+    expect(h.setActive).toHaveBeenCalledWith(existingPosixFile)
+
+    h.setActive.mockClear()
+    h.reopener.recordClosedItems('ws-1', [
+      {
+        kind: 'file',
+        originalTabId: 'f-win-old',
+        label: 'Win.ts',
+        workerId: 'w-1',
+        filePath: 'c:/repo/win.ts',
+        workingDir: 'C:\\Repo',
+      },
+    ], { showUndoToast: false })
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.registerPayload).not.toHaveBeenCalled()
+    expect(h.setActive).toHaveBeenCalledWith(existingWinFile)
     h.dispose()
   })
 })

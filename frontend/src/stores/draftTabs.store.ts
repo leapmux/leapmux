@@ -434,7 +434,7 @@ export function createDraftTabStore() {
       ? { kind: 'crdt', tab: active }
       : undefined
   }
-  function openDraft(seed: DraftSeed, tabs: readonly Tab[] = [], activeId?: string): DraftTab {
+  function openDraft(seed: DraftSeed, tabs: readonly Tab[] = [], activeId?: string, select = true): DraftTab {
     const existing = state.items.find(d => d.tileId === seed.tileId && !isDraftDirty(d) && d.phase === 'editing'
       && d.mode === (seed.mode ?? 'agent') && !d.review
       && d.origin.workspaceId === seed.workspaceId && d.origin.workerId === seed.workerId && d.origin.workingDir === seed.workingDir
@@ -444,10 +444,11 @@ export function createDraftTabStore() {
       && d.origin.exact === seed.exact && d.origin.stickyKey === seed.stickyKey)
     if (existing) {
       update(existing.id, { implicit: false })
-      selectDraft(existing.id)
+      if (select)
+        selectDraft(existing.id)
       return existing
     }
-    if (tabs.length === 0) {
+    if (select && tabs.length === 0) {
       const tileDrafts = state.items.filter(d => d.tileId === seed.tileId)
       const sole = tileDrafts.length === 1
         ? tileDrafts[0]
@@ -458,7 +459,8 @@ export function createDraftTabStore() {
           set('items', items => items.map(item => (item.id === sole.id
             ? replacement
             : item)))
-          selectDraft(replacement.id)
+          if (select)
+            selectDraft(replacement.id)
         })
         return get(replacement.id)!
       }
@@ -497,7 +499,8 @@ export function createDraftTabStore() {
         : state.items.length
     batch(() => {
       set('items', produce(items => items.splice(index, 0, draft)))
-      selectDraft(draft.id)
+      if (select)
+        selectDraft(draft.id)
     })
     return get(draft.id)!
   }

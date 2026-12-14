@@ -377,4 +377,38 @@ describe('TerminalCommandInput', () => {
     fireEvent.mouseDown(screen.getByTestId('terminal-command-prompt'))
     expect(document.activeElement).not.toBe(screen.getByTestId('terminal-initial-command'))
   })
+
+  it('keeps multi-codepoint grapheme clusters intact under the block cursor and resets composing on blur or disable', () => {
+    const [value, setValue] = createSignal('echo e\u0301 👨‍👩‍👧‍👦')
+    const [disabled, setDisabled] = createSignal(false)
+    render(withPreferences(() => (
+      <TerminalCommandInput value={value()} shell="bash" disabled={disabled()} onInput={setValue} />
+    )))
+
+    const input = screen.getByTestId('terminal-initial-command') as HTMLTextAreaElement
+    // Caret on NFD combining character keeps base + combining mark together.
+    input.setSelectionRange(5, 5)
+    fireEvent.select(input)
+    expect(screen.getByTestId('terminal-command-cursor').textContent).toBe('e\u0301')
+
+    // Caret on ZWJ family emoji keeps the entire grapheme cluster together.
+    input.setSelectionRange(8, 8)
+    fireEvent.select(input)
+    expect(screen.getByTestId('terminal-command-cursor').textContent).toBe('👨‍👩‍👧‍👦')
+
+    // Blurring mid-composition clears composing so the custom block cursor returns.
+    fireEvent.compositionStart(input)
+    expect(input.getAttribute('data-native-caret')).toBe('true')
+    fireEvent.blur(input)
+    expect(input.getAttribute('data-native-caret')).toBeNull()
+    expect(screen.getByTestId('terminal-command-cursor')).toBeTruthy()
+
+    // Disabling mid-composition clears composing so re-enabling restores the block cursor.
+    fireEvent.compositionStart(input)
+    expect(input.getAttribute('data-native-caret')).toBe('true')
+    setDisabled(true)
+    expect(input.getAttribute('data-native-caret')).toBeNull()
+    setDisabled(false)
+    expect(screen.getByTestId('terminal-command-cursor')).toBeTruthy()
+  })
 })

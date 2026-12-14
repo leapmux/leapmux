@@ -50,6 +50,23 @@ export function slideScrimTransition(duration = `${SLIDE_PANEL_DURATION_MS}ms`):
 }
 
 /**
+ * Directional edge drop shadow for a center-area sliding panel anchored to
+ * `edge` (`QuakeTerminalPanel`, `LauncherFullViewOverlay`).
+ */
+export function slideEdgeShadow(edge: SlidePanelEdge): string {
+  switch (edge) {
+    case 'top':
+      return `0 ${SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX}px ${SLIDE_PANEL_EDGE_SHADOW_BLUR_PX}px ${SLIDE_PANEL_EDGE_SHADOW_COLOR}`
+    case 'bottom':
+      return `0 -${SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX}px ${SLIDE_PANEL_EDGE_SHADOW_BLUR_PX}px ${SLIDE_PANEL_EDGE_SHADOW_COLOR}`
+    case 'left':
+      return `${SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX}px 0 ${SLIDE_PANEL_EDGE_SHADOW_BLUR_PX}px ${SLIDE_PANEL_EDGE_SHADOW_COLOR}`
+    case 'right':
+      return `-${SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX}px 0 ${SLIDE_PANEL_EDGE_SHADOW_BLUR_PX}px ${SLIDE_PANEL_EDGE_SHADOW_COLOR}`
+  }
+}
+
+/**
  * Off-screen `transform` for a closed panel anchored to `edge`, clearing both
  * its own box (`100%`) and `shadowReachPx` of drop shadow outside the clip.
  */

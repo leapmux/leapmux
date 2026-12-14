@@ -15,17 +15,21 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { assertNever } from '~/lib/assertNever'
 import { generateId } from '~/lib/crdt/ops'
 import { isSubagentTab, tabDisplayLabel } from './tab.helpers'
+import { isFileDisplayMode, isValidAgentProvider } from './tab.types'
 
 /** Maximum number of closed-tab entries retained per workspace. */
 export const MAX_CLOSED_TABS_PER_WORKSPACE = 20
 
-const MAX_INT64 = 9223372036854775807n
+/** Upper bound for signed 64-bit sequence numbers (matches proto int64). */
+export const MAX_INT64 = 9223372036854775807n
 
 export type ClosedTabItem
   = | {
     kind: 'draft'
     label: string
     draft: DraftTab
+    /** Session-local binary attachments; excluded from IndexedDB serialization. */
+    attachments?: FileAttachment[] | undefined
   }
   | {
     kind: 'agent'
@@ -128,27 +132,12 @@ export interface ClosedTabEntry {
   items: ClosedTabItem[]
 }
 
-/** In-session binary attachments for closed draft items, keyed by draft ID. */
-export type ClosedTabAttachmentMap = Map<string, FileAttachment[]>
-
-export interface PoppedClosedTabEntry {
-  entry: ClosedTabEntry
-  attachments: ClosedTabAttachmentMap
-}
-
 export interface PushClosedTabInput {
   workspaceId: string
   label: string
   items: ClosedTabItem[]
   closedAt?: number | undefined
   id?: string | undefined
-  attachments?: ClosedTabAttachmentMap | undefined
-}
-
-const VALID_FILE_DISPLAY_MODES = new Set<string>(['render', 'source', 'split'])
-
-export function isFileDisplayMode(value: unknown): value is FileDisplayMode {
-  return typeof value === 'string' && VALID_FILE_DISPLAY_MODES.has(value)
 }
 
 function optionalNonEmpty(value: string | undefined): string | undefined {
@@ -221,7 +210,7 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
             : {}),
         }
       }
-      if (!tab.workerId || tab.agentProvider === undefined)
+      if (!tab.workerId || !isValidAgentProvider(tab.agentProvider))
         return undefined
       const resumeSessionId = optionalNonEmpty(tab.resumeHandle) ?? optionalNonEmpty(tab.agentSessionId)
       const options = tab.optionValues && Object.keys(tab.optionValues).length > 0
@@ -412,57 +401,64 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
 export function createClosedTabStore() {
   const [byWorkspace, setByWorkspace] = createSignal<Record<string, ClosedTabEntry[]>>({})
   const [generation, setGeneration] = createSignal(0)
-  const attachments: ClosedTabAttachmentMap = new Map()
 
-  const storeEntryAttachments = (entry: ClosedTabEntry, incoming?: ClosedTabAttachmentMap) => {
-    if (!incoming || incoming.size === 0)
-      return
-    for (const item of entry.items) {
-      if (item.kind !== 'draft')
-        continue
-      const files = incoming.get(item.draft.id)
-      if (files && files.length > 0)
-        attachments.set(item.draft.id, [...files])
-    }
-  }
-
-  const releaseEntryAttachments = (entry: ClosedTabEntry) => {
-    for (const item of entry.items) {
-      if (item.kind === 'draft')
-        attachments.delete(item.draft.id)
-    }
-  }
-
-  const takeEntryAttachments = (entry: ClosedTabEntry): ClosedTabAttachmentMap => {
-    const taken: ClosedTabAttachmentMap = new Map()
-    for (const item of entry.items) {
-      if (item.kind !== 'draft')
-        continue
-      const files = attachments.get(item.draft.id)
-      if (files && files.length > 0)
-        taken.set(item.draft.id, files)
-      attachments.delete(item.draft.id)
-    }
-    return taken
-  }
-
-  const appendWithCap = (workspaceId: string, entry: ClosedTabEntry, entryAttachments?: ClosedTabAttachmentMap) => {
-    storeEntryAttachments(entry, entryAttachments)
+  const appendWithCap = (workspaceId: string, entry: ClosedTabEntry) => {
     setByWorkspace((prev) => {
       const existing = prev[workspaceId] ?? []
-      const combined = [...existing, entry]
-      let nextList = combined
-      if (combined.length > MAX_CLOSED_TABS_PER_WORKSPACE) {
-        const overflow = combined.length - MAX_CLOSED_TABS_PER_WORKSPACE
-        for (let i = 0; i < overflow; i++)
-          releaseEntryAttachments(combined[i]!)
-        nextList = combined.slice(overflow)
-      }
+      const combined = [
+        ...existing,
+        entry,
+      ]
       return {
         ...prev,
-        [workspaceId]: nextList,
+        [workspaceId]: combined.length > MAX_CLOSED_TABS_PER_WORKSPACE
+          ? combined.slice(-MAX_CLOSED_TABS_PER_WORKSPACE)
+          : combined,
       }
     })
+  }
+
+  const peek = (workspaceId: string): ClosedTabEntry | undefined => {
+    const list = byWorkspace()[workspaceId]
+    return list && list.length > 0
+      ? list[list.length - 1]
+      : undefined
+  }
+
+  const push = (input: PushClosedTabInput): ClosedTabEntry | undefined => {
+    if (!input.workspaceId || input.items.length === 0)
+      return undefined
+    const entry: ClosedTabEntry = {
+      id: input.id ?? generateId(),
+      workspaceId: input.workspaceId,
+      closedAt: input.closedAt ?? Date.now(),
+      label: input.label,
+      items: input.items,
+    }
+    appendWithCap(input.workspaceId, entry)
+    return entry
+  }
+
+  const removeById = (workspaceId: string, entryId: string): ClosedTabEntry | undefined => {
+    const current = byWorkspace()[workspaceId]
+    if (!current || current.length === 0)
+      return undefined
+    const entry = current.find(candidate => candidate.id === entryId)
+    if (!entry)
+      return undefined
+    setByWorkspace((prev) => {
+      const list = prev[workspaceId]
+      if (!list)
+        return prev
+      const nextList = list.filter(item => item.id !== entryId)
+      const next = { ...prev }
+      if (nextList.length === 0)
+        delete next[workspaceId]
+      else
+        next[workspaceId] = nextList
+      return next
+    })
+    return entry
   }
 
   return {
@@ -482,12 +478,7 @@ export function createClosedTabStore() {
       return byWorkspace()[workspaceId] ?? []
     },
 
-    peek(workspaceId: string): ClosedTabEntry | undefined {
-      const list = byWorkspace()[workspaceId]
-      return list && list.length > 0
-        ? list[list.length - 1]
-        : undefined
-    },
+    peek,
 
     count(workspaceId: string): number {
       return byWorkspace()[workspaceId]?.length ?? 0
@@ -497,82 +488,22 @@ export function createClosedTabStore() {
       return (byWorkspace()[workspaceId]?.length ?? 0) > 0
     },
 
-    /** Read in-memory attachments retained for a closed draft (session-local). */
-    attachmentsForDraft(draftId: string): readonly FileAttachment[] | undefined {
-      return attachments.get(draftId)
+    push,
+
+    pop(workspaceId: string): ClosedTabEntry | undefined {
+      const top = peek(workspaceId)
+      return top
+        ? removeById(workspaceId, top.id)
+        : undefined
     },
 
-    push(input: PushClosedTabInput): ClosedTabEntry | undefined {
-      if (!input.workspaceId || input.items.length === 0)
-        return undefined
-      const entry: ClosedTabEntry = {
-        id: input.id ?? generateId(),
-        workspaceId: input.workspaceId,
-        closedAt: input.closedAt ?? Date.now(),
-        label: input.label,
-        items: input.items,
-      }
-      appendWithCap(input.workspaceId, entry, input.attachments)
-      return entry
-    },
+    removeById,
 
-    pop(workspaceId: string): PoppedClosedTabEntry | undefined {
-      const current = byWorkspace()[workspaceId]
-      if (!current || current.length === 0)
-        return undefined
-      const entry = current[current.length - 1]!
-      const taken = takeEntryAttachments(entry)
-      setByWorkspace((prev) => {
-        const list = prev[workspaceId]
-        if (!list || list.length === 0)
-          return prev
-        const nextList = list.slice(0, -1)
-        const next = { ...prev }
-        if (nextList.length === 0)
-          delete next[workspaceId]
-        else
-          next[workspaceId] = nextList
-        return next
-      })
-      return { entry, attachments: taken }
-    },
-
-    removeById(workspaceId: string, entryId: string): PoppedClosedTabEntry | undefined {
-      const current = byWorkspace()[workspaceId]
-      if (!current || current.length === 0)
-        return undefined
-      const index = current.findIndex(entry => entry.id === entryId)
-      if (index === -1)
-        return undefined
-      const entry = current[index]!
-      const taken = takeEntryAttachments(entry)
-      setByWorkspace((prev) => {
-        const list = prev[workspaceId]
-        if (!list)
-          return prev
-        const nextList = list.filter(item => item.id !== entryId)
-        const next = { ...prev }
-        if (nextList.length === 0)
-          delete next[workspaceId]
-        else
-          next[workspaceId] = nextList
-        return next
-      })
-      return { entry, attachments: taken }
-    },
-
-    pushBack(entry: ClosedTabEntry, entryAttachments?: ClosedTabAttachmentMap): void {
-      if (!entry.workspaceId || entry.items.length === 0)
-        return
-      appendWithCap(entry.workspaceId, entry, entryAttachments)
+    pushBack(entry: ClosedTabEntry): void {
+      push(entry)
     },
 
     deleteWorkspace(workspaceId: string): void {
-      const current = byWorkspace()[workspaceId]
-      if (!current)
-        return
-      for (const entry of current)
-        releaseEntryAttachments(entry)
       setByWorkspace((prev) => {
         if (!(workspaceId in prev))
           return prev
@@ -583,7 +514,6 @@ export function createClosedTabStore() {
     },
 
     clearAccount(): void {
-      attachments.clear()
       setByWorkspace({})
       setGeneration(g => g + 1)
     },
@@ -612,13 +542,9 @@ export function createClosedTabStore() {
             ...older,
             ...inSession,
           ]
-          let capped = combined
-          if (combined.length > MAX_CLOSED_TABS_PER_WORKSPACE) {
-            const overflow = combined.length - MAX_CLOSED_TABS_PER_WORKSPACE
-            for (let i = 0; i < overflow; i++)
-              releaseEntryAttachments(combined[i]!)
-            capped = combined.slice(overflow)
-          }
+          const capped = combined.length > MAX_CLOSED_TABS_PER_WORKSPACE
+            ? combined.slice(-MAX_CLOSED_TABS_PER_WORKSPACE)
+            : combined
           if (capped.length > 0)
             merged[wsId] = capped
         }

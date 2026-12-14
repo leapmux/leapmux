@@ -404,6 +404,8 @@ const TabLeaf: Component<{
   onDetach?: () => void
   onOpenChild?: () => void
   onFork?: () => void
+  onReopenClosedTab?: () => void
+  canReopenClosedTab?: boolean
   childrenOpen?: boolean | undefined
   hiddenChildNotification?: boolean | undefined
   onToggleChildren?: (() => void) | undefined
@@ -616,6 +618,12 @@ const TabLeaf: Component<{
         {...(props.onJumpToSourceAgent
           ? { onJumpToSourceAgent: props.onJumpToSourceAgent }
           : {})}
+        {...(props.onReopenClosedTab
+          ? {
+              onReopenClosedTab: props.onReopenClosedTab,
+              canReopenClosedTab: Boolean(props.canReopenClosedTab),
+            }
+          : {})}
         contextMenuFor={rowEl}
         data-testid="tab-tree-leaf-menu"
         {...(props.onRename !== undefined
@@ -762,6 +770,12 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
       {...(!sel.archived() && isAgentTab(props.tab) && props.tab.parentTabId !== undefined && sel.tabItemOps()?.onFork
         ? {
             onFork: () => sel.tabItemOps()?.onFork?.(props.tab),
+          }
+        : {})}
+      {...(!sel.archived() && sel.tabItemOps()?.onReopenClosedTab
+        ? {
+            onReopenClosedTab: () => sel.tabItemOps()?.onReopenClosedTab?.(sel.workspaceId()),
+            canReopenClosedTab: sel.tabItemOps()?.canReopenClosedTab?.(sel.workspaceId()) ?? false,
           }
         : {})}
       onClose={() => sel.tabItemOps()?.onClose?.(props.tab)}

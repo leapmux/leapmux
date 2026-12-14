@@ -12,19 +12,11 @@ import type {
 } from './draftTabs.store'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { GitModeIntent, GitModeToken } from '~/hooks/useGitModeState'
-import type { StorageAccount } from '~/lib/browserStorage'
-import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
+import { createEffect, onCleanup } from 'solid-js'
 import { GitMode, gitModeFromToken, gitModeToken } from '~/hooks/useGitModeState'
-import {
-  flushStorageWrites,
-  KEY_DRAFT_TABS,
-  localStorageDrop,
-  localStorageLoad,
-  localStorageStore,
-  onBeforeStorageFlush,
-  onStorageAccountChange,
-  storageAccountId,
-} from '~/lib/browserStorage'
+import { KEY_DRAFT_TABS } from '~/lib/browserStorage'
+import { isObject } from '~/lib/jsonPick'
+import { createAccountSnapshotPersistence } from './accountSnapshotPersistence'
 import { parentChoiceFromSeed } from './draftTabs.store'
 
 export type PersistedGitModeIntent
@@ -110,10 +102,6 @@ export interface PersistedDraftTabsSnapshot {
 
 const PERSIST_DEBOUNCE_MS = 300
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function isLaunchMode(value: unknown): value is LaunchMode {
   return value === 'agent' || value === 'terminal' || value === 'browser' || value === 'file'
 }
@@ -153,7 +141,7 @@ function serializeGitIntent(intent: GitModeIntent | undefined): PersistedGitMode
 }
 
 function deserializeGitIntent(raw: unknown): GitModeIntent | undefined {
-  if (!isRecord(raw))
+  if (!isObject(raw))
     return undefined
   const mode = gitModeFromToken(raw.mode)
   if (mode === undefined)
@@ -219,7 +207,7 @@ function serializeParentChoice(choice: ParentChoice): ParentChoice {
 }
 
 function deserializeParentChoice(raw: unknown, fallback: ParentChoice): ParentChoice {
-  if (!isRecord(raw))
+  if (!isObject(raw))
     return fallback
   if (raw.placement === 'top-level') {
     return typeof raw.lastParentTabId === 'string' && raw.lastParentTabId
@@ -313,7 +301,7 @@ function serializeBrowserForm(form: BrowserDraftForm): PersistedBrowserForm {
 }
 
 function stringMap(raw: unknown): Record<string, string> {
-  if (!isRecord(raw))
+  if (!isObject(raw))
     return {}
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(raw)) {
@@ -324,16 +312,16 @@ function stringMap(raw: unknown): Record<string, string> {
 }
 
 function deserializeCheckoutBase(raw: unknown, origin: DraftSeed): CheckoutDraftBase {
-  const rec = isRecord(raw)
+  const rec = isObject(raw)
     ? raw
     : {}
   const directoryChoice = rec.directoryChoice === 'selected' || rec.directoryChoice === 'retained'
     ? rec.directoryChoice
     : 'suggested'
   const directoriesByWorker: Record<string, DirectoryMemory | undefined> = {}
-  if (isRecord(rec.directoriesByWorker)) {
+  if (isObject(rec.directoriesByWorker)) {
     for (const [workerId, entry] of Object.entries(rec.directoriesByWorker)) {
-      if (isRecord(entry) && typeof entry.workingDir === 'string') {
+      if (isObject(entry) && typeof entry.workingDir === 'string') {
         directoriesByWorker[workerId] = {
           workingDir: entry.workingDir,
           directoryChoice: entry.directoryChoice === 'selected' || entry.directoryChoice === 'retained'
@@ -372,7 +360,7 @@ function deserializeCheckoutBase(raw: unknown, origin: DraftSeed): CheckoutDraft
 }
 
 function deserializeAgentForm(raw: unknown, origin: DraftSeed): AgentDraftForm {
-  const rec = isRecord(raw)
+  const rec = isObject(raw)
     ? raw
     : {}
   return {
@@ -401,7 +389,7 @@ function deserializeAgentForm(raw: unknown, origin: DraftSeed): AgentDraftForm {
 }
 
 function deserializeTerminalForm(raw: unknown, origin: DraftSeed): TerminalDraftForm {
-  const rec = isRecord(raw)
+  const rec = isObject(raw)
     ? raw
     : {}
   return {
@@ -420,7 +408,7 @@ function deserializeTerminalForm(raw: unknown, origin: DraftSeed): TerminalDraft
 }
 
 function deserializeBrowserForm(raw: unknown, origin: DraftSeed): BrowserDraftForm {
-  const rec = isRecord(raw)
+  const rec = isObject(raw)
     ? raw
     : {}
   return {
@@ -490,7 +478,7 @@ function serializeSeed(origin: DraftSeed): DraftSeed {
 }
 
 function deserializeSeed(raw: unknown, workspaceId: string, tileId: string): DraftSeed {
-  const rec = isRecord(raw)
+  const rec = isObject(raw)
     ? raw
     : {}
   return {
@@ -572,12 +560,12 @@ export function serializeDraftRecord(d: DraftTab, now = Date.now()): PersistedDr
 }
 
 export function deserializeDraftRecord(raw: unknown): DraftTab | undefined {
-  if (!isRecord(raw) || typeof raw.id !== 'string' || !raw.id)
+  if (!isObject(raw) || typeof raw.id !== 'string' || !raw.id)
     return undefined
   if (typeof raw.workspaceId !== 'string' || typeof raw.tileId !== 'string' || !raw.tileId)
     return undefined
   const origin = deserializeSeed(raw.origin, raw.workspaceId, raw.tileId)
-  const rawForms = isRecord(raw.forms)
+  const rawForms = isObject(raw.forms)
     ? raw.forms
     : {}
   const forms = {
@@ -632,7 +620,7 @@ export function deserializeDraftTabs(raw: unknown): {
   selected: Record<string, string>
   recovered: { id: string, text: string }[]
 } {
-  if (!isRecord(raw))
+  if (!isObject(raw))
     return { items: [], selected: {}, recovered: [] }
   const items: DraftTab[] = []
   const seenIds = new Set<string>()
@@ -646,7 +634,7 @@ export function deserializeDraftTabs(raw: unknown): {
     }
   }
   const selected: Record<string, string> = {}
-  if (isRecord(raw.selected)) {
+  if (isObject(raw.selected)) {
     for (const [tileId, draftId] of Object.entries(raw.selected)) {
       if (typeof draftId === 'string' && seenIds.has(draftId))
         selected[tileId] = draftId
@@ -655,7 +643,7 @@ export function deserializeDraftTabs(raw: unknown): {
   const recovered: { id: string, text: string }[] = []
   if (Array.isArray(raw.recovered)) {
     for (const row of raw.recovered) {
-      if (isRecord(row) && typeof row.id === 'string' && typeof row.text === 'string' && row.text)
+      if (isObject(row) && typeof row.id === 'string' && typeof row.text === 'string' && row.text)
         recovered.push({ id: row.id, text: row.text })
     }
   }
@@ -672,120 +660,21 @@ export interface DraftTabsPersistenceOptions {
 }
 
 export function createDraftTabsPersistence(drafts: DraftTabStore, opts: DraftTabsPersistenceOptions): void {
-  const debounceMs = opts.debounceMs ?? PERSIST_DEBOUNCE_MS
-  const [hydrated, setHydrated] = createSignal<{ account: StorageAccount, generation: number } | null>(null)
-  let disposed = false
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let lastPersistedEmpty = true
-
-  const cancelDebounce = () => {
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      timer = undefined
-    }
-  }
-
-  const canWrite = (): boolean => {
-    const h = hydrated()
-    return h !== null && storageAccountId() === h.account && drafts.generation() === h.generation
-  }
-
-  const writeOrDrop = (snapshot: PersistedDraftTabsSnapshot) => {
-    if (isEmptySnapshot(snapshot)) {
-      lastPersistedEmpty = true
-      void localStorageDrop(KEY_DRAFT_TABS)
-    }
-    else {
-      lastPersistedEmpty = false
-      void localStorageStore(KEY_DRAFT_TABS, snapshot)
-    }
-  }
-
-  const queueFlush = () => {
-    cancelDebounce()
-    if (!canWrite())
-      return
-    const snapshot = untrack(() => serializeDraftTabs(drafts))
-    if (isEmptySnapshot(snapshot) && lastPersistedEmpty)
-      return
-    writeOrDrop(snapshot)
-  }
-
-  const flushNow = () => {
-    queueFlush()
-    void flushStorageWrites()
-  }
-
-  const loadForCurrentAccount = () => {
-    cancelDebounce()
-    setHydrated(null)
-    lastPersistedEmpty = true
-    const account = storageAccountId()
-    if (!account)
-      return
-    const generation = drafts.generation()
-    void localStorageLoad<PersistedDraftTabsSnapshot>(KEY_DRAFT_TABS).then(
-      (raw) => {
-        if (disposed || storageAccountId() !== account || drafts.generation() !== generation)
-          return
-        if (raw) {
-          const decoded = deserializeDraftTabs(raw)
-          lastPersistedEmpty = decoded.items.length === 0 && decoded.recovered.length === 0
-          drafts.hydratePersisted(decoded)
-        }
-        setHydrated({ account, generation })
-      },
-      () => {
-        if (disposed || storageAccountId() !== account || drafts.generation() !== generation)
-          return
-        setHydrated({ account, generation })
-      },
-    )
-  }
-
-  // Reactive persistence effect: tracks hydrated() as well as all persistable draft
-  // fields once hydrated so edits made while localStorageLoad was in flight schedule
-  // immediately when hydration completes (hydrated() flips from null to ready).
-  createEffect(() => {
-    const h = hydrated()
-    if (h === null || storageAccountId() !== h.account || drafts.generation() !== h.generation)
-      return
-    const snapshot = serializeDraftTabs(drafts)
-    cancelDebounce()
-    if (isEmptySnapshot(snapshot) && lastPersistedEmpty)
-      return
-    timer = setTimeout(() => {
-      timer = undefined
-      if (!canWrite())
-        return
-      writeOrDrop(snapshot)
-    }, debounceMs)
-  })
-
-  const stopAccountEnd = opts.onAccountEnd(() => {
-    flushNow()
-    setHydrated(null)
-    drafts.clearAccount()
-  })
-
-  const stopAccountChange = onStorageAccountChange(() => {
-    cancelDebounce()
-    setHydrated(null)
-    drafts.clearAccount()
-    loadForCurrentAccount()
-  })
-
-  const stopUnloadFlush = onBeforeStorageFlush(queueFlush)
-
-  loadForCurrentAccount()
-
-  onCleanup(() => {
-    disposed = true
-    cancelDebounce()
-    stopAccountEnd()
-    stopAccountChange()
-    stopUnloadFlush()
-    drafts.clearAccount()
+  createAccountSnapshotPersistence<PersistedDraftTabsSnapshot, ReturnType<typeof deserializeDraftTabs>>({
+    storageKey: KEY_DRAFT_TABS,
+    debounceMs: opts.debounceMs ?? PERSIST_DEBOUNCE_MS,
+    onAccountEnd: opts.onAccountEnd,
+    generation: drafts.generation,
+    track: () => {
+      serializeDraftTabs(drafts)
+    },
+    hasLocalData: () => !isEmptySnapshot(serializeDraftTabs(drafts)),
+    serialize: () => serializeDraftTabs(drafts),
+    deserialize: deserializeDraftTabs,
+    hydratePersisted: decoded => drafts.hydratePersisted(decoded),
+    clearAccount: () => drafts.clearAccount(),
+    isEmptySnapshot,
+    isEmptyDecoded: decoded => decoded.items.length === 0 && decoded.recovered.length === 0,
   })
 }
 

@@ -124,7 +124,7 @@ interface LauncherOptions {
    */
   ensureWorkspace?: (draftId: string) => Promise<{ workspaceId: string, tileId: string } | undefined>
   /** Record a closed editing dirty draft and its in-memory attachments for unified reopen. */
-  onDraftClosed?: ((draft: DraftTab, attachments: readonly FileAttachment[]) => void) | undefined
+  onDraftClosed?: ((draft: DraftTab, attachments: readonly FileAttachment[], opts?: { showUndoToast?: boolean }) => void) | undefined
 }
 
 export function useLauncher(opts: LauncherOptions) {
@@ -264,13 +264,19 @@ export function useLauncher(opts: LauncherOptions) {
     drafts.update(draft.id, { mode })
     return true
   }
-  function open(mode: LaunchMode = 'agent', target: NewTabTarget & Pick<DraftSeed, 'forkId' | 'stickyKey' | 'pathInfoSeed' | 'showInventory'> = {}, tile?: string) {
+  function open(
+    mode: LaunchMode = 'agent',
+    target: NewTabTarget & Pick<DraftSeed, 'forkId' | 'stickyKey' | 'pathInfoSeed' | 'showInventory'> = {},
+    tile?: string,
+    openOpts?: { select?: boolean },
+  ) {
     if (!launcherModes(target).some(choice => choice.key === mode))
       return
     const workspaceId = target.workspaceId ?? opts.activeWorkspace()
     if (!workspaceId)
       return
-    if (workspaceId !== opts.activeWorkspace())
+    const select = openOpts?.select ?? true
+    if (select && workspaceId !== opts.activeWorkspace())
       opts.selectWorkspace(workspaceId)
     // The active workspace's focus invariant also covers floating windows.
     // focusedLeafIdFor deliberately searches only the main tree.
@@ -281,7 +287,8 @@ export function useLauncher(opts: LauncherOptions) {
       showWarnToast('The workspace view is not ready yet. Try again in a moment.')
       return
     }
-    focusLauncherTile(tileId, workspaceId)
+    if (select)
+      focusLauncherTile(tileId, workspaceId)
     const tabs = view.forTile(tileId)
     const active = selection.activeTabForTile(tileId)
     const displayed = drafts.displayedItem(tileId, active, tabs)
@@ -302,7 +309,7 @@ export function useLauncher(opts: LauncherOptions) {
       tileId,
       mode,
     }
-    const d = drafts.openDraft(seed, tabs, active?.id)
+    const d = drafts.openDraft(seed, tabs, active?.id, select)
     if (mode !== 'browser' && !target.workingDir) {
       const browserWorkingDir = resolveLaunchSeed(target, tab).workingDir
       if (browserWorkingDir)
@@ -317,7 +324,7 @@ export function useLauncher(opts: LauncherOptions) {
     }
     return d
   }
-  function close(d: DraftTab, onClosed?: () => void) {
+  function close(d: DraftTab, onClosed?: () => void, closeOpts?: { showUndoToast?: boolean, selectSibling?: boolean }) {
     if (drafts.get(d.id) !== d)
       return
     const active = document.activeElement
@@ -338,13 +345,23 @@ export function useLauncher(opts: LauncherOptions) {
           ...getAttachments(draftAttachmentKey(d.id)),
         ]
       : []
-    drafts.closeDraft(d.id, view.forTile(d.tileId), opts.selectTab)
+    const selectSibling = closeOpts?.selectSibling ?? true
+    drafts.closeDraft(
+      d.id,
+      selectSibling
+        ? view.forTile(d.tileId)
+        : [],
+      selectSibling ? opts.selectTab : undefined,
+    )
     if (d.phase !== 'editing')
       opts.creation.retireDraft?.(d.id)
     if (restore)
       queueMicrotask(restore)
-    if (snapshot)
-      opts.onDraftClosed?.(snapshot, savedAttachments)
+    if (snapshot) {
+      opts.onDraftClosed?.(snapshot, savedAttachments, closeOpts?.showUndoToast !== undefined
+        ? { showUndoToast: closeOpts.showUndoToast }
+        : undefined)
+    }
   }
   function welcomeDraft(): DraftTab {
     return drafts.selected(NO_WORKSPACE_TILE_ID)

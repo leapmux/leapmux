@@ -197,19 +197,26 @@ describe('openSubagentTab', () => {
     setChild(agent('child'))
   })
 
-  it('keeps selection and metadata unchanged when the Worker refuses placement', async () => {
+  it('keeps selection and metadata unchanged and returns error when the Worker refuses placement', async () => {
     const { deps } = harness()
     vi.mocked(workerTab.openNativeAgentTab).mockRejectedValue(new Error('The root has retired'))
-    await expect(openSubagentTab(deps, row)).resolves.toBe('no-tile')
+    await expect(openSubagentTab(deps, row)).resolves.toBe('error')
     expect(deps.revealTab).not.toHaveBeenCalled()
     expect(deps.metadata.patch).not.toHaveBeenCalled()
   })
 
-  it('refuses a publication for another transcript', async () => {
+  it('refuses a publication for another transcript and returns error', async () => {
     const { deps } = harness()
     vi.mocked(workerTab.openNativeAgentTab).mockResolvedValue(publication('different-child'))
-    await expect(openSubagentTab(deps, row)).resolves.toBe('no-tile')
+    await expect(openSubagentTab(deps, row)).resolves.toBe('error')
     expect(deps.metadata.patch).not.toHaveBeenCalled()
+  })
+
+  it('returns no-tile when neither anchor nor focused tile is projected', async () => {
+    const { deps } = harness()
+    deps.layoutStore.hasProjectedTile = () => false
+    await expect(openSubagentTab(deps, row)).resolves.toBe('no-tile')
+    expect(workerTab.openNativeAgentTab).not.toHaveBeenCalled()
   })
 
   it('opens a subagent tab when its parent lives in a floating window tile', async () => {

@@ -24,7 +24,7 @@ export interface OpenSubagentTabDeps {
   revealTab: (tab: AgentTab) => void
 }
 
-export type OpenSubagentTabResult = 'activated' | 'opened' | 'revived' | 'no-tile'
+export type OpenSubagentTabResult = 'activated' | 'opened' | 'revived' | 'no-tile' | 'error'
 
 interface NativeTabPlacementItem {
   childAgentId?: string
@@ -114,7 +114,7 @@ export async function openSubagentTab(
   }
   catch (error) {
     showWarnToast('Could not open the subagent tab', error)
-    return 'no-tile'
+    return 'error'
   }
 }
 

@@ -449,9 +449,6 @@ function ChatOutlineContent(props: ChatOutlineContentProps) {
         id={props.id}
         role="region"
         aria-label="Outline"
-        aria-hidden={props.open
-          ? undefined
-          : 'true'}
         tabIndex={-1}
         class={props.sheet ? styles.sheet : styles.panel}
         data-testid="chat-outline"

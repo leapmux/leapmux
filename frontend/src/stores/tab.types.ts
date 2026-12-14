@@ -1,7 +1,8 @@
-import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { TabStatusView } from '~/lib/tabStatus'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 
 /**
@@ -27,6 +28,56 @@ export type FileDisplayMode = 'render' | 'source' | 'split'
 export type FileViewMode = 'working' | 'head' | 'staged' | 'unified-diff' | 'split-diff'
 export type FileDiffBase = 'head-vs-working' | 'head-vs-staged'
 export type FileOpenSource = 'all' | 'changed' | 'staged' | 'unstaged'
+
+const FILE_DISPLAY_MODES: Record<FileDisplayMode, true> = {
+  render: true,
+  source: true,
+  split: true,
+}
+
+const FILE_VIEW_MODES: Record<FileViewMode, true> = {
+  'working': true,
+  'head': true,
+  'staged': true,
+  'unified-diff': true,
+  'split-diff': true,
+}
+
+const FILE_DIFF_BASES: Record<FileDiffBase, true> = {
+  'head-vs-working': true,
+  'head-vs-staged': true,
+}
+
+const FILE_OPEN_SOURCES: Record<FileOpenSource, true> = {
+  all: true,
+  changed: true,
+  staged: true,
+  unstaged: true,
+}
+
+export function isFileDisplayMode(value: unknown): value is FileDisplayMode {
+  return typeof value === 'string' && Object.hasOwn(FILE_DISPLAY_MODES, value)
+}
+
+export function isFileViewMode(value: unknown): value is FileViewMode {
+  return typeof value === 'string' && Object.hasOwn(FILE_VIEW_MODES, value)
+}
+
+export function isFileDiffBase(value: unknown): value is FileDiffBase {
+  return typeof value === 'string' && Object.hasOwn(FILE_DIFF_BASES, value)
+}
+
+export function isFileOpenSource(value: unknown): value is FileOpenSource {
+  return typeof value === 'string' && Object.hasOwn(FILE_OPEN_SOURCES, value)
+}
+
+/** Whether `value` is a known non-UNSPECIFIED `AgentProvider` enum integer. */
+export function isValidAgentProvider(value: unknown): value is AgentProvider {
+  return typeof value === 'number'
+    && Number.isInteger(value)
+    && value !== AgentProvider.UNSPECIFIED
+    && typeof AgentProvider[value] === 'string'
+}
 
 export type TabAttentionKind = 'input' | 'error' | 'exit' | 'completed' | 'activity'
 
@@ -227,6 +278,17 @@ export interface ImageTab extends BaseTab {
 
 export type ArtifactViewMode = 'preview' | 'data' | 'source' | 'compare'
 
+const ARTIFACT_VIEW_MODES: Record<ArtifactViewMode, true> = {
+  preview: true,
+  data: true,
+  source: true,
+  compare: true,
+}
+
+export function isArtifactViewMode(value: unknown): value is ArtifactViewMode {
+  return typeof value === 'string' && Object.hasOwn(ARTIFACT_VIEW_MODES, value)
+}
+
 export interface ArtifactTab extends BaseTab {
   type: TabType.ARTIFACT
   artifactAddress?: ArtifactAddress | undefined
@@ -329,6 +391,8 @@ export interface TabItemOps {
   onDetach?: (tab: Tab) => void
   onOpenChild?: (tab: Tab) => void
   onFork?: (tab: Tab) => void
+  onReopenClosedTab?: (workspaceId: string) => void
+  canReopenClosedTab?: (workspaceId: string) => boolean
   sidebarFocusRequest?: { workspaceId: string, tabKey: string } | undefined
   closingKeys?: Set<string>
 }

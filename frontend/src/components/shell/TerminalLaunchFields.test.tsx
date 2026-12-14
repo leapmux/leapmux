@@ -514,6 +514,10 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
 
     expect(hint.textContent).toContain('to open')
 
+    // Safari/WebKit IME confirmation fires keydown with keyCode 229 and isComposing false; must not submit.
+    fireEvent.keyDown(commandInput, { key: 'Enter', keyCode: 229 })
+    expect(onCreate).not.toHaveBeenCalled()
+
     // Trailing unescaped backslash: bare Enter inserts a newline instead of submitting.
     fireEvent.input(commandInput, {
       target: { value: 'echo foo \\' },

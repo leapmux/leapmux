@@ -18,11 +18,9 @@ import { hlcIsZero } from '~/lib/crdt/hlc'
 import { newBatch, setTabParent, tombstoneTab } from '~/lib/crdt/ops'
 import { directOrdinaryChildren, ordinaryTabRecord, planTabClose, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
 import { formatErrorMessage } from '~/lib/errors'
-import { closedTabItemFromTab } from '~/stores/closedTabs.store'
 import { agentDescendants, descendantAgentTabs, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { closeCheckoutKey } from './CloseTabTreeDialog'
 import {
-  captureClosedTabsByWorkspace,
   closeCheckoutFingerprint,
   closeState,
   commitTabTopology,
@@ -280,9 +278,10 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             return undefined
           }
           const removedTabIds = new Set(removals.flatMap(row => row.review.tabs.map(t => t.tabId)))
-          const keptOrdinary = current.ordinary.filter(tab => !removedTabIds.has(tab.id))
-          const closedByWorkspace = captureClosedTabsByWorkspace(keptOrdinary, deps.metadata)
-          const outcome = await commitTabTopology(deps, current.topology, current.tabs, current.plan)
+          const outcome = await commitTabTopology(deps, current.topology, current.tabs, current.plan, undefined, {
+            excludeTabIds: removedTabIds,
+            showUndoToast: false,
+          })
           if (outcome.status === 'stale')
             return refreshReview()
           if (outcome.status !== 'committed') {
@@ -291,10 +290,6 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             return undefined
           }
           setCloseTree(null)
-          if (outcome.isCurrent()) {
-            for (const [wsId, items] of closedByWorkspace)
-              deps.onTabsClosed?.(wsId, items, { showUndoToast: false })
-          }
           if (removals.length) {
             reportCloseRequest(outcome)
             // The Worker waits for the closing tabs, so the guard against a
@@ -451,14 +446,14 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         ...descendants.filter(id => inSameLineage(current.tabs[id])),
       ]
       const topology = planTabClose(current, seeds, true)
-      const closedItem = closedTabItemFromTab(tab, deps.metadata?.get(tab.id))
-      const outcome = await commitTabTopology(deps, topology, topologyTabs(view, topology, current))
+      const closingTabs = topologyTabs(view, topology, current)
+      const outcome = await commitTabTopology(deps, topology, closingTabs, undefined, undefined, {
+        showUndoToast: wsId => wsId === tab.workspaceId,
+      })
       if (outcome.status !== 'committed') {
         showWarnToast(outcome.error)
         return false
       }
-      if (closedItem && outcome.isCurrent())
-        deps.onTabsClosed?.(tab.workspaceId, [closedItem], { showUndoToast: true })
       return true
     }
     finally {

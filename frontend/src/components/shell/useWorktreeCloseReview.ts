@@ -9,7 +9,6 @@ import { ordinaryTabRecord } from '~/lib/crdt/tabHierarchy'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import {
   buildWorktreeTabReview,
-  captureClosedTabsByWorkspace,
   closeState,
   closeTopologyFingerprint,
   commitTabTopology,
@@ -102,15 +101,8 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     const plan = await checkedWorktreeReview(workerId, path, reviewed, onRefresh)
     if (!plan)
       return false
-    const ordinaryIds = new Set(plan.topology.ordinary.map(tab => tab.tabId))
-    const ordinaryTabs = plan.tabs.filter(tab => ordinaryIds.has(tab.id))
-    const closedByWorkspace = captureClosedTabsByWorkspace(ordinaryTabs, deps.metadata)
     const outcome = await commitTabTopology(deps, plan.topology, plan.tabs)
     if (outcome.status === 'committed') {
-      if (outcome.isCurrent()) {
-        for (const [wsId, items] of closedByWorkspace)
-          deps.onTabsClosed?.(wsId, items, { showUndoToast: false })
-      }
       showInfoToast('Tabs closed. Worktree kept on disk.')
       return true
     }
@@ -161,7 +153,10 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     }
     if (getCRDTBridge() !== bridge || closeState()?.userId !== account)
       return false
-    const outcome = await commitTabTopology(deps, plan.topology, plan.tabs)
+    const removedTabIds = new Set((checkout?.review.tabs ?? []).map(t => t.tabId))
+    const outcome = await commitTabTopology(deps, plan.topology, plan.tabs, undefined, undefined, {
+      excludeTabIds: removedTabIds,
+    })
     if (outcome.status === 'stale') {
       await refreshWorktreeReview(workerId, path, onRefresh)
       return false

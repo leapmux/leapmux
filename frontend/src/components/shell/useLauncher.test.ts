@@ -871,4 +871,23 @@ describe('launch eligibility', () => {
     unregisterSecond()
     expect(launcher.refresh(a.id)).toBeUndefined()
   }))
+
+  it('supports opening drafts without selecting them and closing drafts without Undo toast or sibling selection', () => withLauncher(async ({ launcher, drafts, first, a, onDraftClosed }) => {
+    const tile = a.tileId
+    const existing = launcher.open('agent', { workspaceId: first }, tile)!
+    expect(drafts.selected(tile)?.id).toBe(existing.id)
+
+    const background = launcher.open('terminal', { workspaceId: first, workerId: 'host', workingDir: '/bg' }, tile, { select: false })!
+    expect(background.mode).toBe('terminal')
+    expect(drafts.selected(tile)?.id).toBe(existing.id)
+
+    drafts.editForm(background.id, 'terminal', { title: 'Edited Bg' })
+    launcher.close(background, undefined, { showUndoToast: false, selectSibling: false })
+    expect(drafts.get(background.id)).toBeUndefined()
+    expect(onDraftClosed).toHaveBeenCalledWith(
+      expect.objectContaining({ id: background.id }),
+      [],
+      { showUndoToast: false },
+    )
+  }))
 })

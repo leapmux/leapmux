@@ -155,13 +155,9 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
           data-quake-open={open()
             ? 'true'
             : 'false'}
-          // A closed panel is still in the DOM, so it must be out of the
-          // accessibility tree and out of the tab order -- otherwise a keyboard
-          // user tabs into a terminal that is off screen. `inert` covers focus,
-          // `aria-hidden` covers the reader.
-          aria-hidden={isEntryOpen()
-            ? undefined
-            : 'true'}
+          // `attachPanel` forwards to `slide.panelRef`, which synchronizes
+          // `inert` and `aria-hidden` with `isEntryOpen()` so closed panels
+          // stay out of the tab order and accessibility tree.
         >
           {/* The one pointer route to hide the panel.
               A keyboard user has the toggle chord, but the panel covers the

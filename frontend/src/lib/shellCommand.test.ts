@@ -81,5 +81,22 @@ describe('shellCommand', () => {
     expect(isShellCommandIncomplete('Get-Date # don\'t break', 'pwsh')).toBe(false)
     expect(isShellCommandIncomplete('<# unclosed comment', 'pwsh')).toBe(true)
     expect(isShellCommandIncomplete('<# closed #> Get-Date', 'pwsh')).toBe(false)
+    // Preview PowerShell binaries follow the PowerShell dialect too.
+    expect(isPowerShellName('pwsh-preview')).toBe(true)
+    expect(isPowerShellName('powershell-preview.exe')).toBe(true)
+    expect(shellPromptGlyph('pwsh-preview')).toBe('PS>')
+    expect(isShellCommandIncomplete('cd C:\\Users\\', 'pwsh-preview')).toBe(false)
+    expect(isShellCommandIncomplete('Get-ChildItem `', 'pwsh-preview')).toBe(true)
+  })
+
+  it('handles cmd.exe caret continuations, literal backslashes, and apostrophes', () => {
+    expect(shellPromptGlyph('cmd.exe')).toBe('>')
+    expect(isShellCommandIncomplete('cd C:\\Users\\', 'cmd.exe')).toBe(false)
+    expect(isShellCommandIncomplete('echo it\'s ok', 'cmd.exe')).toBe(false)
+    expect(isShellCommandIncomplete('echo # not a comment', 'cmd.exe')).toBe(false)
+    expect(isShellCommandIncomplete('echo foo ^', 'cmd.exe')).toBe(true)
+    expect(isShellCommandIncomplete('echo foo ^^', 'cmd.exe')).toBe(false)
+    expect(isShellCommandIncomplete('echo "unclosed', 'cmd.exe')).toBe(true)
+    expect(isShellCommandIncomplete('echo "closed"', 'cmd.exe')).toBe(false)
   })
 })

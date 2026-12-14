@@ -1,11 +1,9 @@
 import { style } from '@vanilla-extract/css'
 import { chipBase } from '~/styles/shared.css'
 import {
-  SLIDE_PANEL_EDGE_SHADOW_BLUR_PX,
-  SLIDE_PANEL_EDGE_SHADOW_COLOR,
-  SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX,
   SLIDE_PANEL_EDGE_SHADOW_REACH_PX,
   slideClosedTransform,
+  slideEdgeShadow,
   slidePanelTransition,
 } from '~/styles/slidePanel'
 
@@ -40,7 +38,7 @@ export const overlayPanel = style({
   'outline': 'none',
   'backgroundColor': 'var(--background)',
   'borderBottom': '1px solid var(--border)',
-  'boxShadow': `0 ${SLIDE_PANEL_EDGE_SHADOW_OFFSET_PX}px ${SLIDE_PANEL_EDGE_SHADOW_BLUR_PX}px ${SLIDE_PANEL_EDGE_SHADOW_COLOR}`,
+  'boxShadow': slideEdgeShadow('top'),
   'transform': 'none',
   'transition': slidePanelTransition(),
   'selectors': {

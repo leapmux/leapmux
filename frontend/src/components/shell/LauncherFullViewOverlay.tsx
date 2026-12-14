@@ -56,9 +56,6 @@ export const LauncherFullViewOverlay: Component<LauncherFullViewOverlayProps> = 
             data-launcher-overlay-open={slide.isOpen()
               ? 'true'
               : 'false'}
-            aria-hidden={activeDraft() !== undefined
-              ? undefined
-              : 'true'}
             onTransitionEnd={slide.onTransitionEnd}
           >
             <button

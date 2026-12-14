@@ -243,6 +243,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
       || e.shiftKey
       || e.defaultPrevented
       || e.isComposing
+      || e.keyCode === 229
     ) {
       return
     }

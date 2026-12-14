@@ -152,7 +152,7 @@ export const placeholderNoCursor = style({
 /** Character covered by the xterm-style block cursor (inverted when focused). */
 export const cursorChar = style({
   display: 'inline',
-  borderRadius: '1px',
+  borderRadius: 'var(--radius-small)',
 })
 
 export const cursorCharInactive = style({
@@ -191,7 +191,7 @@ export const cursorEol = style({
       top: 0,
       bottom: 0,
       width: '1ch',
-      borderRadius: '1px',
+      borderRadius: 'var(--radius-small)',
       pointerEvents: 'none',
     },
   },

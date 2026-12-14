@@ -352,8 +352,8 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
     // The entry lands BEFORE the RPC, so the panel slides in while the worker
     // is still answering and shows the shell's own startup state. A panel that
     // appeared only after the round trip would jump into place on a cold open.
-    // The panel itself owns the first frame -- see `armFirstSlide` in
-    // `~/components/shell/QuakeTerminalPanel`.
+    // The panel itself owns the first frame -- see `createSlidePanel` and
+    // `attachPanel` in `~/components/shell/QuakeTerminalPanel`.
     setEntries(keyId, {
       keyId,
       workerId: key.workerId,

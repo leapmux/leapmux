@@ -187,42 +187,28 @@ export function useShortcuts(props: UseShortcutsProps): void {
     props.launcher.changeMode(props.launcher.welcomeDraft(), mode)
     return true
   }
-  cmd('app.newAgent', 'New Agent', () => {
+  const openOrSwitchDraft = (
+    mode: 'agent' | 'terminal' | 'browser',
+    openDraft: (target: NewTabTarget) => void,
+    dialogMode?: 'agent' | 'terminal',
+  ) => {
     if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode('agent'))
-        newWorkspaceDialog.open({ mode: 'agent' })
+      if (!switchWelcomeMode(mode)) {
+        newWorkspaceDialog.open(dialogMode
+          ? { mode: dialogMode }
+          : {})
+      }
       return
     }
     const draft = activeDraftIncludingImplicit()
     if (draft)
-      props.launcher?.changeMode(draft, 'agent')
+      props.launcher?.changeMode(draft, mode)
     else
-      openAgentDraft({})
-  }, 'App')
-  cmd('app.newTerminal', 'New Terminal', () => {
-    if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode('terminal'))
-        newWorkspaceDialog.open({ mode: 'terminal' })
-      return
-    }
-    const draft = activeDraftIncludingImplicit()
-    if (draft)
-      props.launcher?.changeMode(draft, 'terminal')
-    else
-      openTerminalDraft({})
-  }, 'App')
-  cmd('app.configureBrowserTab', 'Configure Browser Tab', () => {
-    if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode('browser'))
-        newWorkspaceDialog.open({})
-      return
-    }
-    const draft = activeDraftIncludingImplicit()
-    if (draft)
-      props.launcher?.changeMode(draft, 'browser')
-    else
-      openBrowserDraft({})
-  }, 'App')
+      openDraft({})
+  }
+  cmd('app.newAgent', 'New Agent', () => openOrSwitchDraft('agent', openAgentDraft, 'agent'), 'App')
+  cmd('app.newTerminal', 'New Terminal', () => openOrSwitchDraft('terminal', openTerminalDraft, 'terminal'), 'App')
+  cmd('app.configureBrowserTab', 'Configure Browser Tab', () => openOrSwitchDraft('browser', openBrowserDraft), 'App')
   cmd('app.toggleLauncherFullView', 'Toggle Launcher Full View', () => {
     const draft = activeDraftIncludingImplicit()
     if (!draft || !props.launcher)

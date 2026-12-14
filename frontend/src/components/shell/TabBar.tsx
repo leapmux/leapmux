@@ -41,6 +41,7 @@ import { useMruProviders } from '~/hooks/useMruProviders'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
+import { optionalProp } from '~/lib/optionalProp'
 import { getShortcutHintsText, shortcutHint } from '~/lib/shortcuts/display'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { canCloseTab, canRenameTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
@@ -881,12 +882,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           <Icon icon={Undo2} size="sm" />
           <DropdownMenuItemContent
             label="Reopen closed tab"
-            {...(() => {
-              const hints = getShortcutHintsText('app.reopenClosedTab')
-              return hints !== undefined
-                ? { detail: hints }
-                : {}
-            })()}
+            {...optionalProp('detail', getShortcutHintsText('app.reopenClosedTab'))}
           />
         </button>
       </Show>

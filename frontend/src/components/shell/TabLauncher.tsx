@@ -268,6 +268,7 @@ export const TabLauncher: Component<{
     }
     return 'The Worker could not confirm the launch.'
   }
+  const WORKER_SETUP_FOCUS_SELECTOR = '[data-testid="worker-setup-panel"] button:enabled, [data-testid="worker-setup-desktop-settings"]'
   const focusPrimaryControl = () => {
     if (!container?.isConnected)
       return
@@ -281,7 +282,7 @@ export const TabLauncher: Component<{
       // move to the worker/directory picker (or Worker setup when offline).
       const target = container.querySelector('[data-testid="launch-terminal"]:enabled')
         ? container.querySelector<HTMLElement>('[data-testid="terminal-initial-command"]:enabled')
-        : container.querySelector<HTMLElement>('[data-testid="worker-setup-panel"] button:enabled, [data-testid="worker-setup-desktop-settings"]')
+        : container.querySelector<HTMLElement>(WORKER_SETUP_FOCUS_SELECTOR)
       target?.focus()
       return
     }
@@ -292,7 +293,7 @@ export const TabLauncher: Component<{
     }[draft.mode]
     const target = container.querySelector<HTMLElement>(selector)
       ?? (draft.mode === 'browser'
-        ? container.querySelector<HTMLElement>('[data-testid="worker-setup-panel"] button:enabled, [data-testid="worker-setup-desktop-settings"]')
+        ? container.querySelector<HTMLElement>(WORKER_SETUP_FOCUS_SELECTOR)
         : undefined)
     target?.focus()
   }

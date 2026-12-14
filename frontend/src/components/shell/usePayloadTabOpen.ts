@@ -40,6 +40,42 @@ interface UsePayloadTabOpenDeps {
   onFocusExistingTab?: (() => void) | undefined
 }
 
+export function tabArtifactAddress(artifactId: string, revisionId: string, tabId: string) {
+  return create(ArtifactAddressSchema, {
+    ref: { artifactId, revisionId },
+    source: {
+      reference: { case: 'tabId', value: tabId },
+    },
+  })
+}
+
+export function patchCommittedArtifactMetadata(
+  metadata: Pick<TabMetadataStore, 'get' | 'patch'>,
+  tabId: string,
+  artifactId: string,
+  revisionId: string,
+  extraPatch?: Partial<TabMetadata>,
+): void {
+  if (!metadata.get(tabId)?.artifactAddress) {
+    metadata.patch(tabId, {
+      ...extraPatch,
+      hydrated: true,
+      artifactAddress: tabArtifactAddress(artifactId, revisionId, tabId),
+    })
+    return
+  }
+  if (extraPatch && Object.keys(extraPatch).length > 0)
+    metadata.patch(tabId, extraPatch)
+}
+
+export function normalizedFilePath(path: string): string {
+  const flavor = detectFlavor(path)
+  const cleaned = cleanPath(path, flavor)
+  return flavor === 'win32'
+    ? cleaned.toLowerCase()
+    : cleaned
+}
+
 export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   const {
     creation,
@@ -126,14 +162,6 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     if (patch && Object.keys(patch).length > 0)
       metadata.patch(tabId, patch)
   }
-
-  const tabArtifactAddress = (artifactId: string, revisionId: string, tabId: string) =>
-    create(ArtifactAddressSchema, {
-      ref: { artifactId, revisionId },
-      source: {
-        reference: { case: 'tabId', value: tabId },
-      },
-    })
 
   // Repeated pending clicks share one attempt. Unknown results remain retryable
   // in the AppShell coordinator with the original request and placement, while
@@ -269,14 +297,10 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
           attempt.committedTabId = publication.tab.tabId
           attempt.committedIsCurrent = isCurrent
           const patch = payloadOpenPatches.get(key)
-          if (open.payload.kind?.case === 'artifact' && !metadata.get(publication.tab.tabId)?.artifactAddress) {
+          if (open.payload.kind?.case === 'artifact') {
             const ref = open.payload.kind.value.ref
             if (ref?.artifactId && ref.revisionId) {
-              applyPayloadPatch(publication.tab.tabId, {
-                ...patch,
-                hydrated: true,
-                artifactAddress: tabArtifactAddress(ref.artifactId, ref.revisionId, publication.tab.tabId),
-              })
+              patchCommittedArtifactMetadata(metadata, publication.tab.tabId, ref.artifactId, ref.revisionId, patch)
               return
             }
           }
@@ -646,14 +670,6 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
           }
         : {}),
     })
-  }
-
-  const normalizedFilePath = (path: string) => {
-    const flavor = detectFlavor(path)
-    const cleaned = cleanPath(path, flavor)
-    return flavor === 'win32'
-      ? cleaned.toLowerCase()
-      : cleaned
   }
 
   function selectOpenFile(tab: FileTab, nextTarget?: FileNavigationTarget, observer?: PayloadOpenObserver) {

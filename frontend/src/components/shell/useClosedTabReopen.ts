@@ -1,20 +1,20 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { NewTabTarget } from './AppShellDialogs'
 import type { OpenSubagentTabDeps } from './openSubagentTab'
-import type { TabCreationCoordinator } from './useTabCreation'
+import type { TabCreationCoordinator, TabCreationOrigin } from './useTabCreation'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import type { ClosedTabAttachmentMap, ClosedTabEntry, ClosedTabItem, ClosedTabStore } from '~/stores/closedTabs.store'
+import type { ClosedTabEntry, ClosedTabItem, ClosedTabStore } from '~/stores/closedTabs.store'
 import type { AgentDraftForm, DraftTab, DraftTabStore, LaunchMode } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { ArtifactTab, FileTab, Tab } from '~/stores/tab.types'
+import type { ArtifactTab, FileTab, ImageTab, Tab } from '~/stores/tab.types'
 import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { create } from '@bufbuild/protobuf'
-import { Code, ConnectError } from '@connectrpc/connect'
+import { ConnectError } from '@connectrpc/connect'
 import { batch, createEffect, on, onCleanup } from 'solid-js'
 import { draftAttachmentKey, setAttachments } from '~/components/chat/attachments'
 import { openAgentRequestOptions } from '~/components/chat/providers/registry'
@@ -30,6 +30,7 @@ import { canParentTab } from '~/stores/tab.types'
 import { encodeDisplayMode, encodeFileViewMode } from '~/stores/tabPresentation'
 import { openSubagentTab } from './openSubagentTab'
 import { focusTile } from './tileLifecycle'
+import { normalizedFilePath, patchCommittedArtifactMetadata } from './usePayloadTabOpen'
 import { isDefinitiveTabCreationError } from './useTabCreation'
 
 const UNDO_TOAST_MS = 5000
@@ -39,6 +40,7 @@ export interface ClosedTabReopenLauncher {
     mode?: LaunchMode,
     target?: NewTabTarget,
     tile?: string,
+    openOpts?: { select?: boolean },
   ) => DraftTab | undefined
 }
 
@@ -60,31 +62,19 @@ export interface UseClosedTabReopenOpts {
   onAccountEnd: (fn: () => void) => () => void
 }
 
-export interface RecordClosedItemsOpts {
+interface RecordClosedItemsOpts {
   label?: string | undefined
   showUndoToast: boolean
 }
 
+type CreatableClosedTabItem = Exclude<ClosedTabItem, { kind: 'draft' | 'subagent' }>
+type DraftClosedTabItem = Extract<ClosedTabItem, { kind: 'draft' }>
+type SubagentClosedTabItem = Extract<ClosedTabItem, { kind: 'subagent' }>
+type AgentClosedTabItem = Extract<ClosedTabItem, { kind: 'agent' }>
+
 function isRetryableCreationError(error: unknown): boolean {
-  if (isDefinitiveTabCreationError(error))
-    return false
-  if (error instanceof ChannelError) {
-    if (error.source === 'transport' || error.source === 'client')
-      return true
-    if (error.source === 'rpc') {
-      return error.code === Code.Unavailable
-        || error.code === Code.DeadlineExceeded
-        || error.code === Code.FailedPrecondition
-        || error.code === Code.Internal
-    }
-    return false
-  }
-  if (error instanceof ConnectError) {
-    return error.code === Code.Unavailable
-      || error.code === Code.DeadlineExceeded
-      || error.code === Code.Unknown
-  }
-  return false
+  return !isDefinitiveTabCreationError(error)
+    && (error instanceof ChannelError || error instanceof ConnectError)
 }
 
 function remapRemainingItems(items: readonly ClosedTabItem[], remappedIds: ReadonlyMap<string, string>): ClosedTabItem[] {
@@ -103,7 +93,7 @@ function remapRemainingItems(items: readonly ClosedTabItem[], remappedIds: Reado
 
 export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
   let activeToast: { entryId: string, dismiss: () => void } | null = null
-  let reopening = false
+  const reopeningKeys = new Set<string>()
 
   const dismissUndoToast = () => {
     const current = activeToast
@@ -113,19 +103,20 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
     current.dismiss()
   }
 
-  const stopAccountEnd = opts.onAccountEnd(() => {
+  const resetLifecycle = () => {
+    reopeningKeys.clear()
     dismissUndoToast()
-  })
-  const stopAccountChange = onStorageAccountChange(() => {
-    dismissUndoToast()
-  })
+  }
+
+  const stopAccountEnd = opts.onAccountEnd(resetLifecycle)
+  const stopAccountChange = onStorageAccountChange(resetLifecycle)
   createEffect(on(opts.activeWorkspaceId, () => {
     dismissUndoToast()
   }, { defer: true }))
   onCleanup(() => {
     stopAccountEnd()
     stopAccountChange()
-    dismissUndoToast()
+    resetLifecycle()
   })
 
   const resolveWorkspaceId = (workspaceId?: string | null): string | undefined => {
@@ -143,13 +134,6 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
     )
   }
 
-  const lastClosedLabel = (workspaceId?: string | null): string | undefined => {
-    const wsId = resolveWorkspaceId(workspaceId)
-    return wsId
-      ? opts.closedTabs.peek(wsId)?.label
-      : undefined
-  }
-
   const isLiveTile = (workspaceId: string, tileId: string | undefined): tileId is string => {
     if (!tileId)
       return false
@@ -164,6 +148,17 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
     if (focused && isLiveTile(workspaceId, focused))
       return focused
     return opts.layoutStore.firstLeafIdFor(workspaceId) ?? undefined
+  }
+
+  const findSubagentOwner = (workspaceId: string, item: SubagentClosedTabItem) => {
+    const wsTabs = opts.view.forWorkspace(workspaceId)
+    const root = item.rootAgentId
+      ? wsTabs.find(t => t.id === item.rootAgentId && t.type === TabType.AGENT)
+      : undefined
+    const parent = item.parentAgentId
+      ? wsTabs.find(t => t.id === item.parentAgentId && t.type === TabType.AGENT)
+      : undefined
+    return root ?? parent
   }
 
   const resolveParentTabId = (
@@ -200,32 +195,376 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
     workspaceId: string,
     entry: ClosedTabEntry,
   ): 'ok' | 'offline' | 'drop-subagent' => {
-    const wsTabs = opts.view.forWorkspace(workspaceId)
+    let hasViableItem = false
+    let hasOrphanedSubagent = false
     for (const item of entry.items) {
-      if (item.kind === 'draft')
+      if (item.kind === 'draft') {
+        hasViableItem = true
         continue
+      }
       if (item.kind === 'subagent') {
-        const root = item.rootAgentId
-          ? wsTabs.find(t => t.id === item.rootAgentId && t.type === TabType.AGENT)
-          : undefined
-        const parent = item.parentAgentId
-          ? wsTabs.find(t => t.id === item.parentAgentId && t.type === TabType.AGENT)
-          : undefined
-        const owner = root ?? parent
-        if (!owner)
-          return 'drop-subagent'
+        const owner = findSubagentOwner(workspaceId, item)
+        if (!owner) {
+          hasOrphanedSubagent = true
+          continue
+        }
         if (owner.workerId && opts.workerOnlineState(owner.workerId) === false)
           return 'offline'
+        hasViableItem = true
         continue
       }
       if (opts.workerOnlineState(item.workerId) === false)
         return 'offline'
+      hasViableItem = true
     }
+    if (!hasViableItem && hasOrphanedSubagent)
+      return 'drop-subagent'
     return 'ok'
   }
 
+  const restoreDraft = (workspaceId: string, item: DraftClosedTabItem, select: boolean): boolean => {
+    const snapshot = structuredClone(item.draft)
+    if (!isLiveTile(workspaceId, snapshot.tileId)) {
+      const fallback = fallbackTileId(workspaceId)
+      if (!fallback)
+        return false
+      snapshot.tileId = fallback
+      delete snapshot.leftId
+      delete snapshot.rightId
+    }
+    if (item.attachments && item.attachments.length > 0)
+      setAttachments(draftAttachmentKey(snapshot.id), item.attachments)
+    opts.drafts.restoreDraft(snapshot, select)
+    if (select)
+      focusTile(opts.layoutStore, opts.floatingWindowStore, snapshot.tileId, workspaceId)
+    return true
+  }
+
+  const restoreSubagent = async (
+    workspaceId: string,
+    item: SubagentClosedTabItem,
+  ): Promise<'restored' | 'skip' | 'retry'> => {
+    if (!findSubagentOwner(workspaceId, item)) {
+      showWarnToast('Cannot reopen subagent tab because its parent agent is closed.')
+      return 'skip'
+    }
+    const result = await openSubagentTab(opts.openSubagentDeps, {
+      childAgentId: item.childAgentId,
+      ...(item.parentAgentId
+        ? { parentAgentId: item.parentAgentId }
+        : {}),
+      ...(item.rootAgentId
+        ? { rootAgentId: item.rootAgentId }
+        : {}),
+      ...(item.title
+        ? { title: item.title }
+        : {}),
+    })
+    if (result === 'error')
+      return 'retry'
+    return result === 'no-tile'
+      ? 'skip'
+      : 'restored'
+  }
+
+  const restoreSessionlessAgent = (
+    workspaceId: string,
+    item: AgentClosedTabItem,
+    resolvedTileId: string | undefined,
+    parentTabId: string | undefined,
+    select: boolean,
+  ): boolean => {
+    const openWorkingDir = item.scratch && !item.workingDir
+      ? ''
+      : item.workingDir
+    const opened = opts.launcher.open(
+      'agent',
+      {
+        workspaceId,
+        workerId: item.workerId,
+        workingDir: openWorkingDir,
+        provider: item.agentProvider,
+        ...(parentTabId
+          ? { parentTabId }
+          : {}),
+      },
+      resolvedTileId,
+      { select },
+    )
+    if (!opened)
+      return false
+    const patch: Partial<AgentDraftForm> = {
+      lastProvider: item.agentProvider,
+      ...(item.options && Object.keys(item.options).length > 0
+        ? {
+            options: { ...item.options },
+          }
+        : {}),
+      ...(item.title
+        ? { title: item.title, generatedTitle: false }
+        : {}),
+    }
+    if (item.scratch && item.workingDir) {
+      patch.scratch = false
+      patch.directoryChoice = 'retained'
+      patch.additionalDirs = []
+    }
+    else if (item.scratch) {
+      patch.workingDir = ''
+      patch.directoryChoice = 'selected'
+      patch.scratch = true
+      patch.additionalDirs = []
+    }
+    else if (item.additionalDirs && item.additionalDirs.length > 0) {
+      patch.additionalDirs = [...item.additionalDirs]
+    }
+    opts.drafts.editForm(opened.id, 'agent', patch, false)
+    return true
+  }
+
+  const tryFocusDuplicatePayload = (
+    workspaceId: string,
+    item: CreatableClosedTabItem,
+    parentTabId: string | undefined,
+    select: boolean,
+  ): boolean => {
+    if (item.kind === 'file') {
+      const targetPath = normalizedFilePath(item.filePath)
+      const existing = opts.view.forWorkspace(workspaceId).find(
+        (tab): tab is FileTab => tab.type === TabType.FILE
+          && tab.workerId === item.workerId
+          && Boolean(tab.filePath)
+          && normalizedFilePath(tab.filePath!) === targetPath
+          && (tab.parentTabId ?? '') === (parentTabId ?? ''),
+      )
+      if (!existing)
+        return false
+      focusExistingTab(existing, select)
+      return true
+    }
+    if (item.kind === 'image') {
+      const targetSeq = BigInt(item.imageSeq)
+      const existing = opts.view.forWorkspace(workspaceId).find(
+        (tab): tab is ImageTab => tab.type === TabType.IMAGE
+          && tab.workerId === item.workerId
+          && tab.imageAgentId === item.imageAgentId
+          && tab.imageSeq === targetSeq
+          && tab.imageIndex === item.imageIndex
+          && (tab.parentTabId ?? '') === (parentTabId ?? ''),
+      )
+      if (!existing)
+        return false
+      focusExistingTab(existing, select)
+      return true
+    }
+    if (item.kind === 'artifact') {
+      const existing = opts.view.forWorkspace(workspaceId).find(
+        (tab): tab is ArtifactTab => tab.type === TabType.ARTIFACT
+          && tab.workerId === item.workerId
+          && tab.artifactAddress?.ref?.artifactId === item.artifactId
+          && tab.artifactAddress?.ref?.revisionId === item.revisionId
+          && (tab.parentTabId ?? '') === (parentTabId ?? ''),
+      )
+      if (!existing)
+        return false
+      focusExistingTab(
+        existing,
+        select,
+        item.artifactViewMode !== undefined
+          ? { artifactViewMode: item.artifactViewMode }
+          : undefined,
+      )
+      return true
+    }
+    if (item.kind === 'artifacts') {
+      const existing = opts.view.forWorkspace(workspaceId).find(
+        tab => tab.type === TabType.ARTIFACTS,
+      )
+      if (!existing)
+        return false
+      focusExistingTab(existing, select)
+      return true
+    }
+    return false
+  }
+
+  const restoreCreatedItem = async (
+    workspaceId: string,
+    entryId: string,
+    item: CreatableClosedTabItem,
+    resolvedTileId: string | undefined,
+    parentTabId: string | undefined,
+    select: boolean,
+    remappedIds: Map<string, string>,
+  ): Promise<{ ok: boolean, error?: unknown }> => {
+    let capturedError: unknown
+    const baseOrigin: TabCreationOrigin = {
+      workspaceId,
+      workerId: item.workerId,
+      retryKey: `reopen:${entryId}:${item.originalTabId}`,
+      ...(resolvedTileId
+        ? { tileId: resolvedTileId }
+        : {}),
+      ...(item.kind !== 'artifacts' && parentTabId
+        ? { parentTabId }
+        : {}),
+      select,
+      onObserved: (tab?: Tab) => {
+        if (tab)
+          remappedIds.set(item.originalTabId, tab.id)
+      },
+      onError: (error: unknown) => {
+        capturedError = error
+      },
+    }
+
+    let ok = false
+    switch (item.kind) {
+      case 'terminal': {
+        ok = await opts.creation.openTerminal({
+          ...baseOrigin,
+          request: {
+            workingDir: item.workingDir,
+            shell: item.shell,
+            shellStartDir: item.shellStartDir,
+            title: item.title,
+            cols: DEFAULT_TERMINAL_COLS,
+            rows: DEFAULT_TERMINAL_ROWS,
+          },
+        })
+        break
+      }
+      case 'agent': {
+        const options = item.options && Object.keys(item.options).length > 0
+          ? { ...item.options }
+          : openAgentRequestOptions(item.agentProvider).options
+        const additionalDirs = item.additionalDirs?.length && opts.supportsAdditionalDirsOnResume(item.workerId, item.agentProvider)
+          ? [...item.additionalDirs]
+          : undefined
+        ok = await opts.creation.openAgent({
+          ...baseOrigin,
+          request: {
+            agentProvider: item.agentProvider,
+            workingDir: item.workingDir,
+            title: item.title,
+            ...(options
+              ? { options }
+              : {}),
+            ...(additionalDirs
+              ? { additionalDirs }
+              : {}),
+            sessionSource: { case: 'resumeSessionId', value: item.resumeSessionId! },
+          },
+        })
+        break
+      }
+      case 'browser': {
+        ok = await opts.creation.registerPayload({
+          ...baseOrigin,
+          request: {
+            payload: browserTabPayload({
+              url: item.url,
+              workingDir: item.workingDir,
+              boundAgentId: '',
+              networkWorkerId: item.networkWorkerId,
+            }),
+          },
+        })
+        break
+      }
+      case 'file': {
+        const presentation: MessageInitShape<typeof TabPresentationSchema> = {
+          ...(item.fileViewMode !== undefined
+            ? {
+                fileViewMode: encodeFileViewMode(item.fileViewMode),
+              }
+            : {}),
+          ...(item.fileDiffBase !== undefined
+            ? { fileDiffBase: item.fileDiffBase }
+            : {}),
+          ...(item.displayMode !== undefined
+            ? {
+                displayMode: encodeDisplayMode(item.displayMode),
+              }
+            : {}),
+        }
+        ok = await opts.creation.registerPayload({
+          ...baseOrigin,
+          ...(item.fileOpenSource !== undefined
+            ? { fileOpenSource: item.fileOpenSource }
+            : {}),
+          ...(Object.keys(presentation).length > 0
+            ? { presentation }
+            : {}),
+          request: {
+            payload: fileTabPayload(item.filePath, item.workingDir),
+          },
+        })
+        break
+      }
+      case 'image': {
+        ok = await opts.creation.registerPayload({
+          ...baseOrigin,
+          request: {
+            payload: imageTabPayload({
+              agentId: item.imageAgentId,
+              seq: BigInt(item.imageSeq),
+              imageIndex: item.imageIndex,
+              title: item.title,
+            }),
+          },
+        })
+        break
+      }
+      case 'artifact': {
+        const libraryAddress = create(ArtifactAddressSchema, {
+          ref: { artifactId: item.artifactId, revisionId: item.revisionId },
+          source: {
+            reference: { case: 'library', value: true },
+          },
+        })
+        ok = await opts.creation.registerPayload({
+          ...baseOrigin,
+          onCommitted: (publication, isCurrent) => {
+            const newTabId = publication.tab?.tabId
+            if (!isCurrent() || !newTabId)
+              return
+            patchCommittedArtifactMetadata(
+              opts.metadata,
+              newTabId,
+              item.artifactId,
+              item.revisionId,
+              item.artifactViewMode !== undefined
+                ? { artifactViewMode: item.artifactViewMode }
+                : undefined,
+            )
+          },
+          request: {
+            payload: artifactTabPayload(libraryAddress),
+          },
+        })
+        break
+      }
+      case 'artifacts': {
+        ok = await opts.creation.registerPayload({
+          ...baseOrigin,
+          request: {
+            payload: artifactLibraryTabPayload(item.workingDir),
+          },
+        })
+        break
+      }
+    }
+
+    return capturedError !== undefined
+      ? { ok, error: capturedError }
+      : { ok }
+  }
+
   const executeReopen = async (workspaceId: string, entryId?: string): Promise<boolean> => {
-    if (reopening)
+    const startGeneration = opts.closedTabs.generation()
+    const reopenKey = `${startGeneration}:${workspaceId}`
+    if (reopeningKeys.has(reopenKey))
       return false
     if (!opts.isWorkspaceMutatable(workspaceId) || !opts.layoutStore.hasProjectedTreeFor(workspaceId))
       return false
@@ -249,18 +588,16 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
       return false
     }
 
-    const popped = opts.closedTabs.removeById(workspaceId, peeked.id)
-    if (!popped)
+    const entry = opts.closedTabs.removeById(workspaceId, peeked.id)
+    if (!entry)
       return false
-    if (activeToast?.entryId === popped.entry.id)
+    if (activeToast?.entryId === entry.id)
       dismissUndoToast()
 
-    const { entry, attachments } = popped
-    const startGeneration = opts.closedTabs.generation()
     const remappedIds = new Map<string, string>()
     let selectedAny = false
 
-    reopening = true
+    reopeningKeys.add(reopenKey)
     try {
       for (let index = 0; index < entry.items.length; index++) {
         if (opts.closedTabs.generation() !== startGeneration)
@@ -270,38 +607,21 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
         const select = !selectedAny
 
         if (item.kind === 'draft') {
-          const snapshot = structuredClone(item.draft)
-          const draftFiles = attachments.get(snapshot.id)
-          if (draftFiles && draftFiles.length > 0)
-            setAttachments(draftAttachmentKey(snapshot.id), draftFiles)
-          if (!isLiveTile(workspaceId, snapshot.tileId)) {
-            const fallback = fallbackTileId(workspaceId)
-            if (!fallback)
-              continue
-            snapshot.tileId = fallback
-            delete snapshot.leftId
-            delete snapshot.rightId
-          }
-          opts.drafts.restoreDraft(snapshot, true)
-          focusTile(opts.layoutStore, opts.floatingWindowStore, snapshot.tileId, workspaceId)
-          selectedAny = true
+          if (restoreDraft(workspaceId, item, select))
+            selectedAny = true
           continue
         }
 
         if (item.kind === 'subagent') {
-          const result = await openSubagentTab(opts.openSubagentDeps, {
-            childAgentId: item.childAgentId,
-            ...(item.parentAgentId
-              ? { parentAgentId: item.parentAgentId }
-              : {}),
-            ...(item.rootAgentId
-              ? { rootAgentId: item.rootAgentId }
-              : {}),
-            ...(item.title
-              ? { title: item.title }
-              : {}),
-          })
-          if (result !== 'no-tile')
+          const outcome = await restoreSubagent(workspaceId, item)
+          if (opts.closedTabs.generation() !== startGeneration)
+            return selectedAny
+          if (outcome === 'retry') {
+            const remaining = remapRemainingItems(entry.items.slice(index), remappedIds)
+            opts.closedTabs.pushBack({ ...entry, items: remaining })
+            return selectedAny
+          }
+          if (outcome === 'restored')
             selectedAny = true
           continue
         }
@@ -314,329 +634,25 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
           : undefined
 
         if (item.kind === 'agent' && !item.resumeSessionId) {
-          const openWorkingDir = item.scratch && !item.workingDir
-            ? ''
-            : item.workingDir
-          const opened = opts.launcher.open(
-            'agent',
-            {
-              workspaceId,
-              workerId: item.workerId,
-              workingDir: openWorkingDir,
-              provider: item.agentProvider,
-              ...(parentTabId
-                ? { parentTabId }
-                : {}),
-            },
-            resolvedTileId,
-          )
-          if (opened) {
-            const patch: Partial<AgentDraftForm> = {
-              lastProvider: item.agentProvider,
-              ...(item.options && Object.keys(item.options).length > 0
-                ? {
-                    options: { ...item.options },
-                  }
-                : {}),
-              ...(item.title
-                ? { title: item.title, generatedTitle: false }
-                : {}),
-            }
-            if (item.scratch && item.workingDir) {
-              patch.scratch = false
-              patch.directoryChoice = 'retained'
-              patch.additionalDirs = []
-            }
-            else if (item.scratch) {
-              patch.workingDir = ''
-              patch.directoryChoice = 'selected'
-              patch.scratch = true
-              patch.additionalDirs = []
-            }
-            else if (item.additionalDirs && item.additionalDirs.length > 0) {
-              patch.additionalDirs = [...item.additionalDirs]
-            }
-            opts.drafts.editForm(opened.id, 'agent', patch, false)
+          if (restoreSessionlessAgent(workspaceId, item, resolvedTileId, parentTabId, select))
             selectedAny = true
-          }
           continue
         }
 
-        // Deduplicate File, Artifact, and Artifacts Library against open tabs before creating.
-        if (item.kind === 'file') {
-          const existing = opts.view.forWorkspace(workspaceId).find(
-            (tab): tab is FileTab => tab.type === TabType.FILE
-              && tab.workerId === item.workerId
-              && tab.filePath === item.filePath
-              && (tab.parentTabId ?? '') === (parentTabId ?? ''),
-          )
-          if (existing) {
-            focusExistingTab(existing, select)
-            selectedAny = true
-            continue
-          }
-        }
-        else if (item.kind === 'artifact') {
-          const existing = opts.view.forWorkspace(workspaceId).find(
-            (tab): tab is ArtifactTab => tab.type === TabType.ARTIFACT
-              && tab.workerId === item.workerId
-              && tab.artifactAddress?.ref?.artifactId === item.artifactId
-              && tab.artifactAddress?.ref?.revisionId === item.revisionId
-              && (tab.parentTabId ?? '') === (parentTabId ?? ''),
-          )
-          if (existing) {
-            focusExistingTab(
-              existing,
-              select,
-              item.artifactViewMode !== undefined
-                ? { artifactViewMode: item.artifactViewMode }
-                : undefined,
-            )
-            selectedAny = true
-            continue
-          }
-        }
-        else if (item.kind === 'artifacts') {
-          const existing = opts.view.forWorkspace(workspaceId).find(
-            tab => tab.type === TabType.ARTIFACTS,
-          )
-          if (existing) {
-            focusExistingTab(existing, select)
-            selectedAny = true
-            continue
-          }
+        if (tryFocusDuplicatePayload(workspaceId, item, parentTabId, select)) {
+          selectedAny = true
+          continue
         }
 
-        const retryKey = `reopen:${entry.id}:${item.originalTabId}`
-        let capturedError: unknown
-        const onError = (error: unknown) => {
-          capturedError = error
-        }
-        const onObserved = (tab?: Tab) => {
-          if (tab)
-            remappedIds.set(item.originalTabId, tab.id)
-        }
-
-        let ok = false
-        switch (item.kind) {
-          case 'terminal': {
-            ok = await opts.creation.openTerminal({
-              workspaceId,
-              workerId: item.workerId,
-              retryKey,
-              ...(resolvedTileId
-                ? { tileId: resolvedTileId }
-                : {}),
-              ...(parentTabId
-                ? { parentTabId }
-                : {}),
-              select,
-              onObserved,
-              onError,
-              request: {
-                workingDir: item.workingDir,
-                shell: item.shell,
-                shellStartDir: item.shellStartDir,
-                title: item.title,
-                cols: DEFAULT_TERMINAL_COLS,
-                rows: DEFAULT_TERMINAL_ROWS,
-              },
-            })
-            break
-          }
-          case 'agent': {
-            const options = item.options && Object.keys(item.options).length > 0
-              ? { ...item.options }
-              : openAgentRequestOptions(item.agentProvider).options
-            const additionalDirs = item.additionalDirs?.length && opts.supportsAdditionalDirsOnResume(item.workerId, item.agentProvider)
-              ? [...item.additionalDirs]
-              : undefined
-            ok = await opts.creation.openAgent({
-              workspaceId,
-              workerId: item.workerId,
-              retryKey,
-              ...(resolvedTileId
-                ? { tileId: resolvedTileId }
-                : {}),
-              ...(parentTabId
-                ? { parentTabId }
-                : {}),
-              select,
-              onObserved,
-              onError,
-              request: {
-                agentProvider: item.agentProvider,
-                workingDir: item.workingDir,
-                title: item.title,
-                ...(options
-                  ? { options }
-                  : {}),
-                ...(additionalDirs
-                  ? { additionalDirs }
-                  : {}),
-                sessionSource: { case: 'resumeSessionId', value: item.resumeSessionId! },
-              },
-            })
-            break
-          }
-          case 'browser': {
-            ok = await opts.creation.registerPayload({
-              workspaceId,
-              workerId: item.workerId,
-              retryKey,
-              ...(resolvedTileId
-                ? { tileId: resolvedTileId }
-                : {}),
-              ...(parentTabId
-                ? { parentTabId }
-                : {}),
-              select,
-              onObserved,
-              onError,
-              request: {
-                payload: browserTabPayload({
-                  url: item.url,
-                  workingDir: item.workingDir,
-                  boundAgentId: '',
-                  networkWorkerId: item.networkWorkerId,
-                }),
-              },
-            })
-            break
-          }
-          case 'file': {
-            const presentation: MessageInitShape<typeof TabPresentationSchema> = {
-              ...(item.fileViewMode !== undefined
-                ? {
-                    fileViewMode: encodeFileViewMode(item.fileViewMode),
-                  }
-                : {}),
-              ...(item.fileDiffBase !== undefined
-                ? { fileDiffBase: item.fileDiffBase }
-                : {}),
-              ...(item.displayMode !== undefined
-                ? {
-                    displayMode: encodeDisplayMode(item.displayMode),
-                  }
-                : {}),
-            }
-            ok = await opts.creation.registerPayload({
-              workspaceId,
-              workerId: item.workerId,
-              retryKey,
-              ...(resolvedTileId
-                ? { tileId: resolvedTileId }
-                : {}),
-              ...(parentTabId
-                ? { parentTabId }
-                : {}),
-              ...(item.fileOpenSource !== undefined
-                ? { fileOpenSource: item.fileOpenSource }
-                : {}),
-              ...(Object.keys(presentation).length > 0
-                ? { presentation }
-                : {}),
-              select,
-              onObserved,
-              onError,
-              request: {
-                payload: fileTabPayload(item.filePath, item.workingDir),
-              },
-            })
-            break
-          }
-          case 'image': {
-            ok = await opts.creation.registerPayload({
-              workspaceId,
-              workerId: item.workerId,
-              retryKey,
-              ...(resolvedTileId
-                ? { tileId: resolvedTileId }
-                : {}),
-              ...(parentTabId
-                ? { parentTabId }
-                : {}),
-              select,
-              onObserved,
-              onError,
-              request: {
-                payload: imageTabPayload({
-                  agentId: item.imageAgentId,
-                  seq: BigInt(item.imageSeq),
-                  imageIndex: item.imageIndex,
-                  title: item.title,
-                }),
-              },
-            })
-            break
-          }
-          case 'artifact': {
-            const libraryAddress = create(ArtifactAddressSchema, {
-              ref: { artifactId: item.artifactId, revisionId: item.revisionId },
-              source: {
-                reference: { case: 'library', value: true },
-              },
-            })
-            ok = await opts.creation.registerPayload({
-              workspaceId,
-              workerId: item.workerId,
-              retryKey,
-              ...(resolvedTileId
-                ? { tileId: resolvedTileId }
-                : {}),
-              ...(parentTabId
-                ? { parentTabId }
-                : {}),
-              select,
-              onObserved,
-              onError,
-              onCommitted: (publication, isCurrent) => {
-                const newTabId = publication.tab?.tabId
-                if (!isCurrent() || !newTabId)
-                  return
-                const modePatch = item.artifactViewMode !== undefined
-                  ? { artifactViewMode: item.artifactViewMode }
-                  : undefined
-                if (!opts.metadata.get(newTabId)?.artifactAddress) {
-                  opts.metadata.patch(newTabId, {
-                    ...modePatch,
-                    hydrated: true,
-                    artifactAddress: create(ArtifactAddressSchema, {
-                      ref: { artifactId: item.artifactId, revisionId: item.revisionId },
-                      source: {
-                        reference: { case: 'tabId', value: newTabId },
-                      },
-                    }),
-                  })
-                  return
-                }
-                if (modePatch)
-                  opts.metadata.patch(newTabId, modePatch)
-              },
-              request: {
-                payload: artifactTabPayload(libraryAddress),
-              },
-            })
-            break
-          }
-          case 'artifacts': {
-            ok = await opts.creation.registerPayload({
-              workspaceId,
-              workerId: item.workerId,
-              retryKey,
-              ...(resolvedTileId
-                ? { tileId: resolvedTileId }
-                : {}),
-              select,
-              onObserved,
-              onError,
-              request: {
-                payload: artifactLibraryTabPayload(item.workingDir),
-              },
-            })
-            break
-          }
-        }
+        const { ok, error: capturedError } = await restoreCreatedItem(
+          workspaceId,
+          entry.id,
+          item,
+          resolvedTileId,
+          parentTabId,
+          select,
+          remappedIds,
+        )
 
         if (opts.closedTabs.generation() !== startGeneration)
           return selectedAny
@@ -649,7 +665,7 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
         if (capturedError !== undefined && isRetryableCreationError(capturedError)) {
           showWarnToast('Cannot reopen tab', capturedError)
           const remaining = remapRemainingItems(entry.items.slice(index), remappedIds)
-          opts.closedTabs.pushBack({ ...entry, items: remaining }, attachments)
+          opts.closedTabs.pushBack({ ...entry, items: remaining })
           return selectedAny
         }
 
@@ -659,7 +675,7 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
       return selectedAny
     }
     finally {
-      reopening = false
+      reopeningKeys.delete(reopenKey)
     }
   }
 
@@ -701,27 +717,31 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
     )
   }
 
-  const recordClosedDraft = (draft: DraftTab, attachments: readonly FileAttachment[]) => {
+  const recordClosedDraft = (
+    draft: DraftTab,
+    attachments: readonly FileAttachment[],
+    options?: { showUndoToast?: boolean },
+  ) => {
     if (!draft.workspaceId)
       return
     const label = draftTabLabel(draft)
-    const attachmentMap: ClosedTabAttachmentMap | undefined = attachments.length > 0
-      ? new Map([
-          [
-            draft.id,
-            [...attachments],
-          ],
-        ])
-      : undefined
     const entry = opts.closedTabs.push({
       workspaceId: draft.workspaceId,
       label,
       items: [
-        { kind: 'draft', label, draft },
+        {
+          kind: 'draft',
+          label,
+          draft,
+          ...(attachments.length > 0
+            ? {
+                attachments: [...attachments],
+              }
+            : {}),
+        },
       ],
-      attachments: attachmentMap,
     })
-    if (entry)
+    if (entry && (options?.showUndoToast ?? true))
       showCloseUndoToast(draft.workspaceId, entry)
   }
 
@@ -744,7 +764,6 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
     recordClosedDraft,
     recordClosedItems,
     canReopen,
-    lastClosedLabel,
     reopenLast,
     reopenEntry,
     dismissUndoToast,

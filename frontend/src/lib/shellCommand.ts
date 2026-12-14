@@ -1,6 +1,13 @@
 import { resolveBundledLang } from '~/lib/bundledLanguage'
 
-const POWERSHELL_NAMES = new Set(['pwsh', 'powershell'])
+export type ShellDialect = 'posix' | 'powershell' | 'cmd'
+
+const POWERSHELL_NAMES = new Set([
+  'pwsh',
+  'pwsh-preview',
+  'powershell',
+  'powershell-preview',
+])
 const SINGLE_QUOTE_ESCAPE_SHELLS = new Set([
   'fish',
   'csh',
@@ -14,7 +21,6 @@ const NO_BACKTICK_SHELLS = new Set([
   'nushell',
   'elvish',
   'xonsh',
-  'cmd',
 ])
 
 /** Extract the lowercase shell executable name without path segments or `.exe`. */
@@ -31,16 +37,29 @@ export function shellBaseName(shell: string): string {
     : base
 }
 
-/** Whether `shell` uses PowerShell syntax (`pwsh` or Windows `powershell`). */
-export function isPowerShellName(shell: string): boolean {
-  return POWERSHELL_NAMES.has(shellBaseName(shell))
+/** Resolve the syntax dialect for `shell` (`powershell`, `cmd`, or `posix`). */
+export function shellDialect(shell: string): ShellDialect {
+  const name = shellBaseName(shell)
+  if (POWERSHELL_NAMES.has(name))
+    return 'powershell'
+  if (name === 'cmd')
+    return 'cmd'
+  return 'posix'
 }
 
-/** Prompt prefix matching the selected shell (`PS>` for PowerShell, `$` otherwise). */
+/** Whether `shell` uses PowerShell syntax (`pwsh`, `pwsh-preview`, `powershell`, `powershell-preview`). */
+export function isPowerShellName(shell: string): boolean {
+  return shellDialect(shell) === 'powershell'
+}
+
+/** Prompt prefix matching the selected shell (`PS>` for PowerShell, `>` for cmd, `$` otherwise). */
 export function shellPromptGlyph(shell: string): string {
-  return isPowerShellName(shell)
-    ? 'PS>'
-    : '$'
+  const dialect = shellDialect(shell)
+  if (dialect === 'powershell')
+    return 'PS>'
+  if (dialect === 'cmd')
+    return '>'
+  return '$'
 }
 
 /**
@@ -49,14 +68,15 @@ export function shellPromptGlyph(shell: string): string {
  */
 export function shellHighlightLanguage(shell: string): string {
   const name = shellBaseName(shell)
+  const dialect = shellDialect(shell)
+  if (dialect === 'powershell')
+    return resolveBundledLang('powershell') ?? 'bash'
+  if (dialect === 'cmd')
+    return resolveBundledLang('bat') ?? 'bash'
   if (name === 'fish')
     return resolveBundledLang('fish') ?? 'bash'
   if (name === 'nu' || name === 'nushell')
     return resolveBundledLang('nushell') ?? 'bash'
-  if (POWERSHELL_NAMES.has(name))
-    return resolveBundledLang('powershell') ?? 'bash'
-  if (name === 'cmd')
-    return resolveBundledLang('bat') ?? 'bash'
   return 'bash'
 }
 
@@ -146,18 +166,50 @@ function isPowerShellCommandIncomplete(command: string): boolean {
   return state !== 'normal'
 }
 
+function isCmdCommandIncomplete(command: string): boolean {
+  let inDouble = false
+  let i = 0
+  while (i < command.length) {
+    const ch = command[i]!
+    if (inDouble) {
+      if (ch === '"')
+        inDouble = false
+      i++
+      continue
+    }
+    // cmd.exe uses `^` as its escape and line-continuation character outside double quotes;
+    // backslashes and single quotes are literal path/text characters, not escapes or quotes.
+    if (ch === '^') {
+      if (i + 1 >= command.length)
+        return true
+      i += 2
+      continue
+    }
+    if (ch === '"') {
+      inDouble = true
+      i++
+      continue
+    }
+    i++
+  }
+  return inDouble
+}
+
 /**
  * Whether `command` ends with an unescaped line continuation (`\` in POSIX/fish/etc.,
- * `` ` `` in PowerShell) or leaves a quoted string / backtick substitution unclosed,
- * so pressing bare Enter should insert a newline instead of submitting.
+ * `` ` `` in PowerShell, `^` in `cmd.exe`) or leaves a quoted string / backtick
+ * substitution unclosed, so pressing bare Enter inserts a newline instead of submitting.
  *
  * Empty or whitespace-only text returns `false` so bare Enter launches an empty shell.
  */
 export function isShellCommandIncomplete(command: string, shell = ''): boolean {
   if (command.trim() === '')
     return false
-  if (isPowerShellName(shell))
+  const dialect = shellDialect(shell)
+  if (dialect === 'powershell')
     return isPowerShellCommandIncomplete(command)
+  if (dialect === 'cmd')
+    return isCmdCommandIncomplete(command)
 
   const name = shellBaseName(shell)
   const singleAllowsEscape = SINGLE_QUOTE_ESCAPE_SHELLS.has(name)

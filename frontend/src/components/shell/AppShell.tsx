@@ -577,6 +577,7 @@ export const AppShell: Component = () => {
     metadata: tabMetadata,
     selection,
     layoutStore,
+    floatingWindowStore,
     repoGitStore,
     settingsPendingAxes: id => settingsLoading.pendingAxes(id),
     selectWorkspace: id => handleSelectWorkspace(id),
@@ -1487,8 +1488,18 @@ export const AppShell: Component = () => {
     }),
     browser: tabOps.submitBrowserDraft,
     ensureWorkspace: ensureWorkspaceForDraft,
-    onDraftClosed: (draft, atts) => closedTabReopen.recordClosedDraft(draft, atts),
+    onDraftClosed: (draft, atts, closeOpts) => closedTabReopen.recordClosedDraft(draft, atts, closeOpts),
   })
+
+  const openSubagentDeps = {
+    view: tabView,
+    layoutStore,
+    hasFloatingTile: (tileId: string) => floatingWindowStore.getWindowForTile(tileId) !== null,
+    selection,
+    metadata: tabMetadata,
+    speculativeTabs: () => getCRDTBridge()?.speculativeState()?.tabs ?? {},
+    revealTab,
+  }
 
   closedTabReopen = useClosedTabReopen({
     closedTabs,
@@ -1505,15 +1516,7 @@ export const AppShell: Component = () => {
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
     supportsAdditionalDirsOnResume: (workerId, provider) =>
       agentOps.providerStore.records(workerId)?.find(r => r.provider === provider)?.supportsAdditionalDirsOnResume === true,
-    openSubagentDeps: {
-      view: tabView,
-      layoutStore,
-      hasFloatingTile: tileId => floatingWindowStore.getWindowForTile(tileId) !== null,
-      selection,
-      metadata: tabMetadata,
-      speculativeTabs: () => getCRDTBridge()?.speculativeState()?.tabs ?? {},
-      revealTab,
-    },
+    openSubagentDeps,
     onAccountEnd: auth.onAccountEnd,
   })
 
@@ -1864,7 +1867,25 @@ export const AppShell: Component = () => {
       ]
       drafts.reconcileDrafts(id, leaves, tabId => current.tabs[tabId]?.tileId?.value)
     }
-    for (const id of closedTabs.workspaceIds()) {
+  })
+  const liveProjectedWorkspaceIds = createMemo<Set<string>>(() => {
+    const projected = projection()?.workspaces
+    return projected
+      ? new Set(projected.keys())
+      : new Set()
+  }, new Set(), { equals: sameKeys })
+  createEffect(() => {
+    if (!isBootstrapped())
+      return
+    liveProjectedWorkspaceIds()
+    const closedWsIds = closedTabs.workspaceIds()
+    if (closedWsIds.length === 0)
+      return
+    const confirmed = untrack(() => getCRDTBridge()?.confirmedState?.())
+    const current = untrack(crdtState)
+    if (!confirmed || !current || confirmed.userId !== current.userId)
+      return
+    for (const id of closedWsIds) {
       if (!confirmed.workspaces[id] && !current.workspaces[id])
         untrack(() => closedTabs.deleteWorkspace(id))
     }
@@ -2081,15 +2102,7 @@ export const AppShell: Component = () => {
     if (!item.childAgentId)
       return
     void openSubagentTab(
-      {
-        view: tabView,
-        layoutStore,
-        hasFloatingTile: tileId => floatingWindowStore.getWindowForTile(tileId) !== null,
-        selection,
-        metadata: tabMetadata,
-        speculativeTabs: () => getCRDTBridge()?.speculativeState()?.tabs ?? {},
-        revealTab,
-      },
+      openSubagentDeps,
       {
         ...item,
         ...(rootAgentId
@@ -2940,6 +2953,8 @@ export const AppShell: Component = () => {
     tabItemOps: {
       onClose: tabOps.handleTabClose,
       onCloseTabs: (tabs) => { void tabOps.closeTabTree(tabs) },
+      onReopenClosedTab: (wsId) => { void closedTabReopen.reopenLast(wsId) },
+      canReopenClosedTab: wsId => closedTabReopen.canReopen(wsId),
       ...tabHierarchyActions,
       get sidebarFocusRequest() { return sidebarFocusRequest() },
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),

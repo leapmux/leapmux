@@ -111,12 +111,7 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
           role="dialog"
           aria-modal="true"
           aria-label="Switch tab"
-          // Hidden from assistive tech as soon as the sheet starts closing;
-          // `slide.panelRef` also writes the `inert` attribute so closed rows
-          // cannot receive focus during or after the slide-up.
-          aria-hidden={props.open()
-            ? undefined
-            : 'true'}
+          // `slide.panelRef` synchronizes both `inert` and `aria-hidden` with `props.open()`.
           class={styles.sheetPanel}
           classList={{
             [styles.sheetPanelOpen]: slide.isOpen(),
