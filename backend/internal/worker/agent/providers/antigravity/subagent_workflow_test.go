@@ -649,7 +649,7 @@ func TestAntigravityResumedWorkflowAgentTakesInput(t *testing.T) {
 				_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"totalLength":4}}}}`)))
 				return
 			}
-			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`)))
+			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}}`)))
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		case languageServerService + "SendUserCascadeMessage":
@@ -736,7 +736,7 @@ func TestAntigravityWorkflowAgentTurnWithoutFinishFails(t *testing.T) {
 				indices[index] = index
 			}
 			require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, indices, tc.steps), false))
-			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 			row, ok := sink.BackgroundTask("workflow-agent")
 			require.True(t, ok)
 			assert.Equal(t, tc.status, row.Status)
@@ -749,7 +749,7 @@ func TestAntigravityWorkflowAgentTurnWithoutFinishFails(t *testing.T) {
 func TestAntigravitySubagentTurnWithoutFinishSucceeds(t *testing.T) {
 	a, sink, child := childLifecycleTestAgent(t)
 	require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{plannerStep(contracts.AntigravityStepStatusDone, "Done.")}), false))
-	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 	row, ok := sink.BackgroundTask(child.id)
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
@@ -786,11 +786,11 @@ func TestAntigravityWorkflowAgentInputTurnWithoutFinishSucceeds(t *testing.T) {
 		Role: bgtask.RoleChildTask, RowKey: child.id, ChildAgentID: child.childAgentID, Kind: bgtask.KindSubagent,
 		GroupKey: workflowGroupKey("cascade", 0), Status: bgtask.StatusRunning,
 	}))
-	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 
 	require.NoError(t, agenttest.SendChildInput(a, "workflow-agent", agent.ChildInput{Content: "Summarize again."}))
 	require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{plannerStep(contracts.AntigravityStepStatusDone, "Summary.")}), false))
-	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 	row, ok := sink.BackgroundTask("workflow-agent")
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
@@ -805,7 +805,7 @@ func TestAntigravityWorkflowEndRetiresItsAgents(t *testing.T) {
 		a.streamCancel()
 		child := workflowAgentForTurnEnd(t, a)
 		require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0, 1}, []json.RawMessage{plannerStep(contracts.AntigravityStepStatusDone, "Done."), finishStep()}), false))
-		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 			workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 		}))
@@ -828,7 +828,7 @@ func TestAntigravityWorkflowEndRetiresItsAgents(t *testing.T) {
 		a.Mu.Unlock()
 		assert.False(t, closedWhileWorking, "a working agent keeps its stream")
 		require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0, 1}, []json.RawMessage{plannerStep(contracts.AntigravityStepStatusDone, "Done."), finishStep()}), false))
-		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 		a.Mu.Lock()
 		closed := child.closed
 		a.Mu.Unlock()
@@ -846,8 +846,8 @@ func TestAntigravityWorkflowEndRetiresItsAgents(t *testing.T) {
 		subagent := a.cascades["subagent"]
 		a.Mu.Unlock()
 		require.NotNil(t, subagent)
-		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
-		require.NoError(t, a.applyUpdate(subagent, agentStateUpdate{Status: cascadeStatusIdle}, false))
+		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
+		require.NoError(t, a.applyUpdate(subagent, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 			workflowStep(contracts.AntigravityStepStatusDone, "workflow-call", "Verify", agentCard{ConversationID: "workflow-agent", Title: "Verify G01"}),
 		}))
@@ -885,10 +885,10 @@ func TestAntigravityRetiredWorkflowAgentReopensOnInput(t *testing.T) {
 			first := len(starts) == 0
 			starts = append(starts, request.InitialStepsPageBounds.StartIndex)
 			mu.Unlock()
-			frame := `{"update":{"status":"CASCADE_RUN_STATUS_IDLE","trajectoryId":"agent-trajectory"}}`
+			frame := `{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true,"trajectoryId":"agent-trajectory"}}`
 			if first {
 				steps, _ := json.Marshal([]json.RawMessage{plannerStep(contracts.AntigravityStepStatusDone, "Done."), finishStep()})
-				frame = `{"update":{"status":"CASCADE_RUN_STATUS_IDLE","trajectoryId":"agent-trajectory","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[0,1],"totalLength":2,"steps":` + string(steps) + `}}}}`
+				frame = `{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true,"trajectoryId":"agent-trajectory","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[0,1],"totalLength":2,"steps":` + string(steps) + `}}}}`
 			}
 			_, _ = w.Write(encodeSingleFrame([]byte(frame)))
 			w.(http.Flusher).Flush()

@@ -17,7 +17,7 @@ func TestAntigravityReducerTurnTimeline(t *testing.T) {
 	assert.Empty(t, sink.TurnActiveCalls)
 	for range 2 {
 		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
-		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	}
 	assert.Equal(t, []bool{true, false, true, false}, sink.TurnActiveCalls)
 }
@@ -116,7 +116,7 @@ func TestAntigravityConsumedStepRefreshesStructuredModelUsage(t *testing.T) {
 	updated := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"toolCalls":[{"name":"read_file"}]},"metadata":{"modelUsage":{"inputTokens":"100","outputTokens":"25","responseHeader":{"sessionID":"-1"}}}}`)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{initial}))
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{updated}))
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 
 	assert.Empty(t, transcriptMessages(sink))
 	rows := sink.Messages()

@@ -148,13 +148,14 @@ func (s *storedChildServer) handle(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.starts = append(s.starts, start)
 		s.mu.Unlock()
-		update := map[string]any{"status": cascadeStatusIdle, "trajectoryId": "child-trajectory"}
+		update := map[string]any{"status": cascadeStatusIdle, "fullyIdle": true, "trajectoryId": "child-trajectory"}
 		if start < len(s.steps) {
 			indices := make([]int, 0, len(s.steps)-start)
 			for index := start; index < len(s.steps); index++ {
 				indices = append(indices, index)
 			}
 			update["status"] = s.delivering
+			update["fullyIdle"] = s.delivering == cascadeStatusIdle
 			update["mainTrajectoryUpdate"] = map[string]any{"stepsUpdate": map[string]any{
 				"indices": indices, "totalLength": len(s.steps), "steps": s.steps[start:],
 			}}

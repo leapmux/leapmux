@@ -171,7 +171,7 @@ func TestAntigravityRetiresChildReceiptWhenTheCascadeEndsBeforeEcho(t *testing.T
 			rpc, _ := fakeAntigravityRPC(t)
 			a.rpc = rpc
 			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning}, false))
-			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 			result, err := a.SendChildInput(child.id, agent.ChildInput{Content: "continue"})
 			require.NoError(t, err)
 			require.NotEmpty(t, result.NativeReceipt.InputID)
@@ -311,7 +311,7 @@ func TestAntigravityLateInputRefusalKeepsTheNextInputInFlight(t *testing.T) {
 	go func() { done <- agenttest.SendInput(a, "first", nil) }()
 	receiveTestValue(t, firstSent)
 	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	receipt, err := a.SendInput("next", nil)
 	require.NoError(t, err)
 	refuse()

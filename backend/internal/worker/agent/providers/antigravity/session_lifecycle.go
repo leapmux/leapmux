@@ -276,7 +276,7 @@ func (a *Agent) ClearContext() (string, error) {
 		}
 		a.Mu.Unlock()
 	}()
-	newID, err := a.rpc.startCascade(a.Context(), a.workingDir)
+	newID, err := a.rpc.startCascade(a.Context(), a.launchDirs())
 	if err != nil {
 		return "", err
 	}
@@ -460,7 +460,7 @@ func (a *Agent) finishCascades(states []*cascadeState, completion agent.MessageC
 			if err := a.finishCascadeOutput(state, completion); err != nil {
 				slog.Error("antigravity finish child output", "agent_id", a.AgentID(), "error", err)
 			}
-			a.closeChildRow(state, status)
+			a.closeChildRowNow(state, status)
 			a.Mu.Lock()
 			seq := a.NextTurnSeq()
 			a.Mu.Unlock()
@@ -525,7 +525,7 @@ func (a *Agent) interruptCascade(state *cascadeState, stop agent.StopContext, ca
 		}
 		a.Mu.Lock()
 		stillIdle = a.cascadeCurrentLocked(state) && !state.closed && state.turnPhase == cascadeTurnIdle && !state.sendInFlight
-		hasBackground := len(state.background) > 0
+		hasBackground := len(state.background) > 0 || len(state.deferredBackgroundCloses) > 0
 		a.Mu.Unlock()
 		if !stillIdle {
 			return nil

@@ -283,7 +283,7 @@ func TestAntigravityCompactionFollowsNativeCommandAndCheckpoint(t *testing.T) {
 				require.Len(t, messages, 2)
 				assert.Contains(t, string(messages[1].Content), `"trigger":"manual"`)
 			}
-			feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+			feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 			assert.Equal(t, []any{manual, nil}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
 			emit(3, checkpoint("compact-turn"))
 			messages = sink.Messages()
@@ -526,7 +526,7 @@ func TestAntigravityPersistsFailedCompactionWithoutCheckpoint(t *testing.T) {
 	a.sink.AdoptNativeSession(a.root.id)
 	failure := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_ERROR_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","errorMessage":{"error":{"shortError":"Summary failed."}}}`)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0, 1}, []json.RawMessage{compactInputStep("execution"), failure}))
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	assert.Contains(t, sink.LeapMuxNotifications(), map[string]any{
 		contracts.NotificationFieldType:    contracts.NotificationTypeCompactionEnded,
 		contracts.NotificationFieldOutcome: contracts.CompactionEndOutcomeFailed,
@@ -688,7 +688,7 @@ func TestAntigravityIdleInterruptDoesNotLatchInterruptedFlagAndRollbackUsesGen(t
 		a, sink, _ := rpcTestAgent(t)
 		cmd := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING","metadata":{"toolCall":{"id":"cmd-1"}},"runCommand":{"command":"sleep 30"}}`)
 		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{cmd}))
-		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 		require.Empty(t, sink.ClosedSpans())
 
 		var preserved bool
@@ -767,7 +767,7 @@ func TestAntigravityIdleInterruptDoesNotLatchInterruptedFlagAndRollbackUsesGen(t
 		a, sink, _ := rpcTestAgent(t)
 		cmd := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING","metadata":{"toolCall":{"id":"cmd-race-0"}},"runCommand":{"command":"sleep 30"}}`)
 		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{cmd}))
-		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 
 		doneStep := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_DONE","metadata":{"toolCall":{"id":"cmd-race-0"}},"runCommand":{"command":"sleep 30"}}`)
 		var wg sync.WaitGroup

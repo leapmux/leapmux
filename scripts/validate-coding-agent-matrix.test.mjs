@@ -1492,8 +1492,9 @@ describe('validateCodingAgentMatrix', () => {
           counts[cell.support] += 1
       }
       // A deliberate change of a verdict changes these numbers. Update them with the checklist.
-      expect(counts).toEqual({ 'supported': 1258, 'agent-limit': 447, 'leapmux-limit': 31 })
+      expect(counts).toEqual({ 'supported': 1259, 'agent-limit': 447, 'leapmux-limit': 30 })
       const supportedDirectoryProviders = [
+        'antigravity-cli',
         'claude-code',
         'codex',
         'gemini-cli',
@@ -1511,7 +1512,6 @@ describe('validateCodingAgentMatrix', () => {
         })
       }
       const leapmuxLimitDirectoryProviders = [
-        'antigravity-cli',
         'codebuddy-code',
         'codewhale',
         'command-code',

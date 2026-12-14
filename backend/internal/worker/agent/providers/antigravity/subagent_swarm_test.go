@@ -239,7 +239,7 @@ func TestAntigravitySwarmWorkerTurnWithoutFinishSucceeds(t *testing.T) {
 	require.NoError(t, a.applyUpdate(worker, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 		plannerStep(contracts.AntigravityStepStatusDone, "The worker posted its report."),
 	}), false))
-	require.NoError(t, a.applyUpdate(worker, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(worker, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 	row, ok := sink.BackgroundTask(prober.ConversationID)
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
@@ -369,7 +369,7 @@ func TestAntigravitySwarmKillRetiresTheWorker(t *testing.T) {
 		{
 			name: "idle, finished",
 			prepare: func(t *testing.T, a *Agent, worker *cascadeState) {
-				require.NoError(t, a.applyUpdate(worker, agentStateUpdate{Status: cascadeStatusIdle}, false))
+				require.NoError(t, a.applyUpdate(worker, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 			},
 			status: bgtask.StatusSucceeded,
 		},
@@ -383,7 +383,7 @@ func TestAntigravitySwarmKillRetiresTheWorker(t *testing.T) {
 				assert.False(t, worker.closed, "a worker in a turn retires at its idle frame")
 				assert.True(t, worker.retireAtIdle)
 				a.Mu.Unlock()
-				require.NoError(t, a.applyUpdate(worker, agentStateUpdate{Status: cascadeStatusIdle, ExecutorMetadata: canceled}, false))
+				require.NoError(t, a.applyUpdate(worker, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true, ExecutorMetadata: canceled}, false))
 			},
 			status: bgtask.StatusStopped,
 		},

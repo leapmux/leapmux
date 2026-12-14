@@ -42,7 +42,7 @@ func childLifecycleTestAgent(t *testing.T) (*Agent, *agenttest.Sink, *cascadeSta
 func TestAntigravityNativeChildWakeRevivesCompletedRow(t *testing.T) {
 	a, sink, child := childLifecycleTestAgent(t)
 	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning}, false))
-	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 	row, ok := sink.BackgroundTask(child.id)
 	require.True(t, ok)
 	require.Equal(t, bgtask.StatusSucceeded, row.Status)
@@ -64,7 +64,7 @@ func TestAntigravityChildSendReceiptCannotReviveCompletedTurn(t *testing.T) {
 			a, sink, child := childLifecycleTestAgent(t)
 			if priorRun {
 				require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning}, false))
-				require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+				require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 			}
 			entered := make(chan struct{})
 			release, unblock := newTestGate(t)
@@ -79,7 +79,7 @@ func TestAntigravityChildSendReceiptCannotReviveCompletedTurn(t *testing.T) {
 			}()
 			receiveTestValue(t, entered)
 			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning}, false))
-			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 			unblock()
 			require.NoError(t, receiveTestValue(t, done))
 			row, ok := sink.BackgroundTask(child.id)
@@ -98,12 +98,12 @@ func TestAntigravityInterruptedChildCanCompleteItsNextTurn(t *testing.T) {
 	})
 	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning}, false))
 	require.NoError(t, a.InterruptChild(child.id, agent.StopContext{}))
-	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 	row, ok := sink.BackgroundTask(child.id)
 	require.True(t, ok)
 	require.Equal(t, bgtask.StatusStopped, row.Status)
 	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning}, false))
-	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 	row, _ = sink.BackgroundTask(child.id)
 	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
 	assert.False(t, row.EndedAt.IsZero())
@@ -414,7 +414,7 @@ func TestAntigravityClearCannotInstallAfterConcurrentStop(t *testing.T) {
 		case languageServerService + "StartCascade":
 			_, _ = w.Write([]byte(`{"cascadeId":"replacement"}`))
 		case languageServerService + "StreamAgentStateUpdates":
-			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`)))
+			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}}`)))
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		case languageServerService + "CancelCascadeInvocation":
@@ -491,7 +491,7 @@ func TestAntigravityClearTimeoutCompensatesRetiredSetup(t *testing.T) {
 					canceledIDs <- request.CascadeID
 					_, _ = w.Write([]byte(`{}`))
 				case languageServerService + "StreamAgentStateUpdates":
-					_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`)))
+					_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}}`)))
 					w.(http.Flusher).Flush()
 					replacementStream <- struct{}{}
 					<-r.Context().Done()
@@ -592,7 +592,7 @@ func TestAntigravityConcurrentChildReopenStartsOneAttempt(t *testing.T) {
 			return
 		}
 		streams.Add(1)
-		_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`)))
+		_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}}`)))
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	})
@@ -651,7 +651,7 @@ func TestAntigravityClearClosesRemovedShellDuringReconciliation(t *testing.T) {
 			entered <- struct{}{}
 			<-r.Context().Done()
 		case languageServerService + "StreamAgentStateUpdates":
-			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`)))
+			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}}`)))
 			w.(http.Flusher).Flush()
 			replacementStream <- struct{}{}
 			<-r.Context().Done()
@@ -791,7 +791,7 @@ func installClearTestRPC(t *testing.T, a *Agent) (chan string, chan struct{}) {
 				http.NotFound(w, r)
 				return
 			}
-			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`)))
+			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}}`)))
 			w.(http.Flusher).Flush()
 			opened <- struct{}{}
 			<-r.Context().Done()
@@ -864,7 +864,7 @@ func TestAntigravityStartupWaitsForStoredChildBaselines(t *testing.T) {
 				if !assert.NoError(t, json.Unmarshal(body[5:], &request)) {
 					return
 				}
-				raw := `{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`
+				raw := `{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}}`
 				if request.InitialStepsPageBounds.StartIndex == pastEveryStep {
 					if request.ConversationID == pendingID {
 						entered <- struct{}{}
@@ -875,9 +875,9 @@ func TestAntigravityStartupWaitsForStoredChildBaselines(t *testing.T) {
 					return
 				}
 				if request.ConversationID == root.id {
-					raw = `{"update":{"status":"CASCADE_RUN_STATUS_IDLE","subtrajectoryUpdates":{"child":{"status":"CASCADE_RUN_STATUS_IDLE"}}}}`
+					raw = `{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true,"subtrajectoryUpdates":{"child":{"status":"CASCADE_RUN_STATUS_IDLE"}}}}`
 				} else if request.ConversationID == "child" && nested {
-					raw = `{"update":{"status":"CASCADE_RUN_STATUS_IDLE","subtrajectoryUpdates":{"grandchild":{"status":"CASCADE_RUN_STATUS_IDLE"}}}}`
+					raw = `{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true,"subtrajectoryUpdates":{"grandchild":{"status":"CASCADE_RUN_STATUS_IDLE"}}}}`
 				}
 				_, _ = w.Write(encodeSingleFrame([]byte(raw)))
 				w.(http.Flusher).Flush()
@@ -949,9 +949,9 @@ func TestAntigravityReopenPreservesEstablishedReplayBoundary(t *testing.T) {
 			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"totalLength":4}}}}`)))
 			return
 		}
-		raw := []byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`)
+		raw := []byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}}`)
 		if request.InitialStepsPageBounds.StartIndex <= 2 {
-			raw = []byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[2,3],"totalLength":4,"steps":[{"type":"CORTEX_STEP_TYPE_SYSTEM_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","systemMessage":{"agentMessage":{"content":"new native peer task"}}},{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"modifiedResponse":"new child answer"}}]}}}}`)
+			raw = []byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true,"mainTrajectoryUpdate":{"stepsUpdate":{"indices":[2,3],"totalLength":4,"steps":[{"type":"CORTEX_STEP_TYPE_SYSTEM_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","systemMessage":{"agentMessage":{"content":"new native peer task"}}},{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"modifiedResponse":"new child answer"}}]}}}}`)
 		}
 		_, _ = w.Write(encodeSingleFrame(raw))
 		w.(http.Flusher).Flush()
@@ -1005,7 +1005,7 @@ func TestAntigravityInterruptChildIdleAndCancelRollback(t *testing.T) {
 		childSink := sink.Child(child.childAgentID)
 		cmd := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING","metadata":{"toolCall":{"id":"cmd-child-idle"}},"runCommand":{"command":"sleep 30"}}`)
 		require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{cmd}), false))
-		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 		require.Equal(t, cascadeTurnIdle, child.turnPhase)
 		require.Empty(t, childSink.ClosedSpans())
 
@@ -1019,7 +1019,7 @@ func TestAntigravityInterruptChildIdleAndCancelRollback(t *testing.T) {
 
 		// Next turn on child must complete normally, not as stopped/interrupted.
 		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning}, false))
-		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+		require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 		row, ok := sink.BackgroundTask(child.id)
 		require.True(t, ok)
 		assert.Equal(t, bgtask.StatusSucceeded, row.Status)
@@ -1112,7 +1112,7 @@ func terminationMetadata(reason, executionID string) json.RawMessage {
 // idleAfter is the idle frame that ends the execution executionID for the
 // reason that the language server states.
 func idleAfter(reason, executionID string) agentStateUpdate {
-	return agentStateUpdate{Status: cascadeStatusIdle, ExecutorMetadata: terminationMetadata(reason, executionID)}
+	return agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true, ExecutorMetadata: terminationMetadata(reason, executionID)}
 }
 
 // The language server cancels a child cascade itself when the parent kills
@@ -1146,7 +1146,7 @@ func TestAntigravityChildCanceledByTheRuntimeClosesAsStopped(t *testing.T) {
 				return []agentStateUpdate{
 					commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusRunning, "run-1"),
 					canceled,
-					{Status: cascadeStatusIdle},
+					{Status: cascadeStatusIdle, FullyIdle: true},
 				}
 			},
 			status: bgtask.StatusStopped,
@@ -1186,7 +1186,7 @@ func TestAntigravityChildCanceledByTheRuntimeClosesAsStopped(t *testing.T) {
 		{
 			name: "executor metadata that LeapMux cannot read",
 			frames: func() []agentStateUpdate {
-				idle := agentStateUpdate{Status: cascadeStatusIdle, ExecutorMetadata: json.RawMessage(`{"terminationReason":5,"executionId":["run-1"]}`)}
+				idle := agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true, ExecutorMetadata: json.RawMessage(`{"terminationReason":5,"executionId":["run-1"]}`)}
 				return []agentStateUpdate{
 					commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusDone, "run-1"),
 					idle,
@@ -1222,7 +1222,7 @@ func TestAntigravityChildTurnAfterACancellationSucceeds(t *testing.T) {
 	require.Equal(t, bgtask.StatusStopped, row.Status)
 
 	require.NoError(t, a.applyUpdate(child, commandUpdate(cascadeStatusRunning, 1, contracts.AntigravityStepStatusDone, "run-2"), false))
-	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 	row, _ = sink.BackgroundTask(child.id)
 	assert.Equal(t, bgtask.StatusSucceeded, row.Status, "the stale cancellation of run-1 does not reach run-2")
 }
@@ -1236,7 +1236,7 @@ func TestAntigravityCancellationOfAnEarlierExecutionOfTheTurnIsIgnored(t *testin
 	canceled.ExecutorMetadata = terminationMetadata(executorTerminationUserCanceled, "run-1")
 	require.NoError(t, a.applyUpdate(child, canceled, false))
 	require.NoError(t, a.applyUpdate(child, commandUpdate(cascadeStatusRunning, 1, contracts.AntigravityStepStatusDone, "run-2"), false))
-	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 	row, ok := sink.BackgroundTask(child.id)
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusSucceeded, row.Status)

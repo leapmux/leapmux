@@ -75,8 +75,8 @@ func TestAntigravityCatalogDropsDisabledAndResolvesDefault(t *testing.T) {
 }
 
 func TestAntigravityStrictConfigIsModeIndependent(t *testing.T) {
-	first := cascadeConfigForToken("MODEL", "/workspace", nil)
-	second := cascadeConfigForToken("MODEL", "/workspace", nil)
+	first := cascadeConfigForToken("MODEL", []string{"/workspace"}, nil)
+	second := cascadeConfigForToken("MODEL", []string{"/workspace"}, nil)
 	assert.Equal(t, first, second)
 	planner := first["plannerConfig"].(map[string]any)
 	assert.Equal(t, "MODEL", planner["planModel"])

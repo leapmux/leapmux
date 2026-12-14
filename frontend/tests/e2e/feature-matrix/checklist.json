@@ -6197,11 +6197,11 @@
         "testStatus": "passed"
       },
       "antigravity-cli": {
-        "support": "leapmux-limit",
-        "userNote": "Antigravity CLI supports multiple workspace directories, and LeapMux does not pass additional directories to it yet.",
-        "detailNote": "Verified against agy 1.5.30 on 2026-12-13. Both `LanguageServerService/StartCascade` (`workspaceUris`, plus `AddTrackedWorkspace`/`RemoveTrackedWorkspace`) and `agy acp` (repeatable `--add-dir` and ACP `session/new` `additionalDirectories`) accept multiple workspace roots. LeapMux currently sends only the primary working directory URI in `StartCascade`.",
+        "support": "supported",
+        "userNote": "Antigravity CLI supports additional directories on fresh, resumed, and restarted sessions (not forks).",
+        "detailNote": "Verified against agy 1.5.30 on 2026-12-14. LeapMux passes repeatable `--add-dir` flags to `agy acp`, sends primary plus additional directory URIs in `LanguageServerService/StartCascade` (`workspaceUris`) on fresh starts and `/clear`, grants read/write permission rules for every workspace root in `cascadeConfig`, and allows `Accept edits` writes within any workspace root. Session forking is not offered by Antigravity CLI.",
         "spec": "frontend/tests/e2e/antigravity-cli/agent-directories.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
         "testStatus": "passed"
       },

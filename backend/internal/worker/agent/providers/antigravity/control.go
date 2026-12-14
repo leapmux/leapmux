@@ -481,7 +481,7 @@ func (a *Agent) autoAnswer(mode string, permission *permissionInteraction) bool 
 		return true
 	case contracts.AntigravityModeAcceptEdits:
 		return permission != nil && permission.Resource.Action == contracts.AntigravityPermissionActionWriteFile &&
-			pathWithinWorkspace(a.workspace, permission.Resource.Target)
+			pathWithinAnyWorkspace(a.workspaces, permission.Resource.Target)
 	default:
 		return false
 	}
@@ -513,6 +513,15 @@ func resolveWithinDirectory(base, target string) (string, error) {
 func pathWithinWorkspace(workspace, target string) bool {
 	_, err := resolveWithinDirectory(workspace, target)
 	return err == nil
+}
+
+func pathWithinAnyWorkspace(workspaces []string, target string) bool {
+	for _, workspace := range workspaces {
+		if pathWithinWorkspace(workspace, target) {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveExistingPath(path string) (string, error) {

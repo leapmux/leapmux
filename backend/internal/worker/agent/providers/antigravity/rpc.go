@@ -48,12 +48,16 @@ func (r antigravityRPC) handleInteraction(ctx context.Context, cascadeID string,
 	return r.deliver(ctx, "HandleCascadeUserInteraction", map[string]any{"cascadeId": cascadeID, "interaction": interaction})
 }
 
-func (r antigravityRPC) startCascade(ctx context.Context, workingDir string) (string, error) {
+func (r antigravityRPC) startCascade(ctx context.Context, dirs []string) (string, error) {
 	var reply struct {
 		CascadeID string `json:"cascadeId"`
 	}
+	uris := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		uris = append(uris, fileURI(dir))
+	}
 	err := r.do(ctx, "StartCascade", map[string]any{
-		"workspaceUris":  []string{fileURI(workingDir)},
+		"workspaceUris":  uris,
 		"source":         "CORTEX_TRAJECTORY_SOURCE_CLI",
 		"trajectoryType": "CORTEX_TRAJECTORY_TYPE_CASCADE",
 	}, &reply)

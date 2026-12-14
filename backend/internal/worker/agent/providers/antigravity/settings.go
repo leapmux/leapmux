@@ -156,13 +156,16 @@ func (a *Agent) cascadeConfigLocked(auto *autoPermissionSettings) (map[string]an
 	if a.mode == contracts.AntigravityModeAuto && auto == nil {
 		return nil, errors.New("the Antigravity Auto permission settings are unavailable")
 	}
-	return cascadeConfigForToken(variant.token, a.workspace, auto), nil
+	return cascadeConfigForToken(variant.token, a.workspaces, auto), nil
 }
 
-func cascadeConfigForToken(token, workspace string, auto *autoPermissionSettings) map[string]any {
-	readWorkspace := "read_file(" + workspace + ")"
+func cascadeConfigForToken(token string, workspaces []string, auto *autoPermissionSettings) map[string]any {
+	readGrants := make([]string, 0, len(workspaces))
+	for _, workspace := range workspaces {
+		readGrants = append(readGrants, "read_file("+workspace+")")
+	}
 	defaultGrants := map[string]any{"ask": []string{"write_file(/)"}}
-	effectiveGrants := map[string]any{"allow": []string{readWorkspace}}
+	effectiveGrants := map[string]any{"allow": slices.Clone(readGrants)}
 	enterprise := map[string]any{"enforceWorkspaceValidation": true}
 	commandPolicy := "CASCADE_COMMANDS_AUTO_EXECUTION_OFF"
 	if auto != nil {
@@ -170,8 +173,12 @@ func cascadeConfigForToken(token, workspace string, auto *autoPermissionSettings
 		// Auto can allow outside-workspace writes before consulting default
 		// grants. This native setting preserves review for outside file access.
 		enterprise["enforceOutsideWorkspaceFileReview"] = true
-		defaultGrants["allow"] = []string{readWorkspace}
-		effectiveGrants["allow"] = append([]string{readWorkspace, "write_file(" + workspace + ")"}, auto.Allow...)
+		defaultGrants["allow"] = slices.Clone(readGrants)
+		allow := make([]string, 0, len(workspaces)*2+len(auto.Allow))
+		for _, workspace := range workspaces {
+			allow = append(allow, "read_file("+workspace+")", "write_file("+workspace+")")
+		}
+		effectiveGrants["allow"] = append(allow, auto.Allow...)
 		if len(auto.Ask) != 0 {
 			effectiveGrants["ask"] = auto.Ask
 		}
