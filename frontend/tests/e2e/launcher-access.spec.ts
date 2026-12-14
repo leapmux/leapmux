@@ -9,6 +9,7 @@ import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { holdWorkerReplies } from './helpers/holdWorkerReplies'
 import { withExtraClients } from './helpers/multiClient'
 import { applySimulatedSafeArea } from './helpers/safeArea'
+import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm } from './helpers/terminal'
 import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, expandWorkspaceRow, loginViaToken, openAgentLauncher, openWorkspace, PLATFORM_MOD, selectScratchFolder, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceChildren, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
@@ -223,7 +224,7 @@ test('corrects the File parent with the keyboard after it moves to another works
     ])
     await waitForActiveTabContext(page)
     await expandWorkspaceRow(page, workspaceId)
-    const source = sidebarLeaves(page, workspaceId).filter({ visible: true }).and(page.locator(`[data-tab-id="${agentId}"]`))
+    const source = sidebarLeaves(page, workspaceId).filter({ visible: true }).and(page.locator(tabIdSelector(agentId)))
     await source.press('Shift+F10')
     await source.getByRole('menuitem', { name: 'New child tab…' }).press('Enter')
     const launcher = visibleLauncher(page)

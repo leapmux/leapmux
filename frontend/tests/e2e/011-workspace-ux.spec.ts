@@ -3,7 +3,7 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { deleteWorkspaceViaAPI, listWorkspacesViaAPI } from './helpers/api'
 import { dangerToasts } from './helpers/toast'
-import { activeWorkspaceId, deleteWorkspaceViaUI, fillWorkspaceTitle, launcherPrompt, openAppAs, openNewWorkspaceDialog, reopenEmptyWorkspace, visibleLauncher, waitForWorker, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, deleteWorkspaceViaUI, fillWorkspaceTitle, launcherPrompt, openAppAs, openNewWorkspaceDialog, PLATFORM_MOD, reopenEmptyWorkspace, visibleLauncher, waitForWorker, workspaceRow } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
 test.describe('workspace navigation', () => {
@@ -39,7 +39,7 @@ test.describe('workspace navigation', () => {
     await expect(launcherPrompt(launcher)).toBeVisible()
 
     // Terminal shortcut switches the welcome launcher to Terminal mode in place.
-    await page.keyboard.press('ControlOrMeta+t')
+    await page.keyboard.press(`${PLATFORM_MOD}+t`)
     await expect(launcher.getByRole('radio', { name: 'Terminal', exact: true })).toBeChecked()
     expect(createRequests).toEqual([])
 
@@ -77,13 +77,13 @@ test.describe('workspace navigation', () => {
     // Explicit New Workspace shortcut still opens the dialog and creates without moving.
     const modal = page.getByRole('dialog', { name: 'New workspace' })
     try {
-      await page.keyboard.press('ControlOrMeta+Alt+n')
+      await page.keyboard.press(`${PLATFORM_MOD}+Alt+n`)
       await expect(modal.getByRole('textbox', { name: 'Title' })).toBeFocused()
       await page.keyboard.press('Escape')
       await expect(modal).toBeHidden()
       expect(createRequests).toEqual([])
 
-      await page.keyboard.press('ControlOrMeta+Alt+n')
+      await page.keyboard.press(`${PLATFORM_MOD}+Alt+n`)
       await expect(modal).toContainText('In progress')
       await fillWorkspaceTitle(page, title)
       await modal.getByRole('button', { name: 'Create', exact: true }).click()

@@ -24,10 +24,6 @@ These selectors and flags repeat across commands on this page.
 
 ## `leapmux worker`
 
-{{< tip-of-the-day >}}
-Run `leapmux worker shell` to open and attach to a Worker terminal; pass `--keep` to retain it after shell exit.
-{{< /tip-of-the-day >}}
-
 List workers, open shells, read what they report, and register new ones.
 
 Aliases: `wk`.

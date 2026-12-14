@@ -23,10 +23,6 @@ These selectors and flags repeat across commands on this page.
 
 ## `leapmux workspace`
 
-{{< tip-of-the-day >}}
-Export a workspace layout and tabs with `leapmux workspace export`, and recreate it with `workspace apply`.
-{{< /tip-of-the-day >}}
-
 List, create, organize, export, apply, and delete workspaces.
 
 Aliases: `ws`.
@@ -332,10 +328,6 @@ leapmux section delete "Client Work"
 ```
 
 ## `leapmux tab`
-
-{{< tip-of-the-day >}}
-Run `leapmux tab list --attention` to find every tab waiting on a prompt, error, or exited shell.
-{{< /tip-of-the-day >}}
 
 List, close, rename, move and reveal tabs of every type, and set their status.
 

@@ -350,10 +350,6 @@ leapmux worktree inspect ~/wt/cli-v2
 
 ## `leapmux file`
 
-{{< tip-of-the-day >}}
-Use `leapmux file search` to search text files on a Worker over E2EE while skipping `.git` and `node_modules`.
-{{< /tip-of-the-day >}}
-
 List, read, search, glob, and open files on a worker.
 
 ### `leapmux file list`

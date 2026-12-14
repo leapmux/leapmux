@@ -115,7 +115,7 @@ describe('fileTreeOps', () => {
     }).not.toThrow()
   })
 
-  it('refreshDialogFileTree dispatches only to dialog ops and skips inline or sidebar ops', () => {
+  it('dispatches refreshDialogFileTree only to dialog ops and skips inline or sidebar ops', () => {
     const sidebar = {
       refresh: vi.fn(),
       toggleHiddenFiles: vi.fn(),

@@ -5,6 +5,7 @@ import { AgentProvider, AgentStatus, WorkerAgentService } from '../../src/genera
 import { WorkerGitService } from '../../src/generated/proto/leapmux/v1/git_pb'
 import { TabInsertion } from '../../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { getTestChannel, listWorkspacesViaAPI, openAgentViaAPI } from './helpers/api'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { currentNativeAgent, nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { deliberateWorkingDir } from './helpers/providerWorkingDir'
@@ -141,7 +142,7 @@ test('changing the inspected folder leaves the primary checkout intact and preve
   expect(review.liveTabs).toEqual([])
   expect(review.blockedReason).toContain('additional directory')
   for (const force of [true, false])
-    await expect(c.callWorker(server.workerId, WorkerGitService.method.removeGitWorktree, { path: b, force })).rejects.toThrow()
+    await expect(c.callWorker(server.workerId, WorkerGitService.method.removeGitWorktree, { path: b, force })).rejects.toThrow(/additional directory/)
   for (const roots of [
     [b, b],
     [a],
@@ -226,12 +227,12 @@ test('switching drafts clears inspection of another checkout', async ({ page, se
   await setWorkingDir(page, repo)
   await page.getByTestId('new-tab-button').filter({ visible: true }).first().click()
   await expect(visibleLauncher(page)).toBeVisible()
-  const secondDraft = page.getByTestId('draft-tab').filter({ visible: true }).and(page.locator(`[data-draft-id]:not([data-draft-id="${firstId}"])`))
+  const secondDraft = page.getByTestId('draft-tab').filter({ visible: true }).and(page.locator(`[data-draft-id]:not([data-draft-id="${cssAttributeValue(firstId!)}"])`))
   await expect(secondDraft.getByRole('tab')).toHaveAttribute('aria-selected', 'true')
   const other = createGitRepo(server.dataDir, 'second-draft-folder')
   await setWorkingDir(page, other)
 
-  await firstDraft.and(page.locator(`[data-draft-id="${firstId}"]`)).getByRole('tab').click()
+  await firstDraft.and(page.locator(`[data-draft-id="${cssAttributeValue(firstId!)}"]`)).getByRole('tab').click()
   await clickBranchMenuItem(page, row, 'Inspect changes')
   await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', repo)
   await secondDraft.getByRole('tab').click()

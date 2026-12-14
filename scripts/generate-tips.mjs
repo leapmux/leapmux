@@ -27,12 +27,31 @@ const ANCHOR_ATTR_RE = /\banchor=(?:"([^"]+)"|'([^']+)')/
 const CODE_SPAN_RE = /``[\s\S]+?``|`[^`]+`/g
 const VALID_SHORTCUT_TOKEN_RE = /\[\[(?:cmd:[a-z][\w.-]*|key:[a-zA-Z0-9+$ -]+)\]\]/g
 
+/** Strip HTML tags (including nested or unclosed angle-bracket fragments) in one pass. */
+function stripHtmlTags(text) {
+  let out = ''
+  let depth = 0
+  for (const ch of text) {
+    if (ch === '<') {
+      depth++
+    }
+    else if (ch === '>') {
+      if (depth > 0)
+        depth--
+    }
+    else if (depth === 0) {
+      out += ch
+    }
+  }
+  return out
+}
+
 /**
  * Strip inline Markdown syntax from heading text before generating an anchor
  * or display label, preserving plain words and code identifiers.
  */
 export function stripInlineMarkdown(raw) {
-  return raw
+  const withoutMarkdown = raw
     // [label](url) -> label
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     // inline code backticks
@@ -42,8 +61,7 @@ export function stripInlineMarkdown(raw) {
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/(^|\s)__([^_]+)__(?=$|[\s.,:;!?])/g, '$1$2')
     .replace(/(^|\s)_([^_]+)_(?=$|[\s.,:;!?])/g, '$1$2')
-    // HTML tags
-    .replace(/<[^>]+>/g, '')
+  return stripHtmlTags(withoutMarkdown)
     .replace(/\s+/g, ' ')
     .trim()
 }

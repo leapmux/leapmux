@@ -26,6 +26,8 @@ import { collectFiles, frontendRoot, posixRelative } from '~/test-support/source
 /** Surfaces whose anchor text the APP writes. No prompt belongs on these. */
 const FIRST_PARTY: ReadonlySet<string> = new Set([
   'src/components/shell/AboutDialog.tsx',
+  'src/components/shell/TabLauncher.tsx',
+  'src/components/shell/TipOfTheDay.tsx',
 ])
 
 /** `target="_blank"` in either quote style, which is what opens a new tab. */

@@ -14,6 +14,7 @@ import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { holdWorkerReplies } from './helpers/holdWorkerReplies'
 import { openLocalDraft } from './helpers/localDraft'
 import { withExtraClients } from './helpers/multiClient'
+import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspaceViaUI, expandSidebarSection, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, selectScratchFolder, sendMessage, sidebarSectionHeader, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
@@ -543,14 +544,18 @@ test('launches tabs in background with Create more while keeping the draft open 
   // Draft stays open and focused with cleared prompt while tab 1 spawns in background.
   await expect(launcher).toBeVisible()
   await expect(prompt).toHaveText('')
-  await expect.poll(async () => (await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).length).toBe(2)
+  await retryUntilPass(async () => {
+    expect((await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).length).toBe(2)
+  })
 
   // Launch a second tab in background from the same open draft.
   await prompt.fill(modelScript.prompt('Second background task'))
   await launcher.getByTestId('launch-agent').click()
   await expect(launcher).toBeVisible()
   await expect(prompt).toHaveText('')
-  await expect.poll(async () => (await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).length).toBe(3)
+  await retryUntilPass(async () => {
+    expect((await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).length).toBe(3)
+  })
   await modelScript.waitForSteps(2)
 })
 

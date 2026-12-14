@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { contentPathToRoute, extractTipsFromMarkdown, githubHeadingSlug, renderTipsTypeScript } from './generate-tips.mjs'
+import { contentPathToRoute, extractTipsFromMarkdown, githubHeadingSlug, renderTipsTypeScript, stripInlineMarkdown } from './generate-tips.mjs'
 
 describe('generate-tips', () => {
   it('computes Goldmark-compatible GitHub heading slugs', () => {
@@ -8,6 +8,13 @@ describe('generate-tips', () => {
     expect(githubHeadingSlug('Direct unary RPC (`leapmux rpc`)')).toBe('direct-unary-rpc-leapmux-rpc')
     expect(githubHeadingSlug('Catching up after time away ("New since")')).toBe('catching-up-after-time-away-new-since')
     expect(githubHeadingSlug('1. Ask an agent and validate its reply')).toBe('1-ask-an-agent-and-validate-its-reply')
+  })
+
+  it('strips inline Markdown and HTML tags including nested or unclosed fragments', () => {
+    expect(stripInlineMarkdown('Hello <code>world</code>!')).toBe('Hello world!')
+    expect(stripInlineMarkdown('Safe <scr<script>ipt> text')).toBe('Safe text')
+    expect(stripInlineMarkdown('Prefix <script alert(1)')).toBe('Prefix')
+    expect(stripInlineMarkdown('Stray > bracket')).toBe('Stray bracket')
   })
 
   it('maps content file paths to canonical site routes', () => {
