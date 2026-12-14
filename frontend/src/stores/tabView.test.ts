@@ -12,6 +12,7 @@ import { AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/pro
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { CrdtOpSchema, EntityRemovedSchema, SetTabRegisterOpSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { KEY_TAB_TITLES, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ctxFromBridge, getCRDTBridge, hlcIsZero, newBatch, setNodeKind, setNodeParentId, setNodePosition, setTabParent, setTabTileId, setTabWorkerId, tombstoneNode, tombstoneTab } from '~/lib/crdt'
 import { installTestBridge, seedWorkspace, withTestBridge } from '~/test-support/crdtBridge'
 import { createTestTabStores, projectionMemo } from '~/test-support/tabStores'
@@ -1951,6 +1952,30 @@ describe('tabView', () => {
           expect(view.getTerminalTab('child-term-exit')?.hasNotification).toBe(true)
           dispose()
         })
+      })
+    })
+  })
+
+  it('exposes cachedTitle while unhydrated and drops it once metadata hydrates', () => {
+    setStorageAccountForTests('user-tabview-cache')
+    localStorageSet(KEY_TAB_TITLES, { 't-cached': 'Cached Shell' })
+    withTestBridge((harness) => {
+      createRoot((dispose) => {
+        const { view, metadata } = mountView()
+        emitAddTab({
+          type: TabType.TERMINAL,
+          id: 't-cached',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'wkr-1',
+        })
+
+        expect(view.getTerminalTab('t-cached')?.cachedTitle).toBe('Cached Shell')
+
+        metadata.patch('t-cached', { hydrated: true, ptyTitle: 'Live Shell' })
+        expect(view.getTerminalTab('t-cached')?.cachedTitle).toBeUndefined()
+        expect(view.getTerminalTab('t-cached')?.ptyTitle).toBe('Live Shell')
+        dispose()
       })
     })
   })

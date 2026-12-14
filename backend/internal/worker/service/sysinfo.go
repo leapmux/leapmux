@@ -11,6 +11,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/util/validate"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -18,7 +19,7 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 	d.Register(leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
 		_, sshErr := exec.LookPath("ssh")
 		sendProtoResponse(sender, &leapmuxv1.GetWorkerSystemInfoResponse{
-			Name: svc.Name,
+			Name: svc.DisplayName(),
 			Os:   runtime.GOOS,
 			Arch: runtime.GOARCH,
 			// The configured home, which every path handler sanitizes against,
@@ -32,8 +33,30 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 	})
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, dispatchPlain, svc.handleGetBrowserAvailability)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, dispatchTracked, svc.handleRenameWorker)
 	registerSkillsHandlers(d, svc)
 	registerDevtools(d, svc)
+}
+
+func (svc *Service) handleRenameWorker(ctx context.Context, caller channel.Caller, req *leapmuxv1.RenameWorkerRequest, sender channel.ResponseWriter) {
+	if svc.Queries == nil {
+		sendFailedPrecondition(sender, "worker database is not configured")
+		return
+	}
+	name := validate.CleanName(req.GetName())
+	if name == "" {
+		sendInvalidArgument(sender, "worker name cannot be empty")
+		return
+	}
+	svc.renameMu.Lock()
+	defer svc.renameMu.Unlock()
+	if err := svc.Queries.SetWorkerDisplayName(ctx, name); err != nil {
+		sendInternalError(sender, "failed to save worker name")
+		return
+	}
+	svc.SetDisplayName(name)
+	svc.PrivateEvents.PublishWorkerRenamed(caller.UserID, name)
+	sendProtoResponse(sender, &leapmuxv1.RenameWorkerResponse{Name: name})
 }
 
 const browserAvailabilityTimeout = 10 * time.Second

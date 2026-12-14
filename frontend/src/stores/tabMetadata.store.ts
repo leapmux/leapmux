@@ -12,11 +12,13 @@ import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { AgentStartupPromptSchema, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { assertNever } from '~/lib/assertNever'
-import { KEY_TAB_MRU, localStorageGet, localStorageHas, localStorageRemove, localStorageSetIfChanged, onStorageAccountChange, onStorageChanged, STORAGE_DEDUP_REFRESH_INTERVAL_MS, storageAccountId, storageAccountUserId, storedKeyFor } from '~/lib/browserStorage'
+import { KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localStorageRemove, localStorageSetIfChanged, onStorageAccountChange, onStorageChanged, STORAGE_DEDUP_REFRESH_INTERVAL_MS, storageAccountId, storageAccountUserId, storedKeyFor } from '~/lib/browserStorage'
 import { hlcIsZero } from '~/lib/crdt/hlc'
 import { assignDefined } from '~/lib/jsonPick'
+import { basename } from '~/lib/paths'
 import { sameKeys } from '~/lib/sameKeys'
 import { shallowEqual, shallowEqualArrays } from '~/lib/shallowEqual'
+import { browserUrlHost } from '~/lib/url'
 
 /**
  * Worker-sourced and client-local tab metadata.
@@ -534,6 +536,57 @@ function createMruPersister() {
   }
 }
 
+function loadCachedTitles(): Record<string, string> {
+  if (storageAccountId() === null)
+    return {}
+  const raw = localStorageGet<unknown>(KEY_TAB_TITLES)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+    return {}
+  const titles: Record<string, string> = {}
+  for (const [tabId, title] of Object.entries(raw as Record<string, unknown>)) {
+    if (tabId && typeof title === 'string' && title.trim() !== '')
+      titles[tabId] = title
+  }
+  return titles
+}
+
+function deriveCachedTitle(meta: TabMetadata): string | undefined {
+  if (meta.title)
+    return meta.title
+  if (meta.browserTitle)
+    return meta.browserTitle
+  if (meta.ptyTitle)
+    return meta.ptyTitle
+  if (meta.filePath)
+    return basename(meta.filePath) || undefined
+  if (meta.browserUrl)
+    return browserUrlHost(meta.browserUrl) || undefined
+  return undefined
+}
+
+function sameStringRecord(existing: unknown, incoming: unknown): boolean {
+  if (typeof existing !== 'object' || existing === null || Array.isArray(existing))
+    return false
+  if (typeof incoming !== 'object' || incoming === null || Array.isArray(incoming))
+    return false
+  return shallowEqual(existing as Record<string, unknown>, incoming as Record<string, unknown>)
+}
+
+function createTitlePersister() {
+  function persist(titles: Record<string, string>): void {
+    if (storageAccountId() === null)
+      return
+    if (Object.keys(titles).length === 0) {
+      if (localStorageHas(KEY_TAB_TITLES))
+        localStorageRemove(KEY_TAB_TITLES)
+      return
+    }
+    localStorageSetIfChanged(KEY_TAB_TITLES, { ...titles }, STORAGE_DEDUP_REFRESH_INTERVAL_MS, sameStringRecord)
+  }
+
+  return { persist }
+}
+
 /**
  * What a live event can write that a snapshot reply of the worker (`ListAgents`,
  * `ListTerminals`) also states. Each kind has its own count, because an event of
@@ -560,12 +613,18 @@ export function createTabMetadataStore() {
     ] satisfies [string, TabMetadata]),
   )
   let persistMru = createMruPersister()
+  let persistTitles = createTitlePersister()
 
   const [state, setState] = createStore<{ userId: StorageAccount | null, accountGeneration: number, byTabId: Record<string, TabMetadata> }>({
     userId: storageAccountId(),
     accountGeneration: 0,
     byTabId: seedByTabId,
   })
+  // Account-scoped tab display title cache mirrored synchronously from
+  // IndexedDB (`KEY_TAB_TITLES`). Kept in its own reactive store so
+  // `metadata.get(tabId)` carries only real live/client metadata and never
+  // duplicates or masks live `title`, `ptyTitle`, `filePath`, or `browserTitle`.
+  const [cachedTitles, setCachedTitles] = createStore<Record<string, string>>(loadCachedTitles())
   let mruCounter = seedMax
 
   // How many live events of each kind every tab applied. Plain data, not store state:
@@ -588,22 +647,30 @@ export function createTabMetadataStore() {
     titleEpochs.clear()
     mruCounter = max
     persistMru = createMruPersister()
+    persistTitles = createTitlePersister()
     for (const epochs of Object.values(liveEpochs))
       epochs.clear()
-    batch(() => setState(reconcile({
-      userId: storageAccountId(),
-      accountGeneration: state.accountGeneration + 1,
-      byTabId,
-    })))
+    batch(() => {
+      setState(reconcile({
+        userId: storageAccountId(),
+        accountGeneration: state.accountGeneration + 1,
+        byTabId,
+      }))
+      setCachedTitles(reconcile(loadCachedTitles()))
+    })
   })
   const unsubscribeChanges = onStorageChanged((keys) => {
     if (keys === null) {
       persistMru.markDirty()
+      setCachedTitles(reconcile(loadCachedTitles()))
       return
     }
     const storedKey = storedKeyFor(KEY_TAB_MRU)
     if (storedKey !== null && keys.has(storedKey))
       persistMru.markDirty()
+    const titlesKey = storedKeyFor(KEY_TAB_TITLES)
+    if (titlesKey !== null && keys.has(titlesKey))
+      setCachedTitles(reconcile(loadCachedTitles()))
   })
   if (getOwner()) {
     onCleanup(() => {
@@ -619,6 +686,7 @@ export function createTabMetadataStore() {
 
   const patch = (tabId: string, fields: TabMetadata) => {
     recordTitleWrite(tabId, fields)
+    let nextCachedTitle: string | null | undefined
     setState(produce((s) => {
       const existing = s.byTabId[tabId] ?? {}
       const prevRevisionId = existing.artifactAddress?.ref?.revisionId
@@ -630,8 +698,32 @@ export function createTabMetadataStore() {
           delete existing.artifactOriginAgentId
       }
       mergeDefined(existing, fields)
+      const derived = deriveCachedTitle(existing)
+      if (derived !== undefined)
+        nextCachedTitle = derived
+      else if (existing.hydrated)
+        nextCachedTitle = null
       s.byTabId[tabId] = existing
     }))
+    if (nextCachedTitle !== undefined) {
+      const prev = cachedTitles[tabId]
+      if (nextCachedTitle === null) {
+        if (prev !== undefined) {
+          const next = {
+            ...unwrap(cachedTitles),
+          }
+          delete next[tabId]
+          setCachedTitles(reconcile(next))
+          persistTitles.persist(next)
+        }
+      }
+      else if (prev !== nextCachedTitle) {
+        setCachedTitles(tabId, nextCachedTitle)
+        persistTitles.persist({
+          ...unwrap(cachedTitles),
+        })
+      }
+    }
   }
 
   const patchPayload = (tabId: string, fields: TabMetadata) => {
@@ -659,6 +751,16 @@ export function createTabMetadataStore() {
 
     get(tabId: string): TabMetadata | undefined {
       return state.byTabId[tabId]
+    },
+
+    /** Last-known display title restored from IndexedDB (`KEY_TAB_TITLES`), if any. */
+    getCachedTitle(tabId: string): string | undefined {
+      return cachedTitles[tabId]
+    },
+
+    /** All tab IDs currently holding a cached display title, for retirement sweeping. */
+    cachedTitleIds(): string[] {
+      return Object.keys(unwrap(cachedTitles))
     },
 
     /**
@@ -761,6 +863,14 @@ export function createTabMetadataStore() {
       }))
       forgetLiveEpochs(tabId)
       persistMru.persist(state.byTabId)
+      if (cachedTitles[tabId] !== undefined) {
+        const next = {
+          ...unwrap(cachedTitles),
+        }
+        delete next[tabId]
+        setCachedTitles(reconcile(next))
+        persistTitles.persist(next)
+      }
     },
 
     /**
@@ -791,6 +901,20 @@ export function createTabMetadataStore() {
       for (const tabId of retired)
         forgetLiveEpochs(tabId)
       persistMru.persist(state.byTabId)
+      let titlesChanged = false
+      const nextTitles = {
+        ...unwrap(cachedTitles),
+      }
+      for (const tabId of retired) {
+        if (nextTitles[tabId] !== undefined) {
+          delete nextTitles[tabId]
+          titlesChanged = true
+        }
+      }
+      if (titlesChanged) {
+        setCachedTitles(reconcile(nextTitles))
+        persistTitles.persist(nextTitles)
+      }
     },
 
     /**
@@ -976,7 +1100,10 @@ export function useMetadataSweep(
   // and without the seed nothing ever reclaims a row for a tab closed on another
   // device while this page was away, because an id the CRDT never reports can
   // never enter this set.
-  let seen = new Set<string>(Object.keys(metadata.state.byTabId))
+  let seen = new Set<string>([
+    ...Object.keys(metadata.state.byTabId),
+    ...metadata.cachedTitleIds(),
+  ])
   let owner = metadata.state.userId
   let accountGeneration = metadata.state.accountGeneration
 
@@ -985,7 +1112,10 @@ export function useMetadataSweep(
     if (nextOwner !== owner || metadata.state.accountGeneration !== accountGeneration) {
       owner = nextOwner
       accountGeneration = metadata.state.accountGeneration
-      seen = new Set(Object.keys(metadata.state.byTabId))
+      seen = new Set<string>([
+        ...Object.keys(metadata.state.byTabId),
+        ...metadata.cachedTitleIds(),
+      ])
     }
     const snapshot = liveTabIdSet()
     if (!opts.isBootstrapped()) {

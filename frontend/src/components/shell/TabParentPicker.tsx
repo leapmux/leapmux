@@ -51,7 +51,7 @@ function parentDetails(tabs: readonly Tab[]) {
   const groups = new Map<string, Tab[]>()
   for (const tab of tabs) {
     const worker = tab.workerId
-      ? workerInfoStore.workerInfo(tab.workerId)?.name || tab.workerId
+      ? workerInfoStore.getName(tab.workerId) || tab.workerId
       : ''
     const detail = [
       tabTypes[tab.type],

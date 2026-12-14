@@ -93,6 +93,9 @@ type Service struct {
 	semanticEvents      semanticEventCapture
 	artifactTransfers   artifactDiscoveryTransfers
 	skillsMu            sync.Mutex
+	renameMu            sync.Mutex
+	nameMu              sync.RWMutex
+	displayName         string
 
 	Queries    *db.Queries
 	Watchers   *WatcherManager // Fan-out manager for event broadcasting
@@ -878,6 +881,7 @@ func New(cfg Config) *Service {
 	setupContext, cancelSetup := context.WithCancel(context.Background())
 	svc := &Service{setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
 		Config:               cfg,
+		displayName:          cfg.Name,
 		Queries:              queries,
 		Watchers:             watchers,
 		Output:               output,
@@ -1869,6 +1873,24 @@ type workerOwner struct {
 	// username is display only: nothing authorizes on it. Empty while it is
 	// unknown -- a seeded owner, or a delivery whose username read failed.
 	username string
+}
+
+// DisplayName returns the Worker's current display name.
+func (svc *Service) DisplayName() string {
+	svc.nameMu.RLock()
+	name := svc.displayName
+	svc.nameMu.RUnlock()
+	if name != "" {
+		return name
+	}
+	return svc.Name
+}
+
+// SetDisplayName updates the Worker's in-memory display name.
+func (svc *Service) SetDisplayName(name string) {
+	svc.nameMu.Lock()
+	svc.displayName = name
+	svc.nameMu.Unlock()
 }
 
 // SetRegisteredBy seeds the worker's owner before the Hub has delivered one.

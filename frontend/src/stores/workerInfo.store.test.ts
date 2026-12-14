@@ -2,7 +2,7 @@ import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { createEffect, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerProjectionsEqual } from '~/components/workspace/workspaceTabTree.model'
-import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { KEY_WORKER_NAMES, localStorageGet, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred, flush } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 
@@ -831,5 +831,95 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
     finally {
       nowSpy.mockRestore()
     }
+  })
+
+  describe('sync worker-name cache (KEY_WORKER_NAMES)', () => {
+    it('serves cached worker names synchronously on frame 0 and isolates accounts', async () => {
+      await createRoot(async (dispose) => {
+        const id = uniqueWorkerId()
+        setStorageAccountForTests('user-a')
+        localStorageSet(KEY_WORKER_NAMES, { [id]: 'Studio Mac' })
+
+        const store = createWorkerInfoStore()
+        expect(store.getName(id)).toBe('Studio Mac')
+        expect(store.workerInfo(id)).toBeNull()
+
+        // Switching accounts replaces the cached names and never leaks user-a's entry.
+        setStorageAccountForTests('user-b')
+        expect(store.getName(id)).toBe('')
+        localStorageSet(KEY_WORKER_NAMES, { [id]: 'Linux Workstation' })
+        const storeB = createWorkerInfoStore()
+        expect(storeB.getName(id)).toBe('Linux Workstation')
+
+        setStorageAccountForTests('user-a')
+        expect(store.getName(id)).toBe('Studio Mac')
+        dispose()
+      })
+    })
+
+    it('persists fetched names, applies live renames ahead of stale disk info, and prunes removed workers', async () => {
+      await createRoot(async (dispose) => {
+        const idA = uniqueWorkerId()
+        const idB = uniqueWorkerId()
+        setStorageAccountForTests('user-cache')
+
+        mockGetWorkerSystemInfo
+          .mockResolvedValueOnce(makeRespFor(idA, { name: 'Alpha' }))
+          .mockResolvedValueOnce(makeRespFor(idB, { name: 'Beta' }))
+
+        const store = createWorkerInfoStore()
+        await store.fetchWorkerInfo(idA)
+        await store.fetchWorkerInfo(idB)
+        expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)).toEqual({
+          [idA]: 'Alpha',
+          [idB]: 'Beta',
+        })
+
+        // Live rename updates reactive state, sync cache, and persisted WorkerInfo.
+        store.applyRenamed(idA, 'Alpha Renamed')
+        expect(store.getName(idA)).toBe('Alpha Renamed')
+        expect(store.workerInfo(idA)?.name).toBe('Alpha Renamed')
+        expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)).toEqual({
+          [idA]: 'Alpha Renamed',
+          [idB]: 'Beta',
+        })
+
+        // Pruning drops absent workers; removeName removes the last one cleanly.
+        store.pruneNames(new Set([idA]))
+        expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)).toEqual({
+          [idA]: 'Alpha Renamed',
+        })
+        store.removeName(idA)
+        expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)).toBeUndefined()
+        dispose()
+      })
+    })
+
+    it('preserves a live rename when a stale persisted WorkerInfo read lands afterwards', async () => {
+      await createRoot(async (dispose) => {
+        const id = uniqueWorkerId()
+        setStorageAccountForTests('user-stale-race')
+        setWorkerInfo(id, {
+          name: 'Stale Disk Name',
+          os: 'linux',
+          arch: 'amd64',
+          homeDir: '/home/dev',
+          version: '1.0.0',
+          commitHash: 'abc',
+          buildTime: '2026-01-01',
+          updatedAt: Date.now() - 60_000,
+        })
+
+        const store = createWorkerInfoStore()
+        // Trigger the async persisted read, then apply a live rename before the read resolves.
+        expect(store.workerInfo(id)).toBeNull()
+        store.applyRenamed(id, 'Fresh Live Name')
+        await flush()
+
+        expect(store.getName(id)).toBe('Fresh Live Name')
+        expect(store.workerInfo(id)?.name).toBe('Fresh Live Name')
+        dispose()
+      })
+    })
   })
 })

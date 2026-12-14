@@ -2259,4 +2259,175 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     fireEvent.click(item)
     expect(openDevtools).toHaveBeenCalledExactlyOnceWith('w-remote-1')
   })
+
+  describe('inline worker rename', () => {
+    it('renames an online worker from its context menu and hides Rename when offline', () => {
+      const onRename = vi.fn().mockResolvedValue(undefined)
+      const online = create(WorkerSchema, { id: 'w-on', online: true })
+      const offline = create(WorkerSchema, { id: 'w-off', online: false })
+      const localTunnelStore = createTunnelStore(authState.scope!)
+
+      render(() => (
+        <TunnelProvider store={localTunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <TestSection
+              workers={[online, offline]}
+              workerInfo={id => ({
+                ...defaultWorkerInfo,
+                name: id === 'w-on'
+                  ? 'Old Box'
+                  : 'Offline Box',
+              })}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              onRename={onRename}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+
+      const renameItems = screen.getAllByTestId('worker-menu-rename')
+      expect(renameItems).toHaveLength(1)
+
+      fireEvent.click(renameItems[0]!)
+      const input = screen.getByTestId('worker-rename-input') as HTMLInputElement
+      expect(input.value).toBe('Old Box')
+
+      fireEvent.input(input, {
+        target: { value: '  New   Box  ' },
+      })
+      fireEvent.keyDown(input, { key: 'Enter' })
+
+      expect(onRename).toHaveBeenCalledExactlyOnceWith({
+        kind: 'worker',
+        worker: online,
+        name: 'New Box',
+        sshHost: undefined,
+      })
+      expect(screen.queryByTestId('worker-rename-input')).not.toBeInTheDocument()
+    })
+
+    it('cancels inline rename on Escape without invoking onRename', () => {
+      const onRename = vi.fn().mockResolvedValue(undefined)
+      const online = create(WorkerSchema, { id: 'w-esc', online: true })
+      const localTunnelStore = createTunnelStore(authState.scope!)
+
+      render(() => (
+        <TunnelProvider store={localTunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <TestSection
+              workers={[online]}
+              workerInfo={() => ({ ...defaultWorkerInfo, name: 'Keep Me' })}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              onRename={onRename}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+
+      fireEvent.dblClick(screen.getByTestId('worker-row'))
+      const input = screen.getByTestId('worker-rename-input') as HTMLInputElement
+      fireEvent.input(input, {
+        target: { value: 'Discarded' },
+      })
+      fireEvent.keyDown(input, { key: 'Escape' })
+
+      expect(onRename).not.toHaveBeenCalled()
+      expect(screen.queryByTestId('worker-rename-input')).not.toBeInTheDocument()
+    })
+
+    it('cancels inline rename when submitted with blank whitespace', () => {
+      const onRename = vi.fn().mockResolvedValue(undefined)
+      const online = create(WorkerSchema, { id: 'w-blank', online: true })
+      const localTunnelStore = createTunnelStore(authState.scope!)
+
+      render(() => (
+        <TunnelProvider store={localTunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <TestSection
+              workers={[online]}
+              workerInfo={() => ({ ...defaultWorkerInfo, name: 'Keep Name' })}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              onRename={onRename}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+
+      fireEvent.dblClick(screen.getByTestId('worker-row'))
+      const input = screen.getByTestId('worker-rename-input') as HTMLInputElement
+      fireEvent.input(input, {
+        target: { value: '   ' },
+      })
+      fireEvent.keyDown(input, { key: 'Enter' })
+
+      expect(onRename).not.toHaveBeenCalled()
+      expect(screen.queryByTestId('worker-rename-input')).not.toBeInTheDocument()
+    })
+
+    it('renames an unlinked SSH host row from its context menu', () => {
+      const onRename = vi.fn().mockResolvedValue(undefined)
+      const gateway = create(WorkerSchema, { id: 'gw-1', online: true })
+      const sshHost = create(SshHostSchema, {
+        id: 'ssh-unlinked',
+        workerId: '',
+        config: create(SshHostConfigSchema, {
+          target: 'carol@staging',
+          displayName: 'Old Staging',
+        }),
+        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+      })
+      const entry = { gatewayWorkerId: 'gw-1', host: sshHost }
+      const sshHostActions = {
+        onConnect: vi.fn(),
+        onReconnect: vi.fn(),
+        onDisconnect: vi.fn(),
+        onEdit: vi.fn(),
+        onRemove: vi.fn(),
+        onOpenConnect: vi.fn(),
+        onVerifyKey: vi.fn(),
+      }
+      const localTunnelStore = createTunnelStore(authState.scope!)
+
+      render(() => (
+        <TunnelProvider store={localTunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <TestSection
+              workers={[gateway]}
+              workerInfo={() => ({
+                ...defaultWorkerInfo,
+                name: 'Local GW',
+                sshHostsEnabled: true,
+                sshAvailable: true,
+              })}
+              sshHosts={[entry]}
+              sshHostActions={sshHostActions}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              onRename={onRename}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+
+      const renameItems = screen.getAllByTestId('worker-menu-rename')
+      expect(renameItems).toHaveLength(2)
+      fireEvent.click(renameItems[1]!)
+      const input = screen.getByTestId('worker-rename-input') as HTMLInputElement
+      expect(input.value).toBe('Old Staging')
+
+      fireEvent.input(input, {
+        target: { value: 'New Staging' },
+      })
+      fireEvent.keyDown(input, { key: 'Enter' })
+
+      expect(onRename).toHaveBeenCalledExactlyOnceWith({
+        kind: 'sshHost',
+        sshHost: entry,
+        name: 'New Staging',
+      })
+    })
+  })
 })

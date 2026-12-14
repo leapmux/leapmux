@@ -27,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/bootstrap"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
+	workerdbqueries "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
@@ -35,6 +36,7 @@ import (
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/drain"
+	"github.com/leapmux/leapmux/util/validate"
 	"github.com/leapmux/leapmux/worker/busywork"
 )
 
@@ -314,13 +316,10 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	wakeLockTracker := wakelock.NewActivityTracker()
 	defer wakeLockTracker.Close()
 
-	workerName := cfg.Name
-	switch {
-	case workerName != "":
-	case os.Getenv("LEAPMUX_WORKER_NAME") != "":
-		workerName = os.Getenv("LEAPMUX_WORKER_NAME")
-	default:
-		workerName, _ = os.Hostname()
+	hostname, _ := os.Hostname()
+	workerName, err := resolveWorkerDisplayName(ctx, sqlDB, cfg.Name, os.Getenv("LEAPMUX_WORKER_NAME"), hostname)
+	if err != nil {
+		return err
 	}
 
 	shutdownDeadline := cfg.ShutdownDeadline
@@ -497,4 +496,25 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		return errors.Join(connectionErr, deregisterErr)
 	}
 	return connectionErr
+}
+
+// resolveWorkerDisplayName picks the Worker's startup display name with
+// persisted worker.db names taking precedence over startup config, env, and
+// hostname so UI/CLI renames and `register --name` survive restarts.
+func resolveWorkerDisplayName(ctx context.Context, sqlDB *sql.DB, cfgName, envName, hostname string) (string, error) {
+	if name, err := workerdbqueries.New(sqlDB).GetWorkerDisplayName(ctx); err == nil {
+		if cleaned := validate.CleanName(name); cleaned != "" {
+			return cleaned, nil
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("read worker display name: %w", err)
+	}
+	switch {
+	case cfgName != "":
+		return cfgName, nil
+	case envName != "":
+		return envName, nil
+	default:
+		return hostname, nil
+	}
 }

@@ -11,7 +11,7 @@ import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmu
 import { assignDefined } from '~/lib/jsonPick'
 import { basename } from '~/lib/paths'
 import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
-import { extractUrlHost, isReservedOfflineDocumentHost } from '~/lib/url'
+import { browserUrlHost } from '~/lib/url'
 import { repoKey, repoKeyFromTab, upsertRepoGitFromProtoStatus } from './repoGit'
 import { isAgentTab, isBrowserTab, isPayloadBackedTabType, isTerminalTab, TERMINAL_DISCONNECTED } from './tab.types'
 
@@ -759,43 +759,22 @@ export function tabDisplayLabel(tab: Tab): string {
   if (tab.type === TabType.FILE) {
     return (tab.filePath
       ? basename(tab.filePath)
-      : '') || 'File'
+      : '') || tab.cachedTitle || 'File'
   }
   // An IMAGE tab's name comes from its payload, which the tab strip reads as
   // `title` above; this is the pre-hydration placeholder.
   if (tab.type === TabType.IMAGE)
-    return 'Image'
+    return tab.cachedTitle || 'Image'
   if (tab.type === TabType.ARTIFACT)
-    return 'Artifact'
+    return tab.cachedTitle || 'Artifact'
   if (tab.type === TabType.ARTIFACTS)
     return 'Artifacts Library'
   // A Browser tab with no page title shows the host from its private payload.
   if (isBrowserTab(tab))
-    return browserUrlHost(tab.url) || 'Browser'
-  return tab.type === TabType.AGENT
+    return browserUrlHost(tab.url) || tab.cachedTitle || 'Browser'
+  return tab.cachedTitle || (tab.type === TabType.AGENT
     ? 'Agent'
-    : 'Terminal'
-}
-
-/**
- * The host of a Browser tab's URL, with its port: `localhost:5173`.
- *
- * Empty for `about:blank`, for synthetic offline document hosts
- * (`.doc.leapmux.invalid` / `.doc.leapmux.internal`), for a tab whose payload
- * has not arrived, and for a string that does not parse, so the caller falls
- * back to the kind's own name. The Worker stores only an http or https URL, or
- * `about:blank`.
- */
-function browserUrlHost(url: string | undefined): string {
-  const host = extractUrlHost(url)
-  if (!host)
-    return ''
-  const hostname = host.startsWith('[')
-    ? host.slice(1, host.indexOf(']'))
-    : host.replace(/:\d+$/, '')
-  return isReservedOfflineDocumentHost(hostname)
-    ? ''
-    : host
+    : 'Terminal')
 }
 
 /**

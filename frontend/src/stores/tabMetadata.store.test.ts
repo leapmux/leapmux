@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { deliverStorageChangeForTests, KEY_TAB_MRU, localStorageGet, localStorageHas, localStorageSet, mirrorEntryForTests, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { deliverStorageChangeForTests, KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localStorageSet, mirrorEntryForTests, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { inRoot } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/crdtBridge'
@@ -1305,11 +1305,16 @@ describe('tabMetadata', () => {
 
     it('does not rewrite storage when the stamp map is unchanged', () => {
       localStorageSet(KEY_TAB_MRU, { a: 1 })
+      const mruKey = storedKeyFor(KEY_TAB_MRU)!
+      const mruBefore = mirrorEntryForTests(mruKey)!
       const epochBefore = kvWriteEpoch()
       const m = createTabMetadataStore()
-      // A metadata-only patch changes no `mru`, so the persister must dedupe.
+      // A non-title metadata patch changes neither `mru` nor cached titles, so nothing writes.
+      m.patch('a', { workingDir: '/tmp' })
+      expect(kvWriteEpoch(), 'no write for a non-title metadata-only patch').toBe(epochBefore)
+      // A title patch persists KEY_TAB_TITLES without touching KEY_TAB_MRU.
       m.patch('a', { title: 'renamed' })
-      expect(kvWriteEpoch(), 'no write for a metadata-only patch').toBe(epochBefore)
+      expect(mirrorEntryForTests(mruKey)).toEqual(mruBefore)
     })
 
     it('dedupes head-tab touches within an hour and refreshes the TTL after an hour without advancing mru', () => {
@@ -1741,6 +1746,77 @@ describe('tabPayloadMetadata', () => {
       imageAgentId: 'a1',
       imageSeq: 7n,
       imageIndex: 2,
+    })
+  })
+
+  describe('cached tab titles (KEY_TAB_TITLES)', () => {
+    it('persists derived titles per account, seeds them synchronously, and never pollutes live metadata', () => {
+      setStorageAccountForTests('user-1')
+      const m1 = createTabMetadataStore()
+      m1.patch('agent-1', { title: 'Refactor auth', hydrated: true })
+      m1.patch('term-1', { ptyTitle: 'vim main.go', hydrated: true })
+      m1.patch('file-1', { filePath: '/repo/src/app.ts', hydrated: true })
+      m1.patch('browser-1', { browserTitle: 'LeapMux Docs', browserUrl: 'https://leapmux.dev', hydrated: true })
+
+      expect(localStorageGet<Record<string, string>>(KEY_TAB_TITLES)).toEqual({
+        'agent-1': 'Refactor auth',
+        'term-1': 'vim main.go',
+        'file-1': 'app.ts',
+        'browser-1': 'LeapMux Docs',
+      })
+
+      // A fresh store hydrates cached titles synchronously without writing into `title` or bumping `titleEpoch`.
+      const reloaded = createTabMetadataStore()
+      expect(reloaded.getCachedTitle('agent-1')).toBe('Refactor auth')
+      expect(reloaded.getCachedTitle('term-1')).toBe('vim main.go')
+      expect(reloaded.getCachedTitle('file-1')).toBe('app.ts')
+      expect(reloaded.getCachedTitle('browser-1')).toBe('LeapMux Docs')
+      expect(reloaded.get('term-1')?.title).toBeUndefined()
+      expect(reloaded.titleEpoch('agent-1')).toBe(0)
+
+      // Account switch isolates cached titles by user ID.
+      setStorageAccountForTests('user-2')
+      expect(reloaded.getCachedTitle('agent-1')).toBeUndefined()
+      reloaded.patch('agent-2', { title: 'User 2 Agent' })
+      expect(localStorageGet<Record<string, string>>(KEY_TAB_TITLES)).toEqual({
+        'agent-2': 'User 2 Agent',
+      })
+
+      setStorageAccountForTests('user-1')
+      expect(reloaded.getCachedTitle('agent-1')).toBe('Refactor auth')
+    })
+
+    it('clears cached title when a hydrated browser tab resets to about:blank and prunes on remove/dropTabs', () => {
+      const m = createTabMetadataStore()
+      m.patch('b1', { browserTitle: 'Docs', browserUrl: 'https://example.com', hydrated: true })
+      m.patch('a1', { title: 'Agent One', hydrated: true })
+      expect(localStorageGet<Record<string, string>>(KEY_TAB_TITLES)).toEqual({
+        b1: 'Docs',
+        a1: 'Agent One',
+      })
+
+      m.patch('b1', { browserTitle: '', browserUrl: 'about:blank', hydrated: true })
+      expect(m.getCachedTitle('b1')).toBeUndefined()
+      expect(localStorageGet<Record<string, string>>(KEY_TAB_TITLES)).toEqual({
+        a1: 'Agent One',
+      })
+
+      m.dropTabs(new Set(['a1']))
+      expect(m.getCachedTitle('a1')).toBeUndefined()
+      expect(localStorageHas(KEY_TAB_TITLES)).toBe(false)
+    })
+
+    it('caches browser URL host fallback when browserTitle is empty and removes entry on remove()', () => {
+      const m = createTabMetadataStore()
+      m.patch('b-host', { browserUrl: 'https://docs.example.com:8443/guide', hydrated: true })
+      expect(m.getCachedTitle('b-host')).toBe('docs.example.com:8443')
+
+      m.patch('b-host', { browserTitle: 'Guide Title', hydrated: true })
+      expect(m.getCachedTitle('b-host')).toBe('Guide Title')
+
+      m.remove('b-host')
+      expect(m.getCachedTitle('b-host')).toBeUndefined()
+      expect(localStorageHas(KEY_TAB_TITLES)).toBe(false)
     })
   })
 })

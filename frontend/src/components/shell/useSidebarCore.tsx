@@ -227,6 +227,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     isWorkerStreamOnline: props.isWorkerStreamOnline,
     onAddTunnel: props.onAddTunnel,
     onDeregisterWorker: props.onDeregisterWorker,
+    get onRenameWorker() { return props.onRenameWorker },
     onRegisterWorker: props.onRegisterWorker,
     workerReconnect: props.workerReconnect,
     sshHostActions: props.sshHostActions,

@@ -66,6 +66,7 @@ const STATIC_PASSTHROUGHS = new Set([
   'workerInfoFn',
   'onAddTunnel',
   'onDeregisterWorker',
+  'onRenameWorker',
   'onRegisterWorker',
   'sshHostActions',
   'workerReconnect',

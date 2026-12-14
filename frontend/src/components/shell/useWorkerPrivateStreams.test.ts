@@ -25,6 +25,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSshHostsStore } from '~/stores/sshHosts.store'
 import { useMetadataSweep } from '~/stores/tabMetadata.store'
 import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred, settle } from '~/test-support/async'
 import { installTestBridge, seedWorkspace, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
@@ -46,6 +47,7 @@ interface OpenedStream {
   onTabTunnelsChanged: (sessions: WorkerTabTunnel[]) => void
   onSshHostsChanged: (hosts: SshHost[]) => void
   onTabCloseFinished: (evt: { tabId: string, tabType: TabType, closeId: string, outcome: TabCloseOutcome }) => void
+  onWorkerRenamed?: ((evt: { name: string }) => void) | undefined
   onSubscribed: () => void
   onDisconnected?: (() => void) | undefined
   closed: boolean
@@ -81,6 +83,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onTabTunnelsChanged: o.onTabTunnelsChanged as OpenedStream['onTabTunnelsChanged'],
     onSshHostsChanged: o.onSshHostsChanged as OpenedStream['onSshHostsChanged'],
     onTabCloseFinished: o.onTabCloseFinished as OpenedStream['onTabCloseFinished'],
+    onWorkerRenamed: o.onWorkerRenamed as OpenedStream['onWorkerRenamed'],
     onSubscribed: o.onSubscribed as OpenedStream['onSubscribed'],
     onDisconnected: o.onDisconnected as OpenedStream['onDisconnected'],
     closed: false,
@@ -1991,6 +1994,41 @@ describe('useWorkerPrivateStreams SSH gateway subscriptions', () => {
         expect(sshHosts.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['w-flap:h-reconnected'])
       }
       finally { dispose() }
+    })
+  })
+
+  it('updates workerInfoStore when WorkerRenamed arrives on the private stream', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        setStorageAccountForTests(TEST_USER_ID)
+        workerInfoStore.removeName('w-rename')
+        const harness = installTestBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+
+        const publisher = createCanonicalTabPublisher(harness)
+        publisher.publish(TabType.AGENT, 'a1', { workerId: 'w-rename' })
+
+        useWorkerPrivateStreams({
+          acceptsEarlyMetadata: () => false,
+          state: () => getCRDTBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+
+        firstOpened().onWorkerRenamed?.({ name: 'Renamed Box' })
+        expect(workerInfoStore.getName('w-rename')).toBe('Renamed Box')
+      }
+      finally {
+        workerInfoStore.removeName('w-rename')
+        dispose()
+      }
     })
   })
 })

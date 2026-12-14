@@ -774,4 +774,47 @@ describe('WorkerContextMenu', () => {
       expect(screen.queryByTestId('worker-menu-devtools')).not.toBeInTheDocument()
     })
   })
+
+  describe('rename action', () => {
+    it('renders Rename when onRename is provided and invokes it on click', () => {
+      const onRename = vi.fn()
+      render(() => (
+        <WorkerContextMenu
+          onRename={onRename}
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const item = screen.getByTestId('worker-menu-rename')
+      expect(item).toHaveTextContent('Rename')
+      item.click()
+      expect(onRename).toHaveBeenCalledOnce()
+    })
+
+    it('omits Rename when onRename is undefined', () => {
+      render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: false,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      expect(screen.queryByTestId('worker-menu-rename')).not.toBeInTheDocument()
+    })
+  })
 })

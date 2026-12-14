@@ -71,6 +71,18 @@ describe('tabDisplayLabel', () => {
     expect(tabDisplayLabel(terminal({ title: 'zsh' }))).toBe('zsh')
   })
 
+  it('uses cachedTitle as a pre-hydration fallback without overriding live titles, ptyTitle, filePath, or browserUrl', () => {
+    expect(tabDisplayLabel(agent({ cachedTitle: 'Cached Agent' }))).toBe('Cached Agent')
+    expect(tabDisplayLabel(agent({ title: 'Live Agent', cachedTitle: 'Cached Agent' }))).toBe('Live Agent')
+    expect(tabDisplayLabel(terminal({ cachedTitle: 'Cached Term' }))).toBe('Cached Term')
+    expect(tabDisplayLabel(terminal({ ptyTitle: 'vim', cachedTitle: 'Cached Term' }))).toBe('vim')
+    expect(tabDisplayLabel(file({ cachedTitle: 'README.md' }))).toBe('README.md')
+    expect(tabDisplayLabel(file({ filePath: '/repo/live.ts', cachedTitle: 'README.md' }))).toBe('live.ts')
+    expect(tabDisplayLabel(browser({ cachedTitle: 'Cached Docs' }))).toBe('Cached Docs')
+    expect(tabDisplayLabel(browser({ url: 'https://example.com/docs', cachedTitle: 'Cached Docs' }))).toBe('example.com')
+    expect(tabDisplayLabel(browser({ title: 'Live Docs', url: 'https://example.com/docs', cachedTitle: 'Cached Docs' }))).toBe('Live Docs')
+  })
+
   it('falls back to ptyTitle when the terminal has no title', () => {
     expect(tabDisplayLabel(terminal({ title: '', ptyTitle: 'shell' }))).toBe('shell')
   })

@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/sshworker/sshconfig"
 	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/validate"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -259,6 +260,39 @@ func (s *LocalSshHostStore) Upsert(hubOrigin, userID string, cfg *leapmuxv1.SshH
 		return nil
 	})
 	return result, err
+}
+
+// SetDisplayName updates the display_name for id in (hubOrigin, userID).
+func (s *LocalSshHostStore) SetDisplayName(hubOrigin, userID, id, displayName string) (*leapmuxv1.SshHost, error) {
+	hubOrigin = CanonicalHubURL(hubOrigin)
+	userID = strings.TrimSpace(userID)
+	if hubOrigin == "" || userID == "" {
+		return nil, errors.New("hubOrigin and userID are required to update a local SSH host")
+	}
+	cleaned := validate.CleanName(displayName)
+	var updated *leapmuxv1.SshHost
+	err := s.withLock(func() error {
+		doc, err := s.loadLocked()
+		if err != nil {
+			return err
+		}
+		now := time.Now().UnixMilli()
+		for i := range doc.Hosts {
+			if doc.Hosts[i].ID == id && entryMatchesScope(doc.Hosts[i], doc, hubOrigin, userID) {
+				doc.Hosts[i].HubOrigin = hubOrigin
+				doc.Hosts[i].UserID = userID
+				doc.Hosts[i].Config.DisplayName = cleaned
+				doc.Hosts[i].UpdatedAtMs = now
+				if err := s.saveLocked(doc); err != nil {
+					return err
+				}
+				updated = persistedToProto(doc.Hosts[i])
+				return nil
+			}
+		}
+		return cli.Newf(cli.CodeNotFound, "local SSH host %q not found", id)
+	})
+	return updated, err
 }
 
 // SetWorkerID updates the linked Worker ID and last_connected_at_ms for id.
@@ -786,6 +820,11 @@ func (m *LocalSshManager) StopRemoteWorker(ctx context.Context, host *leapmuxv1.
 		WorkerID:     host.GetWorkerId(),
 		DirectHubURL: m.Client.HubURL,
 	})
+}
+
+// UpdateDisplayName updates the display_name of one saved local SSH host.
+func (m *LocalSshManager) UpdateDisplayName(ctx context.Context, hostID, displayName string) (*leapmuxv1.SshHost, error) {
+	return m.Store.SetDisplayName(m.Client.HubURL, m.ownerUserID(ctx), hostID, displayName)
 }
 
 // Remove deletes host from local persistence and optionally deregisters its

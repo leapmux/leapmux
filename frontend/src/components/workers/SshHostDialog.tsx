@@ -18,6 +18,7 @@ import {
   sshConnectionFieldsChanged,
   updateSshHost,
 } from '~/api/sshHosts'
+import { workerSystem } from '~/api/workerRpc'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
@@ -653,6 +654,23 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
             ? { knownHubWorkerIds: known }
             : {}),
         })
+        const linkedWorkerId = host.workerId || liveEntry?.workerId || ''
+        const previousName = liveEntry?.config?.displayName ?? ''
+        if (linkedWorkerId && config.displayName && config.displayName !== previousName && !willReconnect) {
+          const isOnline = props.workers?.some(w => w.id === linkedWorkerId && w.online) ?? false
+          if (isOnline) {
+            try {
+              const resp = await workerSystem.renameWorker(linkedWorkerId, { name: config.displayName })
+              workerInfoStore.applyRenamed(linkedWorkerId, resp.name || config.displayName)
+            }
+            catch {
+              workerInfoStore.applyRenamed(linkedWorkerId, config.displayName)
+            }
+          }
+          else {
+            workerInfoStore.applyRenamed(linkedWorkerId, config.displayName)
+          }
+        }
       }
       else {
         host = await createSshHost({

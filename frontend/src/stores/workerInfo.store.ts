@@ -12,9 +12,20 @@ import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { getOwner, onCleanup, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { workerSystem } from '~/api/workerRpc'
-import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
+import {
+  KEY_WORKER_NAMES,
+  localStorageGet,
+  localStorageHas,
+  localStorageRemove,
+  localStorageSetIfChanged,
+  onStorageAccountChange,
+  onStorageChanged,
+  STORAGE_DEDUP_REFRESH_INTERVAL_MS,
+  storageAccountId,
+  storedKeyFor,
+} from '~/lib/browserStorage'
 import { createInflightCache } from '~/lib/inflightCache'
-import { shallowEqualExcept } from '~/lib/shallowEqual'
+import { shallowEqual, shallowEqualExcept } from '~/lib/shallowEqual'
 import { getWorkerInfo, setWorkerInfo } from '~/lib/workerInfoCache'
 
 /**
@@ -83,6 +94,51 @@ export interface WorkerInfoStore {
   getHomeDir: (workerId: string) => string
   /** Convenience: cached OS, or undefined. */
   getOs: (workerId: string) => string | undefined
+  /**
+   * Apply a confirmed or live-broadcast Worker rename immediately across the
+   * reactive store, the sync Worker-name cache, and persisted WorkerInfo.
+   */
+  applyRenamed: (workerId: string, name: string) => void
+  /** Forget a deregistered Worker's cached name from the sync name map. */
+  removeName: (workerId: string) => void
+  /**
+   * Prune cached Worker names for IDs absent from a complete Hub `ListWorkers`
+   * snapshot so deregistered Workers do not linger in IndexedDB.
+   */
+  pruneNames: (liveWorkerIds: ReadonlySet<string>) => void
+}
+
+function loadCachedWorkerNames(): Record<string, string> {
+  if (storageAccountId() === null)
+    return {}
+  const raw = localStorageGet<unknown>(KEY_WORKER_NAMES)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+    return {}
+  const names: Record<string, string> = {}
+  for (const [workerId, name] of Object.entries(raw as Record<string, unknown>)) {
+    if (workerId && typeof name === 'string' && name.trim() !== '')
+      names[workerId] = name
+  }
+  return names
+}
+
+function sameStringRecord(existing: unknown, incoming: unknown): boolean {
+  if (typeof existing !== 'object' || existing === null || Array.isArray(existing))
+    return false
+  if (typeof incoming !== 'object' || incoming === null || Array.isArray(incoming))
+    return false
+  return shallowEqual(existing as Record<string, unknown>, incoming as Record<string, unknown>)
+}
+
+function persistWorkerNamesMap(names: Record<string, string>): void {
+  if (storageAccountId() === null)
+    return
+  if (Object.keys(names).length === 0) {
+    if (localStorageHas(KEY_WORKER_NAMES))
+      localStorageRemove(KEY_WORKER_NAMES)
+    return
+  }
+  localStorageSetIfChanged(KEY_WORKER_NAMES, { ...names }, STORAGE_DEDUP_REFRESH_INTERVAL_MS, sameStringRecord)
 }
 
 /**
@@ -107,6 +163,13 @@ export function createWorkerInfoStore(): WorkerInfoStore {
    * disk carries the stamp of the fetch that wrote it.
    */
   const [infoByWorker, setInfoByWorker] = createStore<Record<string, WorkerInfo>>({})
+  // Account-scoped Worker display names mirrored synchronously from IndexedDB
+  // (`KEY_WORKER_NAMES`), so frame 0 and offline Workers paint names without
+  // waiting on async `PREFIX_WORKER_INFO` reads.
+  const [namesByWorker, setNamesByWorker] = createStore<Record<string, string>>(loadCachedWorkerNames())
+  // Timestamp of the latest explicit rename per worker so an older async
+  // `PREFIX_WORKER_INFO` read cannot overwrite a newer live rename.
+  const renameTimestampByWorker = new Map<string, number>()
   // Latest confirmed fetch timestamp per worker, stored outside Solid's reactive
   // proxy so equal TTL refetches refresh freshness without notifying readers.
   const freshnessByWorker = new Map<string, number>()
@@ -114,19 +177,47 @@ export function createWorkerInfoStore(): WorkerInfoStore {
   // id in one render issues ONE read rather than one each.
   const reading = new Set<string>()
 
-  // `worker-info:` is an account-scoped family, so this cache belongs to the
-  // account it was read for -- the rule `~/lib/browserStorage` states for any
-  // module that mirrors one in memory. An in-tab account switch needs no reload,
-  // so without this the next account reads the previous one's rows.
+  function recordCachedName(workerId: string, name: string): void {
+    const trimmed = name.trim()
+    if (!workerId || !trimmed)
+      return
+    const current = untrack(() => namesByWorker[workerId])
+    if (current === trimmed)
+      return
+    setNamesByWorker(workerId, trimmed)
+    persistWorkerNamesMap(untrack(() => ({ ...namesByWorker })))
+  }
+
+  // `worker-info:` and `worker-names` are account-scoped families, so this
+  // cache belongs to the account it was read for -- the rule `~/lib/browserStorage`
+  // states for any module that mirrors one in memory. An in-tab account switch
+  // needs no reload, so without this the next account reads the previous one's rows.
   // `reconcile` drops every key and notifies the readers of each, which is what
   // makes a still-mounted consumer re-ask rather than sit on a stale row.
   const unsubscribe = onStorageAccountChange(() => {
     freshnessByWorker.clear()
+    renameTimestampByWorker.clear()
     reading.clear()
     setInfoByWorker(reconcile({}))
+    setNamesByWorker(reconcile(loadCachedWorkerNames()))
   })
-  if (getOwner())
-    onCleanup(unsubscribe)
+  const unsubscribeChanges = onStorageChanged((keys) => {
+    if (storageAccountId() === null)
+      return
+    if (keys === null) {
+      setNamesByWorker(reconcile(loadCachedWorkerNames()))
+      return
+    }
+    const storedKey = storedKeyFor(KEY_WORKER_NAMES)
+    if (storedKey !== null && keys.has(storedKey))
+      setNamesByWorker(reconcile(loadCachedWorkerNames()))
+  })
+  if (getOwner()) {
+    onCleanup(() => {
+      unsubscribe()
+      unsubscribeChanges()
+    })
+  }
 
   /**
    * A worker's record as a PLAIN COPY, never the store's own proxy.
@@ -156,14 +247,23 @@ export function createWorkerInfoStore(): WorkerInfoStore {
 
   function acceptStoredInfo(workerId: string, stored: WorkerInfo | null, allowStale: boolean): WorkerInfo | null {
     const current = latestSnapshot(workerId)
-    const next = stored && (!current || stored.updatedAt > current.updatedAt)
-      ? stored
+    const renamedAt = renameTimestampByWorker.get(workerId) ?? 0
+    const renamedName = renamedAt > 0
+      ? untrack(() => namesByWorker[workerId])
+      : undefined
+    const effectiveStored = stored && renamedName && stored.updatedAt < renamedAt
+      ? { ...stored, name: renamedName }
+      : stored
+    const next = effectiveStored && (!current || effectiveStored.updatedAt > current.updatedAt)
+      ? effectiveStored
       : current
     if (!next || (!allowStale && Date.now() - next.updatedAt >= FRESH_TTL_MS))
       return null
-    if (next === stored) {
+    if (next === effectiveStored) {
       freshnessByWorker.set(workerId, next.updatedAt)
       setInfoByWorker(workerId, reconcile({ ...next }))
+      if (next.name)
+        recordCachedName(workerId, next.name)
     }
     return next
   }
@@ -299,29 +399,102 @@ export function createWorkerInfoStore(): WorkerInfoStore {
       const existing = untrack(() => infoByWorker[workerId])
       if (!existing || !shallowEqualExcept(existing, info, ['updatedAt']))
         setInfoByWorker(workerId, reconcile({ ...info }))
+      if (info.name)
+        recordCachedName(workerId, info.name)
     }
     return info
   }
 
-  function getName(workerId: string): string {
-    return workerInfo(workerId)?.name ?? ''
+  function applyRenamed(workerId: string, name: string): void {
+    const trimmed = name.trim()
+    if (!workerId || !trimmed)
+      return
+    const now = Date.now()
+    renameTimestampByWorker.set(workerId, now)
+    recordCachedName(workerId, trimmed)
+    const existing = untrack(() => snapshot(workerId))
+    if (existing) {
+      const updated: WorkerInfo = { ...existing, name: trimmed, updatedAt: now }
+      freshnessByWorker.set(workerId, now)
+      setInfoByWorker(workerId, reconcile({ ...updated }))
+      setWorkerInfo(workerId, updated)
+      return
+    }
+    const accountGeneration = processSession.accountGeneration
+    const account = storageAccountId()
+    if (account === null)
+      return
+    const accountIsCurrent = () => accountGeneration === processSession.accountGeneration && account === storageAccountId()
+    void getWorkerInfo(workerId)
+      .then((stored) => {
+        if (!stored || !accountIsCurrent())
+          return
+        if (stored.updatedAt > now)
+          return
+        const updated: WorkerInfo = { ...stored, name: trimmed, updatedAt: now }
+        setWorkerInfo(workerId, updated)
+        const live = untrack(() => snapshot(workerId))
+        if (!live || live.updatedAt <= now) {
+          freshnessByWorker.set(workerId, now)
+          setInfoByWorker(workerId, reconcile({ ...updated }))
+        }
+      })
+      .catch(() => {})
   }
 
-  function getHomeDir(workerId: string): string {
-    return workerInfo(workerId)?.homeDir ?? ''
+  function removeName(workerId: string): void {
+    if (!workerId)
+      return
+    renameTimestampByWorker.delete(workerId)
+    const current = untrack(() => namesByWorker[workerId])
+    if (current === undefined)
+      return
+    const next = untrack(() => ({ ...namesByWorker }))
+    delete next[workerId]
+    setNamesByWorker(reconcile(next))
+    persistWorkerNamesMap(next)
   }
 
-  function getOs(workerId: string): string | undefined {
-    return workerInfo(workerId)?.os
+  function pruneNames(liveWorkerIds: ReadonlySet<string>): void {
+    const current = untrack(() => ({ ...namesByWorker }))
+    let changed = false
+    for (const id of Object.keys(current)) {
+      if (!liveWorkerIds.has(id)) {
+        delete current[id]
+        renameTimestampByWorker.delete(id)
+        changed = true
+      }
+    }
+    if (!changed)
+      return
+    setNamesByWorker(reconcile(current))
+    persistWorkerNamesMap(current)
   }
 
-  return {
+  const store: WorkerInfoStore = {
     workerInfo,
     fetchWorkerInfo,
-    getName,
-    getHomeDir,
-    getOs,
+    getName(workerId: string): string {
+      const infoName = infoByWorker[workerId]?.name
+      if (infoName)
+        return infoName
+      const cachedName = namesByWorker[workerId]
+      if (cachedName)
+        return cachedName
+      return store.workerInfo(workerId)?.name ?? ''
+    },
+    getHomeDir(workerId: string): string {
+      return store.workerInfo(workerId)?.homeDir ?? ''
+    },
+    getOs(workerId: string): string | undefined {
+      return store.workerInfo(workerId)?.os
+    },
+    applyRenamed,
+    removeName,
+    pruneNames,
   }
+
+  return store
 }
 
 /**

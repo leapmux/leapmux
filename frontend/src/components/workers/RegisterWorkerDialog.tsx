@@ -20,6 +20,7 @@ import { useAuth } from '~/context/AuthContext'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import { hubOrigin } from '~/lib/hubSite'
 import { getWorkerHubUrl, isEmailEnabled, isSoloMode } from '~/lib/systemInfo'
+import { cleanName } from '~/lib/validate'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText } from '~/styles/shared.css'
@@ -66,6 +67,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
   const [emailSent, setEmailSent] = createSignal(false)
 
   const [shell, setShell] = createSignal<ShellKind>('posix')
+  const [workerName, setWorkerName] = createSignal('')
 
   // Capture existing worker IDs once at mount so we announce newly registered
   // Workers coming online without falsely firing for pre-existing reconnects.
@@ -79,7 +81,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
       return `${gw.name} is online and ready for SSH.`
     const added = newlyOnlineWorker()
     if (added) {
-      const name = workerInfoStore.workerInfo(added.id)?.name
+      const name = workerInfoStore.getName(added.id)
       return name
         ? `${name} is online.`
         : 'A new Worker is online.'
@@ -96,10 +98,14 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
     // local-only mode); fall back to the hub origin, which reflects the
     // connected Hub in remote mode and the page origin otherwise.
     const hubUrl = getWorkerHubUrl() || hubOrigin()
+    const cleanedName = cleanName(workerName())
     return workerRegistrationCommands({
       hubUrl,
       registrationKey: k,
       shell: shell(),
+      ...(cleanedName
+        ? { workerName: cleanedName }
+        : {}),
     })
   })
 
@@ -233,6 +239,26 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
             Closing this dialog asks the Hub to revoke the key.
             If the Hub cannot be reached, the key expires automatically.
           </p>
+        </div>
+
+        <div class={styles.nameField}>
+          <label class={styles.nameLabel} for="register-worker-name">
+            Worker name
+          </label>
+          <input
+            id="register-worker-name"
+            type="text"
+            class={styles.nameInput}
+            placeholder="Optional (defaults to hostname)"
+            maxLength={128}
+            value={workerName()}
+            data-testid="register-worker-name-input"
+            onInput={(e) => {
+              setWorkerName(e.currentTarget.value)
+              if (emailSent())
+                setEmailSent(false)
+            }}
+          />
         </div>
 
         <Show when={registrationKey()} fallback={<Show when={!error()}><p class={styles.hint}>Generating registration key…</p></Show>}>

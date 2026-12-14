@@ -628,6 +628,9 @@ export function buildSectionDef(
           workerInfo={ctx.workerInfoFn}
           onAddTunnel={ctx.onAddTunnel}
           onDeregister={ctx.onDeregisterWorker}
+          {...(ctx.onRenameWorker !== undefined
+            ? { onRename: ctx.onRenameWorker }
+            : {})}
           onRegisterWorker={ctx.onRegisterWorker}
           workerReconnect={ctx.workerReconnect}
           sshHostActions={ctx.sshHostActions}

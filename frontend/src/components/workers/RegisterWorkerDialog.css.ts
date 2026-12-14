@@ -46,6 +46,22 @@ export const shellRow = style({
   alignItems: 'center',
 })
 
+export const nameField = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+})
+
+export const nameLabel = style({
+  fontSize: 'var(--text-7)',
+  fontWeight: 'var(--font-medium)',
+  color: 'var(--foreground)',
+})
+
+export const nameInput = style({
+  margin: 0,
+})
+
 export const steps = style({
   display: 'flex',
   flexDirection: 'column',

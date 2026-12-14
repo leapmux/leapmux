@@ -821,4 +821,22 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     expect(onSshHostsChanged.mock.calls[1]![0]).toEqual([])
     stop()
   })
+
+  it('decodes workerRenamed events', async () => {
+    const onWorkerRenamed = vi.fn()
+    const { close: stop } = openWorkerPrivateEventStream({
+      workerId: 'w-1',
+      onTabRenamed: () => {},
+      onWorkerRenamed,
+    })
+    await tick(0)
+
+    streams[0]!.emitMessage(event({
+      case: 'workerRenamed',
+      value: { name: 'Build Box' },
+    }))
+    expect(onWorkerRenamed).toHaveBeenCalledOnce()
+    expect(onWorkerRenamed).toHaveBeenCalledWith({ name: 'Build Box' })
+    stop()
+  })
 })

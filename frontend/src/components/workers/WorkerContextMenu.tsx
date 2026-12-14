@@ -40,6 +40,8 @@ export interface WorkerContextMenuProps extends ContextMenuTargetProps {
   /** Linked registered Worker details and actions; omitted for an unlinked SSH host row. */
   worker?: WorkerContextMenuWorker | undefined
   workerMention?: string | undefined
+  /** Start inline rename for this Worker or SSH host row when renaming is available. */
+  onRename?: (() => void) | undefined
   /** Linked SSH host configuration & status paired with its gateway Worker ID. */
   sshHost?: ManagedSshHost | undefined
   /** Gateway Worker display name shown in info panel and copied JSON when >1 gateway exists. */
@@ -213,10 +215,27 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           />
         )}
       </Show>
+      <Show when={props.onRename}>
+        {onRename => (
+          <>
+            <Show when={!showsMention() && infoRows().length > 0}>
+              <hr />
+            </Show>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="worker-menu-rename"
+              onClick={() => onRename()()}
+            >
+              Rename
+            </button>
+          </>
+        )}
+      </Show>
       <Show when={props.worker?.onDevtools && props.worker}>
         {worker => (
           <>
-            <Show when={!showsMention() && infoRows().length > 0}>
+            <Show when={!props.onRename && !showsMention() && infoRows().length > 0}>
               <hr />
             </Show>
             <button
@@ -232,7 +251,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={clientAction()}>
         {action => (
           <>
-            <Show when={!props.worker?.onDevtools && !showsMention() && infoRows().length > 0}>
+            <Show when={!props.worker?.onDevtools && !props.onRename && !showsMention() && infoRows().length > 0}>
               <hr />
             </Show>
             <button
@@ -251,7 +270,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={canManageSsh() && props.sshHost}>
         {host => (
           <>
-            <Show when={clientAction() || props.worker?.onDevtools || showsMention() || infoRows().length > 0}>
+            <Show when={clientAction() || props.worker?.onDevtools || Boolean(props.onRename) || showsMention() || infoRows().length > 0}>
               <hr />
             </Show>
             <Show when={props.gatewayUnavailableReason === 'offline'}>
@@ -300,7 +319,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker}>
         {worker => (
           <>
-            <Show when={canManageSsh() || clientAction() || Boolean(props.worker?.onDevtools) || showsMention() || infoRows().length > 0}>
+            <Show when={canManageSsh() || clientAction() || Boolean(props.worker?.onDevtools) || Boolean(props.onRename) || showsMention() || infoRows().length > 0}>
               <hr />
             </Show>
             <Show when={worker().online}>
@@ -320,7 +339,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         when={canManageSsh() && props.sshHost}
         fallback={(
           <Show when={props.worker && (!props.worker.autoRegistered || !props.worker.online)}>
-            <Show when={clientAction() || props.worker?.onDevtools || showsMention() || infoRows().length > 0 || (isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels))}>
+            <Show when={clientAction() || props.worker?.onDevtools || Boolean(props.onRename) || showsMention() || infoRows().length > 0 || (isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels))}>
               <hr />
             </Show>
             <button role="menuitem" class={dangerMenuItem} onClick={() => props.worker?.onDeregister()}>

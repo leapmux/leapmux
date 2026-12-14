@@ -220,7 +220,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
           : displayName
       }
       else {
-        label = sshHost?.config?.displayName || sshHost?.config?.target || b.id
+        label = sshHost?.config?.displayName || workerInfoStore.getName(b.id) || sshHost?.config?.target || b.id
       }
       return {
         value: b.id,
@@ -317,7 +317,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     }
     const info = workerInfoStore.workerInfo(id)
     const sshHost = sshHostByWorkerId().get(id)?.host
-    return sshHost?.config?.displayName || info?.name || sshHost?.config?.target || id
+    return sshHost?.config?.displayName || info?.name || workerInfoStore.getName(id) || sshHost?.config?.target || id
   })
 
   return (

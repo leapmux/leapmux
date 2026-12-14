@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -916,4 +917,167 @@ func TestGuardBulkCloseSkipsOfflineArtifactViewer(t *testing.T) {
 	}
 	_, err = guardBulkCloseTabs(nil, cc, refs, false, true)
 	require.NoError(t, err)
+}
+
+type workerRenameDispatcher struct {
+	mu      sync.Mutex
+	name    string
+	renamed []string
+}
+
+func (d *workerRenameDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure:
+		d.mu.Lock()
+		name := d.name
+		d.mu.Unlock()
+		writeProtoResponse(w, &leapmuxv1.GetWorkerSystemInfoResponse{Name: name})
+	case leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure:
+		var in leapmuxv1.RenameWorkerRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		d.mu.Lock()
+		d.name = in.GetName()
+		d.renamed = append(d.renamed, in.GetName())
+		d.mu.Unlock()
+		writeProtoResponse(w, &leapmuxv1.RenameWorkerResponse{Name: in.GetName()})
+	default:
+		_ = w.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+	}
+}
+
+func TestWorkerRename_DirectAndOffline(t *testing.T) {
+	t.Run("renames an online worker by name selector", func(t *testing.T) {
+		const id = "worker-rename-1"
+		disp := &workerRenameDispatcher{name: "old-box"}
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: id, Online: true}}}
+		h := startHubChannelHarness(t, hub, disp)
+
+		data := runControl(t, "worker", "rename", "name:old-box", "  GPU   Box  ", "--hub", h.url).Data(t)
+		assert.Equal(t, id, data["id"])
+		assert.Equal(t, "GPU Box", data["name"])
+		assert.Equal(t, []string{"GPU Box"}, disp.renamed)
+	})
+
+	t.Run("rejects empty name without contacting the hub", func(t *testing.T) {
+		out := runControl(t, "worker", "rename", "worker-1", "   ")
+		assert.Equal(t, cli.ExitUsage, out.Code)
+	})
+
+	t.Run("rejects empty ssh prefix target", func(t *testing.T) {
+		disp := &workerRenameDispatcher{name: "box"}
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: "worker-1", Online: true}}}
+		h := startHubChannelHarness(t, hub, disp)
+
+		out := runControl(t, "worker", "rename", "ssh:", "New Name", "--hub", h.url)
+		assert.Equal(t, cli.ExitUsage, out.Code)
+	})
+
+	t.Run("fails with worker_offline for an offline non-SSH worker", func(t *testing.T) {
+		const id = "worker-offline-rename"
+		disp := &workerRenameDispatcher{name: "off-box"}
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: id, Online: false}}}
+		h := startHubChannelHarness(t, hub, disp)
+
+		out := runControl(t, "worker", "rename", id, "New Name", "--hub", h.url)
+		assert.Equal(t, cli.ExitUnavailable, out.Code)
+		assert.Equal(t, cli.CodeWorkerOffline, out.Failure(t).Code)
+		assert.Empty(t, disp.renamed)
+	})
+}
+
+func TestWorkerRename_SshLinkedWorkers(t *testing.T) {
+	t.Run("syncs gateway SSH display_name and online remote worker", func(t *testing.T) {
+		gw := newDefaultGateway("wrk-gw-1", "Local GW", true, &leapmuxv1.SshHost{
+			Id:       "ssh-host-1",
+			WorkerId: "wrk-ssh-1",
+			Config:   &leapmuxv1.SshHostConfig{Target: "alice@gpu-box", DisplayName: "Old GPU"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		})
+		remote := &fakeGatewayWorker{
+			worker: &leapmuxv1.Worker{Id: "wrk-ssh-1", Online: true},
+			info:   &leapmuxv1.GetWorkerSystemInfoResponse{Name: "Old GPU", SshHostsEnabled: false},
+		}
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw, remote})
+
+		data := runControl(t, "worker", "rename", "ssh:alice@gpu-box", "New GPU", "--hub", h.url).Data(t)
+		assert.Equal(t, "wrk-ssh-1", data["id"])
+		assert.Equal(t, "New GPU", data["name"])
+		assert.Equal(t, "ssh-host-1", data["ssh_host_id"])
+
+		gw.mu.Lock()
+		assert.Equal(t, 1, gw.updateCalls)
+		assert.Equal(t, "New GPU", gw.lastUpdateReq.GetConfig().GetDisplayName())
+		assert.False(t, gw.lastUpdateReq.GetConnectNow())
+		gw.mu.Unlock()
+
+		remote.mu.Lock()
+		assert.Equal(t, 1, remote.renameCalls)
+		assert.Equal(t, "New GPU", remote.lastRenameName)
+		remote.mu.Unlock()
+	})
+
+	t.Run("updates gateway SSH display_name by worker ID even when remote worker is offline", func(t *testing.T) {
+		gw := newDefaultGateway("wrk-gw-2", "Local GW", true, &leapmuxv1.SshHost{
+			Id:       "ssh-host-2",
+			WorkerId: "wrk-ssh-off",
+			Config:   &leapmuxv1.SshHostConfig{Target: "bob@off-box", DisplayName: "Offline Box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+		})
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-ssh-off", Online: false})
+
+		data := runControl(t, "worker", "rename", "wrk-ssh-off", "Renamed Offline Box", "--hub", h.url).Data(t)
+		assert.Equal(t, "wrk-ssh-off", data["id"])
+		assert.Equal(t, "Renamed Offline Box", data["name"])
+		assert.Equal(t, "ssh-host-2", data["ssh_host_id"])
+
+		gw.mu.Lock()
+		assert.Equal(t, 1, gw.updateCalls)
+		assert.Equal(t, "Renamed Offline Box", gw.lastUpdateReq.GetConfig().GetDisplayName())
+		assert.False(t, gw.lastUpdateReq.GetConnectNow())
+		gw.mu.Unlock()
+	})
+
+	t.Run("updates unlinked SSH host display_name without calling RenameWorker", func(t *testing.T) {
+		gw := newDefaultGateway("wrk-gw-3", "Local GW", true, &leapmuxv1.SshHost{
+			Id:       "ssh-unlinked",
+			WorkerId: "",
+			Config:   &leapmuxv1.SshHostConfig{Target: "carol@unlinked", DisplayName: "Unlinked"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+		})
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
+
+		data := runControl(t, "worker", "rename", "ssh:carol@unlinked", "Staging Box", "--hub", h.url).Data(t)
+		assert.Equal(t, "Staging Box", data["name"])
+		assert.Equal(t, "ssh-unlinked", data["ssh_host_id"])
+		assert.Nil(t, data["id"])
+
+		gw.mu.Lock()
+		assert.Equal(t, 1, gw.updateCalls)
+		assert.Equal(t, "Staging Box", gw.lastUpdateReq.GetConfig().GetDisplayName())
+		assert.False(t, gw.lastUpdateReq.GetConnectNow())
+		gw.mu.Unlock()
+	})
+
+	t.Run("updates offline SSH-linked host via ssh prefix without calling RenameWorker", func(t *testing.T) {
+		gw := newDefaultGateway("wrk-gw-4", "Local GW", true, &leapmuxv1.SshHost{
+			Id:       "ssh-off-2",
+			WorkerId: "wrk-off-2",
+			Config:   &leapmuxv1.SshHostConfig{Target: "dave@sleepy", DisplayName: "Sleepy"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+		})
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-off-2", Online: false})
+
+		data := runControl(t, "worker", "rename", "ssh:dave@sleepy", "Awake Soon", "--hub", h.url).Data(t)
+		assert.Equal(t, "wrk-off-2", data["id"])
+		assert.Equal(t, "Awake Soon", data["name"])
+		assert.Equal(t, "ssh-off-2", data["ssh_host_id"])
+
+		gw.mu.Lock()
+		assert.Equal(t, 1, gw.updateCalls)
+		assert.Equal(t, "Awake Soon", gw.lastUpdateReq.GetConfig().GetDisplayName())
+		gw.mu.Unlock()
+	})
 }

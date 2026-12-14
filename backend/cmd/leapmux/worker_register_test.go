@@ -32,9 +32,12 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
+	workerdbqueries "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
@@ -578,4 +581,48 @@ func TestWorkerRegisterRefusedKeyHintsANewKey(t *testing.T) {
 	assert.Equal(t, cli.CodeNotLoggedIn, failure.Code, failure.Message)
 	assert.Contains(t, failure.Message, "permanently refused")
 	assert.Equal(t, []string{"generate a new registration key in the Register worker dialog of the Hub, and run the command with it"}, failure.Hints)
+}
+
+func TestWorkerRegisterPersistsExplicitName(t *testing.T) {
+	t.Parallel()
+	env := startRegisterEnv(t)
+	dataDir := t.TempDir()
+	cfg := workerConfigOf(t, dataDir)
+
+	var buf bytes.Buffer
+	printer := &cli.Printer{Format: cli.FormatJSON, Out: &buf, Err: &bytes.Buffer{}}
+	cmdCfg, options, err := loadWorkerRegisterCommand([]string{
+		"--hub", env.url,
+		"--registration-key", env.key,
+		"--name", "  GPU   Box  ",
+		"--data-dir", dataDir,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "GPU Box", options.name)
+
+	res, err := registerWorker(t.Context(), printer, cmdCfg, options, configuredWorkerRegistrationFiles(cmdCfg), func(string) {})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, "GPU Box", res.Name)
+
+	sqlDB, err := workerdb.Open(cfg.DBPath(), sqlitedb.Config{})
+	require.NoError(t, err)
+	defer func() { _ = sqlDB.Close() }()
+
+	persisted, err := workerdbqueries.New(sqlDB).GetWorkerDisplayName(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "GPU Box", persisted)
+}
+
+func TestWorkerRegisterRejectsEmptyNameFlag(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"", "   ", "\x00\u200B"} {
+		_, _, err := loadWorkerRegisterCommand([]string{
+			"--hub", "https://hub.example",
+			"--registration-key", "key",
+			"--name", value,
+			"--data-dir", t.TempDir(),
+		})
+		require.ErrorContains(t, err, "--name is empty")
+	}
 }

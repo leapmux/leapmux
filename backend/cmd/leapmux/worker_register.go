@@ -10,7 +10,10 @@ import (
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
+	workerdbqueries "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/huburl"
@@ -36,6 +39,7 @@ import (
 type workerRegisterResult struct {
 	Status    string `json:"status"`
 	WorkerID  string `json:"worker_id"`
+	Name      string `json:"name,omitempty"`
 	HubURL    string `json:"hub_url"`
 	StatePath string `json:"state_path"`
 }
@@ -146,19 +150,31 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	case hub.DurableOutcomeReusedState:
 		return nil, alreadyRegisteredError(res.State)
 	case hub.DurableOutcomeFinishedCleanup:
-		printWorkerRegistration(out, cfg)
+		if commandOptions.name != "" {
+			if err := saveRegisteredWorkerName(ctx, cfg, commandOptions.name); err != nil {
+				return nil, err
+			}
+		}
+		printWorkerRegistration(out, cfg, commandOptions.name)
 		return &workerRegisterResult{
 			Status:    "registered",
 			WorkerID:  res.State.WorkerID,
+			Name:      commandOptions.name,
 			HubURL:    res.State.HubURL,
 			StatePath: cfg.StatePath(),
 		}, nil
 	case hub.DurableOutcomeRecoveredPending, hub.DurableOutcomeRegistered:
-		printWorkerRegistration(out, cfg)
+		if commandOptions.name != "" {
+			if err := saveRegisteredWorkerName(ctx, cfg, commandOptions.name); err != nil {
+				return nil, err
+			}
+		}
+		printWorkerRegistration(out, cfg, commandOptions.name)
 		printWorkerNextCommands(out, cfg, commandOptions.configFile, []string{"start", "status"}, nil)
 		return &workerRegisterResult{
 			Status:    "registered",
 			WorkerID:  res.State.WorkerID,
+			Name:      commandOptions.name,
 			HubURL:    res.State.HubURL,
 			StatePath: cfg.StatePath(),
 		}, nil
@@ -167,8 +183,30 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	}
 }
 
-func printWorkerRegistration(w io.Writer, cfg *config.Config) {
+func saveRegisteredWorkerName(ctx context.Context, cfg *config.Config, name string) (result error) {
+	sqlDB, err := workerdb.Open(cfg.DBPath(), sqlitedb.Config{})
+	if err != nil {
+		return fmt.Errorf("open worker db to save name: %w", err)
+	}
+	defer func() {
+		if closeErr := sqlDB.Close(); closeErr != nil {
+			result = errors.Join(result, fmt.Errorf("close worker db after saving name: %w", closeErr))
+		}
+	}()
+	if err := workerdb.Migrate(ctx, sqlDB); err != nil {
+		return fmt.Errorf("migrate worker db to save name: %w", err)
+	}
+	if err := workerdbqueries.New(sqlDB).SetWorkerDisplayName(ctx, name); err != nil {
+		return fmt.Errorf("save worker display name: %w", err)
+	}
+	return nil
+}
+
+func printWorkerRegistration(w io.Writer, cfg *config.Config, name string) {
 	_, _ = fmt.Fprintln(w, "Worker registered.")
+	if name != "" {
+		_, _ = fmt.Fprintf(w, "Worker name: %s\n", name)
+	}
 	_, _ = fmt.Fprintf(w, "Credentials saved to %s\n", cfg.StatePath())
 }
 

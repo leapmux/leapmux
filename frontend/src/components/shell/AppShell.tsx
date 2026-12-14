@@ -2522,7 +2522,7 @@ export const AppShell: Component = () => {
     },
     fallbackWorkingDir: () => getCurrentTabContext().workingDir,
     isWorkerOnline: isArtifactWorkerOnline,
-    workerNameFn: wId => workerSection.workerInfoFn(wId)?.name,
+    workerNameFn: wId => workerSection.workerInfoFn(wId)?.name || workerInfoStore.getName(wId) || undefined,
   })
 
   const activeWorkspaceOpenArtifacts = createOpenArtifactTabsIndex(
@@ -2878,6 +2878,7 @@ export const AppShell: Component = () => {
     isWorkerStreamOnline: workerOnline.isOnline,
     onAddTunnel: workerSection.openAddTunnel,
     onDeregisterWorker: workerSection.openWorkerSettings,
+    onRenameWorker: workerSection.renameWorker,
     onRegisterWorker: workerSection.openRegisterWorker,
     workerReconnect,
     sshHostActions: workerSection.sshHostActions,

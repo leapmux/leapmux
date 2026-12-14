@@ -540,3 +540,32 @@ func TestListWorkersOnlineMap_UsesMaxPageLimitAndGuardsPagination(t *testing.T) 
 		assert.Equal(t, int32(localSshMaxListPages), calls.Load())
 	})
 }
+
+func TestLocalSshHostStore_SetDisplayName(t *testing.T) {
+	t.Parallel()
+
+	store := NewLocalSshHostStore(filepath.Join(t.TempDir(), "ssh-hosts.json"))
+	created, err := store.Upsert("http://hub.local", "usr-1", &leapmuxv1.SshHostConfig{
+		Target:      "gpu-box.example",
+		DisplayName: "Old Name",
+	})
+	require.NoError(t, err)
+
+	updated, err := store.SetDisplayName("http://hub.local", "usr-1", created.GetId(), "  New   GPU  ")
+	require.NoError(t, err)
+	assert.Equal(t, "New GPU", updated.GetConfig().GetDisplayName())
+
+	listed, err := store.List("http://hub.local", "usr-1")
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, "New GPU", listed[0].GetConfig().GetDisplayName())
+
+	_, err = store.SetDisplayName("http://hub.local", "usr-1", "unknown-id", "Renamed")
+	require.Error(t, err)
+	assert.Equal(t, cli.CodeNotFound, cli.FromError(err).Code)
+
+	_, err = store.SetDisplayName("", "usr-1", created.GetId(), "Renamed")
+	require.Error(t, err)
+	_, err = store.SetDisplayName("http://hub.local", "", created.GetId(), "Renamed")
+	require.Error(t, err)
+}

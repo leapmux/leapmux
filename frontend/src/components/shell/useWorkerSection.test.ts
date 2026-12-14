@@ -38,6 +38,7 @@ vi.mock('~/components/workers/SshHostKeyDialog', async (importOriginal) => {
 
 const mockConnectSshHost = vi.fn()
 const mockDeleteSshHost = vi.fn()
+const mockUpdateSshHost = vi.fn()
 vi.mock('~/api/sshHosts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/api/sshHosts')>()
   return {
@@ -46,7 +47,7 @@ vi.mock('~/api/sshHosts', async (importOriginal) => {
     connectSshHost: (...a: unknown[]) => mockConnectSshHost(...a),
     disconnectSshHost: vi.fn(),
     createSshHost: vi.fn(),
-    updateSshHost: vi.fn(),
+    updateSshHost: (...a: unknown[]) => mockUpdateSshHost(...a),
     testSshHost: vi.fn(),
     discoverSshConfigHosts: vi.fn(),
   }
@@ -70,6 +71,7 @@ let refused = false
 const fatalListeners = new Set<() => void>()
 const mockSetConfirmKeyPin = vi.fn()
 const mockUnregisterKeyPin = vi.fn()
+const mockRenameWorker = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
   channelManager: {
     fatalCloseInfo: () => refused
@@ -87,14 +89,24 @@ vi.mock('~/api/workerRpc', () => ({
     mockSetConfirmKeyPin(fn)
     return mockUnregisterKeyPin
   },
+  workerSystem: {
+    renameWorker: (...a: unknown[]) => mockRenameWorker(...a),
+  },
 }))
 
 const mockWorkerInfo = vi.fn()
 const mockFetchWorkerInfo = vi.fn()
+const mockApplyRenamed = vi.fn()
+const mockRemoveName = vi.fn()
+const mockPruneNames = vi.fn()
 vi.mock('~/stores/workerInfo.store', () => ({
   workerInfoStore: {
     workerInfo: (...a: unknown[]) => mockWorkerInfo(...a),
     fetchWorkerInfo: (...a: unknown[]) => mockFetchWorkerInfo(...a),
+    getName: (id: string) => (mockWorkerInfo(id) as { name?: string } | null)?.name ?? '',
+    applyRenamed: (...a: unknown[]) => mockApplyRenamed(...a),
+    removeName: (...a: unknown[]) => mockRemoveName(...a),
+    pruneNames: (...a: unknown[]) => mockPruneNames(...a),
   },
 }))
 
@@ -1989,6 +2001,143 @@ describe('useWorkerSection', () => {
       expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to clear saved SSH passwords for "Prod API": keychain locked')
 
       dispose()
+    })
+  })
+
+  describe('renameWorker', () => {
+    it('renames a plain online worker via WorkerSystemService.RenameWorker and updates the name cache', async () => {
+      mockRenameWorker.mockReset().mockResolvedValueOnce({ name: 'Build Box' })
+      mockApplyRenamed.mockReset()
+      mockShowWarnToast.mockReset()
+
+      await createRoot(async (dispose) => {
+        const s = mount(() => 'u1')
+        await flush()
+
+        await s.renameWorker({
+          kind: 'worker',
+          worker: worker('w-1', true),
+          name: '  Build   Box  ',
+        })
+
+        expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith('w-1', { name: 'Build Box' })
+        expect(mockApplyRenamed).toHaveBeenCalledExactlyOnceWith('w-1', 'Build Box')
+        expect(mockShowWarnToast).not.toHaveBeenCalled()
+        dispose()
+      })
+    })
+
+    it('syncs gateway SSH displayName and online remote worker name when renaming an SSH-linked worker', async () => {
+      mockUpdateSshHost.mockReset().mockResolvedValue({})
+      mockRenameWorker.mockReset().mockResolvedValueOnce({ name: 'GPU Box' })
+      mockApplyRenamed.mockReset()
+      mockShowWarnToast.mockReset()
+
+      const sshEntry = {
+        gatewayWorkerId: 'gw-1',
+        host: create(SshHostSchema, {
+          id: 'ssh-1',
+          workerId: 'w-ssh-1',
+          config: create(SshHostConfigSchema, { target: 'alice@gpu', displayName: 'Old GPU' }),
+          status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+        }),
+      }
+
+      await createRoot(async (dispose) => {
+        const s = mount(() => 'u1')
+        await flush()
+
+        await s.renameWorker({
+          kind: 'worker',
+          worker: worker('w-ssh-1', true),
+          name: 'GPU Box',
+          sshHost: sshEntry,
+        })
+
+        expect(mockUpdateSshHost).toHaveBeenCalledOnce()
+        expect(mockUpdateSshHost.mock.calls[0]?.[0]).toMatchObject({
+          gatewayWorkerId: 'gw-1',
+          id: 'ssh-1',
+          connectNow: false,
+          config: expect.objectContaining({ target: 'alice@gpu', displayName: 'GPU Box' }),
+        })
+        expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith('w-ssh-1', { name: 'GPU Box' })
+        expect(mockApplyRenamed).toHaveBeenCalledExactlyOnceWith('w-ssh-1', 'GPU Box')
+        dispose()
+      })
+    })
+
+    it('updates gateway SSH displayName without calling RenameWorker when an SSH-linked worker is offline', async () => {
+      mockUpdateSshHost.mockReset().mockResolvedValue({})
+      mockRenameWorker.mockReset()
+      mockApplyRenamed.mockReset()
+
+      const sshEntry = {
+        gatewayWorkerId: 'gw-1',
+        host: create(SshHostSchema, {
+          id: 'ssh-off',
+          workerId: 'w-ssh-off',
+          config: create(SshHostConfigSchema, { target: 'bob@off', displayName: 'Old Off' }),
+          status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+        }),
+      }
+
+      await createRoot(async (dispose) => {
+        const s = mount(() => 'u1')
+        await flush()
+
+        await s.renameWorker({
+          kind: 'worker',
+          worker: worker('w-ssh-off', false),
+          name: 'Renamed Off',
+          sshHost: sshEntry,
+        })
+
+        expect(mockUpdateSshHost).toHaveBeenCalledOnce()
+        expect(mockRenameWorker).not.toHaveBeenCalled()
+        expect(mockApplyRenamed).toHaveBeenCalledExactlyOnceWith('w-ssh-off', 'Renamed Off')
+        dispose()
+      })
+    })
+
+    it('renames an unlinked SSH host without calling RenameWorker and surfaces errors via warning toast', async () => {
+      mockUpdateSshHost.mockReset().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('gateway rejected'))
+      mockRenameWorker.mockReset()
+      mockApplyRenamed.mockReset()
+      mockShowWarnToast.mockReset()
+
+      const sshEntry = {
+        gatewayWorkerId: 'gw-1',
+        host: create(SshHostSchema, {
+          id: 'ssh-unlinked',
+          workerId: '',
+          config: create(SshHostConfigSchema, { target: 'alice@staging', displayName: 'Old Staging' }),
+          status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+        }),
+      }
+
+      await createRoot(async (dispose) => {
+        const s = mount(() => 'u1')
+        await flush()
+
+        await s.renameWorker({
+          kind: 'sshHost',
+          sshHost: sshEntry,
+          name: 'Staging Box',
+        })
+        expect(mockUpdateSshHost).toHaveBeenCalledOnce()
+        expect(mockRenameWorker).not.toHaveBeenCalled()
+        expect(mockApplyRenamed).not.toHaveBeenCalled()
+        expect(mockShowWarnToast).not.toHaveBeenCalled()
+
+        await s.renameWorker({
+          kind: 'sshHost',
+          sshHost: sshEntry,
+          name: 'Failing Rename',
+        })
+        expect(mockShowWarnToast).toHaveBeenCalledOnce()
+        dispose()
+      })
     })
   })
 })
