@@ -16,6 +16,7 @@ import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { getCRDTBridge, setTabWorkerId, tombstoneTab } from '~/lib/crdt'
 import { getCachedSettingsLabel } from '~/lib/settingsLabelCache'
+import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
@@ -23,6 +24,7 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, settle } from '~/test-support/async'
 import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
+import { createManualFrames } from '~/test-support/manualFrames'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { useTabCreation } from './useTabCreation'
@@ -1673,5 +1675,74 @@ describe('useTabCreation operation isolation', () => {
     s.publisher.publish(TabType.AGENT, 'existing', { workerId: 'worker', workspaceId: 'missing', tileId: 'missing-root' })
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
     expect(await s.coordinator.openAgent(input)).toBe(true)
+  })
+
+  it('primes the soft-keyboard focus bridge on coarse-pointer terminal opens and cancels it on failure', async () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia
+    try {
+      const s = setup()
+      const rpc = deferred<ReturnType<typeof replyFor>>()
+      mockOpenTerminal.mockReturnValueOnce(rpc.promise)
+
+      const pending = s.coordinator.openTerminal({
+        ...s.origin,
+        request: { workingDir: '/repo', cols: 80, rows: 24 },
+      })
+
+      // Primed synchronously inside the open gesture while the RPC is still in flight.
+      expect(hasPendingSoftKeyboardTransfer()).toBe(true)
+
+      rpc.reject(new ChannelError('rpc', 'failed', { code: Code.InvalidArgument }))
+      expect(await pending).toBe(false)
+      expect(hasPendingSoftKeyboardTransfer()).toBe(false)
+
+      // Background opens (`select: false`) must not raise the soft keyboard.
+      const backgroundRpc = deferred<ReturnType<typeof replyFor>>()
+      mockOpenTerminal.mockReturnValueOnce(backgroundRpc.promise)
+      const bgPending = s.coordinator.openTerminal({
+        ...s.origin,
+        select: false,
+        request: { workingDir: '/repo', cols: 80, rows: 24 },
+      })
+      expect(hasPendingSoftKeyboardTransfer()).toBe(false)
+      backgroundRpc.reject(new ChannelError('rpc', 'failed', { code: Code.InvalidArgument }))
+      expect(await bgPending).toBe(false)
+
+      // Happy path: stays claimable through observation, then releases on the next frame if unclaimed.
+      const frames = createManualFrames()
+      vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+      vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+      try {
+        mockOpenTerminal.mockImplementationOnce(() => {
+          s.publisher.publish(TabType.TERMINAL, sentCreation('terminal', 2).tabId, { workerId: 'worker' })
+          return replyFor(s, 'terminal', 2)
+        })
+        expect(await s.coordinator.openTerminal({
+          ...s.origin,
+          request: { workingDir: '/repo', cols: 80, rows: 24 },
+        })).toBe(true)
+        expect(hasPendingSoftKeyboardTransfer()).toBe(true)
+
+        frames.runFrames()
+        expect(hasPendingSoftKeyboardTransfer()).toBe(false)
+      }
+      finally {
+        vi.unstubAllGlobals()
+      }
+    }
+    finally {
+      cancelSoftKeyboardTransfer()
+      window.matchMedia = originalMatchMedia
+    }
   })
 })

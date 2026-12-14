@@ -180,3 +180,22 @@ globalStyle(
    ${terminalWrapper} .xterm .xterm-scrollable-element > .scrollbar > .slider.active`,
   { ...scrollbarThumbHover },
 )
+
+// Keep xterm's helper textarea inside the viewport before xterm's first
+// `_syncTextArea()` runs (which writes inline `left`/`top`/`width`/`height` on
+// cursor move or resize). xterm.css parks it at `left: -9999em; width: 0;
+// height: 0`, which can prevent mobile WebKit from raising the soft keyboard
+// or cause horizontal viewport jumps when focusing a freshly opened terminal.
+// On coarse-pointer devices, keep `fontSize` at 16px so focusing the helper on
+// tablets or landscape phones above `breakpoints.sm` cannot trigger iOS Safari
+// auto-zoom.
+globalStyle(`${terminalWrapper} .xterm .xterm-helper-textarea`, {
+  'left': 0,
+  'width': '1px',
+  'height': '1px',
+  '@media': {
+    '(pointer: coarse)': {
+      fontSize: '16px',
+    },
+  },
+})

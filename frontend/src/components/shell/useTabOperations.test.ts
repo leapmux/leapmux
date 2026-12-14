@@ -23,11 +23,13 @@ import { RegisterTabPayloadRequestSchema } from '~/generated/proto/leapmux/v1/wo
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { ChannelError } from '~/lib/channelError'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
 import { buildCloseTileOps } from '~/stores/tileOps'
 import { deferred, flush } from '~/test-support/async'
 import { installTestBridge } from '~/test-support/crdtBridge'
+import { createManualFrames } from '~/test-support/manualFrames'
 import { makeMessage } from '~/test-support/messageFactory'
 import { answerCloseTab } from '~/test-support/tabCloseOutcomes'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
@@ -2379,6 +2381,200 @@ describe('useTabOperations', () => {
       expect(messages.at(-1)?.seq).toBe(60n)
       dispose()
     })
+  })
+
+  it('focuses a mounted terminal tab synchronously on select so mobile gestures raise the soft keyboard', async () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    const { getTerminalInstance } = await import('~/components/terminal/TerminalView')
+    const element = document.createElement('div')
+    const textarea = document.createElement('textarea')
+    element.appendChild(textarea)
+    document.body.appendChild(element)
+    const focus = vi.fn(() => textarea.focus())
+    vi.mocked(getTerminalInstance).mockReturnValue({
+      terminal: { element, textarea, focus },
+    } as never)
+
+    try {
+      createRoot((dispose) => {
+        const { view, ops, tileId } = setup()
+        publisher.publish(TabType.TERMINAL, 'term-sync', {
+          workspaceId: 'ws-1',
+          tileId,
+          workerId: 'w-1',
+        })
+        const termTab = view.getById(TabType.TERMINAL, 'term-sync')!
+
+        ops.handleTabSelect(termTab)
+
+        // Focused synchronously during handleTabSelect, before rAF runs.
+        expect(focus).toHaveBeenCalledOnce()
+        expect(document.activeElement).toBe(textarea)
+
+        frames.runFrames()
+        expect(focus).toHaveBeenCalledOnce()
+        dispose()
+      })
+    }
+    finally {
+      vi.mocked(getTerminalInstance).mockReturnValue(undefined)
+      vi.unstubAllGlobals()
+      element.remove()
+    }
+  })
+
+  it('primes the soft-keyboard bridge when selecting an unmounted terminal tab on a coarse-pointer device', async () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia
+    try {
+      createRoot((dispose) => {
+        const { view, ops, tileId } = setup()
+        publisher.publish(TabType.TERMINAL, 'term-unmounted', {
+          workspaceId: 'ws-1',
+          tileId,
+          workerId: 'w-1',
+        })
+        const termTab = view.getById(TabType.TERMINAL, 'term-unmounted')!
+
+        ops.handleTabSelect(termTab)
+
+        expect(hasPendingSoftKeyboardTransfer()).toBe(true)
+
+        // If nothing mounted to claim it, the deferred frame cleans up the bridge.
+        frames.runFrames()
+        expect(hasPendingSoftKeyboardTransfer()).toBe(false)
+        dispose()
+      })
+    }
+    finally {
+      cancelSoftKeyboardTransfer()
+      window.matchMedia = originalMatchMedia
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('blurs and refocuses an already-focused terminal textarea on coarse-pointer select when the keyboard is down', async () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia
+    const { getTerminalInstance } = await import('~/components/terminal/TerminalView')
+    const element = document.createElement('div')
+    const textarea = document.createElement('textarea')
+    element.appendChild(textarea)
+    document.body.appendChild(element)
+    textarea.focus()
+    const order: string[] = []
+    textarea.addEventListener('blur', () => order.push('blur'))
+    const focus = vi.fn(() => {
+      order.push('focus')
+      textarea.focus()
+    })
+    vi.mocked(getTerminalInstance).mockReturnValue({
+      terminal: { element, textarea, focus },
+    } as never)
+
+    try {
+      createRoot((dispose) => {
+        const { view, ops, tileId } = setup()
+        publisher.publish(TabType.TERMINAL, 'term-reopen-kbd', {
+          workspaceId: 'ws-1',
+          tileId,
+          workerId: 'w-1',
+        })
+        const termTab = view.getById(TabType.TERMINAL, 'term-reopen-kbd')!
+
+        ops.handleTabSelect(termTab)
+
+        expect(order).toEqual(['blur', 'focus'])
+        expect(document.activeElement).toBe(textarea)
+        dispose()
+      })
+    }
+    finally {
+      vi.mocked(getTerminalInstance).mockReturnValue(undefined)
+      cancelSoftKeyboardTransfer()
+      window.matchMedia = originalMatchMedia
+      vi.unstubAllGlobals()
+      element.remove()
+    }
+  })
+
+  it('does not focus or prime the soft keyboard while a tab rename is open', async () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia
+    const { getTerminalInstance } = await import('~/components/terminal/TerminalView')
+    const element = document.createElement('div')
+    const textarea = document.createElement('textarea')
+    element.appendChild(textarea)
+    document.body.appendChild(element)
+    const focus = vi.fn(() => textarea.focus())
+    vi.mocked(getTerminalInstance).mockReturnValue({
+      terminal: { element, textarea, focus },
+    } as never)
+
+    try {
+      createRoot((dispose) => {
+        const { view, ops, tileId } = setup()
+        ops.setIsTabEditing(tileId, () => true)
+        publisher.publish(TabType.TERMINAL, 'term-renaming', {
+          workspaceId: 'ws-1',
+          tileId,
+          workerId: 'w-1',
+        })
+        const termTab = view.getById(TabType.TERMINAL, 'term-renaming')!
+
+        ops.handleTabSelect(termTab)
+        frames.runFrames()
+
+        expect(focus).not.toHaveBeenCalled()
+        expect(hasPendingSoftKeyboardTransfer()).toBe(false)
+        dispose()
+      })
+    }
+    finally {
+      vi.mocked(getTerminalInstance).mockReturnValue(undefined)
+      cancelSoftKeyboardTransfer()
+      window.matchMedia = originalMatchMedia
+      vi.unstubAllGlobals()
+      element.remove()
+    }
   })
 })
 

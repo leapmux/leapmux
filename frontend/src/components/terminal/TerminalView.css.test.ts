@@ -195,4 +195,9 @@ describe('terminal viewport background (TerminalView.css.ts)', () => {
     expect(moduleSource).toContain('hideNativeScrollbar(`$' + '{terminalWrapper} .xterm .xterm-viewport`)')
     expect(moduleSource).toMatch(/`\$\{terminalWrapper\} \.xterm \.xterm-viewport`[\s\S]{0,120}?scrollbarWidth:\s*'none'/)
   })
+
+  it('keeps xterm helper textarea inside the viewport and at 16px on coarse-pointer devices', () => {
+    expect(moduleSource).toMatch(/`\$\{terminalWrapper\} \.xterm \.xterm-helper-textarea`[\s\S]{0,200}?'?left'?:\s*0/)
+    expect(moduleSource).toMatch(/`\$\{terminalWrapper\} \.xterm \.xterm-helper-textarea`[\s\S]{0,200}?'\(pointer: coarse\)'[\s\S]{0,80}?fontSize:\s*'16px'/)
+  })
 })

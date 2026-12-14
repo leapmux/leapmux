@@ -5,7 +5,8 @@ import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto } from './helpers/touch'
+import { activeXterm } from './helpers/terminal'
+import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchSwipe, touchTap } from './helpers/touch'
 import { appMenuTrigger, chatScrollContainer, composerEditor, openAppAs, stableBox, workspaceRow } from './helpers/ui'
 
 /**
@@ -476,6 +477,81 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
     // Both published names reach the layout, the shift with its sign intact.
     expect(measured.keyboardUp.height).toBe('321px')
     expect(measured.keyboardUp.transform).toBe('matrix(1, 0, 0, 1, 0, 17)')
+  })
+
+  // Opening a terminal on mobile must prime the soft keyboard synchronously
+  // during the user gesture and hand focus into xterm once mounted. Tapping
+  // terminal content then toggles the soft keyboard even though xterm's touch
+  // Gesture suppresses compatibility mousedown events on `.xterm-screen`.
+  test('opening a terminal primes the soft keyboard and tapping terminal content toggles it', async ({ page, authenticatedWorkspace }) => {
+    const size = page.viewportSize()!
+    const bar = page.getByTestId('tab-bar')
+
+    await page.evaluate(() => {
+      const log: string[] = []
+      ;(window as unknown as Record<string, unknown>).__e2eTerminalFocusLog = log
+      document.addEventListener('focusin', (event) => {
+        const target = event.target
+        if (!(target instanceof HTMLElement))
+          return
+        if (target.hasAttribute('data-soft-keyboard-bridge'))
+          log.push('bridge')
+        else if (target.classList.contains('xterm-helper-textarea'))
+          log.push('xterm')
+      }, true)
+    })
+
+    // Open a terminal from the mobile "+" menu via a real tap.
+    await page.getByTestId('collapsed-new-tab-button').tap()
+    const shellItem = page.locator('menu[popover]:visible button:has(code)').first()
+    await expect(shellItem).toBeVisible()
+    await shellItem.tap()
+
+    const xterm = activeXterm(page)
+    await expect(xterm).toBeVisible()
+    const helper = xterm.locator('textarea.xterm-helper-textarea')
+    await expect(helper).toBeFocused()
+
+    // The focus bridge captured the synchronous tap gesture and handed focus
+    // off into xterm's helper textarea once mounted.
+    const focusLog = await page.evaluate(
+      () => (window as unknown as Record<string, unknown>).__e2eTerminalFocusLog as string[],
+    )
+    expect(focusLog).toContain('bridge')
+    expect(focusLog[focusLog.length - 1]).toBe('xterm')
+
+    // Model the soft keyboard appearing: viewport loses height, tab bar hides.
+    await page.setViewportSize({ width: size.width, height: size.height - 300 })
+    await expect(bar).toBeHidden()
+    await expect(helper).toBeFocused()
+
+    // First real touch tap on terminal content dismisses the soft keyboard.
+    const screen = xterm.locator('.xterm-screen')
+    const screenBox = (await screen.boundingBox())!
+    const center = { x: screenBox.x + screenBox.width / 2, y: screenBox.y + screenBox.height / 2 }
+    await touchTap(page, center)
+    await expect(helper).not.toBeFocused()
+
+    // Model the keyboard hiding; the tab bar returns.
+    await page.setViewportSize(size)
+    await expect(bar).toBeVisible()
+
+    // A vertical touch scroll over terminal content must not pop the keyboard up.
+    const fullScreenBox = (await screen.boundingBox())!
+    const scrollCenter = {
+      x: fullScreenBox.x + fullScreenBox.width / 2,
+      y: fullScreenBox.y + fullScreenBox.height / 2,
+    }
+    await touchSwipe(page, {
+      from: { x: scrollCenter.x, y: scrollCenter.y + 40 },
+      to: { x: scrollCenter.x, y: scrollCenter.y - 40 },
+    })
+    await expect(helper).not.toBeFocused()
+
+    // Second real touch tap on terminal content focuses xterm again to bring
+    // the soft keyboard back up, despite xterm's Gesture preventing mousedown.
+    await touchTap(page, scrollCenter)
+    await expect(helper).toBeFocused()
   })
 })
 
