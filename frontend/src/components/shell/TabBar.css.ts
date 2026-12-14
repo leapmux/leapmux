@@ -380,14 +380,6 @@ export const mobileNewTab = style({
   alignItems: 'center',
 })
 
-// Optical-balance nudge matching `./CustomTitlebar.css.ts`: Lucide's Menu
-// glyph (three horizontal lines) renders slightly above the visual center that
-// PanelLeft/PanelRight resolve to, so the hamburger looks misaligned next to
-// the drawer toggles without this shift.
-export const mobileMenuTrigger = style({
-  transform: 'translateY(1.5px)',
-})
-
 // (The sheet's scrim lives in AppShell.css now: it anchors to the layout's
 // content region below the bar, not to the tab bar.)
 
@@ -513,6 +505,12 @@ globalStyle(`${sheetRow} ${tabClose}`, {
   minWidth: '36px',
   marginTop: 0,
   borderRadius: 'var(--radius-medium)',
+})
+
+// `tabIcon` carries `marginTop: 2px` to offset the desktop `tab`'s 2px bottom
+// border; neither `tabChip` nor `sheetRow` has that border, so reset it there.
+globalStyle(`${tabChip} ${tabIcon}, ${sheetRow} ${tabIcon}`, {
+  marginTop: 0,
 })
 
 export const sheetEmpty = style({

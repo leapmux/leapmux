@@ -101,7 +101,6 @@ export const CustomTitlebar: Component<CustomTitlebarProps> = (props) => {
             icon={MenuIcon}
             iconSize="lg"
             size="md"
-            class={styles.menuTrigger}
             title="Menu"
             data-testid="app-menu-trigger"
             {...triggerProps}

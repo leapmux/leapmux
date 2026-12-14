@@ -68,6 +68,11 @@ async function openSheet(page: Page): Promise<Locator> {
   return rows
 }
 
+async function verticalCenterY(locator: Locator): Promise<number> {
+  const box = (await locator.boundingBox())!
+  return box.y + box.height / 2
+}
+
 test.describe('mobile tab sheet (phone)', () => {
   // Phone metrics: mobile layout (<768px) with a coarse primary pointer.
   test.use(COARSE_POINTER_METRICS)
@@ -81,6 +86,21 @@ test.describe('mobile tab sheet (phone)', () => {
     await expect(chip).toBeVisible()
     await expect(chip).toHaveAttribute('aria-expanded', 'false')
 
+    // Every top-bar control and the chip icon share the same vertical center.
+    const menuCenter = await verticalCenterY(appMenuTrigger(page).locator('svg'))
+    const leftCenter = await verticalCenterY(page.getByRole('button', { name: 'Toggle workspaces' }).locator('svg'))
+    const chipIconCenter = await verticalCenterY(chip.locator('svg').first())
+    const addCenter = await verticalCenterY(page.getByTestId('collapsed-new-tab-button').locator('svg'))
+    const rightCenter = await verticalCenterY(page.getByRole('button', { name: 'Toggle files' }).locator('svg'))
+    for (const other of [
+      leftCenter,
+      chipIconCenter,
+      addCenter,
+      rightCenter,
+    ]) {
+      expect(Math.abs(menuCenter - other)).toBeLessThanOrEqual(0.5)
+    }
+
     const rows = await openSheet(page)
     // The count badge reports exactly as many tabs as the sheet lists.
     await expect(page.getByTestId('tab-chip-count')).toHaveText(String(await rows.count()))
@@ -88,6 +108,12 @@ test.describe('mobile tab sheet (phone)', () => {
     const panelBox = (await page.getByTestId('tab-sheet').boundingBox())!
     const rowBox = (await rows.nth(0).boundingBox())!
     expect(rowBox.width).toBeGreaterThanOrEqual(panelBox.width - 1)
+    // Sheet row icon and close button sit on the row's vertical centerline.
+    const rowCenter = rowBox.y + rowBox.height / 2
+    const sheetIconCenter = await verticalCenterY(rows.nth(0).locator('svg').nth(1))
+    const sheetCloseCenter = await verticalCenterY(rows.nth(0).locator('[data-testid="tab-close"] svg'))
+    expect(Math.abs(sheetIconCenter - rowCenter)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(sheetCloseCenter - rowCenter)).toBeLessThanOrEqual(0.5)
     // Exactly one row is the selected one (the attribute is on the row
     // itself, not a descendant).
     await expect(page.locator('[data-testid="tab-sheet-row"][aria-selected="true"]')).toHaveCount(1)
@@ -467,8 +493,10 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
 
     // Now a keyboard really is in the way, as Chromium models it under
     // `interactive-widget=resizes-content`: the viewport loses its height.
+    // Wait for `useVisualViewportInset`'s rAF-coalesced listener to register it.
     await page.keyboard.type('soft')
     await page.setViewportSize({ width: size.width, height: size.height - 300 })
+    await expect(page.getByTestId('tab-bar')).toBeHidden()
     await page.getByTestId('send-button').tap()
     await expect(editor).toHaveText('')
     await expect(editor).not.toBeFocused()
@@ -530,7 +558,9 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
 
     // With the viewport shortened -- Chromium's model of a keyboard under
     // `interactive-widget=resizes-content` -- the same tap gives the screen back.
+    // Wait for `useVisualViewportInset`'s rAF-coalesced listener to register it.
     await page.setViewportSize({ width: size.width, height: size.height - 300 })
+    await expect(page.getByTestId('tab-bar')).toBeHidden()
     await expect(editor).toBeFocused()
 
     // A DRAG past the slop is a scroll, not a tap: the caret survives it, or
@@ -750,5 +780,12 @@ test.describe('tablet touch (desktop layout)', () => {
     await expect(betaTab).toHaveAttribute('aria-selected', 'true')
     await expect(betaClose).toBeVisible()
     await expect(alphaClose).toBeHidden()
+
+    // Desktop CustomTitlebar menu and sidebar toggles share the same vertical center.
+    const menuCenter = await verticalCenterY(appMenuTrigger(page).locator('svg'))
+    const leftSidebarCenter = await verticalCenterY(page.getByRole('button', { name: /Toggle left sidebar/ }).locator('svg'))
+    const rightSidebarCenter = await verticalCenterY(page.getByRole('button', { name: /Toggle right sidebar/ }).locator('svg'))
+    expect(Math.abs(menuCenter - leftSidebarCenter)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(menuCenter - rightSidebarCenter)).toBeLessThanOrEqual(0.5)
   })
 })

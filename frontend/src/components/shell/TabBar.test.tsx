@@ -190,7 +190,6 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   tabChipCount: 'tabChipCount',
   tabChipChevron: 'tabChipChevron',
   mobileNewTab: 'mobileNewTab',
-  mobileMenuTrigger: 'mobileMenuTrigger',
   sheetPanel: 'sheetPanel',
   sheetPanelOpen: 'sheetPanelOpen',
   sheetPanelClip: 'sheetPanelClip',
