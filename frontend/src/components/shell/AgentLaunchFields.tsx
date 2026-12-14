@@ -6,7 +6,7 @@ import type { AgentCreationSubmission } from './useTabCreation'
 import type { AgentProvider, AvailableOptionGroup, PermissionPreset } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import { createEffect, createMemo, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createUniqueId, on, onCleanup, Show, untrack } from 'solid-js'
 import { AttachmentStrip } from '~/components/chat/AttachmentStrip'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { openAgentRequestOptions, providerFor } from '~/components/chat/providers/registry'
@@ -33,7 +33,7 @@ import { randomAgentTitle } from '~/lib/tabTitles'
 import { projectOptionGroups } from '~/stores/tab.helpers'
 import { canLaunchWithAdditionalDirs, LaunchDirectories } from './LaunchDirectories'
 import { findFolderCancelButton, formatLauncherSendHint, hasOpenNonTooltipPopover, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX, useActionRef } from './launcherHelpers'
-import { formatOptionsHint, LaunchOptionsDisclosure } from './LaunchOptionsDisclosure'
+import { formatOptionsHint, LaunchOptionsPanel, LaunchOptionsToggle } from './LaunchOptionsDisclosure'
 import * as css from './TabLauncher.css'
 import { TabParentPicker } from './TabParentPicker'
 import { useDraftAttachments } from './useDraftAttachments'
@@ -497,6 +497,9 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     : '$mod+Enter')
   const sendHintTooltip = () => formatLauncherSendHint(enterSends())
 
+  const optionsPanelId = createUniqueId()
+  const showSetupFallback = () => worker.workersLoaded() && worker.workers().length === 0
+
   return (
     <>
       {props.forkHeader}
@@ -548,26 +551,14 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
                 : {})}
             />
           </Show>
-          <LaunchOptionsDisclosure
+          <LaunchOptionsToggle
             open={form.optionsOpen}
             onOpenChange={open => edit({ optionsOpen: open }, false)}
             hasError={optionsHasError()}
             overrides={optionsOverrides()}
             defaultHint={optionsHint()}
-          >
-            <Show when={props.parentOptions}><TabParentPicker draft={parentDraft} disabled={submitting.loading()} /></Show>
-            <TitleInput state={title} />
-            <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={setStartupValue} disabled={submitting.loading()} />
-            <Show when={!props.forkHeader && !form.scratch}>
-              <ResumeSessionField
-                state={sessionId}
-                workerId={worker.workerId()}
-                workingDir={worker.workingDir()}
-                agentProvider={agentProvider()}
-                refreshRef={(fn) => { refreshSessions = fn }}
-              />
-            </Show>
-          </LaunchOptionsDisclosure>
+            controlsId={optionsPanelId}
+          />
         </LauncherContextBar>
       </WorkerLaunchPanel>
       <div
@@ -676,6 +667,22 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
           }}
         />
       </div>
+      <Show when={!showSetupFallback()}>
+        <LaunchOptionsPanel open={form.optionsOpen} id={optionsPanelId}>
+          <Show when={props.parentOptions}><TabParentPicker draft={parentDraft} disabled={submitting.loading()} /></Show>
+          <TitleInput state={title} />
+          <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={setStartupValue} disabled={submitting.loading()} />
+          <Show when={!props.forkHeader && !form.scratch}>
+            <ResumeSessionField
+              state={sessionId}
+              workerId={worker.workerId()}
+              workingDir={worker.workingDir()}
+              agentProvider={agentProvider()}
+              refreshRef={(fn) => { refreshSessions = fn }}
+            />
+          </Show>
+        </LaunchOptionsPanel>
+      </Show>
     </>
   )
 }

@@ -54,6 +54,9 @@ export function PendingLaunches(props: { launcher: Launcher }) {
                     <Show when={draft.forms.terminal.shellStartDir}>
                       {path => <div>{`Shell starts in: ${path()}`}</div>}
                     </Show>
+                    <Show when={draft.forms.terminal.initialCommand.trim()}>
+                      {command => <div class={styles.path}>{`Command: ${command()}`}</div>}
+                    </Show>
                   </Show>
                   <Show when={blocked()}>{reason => <span role="status">{reason()}</span>}</Show>
                 </div>

@@ -705,7 +705,10 @@ describe('AgentLaunchFields git setup', () => {
 
     const gitSection = await screen.findByRole('region', { name: 'Git options' })
     const options = screen.getByTestId('launcher-options')
+    const editor = screen.getByTestId('launcher-editor')
+    const optionsPanel = screen.getByTestId('launcher-options-panel')
     expect(gitSection.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(editor.compareDocumentPosition(optionsPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByTestId('launcher-options-summary')).toHaveTextContent('Title, resume')
 
     fireEvent.input(screen.getByLabelText('Title'), {

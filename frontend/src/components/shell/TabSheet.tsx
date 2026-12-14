@@ -1,7 +1,7 @@
 import type { Component, JSX } from 'solid-js'
 import { createDroppable } from '@thisbeyond/solid-dnd'
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
-import { motion } from '~/styles/tokens'
+import { createEffect, onCleanup, Show } from 'solid-js'
+import { createSlidePanel } from '~/hooks/createSlidePanel'
 import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 import * as styles from './TabBar.css'
 
@@ -61,28 +61,8 @@ interface TabSheetProps {
  */
 export const TabSheet: Component<TabSheetProps> = (props) => {
   let panelRef: HTMLDivElement | undefined
-  let unmountTimer: ReturnType<typeof setTimeout> | undefined
-
-  const [listMounted, setListMounted] = createSignal(false)
-  createEffect(() => {
-    if (props.open()) {
-      if (unmountTimer) {
-        clearTimeout(unmountTimer)
-        unmountTimer = undefined
-      }
-      setListMounted(true)
-    }
-    else if (listMounted()) {
-      // Keep the rows through the slide-out, then unmount.
-      unmountTimer = setTimeout(() => {
-        unmountTimer = undefined
-        setListMounted(false)
-      }, motion.medium + 50)
-    }
-  })
-  onCleanup(() => {
-    if (unmountTimer)
-      clearTimeout(unmountTimer)
+  const slide = createSlidePanel({
+    open: () => props.open(),
   })
 
   createEffect(() => {
@@ -126,22 +106,24 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
         <div
           ref={(el) => {
             panelRef = el
+            slide.panelRef(el)
           }}
           role="dialog"
           aria-modal="true"
-          inert={!props.open()}
           aria-label="Switch tab"
-          // Hidden from assistive tech once the list is gone: the closed
-          // panel is an empty shell sliding above the bar.
-          aria-hidden={listMounted()
+          // Hidden from assistive tech as soon as the sheet starts closing;
+          // `slide.panelRef` also writes the `inert` attribute so closed rows
+          // cannot receive focus during or after the slide-up.
+          aria-hidden={props.open()
             ? undefined
             : 'true'}
           class={styles.sheetPanel}
           classList={{
-            [styles.sheetPanelOpen]: props.open(),
+            [styles.sheetPanelOpen]: slide.isOpen(),
           }}
           tabIndex={-1}
           data-testid="tab-sheet"
+          onTransitionEnd={slide.onTransitionEnd}
           onKeyDown={(e) => {
             if (e.defaultPrevented || e.isComposing)
               return
@@ -160,7 +142,7 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
                 : 's'}
             </span>
           </div>
-          <Show when={listMounted()}>
+          <Show when={slide.present()}>
             <div class={styles.sheetContent}>
               <TabSheetList tileId={props.tileId}>
                 {props.children}

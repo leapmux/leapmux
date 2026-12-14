@@ -71,6 +71,7 @@ export interface DraftSeed {
   showInventory?: boolean
   shell?: string | undefined
   shellStartDir?: string | undefined
+  initialCommand?: string | undefined
 }
 
 export interface DraftAttachmentMeta {
@@ -122,6 +123,7 @@ export interface TerminalDraftForm extends CheckoutDraftBase {
   /** Auto-loaded default shell for this draft, used to tell user changes from defaults. */
   initialShell?: string | undefined
   shellStartDir: string
+  initialCommand: string
 }
 
 export interface BrowserDraftForm {
@@ -221,6 +223,11 @@ export function draftTabLabel(draft: DraftTab): string {
     if (firstLine)
       return truncateDraftLabel(firstLine)
   }
+  if (draft.mode === 'terminal') {
+    const firstLine = firstNonEmptyLine(draft.forms.terminal.initialCommand)
+    if (firstLine)
+      return truncateDraftLabel(firstLine)
+  }
   if (draft.mode === 'browser') {
     const snippet = formatBrowserDraftLabel(draft.forms.browser.url)
     if (snippet)
@@ -264,7 +271,8 @@ export function hasMeaningfulFormContent(forms: DraftForms, origin: DraftSeed, m
       const f = forms.terminal
       const shellBaseline = f.initialShell ?? origin.shell ?? ''
       const shellChanged = f.shell !== '' && f.shell !== shellBaseline
-      return f.shellStartDir.trim() !== (origin.shellStartDir ?? '').trim()
+      return f.initialCommand.trim() !== (origin.initialCommand ?? '').trim()
+        || f.shellStartDir.trim() !== (origin.shellStartDir ?? '').trim()
         || shellChanged
         || hasMeaningfulCheckoutBase(f, origin)
     }
@@ -334,6 +342,7 @@ function terminalForm(seed: DraftSeed): TerminalDraftForm {
     shell: seed.shell ?? '',
     initialShell: seed.shell,
     shellStartDir: seed.shellStartDir ?? '',
+    initialCommand: seed.initialCommand ?? '',
   }
 }
 
@@ -430,7 +439,7 @@ export function createDraftTabStore() {
       && d.mode === (seed.mode ?? 'agent') && !d.review
       && d.origin.workspaceId === seed.workspaceId && d.origin.workerId === seed.workerId && d.origin.workingDir === seed.workingDir
       && d.origin.parentTabId === seed.parentTabId && d.origin.checkoutPinId === seed.checkoutPinId
-      && d.origin.shell === seed.shell && d.origin.shellStartDir === seed.shellStartDir
+      && d.origin.shell === seed.shell && d.origin.shellStartDir === seed.shellStartDir && d.origin.initialCommand === seed.initialCommand
       && d.origin.showInventory === seed.showInventory && d.origin.provider === seed.provider && d.origin.forkId === seed.forkId
       && d.origin.exact === seed.exact && d.origin.stickyKey === seed.stickyKey)
     if (existing) {
@@ -761,6 +770,14 @@ export function createDraftTabStore() {
             text: d.forms.browser.url,
           })
         }
+        if (d.forms.terminal.initialCommand.trim()) {
+          salvaged.push({
+            id: salvaged.length
+              ? `${d.id}:terminal-command`
+              : d.id,
+            text: d.forms.terminal.initialCommand,
+          })
+        }
         if (hasMeaningfulFormContent(d.forms, d.origin, 'terminal') && d.forms.terminal.shellStartDir.trim()) {
           salvaged.push({
             id: salvaged.length
@@ -835,7 +852,10 @@ export function createDraftTabStore() {
       }, false)
     }
     else if (d.mode === 'terminal') {
-      editForm(id, 'terminal', { error: '' }, false)
+      editForm(id, 'terminal', {
+        initialCommand: '',
+        error: '',
+      }, false)
     }
   }
   function fail(id: string, message: string, definitive: boolean) {
@@ -853,7 +873,8 @@ export function createDraftTabStore() {
       }
       retries.delete(id)
       if (d.detached) {
-        const keepVisible = d.mode === 'agent' && (d.forms.agent.prompt.trim() !== '' || d.forms.agent.attachments.length > 0)
+        const keepVisible = (d.mode === 'agent' && (d.forms.agent.prompt.trim() !== '' || d.forms.agent.attachments.length > 0))
+          || (d.mode === 'terminal' && d.forms.terminal.initialCommand.trim() !== '')
         if (!keepVisible) {
           remove(id)
           return

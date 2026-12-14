@@ -836,7 +836,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const renderMoreMenuItems = () => (
     <>
       {/* `shortcuts`: these items act on the CURRENT tab context, which is
-          exactly what app.newAgent / app.configureAgentTab do, so the hints are
+          exactly what app.newAgent / app.newTerminal do, so the hints are
           true here. The branch context menu renders the same block WITHOUT
           them, because there the items act on that branch instead. */}
       <NewTabMenuItems
@@ -882,7 +882,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const AddTab = () => (
     <IconButton
       icon={Plus}
-      title="New tab"
+      title={shortcutHint('New tab', 'app.newAgent')}
       aria-label="New tab"
       size="md"
       data-testid="new-tab-button"
@@ -977,7 +977,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                     {(provider) => {
                       const label = `New ${agentProviderLabel(provider)} agent`
                       return (
-                        <TabBarTooltip text={shortcutHint(label, 'app.newAgent')}>
+                        <TabBarTooltip text={label}>
                           <Show
                             when={props.newTab.newAgentLoadingProvider !== provider}
                             fallback={(
@@ -1006,7 +1006,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                     }}
                   </For>
                 </Show>
-                <TabBarTooltip text={shortcutHint(newTerminalLabel(), 'app.newTerminal')}>
+                <TabBarTooltip text={newTerminalLabel()}>
                   <IconButton
                     icon={Terminal}
                     iconSize="md"

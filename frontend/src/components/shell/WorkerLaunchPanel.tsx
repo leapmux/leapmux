@@ -58,6 +58,7 @@ export interface WorkerLaunchPanelProps {
   onSubmit: (e: Event) => void
   setupNotice?: JSX.Element
   footer?: JSX.Element
+  afterFooter?: JSX.Element
   children: JSX.Element
 }
 
@@ -88,6 +89,7 @@ export const WorkerLaunchPanel: Component<WorkerLaunchPanelProps> = (props) => {
           <Show when={props.footer}>
             <footer class={css.actions}>{props.footer}</footer>
           </Show>
+          {props.afterFooter}
         </form>
       </Show>
     </section>

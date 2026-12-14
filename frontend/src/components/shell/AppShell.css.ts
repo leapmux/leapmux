@@ -1,6 +1,7 @@
 import { style } from '@vanilla-extract/css'
 import { BOOT_SPLASH_ENTER_MS } from '~/lib/bootSplashTheme'
 import { resizeHandleSelectors } from '~/styles/resizeHandle'
+import { slideScrimTransition } from '~/styles/slidePanel'
 import { motion } from '~/styles/tokens'
 import { tileContent } from './Tile.css'
 
@@ -246,14 +247,14 @@ export const sheetOverlay = style({
   'left': 0,
   'right': 0,
   'bottom': 0,
-  'backgroundColor': 'rgba(0, 0, 0, 0.4)',
+  'backgroundColor': 'var(--scrim)',
   // Above the drawers (z-index 100) inside the region's stacking context,
   // which itself sits below the bar — so the sheet experience dims an open
   // drawer but never the bar.
   'zIndex': 101,
   'opacity': 0,
   'pointerEvents': 'none',
-  'transition': `opacity ${motion.medium}ms ease`,
+  'transition': slideScrimTransition(),
   '@media': {
     '(prefers-reduced-motion: reduce)': {
       transition: 'none',

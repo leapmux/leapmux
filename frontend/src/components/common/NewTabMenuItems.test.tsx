@@ -254,7 +254,7 @@ describe('NewTabMenuItems', () => {
     expect(onNewTerminalAdvanced).toHaveBeenCalledTimes(1)
   })
 
-  // The hints specify app.configureAgentTab / app.configureTerminalTab, which act on the
+  // The hints specify app.newAgent / app.newTerminal, which act on the
   // CURRENT tab context. A surface that acts on something else asks for none.
   describe('shortcut hints', () => {
     it('adds a hint beside each dialog item when asked', () => {

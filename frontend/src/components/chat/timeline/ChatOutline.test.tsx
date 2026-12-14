@@ -12,9 +12,17 @@ import { buildEpisodes } from './episodes'
 import { timelineEntries } from './landmark'
 import { formatLandmarkDay } from './landmarkTime'
 
+const reducedMotion = vi.hoisted(() => ({ value: false }))
+
+vi.mock('~/lib/prefersReducedMotion', () => ({
+  prefersReducedMotion: () => reducedMotion.value,
+}))
+
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
+  reducedMotion.value = false
 })
 
 function lm(
@@ -669,5 +677,166 @@ describe('ChatOutline', () => {
     // Expand one episode; existing sibling episode rows must not disconnect and rebuild observers.
     fireEvent.click(getAllByTestId('chat-outline-episode-toggle')[0]!)
     expect(disconnects).not.toHaveBeenCalled()
+  })
+
+  it('arms the first mobile sheet slide, slides up on close with inert and detached dismiss, and unmounts on transform transitionend', () => {
+    const [open, setOpen] = createSignal(false)
+    const onClose = vi.fn(() => setOpen(false))
+
+    const { getByTestId, queryByTestId } = render(() => (
+      <div>
+        <button type="button" data-testid="outside-btn">Outside</button>
+        <ChatOutline
+          id="outline-sheet"
+          open={open()}
+          episodes={makeEpisodes()}
+          currentSeq={undefined}
+          returnPoint={undefined}
+          nowMs={now}
+          sheet
+          labelFor={() => undefined}
+          warmLabels={() => {}}
+          warmAllPromptLabels={() => {}}
+          onJump={() => {}}
+          onClose={onClose}
+        />
+      </div>
+    ))
+
+    expect(queryByTestId('chat-outline')).toBeNull()
+
+    const observer = new MutationObserver(() => {})
+    observer.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeOldValue: true,
+      attributeFilter: ['data-outline-open'],
+    })
+    setOpen(true)
+    const flips = observer.takeRecords()
+      .filter(record => (record.target as HTMLElement).dataset.testid === 'chat-outline')
+      .map(record => record.oldValue)
+    observer.disconnect()
+
+    expect(flips).toEqual(['false'])
+    const sheet = getByTestId('chat-outline')
+    const scrim = getByTestId('chat-outline-scrim')
+    expect(sheet).toHaveAttribute('data-outline-open', 'true')
+    expect(scrim).toHaveAttribute('data-outline-open', 'true')
+    expect(sheet).not.toHaveAttribute('aria-hidden')
+    expect(sheet.hasAttribute('inert')).toBe(false)
+
+    // Closing keeps the sheet and scrim mounted in their closed slide-up state.
+    setOpen(false)
+    expect(sheet).toHaveAttribute('data-outline-open', 'false')
+    expect(scrim).toHaveAttribute('data-outline-open', 'false')
+    expect(sheet).toHaveAttribute('aria-hidden', 'true')
+    expect(sheet.hasAttribute('inert')).toBe(true)
+
+    // Light-dismiss listeners are already detached during the slide-up.
+    onClose.mockClear()
+    fireEvent.pointerDown(getByTestId('outside-btn'))
+    fireEvent.click(scrim)
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Non-transform transitions do not unmount prematurely.
+    const opacityEnd = new Event('transitionend', { bubbles: true })
+    Object.defineProperty(opacityEnd, 'propertyName', { value: 'opacity' })
+    sheet.dispatchEvent(opacityEnd)
+    expect(queryByTestId('chat-outline')).toBe(sheet)
+
+    // Transform transitionend on the sheet unmounts both sheet and scrim.
+    const transformEnd = new Event('transitionend', { bubbles: true })
+    Object.defineProperty(transformEnd, 'propertyName', { value: 'transform' })
+    sheet.dispatchEvent(transformEnd)
+    expect(queryByTestId('chat-outline')).toBeNull()
+    expect(queryByTestId('chat-outline-scrim')).toBeNull()
+  })
+
+  it('reverses smoothly and restores focus when the mobile sheet reopens mid-close', () => {
+    vi.useFakeTimers()
+    stubPointerMatchMedia(false)
+    const [open, setOpen] = createSignal(true)
+
+    const { getByTestId } = render(() => (
+      <div>
+        <button type="button" data-testid="outside-btn">Outside</button>
+        <ChatOutline
+          id="outline-reopen"
+          open={open()}
+          episodes={makeEpisodes()}
+          currentSeq={undefined}
+          returnPoint={undefined}
+          nowMs={now}
+          sheet
+          labelFor={() => undefined}
+          warmLabels={() => {}}
+          warmAllPromptLabels={() => {}}
+          onJump={() => {}}
+          onClose={() => setOpen(false)}
+        />
+      </div>
+    ))
+
+    const sheet = getByTestId('chat-outline')
+    setOpen(false)
+    getByTestId('outside-btn').focus()
+    expect(sheet).toHaveAttribute('data-outline-open', 'false')
+
+    vi.advanceTimersByTime(100)
+    setOpen(true)
+    expect(sheet).toHaveAttribute('data-outline-open', 'true')
+    expect(sheet.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(getByTestId('chat-outline-filter-input'))
+
+    // Advancing past the original close fallback timer keeps the reopened sheet mounted.
+    vi.advanceTimersByTime(500)
+    expect(getByTestId('chat-outline')).toBe(sheet)
+  })
+
+  it('unmounts immediately on close in desktop panel mode or when reduced motion is preferred', () => {
+    const [panelOpen, setPanelOpen] = createSignal(true)
+    const panelView = render(() => (
+      <ChatOutline
+        id="outline-panel"
+        open={panelOpen()}
+        episodes={makeEpisodes()}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => setPanelOpen(false)}
+      />
+    ))
+    expect(panelView.getByTestId('chat-outline')).toBeInTheDocument()
+    setPanelOpen(false)
+    expect(panelView.queryByTestId('chat-outline')).toBeNull()
+    cleanup()
+
+    reducedMotion.value = true
+    const [sheetOpen, setSheetOpen] = createSignal(true)
+    const sheetView = render(() => (
+      <ChatOutline
+        id="outline-sheet-reduced"
+        open={sheetOpen()}
+        episodes={makeEpisodes()}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => setSheetOpen(false)}
+      />
+    ))
+    expect(sheetView.getByTestId('chat-outline')).toBeInTheDocument()
+    setSheetOpen(false)
+    expect(sheetView.queryByTestId('chat-outline')).toBeNull()
   })
 })

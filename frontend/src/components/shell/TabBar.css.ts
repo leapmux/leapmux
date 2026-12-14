@@ -1,7 +1,8 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { hideNativeScrollbar } from '~/styles/scrollbar'
 import { clippedText } from '~/styles/shared.css'
-import { bodyContentHeight, headerHeightPx, motion } from '~/styles/tokens'
+import { SLIDE_PANEL_MEDIUM_SHADOW_REACH_PX, slideClosedTransform, slidePanelTransition } from '~/styles/slidePanel'
+import { bodyContentHeight, headerHeightPx } from '~/styles/tokens'
 
 export const tooltipTrigger = style({
   display: 'inline-flex',
@@ -407,7 +408,7 @@ export const sheetPanelClip = style({
   boxSizing: 'border-box',
   overflow: 'hidden',
   pointerEvents: 'none',
-  paddingBottom: 'var(--space-4)',
+  paddingBottom: 'var(--space-5)',
 })
 
 export const sheetPanel = style({
@@ -424,8 +425,8 @@ export const sheetPanel = style({
   'boxShadow': 'var(--shadow-medium)',
   'overflow': 'hidden',
   'pointerEvents': 'auto',
-  'transform': 'translateY(-100%)',
-  'transition': `transform ${motion.medium}ms ease`,
+  'transform': slideClosedTransform('top', SLIDE_PANEL_MEDIUM_SHADOW_REACH_PX),
+  'transition': slidePanelTransition(),
   'outline': 'none',
   '@media': {
     '(prefers-reduced-motion: reduce)': {
@@ -435,7 +436,7 @@ export const sheetPanel = style({
 })
 
 export const sheetPanelOpen = style({
-  transform: 'translateY(0)',
+  transform: 'none',
 })
 
 export const sheetHeader = style({

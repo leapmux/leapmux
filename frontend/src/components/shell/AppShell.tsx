@@ -2677,8 +2677,6 @@ export const AppShell: Component = () => {
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
     layoutStore,
     tabOps,
-    agentOps,
-    termOps,
     openAgentDraft,
     openTerminalDraft,
     openBrowserDraft,

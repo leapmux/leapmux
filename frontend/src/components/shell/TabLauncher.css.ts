@@ -55,7 +55,7 @@ export const content = style({
   },
 })
 
-globalStyle(`${content} [data-testid="launcher-send-hint"]`, {
+globalStyle(`${content} [data-testid="launcher-send-hint"], ${content} [data-testid="terminal-send-hint"]`, {
   '@container': {
     [compactLauncher]: {
       display: 'none',
@@ -141,6 +141,14 @@ export const composerField = style({
   flexDirection: 'column',
   gap: 'var(--space-1)',
   minWidth: 0,
+})
+
+export const terminalCommandHint = style({
+  margin: 0,
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  lineHeight: 1.35,
+  marginInlineEnd: 'auto',
 })
 
 export const hint = style({

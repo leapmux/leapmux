@@ -13,7 +13,7 @@ import { withExtraClients } from './helpers/multiClient'
 import { applySimulatedSafeArea } from './helpers/safeArea'
 import { readEntry } from './helpers/storage'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { activeXterm } from './helpers/terminal'
+import { activeXterm, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import { activeWorkspaceId, branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, expandWorkspaceRow, expectPrimaryDirectory, loginViaToken, openAgentLauncher, openWorkspace, PLATFORM_MOD, selectScratchFolder, setWorkingDir, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceChildren, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
 import { createGitRepo, managedWorktreePath } from './helpers/worktree'
@@ -160,21 +160,22 @@ test('focuses Terminal configuration from both keyboard entry points and selects
     await loginViaToken(page, leapmuxServer.adminToken)
     await openWorkspace(page, workspaceId)
     await waitForActiveTabContext(page)
-    await page.keyboard.press(`${PLATFORM_MOD}+Shift+t`)
+    await page.keyboard.press(`${PLATFORM_MOD}+t`)
     const launcher = visibleLauncher(page)
+    const commandInput = launcher.getByTestId('terminal-initial-command')
     const open = launcher.getByTestId('launch-terminal')
     await expect(open).toBeEnabled()
-    await expect(open).toBeFocused()
-    await open.press('Escape')
+    await expect(commandInput).toBeFocused()
+    await commandInput.press('Escape')
     await expect(launcher).toHaveCount(0)
 
     const label = workspaceRow(page, workspaceId).getByTestId('workspace-title').locator('..')
     await label.press('Shift+F10')
     await page.getByRole('menuitem', { name: 'New terminal...', exact: true }).press('Enter')
     // With a default Worker home directory (or remembered directory), the
-    // terminal launcher is immediately ready and focuses the launch button.
+    // terminal launcher is immediately ready and focuses the initial command input.
     await expect(open).toBeEnabled()
-    await expect(open).toBeFocused()
+    await expect(commandInput).toBeFocused()
     const pathInput = launcher.getByPlaceholder('Enter path...')
     if (!await pathInput.isVisible()) {
       const choosePrimary = launcher.getByTestId('choose-primary')
@@ -206,6 +207,28 @@ test('focuses Terminal configuration from both keyboard entry points and selects
     const { hubUrl, adminToken, workerId } = leapmuxServer
     const terminals = await listTerminalsViaAPI(hubUrl, adminToken, workerId, workspaceId)
     expect(terminals.map(tab => tab.id)).toEqual([await terminal.getAttribute('data-tab-id')])
+
+    // Typing an initial command in the Terminal draft highlights syntax, honors
+    // backslash continuation on bare Enter, and runs the completed command in the shell.
+    await tabById(page, agentId).click()
+    await expect(tabById(page, agentId)).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press(`${PLATFORM_MOD}+t`)
+    await expect(commandInput).toBeFocused()
+    await expect(launcher.getByTestId('terminal-command-box')).toHaveAttribute('data-theme', /^(light|dark)$/)
+    const marker = 'LMX_INIT_CMD_OK'
+    await commandInput.fill('echo \\')
+    await expect(launcher.getByTestId('terminal-send-hint')).toContainText('for a new line')
+    await commandInput.press('Enter')
+    await expect(terminal).toHaveCount(1)
+    await expect(commandInput).toHaveValue('echo \\\n')
+    await commandInput.pressSequentially(`"${marker}"`)
+    await expect(launcher.locator('[data-testid="terminal-command-highlight"] span[data-syntax-token]').first()).toBeVisible()
+    await expect(launcher.getByTestId('terminal-command-cursor')).toHaveAttribute('data-cursor-state', 'blinking')
+    await expect(open).toHaveText('Run in terminal')
+    await commandInput.press('Enter')
+    await expect(terminal).toHaveCount(2)
+    await waitForTerminalReady(page)
+    await waitForTerminalText(page, marker)
   })
 })
 
@@ -520,11 +543,12 @@ test('degrades narrow launcher to icon-only mode pills and overflow menu while k
     await moreTrigger.click()
   await expect(moreMenu).toBeHidden()
 
-  // Switching to Terminal focuses Open terminal so bare Enter launches directly.
+  // Switching to Terminal focuses the initial command input so bare Enter launches directly.
   await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
   const openTerm = launcher.getByTestId('launch-terminal')
+  const commandInput = launcher.getByTestId('terminal-initial-command')
   await expect(openTerm).toBeEnabled()
-  await expect(openTerm).toBeFocused()
+  await expect(commandInput).toBeFocused()
   await page.keyboard.press('Enter')
   // Editing Effort in Agent mode made the other mode dirty, so confirming the cross-mode prompt launches Terminal.
   const crossModeDialog = page.getByRole('dialog', { name: 'Confirm draft change' })

@@ -5,10 +5,9 @@ import type { DraftTab } from '~/stores/draftTabs.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
 import Minimize2 from 'lucide-solid/icons/minimize-2'
-import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createRenderEffect, createSignal, Show, untrack } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
-import { usePreferences } from '~/context/PreferencesContext'
-import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
+import { createSlidePanel } from '~/hooks/createSlidePanel'
 import * as styles from './LauncherFullViewOverlay.css'
 import { TabLauncher } from './TabLauncher'
 
@@ -23,77 +22,44 @@ export interface LauncherFullViewOverlayProps {
  * Center-area Full view for `TabLauncher`, mounted beside `QuakeTerminalPanel`
  * inside `DesktopLayout`'s center column and `MobileLayout`'s content band.
  *
- * Uses the same slide animation, first-slide arming, `inert` handling, and
- * top-right Exit full view control as `QuakeTerminalPanel` while keeping the
- * titlebar, sidebars, and mobile top tab bar visible and interactive.
+ * Uses the shared slide-down/up lifecycle, first-slide arming, `inert` handling,
+ * and top-right Exit full view control while keeping the titlebar, sidebars,
+ * and mobile top tab bar visible and interactive.
  */
 export const LauncherFullViewOverlay: Component<LauncherFullViewOverlayProps> = (props) => {
-  const preferences = usePreferences()
   const activeDraft = () => props.launcher.expandedDraft()
-  const [renderedDraft, setRenderedDraft] = createSignal<DraftTab | undefined>(undefined)
-  const [firstSlideArmed, setFirstSlideArmed] = createSignal(false)
-
-  const open = () => firstSlideArmed() && activeDraft() !== undefined
-
-  createEffect(() => {
-    const current = activeDraft()
-    if (current) {
-      setRenderedDraft(current)
-      return
-    }
-    if (!renderedDraft())
-      return
-    const durationMs = prefersReducedMotion()
-      ? 0
-      : preferences.quakeAnimationMs()
-    if (durationMs <= 0) {
-      setRenderedDraft(undefined)
-      return
-    }
-    const timer = window.setTimeout(() => {
-      if (!activeDraft())
-        setRenderedDraft(undefined)
-    }, durationMs + 40)
-    onCleanup(() => clearTimeout(timer))
+  const [latchedDraft, setLatchedDraft] = createSignal<DraftTab | undefined>(untrack(activeDraft))
+  const slide = createSlidePanel({
+    open: () => activeDraft() !== undefined,
   })
 
-  const armFirstSlide = (el: HTMLDivElement) => {
-    onMount(() => {
-      void el.offsetHeight
-      setFirstSlideArmed(true)
-    })
-    onCleanup(() => setFirstSlideArmed(false))
-    createEffect(() => {
-      if (open())
-        el.removeAttribute('inert')
-      else
-        el.setAttribute('inert', '')
-    })
-  }
+  createRenderEffect(() => {
+    const current = activeDraft()
+    if (current)
+      setLatchedDraft(current)
+    else if (!slide.present())
+      setLatchedDraft(undefined)
+  })
+
+  const renderedDraft = () => (slide.present()
+    ? activeDraft() ?? latchedDraft()
+    : undefined)
 
   return (
     <Show when={renderedDraft()}>
       {shown => (
-        <div
-          class={styles.overlayClip}
-          style={{
-            '--launcher-overlay-duration': `${preferences.quakeAnimationMs()}ms`,
-          }}
-        >
+        <div class={styles.overlayClip}>
           <div
-            ref={armFirstSlide}
+            ref={slide.panelRef}
             class={styles.overlayPanel}
             data-testid="launcher-full-view"
-            data-launcher-overlay-open={open()
+            data-launcher-overlay-open={slide.isOpen()
               ? 'true'
               : 'false'}
-            aria-hidden={open()
+            aria-hidden={activeDraft() !== undefined
               ? undefined
               : 'true'}
-            onTransitionEnd={(event) => {
-              if (event.target === event.currentTarget && event.propertyName === 'transform' && !activeDraft())
-                setRenderedDraft(undefined)
-            }}
+            onTransitionEnd={slide.onTransitionEnd}
           >
             <button
               type="button"

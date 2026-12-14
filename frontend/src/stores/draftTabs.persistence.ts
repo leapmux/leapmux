@@ -67,6 +67,7 @@ export interface PersistedAgentForm extends PersistedCheckoutDraftBase {
 export interface PersistedTerminalForm extends PersistedCheckoutDraftBase {
   shell: string
   shellStartDir: string
+  initialCommand: string
 }
 
 export interface PersistedBrowserForm {
@@ -297,6 +298,7 @@ function serializeTerminalForm(form: TerminalDraftForm, origin: DraftSeed): Pers
       ? ''
       : form.shell,
     shellStartDir: form.shellStartDir,
+    initialCommand: form.initialCommand,
   }
 }
 
@@ -411,6 +413,9 @@ function deserializeTerminalForm(raw: unknown, origin: DraftSeed): TerminalDraft
     shellStartDir: typeof rec.shellStartDir === 'string'
       ? rec.shellStartDir
       : (origin.shellStartDir ?? ''),
+    initialCommand: typeof rec.initialCommand === 'string'
+      ? rec.initialCommand
+      : (origin.initialCommand ?? ''),
   }
 }
 
@@ -478,6 +483,9 @@ function serializeSeed(origin: DraftSeed): DraftSeed {
     ...(origin.shellStartDir !== undefined
       ? { shellStartDir: origin.shellStartDir }
       : {}),
+    ...(origin.initialCommand !== undefined
+      ? { initialCommand: origin.initialCommand }
+      : {}),
   }
 }
 
@@ -527,6 +535,9 @@ function deserializeSeed(raw: unknown, workspaceId: string, tileId: string): Dra
       : {}),
     ...(typeof rec.shellStartDir === 'string'
       ? { shellStartDir: rec.shellStartDir }
+      : {}),
+    ...(typeof rec.initialCommand === 'string'
+      ? { initialCommand: rec.initialCommand }
       : {}),
   }
 }

@@ -295,8 +295,8 @@ describe('tabBar archived prop', () => {
       </PreferencesProvider>
     ))
 
-    expect(screen.getAllByRole('menuitem', { name: /New agent\.\.\.\s*Ctrl\+Shift\+N/ }).length).toBeGreaterThan(0)
-    expect(screen.getAllByRole('menuitem', { name: /New terminal\.\.\.\s*Ctrl\+Shift\+T/ }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('menuitem', { name: /New agent\.\.\.\s*Ctrl\+N/ }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('menuitem', { name: /New terminal\.\.\.\s*Ctrl\+T/ }).length).toBeGreaterThan(0)
   })
 
   // The Agents and Terminals sections come from the shared NewTabMenuItems

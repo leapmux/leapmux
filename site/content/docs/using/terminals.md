@@ -30,14 +30,14 @@ New terminals receive a generated title (`Terminal <Name>`) that updates automat
 ## Opening a terminal
 
 {{< tip-of-the-day >}}
-Press [[cmd:app.newTerminal]] for an instant shell in the active directory, or [[cmd:app.configureTerminalTab]] for options.
+Press [[cmd:app.newTerminal]] to open the Terminal launcher, optionally type an initial command, and press Enter.
 {{< /tip-of-the-day >}}
 
-Press `⌘T` / `Ctrl+T` or click the terminal icon for a shell in the active tab's directory. You can pick a specific shell from the menu beside **+**. If the Worker or folder is unknown, LeapMux opens the launcher.
+For an instant shell in the active tab's directory without opening the launcher, press ``⌃` `` / ``Ctrl+` `` to slide down the [Quake-mode terminal](#quake-mode-terminal), click the terminal icon in the tab bar, or pick a specific shell from the menu beside **+**.
 
-Click **+** and choose **Terminal**, or press `⇧⌘T` / `Ctrl+Shift+T`. Choose a Worker, a shell, and a working folder from the context chip bar. Expand **Options** to set a title, choose a parent tab, or specify a subdirectory under **Start shell in**. Review any Git action, then click **Open terminal** (or press `Enter` or `⌘Enter` / `Ctrl+Enter`). Toggle **Create more** (or press `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple terminals in the background while keeping the draft open. Changing directories inside the shell leaves its launch checkout unchanged.
+Click **+** and choose **Terminal**, or press `⌘T` / `Ctrl+T`. Choose a Worker, a shell, and a working folder from the context chip bar, and optionally type an initial command to run once the interactive shell finishes loading its startup files. Expand **Options** to set a custom title or choose a parent tab. Review any Git action, then press `Enter` (or `⌘Enter` / `Ctrl+Enter`, or click **Open terminal** / **Run in terminal**); use `Shift+Enter` for a multi-line command. Toggle **Create more** (or press `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple terminals in the background while keeping the draft open. Changing directories inside the shell leaves its launch checkout unchanged.
 
-{{< screenshot src="new-terminal-dialog" alt="Terminal launcher with a Worker, shell and working folder" caption="Review the directory and shell before selecting Open terminal." >}}
+{{< screenshot src="new-terminal-dialog" alt="Terminal launcher with a Worker, shell, working folder, and initial command input" caption="Review the directory and shell, optionally type an initial command, and press Enter to launch." >}}
 
 | Field | What it does |
 | --- | --- |
@@ -45,7 +45,8 @@ Click **+** and choose **Terminal**, or press `⇧⌘T` / `Ctrl+Shift+T`. Choose
 | **Shell** | Picks any shell discovered on the Worker, with a refresh button to re-scan. |
 | **Folder** | Picks a Pinned or Recent folder, browses the Worker's filesystem, or accepts a typed path with **Go to home directory**, hidden-files toggle, and a Windows drive selector. |
 | **Git options** | Appears inside git repositories to switch branches or launch in a new or existing linked worktree. |
-| **Options** | Holds parent placement, custom tab title (pre-filled with a random `Terminal <Name>`), and **Start shell in** subdirectory. |
+| **Initial command** | Optional command evaluated inside the interactive shell after its startup files run. Leave empty and press `Enter` for a fresh prompt. |
+| **Options** | Holds parent placement and custom tab title (pre-filled with a random `Terminal <Name>`). |
 
 To open terminals from scripts or agents, use `leapmux terminal open` (including `--command` to run an initial command inside the interactive shell after startup files load). See [CLI Guide](/docs/using/cli-guide/) and [Control Command Reference — Terminals](/docs/reference/commands/terminals/).
 

@@ -24,14 +24,14 @@ Every provider supports live chat and streamed tool calls. LeapMux disables buil
 ## Opening an agent
 
 {{< tip-of-the-day >}}
-Press [[cmd:app.newAgent]] to launch an agent in the active folder, or [[cmd:app.configureAgentTab]] to pick options first.
+Press [[cmd:app.newAgent]] to open the Agent launcher in the active folder.
 {{< /tip-of-the-day >}}
 
-Click **+** and choose **Agent**, or press `⇧⌘N` / `Ctrl+Shift+N`. The focused tile of an empty workspace — and the welcome screen when no workspace exists — already shows the launcher. Type your opening prompt into the Markdown composer, or attach images and files by clicking the attach button, pasting from the clipboard, or dropping files onto the editor.
+Click **+** or press `⌘N` / `Ctrl+N`. The focused tile of an empty workspace — and the welcome screen when no workspace exists — already shows the launcher. Type your opening prompt into the Markdown composer, or attach images and files by clicking the attach button, pasting from the clipboard, or dropping files onto the editor.
 
 {{< screenshot src="new-agent-dialog" alt="Agent launcher with a prompt-first Markdown composer, provider/model and option chips, and Worker/folder context bar" caption="Write a first message, tune model and permission options before launch, or open an agent with an empty prompt." >}}
 
-Use the composer footer to pick a **provider and model** across installed providers, set **reasoning effort**, **mode**, and **permission presets** before launch, or toggle **Create more** (also triggered by `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple agents in the background while keeping the draft open. **Send** (or `⌘Enter` / `Ctrl+Enter`) starts the agent with your prompt and attachments; leave both empty to choose **Open without sending**. For a quick launch in the active tab's directory, use a provider button or `⌘N` / `Ctrl+N`.
+Use the composer footer to pick a **provider and model** across installed providers, set **reasoning effort**, **mode**, and **permission presets** before launch, or toggle **Create more** (also triggered by `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple agents in the background while keeping the draft open. **Send** (or `⌘Enter` / `Ctrl+Enter`) starts the agent with your prompt and attachments; leave both empty to choose **Open without sending**. For an instant launch with a specific provider in the active tab's directory, click its provider button in the tab bar.
 
 {{< screenshot src="launcher-model-picker" alt="Searchable cross-provider model picker popover open from the Agent launcher composer footer" caption="Switch providers and models before launch from one searchable picker in the composer footer." >}}
 

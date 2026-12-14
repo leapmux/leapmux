@@ -3,14 +3,16 @@ import type { Episode } from './episodes'
 import type { OutlineFilter, OutlineRow } from './outlineModel'
 import type { ReturnPoint } from './readPosition'
 import type { PillOptions } from '~/components/common/pillOptions'
+import type { SlidePanelController } from '~/hooks/createSlidePanel'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
+import { createSlidePanel } from '~/hooks/createSlidePanel'
 import { joinClassNames } from '~/lib/classNames'
 import { pluralize } from '~/lib/plural'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
@@ -28,6 +30,13 @@ import { countSince, outlineRows } from './outlineModel'
 
 export interface ChatOutlineProps {
   id: string
+  /** Whether the outline is open. Defaults to `true` for standalone mounts. */
+  open?: boolean
+  /**
+   * Whether closing animates before unmounting. Defaults to `props.sheet` so
+   * mobile drop-down sheets slide up while desktop panels unmount immediately.
+   */
+  animateExit?: boolean
   episodes: readonly Episode[]
   currentSeq: bigint | undefined
   returnPoint: ReturnPoint | undefined
@@ -176,6 +185,40 @@ function sinceText(row: Extract<OutlineRow, { kind: 'since' }>, nowMs: number): 
 }
 
 export function ChatOutline(props: ChatOutlineProps) {
+  const open = () => props.open ?? true
+  const animateExit = () => props.animateExit ?? props.sheet
+  const slide = createSlidePanel({
+    open,
+    animateExit,
+  })
+
+  return (
+    <Show when={slide.present()}>
+      <ChatOutlineContent
+        id={props.id}
+        open={open()}
+        slide={slide}
+        episodes={props.episodes}
+        currentSeq={props.currentSeq}
+        returnPoint={props.returnPoint}
+        nowMs={props.nowMs}
+        sheet={props.sheet}
+        labelFor={props.labelFor}
+        warmLabels={props.warmLabels}
+        warmAllPromptLabels={props.warmAllPromptLabels}
+        onJump={props.onJump}
+        onClose={props.onClose}
+      />
+    </Show>
+  )
+}
+
+interface ChatOutlineContentProps extends Omit<ChatOutlineProps, 'open' | 'animateExit'> {
+  open: boolean
+  slide: SlidePanelController
+}
+
+function ChatOutlineContent(props: ChatOutlineContentProps) {
   const [filter, setFilter] = createSignal<OutlineFilter>('all')
   const [query, setQuery] = createSignal('')
   const [expanded, setExpanded] = createSignal<ReadonlySet<bigint>>(new Set())
@@ -301,7 +344,9 @@ export function ChatOutline(props: ChatOutlineProps) {
     )
   })
 
-  onMount(() => {
+  createEffect(on(() => props.open, (isOpen) => {
+    if (!isOpen)
+      return
     const isCoarsePointer = typeof window.matchMedia === 'function'
       && window.matchMedia('(pointer: coarse)').matches
     if (props.sheet && isCoarsePointer)
@@ -311,7 +356,9 @@ export function ChatOutline(props: ChatOutlineProps) {
 
     const currentEl = listEl?.querySelector<HTMLElement>('[data-current="true"]')
     currentEl?.scrollIntoView?.({ block: 'center' })
+  }))
 
+  onMount(() => {
     if (typeof IntersectionObserver !== 'undefined') {
       observer = new IntersectionObserver((entries) => {
         const batch: bigint[] = []
@@ -343,11 +390,12 @@ export function ChatOutline(props: ChatOutlineProps) {
     pendingObserve.length = 0
   })
 
-  // Instantiate after ChatOutline's own onMount so initial focus and
-  // IntersectionObserver run before document capture listeners attach.
+  // Instantiate after the focus effect so initial focus (and mid-close reopen
+  // focus) runs before document capture listeners attach.
   const dismiss = createOutlineDismiss({
     sectionEl: () => sectionEl,
     scrimEl: () => scrimEl,
+    active: () => props.open,
     onClose: (...args) => props.onClose(...args),
   })
 
@@ -384,6 +432,9 @@ export function ChatOutline(props: ChatOutlineProps) {
           }}
           class={styles.sheetScrim}
           data-testid="chat-outline-scrim"
+          data-outline-open={props.slide.isOpen()
+            ? 'true'
+            : 'false'}
           aria-hidden="true"
           // Native click listener avoids Solid document delegation so WebKit treats
           // the backdrop as directly clickable on the first tap.
@@ -391,15 +442,25 @@ export function ChatOutline(props: ChatOutlineProps) {
         />
       </Show>
       <section
-        ref={sectionEl}
+        ref={(el) => {
+          sectionEl = el
+          props.slide.panelRef(el)
+        }}
         id={props.id}
         role="region"
         aria-label="Outline"
+        aria-hidden={props.open
+          ? undefined
+          : 'true'}
         tabIndex={-1}
         class={props.sheet ? styles.sheet : styles.panel}
         data-testid="chat-outline"
         data-chat-outline=""
         data-layout={props.sheet ? 'sheet' : 'panel'}
+        data-outline-open={props.slide.isOpen()
+          ? 'true'
+          : 'false'}
+        onTransitionEnd={event => props.slide.onTransitionEnd(event)}
         onKeyDown={dismiss.onKeyDown}
         onFocusOut={dismiss.onFocusOut}
       >

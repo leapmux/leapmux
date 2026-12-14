@@ -1,10 +1,8 @@
 import type { Accessor } from 'solid-js'
 import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { NewTabTarget, NewWorkspacePayload } from '~/components/shell/AppShellDialogs'
-import type { useAgentOperations } from '~/components/shell/useAgentOperations'
 import type { Launcher } from '~/components/shell/useLauncher'
 import type { useTabOperations } from '~/components/shell/useTabOperations'
-import type { useTerminalOperations } from '~/components/shell/useTerminalOperations'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { UserKeybindingOverride } from '~/lib/shortcuts/types'
 import type { StripItem } from '~/stores/draftStrip'
@@ -38,8 +36,6 @@ export interface UseShortcutsProps {
   getActiveWorkspaceId: () => string | null
   layoutStore: Pick<ReturnType<typeof createLayoutStore>, 'focusedTileId'>
   tabOps: Pick<ReturnType<typeof useTabOperations>, 'handleTabClose' | 'handleTabSelect'>
-  agentOps: Pick<ReturnType<typeof useAgentOperations>, 'handleOpenAgent'>
-  termOps: Pick<ReturnType<typeof useTerminalOperations>, 'handleOpenTerminal'>
 
   launcher?: Launcher
   openAgentDraft: (target: NewTabTarget) => void
@@ -116,8 +112,6 @@ export function useShortcuts(props: UseShortcutsProps): void {
     getActiveWorkspaceId,
     layoutStore,
     tabOps,
-    agentOps,
-    termOps,
     openAgentDraft,
     openTerminalDraft,
     openBrowserDraft,
@@ -198,39 +192,13 @@ export function useShortcuts(props: UseShortcutsProps): void {
         newWorkspaceDialog.open({ mode: 'agent' })
       return
     }
-    const draft = currentDraft()
-    if (draft) {
-      props.launcher?.changeMode(draft, 'agent')
-      return
-    }
-    agentOps.handleOpenAgent()
-  }, 'App')
-  cmd('app.newTerminal', 'New Terminal', () => {
-    if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode('terminal'))
-        newWorkspaceDialog.open({ mode: 'terminal' })
-      return
-    }
-    const draft = currentDraft()
-    if (draft) {
-      props.launcher?.changeMode(draft, 'terminal')
-      return
-    }
-    termOps.handleOpenTerminal()
-  }, 'App')
-  cmd('app.configureAgentTab', 'Configure Agent Tab', () => {
-    if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode('agent'))
-        newWorkspaceDialog.open({ mode: 'agent' })
-      return
-    }
     const draft = activeDraftIncludingImplicit()
     if (draft)
       props.launcher?.changeMode(draft, 'agent')
     else
       openAgentDraft({})
   }, 'App')
-  cmd('app.configureTerminalTab', 'Configure Terminal Tab', () => {
+  cmd('app.newTerminal', 'New Terminal', () => {
     if (!hasActiveWorkspace()) {
       if (!switchWelcomeMode('terminal'))
         newWorkspaceDialog.open({ mode: 'terminal' })

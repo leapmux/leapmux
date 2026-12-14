@@ -807,6 +807,8 @@ async function captureDialogsAndMenus(
     await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
     await launcher.getByTestId('launcher-options').click()
     await fillSuggestedTitle(launcher, 'Terminal Tim')
+    await launcher.getByTestId('terminal-initial-command').fill('git status -sb')
+    await launcher.locator('[data-testid="terminal-command-highlight"] span[data-syntax-token]').first().waitFor({ state: 'visible', timeout: 5_000 })
     await launcher.getByTestId('launch-terminal').waitFor({ state: 'visible' })
     await snap(page, 'new-terminal-dialog', theme, launcherClip, recorded)
     await launcher.getByRole('radio', { name: 'Browser', exact: true }).click()

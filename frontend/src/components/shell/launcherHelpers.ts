@@ -29,6 +29,20 @@ export function formatLauncherSendHint(enterSends: boolean, platform?: Platform)
     : `${formatShortcut('$mod+Enter', platform)} to send · ${enter} for a new line`
 }
 
+/** Format the Terminal initial-command shortcut hint for the active platform and command state. */
+export function formatTerminalCommandHint(
+  opts: { hasCommand: boolean, incomplete: boolean },
+  platform?: Platform,
+): string {
+  const enter = formatShortcut('Enter', platform)
+  if (opts.incomplete)
+    return `${formatShortcut('$mod+Enter', platform)} to run · ${enter} for a new line`
+  const action = opts.hasCommand
+    ? 'to run'
+    : 'to open'
+  return `${enter} ${action} · ${formatShortcut('Shift+Enter', platform)} for a new line`
+}
+
 /** True when any non-tooltip popover (menu, picker, etc.) is currently open. */
 export function hasOpenNonTooltipPopover(): boolean {
   return Boolean(document.querySelector('[popover]:popover-open:not([role="tooltip"])'))

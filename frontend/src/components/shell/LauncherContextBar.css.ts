@@ -285,8 +285,22 @@ export const attachedGit = style({
   order: 20,
 })
 
-export const attachedOptions = style({
-  order: 30,
+/** Expanded Options card rendered below the primary launcher input. */
+export const optionsPanel = style({
+  width: '100%',
+  minWidth: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-3)',
+  backgroundColor: 'var(--card)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-large)',
+  selectors: {
+    '&[hidden]': {
+      display: 'none',
+    },
+  },
 })
 
 export const attachedBanner = style({

@@ -1,11 +1,13 @@
 import type { OutlineCloseOptions } from './createChatTimeline'
-import { onCleanup, onMount } from 'solid-js'
+import { createEffect, onCleanup } from 'solid-js'
 import { createOwnedTimers } from '~/lib/ownedTimers'
 import { isEventInside, isPointerReleaseInside } from './createChatTimeline'
 
 export interface OutlineDismissDeps {
   sectionEl: () => HTMLElement | undefined
   scrimEl: () => HTMLElement | undefined
+  /** Whether light-dismiss listeners are active. Defaults to `() => true`. */
+  active?: () => boolean
   onClose: (options?: OutlineCloseOptions) => void
 }
 
@@ -23,6 +25,7 @@ export interface OutlineDismissController {
  */
 export function createOutlineDismiss(deps: OutlineDismissDeps): OutlineDismissController {
   const timers = createOwnedTimers()
+  const isActive = () => deps.active?.() ?? true
   let detachScrimPress: (() => void) | undefined
   let cancelPendingTab: (() => void) | undefined
 
@@ -93,21 +96,22 @@ export function createOutlineDismiss(deps: OutlineDismissDeps): OutlineDismissCo
     dismissOutside()
   }
 
-  onMount(() => {
+  createEffect(() => {
+    if (!isActive())
+      return
     // Capture phase ensures an outside handler that calls stopPropagation cannot hide a dismiss gesture.
     document.addEventListener('pointerdown', onDocumentPointerDown, true)
     document.addEventListener('focusin', onDocumentFocusIn, true)
-  })
-
-  onCleanup(() => {
-    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
-    document.removeEventListener('focusin', onDocumentFocusIn, true)
-    detachScrimPress?.()
-    clearPendingTab()
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+      document.removeEventListener('focusin', onDocumentFocusIn, true)
+      detachScrimPress?.()
+      clearPendingTab()
+    })
   })
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.isComposing || event.keyCode === 229)
+    if (!isActive() || event.isComposing || event.keyCode === 229)
       return
     if (event.key === 'Escape') {
       event.stopPropagation()
@@ -124,7 +128,7 @@ export function createOutlineDismiss(deps: OutlineDismissDeps): OutlineDismissCo
   }
 
   const onFocusOut = (event: FocusEvent) => {
-    if (cancelPendingTab === undefined)
+    if (!isActive() || cancelPendingTab === undefined)
       return
     clearPendingTab()
     if (event.relatedTarget instanceof Node)
@@ -134,6 +138,8 @@ export function createOutlineDismiss(deps: OutlineDismissDeps): OutlineDismissCo
   }
 
   const onScrimClick = () => {
+    if (!isActive())
+      return
     detachScrimPress?.()
     deps.onClose()
   }
