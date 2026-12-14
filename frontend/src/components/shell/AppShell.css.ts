@@ -70,6 +70,13 @@ export const tilePane = style({
   display: 'flex',
   flexDirection: 'column',
   overflow: 'hidden',
+  // Beat Oat's `@layer components` `[role="tabpanel"]` padding and `fade-in-up`
+  // fill-mode transform (same reason as SettingsPanel and TabLauncher): top and
+  // bottom padding otherwise insets every tile pane by 16px, and the 400ms
+  // `translateY(4px) -> translateY(0)` animation shifts mounting panes and
+  // retains an identity transform that breaks `position: fixed` popovers.
+  padding: 0,
+  animation: 'none',
 })
 
 export const tilePaneHidden = style({
