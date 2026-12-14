@@ -891,7 +891,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
                     icon={Menu}
                     iconSize="lg"
                     size="xl"
-                    class={styles.mobileMenuTrigger}
                     aria-label="Menu"
                     data-testid="app-menu-trigger"
                     {...triggerProps}

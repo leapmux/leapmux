@@ -21,12 +21,14 @@ import { TabCreationSchema, TabInsertion, TabPlacementSchema, TabPresentationSch
 import { OpenTerminalRequestSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { RegisterTabPayloadRequestSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { resolveSettingsTabFields } from '~/hooks/agentEvents'
+import { requestFrame } from '~/lib/animationFrame'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { cmpStr, hlcIsZero } from '~/lib/crdt'
 import { generateId } from '~/lib/crdt/ops'
 import { canParentTabRecord, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
 import { basename } from '~/lib/paths'
+import { primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { tabPayloadTypeForView, tabPayloadView } from '~/lib/tabPayload'
 import { parseTabKey, planOptimisticRepoGit, protoToAgentTabFields, tabKey, withoutLiveStatusFields } from '~/stores/tab.helpers'
 import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
@@ -895,6 +897,12 @@ export function useTabCreation(options: UseTabCreationOptions) {
     const frame = captureFrame(input)
     if (!frame)
       return Promise.resolve(false)
+    // On coarse-pointer devices, capture this user gesture synchronously so
+    // the soft keyboard opens while the Worker RPC is in flight and transfers
+    // cleanly into xterm once the new terminal mounts.
+    const cancelSoftKeyboard = input.select !== false
+      ? primeSoftKeyboardForFocusTransfer()
+      : undefined
     try {
       const seedFromActive = input.seedGitFromActiveTab !== false
       const request = clone(OpenTerminalRequestSchema, create(OpenTerminalRequestSchema, input.request))
@@ -936,9 +944,23 @@ export function useTabCreation(options: UseTabCreationOptions) {
           }
         },
       })
-      return observe(attempt, input, frame)
+      const result = observe(attempt, input, frame)
+      if (cancelSoftKeyboard) {
+        void result.then((observed) => {
+          if (!observed) {
+            cancelSoftKeyboard()
+            return
+          }
+          // TerminalContainer claims the bridge synchronously (or right after a
+          // closing modal dialog). Release it on the next frame if activation
+          // was skipped (for example, the user switched away or renamed a tab).
+          requestFrame(() => cancelSoftKeyboard())
+        })
+      }
+      return result
     }
     catch (error) {
+      cancelSoftKeyboard?.()
       return Promise.resolve(reportCreationError(input, frame, error))
     }
   }

@@ -13,11 +13,20 @@ export const sidebarActions = style({
 
 /** Menu trigger button — hidden until parent hover or menu open. */
 export const menuTrigger = style({
-  opacity: 0,
-  transition: 'opacity var(--transition)',
-  selectors: {
+  'opacity': 0,
+  'transition': 'opacity var(--transition)',
+  'selectors': {
     '&[aria-expanded="true"]': {
       opacity: 1,
+      pointerEvents: 'auto',
+    },
+  },
+  '@media': {
+    // On coarse pointers, an invisible opacity-0 kebab still receives taps and
+    // can intercept taps aimed at the trailing edge of an unselected row.
+    // Disable hit-testing unless the row is selected or its menu is open.
+    '(pointer: coarse)': {
+      pointerEvents: 'none',
     },
   },
 })
@@ -76,7 +85,11 @@ globalStyle(
 )
 
 globalStyle(`:hover > ${sidebarActions} ${actionSlotResting}`, {
-  opacity: 0,
+  '@media': {
+    '(hover: hover)': {
+      opacity: 0,
+    },
+  },
 })
 
 // The menu can be open without a hover (opened by keyboard, or the pointer
@@ -87,11 +100,19 @@ globalStyle(`${actionSlot}:has([aria-expanded="true"]) ${actionSlotResting}`, {
 
 /** Give sidebarActions a background on hover so it covers scrolled text underneath. */
 globalStyle(`:hover > ${sidebarActions}`, {
-  backgroundColor: 'inherit',
+  '@media': {
+    '(hover: hover)': {
+      backgroundColor: 'inherit',
+    },
+  },
 })
 
 globalStyle(`:hover > ${sidebarActions} ${menuTrigger}`, {
-  opacity: 1,
+  '@media': {
+    '(hover: hover)': {
+      opacity: 1,
+    },
+  },
 })
 
 /**
@@ -106,14 +127,17 @@ globalStyle(`:hover > ${sidebarActions} ${menuTrigger}`, {
  * gesture by example without ever crowding the list.
  *
  * Every row that HAS a selection states it with the one `data-active` marker:
- * the workspace row, the tab leaf, the file-tree node and the file-tree root. A
- * worker, tunnel or branch-group row has no such state -- selecting one means
- * nothing -- so those keep the gesture alone.
+ * the workspace row, the file-tree node, and the file-tree root. Tab leaves
+ * hide their close button on coarse pointers instead (see
+ * `~/components/workspace/workspaceTabTree.css`) so taps cannot close a tab
+ * by mistake. A worker, tunnel or branch-group row has no selection state --
+ * selecting one means nothing -- so those keep the long-press gesture alone.
  */
 globalStyle(`[data-active="true"] > ${sidebarActions} ${menuTrigger}`, {
   '@media': {
     '(pointer: coarse)': {
       opacity: 1,
+      pointerEvents: 'auto',
     },
   },
 })

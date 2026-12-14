@@ -5,7 +5,8 @@ import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto } from './helpers/touch'
+import { activeXterm } from './helpers/terminal'
+import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchSwipe, touchTap } from './helpers/touch'
 import { appMenuTrigger, chatScrollContainer, composerEditor, openAppAs, stableBox, workspaceRow } from './helpers/ui'
 
 /**
@@ -67,6 +68,11 @@ async function openSheet(page: Page): Promise<Locator> {
   return rows
 }
 
+async function verticalCenterY(locator: Locator): Promise<number> {
+  const box = (await locator.boundingBox())!
+  return box.y + box.height / 2
+}
+
 test.describe('mobile tab sheet (phone)', () => {
   // Phone metrics: mobile layout (<768px) with a coarse primary pointer.
   test.use(COARSE_POINTER_METRICS)
@@ -80,6 +86,21 @@ test.describe('mobile tab sheet (phone)', () => {
     await expect(chip).toBeVisible()
     await expect(chip).toHaveAttribute('aria-expanded', 'false')
 
+    // Every top-bar control and the chip icon share the same vertical center.
+    const menuCenter = await verticalCenterY(appMenuTrigger(page).locator('svg'))
+    const leftCenter = await verticalCenterY(page.getByRole('button', { name: 'Toggle workspaces' }).locator('svg'))
+    const chipIconCenter = await verticalCenterY(chip.locator('svg').first())
+    const addCenter = await verticalCenterY(page.getByTestId('collapsed-new-tab-button').locator('svg'))
+    const rightCenter = await verticalCenterY(page.getByRole('button', { name: 'Toggle files' }).locator('svg'))
+    for (const other of [
+      leftCenter,
+      chipIconCenter,
+      addCenter,
+      rightCenter,
+    ]) {
+      expect(Math.abs(menuCenter - other)).toBeLessThanOrEqual(0.5)
+    }
+
     const rows = await openSheet(page)
     // The count badge reports exactly as many tabs as the sheet lists.
     await expect(page.getByTestId('tab-chip-count')).toHaveText(String(await rows.count()))
@@ -87,6 +108,12 @@ test.describe('mobile tab sheet (phone)', () => {
     const panelBox = (await page.getByTestId('tab-sheet').boundingBox())!
     const rowBox = (await rows.nth(0).boundingBox())!
     expect(rowBox.width).toBeGreaterThanOrEqual(panelBox.width - 1)
+    // Sheet row icon and close button sit on the row's vertical centerline.
+    const rowCenter = rowBox.y + rowBox.height / 2
+    const sheetIconCenter = await verticalCenterY(rows.nth(0).locator('svg').nth(1))
+    const sheetCloseCenter = await verticalCenterY(rows.nth(0).locator('[data-testid="tab-close"] svg'))
+    expect(Math.abs(sheetIconCenter - rowCenter)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(sheetCloseCenter - rowCenter)).toBeLessThanOrEqual(0.5)
     // Exactly one row is the selected one (the attribute is on the row
     // itself, not a descendant).
     await expect(page.locator('[data-testid="tab-sheet-row"][aria-selected="true"]')).toHaveCount(1)
@@ -161,7 +188,16 @@ test.describe('mobile tab sheet (phone)', () => {
     const rows = await openSheet(page)
     const before = await rows.count()
 
-    await rows.filter({ hasText: 'Beta' }).locator('[data-testid="tab-close"]').tap()
+    const betaRow = rows.filter({ hasText: 'Beta' })
+    const closeBtn = betaRow.locator('[data-testid="tab-close"]')
+    const closeBox = (await closeBtn.boundingBox())!
+    const rowBox = (await betaRow.boundingBox())!
+    // Touch-friendly close target inside the 44px sheet row, aligned to its trailing edge.
+    expect(closeBox.width).toBeGreaterThanOrEqual(32)
+    expect(closeBox.height).toBeGreaterThanOrEqual(32)
+    expect(closeBox.x + closeBox.width).toBeGreaterThanOrEqual(rowBox.x + rowBox.width - 20)
+
+    await closeBtn.tap()
 
     // The row is gone, the count badges agree, and the sheet stays up over
     // the remaining tabs — closing one tab is not a reason to hide the rest.
@@ -236,6 +272,91 @@ test.describe('mobile drawers (phone)', () => {
     expect(geometry, 'the workspace chevron, title, and grip').not.toBeNull()
     expect(geometry!.chevron.right).toBeLessThanOrEqual(geometry!.title.left)
     expect(geometry!.title.right).toBeLessThanOrEqual(geometry!.grip.left)
+  })
+
+  test('hides the workspace list tab close button on coarse pointers and closes the drawer when selecting a tab', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    await openAgentViaAPI(leapmuxServer, authenticatedWorkspace.workspaceId, undefined, { title: 'KeepMe' })
+
+    const workspacesToggle = page.getByRole('button', { name: 'Toggle workspaces' })
+    await workspacesToggle.click()
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+    const drawer = page.getByTestId('mobile-drawer-left')
+    const leaves = drawer.locator('[data-testid="tab-tree-leaf"]')
+    const keepLeaf = leaves.filter({ hasText: 'KeepMe' })
+    await expect(keepLeaf).toBeVisible()
+
+    // Hidden on both active and inactive tab leaves on coarse pointers.
+    await expect(leaves.first().getByTestId('workspace-tab-close')).toBeHidden()
+    await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
+
+    // Tapping near the trailing right edge of the tab leaf where the desktop
+    // close button sits must select the tab, keep it open, and close the drawer.
+    const countBefore = await leaves.count()
+    await expect(keepLeaf).toBeInViewport()
+    const box = await stableBox(keepLeaf)
+    await touchTap(page, { x: box.x + box.width - 8, y: box.y + box.height / 2 })
+
+    await expect(leaves).toHaveCount(countBefore)
+    await expect(keepLeaf).toHaveAttribute('data-active', 'true')
+    await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
+    await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByTestId('tab-chip')).toContainText('KeepMe')
+  })
+
+  test('provides touch reorder and edit controls for font lists in Preferences', async ({ page, authenticatedWorkspace }) => {
+    await appMenuTrigger(page).tap()
+    const menu = page.getByTestId('app-menu')
+    await menu.getByRole('menuitem', { name: /Preferences/ }).tap()
+
+    const dialog = page.getByRole('dialog', { name: 'Preferences' })
+    await expect(dialog).toBeVisible()
+
+    // Switch from Account to Appearance where the font-stack lists live.
+    await dialog.getByTestId('preferences-nav').tap()
+    await page.getByTestId('preferences-nav-appearance').tap()
+
+    // Enable Custom UI fonts to reveal the UI font StringListControl.
+    const customUiFonts = dialog.getByRole('switch', { name: 'Custom UI fonts' })
+    await customUiFonts.scrollIntoViewIfNeeded()
+    await customUiFonts.tap()
+
+    const addInput = dialog.getByRole('textbox', { name: 'Add UI font' })
+    await addInput.scrollIntoViewIfNeeded()
+    await addInput.fill('Inter')
+    await dialog.getByRole('button', { name: 'Add UI font' }).tap()
+    await addInput.fill('Roboto')
+    await dialog.getByRole('button', { name: 'Add UI font' }).tap()
+
+    const moveUpButtons = dialog.getByRole('button', { name: 'Move up' })
+    const moveDownButtons = dialog.getByRole('button', { name: 'Move down' })
+    const editButtons = dialog.getByRole('button', { name: 'Edit' })
+    await expect(moveUpButtons).toHaveCount(2)
+    await expect(moveDownButtons).toHaveCount(2)
+    await expect(editButtons).toHaveCount(2)
+
+    // HTML5 drag handles are hidden on coarse pointers; boundary move buttons are disabled.
+    await expect(dialog.locator('span[aria-hidden="true"]', { hasText: '\u283F' }).first()).toBeHidden()
+    await expect(moveUpButtons.nth(0)).toBeDisabled()
+    await expect(moveDownButtons.nth(1)).toBeDisabled()
+
+    // Row action buttons have touch-friendly 32px targets on coarse pointers.
+    const moveUpBox = (await moveUpButtons.nth(1).boundingBox())!
+    expect(moveUpBox.width).toBeGreaterThanOrEqual(32)
+    expect(moveUpBox.height).toBeGreaterThanOrEqual(32)
+
+    // Move Roboto above Inter via the touch button.
+    await moveUpButtons.nth(1).tap()
+    const renameButtons = dialog.getByRole('button', { name: /^Rename / })
+    await expect(renameButtons.nth(0)).toHaveText('Roboto')
+    await expect(renameButtons.nth(1)).toHaveText('Inter')
+
+    // Edit button starts inline rename on touch without double-click.
+    await editButtons.nth(0).tap()
+    const renameInput = dialog.getByRole('textbox', { name: /Rename / })
+    await expect(renameInput).toBeVisible()
+    await renameInput.fill('IBM Plex Sans')
+    await renameInput.press('Enter')
+    await expect(renameButtons.nth(0)).toHaveText('IBM Plex Sans')
   })
 
   test('exposes the app menu on mobile when the account has no workspaces or tabs', async ({ page, leapmuxServer }) => {
@@ -372,8 +493,10 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
 
     // Now a keyboard really is in the way, as Chromium models it under
     // `interactive-widget=resizes-content`: the viewport loses its height.
+    // Wait for `useVisualViewportInset`'s rAF-coalesced listener to register it.
     await page.keyboard.type('soft')
     await page.setViewportSize({ width: size.width, height: size.height - 300 })
+    await expect(page.getByTestId('tab-bar')).toBeHidden()
     await page.getByTestId('send-button').tap()
     await expect(editor).toHaveText('')
     await expect(editor).not.toBeFocused()
@@ -435,7 +558,9 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
 
     // With the viewport shortened -- Chromium's model of a keyboard under
     // `interactive-widget=resizes-content` -- the same tap gives the screen back.
+    // Wait for `useVisualViewportInset`'s rAF-coalesced listener to register it.
     await page.setViewportSize({ width: size.width, height: size.height - 300 })
+    await expect(page.getByTestId('tab-bar')).toBeHidden()
     await expect(editor).toBeFocused()
 
     // A DRAG past the slop is a scroll, not a tap: the caret survives it, or
@@ -476,6 +601,81 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
     // Both published names reach the layout, the shift with its sign intact.
     expect(measured.keyboardUp.height).toBe('321px')
     expect(measured.keyboardUp.transform).toBe('matrix(1, 0, 0, 1, 0, 17)')
+  })
+
+  // Opening a terminal on mobile must prime the soft keyboard synchronously
+  // during the user gesture and hand focus into xterm once mounted. Tapping
+  // terminal content then toggles the soft keyboard even though xterm's touch
+  // Gesture suppresses compatibility mousedown events on `.xterm-screen`.
+  test('opening a terminal primes the soft keyboard and tapping terminal content toggles it', async ({ page, authenticatedWorkspace }) => {
+    const size = page.viewportSize()!
+    const bar = page.getByTestId('tab-bar')
+
+    await page.evaluate(() => {
+      const log: string[] = []
+      ;(window as unknown as Record<string, unknown>).__e2eTerminalFocusLog = log
+      document.addEventListener('focusin', (event) => {
+        const target = event.target
+        if (!(target instanceof HTMLElement))
+          return
+        if (target.hasAttribute('data-soft-keyboard-bridge'))
+          log.push('bridge')
+        else if (target.classList.contains('xterm-helper-textarea'))
+          log.push('xterm')
+      }, true)
+    })
+
+    // Open a terminal from the mobile "+" menu via a real tap.
+    await page.getByTestId('collapsed-new-tab-button').tap()
+    const shellItem = page.locator('menu[popover]:visible button:has(code)').first()
+    await expect(shellItem).toBeVisible()
+    await shellItem.tap()
+
+    const xterm = activeXterm(page)
+    await expect(xterm).toBeVisible()
+    const helper = xterm.locator('textarea.xterm-helper-textarea')
+    await expect(helper).toBeFocused()
+
+    // The focus bridge captured the synchronous tap gesture and handed focus
+    // off into xterm's helper textarea once mounted.
+    const focusLog = await page.evaluate(
+      () => (window as unknown as Record<string, unknown>).__e2eTerminalFocusLog as string[],
+    )
+    expect(focusLog).toContain('bridge')
+    expect(focusLog[focusLog.length - 1]).toBe('xterm')
+
+    // Model the soft keyboard appearing: viewport loses height, tab bar hides.
+    await page.setViewportSize({ width: size.width, height: size.height - 300 })
+    await expect(bar).toBeHidden()
+    await expect(helper).toBeFocused()
+
+    // First real touch tap on terminal content dismisses the soft keyboard.
+    const screen = xterm.locator('.xterm-screen')
+    const screenBox = (await screen.boundingBox())!
+    const center = { x: screenBox.x + screenBox.width / 2, y: screenBox.y + screenBox.height / 2 }
+    await touchTap(page, center)
+    await expect(helper).not.toBeFocused()
+
+    // Model the keyboard hiding; the tab bar returns.
+    await page.setViewportSize(size)
+    await expect(bar).toBeVisible()
+
+    // A vertical touch scroll over terminal content must not pop the keyboard up.
+    const fullScreenBox = (await screen.boundingBox())!
+    const scrollCenter = {
+      x: fullScreenBox.x + fullScreenBox.width / 2,
+      y: fullScreenBox.y + fullScreenBox.height / 2,
+    }
+    await touchSwipe(page, {
+      from: { x: scrollCenter.x, y: scrollCenter.y + 40 },
+      to: { x: scrollCenter.x, y: scrollCenter.y - 40 },
+    })
+    await expect(helper).not.toBeFocused()
+
+    // Second real touch tap on terminal content focuses xterm again to bring
+    // the soft keyboard back up, despite xterm's Gesture preventing mousedown.
+    await touchTap(page, scrollCenter)
+    await expect(helper).toBeFocused()
   })
 })
 
@@ -549,5 +749,43 @@ test.describe('tablet touch (desktop layout)', () => {
     // Beta, from any starting order. Polled: the reorder lands when the
     // store confirms it, which can be after the lift.
     await expectRowBefore(tabs, 'Beta', 'Alpha')
+  })
+
+  test('hides inactive tab close buttons and enlarges the active tab close button on coarse pointers', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    await openTwoAgentTabs(leapmuxServer, authenticatedWorkspace.workspaceId)
+
+    await expect(page.getByTestId('tab-list')).toBeVisible()
+    const tabs = page.locator('[data-testid="tab"]')
+    const alphaTab = tabs.filter({ hasText: 'Alpha' })
+    const betaTab = tabs.filter({ hasText: 'Beta' })
+    await expect(alphaTab).toBeVisible()
+    await expect(betaTab).toBeVisible()
+
+    // Select Alpha explicitly so we know which tab is active and which is inactive.
+    await alphaTab.tap()
+    await expect(alphaTab).toHaveAttribute('aria-selected', 'true')
+    await expect(betaTab).toHaveAttribute('aria-selected', 'false')
+
+    const alphaClose = alphaTab.locator('[data-testid="tab-close"]')
+    const betaClose = betaTab.locator('[data-testid="tab-close"]')
+    await expect(alphaClose).toBeVisible()
+    await expect(betaClose).toBeHidden()
+
+    const alphaCloseBox = (await alphaClose.boundingBox())!
+    expect(alphaCloseBox.width).toBeGreaterThanOrEqual(28)
+    expect(alphaCloseBox.height).toBeGreaterThanOrEqual(28)
+
+    // Switching to Beta reveals Beta's close button and hides Alpha's.
+    await betaTab.tap()
+    await expect(betaTab).toHaveAttribute('aria-selected', 'true')
+    await expect(betaClose).toBeVisible()
+    await expect(alphaClose).toBeHidden()
+
+    // Desktop CustomTitlebar menu and sidebar toggles share the same vertical center.
+    const menuCenter = await verticalCenterY(appMenuTrigger(page).locator('svg'))
+    const leftSidebarCenter = await verticalCenterY(page.getByRole('button', { name: /Toggle left sidebar/ }).locator('svg'))
+    const rightSidebarCenter = await verticalCenterY(page.getByRole('button', { name: /Toggle right sidebar/ }).locator('svg'))
+    expect(Math.abs(menuCenter - leftSidebarCenter)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(menuCenter - rightSidebarCenter)).toBeLessThanOrEqual(0.5)
   })
 })

@@ -64,10 +64,3 @@ export const minimalTitlebarContent = style({
   minHeight: 0,
   overflow: 'auto',
 })
-
-// Optical-balance nudge: Lucide's Menu glyph (three horizontal lines) renders
-// above the visual center that PanelLeft/PanelRight resolve to, so the
-// hamburger looks misaligned next to the sidebar toggles without this shift.
-export const menuTrigger = style({
-  transform: 'translateY(1.5px)',
-})

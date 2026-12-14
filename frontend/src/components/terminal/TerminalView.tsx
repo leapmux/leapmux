@@ -12,6 +12,7 @@ import { createKeyedRows } from '~/lib/keyedRows'
 import { createLogger } from '~/lib/logger'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { isMac } from '~/lib/shortcuts/platform'
+import { claimSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
 import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer } from '~/lib/terminal'
 import { attachTerminalIme } from '~/lib/terminalIme'
 import { themeStore } from '~/lib/themeStore'
@@ -619,9 +620,36 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     if (instance === undefined)
       return
 
+    let handedOff = false
+    const tryClaimSoftKeyboard = () => {
+      if (!tileFocused() || props.tabEditing?.() || !hasPendingSoftKeyboardTransfer())
+        return false
+      // A modal creation dialog makes elements outside it inert while open.
+      if (ref?.closest('dialog[open]') === null && document.querySelector('dialog[open]') !== null)
+        return false
+      handedOff = claimSoftKeyboardTransfer(() => instance.terminal.focus())
+      return handedOff
+    }
+
+    // When a coarse-pointer tap primed the soft keyboard for this terminal,
+    // transfer focus immediately so the mobile browser keeps the keyboard up
+    // instead of dropping it before the next animation frame. If a modal
+    // creation dialog is still tearing down in the same Solid batch, retry in
+    // a microtask right after the batch closes the dialog.
+    if (!tryClaimSoftKeyboard() && tileFocused() && !props.tabEditing?.() && hasPendingSoftKeyboardTransfer()) {
+      let cancelled = false
+      queueMicrotask(() => {
+        if (!cancelled && onScreen())
+          tryClaimSoftKeyboard()
+      })
+      onCleanup(() => {
+        cancelled = true
+      })
+    }
+
     onCleanup(scheduleDeferredFrame(() => {
       // A rename can open after this frame is scheduled. Taking focus would commit it.
-      if (fitAndReportResize(instance) && tileFocused() && !props.tabEditing?.())
+      if (fitAndReportResize(instance) && !handedOff && tileFocused() && !props.tabEditing?.())
         instance.terminal.focus()
     }))
   }))

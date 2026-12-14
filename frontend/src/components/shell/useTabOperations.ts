@@ -34,6 +34,7 @@ import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { planTabClose } from '~/lib/crdt/tabHierarchy'
+import { claimSoftKeyboardTransfer, isCoarsePointerDevice, isSoftKeyboardVisible, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { browserTabPayload } from '~/lib/tabPayload'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
@@ -262,11 +263,42 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       })
     }
     else if (tab.type === TabType.TERMINAL) {
-      requestAnimationFrame(() => {
-        if (isTabEditing())
-          return
+      // Focus synchronously inside the tap or click gesture so mobile browsers
+      // raise the soft keyboard immediately when opening a terminal tab. When
+      // the terminal is not mounted yet (for example, a cross-workspace switch),
+      // prime a focus bridge so TerminalContainer can transfer focus once mounted.
+      let focusedSynchronously = false
+      let cancelSoftKeyboard: (() => void) | undefined
+      if (!isTabEditing()) {
         const instance = getTerminalInstance(tab.id)
-        instance?.terminal.focus()
+        const sameWorkspace = !tab.workspaceId || tab.workspaceId === getActiveWorkspaceId()
+        if (sameWorkspace && instance && instance.terminal.element?.isConnected) {
+          if (
+            isCoarsePointerDevice()
+            && !isSoftKeyboardVisible()
+            && instance.terminal.textarea
+            && document.activeElement === instance.terminal.textarea
+          ) {
+            instance.terminal.textarea.blur()
+          }
+          instance.terminal.focus()
+          focusedSynchronously = true
+        }
+        else {
+          cancelSoftKeyboard = primeSoftKeyboardForFocusTransfer()
+        }
+      }
+      requestAnimationFrame(() => {
+        if (isTabEditing()) {
+          cancelSoftKeyboard?.()
+          return
+        }
+        if (!focusedSynchronously) {
+          const instance = getTerminalInstance(tab.id)
+          if (instance && !claimSoftKeyboardTransfer(() => instance.terminal.focus()))
+            instance.terminal.focus()
+        }
+        cancelSoftKeyboard?.()
       })
     }
   }

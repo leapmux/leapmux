@@ -10,6 +10,7 @@ import { PreferencesProvider, usePreferences } from '~/context/PreferencesContex
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
+import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { attachWebgl, darkTerminalTheme, detachWebgl, lightTerminalTheme } from '~/lib/terminal'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
@@ -1765,5 +1766,205 @@ describe('the focused terminal, by id', () => {
 
   it('drops a write for a terminal that is not mounted', () => {
     expect(() => writeToTerminalInstance('gone', '\x05')).not.toThrow()
+  })
+})
+
+describe('TerminalView soft-keyboard focus handoff', () => {
+  function enableCoarsePointer(): () => void {
+    const previous = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia
+    return () => {
+      cancelSoftKeyboardTransfer()
+      window.matchMedia = previous
+    }
+  }
+
+  it('claims a primed soft-keyboard bridge synchronously on mount without double-focusing on the next frame', () => {
+    const restorePointer = enableCoarsePointer()
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      restorePointer()
+      vi.unstubAllGlobals()
+    })
+
+    primeSoftKeyboardForFocusTransfer()
+    expect(hasPendingSoftKeyboardTransfer()).toBe(true)
+
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id: 'mobile-open-sync',
+              type: TabType.TERMINAL as const,
+              workspaceId: 'ws-1',
+              screen: new Uint8Array(),
+            },
+          ]}
+          activeTerminalId="mobile-open-sync"
+          visible
+          tileFocused
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+
+    // Focus transferred synchronously during mount, before any rAF ran.
+    expect(instance.terminal.focus).toHaveBeenCalledOnce()
+    expect(hasPendingSoftKeyboardTransfer()).toBe(false)
+
+    // The deferred frame fits the terminal without focusing a second time.
+    frames.runFrames()
+    expect(instance.fitAddon.fit).toHaveBeenCalled()
+    expect(instance.terminal.focus).toHaveBeenCalledOnce()
+  })
+
+  it('waits until a closing modal dialog exits before claiming the soft-keyboard bridge', async () => {
+    const restorePointer = enableCoarsePointer()
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+    onTestFinished(() => {
+      dialog.remove()
+      restorePointer()
+      vi.unstubAllGlobals()
+    })
+
+    primeSoftKeyboardForFocusTransfer()
+    expect(hasPendingSoftKeyboardTransfer()).toBe(true)
+
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id: 'mobile-open-dialog',
+              type: TabType.TERMINAL as const,
+              workspaceId: 'ws-1',
+              screen: new Uint8Array(),
+            },
+          ]}
+          activeTerminalId="mobile-open-dialog"
+          visible
+          tileFocused
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+
+    // While the modal dialog is still open, focus cannot move outside it yet.
+    expect(instance.terminal.focus).not.toHaveBeenCalled()
+    expect(hasPendingSoftKeyboardTransfer()).toBe(true)
+
+    // Dialog closes in the same batch; the microtask immediately claims focus.
+    dialog.removeAttribute('open')
+    await Promise.resolve()
+    expect(instance.terminal.focus).toHaveBeenCalledOnce()
+    expect(hasPendingSoftKeyboardTransfer()).toBe(false)
+  })
+
+  it('leaves a primed soft-keyboard bridge untouched while a tab rename is open', () => {
+    const restorePointer = enableCoarsePointer()
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      restorePointer()
+      vi.unstubAllGlobals()
+    })
+
+    primeSoftKeyboardForFocusTransfer()
+
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id: 'mobile-open-rename',
+              type: TabType.TERMINAL as const,
+              workspaceId: 'ws-1',
+              screen: new Uint8Array(),
+            },
+          ]}
+          activeTerminalId="mobile-open-rename"
+          visible
+          tileFocused
+          tabEditing={() => true}
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+
+    expect(instance.terminal.focus).not.toHaveBeenCalled()
+    expect(hasPendingSoftKeyboardTransfer()).toBe(true)
+  })
+
+  it('leaves a primed soft-keyboard bridge untouched when the enclosing tile is not focused', () => {
+    const restorePointer = enableCoarsePointer()
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      restorePointer()
+      vi.unstubAllGlobals()
+    })
+
+    primeSoftKeyboardForFocusTransfer()
+
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id: 'mobile-open-unfocused-tile',
+              type: TabType.TERMINAL as const,
+              workspaceId: 'ws-1',
+              screen: new Uint8Array(),
+            },
+          ]}
+          activeTerminalId="mobile-open-unfocused-tile"
+          visible
+          tileFocused={false}
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+
+    expect(instance.terminal.focus).not.toHaveBeenCalled()
+    expect(hasPendingSoftKeyboardTransfer()).toBe(true)
   })
 })

@@ -1605,6 +1605,8 @@ export const AppShell: Component = () => {
     tabOps.handleTabSelect(tab)
     if (tab.workspaceId !== workspace.activeWorkspaceId())
       handleSelectWorkspace(tab.workspaceId)
+    else if (isMobileLayout())
+      closeMobileOverlay()
   }
 
   const [artifactLinkFailure, setArtifactLinkFailure] = createSignal(false)
@@ -2371,8 +2373,11 @@ export const AppShell: Component = () => {
       // switch focus side effects. Sidebar tabs come straight from the
       // store, so a missing lookup means the tab raced a close — bail.
       const tab = tabView.get(tabKey({ type: type as TabType, id }))
-      if (tab)
+      if (tab) {
         tabOps.handleTabSelect(tab)
+        if (isMobileLayout())
+          closeMobileOverlay()
+      }
     },
     tabItemOps: {
       onClose: tabOps.handleTabClose,

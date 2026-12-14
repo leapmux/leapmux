@@ -360,3 +360,129 @@ describe('StringListControl busy state', () => {
     expect(onChange).toHaveBeenLastCalledWith(['Inter', 'Hack'])
   })
 })
+
+describe('StringListControl touch action buttons', () => {
+  it('moves items up and down and disables boundary buttons', () => {
+    const onChange = vi.fn()
+    render(() => (
+      <StringListControl value={['Inter', 'Roboto', 'Hack']} addLabel="Add font" ariaLabel="Fonts" onChange={onChange} />
+    ))
+
+    const moveUpButtons = screen.getAllByRole('button', { name: 'Move up' }) as HTMLButtonElement[]
+    const moveDownButtons = screen.getAllByRole('button', { name: 'Move down' }) as HTMLButtonElement[]
+
+    expect(moveUpButtons[0]!.disabled).toBe(true)
+    expect(moveUpButtons[1]!.disabled).toBe(false)
+    expect(moveUpButtons[2]!.disabled).toBe(false)
+
+    expect(moveDownButtons[0]!.disabled).toBe(false)
+    expect(moveDownButtons[1]!.disabled).toBe(false)
+    expect(moveDownButtons[2]!.disabled).toBe(true)
+
+    fireEvent.click(moveUpButtons[1]!)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenLastCalledWith(['Roboto', 'Inter', 'Hack'])
+
+    fireEvent.click(moveDownButtons[1]!)
+    expect(onChange).toHaveBeenCalledTimes(2)
+    expect(onChange).toHaveBeenLastCalledWith(['Inter', 'Hack', 'Roboto'])
+  })
+
+  it('disables both move buttons for a single-item list', () => {
+    const onChange = vi.fn()
+    render(() => (
+      <StringListControl value={['Inter']} addLabel="Add font" ariaLabel="Fonts" onChange={onChange} />
+    ))
+
+    const moveUp = screen.getByRole('button', { name: 'Move up' }) as HTMLButtonElement
+    const moveDown = screen.getByRole('button', { name: 'Move down' }) as HTMLButtonElement
+    expect(moveUp.disabled).toBe(true)
+    expect(moveDown.disabled).toBe(true)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('starts inline editing from the Edit button and hides row edit/move actions while editing', () => {
+    const onChange = vi.fn()
+    render(() => (
+      <StringListControl value={['Inter', 'Roboto']} addLabel="Add font" ariaLabel="Fonts" onChange={onChange} />
+    ))
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!)
+
+    const editor = screen.getByLabelText('Rename Fonts') as HTMLInputElement
+    expect(editor.value).toBe('Inter')
+    // Only the non-editing row keeps its Edit / Move buttons visible while row 0 is editing.
+    expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Move up' })).toHaveLength(1)
+
+    fireEvent.input(editor, {
+      target: { value: 'IBM Plex Sans' },
+    })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+
+    expect(onChange).toHaveBeenCalledWith(['IBM Plex Sans', 'Roboto'])
+    expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(2)
+  })
+
+  it('cancels an active inline edit when moving or removing another row', () => {
+    const onChange = vi.fn()
+    const { unmount } = render(() => (
+      <StringListControl value={['Inter', 'Roboto']} addLabel="Add font" ariaLabel="Fonts" onChange={onChange} />
+    ))
+
+    // Start editing row 0 with an invalid blank draft so blur alone keeps editingIndex open.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!)
+    const editor = screen.getByLabelText('Rename Fonts') as HTMLInputElement
+    fireEvent.input(editor, {
+      target: { value: '   ' },
+    })
+    fireEvent.blur(editor)
+    expect(screen.getByText(/must not be empty/i)).toBeTruthy()
+
+    // Moving row 1 up clears the failed edit instead of leaving row 0 stuck in edit mode.
+    fireEvent.click(screen.getByRole('button', { name: 'Move up' }))
+    expect(onChange).toHaveBeenCalledWith(['Roboto', 'Inter'])
+    expect(screen.queryByLabelText('Rename Fonts')).toBeNull()
+    expect(screen.queryByText(/must not be empty/i)).toBeNull()
+    unmount()
+
+    const onRemove = vi.fn()
+    render(() => (
+      <StringListControl value={['Inter', 'Roboto']} addLabel="Add font" ariaLabel="Fonts" onChange={onRemove} />
+    ))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!)
+    const removeEditor = screen.getByLabelText('Rename Fonts') as HTMLInputElement
+    fireEvent.input(removeEditor, {
+      target: { value: '   ' },
+    })
+    fireEvent.blur(removeEditor)
+    expect(screen.getByText(/must not be empty/i)).toBeTruthy()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[1]!)
+    expect(onRemove).toHaveBeenCalledWith(['Inter'])
+    expect(screen.queryByLabelText('Rename Fonts')).toBeNull()
+    expect(screen.queryByText(/must not be empty/i)).toBeNull()
+  })
+
+  it('updates row order and boundary disable state immediately during an async move', async () => {
+    const pending = deferred<void>()
+    const onChange = vi.fn(() => pending.promise)
+    render(() => (
+      <StringListControl value={['Inter', 'Roboto']} addLabel="Add font" ariaLabel="Fonts" onChange={onChange} />
+    ))
+
+    const moveUpButtons = () => screen.getAllByRole('button', { name: 'Move up' }) as HTMLButtonElement[]
+    const moveDownButtons = () => screen.getAllByRole('button', { name: 'Move down' }) as HTMLButtonElement[]
+
+    fireEvent.click(moveUpButtons()[1]!)
+    expect(onChange).toHaveBeenCalledWith(['Roboto', 'Inter'])
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /^Rename / }).map(el => el.textContent)).toEqual(['Roboto', 'Inter'])
+    })
+    expect(moveUpButtons()[0]!.disabled).toBe(true)
+    expect(moveDownButtons()[1]!.disabled).toBe(true)
+
+    pending.resolve()
+  })
+})

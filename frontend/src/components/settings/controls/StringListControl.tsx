@@ -1,5 +1,10 @@
 import type { Component } from 'solid-js'
+import ArrowDown from 'lucide-solid/icons/arrow-down'
+import ArrowUp from 'lucide-solid/icons/arrow-up'
+import Pencil from 'lucide-solid/icons/pencil'
+import X from 'lucide-solid/icons/x'
 import { createSignal, For, Show } from 'solid-js'
+import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createKeyedSeq } from '~/lib/keyedSeq'
 import { sanitizeName } from '~/lib/validate'
@@ -31,9 +36,10 @@ export interface StringListControlProps {
 }
 
 /**
- * An ordered list of names the user can reorder (drag, or Alt with the arrow
- * keys), rename inline (double-click, or Enter), add, and remove — the
- * font-stack editor, generalized from the old FontSettings component.
+ * An ordered list of names the user can reorder (drag, Alt with the arrow
+ * keys, or the row's move buttons), rename inline (double-click, Enter, or
+ * the row's Edit button), add, and remove — the font-stack editor, generalized
+ * from the old FontSettings component.
  * Validation applies the same `sanitizeName` rule the account RPC enforces,
  * so a name the hub would refuse never leaves the control. The hub REFUSES a
  * name that is not already sanitized rather than stripping it, so the two
@@ -119,14 +125,21 @@ export const StringListControl: Component<StringListControlProps> = (props) => {
     setMessage(null)
   }
 
+  const cancelEdit = () => {
+    setEditingIndex(null)
+    setEditingError(null)
+  }
+
   const remove = (index: number) => {
+    if (editingIndex() !== null)
+      cancelEdit()
     write(currentValue().filter((_, i) => i !== index))
   }
 
   /**
    * Move the entry at `from` to `to`, or do nothing when either index sits
-   * outside the list. The drop handler and the Alt+Arrow handler share it,
-   * so a mouse reorder and a keyboard reorder produce the same list.
+   * outside the list. The drop handler, Alt+Arrow handler, and row move
+   * buttons share it so every reorder path produces the same list.
    */
   const moveItem = (from: number, to: number) => {
     const items = [
@@ -134,6 +147,8 @@ export const StringListControl: Component<StringListControlProps> = (props) => {
     ]
     if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length)
       return
+    if (editingIndex() !== null)
+      cancelEdit()
     // The bound above puts `from` inside the list, so splice returns one entry; `?? ''` is the type-level guard alone.
     const [moved] = items.splice(from, 1)
     items.splice(to, 0, moved ?? '')
@@ -183,11 +198,6 @@ export const StringListControl: Component<StringListControlProps> = (props) => {
       next[index] = value
       write(next)
     }
-    setEditingIndex(null)
-    setEditingError(null)
-  }
-
-  const cancelEdit = () => {
     setEditingIndex(null)
     setEditingError(null)
   }
@@ -295,14 +305,40 @@ export const StringListControl: Component<StringListControlProps> = (props) => {
                     </Show>
                   </div>
                 </Show>
-                <Tooltip text="Remove" ariaLabel>
-                  <button
+                <div class={styles.itemActions}>
+                  <Show when={editingIndex() !== i()}>
+                    <IconButton
+                      icon={ArrowUp}
+                      class={styles.actionButton}
+                      title="Move up"
+                      state={i() === 0
+                        ? IconButtonState.Disabled
+                        : IconButtonState.Enabled}
+                      onClick={() => moveItem(i(), i() - 1)}
+                    />
+                    <IconButton
+                      icon={ArrowDown}
+                      class={styles.actionButton}
+                      title="Move down"
+                      state={i() === currentValue().length - 1
+                        ? IconButtonState.Disabled
+                        : IconButtonState.Enabled}
+                      onClick={() => moveItem(i(), i() + 1)}
+                    />
+                    <IconButton
+                      icon={Pencil}
+                      class={styles.actionButton}
+                      title="Edit"
+                      onClick={() => startEdit(i(), item)}
+                    />
+                  </Show>
+                  <IconButton
+                    icon={X}
                     class={styles.removeButton}
+                    title="Remove"
                     onClick={() => remove(i())}
-                  >
-                    &#xd7;
-                  </button>
-                </Tooltip>
+                  />
+                </div>
               </div>
             )}
           </For>

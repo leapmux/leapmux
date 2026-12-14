@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
 
 export const list = style({
@@ -9,27 +9,33 @@ export const list = style({
 })
 
 export const row = style({
-  position: 'relative',
-  display: 'grid',
-  gridTemplateColumns: 'auto minmax(0, 1fr) auto',
-  gridTemplateRows: 'auto auto',
-  columnGap: 'var(--space-2)',
-  padding: 'var(--space-1) var(--space-2)',
-  margin: '0 var(--space-1)',
-  borderRadius: 'var(--radius-small)',
-  cursor: 'pointer',
-  minWidth: 0,
-  textAlign: 'left',
-  background: 'transparent',
-  border: 'none',
-  color: 'var(--foreground)',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--card)',
-    },
+  'position': 'relative',
+  'display': 'grid',
+  'gridTemplateColumns': 'auto minmax(0, 1fr) auto',
+  'gridTemplateRows': 'auto auto',
+  'columnGap': 'var(--space-2)',
+  'padding': 'var(--space-1) var(--space-2)',
+  'margin': '0 var(--space-1)',
+  'borderRadius': 'var(--radius-small)',
+  'cursor': 'pointer',
+  'minWidth': 0,
+  'textAlign': 'left',
+  'background': 'transparent',
+  'border': 'none',
+  'color': 'var(--foreground)',
+  'selectors': {
     '&:focus-visible': {
       outline: '2px solid var(--primary)',
       outlineOffset: '-2px',
+    },
+  },
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        '&:hover': {
+          backgroundColor: 'var(--card)',
+        },
+      },
     },
   },
 })
@@ -78,33 +84,60 @@ export const subtitle = style([
 ])
 
 export const dismissAction = style({
-  gridColumn: 3,
-  gridRow: '1 / -1',
-  alignSelf: 'center',
-  opacity: 0,
-  selectors: {
-    [`${row}:hover &, ${row}:focus-within &`]: {
+  'gridColumn': 3,
+  'gridRow': '1 / -1',
+  'alignSelf': 'center',
+  'opacity': 0,
+  'selectors': {
+    [`${row}:focus-within &`]: {
+      opacity: 1,
+    },
+  },
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        [`${row}:hover &`]: {
+          opacity: 1,
+        },
+      },
+    },
+    // Always show the dismiss button on coarse pointers so it is discoverable
+    // and never acts as an invisible tap target on the row's trailing edge.
+    '(pointer: coarse)': {
       opacity: 1,
     },
   },
 })
 
+globalStyle(`${dismissAction} button`, {
+  '@media': {
+    '(pointer: coarse)': {
+      width: '32px',
+      height: '32px',
+    },
+  },
+})
+
 export const showMoreButton = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  margin: 'var(--space-1) var(--space-2) 0',
-  padding: 'var(--space-1) var(--space-2)',
-  borderRadius: 'var(--radius-small)',
-  border: 'none',
-  background: 'transparent',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--card)',
-      color: 'var(--foreground)',
+  'display': 'flex',
+  'alignItems': 'center',
+  'justifyContent': 'center',
+  'margin': 'var(--space-1) var(--space-2) 0',
+  'padding': 'var(--space-1) var(--space-2)',
+  'borderRadius': 'var(--radius-small)',
+  'border': 'none',
+  'background': 'transparent',
+  'color': 'var(--muted-foreground)',
+  'fontSize': 'var(--text-8)',
+  'cursor': 'pointer',
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        '&:hover': {
+          backgroundColor: 'var(--card)',
+          color: 'var(--foreground)',
+        },
+      },
     },
   },
 })
