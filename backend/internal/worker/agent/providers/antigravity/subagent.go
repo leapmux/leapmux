@@ -832,7 +832,7 @@ func (state *cascadeState) retireLocked() context.CancelFunc {
 		state.retireAtIdle = false
 		return nil
 	}
-	if state.turnPhase != cascadeTurnIdle || state.sendInFlight || len(state.controls) > 0 || len(state.background) > 0 {
+	if state.turnPhase != cascadeTurnIdle || state.sendInFlight || len(state.controls) > 0 || len(state.background) > 0 || state.wakeupPending {
 		state.retireAtIdle = true
 		return nil
 	}
@@ -908,7 +908,7 @@ func (a *Agent) linkPendingChildSpans(parent *cascadeState) {
 	}
 }
 
-func (a *Agent) applyBackgroundTasks(state *cascadeState, patch *backgroundTasksPatch, firstOnAttempt bool) error {
+func (a *Agent) applyBackgroundTasksPatch(state *cascadeState, patch *backgroundTasksPatch, firstOnAttempt bool) []backgroundTask {
 	if patch == nil && !firstOnAttempt {
 		return nil
 	}
@@ -959,14 +959,31 @@ func (a *Agent) applyBackgroundTasks(state *cascadeState, patch *backgroundTasks
 	publish := make([]backgroundTask, 0, len(slots))
 	for _, task := range slots {
 		current[task.rowKey] = task
+		delete(state.unknownOutcomeBackground, task.rowKey)
 		publish = append(publish, task)
 	}
 	state.background = current
 	var removed []backgroundTask
+	removedKeys := make(map[string]struct{})
 	for _, task := range previous {
 		if _, keeps := current[task.rowKey]; !keeps {
 			state.closingBackground[task.rowKey] = task
 			removed = append(removed, task)
+			removedKeys[task.rowKey] = struct{}{}
+		}
+	}
+	if firstOnAttempt {
+		// Reconcile any removed tasks left in closingBackground after an earlier
+		// frame returned a step-persistence error before finishRemovedBackgroundTasks.
+		for key, task := range state.closingBackground {
+			if _, keeps := current[key]; keeps {
+				delete(state.closingBackground, key)
+				continue
+			}
+			if _, listed := removedKeys[key]; !listed {
+				removed = append(removed, task)
+				removedKeys[key] = struct{}{}
+			}
 		}
 	}
 	a.Mu.Unlock()
@@ -980,7 +997,7 @@ func (a *Agent) applyBackgroundTasks(state *cascadeState, patch *backgroundTasks
 			return nil
 		}
 	}
-	return a.finishRemovedBackgroundTasks(state, removed)
+	return removed
 }
 
 // upsert returns the running registry row of a background task of the cascade
@@ -1003,27 +1020,39 @@ func (task backgroundTask) upsert(cascadeID string) bgtask.Upsert {
 }
 
 func (a *Agent) finishRemovedBackgroundTasks(state *cascadeState, tasks []backgroundTask) error {
+	if len(tasks) == 0 {
+		return nil
+	}
 	a.Mu.Lock()
 	if !a.cascadeCurrentLocked(state) || state.closed {
 		a.Mu.Unlock()
 		return nil
 	}
 	ctx := a.streamCtx
+	remaining := make([]backgroundTask, 0, len(tasks))
 	minimum := -1
 	for _, task := range tasks {
+		if current, pending := state.closingBackground[task.rowKey]; !pending || current != task {
+			// Step completion in the same frame already closed or deferred this task.
+			continue
+		}
+		remaining = append(remaining, task)
 		record := state.steps[task.stepIndex]
 		if record != nil && isOpenStepStatus(record.status) && (minimum < 0 || task.stepIndex < minimum) {
 			minimum = task.stepIndex
 		}
 	}
 	a.Mu.Unlock()
+	if len(remaining) == 0 {
+		return nil
+	}
 	var steps []json.RawMessage
 	var readErr error
 	if minimum >= 0 {
 		steps, readErr = a.rpc.steps(ctx, state.id, minimum)
 	}
 	var persistErr error
-	for _, task := range tasks {
+	for _, task := range remaining {
 		if !a.acceptsCascadeUpdate(state) {
 			return nil
 		}
@@ -1043,7 +1072,13 @@ func (a *Agent) finishRemovedBackgroundTasks(state *cascadeState, tasks []backgr
 		if err != nil || isOpenStepStatus(step.Status) {
 			a.queueBackgroundTaskCloses(state, []backgroundTask{task}, bgtask.StatusEndedWithUnknownOutcome)
 		} else {
-			a.finishBackgroundStep(state, task, step)
+			a.Mu.Lock()
+			current, stillPending := state.closingBackground[task.rowKey]
+			stillPending = stillPending && current == task
+			a.Mu.Unlock()
+			if stillPending {
+				a.finishBackgroundStep(state, task, step)
+			}
 		}
 	}
 	return persistErr
@@ -1073,11 +1108,29 @@ func backgroundTaskCoversStepLocked(state *cascadeState, index int) bool {
 
 func (a *Agent) backgroundForStep(state *cascadeState, index int) []backgroundTask {
 	a.Mu.Lock()
+	var seen map[string]struct{}
 	var tasks []backgroundTask
-	for _, task := range state.background {
-		if task.stepIndex == index {
-			tasks = append(tasks, task)
+	add := func(task backgroundTask) {
+		if task.stepIndex != index {
+			return
 		}
+		if seen == nil {
+			seen = make(map[string]struct{})
+		}
+		if _, ok := seen[task.rowKey]; ok {
+			return
+		}
+		seen[task.rowKey] = struct{}{}
+		tasks = append(tasks, task)
+	}
+	for _, task := range state.background {
+		add(task)
+	}
+	for _, task := range state.closingBackground {
+		add(task)
+	}
+	for _, task := range state.unknownOutcomeBackground {
+		add(task)
 	}
 	a.Mu.Unlock()
 	sort.Slice(tasks, func(left, right int) bool {
@@ -1108,11 +1161,15 @@ func (a *Agent) closeBackgroundTasks(state *cascadeState, status bgtask.Status) 
 	}
 	clear(state.background)
 	clear(state.closingBackground)
+	clear(state.unknownOutcomeBackground)
 	tasks := make([]backgroundTask, 0, len(owned))
 	for _, task := range owned {
 		tasks = append(tasks, task)
 	}
 	a.Mu.Unlock()
+	sort.Slice(tasks, func(left, right int) bool {
+		return tasks[left].rowKey < tasks[right].rowKey
+	})
 	a.queueBackgroundTaskCloses(state, tasks, status)
 }
 
@@ -1137,6 +1194,13 @@ func (a *Agent) queueBackgroundTaskCloses(state *cascadeState, tasks []backgroun
 	for _, task := range tasks {
 		if current, ok := state.closingBackground[task.rowKey]; ok && current == task {
 			delete(state.closingBackground, task.rowKey)
+		}
+		if status == bgtask.StatusEndedWithUnknownOutcome && a.cascadeCurrentLocked(state) && !state.closed {
+			if record := state.steps[task.stepIndex]; record == nil || !record.consumed {
+				state.unknownOutcomeBackground[task.rowKey] = task
+			}
+		} else {
+			delete(state.unknownOutcomeBackground, task.rowKey)
 		}
 	}
 	a.Mu.Unlock()

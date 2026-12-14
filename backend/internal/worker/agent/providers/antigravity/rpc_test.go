@@ -33,7 +33,7 @@ func TestAntigravityStartCascade(t *testing.T) {
 				var request map[string]any
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 				assert.Equal(t, map[string]any{
-					"workspaceUris":  []any{"file:///workspace/skill%20files%231"},
+					"workspaceUris":  []any{"file:///workspace/skill%20files%231", "file:///extra/dir%202"},
 					"source":         "CORTEX_TRAJECTORY_SOURCE_CLI",
 					"trajectoryType": "CORTEX_TRAJECTORY_TYPE_CASCADE",
 				}, request)
@@ -41,7 +41,7 @@ func TestAntigravityStartCascade(t *testing.T) {
 				_, _ = io.WriteString(w, scenario.reply)
 			})
 
-			sessionID, err := rpc.startCascade(t.Context(), "/workspace/skill files#1")
+			sessionID, err := rpc.startCascade(t.Context(), []string{"/workspace/skill files#1", "/extra/dir 2"})
 
 			if scenario.wantError == "" {
 				require.NoError(t, err)

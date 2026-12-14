@@ -174,7 +174,7 @@ func (m *Manager) ReconcileProviderTurn(ctx context.Context, agentID string, adm
 	defer lease.Release()
 	c := m.coordinator(agentID)
 	c.mu.Lock()
-	snapshot, changed, err := m.store.setTurnState(ctx, agentID, state.Active, state.Steerable, c.steerPolicy.RowAtEcho && !c.steerPolicy.SurvivesTurnEnd)
+	snapshot, changed, err := m.store.setTurnState(ctx, agentID, state, c.steerPolicy.RowAtEcho && !c.steerPolicy.SurvivesTurnEnd)
 	if err == nil && changed {
 		m.enqueueSnapshotLocked(c, snapshot)
 	}

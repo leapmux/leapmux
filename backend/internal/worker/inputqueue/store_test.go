@@ -4608,3 +4608,64 @@ func readMessageSpanLines(t *testing.T, database *sql.DB, messageID string) stri
 	require.NoError(t, database.QueryRowContext(t.Context(), `SELECT span_lines FROM messages WHERE id = ?`, messageID).Scan(&spanLines))
 	return spanLines
 }
+
+func TestStoreWakeupPendingHoldsQueueAcrossIdleAndClearsAtomically(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, store := newStoreFixture(t)
+
+	_, err := store.Enqueue(ctx, NewItem{
+		ID: "in-1", AgentID: "agent-1",
+		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "queued follow-up",
+	})
+	require.NoError(t, err)
+	insertBackgroundTaskRow(t, database, "agent-1", "shell-1", 1,
+		leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SHELL, bgtask.RoleTaskOutcome, "", "", bgtask.StatusRunning)
+
+	// Turn 1 ends with WakeupPending=true while the background shell runs.
+	snap, changed, err := store.setTurnState(ctx, "agent-1", agent.TurnState{Active: false, WakeupPending: true}, false)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.False(t, snap.ActiveTurn)
+	assert.True(t, snap.ActiveBackgroundWork)
+	require.Len(t, snap.Items, 1)
+	assert.False(t, snap.Items[0].DispatchesNow)
+
+	// Closing the SQLite background task while WakeupPending is still true keeps
+	// ActiveBackgroundWork true and holds automatic dispatch.
+	_, err = database.ExecContext(ctx, `UPDATE agent_background_tasks SET status = ? WHERE owner_agent_id = 'agent-1' AND row_key = 'shell-1'`,
+		leapmuxv1.BackgroundTaskStatus(bgtask.StatusSucceeded))
+	require.NoError(t, err)
+	refreshed, revBumped, err := store.RefreshForBackgroundWork(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.False(t, revBumped, "WakeupPending still holds ActiveBackgroundWork true")
+	assert.True(t, refreshed.ActiveBackgroundWork)
+	assert.False(t, refreshed.Items[0].DispatchesNow)
+
+	// Reactive wakeup atomically replaces WakeupPending with ActiveTurn=true.
+	woke, changed, err := store.setTurnState(ctx, "agent-1", agent.TurnState{Active: true, Steerable: true}, false)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.True(t, woke.ActiveTurn)
+	assert.False(t, woke.ActiveBackgroundWork)
+	assert.False(t, store.ephemeralForTest("agent-1").wakeupPending)
+
+	// Re-entering WakeupPending=true and then clearing to false releases dispatch.
+	_, _, err = store.setTurnState(ctx, "agent-1", agent.TurnState{Active: false, WakeupPending: true}, false)
+	require.NoError(t, err)
+	released, changed, err := store.setTurnState(ctx, "agent-1", agent.TurnState{Active: false, WakeupPending: false}, false)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.False(t, released.ActiveTurn)
+	assert.False(t, released.ActiveBackgroundWork)
+	assert.True(t, released.Items[0].DispatchesNow)
+
+	// Process exit (AbandonUnownedTurn) clears WakeupPending.
+	_, _, err = store.setTurnState(ctx, "agent-1", agent.TurnState{Active: false, WakeupPending: true}, false)
+	require.NoError(t, err)
+	abandoned, changed, err := store.AbandonUnownedTurn(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.False(t, abandoned.ActiveBackgroundWork)
+	assert.False(t, store.ephemeralForTest("agent-1").wakeupPending)
+}

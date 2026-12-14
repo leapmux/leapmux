@@ -16,7 +16,7 @@ import (
 func TestAntigravityTurnFrames(t *testing.T) {
 	agenttest.AssertTurnFrames(t, []agenttest.TurnFrameCase{
 		{Name: "running", Line: `{"status":"CASCADE_RUN_STATUS_RUNNING"}`, Moves: true},
-		{Name: "idle", Line: `{"status":"CASCADE_RUN_STATUS_IDLE"}`},
+		{Name: "idle", Line: `{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}`},
 		{Name: "busy", Line: `{"status":"CASCADE_RUN_STATUS_BUSY"}`, Moves: true},
 	}, func(t *testing.T, tc agenttest.TurnFrameCase) []bool {
 		a, sink := testAgent(t)
@@ -79,7 +79,7 @@ func TestAntigravityCumulativePlannerText(t *testing.T) {
 		_ = index
 	}
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{plannerStep(contracts.AntigravityStepStatusDone, "HELLO WORLD")}))
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	require.Len(t, transcriptMessages(sink), 1)
 	var step antigravityStep
 	require.NoError(t, json.Unmarshal(transcriptMessages(sink)[0].Content, &step))
@@ -191,7 +191,7 @@ func TestAntigravityConsumesTextlessPlannerStepsWithoutStoringRows(t *testing.T)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{3}, []json.RawMessage{
 		plannerStep(contracts.AntigravityStepStatusRunning, " \t"),
 	}))
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	rows := sink.Messages()
 	require.Len(t, rows, 1)
 	divider := rows[0]
@@ -222,7 +222,7 @@ func TestAntigravityPlannerWithStructuredModelUsageSplitsScrubsAndCountsTokens(t
 		}
 	}`)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{raw}))
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 
 	messages := transcriptMessages(sink)
 	require.Len(t, messages, 2)
@@ -295,7 +295,7 @@ func TestAntigravityTurnEndCountsCurrentTurnToolsAndUsage(t *testing.T) {
 	})
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{tool}))
 	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning, ContextWindowUsage: &contextWindowUsage{EstimatedTokensUsed: 154, MaxContextTokens: 1000}})
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	messages := sink.Messages()
 	require.NotEmpty(t, messages)
 	turnEnd := messages[len(messages)-1]
@@ -333,7 +333,7 @@ func TestAntigravityErrorThenRetryPublishesNoAgentError(t *testing.T) {
 	update.ExecutionStatus.ModelRequest = &modelRequestStatus{Attempt: 1, MaxAttempts: 9}
 	feedUpdate(t, a, update)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{1}, []json.RawMessage{plannerStep(contracts.AntigravityStepStatusDone, "recovered")}))
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	require.Len(t, sink.PersistedNotifications(), 1)
 	assert.Contains(t, string(sink.PersistedNotifications()[0].Content), "modelRequest")
 	assert.NotContains(t, string(sink.PersistedNotifications()[0].Content), "ERROR_MESSAGE")
@@ -350,7 +350,7 @@ func TestAntigravityFatalModelErrorPublishesShortReason(t *testing.T) {
 	original["diagnostics"] = map[string]any{"futureField": "retained"}
 	errorStep, _ = json.Marshal(original)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{errorStep}))
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	require.Len(t, sink.PersistedNotifications(), 1)
 	assert.Contains(t, string(sink.PersistedNotifications()[0].Content), "boom")
 	var saved map[string]any
@@ -458,7 +458,7 @@ func TestAntigravityBlankPlannerKeepsUnrecoveredError(t *testing.T) {
 	failure := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_ERROR_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","errorMessage":{"error":{"shortError":"Native model failed."}}}`)
 	empty := plannerStep(contracts.AntigravityStepStatusGenerating, "")
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0, 1}, []json.RawMessage{failure, empty}))
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	notices := sink.PersistedNotifications()
 	require.Len(t, notices, 1)
 	assert.Contains(t, string(notices[0].Content), "Native model failed.")
@@ -474,7 +474,7 @@ func TestAntigravityNormalTurnFlushesNonToolStepsAndPreservesOpenToolStepAndTail
 	planner := plannerStep(contracts.AntigravityStepStatusGenerating, "partial answer")
 	cmd := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING","metadata":{"toolCall":{"id":"cmd-1"}},"runCommand":{"command":"sleep 30","combinedOutput":{"full":"live line\n"}}}`)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0, 1}, []json.RawMessage{planner, cmd}))
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 
 	// Non-tool planner step flushed, tool step kept open, live tail preserved, no global ResetProgress.
 	assert.Empty(t, sink.ClosedSpans())
@@ -492,14 +492,14 @@ func TestAntigravityTurnTwoInterruptClosesTurnOneToolStepInSortedOrder(t *testin
 	cmd1 := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING","metadata":{"toolCall":{"id":"cmd-1"}},"runCommand":{"command":"sleep 30"}}`)
 	cmd2 := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING","metadata":{"toolCall":{"id":"cmd-2"}},"runCommand":{"command":"sleep 40"}}`)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{cmd1}))
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	require.Empty(t, sink.ClosedSpans())
 
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{1}, []json.RawMessage{cmd2}))
 	a.Mu.Lock()
 	a.root.interrupted = true
 	a.Mu.Unlock()
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 
 	assert.Equal(t, []string{"cmd-1", "cmd-2"}, sink.ClosedSpans(), "interrupted Turn 2 closes Turn 1 and Turn 2 tool steps in ascending step index order")
 	assert.Contains(t, sink.TurnLifecycle(), "reset_spans")

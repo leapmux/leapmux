@@ -449,7 +449,7 @@ func TestAntigravityControlPublicationEndsWithTheTurn(t *testing.T) {
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{waitingInteractionStep("question")}))
 	require.Equal(t, 1, sink.PublishedControlCount())
 	request := sink.LastPublishedControl()
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	assert.Equal(t, []string{request.RequestID}, sink.CanceledControls())
 	sink.mu.Lock()
 	assert.Empty(t, sink.active)

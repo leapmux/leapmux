@@ -276,7 +276,7 @@ func (a *Agent) ClearContext() (string, error) {
 		}
 		a.Mu.Unlock()
 	}()
-	newID, err := a.rpc.startCascade(a.Context(), a.workingDir)
+	newID, err := a.rpc.startCascade(a.Context(), a.workspaces)
 	if err != nil {
 		return "", err
 	}
@@ -434,7 +434,7 @@ func (a *Agent) finishCascadeOutput(state *cascadeState, completion agent.Messag
 	active := a.cascadeInstalledLocked(state) && state.turnPhase == cascadeTurnActive
 	a.Mu.Unlock()
 	if active {
-		if err := a.endTurnWithTeardown(state, completion, true); err != nil {
+		if err := a.endTurnWithTeardown(state, completion, true, false); err != nil {
 			a.finishInputReplies(state, false, completion)
 			return err
 		}
@@ -448,6 +448,16 @@ func (a *Agent) finishCascadeOutput(state *cascadeState, completion agent.Messag
 	}
 	a.finishInputReplies(state, false, completion)
 	providerkit.ResetSpansAndProgress(state.sink)
+	a.Mu.Lock()
+	clearWakeup := a.cascadeInstalledLocked(state) && state.wakeupPending
+	if clearWakeup {
+		state.wakeupPending = false
+	}
+	seq := a.NextTurnSeq()
+	a.Mu.Unlock()
+	if clearWakeup {
+		providerkit.PublishTurnStateTo(state.sink, agent.TurnState{}, seq)
+	}
 	return nil
 }
 
@@ -525,7 +535,7 @@ func (a *Agent) interruptCascade(state *cascadeState, stop agent.StopContext, ca
 		}
 		a.Mu.Lock()
 		stillIdle = a.cascadeCurrentLocked(state) && !state.closed && state.turnPhase == cascadeTurnIdle && !state.sendInFlight
-		hasBackground := len(state.background) > 0
+		hasBackground := len(state.background) > 0 || state.wakeupPending
 		a.Mu.Unlock()
 		if !stillIdle {
 			return nil

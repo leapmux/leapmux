@@ -145,7 +145,7 @@ func TestAntigravitySendChildRevivesRowOnNativeTurn(t *testing.T) {
 		_, _ = w.Write([]byte(`{}`))
 	})
 	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning}, false))
-	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 	require.NoError(t, agenttest.SendChildInput(a, child.id, agent.ChildInput{Content: "continue"}))
 	row, ok := sink.BackgroundTask(child.id)
 	require.True(t, ok)
@@ -306,7 +306,7 @@ func TestAntigravityPostTurnChildDeltaDoesNotReviveFinishedRow(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, sink, child := childLifecycleTestAgent(t)
 			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning}, false))
-			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 			row, ok := sink.BackgroundTask(child.id)
 			require.True(t, ok)
 			require.Equal(t, bgtask.StatusSucceeded, row.Status)
@@ -398,7 +398,7 @@ func TestAntigravityChildOpenStepWithEmptyStatusFlushesOnIdle(t *testing.T) {
 	a, sink, child := childLifecycleTestAgent(t)
 	openStep := plannerStep(contracts.AntigravityStepStatusRunning, "partial child answer")
 	require.NoError(t, a.applyUpdate(child, updateWithSteps("", []int{0}, []json.RawMessage{openStep}), false))
-	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true}, false))
 
 	messages := transcriptMessages(sink.Child(child.childAgentID))
 	require.Len(t, messages, 1, "open step added during empty-status update must flush when cascade turns idle")

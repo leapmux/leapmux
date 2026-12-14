@@ -43,7 +43,7 @@ func TestAntigravityFailedChildStreamCanReopenAndStop(t *testing.T) {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`)))
+			_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}}`)))
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		case languageServerService + "CancelCascadeInvocation":

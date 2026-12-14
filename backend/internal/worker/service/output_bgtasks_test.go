@@ -403,6 +403,38 @@ func TestBgTask_CloseIsIdempotentOnFinishedRow(t *testing.T) {
 	assert.Equal(t, endedAt, rows[0].EndedAt, "ended_at must not change on re-close")
 }
 
+func TestBgTask_CloseRefinesUnknownOutcomeAndPreservesEndedAt(t *testing.T) {
+	t.Parallel()
+
+	sink, _, listRows := setupBgTaskTest(t)
+	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
+		RowKey: "task-1", Kind: bgtask.KindShell, Title: "cmd", Status: bgtask.StatusRunning,
+	}))
+	require.NoError(t, sink.CloseBackgroundTask("task-1", bgtask.StatusEndedWithUnknownOutcome))
+	rows := listRows()
+	require.Len(t, rows, 1)
+	assert.Equal(t, leapmuxv1.BackgroundTaskStatus(bgtask.StatusEndedWithUnknownOutcome), rows[0].Status)
+	endedAt := rows[0].EndedAt
+	require.True(t, endedAt.Valid)
+
+	// Re-closing with unknown outcome again is a no-op.
+	require.NoError(t, sink.CloseBackgroundTask("task-1", bgtask.StatusEndedWithUnknownOutcome))
+
+	// A concrete finished outcome refines StatusEndedWithUnknownOutcome while preserving ended_at.
+	require.NoError(t, sink.CloseBackgroundTask("task-1", bgtask.StatusSucceeded))
+	rows = listRows()
+	require.Len(t, rows, 1)
+	assert.Equal(t, leapmuxv1.BackgroundTaskStatus(bgtask.StatusSucceeded), rows[0].Status)
+	assert.Equal(t, endedAt, rows[0].EndedAt, "refining unknown outcome keeps original ended_at")
+
+	// Once concrete, a later close cannot relabel it.
+	require.NoError(t, sink.CloseBackgroundTask("task-1", bgtask.StatusFailed))
+	rows = listRows()
+	require.Len(t, rows, 1)
+	assert.Equal(t, leapmuxv1.BackgroundTaskStatus(bgtask.StatusSucceeded), rows[0].Status)
+	assert.Equal(t, endedAt, rows[0].EndedAt)
+}
+
 func TestBgTask_CapEvictsOldestFinished(t *testing.T) {
 	t.Parallel()
 

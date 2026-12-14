@@ -71,7 +71,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	resumeID := opts.Session.ResumeID()
 	sessionID := resumeID
 	if sessionID == "" {
-		sessionID, err = a.rpc.startCascade(ctx, a.workingDir)
+		sessionID, err = a.rpc.startCascade(ctx, a.workspaces)
 		if err != nil {
 			return nil, fail("session", err)
 		}
@@ -116,9 +116,14 @@ func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.Prov
 		return nil, autoCapability{}, nil, err
 	}
 	logPath := filepath.Join(directory.Path(), "acp.log")
+	baseArgs := make([]string, 0, 2+len(opts.AdditionalDirs)*2)
+	baseArgs = append(baseArgs, "acp", "--log-file="+logPath)
+	for _, dir := range opts.AdditionalDirs {
+		baseArgs = append(baseArgs, "--add-dir", dir)
+	}
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec,
-		BaseArgs: []string{"acp", "--log-file=" + logPath}, WorkingDir: opts.WorkingDir,
+		BaseArgs: baseArgs, WorkingDir: opts.WorkingDir,
 	})
 	if err != nil {
 		providerkit.RemoveAgentDir("antigravity", opts.AgentID, directory)
@@ -149,9 +154,7 @@ func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.Prov
 		a.model = agent.DefaultModelSentinel
 	}
 	a.effort = opts.Effort()
-	if workspace, err := filepath.EvalSymlinks(opts.WorkingDir); err == nil {
-		a.workspace = workspace
-	}
+	a.workspaces = resolveWorkspaces(opts.WorkingDir, opts.AdditionalDirs)
 	a.streamCtx, a.streamCancel = context.WithCancel(ctx)
 	if err := a.StartCmd(); err != nil {
 		providerkit.RemoveAgentDir("antigravity", opts.AgentID, directory)
@@ -296,4 +299,30 @@ func (a *Agent) pendingStartupCascadeLocked(root *cascadeState) (*cascadeState, 
 		}
 	}
 	return nil, nil
+}
+
+func resolveWorkspaces(workingDir string, additionalDirs []string) []string {
+	roots := make([]string, 0, 1+len(additionalDirs))
+	seen := make(map[string]struct{}, 1+len(additionalDirs))
+	add := func(dir string) {
+		if dir == "" {
+			return
+		}
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
+		if _, dup := seen[dir]; dup {
+			return
+		}
+		seen[dir] = struct{}{}
+		roots = append(roots, dir)
+	}
+	add(workingDir)
+	for _, dir := range additionalDirs {
+		add(dir)
+	}
+	return roots
 }

@@ -33,7 +33,7 @@ func antigravityStoredSessions(ctx context.Context, query agent.StoredSessionQue
 	rows, err := db.QueryContext(ctx, `SELECT conversation_id, title, preview, last_modified_time
 		FROM conversation_summaries
 		WHERE parent_conversation_id = ''
-		  AND EXISTS (SELECT 1 FROM json_each(workspace_uris) WHERE value IN (?, ?))
+		  AND json_extract(workspace_uris, '$[0]') IN (?, ?)
 		ORDER BY last_modified_time DESC LIMIT ?`, fileURI(workingDir), fileURI(resolved), query.EffectiveLimit())
 	if err != nil {
 		return nil, err

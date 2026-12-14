@@ -203,7 +203,7 @@ func TestAntigravitySmartPresetUsesAutoOnlyAfterLiveConfirmation(t *testing.T) {
 	permissionConfig := toolConfig["permissionConfig"].(map[string]any)
 	assert.Equal(t, map[string]any{"enforceWorkspaceValidation": true, "enforceOutsideWorkspaceFileReview": true}, permissionConfig["enterpriseConfig"])
 	assert.Equal(t, map[string]any{
-		"allow": []string{"read_file(" + a.workspace + ")", "write_file(" + a.workspace + ")", "command(git)"},
+		"allow": []string{"read_file(" + a.workspaces[0] + ")", "write_file(" + a.workspaces[0] + ")", "command(git)"},
 		"ask":   []string{"command(printf)"},
 		"deny":  []string{"write_file(/private)"},
 	}, permissionConfig["effectiveGrants"])
@@ -213,7 +213,7 @@ func TestAntigravitySmartPresetUsesAutoOnlyAfterLiveConfirmation(t *testing.T) {
 		assert.Equal(t, mode, a.UpdateSettings(optionmap.Map{agent.OptionIDPermissionMode: mode}).ConfirmedOptions()[agent.OptionIDPermissionMode])
 		config, err := a.cascadeConfigLocked(nil)
 		require.NoError(t, err)
-		assert.Equal(t, cascadeConfigForToken("MODEL_TEST", a.workspace, nil), config)
+		assert.Equal(t, cascadeConfigForToken("MODEL_TEST", a.workspaces, nil), config)
 	}
 
 	require.NoError(t, os.WriteFile(settingsPath, []byte(`{"toolPermission":"strict"}`), 0o600))
@@ -243,14 +243,14 @@ func TestAntigravityEachAutoInputUsesCurrentPermissionRules(t *testing.T) {
 	require.NoError(t, agenttest.SendInput(a, "first prompt", nil))
 	assert.Contains(t, readRules()["allow"], "command(printf)")
 	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	require.NoError(t, os.WriteFile(path, []byte(`{"permissions":{"deny":["command(printf)"]}}`), 0o600))
 	require.NoError(t, agenttest.SendInput(a, "second prompt", nil))
 	assert.NotContains(t, readRules()["allow"], "command(printf)")
 	assert.Equal(t, []any{"command(printf)"}, readRules()["deny"])
 
 	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
-	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 	require.NoError(t, os.WriteFile(path, []byte("{"), 0o600))
 	assert.ErrorContains(t, agenttest.SendInput(a, "invalid policy", nil), "permission settings")
 	assert.Len(t, requests("SendUserCascadeMessage"), 2, "invalid policy must not send an input under previous grants")

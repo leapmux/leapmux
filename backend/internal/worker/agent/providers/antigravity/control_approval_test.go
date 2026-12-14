@@ -108,7 +108,7 @@ func TestAntigravityAutomaticApprovalChecksRefusalFreshness(t *testing.T) {
 	for _, mutation := range []string{"pending", "retired", "replaced"} {
 		t.Run(mutation, func(t *testing.T) {
 			a, sink := publicationTestAgent(t, nil)
-			original := seedApprovalControl(t, a, 0, contracts.AntigravityPermissionActionWriteFile, filepath.Join(a.workspace, "original.txt"))
+			original := seedApprovalControl(t, a, 0, contracts.AntigravityPermissionActionWriteFile, filepath.Join(a.workspaces[0], "original.txt"))
 			entered := make(chan struct{}, 1)
 			release, unblock := newTestGate(t)
 			var requests atomic.Int32
@@ -227,7 +227,7 @@ func TestAntigravityPermissionModeChangesReuseApprovalPolicy(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			a, sink := publicationTestAgent(t, nil)
-			seedControl(t, a, 0, scenario.interaction(a.workspace))
+			seedControl(t, a, 0, scenario.interaction(a.workspaces[0]))
 			var requests atomic.Int32
 			a.rpc = testAntigravityRPC(t, func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
@@ -308,7 +308,7 @@ func TestAntigravityAutomaticApprovalDropsAReplacedInteraction(t *testing.T) {
 	sink.fail.Store(true)
 	// Accept-edits answers the write inside the workspace and leaves the
 	// command to the user.
-	approvable := waitingStep(string(requestedPermission(contracts.AntigravityPermissionActionWriteFile, filepath.Join(a.workspace, "approved.txt"))), 0)
+	approvable := waitingStep(string(requestedPermission(contracts.AntigravityPermissionActionWriteFile, filepath.Join(a.workspaces[0], "approved.txt"))), 0)
 	manual := waitingStep(string(requestedPermission(contracts.AntigravityPermissionActionCommand, "echo manual")), 0)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0, 1}, []json.RawMessage{approvable, manual}))
 	require.Zero(t, sink.PublishedControlCount(), "both publications wait in the output queue")
@@ -387,7 +387,7 @@ func TestAntigravityDowngradeBeforeApprovalDispatch(t *testing.T) {
 	a, sink := publicationTestAgent(t, nil)
 	// Accept-edits answers the first, a write inside the workspace, and leaves
 	// the second, a command, to the user.
-	first := seedApprovalControl(t, a, 0, contracts.AntigravityPermissionActionWriteFile, filepath.Join(a.workspace, "first.txt"))
+	first := seedApprovalControl(t, a, 0, contracts.AntigravityPermissionActionWriteFile, filepath.Join(a.workspaces[0], "first.txt"))
 	second := seedApprovalControl(t, a, 1, contracts.AntigravityPermissionActionCommand, "command")
 	sink.entered = make(chan struct{}, 2)
 	var unblock func()

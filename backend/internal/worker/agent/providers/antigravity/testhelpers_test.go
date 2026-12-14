@@ -123,7 +123,7 @@ func plannerStep(status, text string) json.RawMessage {
 }
 
 func updateWithSteps(status string, indices []int, steps []json.RawMessage) agentStateUpdate {
-	return agentStateUpdate{Status: status, MainTrajectory: trajectoryPatch{StepsUpdate: stepsPatch{
+	return agentStateUpdate{Status: status, FullyIdle: status == cascadeStatusIdle, MainTrajectory: trajectoryPatch{StepsUpdate: stepsPatch{
 		Indices: indices, Steps: steps, TotalLength: len(indices),
 	}}}
 }
@@ -137,4 +137,9 @@ func transcriptMessages(sink *agenttest.Sink) []agenttest.Message {
 		}
 	}
 	return filtered
+}
+
+func (a *Agent) applyBackgroundTasks(state *cascadeState, patch *backgroundTasksPatch, firstOnAttempt bool) error {
+	removed := a.applyBackgroundTasksPatch(state, patch, firstOnAttempt)
+	return a.finishRemovedBackgroundTasks(state, removed)
 }

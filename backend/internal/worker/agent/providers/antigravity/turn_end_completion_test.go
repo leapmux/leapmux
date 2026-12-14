@@ -27,7 +27,7 @@ func TestTurnEndCompletion(t *testing.T) {
 				feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 					plannerStep(contracts.AntigravityStepStatusDone, "Done."),
 				}))
-				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 				return sink
 			},
 		},
@@ -43,7 +43,7 @@ func TestTurnEndCompletion(t *testing.T) {
 					plannerStep(contracts.AntigravityStepStatusRunning, "Partial."),
 				}))
 				require.NoError(t, a.Interrupt(agent.StopContext{}))
-				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 				return sink
 			},
 		},
@@ -67,7 +67,7 @@ func TestTurnEndCompletion(t *testing.T) {
 				a, sink := testAgent(t)
 				errorStep := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_ERROR_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","errorMessage":{"error":{"shortError":"model failed"}}}`)
 				feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{errorStep}))
-				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 				return sink
 			},
 		},
@@ -131,7 +131,7 @@ func TestTurnEndCompletion(t *testing.T) {
 				feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 					plannerStep(contracts.AntigravityStepStatusDone, "Done."),
 				}))
-				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle})
+				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
 				a.SimulateExitForTest()
 				require.NoError(t, a.Wait())
 				return sink

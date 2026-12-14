@@ -403,3 +403,38 @@ func TestAPublishFromAReplacedProcessCannotReopenATurn(t *testing.T) {
 		return err == nil && snapshot.ActiveTurn
 	}, inputQueueWait, 10*time.Millisecond)
 }
+
+func TestWakeupPendingKeepsAgentWorkingAndHoldsQueueUntilCleared(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	svc, agentID := newTurnSignalFixture(t)
+	svc.Output.processRunning = func(id string) bool { return id == agentID }
+	sink := launchTurnPublisher(t, svc, agentID)
+
+	sink.sink.SetTurnState(agent.TurnState{Active: true, Steerable: true}, 1)
+	require.Eventually(t, func() bool {
+		snapshot, err := svc.InputQueue.Snapshot(ctx, agentID)
+		return err == nil && snapshot.ActiveTurn
+	}, inputQueueWait, 10*time.Millisecond)
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, svc.Output.AgentActivitySnapshot(agentID, agentID).State)
+
+	// Foreground turn ends with WakeupPending=true: ActiveTurn clears, queue stays
+	// held behind ActiveBackgroundWork, and activity stays WORKING (not settled).
+	sink.sink.SetTurnState(agent.TurnState{Active: false, WakeupPending: true}, 2)
+	require.Eventually(t, func() bool {
+		snapshot, err := svc.InputQueue.Snapshot(ctx, agentID)
+		return err == nil && !snapshot.ActiveTurn && snapshot.ActiveBackgroundWork
+	}, inputQueueWait, 10*time.Millisecond)
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, svc.Output.AgentActivitySnapshot(agentID, agentID).State)
+
+	// Clearing WakeupPending releases the queue and allows activity to settle.
+	sink.sink.SetTurnState(agent.TurnState{Active: false, WakeupPending: false}, 3)
+	require.Eventually(t, func() bool {
+		snapshot, err := svc.InputQueue.Snapshot(ctx, agentID)
+		return err == nil && !snapshot.ActiveTurn && !snapshot.ActiveBackgroundWork
+	}, inputQueueWait, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return svc.Output.AgentActivitySnapshot(agentID, agentID).State == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE
+	}, inputQueueWait, 10*time.Millisecond)
+}

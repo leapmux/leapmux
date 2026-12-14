@@ -664,10 +664,34 @@ func (h *OutputHandler) applyBackgroundTaskStatus(rootAgentID, rowKey string, ge
 
 // applyBackgroundTaskClose moves a row into a final status (stamps ended_at).
 // The query's final-status threshold admits open rows, including Paused.
-// A row that is already finished keeps its first outcome and end time.
+// A row with a concrete finished outcome keeps its first outcome and end time;
+// StatusEndedWithUnknownOutcome may be refined once a concrete outcome arrives,
+// preserving the original ended_at timestamp.
 func (h *OutputHandler) applyBackgroundTaskClose(rootAgentID, rowKey string, generation int64, status bgtask.Status) (registryChange, error) {
 	return h.withBgTaskRow(rootAgentID, rowKey, generation, func(ctx context.Context, reg bgTaskView, _ *bgTaskEphemeral, existing bgtask.Item, _ bool, admit func() (int, error)) error {
 		if existing.Status.IsFinished() {
+			if existing.Status != bgtask.StatusEndedWithUnknownOutcome || status == bgtask.StatusEndedWithUnknownOutcome {
+				return nil
+			}
+			idx, err := admit()
+			if err != nil {
+				return err
+			}
+			now := nowMillis()
+			rows, err := reg.queries.RefineAgentBackgroundTaskOutcome(ctx, db.RefineAgentBackgroundTaskOutcomeParams{
+				Status:               leapmuxv1.BackgroundTaskStatus(status),
+				UpdatedAt:            sqltime.NewSQLiteTime(now),
+				OwnerAgentID:         rootAgentID,
+				RowKey:               rowKey,
+				UnknownOutcomeStatus: leapmuxv1.BackgroundTaskStatus(bgtask.StatusEndedWithUnknownOutcome),
+			})
+			if err != nil {
+				return err
+			}
+			if rows == 0 {
+				return errBackgroundTaskSuperseded
+			}
+			reg.cache.Rows[idx].Status, reg.cache.Rows[idx].UpdatedAt = status, now
 			return nil
 		}
 		idx, err := admit()

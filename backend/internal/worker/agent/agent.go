@@ -115,11 +115,17 @@ type AutoRetrySchedule struct {
 	SourcePayload []byte
 }
 
-// TurnState is what a provider reports about its turn: whether one runs, and
-// whether that turn accepts steering.
+// TurnState is what a provider reports about its turn: whether one runs,
+// whether that turn accepts steering, and whether an idle turn still expects
+// an internal reactive wakeup before automatic queued input should dispatch.
 type TurnState struct {
 	Active    bool
 	Steerable bool
+	// WakeupPending reports that the foreground turn ended, but the provider
+	// still expects an internal reactive wakeup (for example from a completing
+	// background task, subagent, or timer) before automatic queued-input
+	// dispatch or settlement should proceed. Ignored while Active is true.
+	WakeupPending bool
 	// TurnSequence identifies an active turn across publications. A provider
 	// can change it when a successor starts without an inactive interval.
 	// A zero value leaves the current active scope in place.

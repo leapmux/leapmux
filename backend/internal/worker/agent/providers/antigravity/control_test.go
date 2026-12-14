@@ -42,9 +42,11 @@ func testControlAgent(t *testing.T) (*Agent, *agenttest.ControlSink) {
 
 func TestAntigravityAutoAnswerModes(t *testing.T) {
 	workspace := t.TempDir()
+	extra := t.TempDir()
 	a, _ := testAgent(t)
-	a.workspace = workspace
+	a.workspaces = []string{workspace, extra}
 	inside := filepath.Join(workspace, "new.txt")
+	insideExtra := filepath.Join(extra, "extra.txt")
 	outside := filepath.Join(workspace+"-sibling", "file.txt")
 	for _, tc := range []struct {
 		mode, action, target string
@@ -56,11 +58,13 @@ func TestAntigravityAutoAnswerModes(t *testing.T) {
 		{mode: contracts.AntigravityModeAuto, action: "read_file", target: outside},
 		{mode: contracts.AntigravityModePlan, action: "write_file", target: inside},
 		{mode: contracts.AntigravityModeAcceptEdits, action: "write_file", target: inside, want: true},
+		{mode: contracts.AntigravityModeAcceptEdits, action: "write_file", target: insideExtra, want: true},
 		{mode: contracts.AntigravityModeAcceptEdits, action: "command", target: inside},
 		{mode: contracts.AntigravityModeAcceptEdits, action: "read_file", target: inside},
 		{mode: contracts.AntigravityModeAcceptEdits, action: "mcp", target: inside},
 		{mode: contracts.AntigravityModeAcceptEdits, action: "write_file", target: outside},
 		{mode: contracts.AntigravityModeAcceptEdits, action: "write_file", target: workspace},
+		{mode: contracts.AntigravityModeAcceptEdits, action: "write_file", target: extra},
 		{mode: contracts.AntigravityModeBypass, action: "mcp", target: "server/tool", want: true},
 	} {
 		permission := &permissionInteraction{}
@@ -103,7 +107,7 @@ func TestAntigravityAcceptEditsResolvesSymlinksBeforeParentSegments(t *testing.T
 				}
 				assert.False(t, pathWithinWorkspace(workspace, raw), "the unresolved path is not eligible for automatic approval")
 				a, _ := testAgent(t)
-				a.workspace = workspace
+				a.workspaces = []string{workspace}
 				permission := &permissionInteraction{}
 				permission.Resource.Action = contracts.AntigravityPermissionActionWriteFile
 				permission.Resource.Target = raw

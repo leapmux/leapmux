@@ -1991,9 +1991,16 @@ func (s *Sink) CloseBackgroundTask(rowKey string, status bgtask.Status) error {
 	r.bgTasksMu.Lock()
 	defer r.bgTasksMu.Unlock()
 	if item, ok := r.bgTaskLocked(rowKey); ok {
-		// First close wins, as in the registry: a re-close cannot relabel a row
-		// that already ended.
+		// First concrete close wins, as in the registry: a re-close cannot relabel
+		// a row with a concrete finished outcome, while StatusEndedWithUnknownOutcome
+		// can be refined once the real outcome arrives (keeping ended_at).
 		if item.Status.IsFinished() {
+			if item.Status != bgtask.StatusEndedWithUnknownOutcome || status == bgtask.StatusEndedWithUnknownOutcome {
+				return nil
+			}
+			item.Status = status
+			r.putBgTaskLocked(rowKey, item)
+			r.recordBgTaskStatusLocked(rowKey, status)
 			return nil
 		}
 		item.Status = status

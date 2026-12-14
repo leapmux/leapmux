@@ -20,19 +20,21 @@ import { bypassToolRequests } from './scenarios'
 
 for (const kind of ['model', 'tool'] as const) {
   antigravityTest(`interrupts a held native ${kind} turn and keeps the session usable`, async ({ native, modelScript }) => {
-    const gate = `held-tool-continuation-${modelScript.id}`
-    if (kind === 'tool') {
-      // The shell can become asynchronous before the browser presses Interrupt.
-      // Hold its native continuation so this case still interrupts the foreground.
-      await modelScript.rule({
-        name: 'hold the native continuation after the shell becomes a background task',
-        when: {
-          body: 'Tool is running as a background task with task id:',
-        },
-        respond: { text: 'The background shell remains held.', gate },
-        once: true,
-      })
+    if (kind !== 'tool') {
+      await exerciseInterruptTurn(native, { kind })
+      return
     }
+    const gate = 'held-tool-continuation'
+    // The shell can become asynchronous before the browser presses Interrupt.
+    // Hold its native continuation so this case still interrupts the foreground.
+    await modelScript.rule({
+      name: 'hold the native continuation after the shell becomes a background task',
+      when: {
+        body: 'Tool is running as a background task with task id:',
+      },
+      respond: { text: 'The background shell remains held.', gate },
+      once: true,
+    })
     await withCleanup(() => exerciseInterruptTurn(native, { kind }), async () => {
       await modelScript.releaseGateIfHeld(gate)
     })

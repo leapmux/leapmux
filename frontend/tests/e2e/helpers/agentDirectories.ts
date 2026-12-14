@@ -58,6 +58,7 @@ const singleRoot = {
   acceptsGrant: false,
 }
 const expectedDirectorySupport: Partial<Record<AgentProvider, typeof checksGrantAtStartup>> = {
+  [AgentProvider.ANTIGRAVITY_CLI]: directGrant,
   [AgentProvider.CLAUDE_CODE]: { ...directGrant, fork: true },
   [AgentProvider.CODEX]: { ...checksGrantAtStartup, acceptsGrant: true, fork: true },
   [AgentProvider.CURSOR]: checksGrantAtStartup,
