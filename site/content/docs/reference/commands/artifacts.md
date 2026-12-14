@@ -37,7 +37,7 @@ leapmux artifact publish [file] [flags]
 
 | Flag | Description |
 |---|---|
-| `--kind string` | source format (inferred from file extension on publish, inherited on revise) (one of: report, html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf) |
+| `--kind string` | source format (inferred from file extension on publish, inherited on revise) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf) |
 | `--input string` | read source bytes from this path, or use - for stdin |
 | `--request-id string` | publication request ID to reuse for an exact retry (auto-generated when omitted) |
 | `--title string` | title for the artifact |
@@ -64,7 +64,7 @@ leapmux artifact revise <artifact> [file] [flags]
 
 | Flag | Description |
 |---|---|
-| `--kind string` | source format (inferred from file extension on publish, inherited on revise) (one of: report, html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf) |
+| `--kind string` | source format (inferred from file extension on publish, inherited on revise) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf) |
 | `--input string` | read source bytes from this path, or use - for stdin |
 | `--request-id string` | publication request ID to reuse for an exact retry (auto-generated when omitted) |
 | `--title string` | title for the artifact |
@@ -77,7 +77,7 @@ leapmux artifact revise <artifact> [file] [flags]
 
 ```sh
 leapmux artifact revise a1 updated-plan.md --json
-leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report.json --request-id run-2 --json
+leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report.html --request-id run-2 --json
 ```
 
 ### `leapmux artifact get`
@@ -101,7 +101,7 @@ _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flag
 
 ```sh
 leapmux artifact get a1 --output report.md
-leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.json
+leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.html
 ```
 
 ### `leapmux artifact list`
@@ -114,7 +114,7 @@ leapmux artifact list [flags]
 
 | Flag | Description |
 |---|---|
-| `--kind string` | filter by artifact kind (repeatable or comma-separated) (one of: report, html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf; repeatable) |
+| `--kind string` | filter by artifact kind (repeatable or comma-separated) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf; repeatable) |
 | `--query string` | case-insensitive substring search across title, summary, filename, and path |
 | `--limit int` | maximum number of artifacts to return (1-100) (default: 50) |
 | `--cursor string` | pagination cursor from a previous list call |
@@ -146,20 +146,6 @@ _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flag
 ```sh
 leapmux artifact hide a1
 leapmux artifact hide a1 --undo
-```
-
-### `leapmux artifact report-schema`
-
-Print the JSON Schema for artifact reports.
-
-_Does not support `-q` / `--quiet`._
-
-```text
-leapmux artifact report-schema [flags]
-```
-
-```sh
-leapmux artifact report-schema
 ```
 
 ### `leapmux artifact close-view`

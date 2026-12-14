@@ -424,12 +424,12 @@ describe('createArtifactDiscovery', () => {
       artifactId: 'build-artifact',
       revisionId: 'immutable-build',
       ordinal: 1,
-      kind: 'report',
+      kind: 'html',
       title: 'CI queue',
       summary: '',
       inline: false,
-      mediaType: 'application/json',
-      fileName: 'queue.json',
+      mediaType: 'text/html',
+      fileName: 'queue.html',
       sourceSize: 17,
     }
     const queue = createArtifactDiscovery()
@@ -451,7 +451,7 @@ describe('createArtifactDiscovery', () => {
           artifactPublication: { ...receipt, ordinal: 0 },
         })),
       }))
-      expect(queue.candidates(workerId, ArtifactKind.REPORT, '')).toMatchObject([
+      expect(queue.candidates(workerId, ArtifactKind.HTML, '')).toMatchObject([
         {
           ref: { artifactId: 'build-artifact', revisionId: 'immutable-build' },
           messageId: `publication-${MessageSource.LEAPMUX}`,

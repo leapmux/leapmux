@@ -281,7 +281,7 @@ func defaultBrowserAnswer(method string, payload []byte) (proto.Message, error) 
 		return &leapmuxv1.CheckBrowserCloseResponse{}, nil
 	case leapmuxv1connect.WorkerBrowserServiceCaptureBrowserReportProcedure:
 		return &leapmuxv1.CaptureBrowserReportResponse{
-			ReportJson:     []byte(`{"version":1,"title":"App · Diagnostic report","summary":"http://localhost:5173/ · 0 console · 0 network · 0 activity","blocks":[]}`),
+			ReportMarkdown: []byte("# App · Diagnostic report\n"),
 			DefaultTitle:   "App",
 			DefaultSummary: "http://localhost:5173/ · 0 console · 0 network · 0 activity",
 			Target:         testBrowserTarget(),
@@ -290,7 +290,7 @@ func defaultBrowserAnswer(method string, payload []byte) (proto.Message, error) 
 		}, nil
 	case leapmuxv1connect.WorkerBrowserServiceCaptureBrowserViewportMatrixProcedure:
 		return &leapmuxv1.CaptureBrowserViewportMatrixResponse{
-			ReportJson:     []byte(`{"version":1,"title":"App · Responsive views","summary":"http://localhost:5173/ (1440x900, 390x844)","blocks":[]}`),
+			ReportMarkdown: []byte("# App · Responsive views\n"),
 			DefaultTitle:   "App",
 			DefaultSummary: "http://localhost:5173/ (1440x900, 390x844)",
 			Target:         testBrowserTarget(),

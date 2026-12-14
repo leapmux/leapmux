@@ -151,17 +151,6 @@ func validateText(kind leapmuxv1.ArtifactKind, data []byte, doc *Document) error
 		return nil
 	}
 	switch kind {
-	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT:
-		var report leapmuxv1.ArtifactReport
-		if err := protojson.Unmarshal(data, &report); err != nil {
-			return invalid("invalid report: %v", err)
-		}
-		if err := ValidateReport(&report); err != nil {
-			return err
-		}
-		doc.MediaType, doc.Title, doc.Summary = "application/json", report.Title, report.Summary
-		doc.Inline = len(report.Blocks) == 1
-		return nil
 	case leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART:
 		var chart leapmuxv1.ArtifactChartSnapshot
 		if err := protojson.Unmarshal(data, &chart); err != nil {

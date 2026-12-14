@@ -799,7 +799,7 @@ CREATE INDEX idx_artifact_families_owner_source_path
 
 CREATE TABLE artifact_snapshots (
     id TEXT PRIMARY KEY CHECK (id <> ''),
-    kind INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 13),
+    kind INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 12),
     schema_version INTEGER NOT NULL CHECK (typeof(schema_version) = 'integer') CHECK (schema_version = 1),
     media_type TEXT NOT NULL CHECK (length(media_type) BETWEEN 1 AND 127),
     file_name TEXT NOT NULL DEFAULT '' CHECK (length(file_name) <= 255),
@@ -815,7 +815,7 @@ CREATE TABLE artifact_snapshots (
     CHECK ((content_compression = 1 AND length(source) = uncompressed_size)
         OR (content_compression = 2 AND length(source) < uncompressed_size)),
     CHECK ((markdown_preview IS NULL AND markdown_preview_compression = 1 AND markdown_preview_size = 0)
-        OR (kind BETWEEN 3 AND 5 AND typeof(markdown_preview) = 'blob' AND length(markdown_preview) > 0
+        OR (kind BETWEEN 2 AND 4 AND typeof(markdown_preview) = 'blob' AND length(markdown_preview) > 0
             AND ((markdown_preview_compression = 1 AND length(markdown_preview) = markdown_preview_size)
                 OR (markdown_preview_compression = 2 AND length(markdown_preview) < markdown_preview_size))))
 );

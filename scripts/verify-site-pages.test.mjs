@@ -505,9 +505,9 @@ describe('verifyBuiltSiteArtifacts', () => {
     writeFileSync(join(dir, 'docs/reference/faq/index.md'), '# FAQ\n\nSupported: Pi\n')
     writeFileSync(join(dir, 'docs/reference/supported-agents/index.md'), '# Supported Agents\n\n### Coding agent feature matrix\n')
     writeFileSync(join(dir, 'docs/reference/commands/index.md'), '# Commands\n\nUse <workspace>.\n')
-    writeFileSync(join(dir, 'docs/reference/commands/artifacts/index.md'), '# Artifacts\n\n`leapmux artifact report-schema`\n')
-    writeFileSync(join(dir, 'docs/using/interactive-artifacts/index.md'), '# Interactive Artifacts\n\n`leapmux artifact report-schema`\n')
-    writeFileSync(join(dir, 'skills/leapmux-artifacts/references/artifact-authoring.md'), '# Artifact Authoring\n\n`leapmux artifact report-schema`\n')
+    writeFileSync(join(dir, 'docs/reference/commands/artifacts/index.md'), '# Artifacts\n\n`leapmux artifact publish`\n')
+    writeFileSync(join(dir, 'docs/using/interactive-artifacts/index.md'), '# Interactive Artifacts\n\n`leapmux artifact publish`\n')
+    writeFileSync(join(dir, 'skills/leapmux-artifacts/references/artifact-authoring.md'), '# Artifact Authoring\n\n`leapmux artifact publish`\n')
     writeFileSync(join(dir, 'llms.txt'), [
       '# LeapMux',
       '- [Command Reference](https://leapmux.dev/docs/reference/commands/index.md)',
@@ -566,7 +566,7 @@ describe('verifyBuiltSiteArtifacts', () => {
       rmSync(join(dir, 'skills/leapmux-artifacts/references/artifact-authoring.md'))
       expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual([
         'llms-small.txt: missing /docs/using/interactive-artifacts/index.md entry',
-        'skills/leapmux-artifacts/references/artifact-authoring.md: missing artifact report schema command',
+        'skills/leapmux-artifacts/references/artifact-authoring.md: missing artifact publish command',
       ])
     }
     finally {

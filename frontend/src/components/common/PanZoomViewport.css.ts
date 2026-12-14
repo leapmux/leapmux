@@ -152,8 +152,12 @@ export const toolbarExtra = style({
   alignItems: 'center',
 })
 
-export const imageCheckerboard = style({
-  backgroundImage: 'repeating-conic-gradient(rgba(128,128,128,0.15) 0% 25%, transparent 0% 50%)',
+// Keep the transparency checkerboard on the unscaled stage instead of the
+// transformed <img>: a gradient background on a scaled full-resolution <img>
+// disables WebKit's direct image-layer fast path and forces a large tiled
+// backing store that can exhaust iOS WebContent memory during pinch-zoom.
+export const stageCheckerboard = style({
+  backgroundImage: 'linear-gradient(45deg, rgba(128,128,128,0.12) 25%, transparent 25%), linear-gradient(-45deg, rgba(128,128,128,0.12) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(128,128,128,0.12) 75%), linear-gradient(-45deg, transparent 75%, rgba(128,128,128,0.12) 75%)',
   backgroundSize: '16px 16px',
-  border: '1px solid var(--border)',
+  backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0',
 })

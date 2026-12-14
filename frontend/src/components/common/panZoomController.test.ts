@@ -1196,4 +1196,98 @@ describe('createPanZoomController', () => {
     controller.destroy()
     expect(viewportEl.style.touchAction).toBe('')
   })
+
+  it('caps pinch/wheel scale for large high-DPI images, coalesces same-frame transform writes, and prevents Safari/iOS gesture events', async () => {
+    const originalDpr = window.devicePixelRatio
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+    try {
+      const { viewportEl, stageEl, surfaceEl } = mountStage()
+      stubBoundingRect(viewportEl, 390, 384)
+      stubBoundingRect(stageEl, 390, 384)
+      stubBoundingRect(surfaceEl, 390, 384)
+
+      const controller = createPanZoomController({
+        viewportEl,
+        stageEl,
+        surfaceEl,
+        excludeClass: PANZOOM_EXCLUDE_CLASS,
+        defaultViewportPadding: DEFAULT_PADDING,
+        inline: true,
+        contentSize: { w: 2880, h: 1800 },
+      })
+      await flushAnimationFrames()
+
+      // Track every DOM transform write during a burst of rapid pinch wheel events in one frame.
+      const transformWrites: string[] = []
+      const originalSetProperty = surfaceEl.style.setProperty.bind(surfaceEl.style)
+      const originalGetPropertyValue = surfaceEl.style.getPropertyValue.bind(surfaceEl.style)
+      Object.defineProperty(surfaceEl.style, 'transform', {
+        configurable: true,
+        get: () => originalGetPropertyValue('transform'),
+        set: (value: string) => {
+          transformWrites.push(value)
+          originalSetProperty('transform', value)
+        },
+      })
+
+      // Queue requestAnimationFrame like a real browser frame (vitest.setup.ts
+      // runs rAF synchronously by default) so the burst lands within one frame.
+      const queuedFrames: FrameRequestCallback[] = []
+      const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+        queuedFrames.push(cb)
+        return queuedFrames.length
+      })
+      try {
+        for (let i = 0; i < 8; i++) {
+          viewportEl.dispatchEvent(new WheelEvent('wheel', {
+            ctrlKey: true,
+            deltaY: -240,
+            clientX: 195,
+            clientY: 192,
+            bubbles: true,
+            cancelable: true,
+          }))
+        }
+        while (queuedFrames.length > 0)
+          queuedFrames.shift()!(performance.now())
+      }
+      finally {
+        rafSpy.mockRestore()
+      }
+
+      const finalScale = parseTransform(surfaceEl).scale
+      // 2880x1800 at 3x DPR must stay capped well below ZOOM_MAX (5) to avoid WebKit Jetsam OOM.
+      expect(finalScale).toBeLessThan(1)
+      expect(finalScale).toBeGreaterThan(0.5)
+      // Same-frame burst must coalesce to a single DOM transform write (not 8-16 writes).
+      expect(transformWrites).toHaveLength(1)
+
+      // Safari / iOS gesturestart and gesturechange events are prevented on the viewport,
+      // while gestures originating on .panzoom-exclude controls are left untouched.
+      const gestureStart = new Event('gesturestart', { bubbles: true, cancelable: true })
+      viewportEl.dispatchEvent(gestureStart)
+      expect(gestureStart.defaultPrevented).toBe(true)
+
+      const gestureChange = new Event('gesturechange', { bubbles: true, cancelable: true })
+      viewportEl.dispatchEvent(gestureChange)
+      expect(gestureChange.defaultPrevented).toBe(true)
+
+      const excludedBtn = document.createElement('button')
+      excludedBtn.className = PANZOOM_EXCLUDE_CLASS
+      viewportEl.appendChild(excludedBtn)
+      const excludedGesture = new Event('gesturestart', { bubbles: true, cancelable: true })
+      excludedBtn.dispatchEvent(excludedGesture)
+      expect(excludedGesture.defaultPrevented).toBe(false)
+
+      // Actual-size ('actual' / key '1') still clamps to the high-DPI backing-store maxScale.
+      controller.setZoom('actual')
+      await flushAnimationFrames()
+      expect(parseTransform(surfaceEl).scale).toBeCloseTo(finalScale, 4)
+
+      controller.destroy()
+    }
+    finally {
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDpr })
+    }
+  })
 })

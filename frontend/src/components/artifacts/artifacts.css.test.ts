@@ -35,6 +35,10 @@ describe('artifacts.css', () => {
     expect(badge).toContain('maxWidth: \'40%\'')
     expect(badge).toContain('flexShrink: 1')
     expect(badge).not.toContain('textOverflow')
+
+    const title = extractStyleCallBlock(librarySource, 'sectionRowTitle')
+    expect(title).not.toContain('textOverflow')
+    expect(title).not.toContain('whiteSpace')
   })
 
   it('keeps numeric metadata together with tabular digits', () => {

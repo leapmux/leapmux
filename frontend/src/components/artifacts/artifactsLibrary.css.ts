@@ -390,10 +390,6 @@ export const sectionRowTitle = style({
   fontSize: 'var(--text-8)',
   fontWeight: 500,
   color: 'var(--foreground)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  minWidth: 0,
 })
 
 export const sectionRowTitleRow = style({

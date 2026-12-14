@@ -155,9 +155,9 @@ export function ArtifactTabView(props: {
     if (loaded === undefined)
       return undefined
     // A Source request for a non-text revision displays Preview from the same
-    // bytes. Reports and charts also use their original bytes in both views.
+    // bytes. Charts also use their original bytes in both views.
     const loadedKind = loaded.revision.kind
-    if (!supportsSource(loadedKind) || loadedKind === ArtifactKind.REPORT || loadedKind === ArtifactKind.CHART
+    if (!supportsSource(loadedKind) || loadedKind === ArtifactKind.CHART
       || representation() === ArtifactRepresentation.PREVIEW) {
       return readArtifactDocument(loaded)
     }

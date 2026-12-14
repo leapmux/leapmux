@@ -10,8 +10,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -73,21 +71,6 @@ func TestValidateSourceRejectsOversizedDecodedChart(t *testing.T) {
 	doc, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART, chartSource, "", "")
 	require.NoError(t, err)
 	assert.True(t, doc.Inline)
-
-	// Repeat compact chart snapshots inside a single report so the JSON stays
-	// under MaxArtifactMarkupBytes while the decoded protobuf size exceeds it.
-	snapshot := encodeChart(maxChartSeries)
-	var blocks []string
-	for i := range 22 {
-		blocks = append(blocks, `{"id":"b-`+strconv.Itoa(i)+`","title":"Chart","chart":{"snapshot":`+snapshot+`}}`)
-	}
-	reportSource := []byte(`{"version":1,"title":"Dense report","blocks":[` + strings.Join(blocks, ",") + `]}`)
-	require.LessOrEqual(t, len(reportSource), contracts.MaxArtifactMarkupBytes)
-	var decoded leapmuxv1.ArtifactReport
-	require.NoError(t, protojson.Unmarshal(reportSource, &decoded))
-	require.Greater(t, proto.Size(&decoded), contracts.MaxArtifactMarkupBytes)
-	_, err = ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, reportSource, "", "")
-	require.ErrorContains(t, err, "decoded report exceeds")
 }
 
 func TestValidateSourceSVGAndPDF(t *testing.T) {
@@ -194,27 +177,6 @@ func TestInferValidatedKind(t *testing.T) {
 	kind, doc = InferValidatedKind("archive.bin", []byte("plain"), "archive.bin")
 	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, kind)
 	assert.Nil(t, doc)
-}
-
-func TestValidateSourceDisplaysAnySingleReportBlockInline(t *testing.T) {
-	t.Parallel()
-	for _, body := range []string{
-		`"markdown":"One paragraph"`,
-		`"metric":{"label":"Jobs","value":"0"}`,
-		`"mermaid":"graph TD; A --> B"`,
-	} {
-		source := []byte(`{"version":1,"title":"One block","blocks":[{"id":"one","title":"Block",` + body + `}]}`)
-		doc, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, source, "", "")
-		require.NoError(t, err)
-		assert.True(t, doc.Inline, "%s", body)
-	}
-	multiple := []byte(`{"version":1,"title":"Two blocks","blocks":[
-		{"id":"first","title":"Notes","markdown":"One paragraph"},
-		{"id":"second","title":"Summary","metric":{"label":"Jobs","value":"0"}}
-	]}`)
-	doc, err := ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, multiple, "", "")
-	require.NoError(t, err)
-	assert.False(t, doc.Inline)
 }
 
 func TestValidateSourceRejectsOversizedRasterAndUnusableBasename(t *testing.T) {

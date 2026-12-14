@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { mintCLITokenForAdmin, runCLILocalText, runCLIText } from './helpers/cli'
+import { mintCLITokenForAdmin, runCLIText } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { agentTabs, assistantBubbles, composerEditor, PLATFORM_MOD, readAttached, selectedTabRow, tabById, userBubbles, visibleOnly, waitForEditorDraft } from './helpers/ui'
@@ -70,9 +70,6 @@ function readCellSelection(cell: Locator) {
 
 test('opens inline visuals and quotes and promotes an exact CSV revision without splitting the tile', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
   void authenticatedWorkspace
-  const schema = await runCLILocalText(['artifact', 'report-schema'])
-  expect(schema.code).toBe(0)
-  expect(JSON.parse(schema.stdout)).toMatchObject({ title: 'LeapMux artifact report' })
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the build diagrams and tables', answer: sample })
   const bubble = assistantBubbles(page).filter({ hasText: 'Saved build diagrams and data' }).first()
   await expect(bubble.locator('[data-mermaid-block] svg')).toHaveCount(2)

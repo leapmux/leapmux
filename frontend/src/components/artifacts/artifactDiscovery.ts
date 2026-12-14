@@ -24,12 +24,12 @@ import { extractPreparedRow, prepareMessage } from '~/components/chat/rowPrepara
 import { MAX_ARTIFACT_BATCH, MAX_ARTIFACT_DISCOVERY_CHUNK_BYTES, MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TITLE_CHARS } from '~/generated/contracts/artifacts'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import {
+  ArtifactChartSnapshotSchema,
   ArtifactDiscoveryBatchSchema,
   ArtifactKind,
   DiscoverArtifactsRequestSchema,
   DiscoveredArtifactRevisionSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ArtifactChartSnapshotSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { uint8ArrayToBase64 } from '~/lib/base64'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { decodeImageBytes } from '~/lib/imageBlocks'

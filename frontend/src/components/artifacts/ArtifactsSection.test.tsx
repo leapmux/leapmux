@@ -16,6 +16,7 @@ import {
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
+import { hoverForTooltip, stubClipped, stubFitting } from '~/test-support/clipStub'
 import { artifactEntryKey } from './artifactCatalog'
 import { ArtifactsSection } from './ArtifactsSection'
 
@@ -507,5 +508,51 @@ describe('ArtifactsSection', () => {
       includeHidden: true,
       limit: 1,
     }), expect.anything())
+  })
+
+  it('shows a tooltip on hover only when a sidebar artifact title is truncated', async () => {
+    const title = 'Very long architecture specification title that truncates in the sidebar'
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [
+        create(ArtifactSummarySchema, {
+          latest: {
+            revision: {
+              ref: { artifactId: 'a-long', revisionId: 'r1' },
+              title,
+              kind: ArtifactKind.MARKDOWN,
+              ordinal: 1n,
+              createdAt: '2026-01-01T00:00:00Z',
+            },
+            source: {
+              reference: { case: 'library', value: true },
+            },
+          },
+          revisionCount: 1n,
+        }),
+      ],
+      nextCursor: '',
+    }))
+
+    render(() => (
+      <ArtifactsSection
+        workers={[
+          { workerId: 'worker-1' },
+        ]}
+        workspaceId="ws-tooltip"
+      />
+    ))
+
+    const titleEl = await screen.findByText(title)
+    vi.useFakeTimers()
+    try {
+      stubFitting(titleEl)
+      expect(hoverForTooltip(titleEl)).toBeNull()
+
+      stubClipped(titleEl)
+      expect(hoverForTooltip(titleEl)?.textContent).toBe(title)
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })

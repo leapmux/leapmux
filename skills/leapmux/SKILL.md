@@ -11,7 +11,7 @@ Run `leapmux guide` (or `leapmux guide <topic>`) for full flag details, `leapmux
 
 ## Publish a report, document, or file
 
-Emit Mermaid, carousels, and simple tables in ordinary Markdown, and link each file or line that you mention. Put delimited data in a fenced `csv` or `tsv` block. LeapMux renders recognized blocks inline so the user can turn them into artifacts on demand. The section "Write Markdown That LeapMux Renders" below gives each form. Follow the **leapmux-artifacts** skill (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`) to publish a plan or Markdown document (`--kind markdown`), a screenshot or image (`--kind image`), a composed report (`--kind report`), a UI mockup or standalone interactive HTML (`--kind html`), or the original bytes of a file, and to revise an existing artifact whenever you provide an updated version. Publish during the active turn in the current agent tab.
+Emit Mermaid, carousels, and simple tables in ordinary Markdown, and link each file or line that you mention. Put delimited data in a fenced `csv` or `tsv` block. LeapMux renders recognized blocks inline so the user can turn them into artifacts on demand. The section "Write Markdown That LeapMux Renders" below gives each form. Follow the **leapmux-artifacts** skill (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`) to publish a plan, report, or Markdown document (`--kind markdown`), a screenshot or image (`--kind image`), a UI mockup, rich report, or standalone interactive HTML (`--kind html`), or the original bytes of a file, and to revise an existing artifact whenever you provide an updated version. Publish during the active turn in the current agent tab.
 
 ## 1. Preflight & Orient
 

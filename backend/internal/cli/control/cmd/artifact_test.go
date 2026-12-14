@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -22,7 +20,6 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/testutil"
-	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
@@ -238,48 +235,6 @@ func artifactReadView(address *leapmuxv1.ArtifactAddress, size int) *leapmuxv1.A
 	return &leapmuxv1.ArtifactRevisionView{
 		Revision: &leapmuxv1.ArtifactRevision{Ref: address.GetRef(), SourceSize: uint64(size)},
 		Source:   address.GetSource(),
-	}
-}
-
-func TestArtifactCLIReportSchemaPrintsCanonicalFieldNames(t *testing.T) {
-	result := runControlText(t, "artifact", "report-schema")
-	require.Zero(t, result.Code, result.Stderr)
-	var schema struct {
-		Defs map[string]struct{ Properties map[string]json.RawMessage } `json:"$defs"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(result.Stdout), &schema))
-	assert.Contains(t, schema.Defs["leapmux.v1.ArtifactTimelineStep"].Properties, "durationMs")
-}
-
-func TestArtifactCLIReportSchemaMatchesWorkerCellAlternatives(t *testing.T) {
-	result := runControlText(t, "artifact", "report-schema")
-	require.Zero(t, result.Code, result.Stderr)
-	spec, err := compileOutputSchema([]byte(result.Stdout), 0)
-	require.NoError(t, err)
-
-	const prefix = `{"version":1,"title":"Queue","tables":[{"id":"jobs","title":"Jobs","columns":[{"id":"wait","label":"Wait"}],"rows":[{"id":"job","cells":[`
-	const suffix = `]}]}],"blocks":[{"id":"jobs","title":"Jobs","tableId":"jobs"}]}`
-	for _, tc := range []struct {
-		name  string
-		cell  string
-		valid bool
-	}{
-		{name: "blank", cell: `{}`, valid: true},
-		{name: "one value", cell: `{"number":0}`, valid: true},
-		{name: "conflicting values", cell: `{"number":0,"text":"queued"}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			input := []byte(prefix + tc.cell + suffix)
-			var instance any
-			require.NoError(t, json.Unmarshal(input, &instance))
-			assert.Equal(t, tc.valid, spec.schema.Validate(instance) == nil)
-			var report leapmuxv1.ArtifactReport
-			err := protojson.Unmarshal(input, &report)
-			if err == nil {
-				err = artifact.ValidateReport(&report)
-			}
-			assert.Equal(t, tc.valid, err == nil)
-		})
 	}
 }
 
@@ -522,12 +477,12 @@ func TestArtifactCLIErgonomicPublishReviseGet(t *testing.T) {
 	assert.True(t, getReqs[0].GetAddress().GetSource().GetLibrary())
 }
 
-func TestArtifactCLIRevisePreservesHeadKindHintAndSourceFlag(t *testing.T) {
+func TestArtifactCLIRevisePreservesSourceFlagOnHeadLookup(t *testing.T) {
 	var mu sync.Mutex
 	var lastListReq *leapmuxv1.ListArtifactRevisionsRequest
 	dir := t.TempDir()
-	badReportPath := filepath.Join(dir, "bad.json")
-	require.NoError(t, os.WriteFile(badReportPath, []byte(`{"broken":true}`), 0o600))
+	badPath := filepath.Join(dir, "bad.html")
+	require.NoError(t, os.WriteFile(badPath, []byte(`<p>bad</p>`), 0o600))
 
 	startRPCIPC(t, &rpcHub{}, funcDispatcher(func(_ context.Context, _ channel.Caller, incoming *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
 		switch incoming.GetMethod() {
@@ -541,21 +496,20 @@ func TestArtifactCLIRevisePreservesHeadKindHintAndSourceFlag(t *testing.T) {
 				Revisions: []*leapmuxv1.ArtifactRevisionView{{
 					Revision: &leapmuxv1.ArtifactRevision{
 						Ref:  &leapmuxv1.ArtifactRef{ArtifactId: "rep-1", RevisionId: "rev-9"},
-						Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
+						Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 					},
 					Source: req.GetAddress().GetSource(),
 				}},
 			})
 		case leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure:
-			_ = writer.SendError(int32(connect.CodeInvalidArgument), "invalid report json")
+			_ = writer.SendError(int32(connect.CodeInvalidArgument), "invalid html source")
 		default:
 			t.Fatalf("unexpected method %s", incoming.GetMethod())
 		}
 	}))
 
-	res := runControlText(t, "artifact", "revise", "rep-1", badReportPath, "--source-message", "msg-42")
+	res := runControlText(t, "artifact", "revise", "rep-1", badPath, "--source-message", "msg-42")
 	assert.NotEqual(t, 0, res.Code)
-	assert.Contains(t, res.Stderr, "leapmux artifact report-schema")
 	mu.Lock()
 	defer mu.Unlock()
 	require.NotNil(t, lastListReq)
@@ -651,47 +605,27 @@ func TestArtifactHintErrorGating(t *testing.T) {
 	invImplicit := &cli.Invocation{Command: newArtifactPublishCommand()}
 
 	// AlreadyExists + explicit --request-id triggers withRequestIDHint.
-	errExplicit := artifactHintError(invExplicit, connect.NewError(connect.CodeAlreadyExists, "duplicate request"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+	errExplicit := artifactHintError(invExplicit, connect.NewError(connect.CodeAlreadyExists, "duplicate request"))
 	var hp cli.HintProvider
 	require.ErrorAs(t, errExplicit, &hp)
 	assert.NotEmpty(t, hp.CLIHints())
 	assert.Contains(t, hp.CLIHints()[0], "req-1")
 
 	// AlreadyExists WITHOUT explicit --request-id must NOT attach request-id hint.
-	errImplicit := artifactHintError(invImplicit, connect.NewError(connect.CodeAlreadyExists, "duplicate request"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+	errImplicit := artifactHintError(invImplicit, connect.NewError(connect.CodeAlreadyExists, "duplicate request"))
 	assert.False(t, errors.As(errImplicit, &hp))
 
 	// Aborted attaches artifact list hint (NOT request-id hint even when --request-id was passed).
-	errAborted := artifactHintError(invExplicit, connect.NewError(connect.CodeAborted, "stale base"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+	errAborted := artifactHintError(invExplicit, connect.NewError(connect.CodeAborted, "stale base"))
 	require.ErrorAs(t, errAborted, &hp)
 	assert.Contains(t, hp.CLIHints()[0], "leapmux artifact list")
 
 	// FailedPrecondition attaches agent/workspace terminal tab hint (NOT request-id hint).
-	errPrecond := artifactHintError(invExplicit, connect.NewError(connect.CodeFailedPrecondition, "no active turn"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+	errPrecond := artifactHintError(invExplicit, connect.NewError(connect.CodeFailedPrecondition, "no active turn"))
 	require.ErrorAs(t, errPrecond, &hp)
 	assert.Contains(t, hp.CLIHints()[0], "quake terminals are not supported")
 
-	// InvalidArgument on report/chart attaches report-schema hint; non-report does not.
-	errReport := artifactHintError(invImplicit, connect.NewError(connect.CodeInvalidArgument, "bad report"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT)
-	require.ErrorAs(t, errReport, &hp)
-	assert.Contains(t, hp.CLIHints()[0], "leapmux artifact report-schema")
-	errPlain := artifactHintError(invImplicit, connect.NewError(connect.CodeInvalidArgument, "bad markdown"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+	// InvalidArgument attaches no extra CLI hint.
+	errPlain := artifactHintError(invImplicit, connect.NewError(connect.CodeInvalidArgument, "bad markdown"))
 	assert.False(t, errors.As(errPlain, &hp))
-}
-
-func TestArtifactReportSchemaIncludesImageBlock(t *testing.T) {
-	out := runControlText(t, "artifact", "report-schema")
-	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
-	var schema map[string]any
-	require.NoError(t, json.Unmarshal([]byte(out.Stdout), &schema))
-	defs, ok := schema["$defs"].(map[string]any)
-	require.True(t, ok)
-	imgDef, ok := defs["leapmux.v1.ArtifactReportImage"].(map[string]any)
-	require.True(t, ok, "schema must define ArtifactReportImage")
-	props, ok := imgDef["properties"].(map[string]any)
-	require.True(t, ok)
-	dataProp, ok := props["data"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "string", dataProp["type"])
-	assert.Equal(t, "base64", dataProp["contentEncoding"])
 }

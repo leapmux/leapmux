@@ -77,17 +77,31 @@ afterEach(() => {
 })
 
 describe('HtmlFileView', () => {
-  it('starts in Source and lets the user preview the complete selected bytes', () => {
+  it('starts in Preview for complete eligible bytes, places Preview before Source, and falls back to Source if the file becomes ineligible', () => {
     const [visible, setVisible] = createSignal(true)
-    render(() => <HtmlFileView bytes={bytes} totalSize={bytes.length} filePath="/work/report.html" visible={visible()} />)
-    expect(screen.getByRole('radio', { name: 'Source' })).toBeChecked()
-    expect(screen.getByLabelText('File source')).toHaveTextContent('<p>Preview fixture</p>')
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    const [totalSize, setTotalSize] = createSignal(bytes.length)
+    render(() => <HtmlFileView bytes={bytes} totalSize={totalSize()} filePath="/work/report.html" visible={visible()} />)
+    const radios = screen.getAllByRole('radio')
+    expect(radios.map(radio => radio.textContent)).toEqual(['Preview', 'Source'])
+    expect(screen.getByRole('radio', { name: 'Preview' })).toBeChecked()
     expect(screen.queryByLabelText('File source')).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('<p>Preview fixture</p>')
     setVisible(false)
     expect(screen.getByRole('status')).toHaveTextContent('Hidden preview')
+    setVisible(true)
+
+    // Reactive transition to oversized/incomplete bytes falls back to Source and disables Preview.
+    setTotalSize(MAX_ARTIFACT_MARKUP_BYTES + 1)
+    expect(screen.getByRole('radio', { name: 'Source' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByLabelText('File source')).toHaveTextContent('<p>Preview fixture</p>')
+
+    setTotalSize(bytes.length)
+    expect(screen.getByRole('radio', { name: 'Preview' })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    expect(screen.getByRole('radio', { name: 'Source' })).toBeChecked()
+    expect(screen.getByLabelText('File source')).toHaveTextContent('<p>Preview fixture</p>')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   it.each([bytes.length + 1, MAX_ARTIFACT_MARKUP_BYTES + 1])('keeps Source when the selected total is %s bytes and the input is incomplete', (totalSize) => {
@@ -120,6 +134,7 @@ describe('HtmlFileView', () => {
         onNavigationConsumed={onConsumed}
       />
     ))
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
 
     expect(screen.getByLabelText('File source')).toHaveAttribute(
       'data-nav-target',
@@ -173,6 +188,7 @@ describe('HtmlFileView', () => {
         navigationTarget={mixedTarget()}
       />
     ))
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     expect(screen.getByLabelText('File source')).toHaveAttribute(
       'data-nav-target',
       JSON.stringify({
@@ -206,6 +222,7 @@ describe('HtmlFileView', () => {
         navigationTarget={dataTarget()}
       />
     ))
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     expect(screen.getByLabelText('File source')).toHaveAttribute(
       'data-nav-target',
       JSON.stringify({ fragment: 'L2', nonce: 7 }),
@@ -237,6 +254,7 @@ describe('HtmlFileView', () => {
         navigationTarget={literalTarget()}
       />
     ))
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     expect(screen.getByLabelText('File source')).toHaveAttribute(
       'data-nav-target',
       JSON.stringify({
@@ -277,6 +295,7 @@ describe('HtmlFileView', () => {
         navigationTarget={parse5Target()}
       />
     ))
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     expect(screen.getByLabelText('File source')).toHaveAttribute(
       'data-nav-target',
       JSON.stringify({
@@ -316,8 +335,8 @@ describe('HtmlFileView', () => {
       />
     ))
 
-    // Switch to Preview and emit an initial ready handle.
-    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    // Starts in Preview; emit an initial ready handle.
+    expect(screen.getByRole('radio', { name: 'Preview' })).toBeChecked()
     const staleScrollToId = vi.fn(() => true)
     latestOnAnchorHandle?.({ status: 'ready', scrollToId: staleScrollToId })
 

@@ -48,7 +48,6 @@ function kindIcon(kind: ArtifactKind) {
   switch (kind) {
     case ArtifactKind.HTML:
       return Code
-    case ArtifactKind.REPORT:
     case ArtifactKind.MARKDOWN:
     case ArtifactKind.PDF:
       return FileText
@@ -216,7 +215,6 @@ export function ArtifactInline(props: {
   }
 
   const isAccentKind = () => props.publication.artifactKind === ArtifactKind.HTML
-    || props.publication.artifactKind === ArtifactKind.REPORT
     || props.publication.artifactKind === ArtifactKind.MARKDOWN
     || props.publication.artifactKind === ArtifactKind.PDF
   const subtitle = () => {

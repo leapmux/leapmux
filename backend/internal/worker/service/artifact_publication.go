@@ -479,13 +479,13 @@ func browserCaptureSpecFor(capture *leapmuxv1.ArtifactBrowserCapture) (browserCa
 	case *leapmuxv1.ArtifactBrowserCapture_DiagnosticReport:
 		return browserCaptureSpec{
 			requiredScope: leapmuxv1.Scope_SCOPE_BROWSER_READ,
-			expectedKind:  leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
+			expectedKind:  leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
 			label:         "browser diagnostic report capture",
 		}, nil
 	case *leapmuxv1.ArtifactBrowserCapture_ViewportMatrix:
 		return browserCaptureSpec{
 			requiredScope: leapmuxv1.Scope_SCOPE_BROWSER_WRITE,
-			expectedKind:  leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
+			expectedKind:  leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
 			label:         "browser viewport matrix capture",
 		}, nil
 	default:
@@ -760,8 +760,8 @@ func (svc *Service) resolveBrowserCapture(
 		return svc.resolveBrowserReportCapture(
 			in, call, nowMs,
 			leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT,
-			"diagnostic-report.json", "Browser diagnostic report",
-			func() ([]byte, *leapmuxv1.BrowserTargetInfo, error) {
+			"diagnostic-report.md", "Browser diagnostic report",
+			func() (artifact.BrowserMarkdownReport, *leapmuxv1.BrowserTargetInfo, error) {
 				return captureBrowserDiagnosticReport(call.ctx, call.session, pageID, call.actor, source.DiagnosticReport)
 			},
 		)
@@ -770,8 +770,8 @@ func (svc *Service) resolveBrowserCapture(
 		return svc.resolveBrowserReportCapture(
 			in, call, nowMs,
 			leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX,
-			"viewport-matrix.json", "Responsive views",
-			func() ([]byte, *leapmuxv1.BrowserTargetInfo, error) {
+			"viewport-matrix.md", "Responsive views",
+			func() (artifact.BrowserMarkdownReport, *leapmuxv1.BrowserTargetInfo, error) {
 				return captureBrowserViewportMatrixReport(call.ctx, call.session, pageID, call.actor, source.ViewportMatrix)
 			},
 		)
@@ -801,26 +801,29 @@ func (svc *Service) resolveBrowserReportCapture(
 	nowMs int64,
 	captureKind leapmuxv1.ArtifactBrowserCaptureKind,
 	defaultFileName, fallbackTitle string,
-	capture func() ([]byte, *leapmuxv1.BrowserTargetInfo, error),
+	capture func() (artifact.BrowserMarkdownReport, *leapmuxv1.BrowserTargetInfo, error),
 ) (artifactPublicationInput, error) {
 	releaseHold := svc.Browsers.Hold(call.tabID)
 	defer releaseHold()
-	reportBytes, target, capErr := capture()
+	report, target, capErr := capture()
 	if err := browserCaptureError(call.ctx, capErr); err != nil {
 		return in, err
 	}
 	sanitizedURL := stripNUL(browser.SanitizeProvenanceURL(target.GetUrl()))
 	pageTitle := stripNUL(target.GetTitle())
-	in.source = reportBytes
-	in.kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT
+	in.source = report.Markdown
+	in.kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN
 	if in.mediaType == "" {
-		in.mediaType = "application/json"
+		in.mediaType = "text/markdown"
 	}
 	if in.fileName == "" {
 		in.fileName = defaultFileName
 	}
 	if in.title == "" {
 		in.title = defaultBrowserArtifactTitle(pageTitle, sanitizedURL, fallbackTitle)
+	}
+	if in.summary == "" {
+		in.summary = report.Summary
 	}
 	var vw, vh int32
 	if vp := call.session.State().GetViewport(); vp != nil {

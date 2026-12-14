@@ -5,6 +5,7 @@ import {
   computeFitScale,
   effectiveZoomRange,
   normalizeWheelDelta,
+  readDevicePixelRatio,
   wheelZoomScale,
   zoomIn,
   zoomLabel,
@@ -213,6 +214,57 @@ describe('effectiveZoomRange', () => {
     expect(effectiveZoomRange(1)).toEqual({ min: 0.25, max: 5 })
     expect(effectiveZoomRange(0.08)).toEqual({ min: 0.08, max: 5 })
     expect(effectiveZoomRange(8)).toEqual({ min: 0.25, max: 8 })
+  })
+
+  it('caps max scale for large images on high-DPI displays so the scaled backing store stays bounded', () => {
+    // 2880x1800 Retina screenshot on a 3x iOS display: 5x would exceed 43,000x27,000 device px (~4.6 GB).
+    const iosRetina = effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 3)
+    expect(iosRetina.min).toBeCloseTo(0.12, 4)
+    expect(iosRetina.max).toBeLessThan(1)
+    expect(iosRetina.max).toBeGreaterThan(0.5)
+    expect(2880 * iosRetina.max * 3).toBeLessThanOrEqual(8192 + 1)
+    expect((2880 * iosRetina.max * 3) * (1800 * iosRetina.max * 3)).toBeLessThanOrEqual(25_000_000 + 1)
+
+    // Small images keep full 5x zoom even on 3x displays.
+    expect(effectiveZoomRange(0.5, { w: 300, h: 200 }, 3)).toEqual({ min: 0.25, max: 5 })
+
+    // fitScale always stays reachable even if an image already exceeds the backing-store budget.
+    const huge = effectiveZoomRange(0.05, { w: 8192, h: 8192 }, 3)
+    expect(huge.min).toBeCloseTo(0.05, 4)
+    expect(huge.max).toBeGreaterThanOrEqual(0.05)
+    expect(huge.max).toBeLessThan(0.35)
+
+    // Invalid contentSize or sub-1/non-finite DPR falls back safely.
+    expect(effectiveZoomRange(0.5, { w: 0, h: 100 }, 3)).toEqual({ min: 0.25, max: 5 })
+    expect(effectiveZoomRange(0.5, { w: -10, h: 200 }, 3)).toEqual({ min: 0.25, max: 5 })
+    expect(effectiveZoomRange(0.5, { w: Number.NaN, h: 100 }, 3)).toEqual({ min: 0.25, max: 5 })
+    expect(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 0)).toEqual(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 1))
+    expect(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, Number.NaN)).toEqual(effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 1))
+  })
+
+  it('caps zoomIn and zoomOut to the high-DPI backing-store max and clamps readDevicePixelRatio', () => {
+    const { max } = effectiveZoomRange(0.12, { w: 2880, h: 1800 }, 3)
+    expect(zoomIn(0.6, 0.12, { w: 2880, h: 1800 }, 3)).toBeCloseTo(max, 4)
+    expect(zoomOut(max, 0.12, { w: 2880, h: 1800 }, 3)).toBeLessThan(max)
+
+    const originalDpr = globalThis.window?.devicePixelRatio
+    const hadWindow = 'window' in globalThis
+    if (!hadWindow) {
+      expect(readDevicePixelRatio()).toBe(1)
+    }
+    else {
+      try {
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+        expect(readDevicePixelRatio()).toBe(3)
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 0.5 })
+        expect(readDevicePixelRatio()).toBe(1)
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: Number.NaN })
+        expect(readDevicePixelRatio()).toBe(1)
+      }
+      finally {
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDpr })
+      }
+    }
   })
 })
 

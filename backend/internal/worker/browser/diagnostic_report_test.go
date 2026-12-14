@@ -14,19 +14,18 @@ import (
 	"github.com/chromedp/cdproto/accessibility"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 )
 
-func buildDiagnosticReportForTest(ctx context.Context, s *Session, pageID string, actor Actor, q *leapmuxv1.BrowserDiagnosticReportQuery) ([]byte, *leapmuxv1.BrowserTargetInfo, error) {
+func buildDiagnosticReportForTest(ctx context.Context, s *Session, pageID string, actor Actor, q *leapmuxv1.BrowserDiagnosticReportQuery) (artifact.BrowserMarkdownReport, *leapmuxv1.BrowserTargetInfo, error) {
 	data, err := s.CollectDiagnosticData(ctx, pageID, actor, q)
 	if err != nil {
-		return nil, nil, err
+		return artifact.BrowserMarkdownReport{}, nil, err
 	}
-	raw, err := artifact.BuildBrowserDiagnosticReport(artifact.BrowserDiagnosticInput{
+	report, err := artifact.BuildBrowserDiagnosticReport(artifact.BrowserDiagnosticInput{
 		PageTitle:  data.Target.GetTitle(),
 		PageURL:    data.PageURL,
 		Viewport:   data.Viewport,
@@ -35,13 +34,13 @@ func buildDiagnosticReportForTest(ctx context.Context, s *Session, pageID string
 		Network:    data.Network,
 		Activity:   data.Activity,
 	})
-	return raw, data.Target, err
+	return report, data.Target, err
 }
 
-func captureViewportMatrixForTest(ctx context.Context, s *Session, pageID string, actor Actor, q *leapmuxv1.BrowserViewportMatrixQuery) ([]byte, *leapmuxv1.BrowserTargetInfo, error) {
+func captureViewportMatrixForTest(ctx context.Context, s *Session, pageID string, actor Actor, q *leapmuxv1.BrowserViewportMatrixQuery) (artifact.BrowserMarkdownReport, *leapmuxv1.BrowserTargetInfo, error) {
 	data, err := s.CaptureViewportMatrixImages(ctx, pageID, actor, q)
 	if err != nil {
-		return nil, nil, err
+		return artifact.BrowserMarkdownReport{}, nil, err
 	}
 	shots := make([]artifact.BrowserViewportShot, len(data.Shots))
 	for i, sh := range data.Shots {
@@ -51,12 +50,12 @@ func captureViewportMatrixForTest(ctx context.Context, s *Session, pageID string
 			PageURL:  sh.PageURL,
 		}
 	}
-	raw, err := artifact.BuildBrowserViewportMatrixReport(artifact.BrowserViewportMatrixInput{
+	report, err := artifact.BuildBrowserViewportMatrixReport(artifact.BrowserViewportMatrixInput{
 		PageTitle: data.Target.GetTitle(),
 		PageURL:   data.PageURL,
 		Shots:     shots,
 	})
-	return raw, data.Target, err
+	return report, data.Target, err
 }
 
 func TestBuildDiagnosticReportSanitizesAndPreservesCursors(t *testing.T) {
@@ -101,7 +100,7 @@ func TestBuildDiagnosticReportSanitizesAndPreservesCursors(t *testing.T) {
 	})
 	s.mu.Unlock()
 
-	raw, target, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{
+	report, target, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{
 		IncludeScreenshot: true,
 		MinConsoleLevel:   leapmuxv1.BrowserConsoleLevel_BROWSER_CONSOLE_LEVEL_ERROR,
 		FailedNetworkOnly: true,
@@ -109,33 +108,23 @@ func TestBuildDiagnosticReportSanitizesAndPreservesCursors(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, target)
 
-	// Valid artifact report JSON.
-	_, err = artifact.ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, raw, "", "diagnostic-report.json")
+	// Valid Markdown artifact.
+	_, err = artifact.ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, report.Markdown, "text/markdown", "diagnostic-report.md")
 	require.NoError(t, err)
-	assert.NotContains(t, string(raw), "token=secret")
-	assert.NotContains(t, string(raw), "user:pass@")
-	assert.NotContains(t, string(raw), "sig=2")
+	md := string(report.Markdown)
+	assert.NotContains(t, md, "token=secret")
+	assert.NotContains(t, md, "user:pass@")
+	assert.NotContains(t, md, "sig=2")
 
-	var report leapmuxv1.ArtifactReport
-	require.NoError(t, protojson.Unmarshal(raw, &report))
 	// Filtered console has only the error row; filtered network has only the 500 row.
-	var consoleTable, networkTable *leapmuxv1.ArtifactReportTable
-	for _, tbl := range report.GetTables() {
-		switch tbl.GetId() {
-		case "console":
-			consoleTable = tbl
-		case "network":
-			networkTable = tbl
-		}
-	}
-	require.NotNil(t, consoleTable)
-	require.Len(t, consoleTable.GetRows(), 1)
-	assert.Equal(t, "error", consoleTable.GetRows()[0].GetCells()[0].GetText())
-	assert.Equal(t, "https://app.example/app.js:9", consoleTable.GetRows()[0].GetCells()[3].GetText())
+	assert.Contains(t, md, "## Console (1)")
+	assert.Contains(t, md, "| error |")
+	assert.Contains(t, md, "https://app.example/app.js:9")
+	assert.NotContains(t, md, "boot")
 
-	require.NotNil(t, networkTable)
-	require.Len(t, networkTable.GetRows(), 1)
-	assert.Equal(t, "https://app.example/fail", networkTable.GetRows()[0].GetCells()[2].GetText())
+	assert.Contains(t, md, "## Network (1)")
+	assert.Contains(t, md, "https://app.example/fail")
+	assert.NotContains(t, md, "https://app.example/ok")
 
 	// Crucially: BuildDiagnosticReport MUST NOT advance caller cursors!
 	consoleRes, _, err := s.Console(t.Context(), "", "agent-1", &leapmuxv1.BrowserConsoleQuery{IncludeRead: false})
@@ -197,15 +186,15 @@ func TestBuildDiagnosticReportCapsRowsCellsAndScreenshotBytes(t *testing.T) {
 	}
 	s.mu.Unlock()
 
-	raw, _, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{
+	report, _, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{
 		IncludeScreenshot:  true,
 		MaxConsoleEntries:  5000,
 		MaxNetworkEntries:  5000,
 		MaxActivityEntries: 5000,
 	})
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(raw), contracts.MaxArtifactMarkupBytes)
-	_, err = artifact.ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, raw, "", "diagnostic-report.json")
+	assert.LessOrEqual(t, len(report.Markdown), contracts.MaxArtifactMarkupBytes)
+	_, err = artifact.ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, report.Markdown, "text/markdown", "diagnostic-report.md")
 	require.NoError(t, err)
 
 	// Screenshot exceeding diagnosticScreenshotMaxBytes must retry with smaller scale.
@@ -214,47 +203,19 @@ func TestBuildDiagnosticReportCapsRowsCellsAndScreenshotBytes(t *testing.T) {
 	assert.Equal(t, "jpeg", allShots[0].Format)
 	assert.Less(t, allShots[1].Clip.Scale, allShots[0].Clip.Scale)
 
-	var report leapmuxv1.ArtifactReport
-	require.NoError(t, protojson.Unmarshal(raw, &report))
-	assert.LessOrEqual(t, utf8.RuneCountInString(report.GetTitle()), contracts.MaxArtifactTitleChars)
-
-	var totalRows, totalCells int
-	var consoleTable, networkTable, activityTable *leapmuxv1.ArtifactReportTable
-	for _, tbl := range report.GetTables() {
-		totalRows += len(tbl.GetRows())
-		totalCells += len(tbl.GetRows()) * len(tbl.GetColumns())
-		switch tbl.GetId() {
-		case "console":
-			consoleTable = tbl
-		case "network":
-			networkTable = tbl
-		case "activity":
-			activityTable = tbl
-		}
-	}
-	require.NotNil(t, consoleTable)
-	require.NotNil(t, networkTable)
-	require.NotNil(t, activityTable)
-	assert.Equal(t, contracts.MaxArtifactRows, totalRows, "combined rows must cap at contracts.MaxArtifactRows")
-	assert.LessOrEqual(t, totalCells, contracts.MaxArtifactDelimitedCells, "combined cells must fit contracts.MaxArtifactDelimitedCells")
-	assert.Len(t, consoleTable.GetRows(), consoleRingSize)
-	assert.Len(t, networkTable.GetRows(), networkRingSize)
-	assert.Len(t, activityTable.GetRows(), contracts.MaxArtifactRows-consoleRingSize-networkRingSize)
+	assert.LessOrEqual(t, utf8.RuneCountInString(report.Title), contracts.MaxArtifactTitleChars)
+	md := string(report.Markdown)
+	assert.Contains(t, md, fmt.Sprintf("## Console (%d)", consoleRingSize))
+	assert.Contains(t, md, fmt.Sprintf("## Network (%d)", networkRingSize))
+	assert.Contains(t, md, fmt.Sprintf("## Activity (%d)", contracts.MaxArtifactRows-consoleRingSize-networkRingSize))
 	// Activity cap keeps the newest entries.
-	assert.Equal(t, "act-501", activityTable.GetRows()[0].GetCells()[2].GetText())
-	assert.Equal(t, fmt.Sprintf("act-%d", maxActivityEntries), activityTable.GetRows()[len(activityTable.GetRows())-1].GetCells()[2].GetText())
+	assert.Contains(t, md, "| act-501 |")
+	assert.Contains(t, md, fmt.Sprintf("| act-%d |", maxActivityEntries))
+	assert.NotContains(t, md, "| act-500 |")
 	// Oversized console message is truncated to cellCap.
-	lastConsoleMsg := consoleTable.GetRows()[len(consoleTable.GetRows())-1].GetCells()[2].GetText()
-	assert.Equal(t, cellCap, len(lastConsoleMsg))
-
-	var shotBlock *leapmuxv1.ArtifactReportImage
-	for _, b := range report.GetBlocks() {
-		if img := b.GetImage(); img != nil {
-			shotBlock = img
-		}
-	}
-	require.NotNil(t, shotBlock)
-	assert.LessOrEqual(t, len(shotBlock.GetData()), diagnosticScreenshotMaxBytes)
+	assert.Contains(t, md, strings.Repeat("m", cellCap)+" |")
+	assert.NotContains(t, md, strings.Repeat("m", cellCap+1))
+	assert.Contains(t, md, "](data:image/jpeg;base64,")
 }
 
 func TestCaptureViewportMatrix_DefaultsValidationAndRestore(t *testing.T) {
@@ -308,10 +269,10 @@ func TestCaptureViewportMatrix_DefaultsValidationAndRestore(t *testing.T) {
 
 	// Empty viewports uses 3 default presets (1440, 1280, 390), defaults UNSPECIFIED
 	// format to JPEG, fits MaxArtifactMarkupBytes, and restores 1000x700.
-	raw, _, err := captureViewportMatrixForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserViewportMatrixQuery{})
+	report, _, err := captureViewportMatrixForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserViewportMatrixQuery{})
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(raw), contracts.MaxArtifactMarkupBytes)
-	_, err = artifact.ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, raw, "", "viewport-matrix.json")
+	assert.LessOrEqual(t, len(report.Markdown), contracts.MaxArtifactMarkupBytes)
+	_, err = artifact.ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, report.Markdown, "text/markdown", "viewport-matrix.md")
 	require.NoError(t, err)
 	allShots := shots.all()
 	require.Len(t, allShots, 3)
@@ -388,13 +349,13 @@ func TestCaptureViewportMatrixPerViewportByteBudget(t *testing.T) {
 				return fitJPG
 			})
 
-			raw, _, err := captureViewportMatrixForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserViewportMatrixQuery{
+			report, _, err := captureViewportMatrixForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserViewportMatrixQuery{
 				Viewports: viewports,
 				FullPage:  tc.fullPage,
 			})
 			require.NoError(t, err)
-			assert.LessOrEqual(t, len(raw), contracts.MaxArtifactMarkupBytes, "marshaled report must fit MaxArtifactMarkupBytes")
-			_, err = artifact.ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, raw, "", "viewport-matrix.json")
+			assert.LessOrEqual(t, len(report.Markdown), contracts.MaxArtifactMarkupBytes, "rendered report must fit MaxArtifactMarkupBytes")
+			_, err = artifact.ValidateSource(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, report.Markdown, "text/markdown", "viewport-matrix.md")
 			require.NoError(t, err)
 
 			all := shots.all()
@@ -532,23 +493,14 @@ func TestBuildDiagnosticReportCapsMultiByteUTF8CellsAndTotalBytes(t *testing.T) 
 	}
 	s.mu.Unlock()
 
-	raw, _, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{
+	report, _, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{
 		MaxConsoleEntries: 5000,
 	})
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(raw), contracts.MaxArtifactMarkupBytes)
-
-	var report leapmuxv1.ArtifactReport
-	require.NoError(t, protojson.Unmarshal(raw, &report))
-	for _, tbl := range report.GetTables() {
-		for _, row := range tbl.GetRows() {
-			for _, cell := range row.GetCells() {
-				txt := cell.GetText()
-				assert.True(t, utf8.ValidString(txt), "truncated cell text must stay valid UTF-8")
-				assert.LessOrEqual(t, len(txt), 1000, "cell text must stay within the UTF-8 byte cap")
-			}
-		}
-	}
+	assert.LessOrEqual(t, len(report.Markdown), contracts.MaxArtifactMarkupBytes)
+	assert.True(t, utf8.Valid(report.Markdown), "truncated Markdown report must stay valid UTF-8")
+	// 250 4-byte emojis = 1000 bytes; 251 emojis must not appear.
+	assert.NotContains(t, string(report.Markdown), strings.Repeat("🔥", 251))
 }
 
 func TestCaptureViewportMatrixResizesOnlyTargetPageAndPausesScreencastOnce(t *testing.T) {
@@ -618,25 +570,12 @@ func TestBuildDiagnosticReportOmitsDanglingSeparatorsWithoutURL(t *testing.T) {
 	p1.title = "Offline"
 	s.mu.Unlock()
 
-	raw, _, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{
+	report, _, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{
 		IncludeScreenshot: true,
 	})
 	require.NoError(t, err)
-	var report leapmuxv1.ArtifactReport
-	require.NoError(t, protojson.Unmarshal(raw, &report))
-	assert.False(t, strings.HasPrefix(report.GetSummary(), "·"), "summary must not start with dangling separator: %q", report.GetSummary())
-
-	var metricDetail, imageAlt string
-	for _, blk := range report.GetBlocks() {
-		if m := blk.GetMetric(); m != nil {
-			metricDetail = m.GetDetail()
-		}
-		if img := blk.GetImage(); img != nil {
-			imageAlt = img.GetAlt()
-		}
-	}
-	assert.False(t, strings.HasPrefix(strings.TrimSpace(metricDetail), "·"), "metric detail must not start with dangling separator: %q", metricDetail)
-	assert.Equal(t, "Diagnostic screenshot", imageAlt)
+	assert.False(t, strings.HasPrefix(report.Summary, "·"), "summary must not start with dangling separator: %q", report.Summary)
+	assert.Contains(t, string(report.Markdown), `![Diagnostic screenshot](data:`)
 }
 
 func TestCaptureViewportMatrixPreservesHiDPIWidth(t *testing.T) {
@@ -679,23 +618,19 @@ func TestDiagnosticReportAndViewportMatrixStripNULFromTitle(t *testing.T) {
 	p1.title = "App\x00Title"
 	s.mu.Unlock()
 
-	raw, target, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{})
+	diagReport, target, err := buildDiagnosticReportForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserDiagnosticReportQuery{})
 	require.NoError(t, err)
 	assert.NotContains(t, target.GetTitle(), "\x00")
-	var diagReport leapmuxv1.ArtifactReport
-	require.NoError(t, protojson.Unmarshal(raw, &diagReport))
-	assert.NotContains(t, diagReport.GetTitle(), "\x00")
-	assert.Contains(t, diagReport.GetTitle(), "AppTitle")
+	assert.NotContains(t, diagReport.Title, "\x00")
+	assert.Contains(t, diagReport.Title, "AppTitle")
 
-	matrixRaw, matrixTarget, err := captureViewportMatrixForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserViewportMatrixQuery{
+	matrixReport, matrixTarget, err := captureViewportMatrixForTest(t.Context(), s, "", Actor{User: true}, &leapmuxv1.BrowserViewportMatrixQuery{
 		Viewports: []*leapmuxv1.BrowserViewport{{Width: 800, Height: 600, DeviceScaleFactor: 1}},
 	})
 	require.NoError(t, err)
 	assert.NotContains(t, matrixTarget.GetTitle(), "\x00")
-	var matrixReport leapmuxv1.ArtifactReport
-	require.NoError(t, protojson.Unmarshal(matrixRaw, &matrixReport))
-	assert.NotContains(t, matrixReport.GetTitle(), "\x00")
-	assert.Contains(t, matrixReport.GetTitle(), "AppTitle")
+	assert.NotContains(t, matrixReport.Title, "\x00")
+	assert.Contains(t, matrixReport.Title, "AppTitle")
 
 	assert.Equal(t, "SaveButton", axText(&accessibility.Value{
 		Type:  accessibility.ValueTypeString,

@@ -1,5 +1,4 @@
-import type { ArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import type { ArtifactRevision, ArtifactTableData } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ARTIFACT_KIND_DEFAULT_EXTENSION } from '~/generated/contracts/artifact-kinds'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 
@@ -24,10 +23,6 @@ export function artifactDownloadName(revision: ArtifactRevision): string {
   return versionedFilename(base, revision.ordinal, extension, fallbackExtension)
 }
 
-export function artifactTableDownloadName(table: ArtifactReportTable, ordinal: bigint): string {
-  return versionedFilename(sanitizeFilename(table.title || table.id), ordinal, '.csv')
-}
-
 export function artifactHtmlExportName(revision: ArtifactRevision): string {
   const fileName = sanitizeFilename(revision.fileName)
   const dot = fileName.lastIndexOf('.')
@@ -41,7 +36,6 @@ export function artifactHtmlExportName(revision: ArtifactRevision): string {
 
 export function canExportArtifactHtml(kind: ArtifactKind | undefined): boolean {
   switch (kind) {
-    case ArtifactKind.REPORT:
     case ArtifactKind.MARKDOWN:
     case ArtifactKind.MERMAID:
     case ArtifactKind.CAROUSEL:
@@ -102,30 +96,11 @@ function escapeGfmCell(text: string): string {
       : `&#${character.codePointAt(0)};`).join(''))
 }
 
-export function copyGfmTable(table: ArtifactReportTable): string {
+export function copyGfmTable(table: ArtifactTableData): string {
   const row = (cells: readonly string[]) => `| ${cells.map(escapeGfmCell).join(' | ')} |`
   return [
     row(table.columns.map(column => column.label)),
     row(table.columns.map(() => '---')),
     ...table.rows.map(item => row(table.columns.map((_, index) => String(item.cells[index]?.value.value ?? '')))),
   ].join('\n')
-}
-
-function quoteCsvCell(value: string | boolean | number | undefined): string {
-  let text = String(value ?? '')
-  if (typeof value === 'string') {
-    // A CSV reader can skip leading space before checking for a formula.
-    // Escape both the formula prefix and separators, quotes, or newlines in the cell.
-    if (/^[\t\r\n]/u.test(value) || /^[=+\-@＝＋－＠]/u.test(value.trimStart()))
-      text = `'${value}`
-  }
-  return `"${text.replaceAll('"', '""')}"`
-}
-
-export function exportArtifactTableCsv(table: ArtifactReportTable, rows: readonly ArtifactReportRow[] = table.rows): string {
-  return [
-    table.columns.map(column => quoteCsvCell(column.label)).join(','),
-    ...rows.map(row => table.columns.map((_, index) => quoteCsvCell(row.cells[index]?.value.value)).join(',')),
-    '',
-  ].join('\r\n')
 }

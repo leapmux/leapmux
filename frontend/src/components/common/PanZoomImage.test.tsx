@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PanZoomImage } from './PanZoomImage'
+import * as panZoomStyles from './PanZoomViewport.css'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -27,6 +28,9 @@ describe('PanZoomImage', () => {
     // Must never mount inline SVG content into the document (only toolbar icons are SVGs).
     expect(img.closest('[data-panzoom-surface]')?.querySelector('svg')).toBeNull()
     expect(view.container.querySelector('.custom-panzoom-pane')).not.toBeNull()
+    // Checkerboard lives on the unscaled stage rather than on the scaled <img>.
+    expect(view.container.querySelector('[data-panzoom-stage]')).toHaveClass(panZoomStyles.stageCheckerboard)
+    expect(img.className).toBe('')
 
     // Simulate WebKit/jsdom reporting zero natural dimensions for a viewBox-only SVG.
     Object.defineProperty(img, 'naturalWidth', { value: 0, configurable: true })

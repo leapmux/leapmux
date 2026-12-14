@@ -254,8 +254,8 @@ func TestArtifactPublicationLogsMetadataForAnAuthorizedParserRefusal(t *testing.
 	_, dispatcher, caller, _ := artifactPublicationFixture(t)
 	const marker = "privateReportFieldMarker"
 	request := &leapmuxv1.PublishArtifactRequest{
-		RequestId: "invalid-source", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
-		Title: "Invalid", Source: []byte(`{"version":1,"privateReportFieldMarker":true}`),
+		RequestId: "invalid-source", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART,
+		Title: "Invalid", Source: []byte(`{"shape":1,"privateReportFieldMarker":true}`),
 	}
 	result := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, nil)
 	require.Len(t, result.errors, 1)
@@ -1118,7 +1118,7 @@ func TestPublishArtifactDiagnosticReportAndViewportMatrix(t *testing.T) {
 		},
 	}, &diagView)
 	require.Empty(t, w.errors)
-	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, diagView.GetRevision().GetKind())
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, diagView.GetRevision().GetKind())
 	assert.Equal(t, leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT,
 		diagView.GetRevision().GetProvenance().GetBrowser().GetCaptureKind())
 
@@ -1157,20 +1157,20 @@ func TestPublishArtifactDiagnosticReportAndViewportMatrix(t *testing.T) {
 	assert.Contains(t, w.errors[0].message, "user controls")
 
 	// 4. Viewport matrix pre-validates base revision kind BEFORE mutating viewports.
-	var mdView leapmuxv1.ArtifactRevisionView
+	var htmlView leapmuxv1.ArtifactRevisionView
 	w = callArtifactRPC(t, dispatcher, directFull, pubProc, &leapmuxv1.PublishArtifactRequest{
-		RequestId: "base-md",
-		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
-		Title:     "Notes",
-		Source:    []byte("# hello"),
-	}, &mdView)
+		RequestId: "base-html",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
+		Title:     "Page",
+		Source:    []byte("<h1>hello</h1>"),
+	}, &htmlView)
 	require.Empty(t, w.errors)
 	beforeCalls := fs.viewportMatrices
 	w = callArtifactRPC(t, dispatcher, directFull, pubProc, &leapmuxv1.PublishArtifactRequest{
 		RequestId: "matrix-bad-base",
 		Base: &leapmuxv1.ArtifactAddress{
-			Ref:    mdView.GetRevision().GetRef(),
-			Source: mdView.GetSource(),
+			Ref:    htmlView.GetRevision().GetRef(),
+			Source: htmlView.GetSource(),
 		},
 		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
 			Target:  &leapmuxv1.BrowserTarget{TabId: "b-diag"},
@@ -1191,7 +1191,7 @@ func TestPublishArtifactDiagnosticReportAndViewportMatrix(t *testing.T) {
 		},
 	}, &matrixView)
 	require.Empty(t, w.errors)
-	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, matrixView.GetRevision().GetKind())
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, matrixView.GetRevision().GetKind())
 	assert.Equal(t, leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX,
 		matrixView.GetRevision().GetProvenance().GetBrowser().GetCaptureKind())
 }
@@ -1476,7 +1476,7 @@ func TestPublishArtifact_OptionalBrowserProvenanceAndCrossWorkerCaptureRPCs(t *t
 		Target: &leapmuxv1.BrowserTarget{TabId: "b-cross"},
 	}, &reportResp)
 	require.Empty(t, w.errors)
-	assert.NotEmpty(t, reportResp.GetReportJson())
+	assert.NotEmpty(t, reportResp.GetReportMarkdown())
 	assert.Equal(t, "App", reportResp.GetDefaultTitle())
 	assert.NotEmpty(t, reportResp.GetDefaultSummary())
 
@@ -1485,7 +1485,7 @@ func TestPublishArtifact_OptionalBrowserProvenanceAndCrossWorkerCaptureRPCs(t *t
 		Target: &leapmuxv1.BrowserTarget{TabId: "b-cross"},
 	}, &matrixResp)
 	require.Empty(t, w.errors)
-	assert.NotEmpty(t, matrixResp.GetReportJson())
+	assert.NotEmpty(t, matrixResp.GetReportMarkdown())
 	assert.Equal(t, "App", matrixResp.GetDefaultTitle())
 	assert.NotEmpty(t, matrixResp.GetDefaultSummary())
 
@@ -1493,9 +1493,9 @@ func TestPublishArtifact_OptionalBrowserProvenanceAndCrossWorkerCaptureRPCs(t *t
 	var provView leapmuxv1.ArtifactRevisionView
 	w = callArtifactRPC(t, dispatcher, directFull, pubProc, &leapmuxv1.PublishArtifactRequest{
 		RequestId: "remote-prov-1",
-		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
 		Title:     "Remote Report",
-		Source:    reportResp.GetReportJson(),
+		Source:    reportResp.GetReportMarkdown(),
 		BrowserProvenance: &leapmuxv1.ArtifactBrowserProvenance{
 			CaptureKind:    leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT,
 			TabId:          "b-cross",
@@ -1521,9 +1521,9 @@ func TestPublishArtifact_OptionalBrowserProvenanceAndCrossWorkerCaptureRPCs(t *t
 	// 3. Missing SCOPE_BROWSER_READ is rejected with PermissionDenied (BROWSER domain).
 	w = callArtifactRPC(t, dispatcher, directNoBrowser, pubProc, &leapmuxv1.PublishArtifactRequest{
 		RequestId: "remote-prov-noscope",
-		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
 		Title:     "Remote Report",
-		Source:    reportResp.GetReportJson(),
+		Source:    reportResp.GetReportMarkdown(),
 		BrowserProvenance: &leapmuxv1.ArtifactBrowserProvenance{
 			CaptureKind: leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT,
 		},

@@ -1,8 +1,14 @@
 import type { ArtifactBody } from './artifactData'
 import { create, toBinary, toJsonString } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ArtifactKind, ArtifactRepresentation, ArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ArtifactChartShape, ArtifactChartSnapshotSchema, ArtifactReportSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import {
+  ArtifactChartShape,
+  ArtifactChartSnapshotSchema,
+  ArtifactKind,
+  ArtifactRepresentation,
+  ArtifactRevisionSchema,
+  ArtifactTableDataSchema,
+} from '~/generated/proto/leapmux/v1/artifact_pb'
 import { renderPlainOrSource } from '~/lib/markdownProcessor'
 import { RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { MARKDOWN_SOURCE_FALLBACK_CLASS } from '~/lib/markdownSourceFallback'
@@ -10,7 +16,6 @@ import * as markdownWorkerClient from '~/lib/markdownWorkerClient'
 import * as mermaidWorkerClient from '~/lib/mermaidWorkerClient'
 import { _resetSyntaxStyleClassesForTest, recordSyntaxStyle } from '~/lib/syntaxStyleClass'
 import { buildPortableArtifactHtml } from './artifactHtmlExport'
-import { filterCellKey } from './artifactReportModel'
 import { artifactViewKey, createArtifactViewState } from './artifactViewState'
 
 function makeBody(
@@ -130,127 +135,6 @@ describe('buildPortableArtifactHtml', () => {
     expect(html).toContain('var(--pele-border)')
   })
 
-  it('exports REPORT with active filters, sorts, chart SVG, graph SVG, timeline, and sources', async () => {
-    const reportJson = JSON.stringify({
-      version: 1,
-      title: 'CI Queue',
-      summary: 'Wait report',
-      tables: [
-        {
-          id: 'jobs',
-          title: 'Jobs',
-          columns: [
-            { id: 'job', label: 'Job' },
-            { id: 'branch', label: 'Branch' },
-            { id: 'wait', label: 'Wait' },
-          ],
-          rows: [
-            {
-              id: 'r1',
-              cells: [
-                { text: 'Lint' },
-                { text: 'main' },
-                { number: 1 },
-              ],
-            },
-            {
-              id: 'r2',
-              cells: [
-                { text: 'Tests <unit> & e2e' },
-                { text: 'feature' },
-                { number: 5 },
-              ],
-            },
-            {
-              id: 'r3',
-              cells: [
-                { text: 'Build' },
-                { text: 'feature' },
-                { number: 2 },
-              ],
-            },
-          ],
-        },
-      ],
-      filters: [
-        {
-          id: 'branch',
-          label: 'Branch',
-          tableId: 'jobs',
-          columnId: 'branch',
-        },
-      ],
-      blocks: [
-        {
-          id: 'm1',
-          title: 'Summary',
-          metric: { label: 'Jobs', value: '2', detail: 'total' },
-        },
-        { id: 't1', title: 'Table', tableId: 'jobs' },
-        {
-          id: 'c1',
-          title: 'Wait chart',
-          chart: {
-            table: {
-              tableId: 'jobs',
-              labelColumnId: 'job',
-              seriesColumnIds: ['wait'],
-              shape: 'ARTIFACT_CHART_SHAPE_BAR',
-            },
-          },
-        },
-        {
-          id: 'g1',
-          title: 'Flow graph',
-          graph: {
-            nodes: [
-              { id: 'q', label: 'Queue' },
-              { id: 'r', label: 'Runner' },
-            ],
-            edges: [
-              {
-                id: 'e1',
-                from: 'q',
-                to: 'r',
-                label: 'Assign',
-              },
-            ],
-            steps: [
-              {
-                id: 's1',
-                label: 'Start',
-                description: 'Begins work',
-                nodeIds: ['q'],
-                edgeIds: ['e1'],
-              },
-            ],
-          },
-        },
-      ],
-      sources: [
-        { label: 'CI log', detail: 'run #42' },
-      ],
-    })
-    const view = createArtifactViewState()
-    view.setState('filters', artifactViewKey('branch'), filterCellKey('feature'))
-    view.setState('sorts', artifactViewKey('jobs'), { column: 2, direction: 'ascending' })
-
-    const body = makeBody(ArtifactKind.REPORT, new TextEncoder().encode(reportJson), { title: 'CI Queue' })
-    const html = await buildPortableArtifactHtml({ body, view })
-
-    expect(html).toContain('Branch: feature')
-    expect(html).toContain('<td>Tests &lt;unit&gt; &amp; e2e</td>')
-    expect(html).toContain('<td>Build</td>')
-    expect(html.indexOf('<td>Build</td>')).toBeLessThan(html.indexOf('<td>Tests &lt;unit&gt; &amp; e2e</td>'))
-    expect(html).not.toContain('<td>Lint</td>')
-    expect(html).toContain('class="export-chart-svg"')
-    expect(html).toContain('class="export-graph-svg"')
-    expect(html).toContain('Diagram description')
-    expect(html).toContain('Begins work')
-    expect(html).toContain('<summary>Sources</summary>')
-    expect(html).toContain('run #42')
-  })
-
   it('exports CAROUSEL, TABLE, CHART, CSV, TSV, IMAGE, and SVG (SVG via base64 img, never inline)', async () => {
     vi.spyOn(markdownWorkerClient, 'renderMarkdownInWorker').mockImplementation(async (markdown, _themes, _cacheKey, options) => ({
       document: renderPlainOrSource(markdown, options).document,
@@ -298,7 +182,7 @@ describe('buildPortableArtifactHtml', () => {
     expect(csvSourceHtml).toContain('<td>9</td>')
 
     // TSV from DELIMITED_TABLE representation with active sort.
-    const protoTable = create(ArtifactReportTableSchema, {
+    const protoTable = create(ArtifactTableDataSchema, {
       id: 'data',
       title: 'Data',
       columns: [
@@ -333,7 +217,7 @@ describe('buildPortableArtifactHtml', () => {
     const tsvView = createArtifactViewState()
     tsvView.setState('sorts', artifactViewKey('data'), { column: 1, direction: 'descending' })
     const tsvHtml = await buildPortableArtifactHtml({
-      body: makeBody(ArtifactKind.TSV, toBinary(ArtifactReportTableSchema, protoTable), {
+      body: makeBody(ArtifactKind.TSV, toBinary(ArtifactTableDataSchema, protoTable), {
         title: 'TSV',
         representation: ArtifactRepresentation.DELIMITED_TABLE,
       }),
@@ -421,50 +305,5 @@ describe('buildPortableArtifactHtml', () => {
         body: makeBody(kind, Uint8Array.of(1, 2, 3)),
       })).rejects.toThrow(/does not support portable HTML export/u)
     }
-  })
-
-  it('embeds validated ArtifactReportImage blocks as base64 data URIs with escaped captions', async () => {
-    const pngBytes = new Uint8Array(24)
-    pngBytes.set([
-      0x89,
-      0x50,
-      0x4E,
-      0x47,
-      0x0D,
-      0x0A,
-      0x1A,
-      0x0A,
-    ], 0)
-    const pngView = new DataView(pngBytes.buffer)
-    pngView.setUint32(8, 13)
-    pngBytes.set([0x49, 0x48, 0x44, 0x52], 12)
-    pngView.setUint32(16, 100)
-    pngView.setUint32(20, 60)
-
-    const reportJson = toJsonString(ArtifactReportSchema, create(ArtifactReportSchema, {
-      version: 1,
-      title: 'Visual QA',
-      blocks: [
-        {
-          id: 'shot',
-          title: 'Screenshot',
-          body: {
-            case: 'image',
-            value: {
-              data: pngBytes,
-              alt: 'Login "screen"',
-              caption: 'Captured <script>x</script>',
-            },
-          },
-        },
-      ],
-    }))
-    const html = await buildPortableArtifactHtml({
-      body: makeBody(ArtifactKind.REPORT, new TextEncoder().encode(reportJson), { title: 'Visual QA' }),
-    })
-    expect(html).toContain('src="data:image/png;base64,')
-    expect(html).toContain('alt="Login &quot;screen&quot;"')
-    expect(html).toContain('<figcaption>Captured &lt;script&gt;x&lt;/script&gt;</figcaption>')
-    expect(html).not.toContain('<script>x</script>')
   })
 })

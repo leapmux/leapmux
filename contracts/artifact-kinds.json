@@ -5,10 +5,6 @@
       "inferExtensions": [],
       "defaultExtension": ""
     },
-    "ARTIFACT_KIND_REPORT": {
-      "inferExtensions": [],
-      "defaultExtension": ".json"
-    },
     "ARTIFACT_KIND_HTML": {
       "inferExtensions": [".html", ".htm"],
       "defaultExtension": ".html"

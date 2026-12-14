@@ -845,4 +845,28 @@ describe('PanZoomViewport interaction invariants', () => {
     expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('50%')
     expect(parseTransform(surface).scale).toBeCloseTo(0.5, 4)
   })
+
+  it('caps toolbar zoom-in to the high-DPI backing-store limit and paints checkerboard on the unscaled stage', async () => {
+    const originalDpr = window.devicePixelRatio
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+    try {
+      const [zoom, setZoom] = createSignal<ZoomMode>(0.6)
+      const { container } = render(() => (
+        <PanZoomViewport contentSize={{ w: 2880, h: 1800 }} zoom={zoom()} onZoomChange={setZoom} checkerboard>
+          <div>Content</div>
+        </PanZoomViewport>
+      ))
+      const stage = container.querySelector('[data-panzoom-stage]') as HTMLElement
+      expect(stage).toHaveClass(styles.stageCheckerboard)
+
+      fireEvent.click(container.querySelector('[aria-label="Zoom in"]')!)
+      await flushAnimationFrames()
+      expect(typeof untrack(zoom)).toBe('number')
+      expect(untrack(zoom) as number).toBeLessThan(0.8)
+      expect(untrack(zoom) as number).toBeGreaterThan(0.6)
+    }
+    finally {
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDpr })
+    }
+  })
 })

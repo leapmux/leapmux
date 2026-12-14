@@ -10,6 +10,7 @@ import {
   computeFitScale,
   effectiveZoomRange,
   normalizeWheelDelta,
+  readDevicePixelRatio,
   wheelZoomScale,
   ZOOM_STEP,
   zoomIn,
@@ -364,9 +365,10 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
   let viewportSize: Size2D = { w: 0, h: 0 }
   let stagePadding: ViewportPadding = defaultViewportPadding
   let currentFitScale: number | null = null
-  let currentZoomRange = effectiveZoomRange(null)
+  let currentZoomRange = effectiveZoomRange(null, contentSize, readDevicePixelRatio())
   let pz: PanzoomObject | undefined
   let surfaceToken: symbol | undefined
+  let lastWrittenTransform: { x: number, y: number, scale: number } | undefined
 
   // Shared controlled-zoom sync guard across `panzoomzoom` (touch pinch) and
   // `Ctrl/Meta+wheel` so a reactive parent echo does not re-zoom away from the
@@ -444,7 +446,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     const nextFit = computeFitScale(contentSize, viewportSize, stagePadding)
     const fitChanged = !sameFitScale(nextFit, currentFitScale)
     currentFitScale = nextFit
-    currentZoomRange = effectiveZoomRange(nextFit)
+    currentZoomRange = effectiveZoomRange(nextFit, contentSize, readDevicePixelRatio())
     if (pz) {
       pz.setOptions({
         minScale: currentZoomRange.min,
@@ -500,7 +502,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     if (!isControlled())
       internalZoom = mode
     if (mode === 'actual') {
-      pz.zoom(1, { animate, force: true })
+      pz.zoom(clampZoomScale(1, currentZoomRange.min, currentZoomRange.max), { animate, force: true })
       clampPan(pz)
       syncTouchAction()
       return
@@ -610,6 +612,29 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
             elem.style.transition = ''
           return
         }
+        // Coalesce same-frame zoom+clampPan or rapid pinch bursts: skip writing
+        // superseded intermediate transforms that no longer match live state.
+        if (pz) {
+          const liveScale = pz.getScale()
+          const livePan = pz.getPan()
+          if (
+            Math.abs(value.scale - liveScale) > SCALE_EPSILON
+            || Math.abs(value.x - livePan.x) > SCALE_EPSILON
+            || Math.abs(value.y - livePan.y) > SCALE_EPSILON
+          ) {
+            return
+          }
+        }
+        if (
+          lastWrittenTransform !== undefined
+          && elem.style.transform !== ''
+          && Math.abs(value.scale - lastWrittenTransform.scale) <= SCALE_EPSILON
+          && Math.abs(value.x - lastWrittenTransform.x) <= SCALE_EPSILON
+          && Math.abs(value.y - lastWrittenTransform.y) <= SCALE_EPSILON
+        ) {
+          return
+        }
+        lastWrittenTransform = { x: value.x, y: value.y, scale: value.scale }
         Panzoom.defaultOptions.setTransform?.(elem, value, panzoomOpts)
       },
     })
@@ -699,11 +724,11 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
         case '+':
         case '=':
           event.preventDefault()
-          requestKeyZoom(zoomIn(getZoom(), currentFitScale))
+          requestKeyZoom(zoomIn(getZoom(), currentFitScale, contentSize, readDevicePixelRatio()))
           break
         case '-':
           event.preventDefault()
-          requestKeyZoom(zoomOut(getZoom(), currentFitScale))
+          requestKeyZoom(zoomOut(getZoom(), currentFitScale, contentSize, readDevicePixelRatio()))
           break
         case '0':
           event.preventDefault()
@@ -739,13 +764,25 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
       }
     }
 
+    // Prevent WebKit's native Safari/iOS pinch-magnification gesture from
+    // fighting Panzoom when pinching over the viewport.
+    const onWebKitGesture = (event: Event) => {
+      if (isExcludedTarget(event.target))
+        return
+      event.preventDefault()
+    }
+
     viewportEl.addEventListener('wheel', onWheel, { passive: false })
+    viewportEl.addEventListener('gesturestart', onWebKitGesture, { passive: false })
+    viewportEl.addEventListener('gesturechange', onWebKitGesture, { passive: false })
     surfaceEl.addEventListener('panzoomzoom', onPanzoomZoom)
     keyboardTargetEl.addEventListener('keydown', onKeyDown)
 
     detachConnectedListeners = () => {
       detachDragSession()
       viewportEl.removeEventListener('wheel', onWheel)
+      viewportEl.removeEventListener('gesturestart', onWebKitGesture)
+      viewportEl.removeEventListener('gesturechange', onWebKitGesture)
       surfaceEl.removeEventListener('panzoomzoom', onPanzoomZoom)
       keyboardTargetEl.removeEventListener('keydown', onKeyDown)
     }

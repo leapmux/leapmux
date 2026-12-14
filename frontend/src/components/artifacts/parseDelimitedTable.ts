@@ -1,4 +1,4 @@
-import type { ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import type { ArtifactTableData } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
 import {
   MAX_ARTIFACT_DELIMITED_CELLS,
@@ -6,17 +6,17 @@ import {
   MAX_ARTIFACT_MARKUP_BYTES,
   MAX_ARTIFACT_ROWS,
 } from '~/generated/contracts/artifacts'
-import { ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactTableDataSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 
 const encoder = new TextEncoder()
 
 /**
- * Parse RFC 4180 CSV or TSV source locally into an `ArtifactReportTable` so
+ * Parse RFC 4180 CSV or TSV source locally into an `ArtifactTableData` so
  * fenced delimited blocks render immediately inline without requiring a Worker
  * save round-trip. Matches `backend/internal/worker/artifact/delimited.go`
  * record, quoting, and contract capacity rules.
  */
-export function parseDelimitedTable(kind: 'csv' | 'tsv', raw: string): ArtifactReportTable | undefined {
+export function parseDelimitedTable(kind: 'csv' | 'tsv', raw: string): ArtifactTableData | undefined {
   if (raw.length === 0 || encoder.encode(raw).byteLength > MAX_ARTIFACT_MARKUP_BYTES)
     return undefined
   const text = raw.startsWith('\uFEFF')
@@ -117,7 +117,7 @@ export function parseDelimitedTable(kind: 'csv' | 'tsv', raw: string): ArtifactR
   if (header === undefined || header.length === 0)
     return undefined
 
-  return create(ArtifactReportTableSchema, {
+  return create(ArtifactTableDataSchema, {
     id: 'data',
     title: 'Data',
     columns: header.map((label, colIndex) => ({

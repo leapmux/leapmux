@@ -6,6 +6,12 @@ export const ZOOM_STEP = 0.25
 export const ZOOM_MIN = 0.25
 export const ZOOM_MAX = 5
 
+// Keep the scaled composited backing store within WebKit's safe GPU/Jetsam
+// budget on high-DPI mobile and desktop screens (25 MP device pixels ≈ 100 MB
+// RGBA, max 8192 device px per axis).
+const MAX_SCALED_LAYER_DIMENSION_PX = 8192
+const MAX_SCALED_LAYER_PIXELS = 25_000_000
+
 const WHEEL_LINE_HEIGHT_PX = 16
 const WHEEL_DEFAULT_PAGE_PX = 400
 const WHEEL_ZOOM_MAX_DELTA_PX = 240
@@ -38,6 +44,16 @@ function isPositiveFinite(value: number | null | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
+/** Return the active display's device pixel ratio, clamped to at least 1. */
+export function readDevicePixelRatio(): number {
+  if (typeof window === 'undefined')
+    return 1
+  const dpr = window.devicePixelRatio
+  return isPositiveFinite(dpr) && dpr > 1
+    ? dpr
+    : 1
+}
+
 function resolvePaddingAxes(padding: ViewportPadding | number): { padX: number, padY: number } {
   if (typeof padding === 'number') {
     const pad = Number.isFinite(padding)
@@ -54,14 +70,37 @@ function resolvePaddingAxes(padding: ViewportPadding | number): { padX: number, 
   return { padX, padY }
 }
 
-/** Return the active `[min, max]` zoom limits, widened to include `fitScale` when valid. */
-export function effectiveZoomRange(fitScale?: number | null): ZoomRange {
-  if (!isPositiveFinite(fitScale))
-    return { min: ZOOM_MIN, max: ZOOM_MAX }
-  return {
-    min: Math.min(ZOOM_MIN, fitScale),
-    max: Math.max(ZOOM_MAX, fitScale),
+/**
+ * Return the active `[min, max]` zoom limits, widened to include `fitScale`
+ * when valid and capped for large `contentSize` / high `devicePixelRatio` so
+ * the scaled composited layer stays within GPU memory limits.
+ */
+export function effectiveZoomRange(
+  fitScale?: number | null,
+  contentSize?: Size2D | null,
+  devicePixelRatio = 1,
+): ZoomRange {
+  const min = isPositiveFinite(fitScale)
+    ? Math.min(ZOOM_MIN, fitScale)
+    : ZOOM_MIN
+  let max = isPositiveFinite(fitScale)
+    ? Math.max(ZOOM_MAX, fitScale)
+    : ZOOM_MAX
+  if (contentSize && isPositiveFinite(contentSize.w) && isPositiveFinite(contentSize.h)) {
+    const dpr = isPositiveFinite(devicePixelRatio) && devicePixelRatio > 1
+      ? devicePixelRatio
+      : 1
+    const maxByDim = MAX_SCALED_LAYER_DIMENSION_PX / (Math.max(contentSize.w, contentSize.h) * dpr)
+    const maxByArea = Math.sqrt(MAX_SCALED_LAYER_PIXELS / (contentSize.w * contentSize.h * dpr * dpr))
+    const safeMax = Math.min(maxByDim, maxByArea)
+    if (isPositiveFinite(safeMax)) {
+      const floor = isPositiveFinite(fitScale)
+        ? Math.max(min, fitScale)
+        : min
+      max = Math.max(floor, Math.min(max, safeMax))
+    }
   }
+  return { min, max }
 }
 
 /** Clamp a zoom scale into `[minScale, maxScale]`, falling back to `minScale` on non-finite input. */
@@ -87,7 +126,13 @@ export function zoomLabel(mode: ZoomMode, fitScale?: number | null): string {
   return `${Math.round(mode * 100)}%`
 }
 
-function stepZoom(current: ZoomMode, delta: number, fitScale?: number | null): ZoomMode {
+function stepZoom(
+  current: ZoomMode,
+  delta: number,
+  fitScale?: number | null,
+  contentSize?: Size2D | null,
+  devicePixelRatio = 1,
+): ZoomMode {
   const rawScale = current === 'fit'
     ? (isPositiveFinite(fitScale)
         ? fitScale
@@ -98,19 +143,29 @@ function stepZoom(current: ZoomMode, delta: number, fitScale?: number | null): Z
   const scale = Number.isFinite(rawScale)
     ? rawScale
     : 1
-  const { min, max } = effectiveZoomRange(fitScale)
+  const { min, max } = effectiveZoomRange(fitScale, contentSize, devicePixelRatio)
   const next = Math.round((scale + delta) * 100) / 100
   return clampZoomScale(next, min, max)
 }
 
 /** Step zoom up by `ZOOM_STEP`, rounding away binary float drift. */
-export function zoomIn(current: ZoomMode, fitScale?: number | null): ZoomMode {
-  return stepZoom(current, ZOOM_STEP, fitScale)
+export function zoomIn(
+  current: ZoomMode,
+  fitScale?: number | null,
+  contentSize?: Size2D | null,
+  devicePixelRatio = 1,
+): ZoomMode {
+  return stepZoom(current, ZOOM_STEP, fitScale, contentSize, devicePixelRatio)
 }
 
 /** Step zoom down by `ZOOM_STEP`, rounding away binary float drift. */
-export function zoomOut(current: ZoomMode, fitScale?: number | null): ZoomMode {
-  return stepZoom(current, -ZOOM_STEP, fitScale)
+export function zoomOut(
+  current: ZoomMode,
+  fitScale?: number | null,
+  contentSize?: Size2D | null,
+  devicePixelRatio = 1,
+): ZoomMode {
+  return stepZoom(current, -ZOOM_STEP, fitScale, contentSize, devicePixelRatio)
 }
 
 /** Normalize a `WheelEvent` delta into CSS pixels across pixel, line, and page modes. */

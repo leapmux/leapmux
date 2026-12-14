@@ -672,7 +672,45 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         removeClosingTabKey(key)
       }
     }
+    const commitTopologyClose = async (
+      closeTopology: NonNullable<typeof topology>,
+      worktreeChoice: WorktreeCloseChoice,
+      afterCommit?: (outcome: Extract<Awaited<ReturnType<typeof commitTabTopology>>, { status: 'committed' }>) => Promise<void> | void,
+    ): Promise<boolean> => {
+      const accompanying = closeTopology.native.flatMap((record) => {
+        const viewTab = view.getById(record.tabType, record.tabId)
+        return viewTab
+          ? [viewTab]
+          : []
+      })
+      addClosingTabKey(key)
+      let outcome: Awaited<ReturnType<typeof commitTabTopology>>
+      let retryFresh: Awaited<ReturnType<typeof refreshCloseState>>
+      try {
+        outcome = await commitTabTopology(topologyDeps, closeTopology, [tab, ...accompanying], undefined, worktreeChoice)
+        if (outcome.status === 'stale') {
+          retryFresh = await refreshCloseState([tab.workspaceId])
+          if (!retryFresh) {
+            showWarnToast('The Hub could not check the current tab set. Try closing the tab again.')
+            return false
+          }
+        }
+      }
+      finally {
+        removeClosingTabKey(key)
+      }
+      if (outcome.status === 'stale')
+        return treeClose.closeTabTree([tab], undefined, true, retryFresh)
+      if (outcome.status !== 'committed') {
+        showWarnToast(outcome.error)
+        return false
+      }
+      await afterCommit?.(outcome)
+      return true
+    }
     if (tab.type === TabType.IMAGE || tab.type === TabType.ARTIFACTS) {
+      if (topology)
+        return commitTopologyClose(topology, KEEP_WORKTREE)
       addClosingTabKey(key)
       try {
         await closeTabWithAction(tab, KEEP_WORKTREE)
@@ -823,33 +861,15 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     }
 
     if (topology) {
-      const accompanying = topology.native.flatMap((record) => {
-        const viewTab = view.getById(record.tabType, record.tabId)
-        return viewTab
-          ? [viewTab]
-          : []
-      })
-      const outcome = await commitTabTopology(topologyDeps, topology, [tab, ...accompanying], undefined, worktree)
-      if (outcome.status === 'stale') {
-        const fresh = await refreshCloseState([tab.workspaceId])
-        if (!fresh) {
-          showWarnToast('The Hub could not check the current tab set. Try closing the tab again.')
-          return false
+      return commitTopologyClose(topology, worktree, async (outcome) => {
+        if (outcome.isCurrent() && scratchPath && tab.workerId)
+          opts.onScratchClosed?.(tab.workspaceId, tab.workerId, scratchPath)
+        if (worktree.action === WorktreeAction.REMOVE) {
+          const result = await outcome.results.get(tab.id)
+          if (outcome.isCurrent())
+            reportRemoval(result)
         }
-        return treeClose.closeTabTree([tab], undefined, true, fresh)
-      }
-      if (outcome.status !== 'committed') {
-        showWarnToast(outcome.error)
-        return false
-      }
-      if (outcome.isCurrent() && scratchPath && tab.workerId)
-        opts.onScratchClosed?.(tab.workspaceId, tab.workerId, scratchPath)
-      if (worktree.action === WorktreeAction.REMOVE) {
-        const result = await outcome.results.get(tab.id)
-        if (outcome.isCurrent())
-          reportRemoval(result)
-      }
-      return true
+      })
     }
 
     // Commit phase: synchronous UI mutations first so the tab

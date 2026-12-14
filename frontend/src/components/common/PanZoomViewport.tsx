@@ -25,6 +25,8 @@ export interface PanZoomViewportProps {
   allowTextSelection?: boolean | undefined
   /** Embedded inside a scrollable container (e.g. chat transcript): lets plain wheel and unzoomed vertical touch scroll pass through. */
   inline?: boolean | undefined
+  /** Paint a transparency checkerboard on the unscaled stage behind raster/SVG images. */
+  checkerboard?: boolean | undefined
   extraActions?: JSX.Element | undefined
   class?: string | undefined
   children: JSX.Element
@@ -108,12 +110,13 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
       <PanZoomToolbar
         zoom={activeZoom()}
         fitScale={fitScale()}
+        contentSize={props.contentSize}
         onZoomChange={handleToolbarZoomChange}
         extraActions={props.extraActions}
       />
       <div
         ref={stageEl}
-        class={styles.stage}
+        class={joinClassNames(styles.stage, props.checkerboard && styles.stageCheckerboard)}
         data-panzoom-stage=""
       >
         <div

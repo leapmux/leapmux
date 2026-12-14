@@ -2,15 +2,6 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { controlReset, fieldTrigger } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
-export const artifactSurface = style({
-  minWidth: 0,
-  minHeight: 0,
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-large)',
-  background: 'var(--card)',
-  padding: 'var(--space-3)',
-})
-
 export const artifactCard = style({
   minWidth: 0,
   minHeight: 0,
@@ -600,12 +591,6 @@ export const artifactTitle = style({
   overflowWrap: 'anywhere',
 })
 
-export const artifactSummary = style({
-  color: 'var(--muted-foreground)',
-  margin: 0,
-  overflowWrap: 'anywhere',
-})
-
 export const artifactToolbar = style({
   display: 'flex',
   flexWrap: 'wrap',
@@ -699,32 +684,8 @@ export const artifactToolbarMeta = style({
   whiteSpace: 'nowrap',
 })
 
-export const artifactFilterLabel = style({
-  color: 'var(--muted-foreground)',
-  fontWeight: 400,
-})
-
-export const artifactImageSurface = style({
-  display: 'flex',
-  justifyContent: 'center',
-  alignItems: 'center',
-  padding: 'var(--space-2)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--faint)',
-  border: '1px solid var(--border)',
-})
-
 export const artifactSelectedRow = style({
   background: 'var(--accent)',
-})
-
-export const artifactImage = style({
-  maxWidth: '100%',
-  maxHeight: '65vh',
-  height: 'auto',
-  objectFit: 'contain',
-  display: 'block',
-  marginInline: 'auto',
 })
 
 export const artifactPanZoomTab = style({
@@ -757,14 +718,6 @@ export const artifactPdfStage = style({
   backgroundColor: 'var(--faint)',
   border: '1px solid var(--border)',
   minHeight: '16rem',
-})
-
-export const artifactGraphCanvas = style({
-  display: 'block',
-  width: '100%',
-  minWidth: '20rem',
-  color: 'var(--foreground)',
-  fontFamily: 'inherit',
 })
 
 export const artifactCompareShell = style({

@@ -1163,7 +1163,7 @@ message CaptureBrowserReportRequest {
 }
 
 message CaptureBrowserReportResponse {
-  bytes report_json = 1;
+  bytes report_markdown = 1;
   string default_title = 2;
   string default_summary = 3;
   BrowserTargetInfo target = 4;
@@ -1177,7 +1177,7 @@ message CaptureBrowserViewportMatrixRequest {
 }
 
 message CaptureBrowserViewportMatrixResponse {
-  bytes report_json = 1;
+  bytes report_markdown = 1;
   string default_title = 2;
   string default_summary = 3;
   BrowserTargetInfo target = 4;

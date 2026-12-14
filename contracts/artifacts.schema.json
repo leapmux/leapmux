@@ -10,15 +10,11 @@
     "maxArtifactMarkupBytes",
     "maxArtifactRasterDimension",
     "maxArtifactRasterPixels",
-    "maxArtifactBlocks",
     "maxArtifactBatch",
     "maxArtifactDiscoveryChunkBytes",
     "maxArtifactRows",
     "maxArtifactDelimitedColumns",
     "maxArtifactDelimitedCells",
-    "maxArtifactGraphNodes",
-    "maxArtifactGraphEdges",
-    "maxArtifactTimelineSteps",
     "maxArtifactTitleChars",
     "maxArtifactSummaryChars",
     "maxArtifactProvenanceTabIdChars",
@@ -48,10 +44,6 @@
       "type": "integer",
       "minimum": 1
     },
-    "maxArtifactBlocks": {
-      "type": "integer",
-      "minimum": 1
-    },
     "maxArtifactBatch": {
       "type": "integer",
       "minimum": 1
@@ -69,18 +61,6 @@
       "minimum": 1
     },
     "maxArtifactDelimitedCells": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "maxArtifactGraphNodes": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "maxArtifactGraphEdges": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "maxArtifactTimelineSteps": {
       "type": "integer",
       "minimum": 1
     },

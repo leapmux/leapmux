@@ -299,7 +299,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                   onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                 >
                   <span class={styles.sectionRowTitleRow}>
-                    <span class={styles.sectionRowTitle}>{info().title}</span>
+                    <ClippedText class={styles.sectionRowTitle} text={info().title} />
                     <Show when={info().openBadge}>
                       {badge => <span class={styles.sectionRowOpenBadge}>{badge()}</span>}
                     </Show>

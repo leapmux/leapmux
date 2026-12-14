@@ -61,10 +61,13 @@ export function HtmlFileView(props: {
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
 }) {
-  const [mode, setMode] = createSignal<'source' | 'preview'>('source')
+  const [mode, setMode] = createSignal<'source' | 'preview'>('preview')
   const [anchorHandle, setAnchorHandle] = createSignal<HtmlPreviewAnchorHandle>(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
   const eligible = () => props.totalSize <= MAX_ARTIFACT_MARKUP_BYTES && props.bytes.length === props.totalSize
-  const previewActive = () => mode() === 'preview' && eligible() && props.visible
+  const effectiveMode = (): 'source' | 'preview' => (eligible()
+    ? mode()
+    : 'source')
+  const previewActive = () => effectiveMode() === 'preview' && props.visible
   let lastHandledNonce = 0
 
   // Reset synchronously before downstream effects whenever preview is hidden/inactive
@@ -113,7 +116,7 @@ export function HtmlFileView(props: {
 
   // Source-mode navigation: real `id` / `<a name>` attributes beat line-range fallback.
   const sourceNavigationTarget = createMemo<FileNavigationTarget | undefined>(() => {
-    if (mode() === 'preview' && eligible())
+    if (effectiveMode() === 'preview')
       return undefined
     const target = props.navigationTarget
     if (!target || target.nonce === lastHandledNonce)
@@ -136,7 +139,6 @@ export function HtmlFileView(props: {
         <PillGroup
           label="HTML file view"
           options={[
-            { key: 'source', label: 'Source' },
             {
               key: 'preview',
               label: 'Preview',
@@ -144,8 +146,9 @@ export function HtmlFileView(props: {
                 ? {}
                 : { disabledReason: 'The file exceeds the preview size limit' }),
             },
+            { key: 'source', label: 'Source' },
           ]}
-          selectedKey={mode()}
+          selectedKey={effectiveMode()}
           onSelect={setMode}
           small
         />
@@ -154,7 +157,7 @@ export function HtmlFileView(props: {
         </Show>
       </div>
       <Show
-        when={mode() === 'preview' && eligible()}
+        when={effectiveMode() === 'preview'}
         fallback={(
           <TextFileView
             content={props.bytes}
@@ -171,11 +174,13 @@ export function HtmlFileView(props: {
           />
         )}
       >
-        <ArtifactHtmlPreview
-          bytes={props.bytes}
-          visible={props.visible}
-          onAnchorHandle={setAnchorHandle}
-        />
+        <div class={styles.htmlPreviewBody}>
+          <ArtifactHtmlPreview
+            bytes={props.bytes}
+            visible={props.visible}
+            onAnchorHandle={setAnchorHandle}
+          />
+        </div>
       </Show>
     </div>
   )

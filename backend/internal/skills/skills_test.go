@@ -131,7 +131,7 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	artRef, ok := artifacts.Reference("artifact-authoring")
 	require.True(t, ok)
 	assert.Equal(t, "references/artifact-authoring.md", artRef.RelPath)
-	assert.Contains(t, artRef.Content, "leapmux artifact report-schema")
+	assert.Contains(t, artRef.Content, "leapmux artifact publish")
 	assert.Contains(t, artRef.Content, "--base-revision")
 	assert.Contains(t, artRef.Content, "screenshots")
 	assert.Contains(t, artRef.Content, "UI mockups")

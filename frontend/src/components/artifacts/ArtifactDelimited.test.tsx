@@ -4,8 +4,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { MarkdownSegmentList } from '~/components/chat/MarkdownSegmentList'
-import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation, DiscoveredArtifactRevisionSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema, DiscoveredArtifactRevisionSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ArtifactDelimited, ArtifactDelimitedTable } from './ArtifactDelimited'
 
 afterEach(() => vi.restoreAllMocks())
@@ -127,7 +126,7 @@ describe('ArtifactDelimited', () => {
     selection.removeAllRanges()
     selection.addRange(range)
 
-    const remoteTable = create(ArtifactReportTableSchema, {
+    const remoteTable = create(ArtifactTableDataSchema, {
       id: 'remote',
       columns: [
         { id: 'job', label: 'Job' },
@@ -143,7 +142,7 @@ describe('ArtifactDelimited', () => {
         },
       ],
     })
-    const bytes = toBinary(ArtifactReportTableSchema, remoteTable)
+    const bytes = toBinary(ArtifactTableDataSchema, remoteTable)
     resolveRemote(create(GetArtifactResponseSchema, {
       view: {
         revision: {
@@ -177,7 +176,7 @@ describe('ArtifactDelimited', () => {
 
 describe('ArtifactDelimitedTable', () => {
   it('keeps a sort for one revision across inline and expanded remounts', () => {
-    const table = create(ArtifactReportTableSchema, {
+    const table = create(ArtifactTableDataSchema, {
       id: 'data',
       columns: [
         { id: 'source', label: 'Source' },
@@ -216,7 +215,7 @@ describe('ArtifactDelimitedTable', () => {
   })
 
   it('caps tall inline tables to 12 rows without a vertical scrollbar and toggles all rows on click', () => {
-    const table = create(ArtifactReportTableSchema, {
+    const table = create(ArtifactTableDataSchema, {
       id: 'long-data',
       columns: [
         { id: 'name', label: 'Name' },

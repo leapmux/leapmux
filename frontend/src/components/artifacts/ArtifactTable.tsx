@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js'
-import type { ArtifactReportCell, ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import type { ArtifactTableCell, ArtifactTableData, ArtifactTableRow } from '~/generated/proto/leapmux/v1/artifact_pb'
 import ListChecks from 'lucide-solid/icons/list-checks'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
@@ -26,7 +26,7 @@ function cellTypeOrder(value: ArtifactCellValue): number {
   }
 }
 
-export function artifactCellValue(cell: ArtifactReportCell | undefined): ArtifactCellValue {
+export function artifactCellValue(cell: ArtifactTableCell | undefined): ArtifactCellValue {
   return cell?.value.value
 }
 
@@ -41,10 +41,10 @@ export function compareArtifactCells(a: ArtifactCellValue, b: ArtifactCellValue)
   return Number(a === true) - Number(b === true)
 }
 
-export function sortReportTableRows(
-  rows: readonly ArtifactReportRow[],
+export function sortTableRows(
+  rows: readonly ArtifactTableRow[],
   sort: ArtifactSort | undefined,
-): readonly ArtifactReportRow[] {
+): readonly ArtifactTableRow[] {
   if (!sort)
     return rows
   const direction = sort.direction === 'descending'
@@ -57,8 +57,8 @@ export function sortReportTableRows(
 }
 
 export function ArtifactTable(props: {
-  table: ArtifactReportTable
-  rows?: readonly ArtifactReportRow[] | undefined
+  table: ArtifactTableData
+  rows?: readonly ArtifactTableRow[] | undefined
   selected?: string | undefined
   onSelect?: ((id: string) => void) | undefined
   sort?: ArtifactSort | undefined
@@ -75,7 +75,7 @@ export function ArtifactTable(props: {
   const sort = () => props.onSort === undefined
     ? localSort()
     : props.sort
-  const rows = createMemo(() => sortReportTableRows(props.rows ?? props.table.rows, sort()))
+  const rows = createMemo(() => sortTableRows(props.rows ?? props.table.rows, sort()))
   const canExpand = () => props.inline === true && rows().length > INLINE_TABLE_ROW_LIMIT
   const visibleRows = createMemo(() => (canExpand() && !expanded()
     ? rows().slice(0, INLINE_TABLE_ROW_LIMIT)

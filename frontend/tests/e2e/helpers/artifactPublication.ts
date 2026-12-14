@@ -22,19 +22,9 @@ interface PublicationReceipt {
 export async function exerciseArtifactPublication(context: ManagedNativeScenarioContext) {
   const raw = Buffer.from([0, 255, 13, 10, 0, 1])
   const csv = 'Step,Seconds\r\nBuild,002\r\n'
-  const report = {
-    version: 1,
-    title: 'CI run summary',
-    summary: 'The results cover the build and tests.',
-    blocks: [
-      {
-        id: 'result',
-        title: 'Test outcome',
-        metric: { label: 'Completed', value: '12' },
-      },
-      { id: 'details', title: 'Build notes', markdown: 'The packages are ready.' },
-    ],
-  }
+  const summaryTitle = 'CI run summary'
+  const firstMarkdown = `# ${summaryTitle}\n\n## Test outcome\n\nCompleted 12\n\nThe packages are ready.\n`
+  const nextMarkdown = `# ${summaryTitle}\n\n## Test outcome\n\nCompleted 17\n\nThe packages are ready.\n`
   const html = `<!doctype html>
 <label>Queue target <input id="target" type="range" min="1" max="9" value="2"></label>
 <p id="status">Static queue</p>
@@ -58,19 +48,20 @@ const cli = process.env.LEAPMUX_CONTROL_CLI
 function publish(args, input) {
   return JSON.parse(execFileSync(cli, ['artifact', ...args, '--input', '-', '--json'], { input })).data
 }
-const report = ${JSON.stringify(report)}
-const firstArgs = ['publish', '--kind', 'report', '--request-id', 'report-original']
-const refusal = spawnSync(cli, ['artifact', ...firstArgs, '--input', '-', '--json'], {
+const firstMarkdown = ${JSON.stringify(firstMarkdown)}
+const nextMarkdown = ${JSON.stringify(nextMarkdown)}
+const firstArgs = ['publish', '--kind', 'markdown', '--request-id', 'report-original', '--summary', 'The results cover the build and tests.']
+const refusal = spawnSync(cli, ['artifact', 'publish', '--kind', 'report', '--request-id', 'report-original', '--input', '-', '--json'], {
   encoding: 'utf8',
-  input: JSON.stringify({ ...report, version: 0 }),
+  input: '{}',
 })
 assert.equal(refusal.error, undefined)
 assert.notEqual(refusal.status, 0)
-assert.match(refusal.stdout + refusal.stderr, /report version must be 1/)
-const first = publish(firstArgs, JSON.stringify(report))
-const replay = publish(firstArgs, JSON.stringify(report))
+assert.match(refusal.stdout + refusal.stderr, /unsupported artifact kind/)
+const first = publish(firstArgs, firstMarkdown)
+const replay = publish(firstArgs, firstMarkdown)
 assert.deepEqual(replay, first)
-const next = publish(['revise', first.artifactId, '--base-revision', first.revisionId, '--source-message', first.messageId, '--request-id', 'report-next'], JSON.stringify({ ...report, blocks: [{ ...report.blocks[0], metric: { label: 'Completed', value: '17' } }, report.blocks[1]] }))
+const next = publish(['revise', first.artifactId, '--base-revision', first.revisionId, '--source-message', first.messageId, '--request-id', 'report-next'], nextMarkdown)
 assert.equal(next.revision, 2)
 const csv = ${JSON.stringify(csv)}
 const csvReceipt = publish(['publish', '--kind', 'csv', '--request-id', 'csv', '--title', 'Timing samples'], csv)
@@ -103,8 +94,8 @@ console.log('ARTIFACT_PROOF=' + JSON.stringify({ first, next, csv: csvReceipt })
   const { hubUrl, adminToken, workerId } = context.leapmuxServer
   const channel = await getTestChannel(hubUrl, adminToken)
   for (const [receipt, ordinal, kind] of [
-    [receipts.first, 1n, ArtifactKind.REPORT],
-    [receipts.next, 2n, ArtifactKind.REPORT],
+    [receipts.first, 1n, ArtifactKind.MARKDOWN],
+    [receipts.next, 2n, ArtifactKind.MARKDOWN],
     [receipts.csv, 1n, ArtifactKind.CSV],
   ] as const) {
     const response = await channel.callWorker(workerId, WorkerArtifactService.method.getArtifact, {
@@ -141,11 +132,11 @@ console.log('ARTIFACT_PROOF=' + JSON.stringify({ first, next, csv: csvReceipt })
   const download = await saved
   expect(download.suggestedFilename()).toBe('timings-v1.bin')
   expect(await readFile(await download.path())).toEqual(raw)
-  const reportCards = page.getByRole('region', { name: report.title }).and(page.locator(':visible'))
+  const reportCards = page.getByRole('region', { name: summaryTitle }).and(page.locator(':visible'))
   await expect(reportCards).toHaveCount(2)
   await reportCards.filter({ hasText: 'v2' }).getByRole('button', { name: 'Open in tab' }).click()
-  const reader = page.getByRole('region', { name: report.title }).and(page.locator(':visible'))
-  await expect(reader.getByRole('region', { name: 'Test outcome' })).toContainText('Completed 17')
+  const reader = page.getByRole('region', { name: summaryTitle }).and(page.locator(':visible'))
+  await expect(reader.getByText('Completed 17')).toBeVisible()
   await expect(reader.getByText('Version 2', { exact: true })).toBeVisible()
   await expect(reader.getByText('The packages are ready.')).toBeVisible()
   await expect(reader).toHaveAttribute('data-artifact-revision', receipts.next.revisionId)

@@ -1109,7 +1109,7 @@ func TestBrowserReportAndViewportMatrixCLI(t *testing.T) {
 				return nil, err
 			}
 			lastPubReq = &req
-			return fakeArtifactView("art-rep", "rev-1", 1, leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, "application/vnd.leapmux.artifact-report+json", "Report", "report.json", 128, nil), nil
+			return fakeArtifactView("art-rep", "rev-1", 1, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, "text/markdown", "Report", "report.md", 128, nil), nil
 		},
 	}}
 	startBrowserIPC(t, &recordingHub{}, w)

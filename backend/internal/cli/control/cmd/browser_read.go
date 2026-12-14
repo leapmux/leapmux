@@ -318,15 +318,15 @@ func runBrowserScreenshot(inv *cli.Invocation) (any, error) {
 				}, &resp); err != nil {
 					return browserInlineCapture{}, err
 				}
-				if len(resp.GetReportJson()) == 0 {
+				if len(resp.GetReportMarkdown()) == 0 {
 					return browserInlineCapture{}, cli.Newf(cli.CodeInternal, "the Worker returned an empty viewport matrix report")
 				}
 				target := resp.GetTarget()
 				return browserInlineCapture{
-					data:      resp.GetReportJson(),
-					kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
-					mediaType: "application/json",
-					fileName:  "viewport-matrix.json",
+					data:      resp.GetReportMarkdown(),
+					kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+					mediaType: "text/markdown",
+					fileName:  "viewport-matrix.md",
 					title:     cmp.Or(resp.GetDefaultTitle(), "Responsive views"),
 					summary:   resp.GetDefaultSummary(),
 					target:    target,
@@ -1255,13 +1255,13 @@ func newBrowserReportLeaf() *cobra.Command {
 		Use:     "report",
 		Short:   "Publish a diagnostic snapshot report (screenshot, console, network, activity) as an artifact",
 		Mutates: true,
-		Long: `Capture a self-contained diagnostic ArtifactReport from the browser tab:
-summary metrics, an optional screenshot, and filterable Console, Network
+		Long: `Capture a self-contained diagnostic Markdown report from the browser tab:
+summary metrics, an optional screenshot, and Console, Network
 (sanitized metadata only), and Activity tables without advancing console or
 network read cursors.
 
-Pass --publish to create a new report artifact or --revise <artifactId> to add
-a new revision of an existing report artifact.`,
+Pass --publish to create a new Markdown artifact or --revise <artifactId> to add
+a new revision of an existing Markdown artifact.`,
 		Examples: []cli.Example{
 			{Command: "leapmux browser report --publish"},
 			{Comment: "Include only failed network requests and errors with a full-page screenshot.", Command: "leapmux browser report --publish --full-page --failed-only --min-console-level error"},
@@ -1325,15 +1325,15 @@ func runBrowserReport(inv *cli.Invocation, levels []string) (any, error) {
 			}, &resp); err != nil {
 				return browserInlineCapture{}, err
 			}
-			if len(resp.GetReportJson()) == 0 {
+			if len(resp.GetReportMarkdown()) == 0 {
 				return browserInlineCapture{}, cli.Newf(cli.CodeInternal, "the Worker returned an empty diagnostic report")
 			}
 			target := resp.GetTarget()
 			return browserInlineCapture{
-				data:      resp.GetReportJson(),
-				kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
-				mediaType: "application/json",
-				fileName:  "diagnostic-report.json",
+				data:      resp.GetReportMarkdown(),
+				kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+				mediaType: "text/markdown",
+				fileName:  "diagnostic-report.md",
 				title:     cmp.Or(resp.GetDefaultTitle(), "Browser diagnostic report"),
 				summary:   resp.GetDefaultSummary(),
 				target:    target,

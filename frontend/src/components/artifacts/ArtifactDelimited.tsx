@@ -1,13 +1,11 @@
 import type { JSX } from 'solid-js'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import type { ArtifactAddress, ArtifactTableData } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { fromBinary } from '@bufbuild/protobuf'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
-import { ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactRepresentation, ArtifactTableDataSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { copyGfmTable } from './artifactExport'
 import { artifactActionGhost, artifactActionOutline } from './artifacts.css'
@@ -17,7 +15,7 @@ import { parseDelimitedTable } from './parseDelimitedTable'
 import { useArtifactBody } from './useArtifactBody'
 
 export function CopyDelimitedMarkdown(props: {
-  table: ArtifactReportTable
+  table: ArtifactTableData
   compact?: boolean
   nonInteractive?: boolean | undefined
 }) {
@@ -60,7 +58,7 @@ export function CopyDelimitedMarkdown(props: {
 }
 
 export function ArtifactDelimitedTable(props: {
-  table: ArtifactReportTable
+  table: ArtifactTableData
   workerId: string
   revisionId: string
   hideCopy?: boolean
@@ -87,7 +85,7 @@ export function ArtifactDelimitedTable(props: {
 export function ArtifactDelimited(props: {
   workerId: string
   address?: ArtifactAddress | undefined
-  table?: ArtifactReportTable | undefined
+  table?: ArtifactTableData | undefined
   source?: string | undefined
   kind?: 'csv' | 'tsv' | undefined
   visible: boolean
@@ -116,14 +114,14 @@ export function ArtifactDelimited(props: {
     if (loaded === undefined)
       return undefined
     try {
-      return fromBinary(ArtifactReportTableSchema, loaded.bytes)
+      return fromBinary(ArtifactTableDataSchema, loaded.bytes)
     }
     catch {
       return undefined
     }
   })
   const resolvedTable = createMemo(() => localTable() ?? remoteTable())
-  const shownTable = createMemo<ArtifactReportTable | undefined>(previous => props.displayHeld
+  const shownTable = createMemo<ArtifactTableData | undefined>(previous => props.displayHeld
     ? previous
     : resolvedTable())
   return (

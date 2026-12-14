@@ -2,7 +2,7 @@ import type { ArtifactBody } from './artifactData'
 import type { ArtifactSort } from './ArtifactTable'
 import type { artifactViewState } from './artifactViewState'
 import type { ChartResult } from '~/components/chat/model/chartResult'
-import type { ArtifactReport, ArtifactReportRow, ArtifactReportTable } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import type { ArtifactTableData, ArtifactTableRow } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { MarkdownRichSlot, MarkdownSegment, MarkdownSlideSegment, RenderedMarkdown } from '~/lib/markdownSegments'
 import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
@@ -17,12 +17,10 @@ import {
   renderChartSvgMarkup,
 } from '~/components/chat/results/chartSvgGeometry'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
-import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ArtifactChartSnapshotSchema, ArtifactReportSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactChartSnapshotSchema, ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { uint8ArrayToBase64 } from '~/lib/base64'
 import { diagramFonts } from '~/lib/diagramFontStore'
 import { escapeHtml } from '~/lib/escapeHtml'
-import { sniffRasterImageMime } from '~/lib/fileType'
 import { plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { markdownSourceFallbackHtml } from '~/lib/markdownSourceFallback'
 import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
@@ -31,12 +29,9 @@ import { syntaxStylesUsedBy } from '~/lib/syntaxStyleClass'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { computeDiagramPaletteVars, DIAGRAM_POLARITY_VARS } from '~/styles/diagramPaletteCore'
 import { defaultTheme } from '~/styles/themes/default'
-import { artifactSourceText } from './ArtifactDocument'
+import { artifactSourceText, fencedArtifactMarkdown } from './ArtifactDocument'
 import { canExportArtifactHtml } from './artifactExport'
-import { renderArtifactGraphSvgMarkup } from './artifactGraphSvg'
-import { inspectArtifactRaster } from './artifactRasterSource'
-import { fencedArtifactMarkdown, filterOptions, filterReportTableRows, fixedReportChart, projectTableChart } from './artifactReportModel'
-import { artifactCellValue, sortReportTableRows } from './ArtifactTable'
+import { artifactCellValue, sortTableRows } from './ArtifactTable'
 import { artifactViewKey } from './artifactViewState'
 import { parseDelimitedTable } from './parseDelimitedTable'
 
@@ -407,12 +402,12 @@ async function renderMarkdownString(markdown: string, signal?: AbortSignal): Pro
   return renderMarkdownDocument(doc, signal)
 }
 
-function renderReportTableHtml(
-  table: ArtifactReportTable,
-  rows: readonly ArtifactReportRow[],
+function renderTableHtml(
+  table: ArtifactTableData,
+  rows: readonly ArtifactTableRow[],
   sort: ArtifactSort | undefined,
 ): string {
-  const ordered = sortReportTableRows(rows, sort)
+  const ordered = sortTableRows(rows, sort)
   const head = table.columns
     .map((col, idx) => `<th scope="col">${escapeHtml(col.label || `Column ${idx + 1}`)}</th>`)
     .join('')
@@ -516,142 +511,9 @@ function renderChartHtml(source: ChartResult, sectionTitle?: string): string {
   return parts.join('')
 }
 
-async function renderReportHtml(
-  report: ArtifactReport,
-  view: ReturnType<typeof artifactViewState> | undefined,
-  signal?: AbortSignal,
-): Promise<string> {
-  const tables = new Map(report.tables.map(t => [t.id, t]))
-  const parts: string[] = []
-
-  if (report.filters.length > 0 && view) {
-    const activeFilters = report.filters.flatMap((filter) => {
-      const value = view.state.filters[artifactViewKey(filter.id)]
-      if (value === undefined)
-        return []
-      const table = tables.get(filter.tableId)
-      const label = table
-        ? (filterOptions(table, filter.columnId).find(opt => opt.id === value)?.label ?? value)
-        : value
-      return [`<span class="export-filter-pill">${escapeHtml(filter.label)}: ${escapeHtml(label)}</span>`]
-    })
-    if (activeFilters.length > 0)
-      parts.push(`<div class="export-filters">${activeFilters.join('')}</div>`)
-  }
-
-  let graphCounter = 0
-  const graphIds = report.blocks.map(block => block.body.case === 'graph'
-    ? ++graphCounter
-    : 0)
-
-  const blockSections = await Promise.all(report.blocks.map(async (block, index) => {
-    signal?.throwIfAborted()
-    const sectionParts: string[] = []
-    if (report.blocks.length > 1 && block.title)
-      sectionParts.push(`<h2>${escapeHtml(block.title)}</h2>`)
-
-    switch (block.body.case) {
-      case 'markdown':
-        sectionParts.push(await renderMarkdownString(block.body.value, signal))
-        break
-      case 'mermaid':
-        sectionParts.push(await renderMermaidBlock(block.body.value, signal))
-        break
-      case 'metric':
-        sectionParts.push(
-          `<p class="export-metric"><strong>${escapeHtml(block.body.value.label)} ${escapeHtml(block.body.value.value)}</strong>${
-            block.body.value.detail
-              ? `<span class="export-metric-detail">${escapeHtml(block.body.value.detail)}</span>`
-              : ''
-          }</p>`,
-        )
-        break
-      case 'tableId': {
-        const table = tables.get(block.body.value)
-        if (table) {
-          const rows = filterReportTableRows(report.filters, table, view?.state.filters)
-          const sort = view?.state.sorts[artifactViewKey(table.id)]
-          sectionParts.push(renderReportTableHtml(table, rows, sort))
-        }
-        break
-      }
-      case 'chart': {
-        const sectionTitle = report.blocks.length > 1
-          ? block.title
-          : report.title
-        const fixed = fixedReportChart(block)
-        if (fixed) {
-          sectionParts.push(renderChartHtml(fixed, sectionTitle))
-        }
-        else if (block.body.value.source.case === 'table') {
-          const table = tables.get(block.body.value.source.value.tableId)
-          if (table) {
-            const rows = filterReportTableRows(report.filters, table, view?.state.filters)
-            const projected = projectTableChart(block.body.value.source.value, table, rows, block.title)
-            sectionParts.push(renderChartHtml(projected, sectionTitle))
-          }
-        }
-        break
-      }
-      case 'graph': {
-        const graph = block.body.value
-        const stepIndex = view?.state.steps[artifactViewKey(block.id)] ?? 0
-        const svg = renderArtifactGraphSvgMarkup(graph, {
-          title: block.title || report.title,
-          markerId: `export-graph-arrow-${graphIds[index]}`,
-          activeStepIndex: stepIndex,
-        })
-        sectionParts.push(`<div class="export-diagram">${svg}</div>`)
-        const nodeLabels = new Map(graph.nodes.map(n => [n.id, n.label]))
-        const nodeList = graph.nodes.map(n => `<li>${escapeHtml(n.label)}</li>`).join('')
-        const edgeList = graph.edges.map(e =>
-          `<li>${escapeHtml(nodeLabels.get(e.from) ?? e.from)} → ${escapeHtml(nodeLabels.get(e.to) ?? e.to)}${e.label
-            ? ` · ${escapeHtml(e.label)}`
-            : ''}</li>`,
-        ).join('')
-        const stepList = graph.steps.length > 0
-          ? `<ol aria-label="Timeline steps">${graph.steps.map(s => `<li>${escapeHtml(s.label)}${s.description
-            ? `: ${escapeHtml(s.description)}`
-            : ''}</li>`).join('')}</ol>`
-          : ''
-        sectionParts.push(`<details><summary>Diagram description</summary><ul aria-label="Nodes">${nodeList}</ul><ul aria-label="Connections">${edgeList}</ul>${stepList}</details>`)
-        break
-      }
-      case 'image': {
-        const image = block.body.value
-        const mime = sniffRasterImageMime(image.data)
-        const inspected = mime
-          ? inspectArtifactRaster(image.data, mime)
-          : undefined
-        if (inspected) {
-          const alt = escapeHtml(image.alt || block.title || report.title)
-          const caption = image.caption
-            ? `<figcaption>${escapeHtml(image.caption)}</figcaption>`
-            : ''
-          sectionParts.push(`<figure class="export-figure"><img src="data:${inspected.mediaType};base64,${uint8ArrayToBase64(inspected.bytes)}" alt="${alt}">${caption}</figure>`)
-        }
-        break
-      }
-    }
-    return `<section class="export-section">${sectionParts.join('')}</section>`
-  }))
-  parts.push(...blockSections)
-
-  if (report.sources.length > 0) {
-    const items = report.sources
-      .map(src => `<li>${escapeHtml(src.label)}${src.detail
-        ? ` <span class="export-summary">${escapeHtml(src.detail)}</span>`
-        : ''}</li>`)
-      .join('')
-    parts.push(`<details><summary>Sources</summary><ul>${items}</ul></details>`)
-  }
-
-  return parts.join('\n')
-}
-
-function decodeDelimitedTable(body: ArtifactBody): ArtifactReportTable {
+function decodeDelimitedTable(body: ArtifactBody): ArtifactTableData {
   if (body.representation === ArtifactRepresentation.DELIMITED_TABLE)
-    return fromBinary(ArtifactReportTableSchema, body.bytes)
+    return fromBinary(ArtifactTableDataSchema, body.bytes)
   const format = body.revision.kind === ArtifactKind.TSV
     ? 'tsv'
     : 'csv'
@@ -673,11 +535,6 @@ export async function buildPortableArtifactHtml(opts: {
 
   let contentHtml: string
   switch (revision.kind) {
-    case ArtifactKind.REPORT: {
-      const report = fromJsonString(ArtifactReportSchema, artifactSourceText(body.bytes))
-      contentHtml = await renderReportHtml(report, view, signal)
-      break
-    }
     case ArtifactKind.MARKDOWN:
     case ArtifactKind.TABLE: {
       const html = await renderMarkdownString(artifactSourceText(body.bytes), signal)
@@ -706,7 +563,7 @@ export async function buildPortableArtifactHtml(opts: {
     case ArtifactKind.TSV: {
       const table = decodeDelimitedTable(body)
       const sort = view?.state.sorts[artifactViewKey(table.id)]
-      contentHtml = `<section class="export-section">${renderReportTableHtml(table, table.rows, sort)}</section>`
+      contentHtml = `<section class="export-section">${renderTableHtml(table, table.rows, sort)}</section>`
       break
     }
     case ArtifactKind.IMAGE:

@@ -1,13 +1,10 @@
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
-import { ArtifactReportTableSchema, ArtifactTimelineStepSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactTableDataSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { resolveArtifactQuoteContext } from './artifactQuoteContext'
 import { ArtifactTable } from './ArtifactTable'
-import { ArtifactTimeline } from './ArtifactTimeline'
-import { artifactViewState } from './artifactViewState'
 
 function selectionDestination() {
   const insert = vi.fn(() => true)
@@ -20,7 +17,7 @@ function selectionDestination() {
 
 describe('artifact selection toolbar', () => {
   it('quotes a stable table row selected after sorting without selecting text', () => {
-    const table = create(ArtifactReportTableSchema, {
+    const table = create(ArtifactTableDataSchema, {
       id: 'timings',
       title: 'Tasks',
       columns: [
@@ -78,41 +75,6 @@ describe('artifact selection toolbar', () => {
     fireEvent.click(row)
     fireEvent.click(screen.getByRole('button', { name: 'Quote → Build agent' }))
     expect(destination.insert).toHaveBeenCalledExactlyOnceWith('At CI timings v2, row 1:\n\n> Build \\| 0\n\n')
-  })
-
-  it('refuses a timeline step that changed to another step with the same label', () => {
-    const steps = [
-      create(ArtifactTimelineStepSchema, {
-        id: 'assign-first',
-        label: 'Assign',
-        description: 'First runner',
-        durationMs: 100,
-      }),
-      create(ArtifactTimelineStepSchema, {
-        id: 'assign-next',
-        label: 'Assign',
-        description: 'Second runner',
-        durationMs: 100,
-      }),
-    ]
-    const [index, setIndex] = createSignal(0)
-    const destination = selectionDestination()
-    render(() => (
-      <SelectionQuotePopover resolveQuoteContext={resolveArtifactQuoteContext} destination={destination}>
-        <section data-artifact-revision="timeline" data-artifact-title="CI queue" data-artifact-ordinal="1">
-          <ArtifactTimeline steps={steps} index={index()} onStep={setIndex} playback={artifactViewState('worker', 'selection-timeline').playback} visible reducedMotion />
-        </section>
-      </SelectionQuotePopover>
-    ))
-    const step = screen.getByRole('button', { name: 'Select timeline step Assign' })
-    fireEvent.click(step)
-    setIndex(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Quote → Build agent' }))
-    expect(destination.insert).not.toHaveBeenCalled()
-
-    fireEvent.click(step)
-    fireEvent.click(screen.getByRole('button', { name: 'Quote → Build agent' }))
-    expect(destination.insert).toHaveBeenCalledExactlyOnceWith('At CI queue v1, Assign:\n\n> Second runner\n\n')
   })
 
   it('quotes text across revisions without an artifact context', () => {

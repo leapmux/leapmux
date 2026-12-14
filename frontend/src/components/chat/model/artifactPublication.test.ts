@@ -31,10 +31,11 @@ describe('readArtifactPublication', () => {
 
   it.each([
     'unspecified',
+    'report',
     'REPORT',
     'archive',
     'toString',
-    ArtifactKind.REPORT,
+    ArtifactKind.HTML,
   ])('rejects an invalid kind token %s', (kind) => {
     expect(readArtifactPublication(publication(kind))).toBeUndefined()
   })

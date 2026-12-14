@@ -14,23 +14,17 @@ export function artifactViewKey(id: string): ArtifactViewKey {
 }
 
 interface ViewState {
-  filters: Record<ArtifactViewKey, string | undefined>
   sorts: Record<ArtifactViewKey, ArtifactSort | undefined>
-  steps: Record<ArtifactViewKey, number | undefined>
   markdownBlocks: Record<ArtifactViewKey, string | undefined>
   rasterZoom: ZoomMode
-  selected: { tableId: string, rowId: string } | undefined
 }
 
 export function createArtifactViewState() {
   const [playbackOwner, setPlaybackOwner] = createSignal<string>()
   const [state, setState] = createStore<ViewState>({
-    filters: {},
     sorts: {},
-    steps: {},
     markdownBlocks: {},
     rasterZoom: 'fit',
-    selected: undefined,
   })
   return {
     state,
