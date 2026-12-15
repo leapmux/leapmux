@@ -1009,8 +1009,15 @@ tasks:
     vars:
       JS_CONTEXT:
         sh: *js_context_command
+      # Read the version from the SDK's own settings file. xcrun can choose the
+      # Command Line Tools SDK as its default even when Xcode is selected, for
+      # example after Xcode updates ahead of macOS. `xcrun --show-sdk-version`
+      # then fails, because it asks Xcode's xcodebuild for the version, and
+      # xcodebuild rejects every SDK outside Xcode.app. `--sdk macosx` avoids that
+      # failure but describes the wrong SDK: node-gyp sets no SDKROOT here, so the
+      # compile uses xcrun's default SDK.
       SDK_CONTEXT:
-        sh: xcrun clang --version && xcrun --show-sdk-version
+        sh: xcrun clang --version && plutil -extract Version raw "$(xcrun --show-sdk-path)/SDKSettings.plist"
       CACHE_CONTEXT: '{{.JS_CONTEXT}}/{{.SDK_CONTEXT}}/{{.MACOSX_DEPLOYMENT_TARGET | default ""}}'
       OUTPUTS: &outputs_prepare_dmg_tools
         - frontend/node_modules/macos-alias/build/Release/volume.node
