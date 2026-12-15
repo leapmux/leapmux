@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { cleanupOnFailure, finishCleanup, withCleanup, withCleanupSync } from './cleanup'
+import { cleanupOnFailure, finishCleanup, finishCleanupInOrder, withCleanup, withCleanupSync } from './cleanup'
 
 describe('cleanup completion', () => {
   it('handles an empty set and successful operations', async () => {
@@ -29,6 +29,66 @@ describe('cleanup completion', () => {
     expect(finished).toBe(false)
     rejectSecond(second)
     expect((await outcome as AggregateError).errors).toEqual([first, second])
+  })
+})
+
+describe('ordered cleanup completion', () => {
+  it('handles no steps, and steps that return nothing, a value, or a promise', async () => {
+    await expect(finishCleanupInOrder([])).resolves.toBeUndefined()
+    await expect(finishCleanupInOrder([
+      () => {},
+      () => 1,
+      async () => {},
+    ])).resolves.toBeUndefined()
+  })
+
+  it('starts each step only after the previous asynchronous step settles', async () => {
+    const events: string[] = []
+    let finishFirst!: () => void
+    const outcome = finishCleanupInOrder([
+      () => new Promise<void>((resolve) => {
+        events.push('first started')
+        finishFirst = () => {
+          events.push('first finished')
+          resolve()
+        }
+      }),
+      () => {
+        events.push('second started')
+      },
+    ])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(events).toEqual(['first started'])
+    finishFirst()
+    await outcome
+    expect(events).toEqual(['first started', 'first finished', 'second started'])
+  })
+
+  it('runs every step after a synchronous or an asynchronous failure, and reports each failure in step order', async () => {
+    const first = new Error('first failure')
+    const third = new Error('third failure')
+    const ran: number[] = []
+    const error = await finishCleanupInOrder([
+      () => {
+        ran.push(1)
+        throw first
+      },
+      () => {
+        ran.push(2)
+      },
+      async () => {
+        ran.push(3)
+        throw third
+      },
+      () => {
+        ran.push(4)
+      },
+    ]).then(() => null, (reason: unknown) => reason)
+    expect(ran).toEqual([1, 2, 3, 4])
+    expect(error).toBeInstanceOf(AggregateError)
+    expect((error as AggregateError).message).toBe('Test cleanup failed')
+    expect((error as AggregateError).errors).toEqual([first, third])
   })
 })
 

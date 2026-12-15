@@ -180,7 +180,8 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 
 // disableLifecycleService removes the native startup configuration. It
 // refuses while an instance runs or starts, and preserves the data, the
-// worker credentials, and the logs.
+// worker credentials, and the logs. A directory that holds no instance
+// fails, as requireLifecycleInstance explains.
 func disableLifecycleService(ctx context.Context, printer *cli.Printer, line lifecycleCommandLine, deps modeDependencies) (res lifecycleActionResult, result error) {
 	mode := line.mode()
 	configuration, _, err := openLifecycleCommand(printer, line, deps)
@@ -190,7 +191,10 @@ func disableLifecycleService(ctx context.Context, printer *cli.Printer, line lif
 	if err := validateLifecycleSelection(configuration); err != nil {
 		return lifecycleActionResult{}, err
 	}
-	release, err := lifecycle.OperationLock(configuration.dataDirectory)
+	if err := requireLifecycleInstance(mode, configuration.dataDirectory, deps.controller); err != nil {
+		return lifecycleActionResult{}, err
+	}
+	release, present, err := lockExistingDataDirectory(configuration.dataDirectory)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -220,11 +224,19 @@ func disableLifecycleService(ctx context.Context, printer *cli.Printer, line lif
 		}
 		return lifecycleActionResult{}, err
 	}
-	directory, err := lifecycle.AcquireDirectory(lifecycle.NewDirectoryOwner(configuration.role, configuration.dataDirectory), configuration.role, configuration.dataDirectory)
-	if err != nil {
-		return lifecycleActionResult{}, err
+	// The data lock keeps an instance from starting during the removal. A
+	// data directory that the user deleted is not taken again for it, because
+	// taking it would create the directory. Remove still refuses a running
+	// native process. Only a service launch between that check and the
+	// removal, at a login, a boot, or a crash restart, would start an instance
+	// without a service.
+	if present {
+		directory, err := lifecycle.AcquireDirectory(lifecycle.NewDirectoryOwner(configuration.role, configuration.dataDirectory), configuration.role, configuration.dataDirectory)
+		if err != nil {
+			return lifecycleActionResult{}, err
+		}
+		defer func() { result = errors.Join(result, directory.Close()) }()
 	}
-	defer func() { result = errors.Join(result, directory.Close()) }()
 	// An interrupt never stops the removal halfway.
 	if err := controller.Remove(context.WithoutCancel(ctx)); err != nil {
 		return lifecycleActionResult{}, err

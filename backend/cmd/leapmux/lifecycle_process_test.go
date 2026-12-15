@@ -35,6 +35,7 @@ import (
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/procutil"
 )
 
 func TestCombinedConflictPrecedesRuntimePublication(t *testing.T) {
@@ -213,6 +214,15 @@ func TestHelperProcessLifecycleCLI(t *testing.T) {
 	if os.Getenv(lifecycleCLIHelperEnv) != "1" {
 		return
 	}
+	// The test that starts this helper kills it in t.Cleanup. The cleanup does not run when the
+	// test binary ends first: a -test.timeout panic, a panic in another test, or a SIGKILL. A
+	// `daemon ... run` helper would then run with no end, so it exits once its parent ends.
+	parent, ok := procutil.IdentifyProcess(os.Getppid())
+	if !ok {
+		fmt.Fprintln(os.Stderr, "the test binary that started this helper no longer runs")
+		os.Exit(2)
+	}
+	go exitWhenProcessEnds(parent)
 	if gate := os.Getenv(lifecycleStartGateEnv); gate != "" {
 		connection, err := net.DialTimeout("tcp", gate, 30*time.Second)
 		if err != nil {
@@ -238,6 +248,20 @@ func TestHelperProcessLifecycleCLI(t *testing.T) {
 		}
 	}
 	os.Exit(2)
+}
+
+// exitWhenProcessEnds exits this helper process once process no longer runs. The identity
+// includes the start time, so a new process that takes the pid does not count as process.
+// A pid alone would not work on Windows either: Windows keeps the parent pid of an orphan.
+func exitWhenProcessEnds(process procutil.ProcessIdentity) {
+	poll := time.NewTicker(100 * time.Millisecond)
+	defer poll.Stop()
+	for range poll.C {
+		if !process.Runs() {
+			fmt.Fprintf(os.Stderr, "the test binary %d that started this helper ended\n", process.PID)
+			os.Exit(2)
+		}
+	}
 }
 
 type lifecycleCLIResult struct {
@@ -590,6 +614,13 @@ func TestHelperProcessLockHolder(t *testing.T) {
 	if path == "" {
 		return
 	}
+	// A holder outlives a test binary that ends before its cleanup kills the holder,
+	// as TestHelperProcessLifecycleCLI explains.
+	parent, ok := procutil.IdentifyProcess(os.Getppid())
+	if !ok {
+		os.Exit(4)
+	}
+	go exitWhenProcessEnds(parent)
 	f, err := filelock.Open(path, false)
 	if err != nil {
 		os.Exit(2)

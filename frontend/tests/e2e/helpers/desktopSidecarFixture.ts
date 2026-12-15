@@ -101,7 +101,7 @@ import {
   SshSignInAction,
   UpdateSshAuthSettingsRequestSchema,
 } from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
-import { cleanupOnFailure, finishCleanup } from './cleanup'
+import { cleanupOnFailure, finishCleanup, finishCleanupInOrder } from './cleanup'
 import { encodeDesktopRelayRead, installDesktopBridgeMock } from './desktopProxyMock'
 import { xdgBaseDirectories } from './mockAgentEnvironment'
 import { stopProcess } from './process'
@@ -910,20 +910,20 @@ export async function startDesktopSidecarFixture(
     }
     finally {
       failAllPending(new Error('desktop sidecar stopped'))
-      await finishCleanup([
-        sidecarProc
-          ? stopProcess(sidecarProc)
-          : Promise.resolve(),
-        sshtestd
-          ? sshtestd.stopDaemon()
-          : Promise.resolve(),
+      // Stop the sidecar and sshtestd before the detached remote Workers, so neither can spawn a
+      // replacement. A failed step does not skip the steps after it.
+      await finishCleanupInOrder([
+        () => finishCleanup([
+          sidecarProc
+            ? stopProcess(sidecarProc)
+            : Promise.resolve(),
+          sshtestd
+            ? sshtestd.stopDaemon()
+            : Promise.resolve(),
+        ]),
+        () => sshtestd?.stopDetachedWorkers(),
+        () => rmSync(workDir, { recursive: true, force: true }),
       ])
-      try {
-        sshtestd?.stopDetachedWorkers()
-      }
-      finally {
-        rmSync(workDir, { recursive: true, force: true })
-      }
     }
   }
 

@@ -7,9 +7,13 @@ import { createProcessStub } from '~/test-support/childProcess'
 import { spawnTestProcess, stopTrackedProcesses, trackProcess } from './processRegistry'
 
 let root: string
+const stopRecordedRemoteWorkers = vi.fn(async (_runDir: string) => {})
 
 vi.mock('./server', () => ({
   getGlobalState: () => ({ tmpDir: root }),
+}))
+vi.mock('./remoteWorkers', () => ({
+  stopRecordedRemoteWorkers: (runDir: string) => stopRecordedRemoteWorkers(runDir),
 }))
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
@@ -30,6 +34,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  stopRecordedRemoteWorkers.mockReset()
+  stopRecordedRemoteWorkers.mockImplementation(async () => {})
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -123,6 +129,44 @@ describe('test process registry', () => {
     expect(await result).toBeInstanceOf(AggregateError)
     expect(existsSync(join(root, 'processes', '123'))).toBe(true)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stops the recorded remote Workers of this run after its tracked children', async () => {
+    record('123')
+    const events: string[] = []
+    let alive = true
+    vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+      if (!alive)
+        return missingProcess()
+      if (signal === 'SIGTERM') {
+        events.push('child stopped')
+        alive = false
+      }
+      return true
+    })
+    stopRecordedRemoteWorkers.mockImplementation(async (runDir) => {
+      events.push(`remote Workers of ${runDir} stopped`)
+    })
+    await stopTrackedProcesses(root)
+    expect(events).toEqual(['child stopped', `remote Workers of ${root} stopped`])
+  })
+
+  it('stops the recorded remote Workers when the run tracked no child', async () => {
+    await stopTrackedProcesses(root)
+    expect(stopRecordedRemoteWorkers).toHaveBeenCalledExactlyOnceWith(root)
+  })
+
+  it('still stops the recorded remote Workers when a child record is invalid, and reports both failures', async () => {
+    record('0')
+    const remoteFailure = new Error('a remote Worker still runs')
+    stopRecordedRemoteWorkers.mockRejectedValue(remoteFailure)
+    const error = await stopTrackedProcesses(root).then(() => null, (reason: unknown) => reason)
+    expect(stopRecordedRemoteWorkers).toHaveBeenCalledExactlyOnceWith(root)
+    expect(error).toBeInstanceOf(AggregateError)
+    const errors = (error as AggregateError).errors
+    expect(errors).toHaveLength(2)
+    expect(String((errors[0] as AggregateError).errors[0])).toContain('Invalid test process record')
+    expect(errors[1]).toBe(remoteFailure)
   })
 
   it('records a child under an explicit trackDir without using global state', () => {

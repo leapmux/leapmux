@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/cli"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -381,12 +382,13 @@ func TestInvalidTimeoutsAndMissingRegistration(t *testing.T) {
 		assert.Equal(t, 87600*time.Hour, options.timeout)
 	})
 
-	t.Run("an unregistered worker's stop succeeds as not running", func(t *testing.T) {
-		// Nothing registered, nothing running: the stop verb's honest
-		// answer is success with "Not running", reached before any
-		// native call or prompt.
+	t.Run("an unregistered worker's stop fails because its directory holds no instance", func(t *testing.T) {
+		// Nothing registered and nothing ever ran: the directory holds no
+		// instance, so stop refuses it before any native call or prompt.
 		err := runMode(t, "worker", "stop", "--data-dir", t.TempDir())
-		require.NoError(t, err)
+		var cliErr *cli.Error
+		require.ErrorAs(t, err, &cliErr)
+		assert.Equal(t, cli.CodeNotFound, cliErr.Code)
 	})
 
 	t.Run("an unregistered worker's status reports stopped with exit 8", func(t *testing.T) {

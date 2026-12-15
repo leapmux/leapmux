@@ -211,6 +211,7 @@ func TestStartPrintsTheURLAndTheNextCommands(t *testing.T) {
 func TestStopPrintsTheNextCommands(t *testing.T) {
 	t.Run("without a service", func(t *testing.T) {
 		root := mustCanonicalDir(t, t.TempDir())
+		seedStoppedInstance(t, lifecycle.RoleHub, root)
 		configuration := filepath.Join(t.TempDir(), "hub.yaml")
 		require.NoError(t, os.WriteFile(configuration, []byte("{}\n"), 0o600))
 		output, err := captureStdout(t, func() error {
@@ -248,6 +249,7 @@ func TestDisablePrintsTheNextCommands(t *testing.T) {
 	})
 	t.Run("no service", func(t *testing.T) {
 		root := mustCanonicalDir(t, t.TempDir())
+		seedStoppedInstance(t, lifecycle.RoleHub, root)
 		configuration := filepath.Join(t.TempDir(), "hub.yaml")
 		require.NoError(t, os.WriteFile(configuration, []byte("{}\n"), 0o600))
 		output, err := captureStdout(t, func() error {

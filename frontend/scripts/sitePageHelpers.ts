@@ -932,7 +932,7 @@ export async function cleanupSshHostsOnGateway(
       return workers.every(w => !removedWorkerIds.has(w.id))
     }, 15_000)
   }
-  sshDaemon.stopDetachedWorkers()
+  await sshDaemon.stopDetachedWorkers()
   await sshDaemon.disconnectAll()
   sshDaemon.resetKnownHosts()
 }

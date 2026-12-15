@@ -8,6 +8,25 @@ export async function finishCleanup(operations: Promise<unknown>[]): Promise<voi
     throw new AggregateError(errors, 'Test cleanup failed')
 }
 
+/**
+ * Run each cleanup step after the previous step settles, and report every failure after the last step.
+ * Use it when a step must wait for an earlier one: for example, a daemon must stop before the processes
+ * that it spawned, so that it cannot spawn a replacement. A failed step does not skip the steps after it.
+ */
+export async function finishCleanupInOrder(steps: ReadonlyArray<() => unknown>): Promise<void> {
+  const errors: unknown[] = []
+  for (const step of steps) {
+    try {
+      await step()
+    }
+    catch (error) {
+      errors.push(error)
+    }
+  }
+  if (errors.length > 0)
+    throw new AggregateError(errors, 'Test cleanup failed')
+}
+
 /** Release a partially constructed resource if initialization fails. */
 export async function cleanupOnFailure<T>(operation: () => Promise<T>, cleanup: () => Promise<void>): Promise<T> {
   try {

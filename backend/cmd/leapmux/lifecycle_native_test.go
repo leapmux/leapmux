@@ -978,6 +978,8 @@ func TestFormatTSVSuppressesModeBanner(t *testing.T) {
 			t.Parallel()
 			var banners []string
 			root := mustCanonicalDir(t, t.TempDir())
+			// A stopped instance: stop refuses a directory that holds none.
+			seedStoppedInstance(t, lifecycle.RoleHub, root)
 			manager := &nativeStartRecorder{t: t}
 			runners := testCLIRunners(t)
 			runners.modes.controller = nativeRecorderController(manager)
@@ -1296,8 +1298,9 @@ func TestLifecycleVerbsReturnTypedJSONAndKeepStdoutClean(t *testing.T) {
 		assert.Nil(t, st.Stopped)
 		assert.Empty(t, stErr)
 
-		// stop (not running because Start's cleanup hasn't finished? Wait: Start started a runtime; stop it cleanly)
+		// stop: a stopped instance reports not_running.
 		stopRoot := mustCanonicalDir(t, t.TempDir())
+		seedStoppedInstance(t, lifecycle.RoleHub, stopRoot)
 		stopRes, _ := runJSON("daemon", "hub", "stop", "--data-dir", stopRoot, "--json")
 		assert.Equal(t, "hub", stopRes.Mode)
 		assert.Equal(t, "stop", stopRes.Verb)

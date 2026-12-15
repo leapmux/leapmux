@@ -1,17 +1,18 @@
 import type { ChildProcess } from 'node:child_process'
 import type { DevServerHandle } from './devServer'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { WorkerSystemService } from '../../../src/generated/proto/leapmux/v1/worker_system_pb'
 import { sleep } from '../../../src/lib/sleep'
 import { API_POLL_INTERVAL_MS, getTestChannel } from './api'
-import { cleanupOnFailure, finishCleanup } from './cleanup'
+import { cleanupOnFailure, finishCleanup, finishCleanupInOrder } from './cleanup'
 import { startDevServer, stopDevServer } from './devServer'
 import { stopProcess } from './process'
 import { spawnTestProcess } from './processRegistry'
+import { recordRemoteHome, stopDetachedRemoteWorkers } from './remoteWorkers'
 import { createTestDirectory } from './runDirectory'
 import { getGlobalState } from './server'
 import { initGitRepo } from './worktree'
@@ -62,7 +63,7 @@ export interface SshTestDaemonOptions {
   distinctHostKeyAliases?: boolean
   /** Repository directory name created inside remoteHome (default: "repo"). */
   repoName?: string
-  /** Optional directory where the child PID registry file lives (defaults to workDir). */
+  /** Optional run directory that records the child PIDs and the remote home for the run's final cleanup (defaults to workDir). */
   trackDir?: string
   /** When true, writes minimal .zshrc and .bashrc in remoteHome so remote PTY prompts never leak the local machine name. */
   cleanShellPrompt?: boolean
@@ -132,8 +133,8 @@ export interface SshTestDaemonHandle {
   writeConfigForAliases: (configPath: string, aliases: readonly string[]) => void
   /** Stop sshtestd without stopping detached remote Workers yet. */
   stopDaemon: () => Promise<void>
-  /** Stop any detached remote Worker daemons spawned inside remoteHome. */
-  stopDetachedWorkers: () => void
+  /** Stop every detached remote Worker daemon spawned inside remoteHome, and confirm that each one exited. */
+  stopDetachedWorkers: () => Promise<void>
   /** Stop sshtestd and any detached remote Workers (does not delete workDir). */
   stop: () => Promise<void>
 }
@@ -202,52 +203,6 @@ function buildSshTestDaemonBinary(workDir: string): string {
     stdio: 'pipe',
   })
   return outPath
-}
-
-function collectRuntimeLockDirs(rootDir: string, maxDepth = 6): string[] {
-  const dirs: string[] = []
-  function walk(dir: string, depth: number): void {
-    if (depth > maxDepth || !existsSync(dir))
-      return
-    let entries
-    try {
-      entries = readdirSync(dir, { withFileTypes: true })
-    }
-    catch {
-      return
-    }
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name === 'runtime.lock') {
-        dirs.push(dir)
-      }
-      else if (entry.isDirectory()) {
-        walk(join(dir, entry.name), depth + 1)
-      }
-    }
-  }
-  walk(rootDir, 0)
-  return dirs
-}
-
-function stopDetachedRemoteWorkers(binaryPath: string, remoteHome: string): void {
-  const leapmuxShareDir = join(remoteHome, '.local', 'share', 'leapmux')
-  for (const dataDir of collectRuntimeLockDirs(leapmuxShareDir)) {
-    try {
-      execFileSync(binaryPath, [
-        'daemon',
-        'worker',
-        'stop',
-        '--data-dir',
-        dataDir,
-      ], {
-        stdio: 'pipe',
-        timeout: 15_000,
-      })
-    }
-    catch {
-      // Best effort: the daemon may already have exited cleanly.
-    }
-  }
 }
 
 function createRemoteGitRepo(remoteHome: string, repoName = 'repo'): string {
@@ -398,31 +353,30 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
   const knownHostsPath = join(workDir, 'known_hosts')
   const keyOutPath = join(workDir, 'id_ed25519')
   const envFilePath = join(workDir, 'agent-env.json')
+  const stopConfigPath = join(workDir, 'remote-worker-stop.yaml')
   const aliases = options.aliases ?? ['gpu-box', 'staging-box']
   const sshUser = options.user ?? 'testuser'
   const distinctHostKeyAliases = options.distinctHostKeyAliases ?? false
 
   let sshtestdProc: ChildProcess | undefined
 
-  const stopDetachedWorkers = () => {
-    stopDetachedRemoteWorkers(options.binaryPath, remoteHome)
-  }
+  const stopDetachedWorkers = () => stopDetachedRemoteWorkers(options.binaryPath, remoteHome, stopConfigPath)
 
   const stopDaemon = async () => {
     if (sshtestdProc)
       await stopProcess(sshtestdProc)
   }
 
-  const stop = async () => {
-    try {
-      await stopDaemon()
-    }
-    finally {
-      stopDetachedWorkers()
-    }
-  }
+  // Stop sshtestd first, so no SSH session can spawn a replacement remote Worker.
+  const stop = () => finishCleanupInOrder([stopDaemon, stopDetachedWorkers])
 
   return cleanupOnFailure(async () => {
+    writeFileSync(stopConfigPath, '', { mode: 0o600 })
+    recordRemoteHome(options.trackDir ?? workDir, {
+      binaryPath: options.binaryPath,
+      remoteHome,
+      configPath: stopConfigPath,
+    })
     const sshtestdBin = buildSshTestDaemonBinary(workDir)
     mkdirSync(remoteHome, { recursive: true })
     const remoteRepoDir = createRemoteGitRepo(remoteHome, options.repoName ?? 'repo')
@@ -603,30 +557,22 @@ export async function startSshFixture(): Promise<SshFixtureHandle> {
   let daemon: SshTestDaemonHandle | undefined
   let devServer: DevServerHandle | undefined
 
-  const cleanup = async () => {
-    // Stop the gateway dev server and sshtestd first so no active reconnect
-    // loop or SSH session can spawn a replacement remote Worker after teardown
-    // stops existing detached Workers. Always stop detached Workers and remove
-    // workDir even if stopping either process fails.
-    try {
-      await finishCleanup([
-        devServer
-          ? stopDevServer(devServer)
-          : Promise.resolve(),
-        daemon
-          ? daemon.stopDaemon()
-          : Promise.resolve(),
-      ])
-    }
-    finally {
-      try {
-        daemon?.stopDetachedWorkers()
-      }
-      finally {
-        rmSync(workDir, { recursive: true, force: true })
-      }
-    }
-  }
+  // Stop the gateway dev server and sshtestd first so no active reconnect
+  // loop or SSH session can spawn a replacement remote Worker after teardown
+  // stops existing detached Workers. Always stop detached Workers and remove
+  // workDir even if stopping either process fails.
+  const cleanup = () => finishCleanupInOrder([
+    () => finishCleanup([
+      devServer
+        ? stopDevServer(devServer)
+        : Promise.resolve(),
+      daemon
+        ? daemon.stopDaemon()
+        : Promise.resolve(),
+    ]),
+    () => daemon?.stopDetachedWorkers(),
+    () => rmSync(workDir, { recursive: true, force: true }),
+  ])
 
   return cleanupOnFailure(async () => {
     daemon = await startSshTestDaemon({

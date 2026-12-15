@@ -22,10 +22,11 @@ import type { ScreenshotGroup } from './siteMediaSelection'
 import type { ClipRect } from './sitePageHelpers'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
 import { AppClientType, AppVisibility } from '../src/generated/proto/leapmux/v1/app_pb'
 import { Scope } from '../src/generated/proto/leapmux/v1/scope_pb'
@@ -37,7 +38,7 @@ import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
 import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
 import { LENS, LENS_CURRENT_ROW, LENS_HINT, RAIL_CARET, RAIL_MARK, RAIL_READ_LINE, THUMB } from '../tests/e2e/helpers/chatScrollRail'
-import { finishCleanup } from '../tests/e2e/helpers/cleanup'
+import { finishCleanup, finishCleanupInOrder } from '../tests/e2e/helpers/cleanup'
 import { installDesktopBridgeMock } from '../tests/e2e/helpers/desktopProxyMock'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { extendMockModelScenario } from '../tests/e2e/helpers/mockModelScenario'
@@ -62,6 +63,7 @@ import { captureAgentFleetClip, captureBrowserTabClip, captureInputQueueClip, ca
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
 import { BROWSER_PICK_TURN, BROWSER_TAB_TURN, browserTabRules, fleetRules, MOBILE_DIFF_TURN, mobileDiffRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
+import { SITE_MEDIA_RUN_DIR_ENV, superviseSiteMedia } from './siteMediaSupervisor'
 import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 
 const require = createRequire(import.meta.url)
@@ -2215,7 +2217,7 @@ function logRecordedClipsSummary(recordedClips: Record<string, ClipRect>): void 
     console.log(`  ${name}: ${clip.width}x${clip.height}`)
 }
 
-async function main(): Promise<void> {
+async function main(runDir: string): Promise<void> {
   // initGitRepo of the E2E helpers runs git with this environment, and so does each process that
   // the suite starts. A generator that a git hook starts would otherwise build its fixtures in the
   // repository of that hook.
@@ -2243,11 +2245,6 @@ async function main(): Promise<void> {
     console.log(`Selective site media run: ${parts.join(' ')}`)
   }
   mkdirSync(OUT_DIR, { recursive: true })
-  // Native agent CLIs read instruction files from ancestor directories and
-  // macOS caps Unix domain socket paths at 104 bytes, so keep the ephemeral
-  // run root under /tmp (matching frontend/scripts/run-e2e.ts) and remove it
-  // unconditionally in finally.
-  const runDir = mkdtempSync(join(realpathSync('/tmp'), 'lm-docs-'))
   let secondWorker: ChildProcess | undefined
   let suiteStop: (() => Promise<void>) | undefined
   let sshDaemon: SshTestDaemonHandle | undefined
@@ -2954,24 +2951,45 @@ async function main(): Promise<void> {
   }
   finally {
     setSiteMediaSnapFilter(null)
-    await finishCleanup([
-      hubUrlForCleanup
-        ? closeTestChannels(hubUrlForCleanup)
-        : Promise.resolve(),
-      secondWorker
-        ? stopProcess(secondWorker)
-        : Promise.resolve(),
-      suiteStop
-        ? suiteStop()
-        : Promise.resolve(),
+    // Stop the gateway Worker before sshtestd and the detached remote Workers, so no reconnect can spawn a
+    // replacement. A failed step does not skip the steps after it, and every failure fails the run.
+    await finishCleanupInOrder([
+      () => finishCleanup([
+        hubUrlForCleanup
+          ? closeTestChannels(hubUrlForCleanup)
+          : Promise.resolve(),
+        secondWorker
+          ? stopProcess(secondWorker)
+          : Promise.resolve(),
+        suiteStop
+          ? suiteStop()
+          : Promise.resolve(),
+      ]),
+      () => sshDaemon?.stop(),
+      () => rmSync(runDir, { recursive: true, force: true }),
     ])
-    if (sshDaemon)
-      await sshDaemon.stop().catch(() => {})
-    rmSync(runDir, { recursive: true, force: true })
   }
 }
 
-await main()
-// User-events WebSocket clients from E2E API helpers keep Bun's event loop
-// alive after server teardown completes; exit explicitly once cleanup finishes.
-process.exit(0)
+const supervisedRunDir = process.env[SITE_MEDIA_RUN_DIR_ENV]
+if (supervisedRunDir !== undefined) {
+  await main(supervisedRunDir)
+  // User-events WebSocket clients from E2E API helpers keep Bun's event loop
+  // alive after server teardown completes; exit explicitly once cleanup finishes.
+  process.exit(0)
+}
+else {
+  // Run the generator under a supervisor that stops whatever it started when a signal or a crash ends it.
+  // Native agent CLIs read instruction files from ancestor directories, and macOS caps Unix domain socket
+  // paths at 104 bytes, so the run directory lives under /tmp, as in frontend/scripts/run-e2e.ts.
+  const stop = new AbortController()
+  process.on('SIGINT', () => stop.abort(130))
+  process.on('SIGTERM', () => stop.abort(143))
+  process.exit(await superviseSiteMedia(process.execPath, [
+    fileURLToPath(import.meta.url),
+    ...process.argv.slice(2),
+  ], {
+    runParent: realpathSync('/tmp'),
+    stop: stop.signal,
+  }))
+}

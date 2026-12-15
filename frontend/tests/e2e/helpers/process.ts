@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'node:child_process'
+import process from 'node:process'
 import { finishCleanup } from './cleanup'
 
 /** Reject a shutdown delay that cannot fit a positive Node timer. */
@@ -60,4 +61,20 @@ export function stopProcess(proc: ChildProcess, killAfterMs = 5000): Promise<voi
 /** Stop every process concurrently. Wait for every result before reporting failures. */
 export async function stopProcesses(procs: ChildProcess[], killAfterMs = 5000): Promise<void> {
   await finishCleanup(procs.map(proc => stopProcess(proc, killAfterMs)))
+}
+
+/**
+ * Send `signal` to `pid`, or probe that the process exists when `signal` is 0.
+ * Report false when no process has `pid`, and throw any other failure.
+ */
+export function signalProcess(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(pid, signal)
+    return true
+  }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH')
+      return false
+    throw error
+  }
 }

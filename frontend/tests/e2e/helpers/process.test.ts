@@ -1,6 +1,7 @@
+import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createProcessStub } from '~/test-support/childProcess'
-import { stopProcess, stopProcesses, validateProcessShutdownDelay } from './process'
+import { signalProcess, stopProcess, stopProcesses, validateProcessShutdownDelay } from './process'
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
@@ -141,5 +142,34 @@ describe('process shutdown', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect(await result).toBeInstanceOf(AggregateError)
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('signalProcess', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('reports that a running process exists', () => {
+    expect(signalProcess(process.pid, 0)).toBe(true)
+  })
+
+  it('sends the given signal and reports that the process received it', () => {
+    const kill = vi.spyOn(process, 'kill').mockReturnValue(true)
+    expect(signalProcess(123, 'SIGTERM')).toBe(true)
+    expect(kill).toHaveBeenCalledExactlyOnceWith(123, 'SIGTERM')
+  })
+
+  it('reports false when no process has the pid', () => {
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('No such process'), { code: 'ESRCH' })
+    })
+    expect(signalProcess(123, 0)).toBe(false)
+  })
+
+  it('throws any other failure, such as a process that another user owns', () => {
+    const denied = Object.assign(new Error('Operation not permitted'), { code: 'EPERM' })
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw denied
+    })
+    expect(() => signalProcess(123, 0)).toThrow(denied)
   })
 })

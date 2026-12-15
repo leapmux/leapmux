@@ -523,14 +523,18 @@ const (
 
 // stopLifecycleInstance stops the running instance and waits for the FULL
 // shutdown, including the database close. An already stopped instance
-// succeeds.
+// succeeds. A directory that holds no instance fails, as
+// requireLifecycleInstance explains.
 func stopLifecycleInstance(ctx context.Context, printer *cli.Printer, line lifecycleCommandLine, deps modeDependencies) (lifecycleActionResult, error) {
 	mode := line.mode()
 	configuration, options, err := openLifecycleCommand(printer, line, deps)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
-	release, err := lifecycle.OperationLock(configuration.dataDirectory)
+	if err := requireLifecycleInstance(mode, configuration.dataDirectory, deps.controller); err != nil {
+		return lifecycleActionResult{}, err
+	}
+	release, _, err := lockExistingDataDirectory(configuration.dataDirectory)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -554,6 +558,60 @@ func stopLifecycleInstance(ctx context.Context, printer *cli.Printer, line lifec
 		nextSelection: nextSel,
 		nextVerbs:     nextVerbs,
 	}, nil
+}
+
+// requireLifecycleInstance refuses a data directory that holds no instance,
+// for stop and disable. Any of these proves an instance:
+//   - The ownership record. An instance writes it when it first takes its
+//     directory, and enable and start write it before they install or
+//     launch a service.
+//   - A held runtime lock, so a command never refuses a live process.
+//   - A saved service specification, so a service whose data directory was
+//     deleted can still be stopped and removed.
+//
+// Without any of them, the command would report "Not running." or "No
+// startup configuration." for a mistyped path, and its operation lock would
+// create lifecycle files there. The check runs before that lock and creates
+// nothing, so a refused directory stays as it was.
+func requireLifecycleInstance(mode, dataDirectory string, newController nativeControllerFactory) error {
+	_, err := lifecycle.VerifyOwnership(dataDirectory)
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	held, err := lifecycle.ProbeRuntimeLock(lifecycle.PathsOf(dataDirectory))
+	if err != nil || held {
+		return err
+	}
+	controller, err := newController(mode, dataDirectory)
+	if err != nil {
+		return err
+	}
+	_, err = controller.ReadSpec()
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return cli.Newf(cli.CodeNotFound, "%s holds no LeapMux instance", dataDirectory).
+		WithHint("pass the data directory of the %s instance with --data-dir", mode)
+}
+
+// lockExistingDataDirectory takes the operation lock of dataDirectory. When
+// the directory does not exist, it takes no lock and reports false: the lock
+// file lives in the data directory, so taking it would create a directory
+// that the user deleted. Only stop and disable reach such a directory, through
+// its saved service specification, as requireLifecycleInstance explains.
+// Their remaining steps read or remove the native service, and a directory
+// that does not exist holds no data that a lock must protect.
+func lockExistingDataDirectory(dataDirectory string) (release func(), present bool, err error) {
+	if _, err := os.Stat(dataDirectory); errors.Is(err, os.ErrNotExist) {
+		return func() {}, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	release, err = lifecycle.OperationLock(dataDirectory)
+	if err != nil {
+		return nil, false, err
+	}
+	return release, true, nil
 }
 
 func stopLifecycleInstanceWithController(ctx context.Context, errOut io.Writer, configuration *lifecycleConfiguration, newController nativeControllerFactory) (bool, error) {

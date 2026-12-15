@@ -2,8 +2,9 @@ import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import process from 'node:process'
-import { finishCleanup } from './cleanup'
+import { finishCleanup, finishCleanupInOrder } from './cleanup'
+import { signalProcess } from './process'
+import { stopRecordedRemoteWorkers } from './remoteWorkers'
 import { getGlobalState } from './server'
 
 /** Register each child before returning its handle to a fixture. */
@@ -42,18 +43,6 @@ export function trackProcess(runDir: string, child: ChildProcess): void {
   child.once('exit', () => rmSync(file, { force: true }))
 }
 
-function signalProcess(pid: number, signal: NodeJS.Signals | 0): boolean {
-  try {
-    process.kill(pid, signal)
-    return true
-  }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH')
-      return false
-    throw error
-  }
-}
-
 async function stopRecordedProcess(pid: number): Promise<void> {
   if (!signalProcess(pid, 'SIGTERM'))
     return
@@ -74,8 +63,20 @@ async function stopRecordedProcess(pid: number): Promise<void> {
   throw new Error(`Test process ${pid} did not exit after SIGKILL`)
 }
 
-/** Stop only children that the current run still owns after fixture teardown. */
+/**
+ * Stop only children that the current run still owns after fixture teardown, then the detached
+ * remote Workers of its recorded SSH remote homes. A child such as sshtestd or a gateway Worker
+ * can spawn a remote Worker, so the children stop first. A remote Worker detaches from the run,
+ * so no process record holds it, and only its remote home finds it.
+ */
 export async function stopTrackedProcesses(runDir: string): Promise<void> {
+  await finishCleanupInOrder([
+    () => stopRecordedProcesses(runDir),
+    () => stopRecordedRemoteWorkers(runDir),
+  ])
+}
+
+async function stopRecordedProcesses(runDir: string): Promise<void> {
   const directory = join(runDir, 'processes')
   if (!existsSync(directory))
     return
