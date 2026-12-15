@@ -795,15 +795,23 @@ func TestTabTypeReadScopeOfBrowser(t *testing.T) {
 // payloadEvents records the TabPayloadRegistered events of BROWSER tabs
 // that the service publishes after the subscription starts.
 type payloadEvents struct {
-	mu     sync.Mutex
-	events []*leapmuxv1.TabPayloadRegistered
+	svc      *Service
+	done     <-chan struct{}
+	mu       sync.Mutex
+	events   []*leapmuxv1.TabPayloadRegistered
+	barriers map[string]chan struct{}
+	seq      int
 }
 
 func recordPayloadEvents(t *testing.T, svc *Service) *payloadEvents {
 	t.Helper()
-	r := &payloadEvents{}
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, done := make(chan struct{}), make(chan struct{})
+	r := &payloadEvents{
+		svc:      svc,
+		done:     done,
+		barriers: make(map[string]chan struct{}),
+	}
 	go func() {
 		defer close(done)
 		var once sync.Once
@@ -818,12 +826,42 @@ func recordPayloadEvents(t *testing.T, svc *Service) *payloadEvents {
 					r.events = append(r.events, registered)
 					r.mu.Unlock()
 				}
+				if reveal := evt.GetCommand().GetTabRevealCommand(); reveal != nil {
+					r.mu.Lock()
+					if ch, ok := r.barriers[reveal.GetTabId()]; ok {
+						delete(r.barriers, reveal.GetTabId())
+						close(ch)
+					}
+					r.mu.Unlock()
+				}
 				return nil
 			})
 	}()
 	<-ready
 	t.Cleanup(func() { cancel(); <-done })
 	return r
+}
+
+// flush publishes a command barrier and waits for the subscriber to observe it.
+// Because PrivateEventsBus flushes pending state updates before FIFO commands,
+// every TabPayloadRegistered published before flush is recorded in r.events
+// before flush returns, preventing coalescing with later writes to the same tab.
+func (r *payloadEvents) flush(t *testing.T) {
+	t.Helper()
+	r.mu.Lock()
+	r.seq++
+	marker := fmt.Sprintf("__payload_events_barrier_%d__", r.seq)
+	ch := make(chan struct{})
+	r.barriers[marker] = ch
+	r.mu.Unlock()
+	r.svc.PrivateEvents.PublishTabRevealCommand(userid.MustNew("user-1"), leapmuxv1.TabType_TAB_TYPE_AGENT, marker)
+	select {
+	case <-ch:
+	case <-r.done:
+		t.Fatalf("payload events subscriber stopped before barrier %s", marker)
+	case <-testutil.WallClockContext(t).Done():
+		t.Fatalf("timed out waiting for payload events barrier %s", marker)
+	}
 }
 
 func (r *payloadEvents) forTab(tabID string) []*leapmuxv1.TabPayloadRegistered {
@@ -1002,6 +1040,7 @@ func TestBrowserTabCloseInsideTheDebounceWritesNothing(t *testing.T) {
 	clock.Advance(browserPageRewriteDebounce).MustWait(ctx)
 	_, err := svc.TabPayloads.Get(t.Context(), "user-1", "b-close")
 	require.ErrorIs(t, err, ErrTabPayloadNotFound, "no row comes back after the close")
+	events.flush(t)
 	assert.Empty(t, events.forTab("b-close"), "no TabPayloadRegistered after the close")
 }
 
@@ -1207,6 +1246,7 @@ func TestBrowserTabURLRewriteSkipsAURLThatTheRuleRefuses(t *testing.T) {
 	clock.Advance(browserPageRewriteDebounce).MustWait(ctx)
 
 	assert.Equal(t, "http://localhost:5173/", storedBrowserPayload(t, svc, "b-refused").GetUrl())
+	events.flush(t)
 	assert.Empty(t, events.forTab("b-refused"))
 	// The next allowed URL schedules a rewrite again.
 	go session.navigate("http://localhost:5173/next", svc.BrowserSessionChanged)
@@ -2042,6 +2082,7 @@ func TestArchiveBrowserTab_CancelsPendingRewriteAndBlocksPayloadMutation(t *test
 	clock.Advance(browserPageRewriteDebounce).MustWait(ctx)
 
 	assert.Equal(t, "http://localhost:5173/", storedBrowserPayload(t, svc, tabID).GetUrl(), "archiving must cancel pending rewrites and not mutate the archived row")
+	events.flush(t)
 	assert.Empty(t, events.forTab(tabID), "archiving must emit no TabPayloadRegistered rewrite event")
 
 	// Direct updateBrowserPayloadLocked must also refuse to mutate an archived row.

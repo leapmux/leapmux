@@ -1108,10 +1108,15 @@ func TestBrowserBindEdgeCases(t *testing.T) {
 	requireBrowserAllowed(t, bind("b-bind", "agent-x"), "a binding")
 	assert.Equal(t, "agent-x", storedBrowserPayload(t, svc, "b-bind").GetBoundAgentId())
 	assert.Empty(t, fake.registrations(), "a binding opens no session")
+	events.flush(t)
+	require.Len(t, events.forTab("b-bind"), 1)
 
 	requireBrowserAllowed(t, bind("b-bind", "agent-x"), "the same binding again")
+	events.flush(t)
+	require.Len(t, events.forTab("b-bind"), 1, "the repeated binding publishes nothing")
+
 	requireBrowserAllowed(t, bind("b-bind", "agent-y"), "another binding")
-	eventuallyTrue(t, "the events of two bindings", func() bool { return len(events.forTab("b-bind")) >= 2 })
+	events.flush(t)
 	published := events.forTab("b-bind")
 	require.Len(t, published, 2, "the repeated binding publishes nothing")
 	assert.Equal(t, "agent-x", published[0].GetPayload().GetBrowser().GetBoundAgentId())
