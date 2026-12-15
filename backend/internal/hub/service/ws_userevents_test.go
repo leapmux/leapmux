@@ -897,11 +897,12 @@ func TestUserEvents_AccountSettingsAndSectionsSync(t *testing.T) {
 	}
 
 	// Client A subscribes with client_id="tabA"; Client B subscribes with empty client_id.
+	// Read each opening bootstrap before dialing the next so a single-slot test
+	// bootstrapGate never rejects overlapping handshakes under load.
 	connA := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{ClientID: "tabA"})
-	connB := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
-
 	bootA := readWatchUserEvent(t, ctx, connA).GetBootstrap()
 	require.NotNil(t, bootA)
+	connB := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
 	bootB := readWatchUserEvent(t, ctx, connB).GetBootstrap()
 	require.NotNil(t, bootB)
 	assert.Empty(t, bootB.GetAckedClientSeqs(), "empty WS client_id must skip prefix scan")
@@ -1140,15 +1141,17 @@ func TestUserEvents_AccountStateChangedDomainsAndIsolation(t *testing.T) {
 	userBWithAdminScopeBearer := issueScopedAPIBearer(t, st, tv, sessionCache, userBID, "workspace:read account:read admin:read")
 	userCBearer := issueScopedAPIBearer(t, st, tv, sessionCache, userCID, "workspace:read account:read")
 
-	adminFullConn := dialUserEvents(t, ctx, srv.URL, adminFullBearer, channelwire.UserEventsOptions{})
-	adminNoAdminReadConn := dialUserEvents(t, ctx, srv.URL, adminNoAdminReadBearer, channelwire.UserEventsOptions{})
-	userBConn := dialUserEvents(t, ctx, srv.URL, userBBearer, channelwire.UserEventsOptions{})
-	userBAdminScopeConn := dialUserEvents(t, ctx, srv.URL, userBWithAdminScopeBearer, channelwire.UserEventsOptions{})
-	userCConn := dialUserEvents(t, ctx, srv.URL, userCBearer, channelwire.UserEventsOptions{})
-
-	for _, c := range []*websocket.Conn{adminFullConn, adminNoAdminReadConn, userBConn, userBAdminScopeConn, userCConn} {
+	dialBootstrapped := func(bearer testBearer) *websocket.Conn {
+		t.Helper()
+		c := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
 		require.NotNil(t, readWatchUserEvent(t, ctx, c).GetBootstrap())
+		return c
 	}
+	adminFullConn := dialBootstrapped(adminFullBearer)
+	adminNoAdminReadConn := dialBootstrapped(adminNoAdminReadBearer)
+	userBConn := dialBootstrapped(userBBearer)
+	userBAdminScopeConn := dialBootstrapped(userBWithAdminScopeBearer)
+	userCConn := dialBootstrapped(userCBearer)
 
 	readAccountDomains := func(conn *websocket.Conn, n int) []leapmuxv1.AccountStateDomain {
 		t.Helper()

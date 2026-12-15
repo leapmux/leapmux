@@ -31,9 +31,9 @@ function installCryptoMock(): void {
   })
 }
 
-/** Extract the low bits below a power-of-two stride without using `%` or 32-bit bitwise truncation. */
+/** Extract the low bits below a power-of-two stride via BigInt bitmasking (exact past 32 bits). */
 function lowBits(value: number, stride: number): number {
-  return value - Math.floor(value / stride) * stride
+  return Number(BigInt(value) & BigInt(stride - 1))
 }
 
 describe('createPersistedSeq', () => {

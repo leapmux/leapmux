@@ -389,10 +389,13 @@ CREATE TABLE user_command_receipts (
 ) COLLATE=utf8mb4_bin;
 CREATE INDEX idx_user_command_receipts_expires_at ON user_command_receipts(expires_at);
 
+-- TiDB (Error 3823) forbids CHECK constraints on child foreign-key columns
+-- referenced by ON DELETE CASCADE. Non-empty workspace_id, root_node_id, and
+-- tile_id values are enforced by the parent tables and the Go store layer.
 CREATE TABLE layout_nodes (
     user_id         VARCHAR(255) NOT NULL,
     node_id         VARCHAR(255) NOT NULL CHECK (node_id <> ''),
-    workspace_id    VARCHAR(255) NOT NULL CHECK (workspace_id <> ''),
+    workspace_id    VARCHAR(255) NOT NULL,
     kind            SMALLINT NOT NULL CHECK (kind BETWEEN 1 AND 3),
     parent_id       VARCHAR(255) NOT NULL DEFAULT '',
     position        VARCHAR(255) NOT NULL DEFAULT '',
@@ -410,8 +413,8 @@ CREATE INDEX idx_layout_nodes_workspace ON layout_nodes(user_id, workspace_id);
 CREATE TABLE layout_floating_windows (
     user_id      VARCHAR(255) NOT NULL,
     window_id    VARCHAR(255) NOT NULL CHECK (window_id <> ''),
-    workspace_id VARCHAR(255) NOT NULL CHECK (workspace_id <> ''),
-    root_node_id VARCHAR(255) NOT NULL CHECK (root_node_id <> ''),
+    workspace_id VARCHAR(255) NOT NULL,
+    root_node_id VARCHAR(255) NOT NULL,
     x            DOUBLE NOT NULL,
     y            DOUBLE NOT NULL,
     width        DOUBLE NOT NULL CHECK (width > 0.0),
@@ -427,8 +430,8 @@ CREATE INDEX idx_layout_floating_windows_workspace ON layout_floating_windows(us
 CREATE TABLE layout_tabs (
     user_id            VARCHAR(255) NOT NULL,
     tab_id             VARCHAR(255) NOT NULL CHECK (tab_id <> ''),
-    workspace_id       VARCHAR(255) NOT NULL CHECK (workspace_id <> ''),
-    tile_id            VARCHAR(255) NOT NULL CHECK (tile_id <> ''),
+    workspace_id       VARCHAR(255) NOT NULL,
+    tile_id            VARCHAR(255) NOT NULL,
     tab_type           INT NOT NULL CHECK (tab_type BETWEEN 1 AND 7),
     worker_id          VARCHAR(255) NOT NULL DEFAULT '',
     position           TEXT NOT NULL,

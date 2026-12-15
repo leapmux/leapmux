@@ -249,22 +249,47 @@ type registrationOverlapStore struct {
 }
 
 func (s registrationOverlapStore) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
-	s.request = s.coordinator.requests.Add(1)
+	if s.request == 0 {
+		s.request = s.coordinator.requests.Add(1)
+	}
 	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
-		s.Store = tx
-		return fn(s)
+		next := s
+		next.Store = tx
+		return fn(next)
 	})
 }
 
 func (s registrationOverlapStore) RunInUserAuthTransaction(ctx context.Context, owner userid.UserID, fn func(store.Store) error) error {
-	s.request = s.coordinator.requests.Add(1)
+	if s.request == 0 {
+		s.request = s.coordinator.requests.Add(1)
+	}
 	if s.request == 2 {
 		s.coordinator.secondOnce.Do(func() { close(s.coordinator.secondReady) })
 	}
 	return s.Store.RunInUserAuthTransaction(ctx, owner, func(tx store.Store) error {
-		s.Store, s.ownerLocked = tx, true
-		return fn(s)
+		next := s
+		next.Store = tx
+		next.ownerLocked = true
+		return fn(next)
 	})
+}
+
+func (s registrationOverlapStore) UserSync() store.UserSyncStore {
+	return registrationOverlapUserSync{UserSyncStore: s.Store.UserSync(), admission: s}
+}
+
+type registrationOverlapUserSync struct {
+	store.UserSyncStore
+	admission registrationOverlapStore
+}
+
+func (s registrationOverlapUserSync) EnsureAndBumpRev(ctx context.Context, userID userid.UserID) (uint64, error) {
+	if s.admission.request == 2 {
+		// EnsureAndBumpRev acquires the per-owner user_sync_heads row lock,
+		// blocking request 2 behind request 1 before RunInUserAuthTransaction runs.
+		s.admission.coordinator.secondOnce.Do(func() { close(s.admission.coordinator.secondReady) })
+	}
+	return s.UserSyncStore.EnsureAndBumpRev(ctx, userID)
 }
 
 func (s registrationOverlapStore) Workers() store.WorkerStore {
