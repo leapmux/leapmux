@@ -552,6 +552,7 @@ const CACHE_POLICIES = {
         name: 'tauri',
         type: 'tree',
         required: true,
+        requiredNonEmpty: true,
         mode: 'replace',
         clearOnWriterMiss: true,
         active: activeRoots.tauriCache,

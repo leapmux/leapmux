@@ -159,7 +159,9 @@ jobs:
       - name: Save the Tauri tool snapshot
         # The packaging build completed; the trimmed tool cache is ready to
         # publish. Linux and Windows publish; macOS has no Tauri cache.
-        if: runner.os != 'macOS' && steps.setup.outputs.tauri-save-required == 'true'
+        # The test role skips that build and finishes first. Without this
+        # condition, it occupies the key with an empty archive.
+        if: runner.os != 'macOS' && steps.build.outcome == 'success' && steps.setup.outputs.tauri-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
           kind: tauri-tools

@@ -1231,6 +1231,34 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     }
   })
 
+  it('saves the Tauri tools only from a job that ran the packaging build', () => {
+    // Only `task build` downloads the tools. A job that saves without it
+    // occupies the key with an empty archive, and no later job can replace it.
+    let saves = 0
+    for (const file of workflowFiles) {
+      for (const [name, { steps = [] }] of Object.entries(yaml(file).jobs ?? {})) {
+        const save = steps.find(step => step.uses === './.github/actions/save-cache-snapshot' && step.with.kind === 'tauri-tools')
+        if (!save)
+          continue
+        saves++
+        const label = `${file}: ${name}`
+        const build = steps.find(step => step.run === 'task build')
+        expect(build, label).toBeDefined()
+        expect(steps.indexOf(build), label).toBeLessThan(steps.indexOf(save))
+        if (build.if === undefined)
+          continue
+        // A job without the desktop setup never asks for a save, so the build
+        // condition can sit on the setup instead of on the save.
+        const setup = steps.find(step => step.uses === './.github/actions/setup-build')
+        if (setup.with['setup-desktop'] === expression(build.if))
+          continue
+        expect(build.id, label).toBe('build')
+        expect(save.if, label).toContain('steps.build.outcome == \'success\'')
+      }
+    }
+    expect(saves).toBeGreaterThan(0)
+  })
+
   it('installs the test browser of every native test job through its cached snapshot', () => {
     // A browser install outside ./.github/actions/install-test-browser
     // downloads the pinned archive, about 200 MB, on every run.

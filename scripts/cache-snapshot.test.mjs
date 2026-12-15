@@ -461,6 +461,52 @@ describe('cache snapshot core', () => {
       expect(readdirSafe(activeRootsFor('tauri-tools', env, dir)[0].active)).toEqual([])
     })
 
+    it('rejects an exact hit on an empty Tauri tool archive', async () => {
+      const dir = fixture()
+      const env = runnerEnv(dir, {
+        HOME: join(dir, 'home'),
+      })
+      const key = cacheKey('tauri-tools', { hash }, env)
+      mkdirSync(join(snapshotPaths('tauri-tools', dir).payloadRoot, 'tauri'), { recursive: true })
+      const logs = []
+      const activated = await activateCacheSnapshot({
+        kind: 'tauri-tools',
+        key,
+        writer: true,
+        matchedKey: key,
+        workspace: dir,
+        env,
+        log: message => logs.push(message),
+      })
+      expect(activated.outcome).toBe('writer-empty')
+      expect(activated.cacheHit).toBe(false)
+      // The archive occupies its key, so this job cannot publish another one.
+      expect(activated.saveRequired).toBe(false)
+      expect(logs.join('\n')).toContain('must hold at least one entry')
+    })
+
+    it('refuses to publish a Tauri tool cache that no packaging build filled', async () => {
+      const dir = fixture()
+      const env = runnerEnv(dir, {
+        HOME: join(dir, 'home'),
+      })
+      const key = cacheKey('tauri-tools', { hash }, env)
+      const [{ active }] = activeRootsFor('tauri-tools', env, dir)
+      mkdirSync(active, { recursive: true })
+      const options = {
+        kind: 'tauri-tools',
+        key,
+        workspace: dir,
+        env,
+      }
+      await expect(prepareCacheSnapshot(options)).rejects.toThrow('must hold at least one entry')
+
+      writeTree(active, { 'gstreamer-1.0/x86_64/libgsttauriasset.so': 'plugin\n' })
+      const prepared = await prepareCacheSnapshot(options)
+      expect(prepared.result).toBe('ready')
+      expect(readFileSync(join(prepared.archivePath, 'tauri/gstreamer-1.0/x86_64/libgsttauriasset.so'), 'utf8')).toBe('plugin\n')
+    })
+
     it('reports a stale-shape restore as a miss for a reader', async () => {
       const dir = fixture()
       const env = runnerEnv(dir, {
