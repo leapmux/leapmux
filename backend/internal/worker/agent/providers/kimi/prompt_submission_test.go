@@ -284,6 +284,8 @@ func TestKimiObservedEchoRecoversLateRefusalInSteerAndChildInput(t *testing.T) {
 		}})
 		receipt, err := rig.agent.SteerInput(agent.SteerRequest{Content: "Blocked steer."})
 		require.NoError(t, err)
+		// SteerInput queues the retirement and can return before the write lands.
+		awaitKimiTestOutput(t, rig.agent.sink)
 		assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
 			receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_FAILED,
 		}, rig.sink.NativeReplyRetirements())
@@ -306,6 +308,7 @@ func TestKimiObservedEchoRecoversLateRefusalInSteerAndChildInput(t *testing.T) {
 		receipt, err := rig.agent.SteerInput(agent.SteerRequest{Content: "Observed before blocked."})
 		require.NoError(t, err)
 		assert.True(t, kimiPromptObserved(rig.agent, receipt.InputID))
+		awaitKimiTestOutput(t, rig.agent.sink)
 		assert.Empty(t, rig.sink.NativeReplyRetirements(), "an already-observed prompt must not be retired as failed")
 		for _, route := range rig.fake.routes() {
 			assert.NotContains(t, route, ":steer")

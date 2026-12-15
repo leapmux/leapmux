@@ -66,6 +66,8 @@ func TestKimiBlockedChildPromptReceiptReleasesAdmission(t *testing.T) {
 	assert.Equal(t, rig.sessionID(), result.NativeReceipt.SessionID)
 	child, linked := rig.agent.children.get("agent-0")
 	require.True(t, linked)
+	awaitKimiTestOutput(t, rig.agent.runSink(rig.agent.run("agent-0")))
+	awaitKimiTestOutput(t, rig.agent.sink)
 	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
 		result.NativeReceipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_FAILED,
 	}, rig.sink.Child(child.childAgentID).NativeReplyRetirements())
@@ -258,6 +260,7 @@ func TestKimiPendingChildPromptSurvivesUnrelatedTurnCleanup(t *testing.T) {
 	assert.Nil(t, submission.readyCapture.TranscriptWriter(), "the output queue owns the capture until readiness completes")
 	assert.NotContains(t, rig.agent.promptSubmissions, promptID, "reply recovery retires the prompt when its turn is absent")
 	rig.agent.finishDispatch()
+	awaitKimiTestOutput(t, submission.replySink)
 	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
 		result.NativeReceipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 	}, rig.sink.Child(child.childAgentID).NativeReplyRetirements())
