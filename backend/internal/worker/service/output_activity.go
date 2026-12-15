@@ -712,7 +712,6 @@ func (h *OutputHandler) ForgetActivity(agentID string) {
 			continue
 		}
 		h.notifyActivityPublished(agentID, decision)
-		h.watcher.DrainAgentEvents(agentID)
 		return
 	}
 }
@@ -1225,7 +1224,6 @@ func (h *OutputHandler) notifyActivityPublished(agentID string, decision activit
 }
 
 func (h *OutputHandler) finishActivityRefresh(st *agentActivity, agentID string, decision activityPublishDecision) {
-	h.watcher.DrainAgentEvents(agentID)
 	h.notifyActivityPublished(agentID, decision)
 	if decision.retire {
 		h.retireActivity(agentID, st)

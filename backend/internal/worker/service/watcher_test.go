@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
@@ -1653,4 +1654,37 @@ func TestBroadcast_IncludeReplyTextIsolationAndConcurrency(t *testing.T) {
 			assert.Nil(t, msg.ReplyText, "watcher B must receive nil ReplyText for %s", msg.GetId())
 		}
 	})
+}
+
+func TestWatcher_FactPublicationDoesNotQueueOrDrainAgentEvents(t *testing.T) {
+	t.Parallel()
+
+	m := NewWatcherManager()
+	var facts []string
+	m.recordAgentFact = func(agentID string, _ semanticevents.AgentFactInput) {
+		facts = append(facts, agentID)
+	}
+
+	w := newTestWatcher("ch-fact")
+	m.agents.setWatches("ch-fact", []watchEntry{{id: "agent-1"}}, w)
+
+	// Recording a fact without an event must neither queue a dummy item nor
+	// drain an unrelated pending event on the same entity.
+	m.EnqueueAgentFact("agent-1", semanticevents.AgentFactInput{})
+	m.BroadcastAgentFact("agent-1", semanticevents.AgentFactInput{})
+	m.EnqueueAgentEventAndFact("agent-1", nil, semanticevents.AgentFactInput{})
+
+	assert.Equal(t, []string{"agent-1", "agent-1", "agent-1"}, facts)
+	m.agentEvents.mu.Lock()
+	_, queued := m.agentEvents.queues["agent-1"]
+	m.agentEvents.mu.Unlock()
+	assert.False(t, queued, "fact-only publications must not create an agentEvents queue entry")
+
+	m.EnqueueAgentEvent("agent-1", testAgentEvent("agent-1"))
+	m.BroadcastAgentFact("agent-1", semanticevents.AgentFactInput{})
+	assert.Equal(t, int64(0), w.streamCount.Load(),
+		"BroadcastAgentFact must not drain queued WatchEvents frames")
+
+	m.DrainAgentEvents("agent-1")
+	assert.Equal(t, int64(1), w.streamCount.Load())
 }

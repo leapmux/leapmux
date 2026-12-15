@@ -509,27 +509,28 @@ func (m *WatcherManager) BroadcastAgentEvent(agentID string, event *leapmuxv1.Ag
 // publication queue without sending any frame on WatchEvents.
 func (m *WatcherManager) BroadcastAgentFact(agentID string, fact semanticevents.AgentFactInput) {
 	m.EnqueueAgentFact(agentID, fact)
-	m.DrainAgentEvents(agentID)
 }
 
 // EnqueueAgentFact records one semantic agent fact under agentID's publication
-// queue lock so journal ordering matches every other agent publication.
+// queue lock so journal ordering matches every other agent publication, without
+// appending a dummy item or claiming queue draining.
 func (m *WatcherManager) EnqueueAgentFact(agentID string, fact semanticevents.AgentFactInput) {
-	m.agentEvents.enqueue(agentID, func() *leapmuxv1.AgentEvent {
-		if m.recordAgentFact != nil {
-			m.recordAgentFact(agentID, fact)
-		}
-		return nil
+	if m.recordAgentFact == nil {
+		return
+	}
+	m.agentEvents.run(func() {
+		m.recordAgentFact(agentID, fact)
 	})
 }
 
 // EnqueueAgentEventAndFact atomically records a semantic fact and queues a FULL
 // WatchEvents content event in the same per-agent publication step.
 func (m *WatcherManager) EnqueueAgentEventAndFact(agentID string, event *leapmuxv1.AgentEvent, fact semanticevents.AgentFactInput) {
-	var snapshot *leapmuxv1.AgentEvent
-	if event != nil {
-		snapshot = proto.Clone(event).(*leapmuxv1.AgentEvent)
+	if event == nil {
+		m.EnqueueAgentFact(agentID, fact)
+		return
 	}
+	snapshot := proto.Clone(event).(*leapmuxv1.AgentEvent)
 	m.agentEvents.enqueue(agentID, func() *leapmuxv1.AgentEvent {
 		if m.recordAgentFact != nil {
 			m.recordAgentFact(agentID, fact)
