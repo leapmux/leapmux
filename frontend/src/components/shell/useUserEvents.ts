@@ -45,12 +45,6 @@ const RECONNECT_KEY = 'userevents'
 /** Exported for tests; production code reaches it only through useUserEvents. */
 export const nextUserEventsRelayId = createPersistedSeq(KEY_USER_EVENTS_RELAY_SEQ)
 
-export interface AccountEventHandlers {
-  onSyncBootstrap?: (bootstrap: UserSyncBootstrap) => void
-  onSyncDelta?: (delta: UserSyncDelta) => void
-  onAccountStateChanged?: (changed: AccountStateChanged) => void
-}
-
 export interface UseUserEventsOpts {
   /** Reactive accessor for the user id. Empty disables the connection. */
   userId: () => string
@@ -70,7 +64,7 @@ export interface UseUserEventsOpts {
   onAccountStateChanged?: (changed: AccountStateChanged) => void
   /** Called whenever bootstrap carries `subscriber_client_id`. */
   onSubscriberClientId?: (clientId: string) => void
-  /** Called when the stream closes with a non-retryable terminal close code. */
+  /** Called when the stream closes with a non-retryable final close code. */
   onFatalClose?: (info: FatalCloseInfo) => void
 }
 
@@ -79,8 +73,6 @@ export interface UserEventsHook {
   bootstrapped: () => boolean
   /** Tears down the current connection and immediately opens a fresh subscription. */
   reconnect: () => Promise<void>
-  /** Registers listeners for Hub-pushed sync/account-state events. */
-  subscribeAccountEvents: (handlers: AccountEventHandlers) => () => void
 }
 
 export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
@@ -96,7 +88,6 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
   let reconnectPending = false
   let connectionGeneration = 0
   let disposed = false
-  const accountListeners = new Set<AccountEventHandlers>()
 
   const decodeFrame = (raw: Uint8Array): WatchUserEvent | null => {
     const framed = unframeBytes(raw)
@@ -167,7 +158,7 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
         return
       if (evt.event.case === 'bootstrap')
         reconnectBackoff.reset(RECONNECT_KEY)
-      dispatchEvent(opts, evt, setBootstrapped, accountListeners)
+      dispatchEvent(opts, evt, setBootstrapped)
     }
 
     const handleClose = (code: number, reason: string) => {
@@ -245,7 +236,6 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
     disposed = true
     tearDown()
     reconnectBackoff.cancelAll()
-    accountListeners.clear()
   })
 
   const reconnect = (): Promise<void> => {
@@ -254,17 +244,9 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
     return Promise.resolve()
   }
 
-  const subscribeAccountEvents = (handlers: AccountEventHandlers): (() => void) => {
-    accountListeners.add(handlers)
-    return () => {
-      accountListeners.delete(handlers)
-    }
-  }
-
   return {
     bootstrapped,
     reconnect,
-    subscribeAccountEvents,
   }
 }
 
@@ -281,11 +263,19 @@ function defaultBuildWsUrl(workspaceIds: string[], clientId: string): string {
     : ''}`
 }
 
+function safeCallListener(label: string, fn: () => void): void {
+  try {
+    fn()
+  }
+  catch (err) {
+    log.warn(`userEvents listener threw during ${label}`, { err })
+  }
+}
+
 function dispatchEvent(
   opts: UseUserEventsOpts,
   evt: WatchUserEvent,
   setBootstrapped: (b: boolean) => void,
-  accountListeners: ReadonlySet<AccountEventHandlers>,
 ): void {
   const e = evt.event
   switch (e.case) {
@@ -294,27 +284,21 @@ function dispatchEvent(
         break
       batch(() => {
         if (e.value.subscriberClientId)
-          opts.onSubscriberClientId?.(e.value.subscriberClientId)
-        opts.onSyncBootstrap?.(e.value)
-        for (const listener of accountListeners)
-          listener.onSyncBootstrap?.(e.value)
+          safeCallListener('subscriberClientId', () => opts.onSubscriberClientId?.(e.value.subscriberClientId))
+        safeCallListener('bootstrap', () => opts.onSyncBootstrap?.(e.value))
         setBootstrapped(true)
       })
       break
     case 'delta':
       batch(() => {
-        opts.onSyncDelta?.(e.value)
-        for (const listener of accountListeners)
-          listener.onSyncDelta?.(e.value)
+        safeCallListener('delta', () => opts.onSyncDelta?.(e.value))
       })
       break
     case 'presence':
       opts.activeClient.update(e.value.workspaceId, e.value.activeClientId)
       break
     case 'accountStateChanged':
-      opts.onAccountStateChanged?.(e.value)
-      for (const listener of accountListeners)
-        listener.onAccountStateChanged?.(e.value)
+      safeCallListener('accountStateChanged', () => opts.onAccountStateChanged?.(e.value))
       break
     case 'layoutEvents':
       // Consumed by the Control CLI layout watch stream, not the browser shell.

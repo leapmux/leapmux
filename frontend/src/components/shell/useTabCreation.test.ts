@@ -6,23 +6,18 @@ import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentInfoSchema, AgentProvider, AgentStatus, AgentStatusChangeSchema, AvailableOptionGroupSchema, OpenAgentRequestSchema, OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInfoSchema, AgentProvider, AgentStatus, AvailableOptionGroupSchema, OpenAgentRequestSchema, OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitSetupSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { LayoutNodeRecordSchema, LayoutStateSnapshotSchema, NodeKind, WorkspaceLayoutSummarySchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabInsertion } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import { handleAgentStatusChange } from '~/hooks/agentEvents'
-import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { getLayoutBridge } from '~/lib/layout'
 import { getCachedSettingsLabel } from '~/lib/settingsLabelCache'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
 import { SyncFlushRejectedError } from '~/lib/sync/syncEngine'
-import { createAgentSessionStore } from '~/stores/agentSession.store'
-import { createChatStore } from '~/stores/chat.store'
-import { createControlStore } from '~/stores/control.store'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -288,18 +283,8 @@ describe('useTabCreation Git snapshot freshness', () => {
     const request = sentAgent()
     const id = request.creation!.tabId
     s.publisher.publish(TabType.AGENT, id, { workerId: 'worker' })
-    handleAgentStatusChange(id, create(AgentStatusChangeSchema, {
-      gitStatus: create(GitRepoStatusSchema, { toplevel: '/current', branch: 'current' }),
-    }), 'live', {
-      view: s.view,
-      metadata: s.metadata,
-      selection: s.selection,
-      repoGitStore: s.repoGitStore,
-      agentSessionStore: createAgentSessionStore(),
-      chatStore: createChatStore(),
-      controlStore: createControlStore(),
-      getActiveWorkspaceId: () => 'ws',
-    }, createLoadingSignal(), () => {}, 'worker')
+    s.metadata.patchLive(id, { gitToplevel: '/current' }, ['git'])
+    s.repoGitStore.applyWorkerGitRepo('worker', '/current', create(GitRepoStatusSchema, { toplevel: '/current', branch: 'current' }))
     const reply = s.agentReply(request)
     reply.agent!.gitStatus = create(GitRepoStatusSchema, { toplevel: '/obsolete', branch: 'obsolete' })
     held.resolve(reply)
@@ -1391,29 +1376,6 @@ describe('useTabCreation captured placement', () => {
   })
 })
 
-describe('useTabCreation acceptsEarlyMetadata', () => {
-  it('accepts only the current matching attempt through an uncertain result and retires it with canonical removal', async () => {
-    const s = setup()
-    const response = deferred<ReturnType<typeof s.agentReply>>()
-    mockOpenAgent.mockReturnValue(response.promise)
-    const observed = s.coordinator.openAgent({ ...s.origin, request: s.request })
-    await settle()
-    const id = sentAgent().creation!.tabId
-    expect(s.coordinator.acceptsEarlyMetadata(id, TabType.AGENT, 'worker')).toBe(true)
-    expect(s.coordinator.acceptsEarlyMetadata('unknown', TabType.AGENT, 'worker')).toBe(false)
-    expect(s.coordinator.acceptsEarlyMetadata(id, TabType.FILE, 'worker')).toBe(false)
-    expect(s.coordinator.acceptsEarlyMetadata(id, TabType.AGENT, 'other')).toBe(false)
-    response.reject(new Error('Acknowledgement was lost.'))
-    expect(await observed).toBe(false)
-    expect(s.coordinator.acceptsEarlyMetadata(id, TabType.AGENT, 'worker')).toBe(true)
-    s.publisher.publish(TabType.AGENT, id, { workerId: 'worker' })
-    s.publisher.remove(id)
-    expect(s.coordinator.acceptsEarlyMetadata(id, TabType.AGENT, 'worker')).toBe(false)
-    s.dispose()
-    expect(s.coordinator.acceptsEarlyMetadata(id, TabType.AGENT, 'worker')).toBe(false)
-  })
-})
-
 describe('useTabCreation operation transitions', () => {
   it('retains the known workspace after definitive resource rejection', async () => {
     const s = setup()
@@ -1437,7 +1399,6 @@ describe('useTabCreation operation transitions', () => {
       onCommitted: (_publication, current) => { isCurrent = current },
     })).toBe(true)
     await settle()
-    expect(s.coordinator.acceptsEarlyMetadata(sentAgent().creation!.tabId, TabType.AGENT, 'worker')).toBe(false)
     expect(isCurrent?.()).toBe(true)
     if (ending === 'disposal') {
       s.dispose()
@@ -1472,7 +1433,6 @@ describe('useTabCreation operation isolation', () => {
       else
         reassignTabWorker(s.harness, creation.tabId, 'replacement')
       expect(await result).toBe(false)
-      expect(s.coordinator.acceptsEarlyMetadata(creation.tabId, typeFor(kind), 'worker')).toBe(false)
       s.metadata.patch(creation.tabId, { title: 'Newer title' })
       held.resolve(reply)
       await settle()

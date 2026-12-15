@@ -148,7 +148,14 @@ func runTabSetParent(inv *cli.Invocation) (any, error) {
 			return nil, err
 		}
 	}
-	cmd := cmdSetTabParent(&leapmuxv1.TabIdent{TabType: subject.Type, TabId: subject.ID}, parentID)
+	cmd := &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_SetTabParent{
+			SetTabParent: &leapmuxv1.SetTabParentCommand{
+				Tab:         &leapmuxv1.TabIdent{TabType: subject.Type, TabId: subject.ID},
+				ParentTabId: parentID,
+			},
+		},
+	}
 	if err := lc.submitCommands(cmd); err != nil {
 		return nil, err
 	}

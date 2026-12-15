@@ -36,7 +36,7 @@ func resolveDeps(c control.Peer) resolve.Deps {
 				// The one failure the resolver must tell apart from every
 				// other: "the Hub has no placement for this id" rather than
 				// "the Hub could not be asked". A quake terminal is the id
-				// that reaches here -- it has no CRDT tab at all -- and a
+				// that reaches here -- it has no Hub layout tab at all -- and a
 				// command needing only the worker must still run. See
 				// resolve.ErrTabNotLocatable.
 				//

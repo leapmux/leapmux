@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -109,6 +110,52 @@ func (s *Suite) testLayout(t *testing.T) {
 			UserID: uid, WindowID: id.Generate(), WorkspaceID: wsA, RootNodeID: fwRoot,
 			X: 0, Y: 0, Width: 100, Height: 100, Opacity: 1.5,
 		}))
+
+		// Non-finite geometry values (NaN / +Inf / -Inf) must be rejected across all dialects.
+		for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+			require.ErrorIs(t, st.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+				UserID: uid, WindowID: id.Generate(), WorkspaceID: wsA, RootNodeID: fwRoot,
+				X: 0, Y: 0, Width: bad, Height: 100, Opacity: 1.0,
+			}), store.ErrInvalidArgument)
+			require.ErrorIs(t, st.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+				UserID: uid, WindowID: id.Generate(), WorkspaceID: wsA, RootNodeID: fwRoot,
+				X: bad, Y: 0, Width: 100, Height: 100, Opacity: 1.0,
+			}), store.ErrInvalidArgument)
+		}
+
+		// Inserting a distinct window_id that collides on (user_id, root_node_id)
+		// must fail without overwriting the existing window row.
+		collidingWinID := id.Generate()
+		require.Error(t, st.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+			UserID: uid, WindowID: collidingWinID, WorkspaceID: wsA, RootNodeID: fwRoot,
+			X: 999, Y: 999, Width: 300, Height: 200, Opacity: 0.5,
+		}))
+		unchangedWin, err := st.Layout().GetFloatingWindow(ctx, uid, winID)
+		require.NoError(t, err)
+		assert.Equal(t, 100.0, unchangedWin.X)
+		assert.Equal(t, 640.0, unchangedWin.Width)
+		assert.Equal(t, 0.0, unchangedWin.Opacity)
+
+		// Invalid ratio JSON on layout_nodes must be rejected across all dialects.
+		badJSON := "not-json"
+		require.ErrorIs(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: id.Generate(), WorkspaceID: wsA,
+			Kind: leapmuxv1.NodeKind_NODE_KIND_SPLIT, RatiosJSON: &badJSON,
+		}), store.ErrInvalidArgument)
+		require.ErrorIs(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: id.Generate(), WorkspaceID: wsA,
+			Kind: leapmuxv1.NodeKind_NODE_KIND_GRID, RowRatiosJSON: &badJSON,
+		}), store.ErrInvalidArgument)
+		require.ErrorIs(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: id.Generate(), WorkspaceID: wsA,
+			Kind: leapmuxv1.NodeKind_NODE_KIND_GRID, ColRatiosJSON: &badJSON,
+		}), store.ErrInvalidArgument)
+
+		// ListNodesByIDs fetches multiple nodes in a single query.
+		batchNodes, err := st.Layout().ListNodesByIDs(ctx, uid, []string{fwRoot, "missing-node"})
+		require.NoError(t, err)
+		require.Len(t, batchNodes, 1)
+		assert.Equal(t, fwRoot, batchNodes[0].NodeID)
 
 		// Cross-workspace move succeeds in SQL because FK targets layout_nodes(user_id, node_id).
 		require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
@@ -287,7 +334,20 @@ func (s *Suite) testLayout(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), delCount)
 
-		// Soft-delete + hard-delete workspace cascades remaining checkout pin.
+		// Also attach a floating window to wsID so hard-delete verifies its
+		// cascade path on both workspaces and layout_nodes foreign keys.
+		fwRoot := id.Generate()
+		fwID := id.Generate()
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: fwRoot, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+		require.NoError(t, st.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+			UserID: uid, WindowID: fwID, WorkspaceID: wsID, RootNodeID: fwRoot,
+			X: 10, Y: 20, Width: 400, Height: 300, Opacity: 1.0,
+		}))
+
+		// Soft-delete + hard-delete workspace cascades remaining checkout pin
+		// and floating window rows without FK violations.
 		_, err = st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{ID: wsID, OwnerUserID: uid})
 		require.NoError(t, err)
 		require.NoError(t, st.TestHelper().SetDeletedAt(ctx, store.EntityWorkspaces, wsID, now.Add(-48*time.Hour)))
@@ -298,5 +358,9 @@ func (s *Suite) testLayout(t *testing.T) {
 		remaining, err := st.Layout().ListCheckoutPinsByWorkspace(ctx, uid, wsID)
 		require.NoError(t, err)
 		assert.Empty(t, remaining)
+
+		remainingFW, err := st.Layout().ListFloatingWindowsByWorkspace(ctx, uid, wsID)
+		require.NoError(t, err)
+		assert.Empty(t, remainingFW)
 	})
 }

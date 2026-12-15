@@ -50,13 +50,9 @@ func runLayoutWatch(inv *cli.Invocation) (any, error) {
 
 type layoutWatchEvent struct {
 	event *leapmuxv1.WatchUserEvent
-	data  map[string]any
 }
 
 func (e layoutWatchEvent) MarshalJSON() ([]byte, error) {
-	if e.event == nil && e.data != nil {
-		return json.Marshal(e.data)
-	}
 	return json.Marshal(eventToJSON(e.event))
 }
 
@@ -65,9 +61,6 @@ func (e layoutWatchEvent) TextValue() string {
 }
 
 func (e layoutWatchEvent) TextLine() string {
-	if e.event == nil && e.data != nil {
-		return layoutWatchTextFromMap(e.data)
-	}
 	switch ev := e.event.GetEvent().(type) {
 	case *leapmuxv1.WatchUserEvent_Bootstrap:
 		wsCount := len(ev.Bootstrap.GetLayout().GetWorkspaces())
@@ -89,38 +82,6 @@ func (e layoutWatchEvent) TextLine() string {
 		return fmt.Sprintf("layout_events count=%d", len(ev.LayoutEvents.GetRecords()))
 	default:
 		return "unknown"
-	}
-}
-
-func mapStringField(m map[string]any, key string) string {
-	s, _ := m[key].(string)
-	return s
-}
-
-func layoutWatchTextFromMap(data map[string]any) string {
-	kind := mapStringField(data, "kind")
-	switch kind {
-	case "bootstrap":
-		workspaces, _ := data["workspaces"].([]string)
-		rev, _ := data["rev"].(uint64)
-		return fmt.Sprintf("bootstrap workspaces=%d rev=%d", len(workspaces), rev)
-	case "delta":
-		rev, _ := data["rev"].(uint64)
-		domains, _ := data["domains"].([]string)
-		if len(domains) == 0 {
-			return fmt.Sprintf("delta rev=%d", rev)
-		}
-		return fmt.Sprintf("delta rev=%d (%s)", rev, strings.Join(domains, ", "))
-	case "presence":
-		return fmt.Sprintf("presence workspace=%s client=%s", cli.ShortID(mapStringField(data, "workspace_id")), cli.ShortID(mapStringField(data, "active_client_id")))
-	case "account_state_changed":
-		return fmt.Sprintf("account_state_changed domain=%s", mapStringField(data, "domain"))
-	case "layout_events":
-		return "layout_events"
-	case "":
-		return "unknown"
-	default:
-		return kind
 	}
 }
 

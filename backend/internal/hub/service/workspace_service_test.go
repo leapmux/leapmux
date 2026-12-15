@@ -1355,12 +1355,11 @@ func TestWorkspaceService_AtomicLifecycleAndSoftDeleteCleanup(t *testing.T) {
 		})
 	}))
 
-	// DeleteWorkspace atomically returns worker_tabs, sets lifecycle_pending=false,
-	// revokes artifact_viewer_lifetimes, sets deleted_at, and deletes all child
+	// DeleteWorkspace atomically returns worker_tabs, revokes
+	// artifact_viewer_lifetimes, sets deleted_at, and deletes all child
 	// rows from all four normalized layout tables.
 	delResp, err := svc.DeleteWorkspace(ownerCtx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: wsID})
 	require.NoError(t, err)
-	assert.False(t, delResp.GetLifecyclePending())
 
 	// Collect returned worker_tabs by worker_id and verify native subagent tab is excluded.
 	gotTabsByWorker := make(map[string]map[string]leapmuxv1.TabType)

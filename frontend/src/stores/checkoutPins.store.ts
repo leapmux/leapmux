@@ -40,7 +40,7 @@ interface PinOptions {
   selectWorkspace?: (workspaceId: string) => void
   visible: (workspaceId: string) => boolean
   repoGit: ReturnType<typeof createRepoGitStore>
-  retryablePinEdits: () => readonly { batchId: string, workspaceId: string }[]
+  retryablePinEdits: () => readonly { idempotencyKey: string, workspaceId: string }[]
   retryPinEdit: (id: string) => Promise<LayoutCommandOutcome>
 }
 

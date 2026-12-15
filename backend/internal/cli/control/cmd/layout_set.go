@@ -197,13 +197,17 @@ func buildRewriteLayoutCommand(
 		})
 	}
 
-	cmd = cmdRewriteWorkspaceLayout(&leapmuxv1.RewriteWorkspaceLayoutCommand{
-		WorkspaceId:            workspaceID,
-		Nodes:                  nodes,
-		FloatingWindows:        fwRecords,
-		TabPlacements:          placements,
-		ReplaceFloatingWindows: replaceFloating,
-	})
+	cmd = &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_RewriteWorkspaceLayout{
+			RewriteWorkspaceLayout: &leapmuxv1.RewriteWorkspaceLayoutCommand{
+				WorkspaceId:            workspaceID,
+				Nodes:                  nodes,
+				FloatingWindows:        fwRecords,
+				TabPlacements:          placements,
+				ReplaceFloatingWindows: replaceFloating,
+			},
+		},
+	}
 	return cmd, rootID, firstLeaf, tileMap, len(nodes) + len(fwRecords) + len(placements), nil
 }
 
@@ -413,7 +417,7 @@ func validateAndNormalizeTree(t *layoutNode, path string) error {
 		if t.Rows == 0 || t.Cols == 0 {
 			return fmt.Errorf("%s: GRID requires rows>=1 and cols>=1 (got rows=%d cols=%d)", path, t.Rows, t.Cols)
 		}
-		if t.Rows > maxGridDimension || t.Cols > maxGridDimension {
+		if t.Rows > uint32(maxGridDimension) || t.Cols > uint32(maxGridDimension) {
 			return fmt.Errorf("%s: GRID rows/cols capped at %d (got rows=%d cols=%d)", path, maxGridDimension, t.Rows, t.Cols)
 		}
 		if t.Direction != "" {

@@ -1387,3 +1387,162 @@ func TestCloseEffects_SerializeWithEntityPublishLock(t *testing.T) {
 		}, 2*time.Second, 5*time.Millisecond, "final state must be quake TerminalStateRemoved")
 	})
 }
+
+func TestPrivateEventsBus_SnapshotPreservesConcurrentClientAck(t *testing.T) {
+	t.Parallel()
+
+	bus := NewPrivateEventsBus()
+	defer bus.Stop()
+	owner := userid.MustNew("owner-ack-race")
+	const clientID = "client-1"
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Publish happens AFTER SnapshotAndSubscribe captured snapshotAckedSeq=0
+	// and BEFORE snapshotFn calls SnapshotDomainVersions, so snapVer == entry.entityVer.
+	// Pruning that pending entry would drop acked_client_seq=7 permanently!
+	beforeDomainSnap := make(chan struct{})
+	releaseDomainSnap := make(chan struct{})
+	var mu sync.Mutex
+	var received []*leapmuxv1.WorkerPrivateEvent
+	done := make(chan error, 1)
+
+	go func() {
+		done <- bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{ClientID: clientID},
+			func(context.Context, userid.UserID) PrivateSnapshotResult {
+				close(beforeDomainSnap)
+				<-releaseDomainSnap
+				vers := bus.SnapshotDomainVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+				return PrivateSnapshotResult{
+					Updates: []*leapmuxv1.WorkerStateUpdate{
+						{Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+							AgentState: &leapmuxv1.AgentStateLevel{AgentId: "a-1", Title: "renamed"},
+						}},
+					},
+					Versions: vers,
+				}
+			},
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				mu.Lock()
+				received = append(received, evt)
+				mu.Unlock()
+				return nil
+			})
+	}()
+
+	<-beforeDomainSnap
+	bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: "a-1", Title: "renamed"}, clientID, 7)
+	close(releaseDomainSnap)
+
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, evt := range received {
+			if evt.GetAckedClientSeq() >= 7 {
+				return true
+			}
+		}
+		return false
+	}, 500*time.Millisecond, 10*time.Millisecond, "concurrent acked_client_seq advance must not be pruned by snapshot")
+	cancel()
+	require.NoError(t, <-done)
+}
+
+func TestPrivateEventsBus_EntityFilterAppliesToTabStatusAndReveal(t *testing.T) {
+	t.Parallel()
+
+	bus := NewPrivateEventsBus()
+	defer bus.Stop()
+	owner := userid.MustNew("owner-entity-filter")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	var mu sync.Mutex
+	var statusIDs []string
+	var revealIDs []string
+	subscribeReady(t, ctx, bus, owner.String(), PrivateSubscribeOptions{
+		AgentIDs: map[string]bool{"agent-allowed": true},
+	}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if st := evt.GetStateUpdate().GetTabStatusChanged(); st != nil {
+			statusIDs = append(statusIDs, st.GetTabId())
+		}
+		if rev := evt.GetCommand().GetTabRevealCommand(); rev != nil {
+			revealIDs = append(revealIDs, rev.GetTabId())
+		}
+		return nil
+	})
+
+	bus.PublishTabStatusChanged(owner, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-other", &leapmuxv1.TabStatus{Text: "hidden"})
+	bus.PublishTabStatusChanged(owner, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-allowed", &leapmuxv1.TabStatus{Text: "visible"})
+	bus.PublishTabRevealCommand(owner, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-other")
+	bus.PublishTabRevealCommand(owner, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-allowed")
+
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(statusIDs) >= 1 && len(revealIDs) >= 1
+	}, 2*time.Second, 5*time.Millisecond)
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"agent-allowed"}, statusIDs, "TabStatusChanged must respect AgentIDs filter")
+	assert.Equal(t, []string{"agent-allowed"}, revealIDs, "TabRevealCommand must respect AgentIDs filter")
+}
+
+func TestPrivateEventsBus_InputQueueRevisionRejectsStale(t *testing.T) {
+	t.Parallel()
+
+	bus := NewPrivateEventsBus()
+	defer bus.Stop()
+	owner := userid.MustNew("owner-iq-rev")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	var mu sync.Mutex
+	var revs []uint64
+	subscribeReady(t, ctx, bus, owner.String(), PrivateSubscribeOptions{
+		Domains: map[leapmuxv1.WorkerStateDomain]bool{
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS: true,
+		},
+	}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+		if iq := evt.GetStateUpdate().GetAgentInputQueueRevision(); iq != nil {
+			mu.Lock()
+			revs = append(revs, iq.GetRevision())
+			mu.Unlock()
+		}
+		return nil
+	})
+
+	bus.PublishAgentInputQueueRevision(owner, "agent-1", 5)
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(revs) == 1
+	}, 2*time.Second, 5*time.Millisecond)
+
+	// Out-of-order stale revision 3 must be dropped; publish an agent-2 fence
+	// so we confirm the pump drained before sending revision 6.
+	bus.PublishAgentInputQueueRevision(owner, "agent-1", 3)
+	bus.PublishAgentInputQueueRevision(owner, "agent-2", 1)
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(revs) >= 2 && revs[len(revs)-1] == 1
+	}, 2*time.Second, 5*time.Millisecond)
+
+	bus.PublishAgentInputQueueRevision(owner, "agent-1", 6)
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(revs) >= 3 && revs[len(revs)-1] == 6
+	}, 2*time.Second, 5*time.Millisecond)
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []uint64{5, 1, 6}, revs, "stale input queue revision must be ignored")
+}

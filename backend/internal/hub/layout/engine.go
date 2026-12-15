@@ -3,9 +3,9 @@ package layout
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"math"
 	"slices"
 	"sync"
@@ -38,82 +38,18 @@ type ReconcileNudger interface {
 	NudgeReconcile(workerID string)
 }
 
-// ArtifactViewerAdapter mediates artifact_viewer_lifetimes reads, moves, and
-// revocations inside a layout transaction.
-type ArtifactViewerAdapter interface {
-	Get(ctx context.Context, tx store.Store, owner userid.UserID, tabID string) (store.ArtifactViewerLifetime, error)
-	Move(ctx context.Context, tx store.Store, owner userid.UserID, tabID, workspaceID string) error
-	CanCloseArtifactViewers() bool
-	RevokeForClose(ctx context.Context, tx store.Store, owner userid.UserID, tabID, workerID string) error
-}
-
-// DirectArtifactViewerAdapter returns an ArtifactViewerAdapter operating
-// directly against tx.ArtifactViewerLifetimes().
-func DirectArtifactViewerAdapter(canClose bool) ArtifactViewerAdapter {
-	return directArtifactViewerAdapter{canClose: canClose}
-}
-
-type directArtifactViewerAdapter struct {
-	canClose bool
-}
-
-func (a directArtifactViewerAdapter) Get(ctx context.Context, tx store.Store, owner userid.UserID, tabID string) (store.ArtifactViewerLifetime, error) {
-	return tx.ArtifactViewerLifetimes().Get(ctx, owner, tabID)
-}
-
-func (a directArtifactViewerAdapter) Move(ctx context.Context, tx store.Store, owner userid.UserID, tabID, workspaceID string) error {
-	viewer, err := tx.ArtifactViewerLifetimes().Lock(ctx, owner, tabID)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrArtifactViewerDenied
-	}
-	if err != nil {
-		return err
-	}
-	if viewer.Revoked {
-		return ErrArtifactViewerDenied
-	}
-	if viewer.WorkspaceID == workspaceID {
-		return nil
-	}
-	return tx.ArtifactViewerLifetimes().Move(ctx, owner, tabID, workspaceID)
-}
-
-func (a directArtifactViewerAdapter) CanCloseArtifactViewers() bool {
-	return a.canClose
-}
-
-func (a directArtifactViewerAdapter) RevokeForClose(ctx context.Context, tx store.Store, owner userid.UserID, tabID, workerID string) error {
-	if !a.canClose {
-		return ErrArtifactViewerDenied
-	}
-	viewer, err := tx.ArtifactViewerLifetimes().Lock(ctx, owner, tabID)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrArtifactViewerDenied
-	}
-	if err != nil {
-		return err
-	}
-	if viewer.WorkerID != workerID {
-		return ErrArtifactViewerDenied
-	}
-	if viewer.Revoked {
-		return nil
-	}
-	return tx.ArtifactViewerLifetimes().Revoke(ctx, owner, tabID)
-}
-
 // ExecuteInput carries the authenticated caller context and command batch for
 // Engine.ExecuteCommands.
 type ExecuteInput struct {
-	Owner                userid.UserID
-	PrincipalID          string
-	ClientID             string
-	Commands             []*leapmuxv1.LayoutCommandEnvelope
-	WorkerScope          func(string) bool
-	CanEditCheckoutPins  bool
-	WorkerRetired        func(ctx context.Context, tx store.Store, workerID string) (bool, error)
-	TabCloseScopeAllowed func(tabType leapmuxv1.TabType) bool
-	ArtifactViewers      ArtifactViewerAdapter
+	Owner                   userid.UserID
+	PrincipalID             string
+	ClientID                string
+	Commands                []*leapmuxv1.LayoutCommandEnvelope
+	WorkerScope             func(string) bool
+	CanEditCheckoutPins     bool
+	WorkerRetired           func(ctx context.Context, tx store.Store, workerID string) (bool, error)
+	TabCloseScopeAllowed    func(tabType leapmuxv1.TabType) bool
+	CanCloseArtifactViewers bool
 }
 
 // EngineOption configures an Engine.
@@ -124,6 +60,15 @@ func WithClock(fn func() time.Time) EngineOption {
 	return func(e *Engine) {
 		if fn != nil {
 			e.clock = fn
+		}
+	}
+}
+
+// WithLogger overrides the Engine's audit logger (defaults to slog.Default()).
+func WithLogger(logger *slog.Logger) EngineOption {
+	return func(e *Engine) {
+		if logger != nil {
+			e.logger = logger
 		}
 	}
 }
@@ -160,6 +105,7 @@ type Engine struct {
 	broadcaster     syncbus.SyncBroadcaster
 	authChecker     AuthChecker
 	clock           func() time.Time
+	logger          *slog.Logger
 	reconcileNudger ReconcileNudger
 	presence        *PresenceTracker
 	presenceOpts    []PresenceOption
@@ -175,6 +121,7 @@ func NewEngine(st store.Store, broadcaster syncbus.SyncBroadcaster, authChecker 
 		broadcaster: broadcaster,
 		authChecker: authChecker,
 		clock:       time.Now,
+		logger:      slog.Default(),
 		receiptTTL:  defaultReceiptTTL,
 	}
 	for _, opt := range opts {
@@ -224,6 +171,72 @@ func (e *Engine) GetSnapshot(ctx context.Context, owner userid.UserID, workspace
 	return snap, nil
 }
 
+// layoutTxResult describes post-commit side effects requested by a user-layout
+// transaction callback passed to runUserLayoutTx.
+type layoutTxResult struct {
+	domains       syncbus.DomainMask
+	nudgedWorkers []string
+}
+
+// runUserLayoutTx serializes per-user layout mutations in strict lock order
+// (user_sync_heads -> workspaces -> artifact_viewer_lifetimes), advancing
+// user_sync_heads.rev and publishing to SyncBroadcaster only when fn reports
+// non-zero mutated domains.
+func (e *Engine) runUserLayoutTx(
+	ctx context.Context,
+	owner userid.UserID,
+	fn func(tx store.Store, now time.Time, curRev, nextRev uint64) (layoutTxResult, error),
+) (uint64, error) {
+	unlock := e.lockUser(owner)
+	defer unlock()
+
+	var (
+		finalRev  uint64
+		committed layoutTxResult
+	)
+	err := e.store.RunInTransaction(ctx, func(tx store.Store) error {
+		now := e.clock()
+		curRev, err := tx.UserSync().EnsureAndLockRev(ctx, owner)
+		if err != nil {
+			return fmt.Errorf("lock user sync head: %w", err)
+		}
+		finalRev = curRev
+		committed = layoutTxResult{}
+
+		res, err := fn(tx, now, curRev, curRev+1)
+		if err != nil {
+			return err
+		}
+		if res.domains != 0 {
+			bumped, err := tx.UserSync().EnsureAndBumpRev(ctx, owner)
+			if err != nil {
+				return fmt.Errorf("bump user sync head: %w", err)
+			}
+			finalRev = bumped
+			committed = res
+		} else if len(res.nudgedWorkers) > 0 {
+			committed.nudgedWorkers = res.nudgedWorkers
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	if committed.domains != 0 && e.broadcaster != nil {
+		e.broadcaster.Publish(owner, syncbus.Notification{
+			Rev:     finalRev,
+			Domains: committed.domains,
+		})
+	}
+	if e.reconcileNudger != nil {
+		for _, wid := range committed.nudgedWorkers {
+			e.reconcileNudger.NudgeReconcile(wid)
+		}
+	}
+	return finalRev, nil
+}
+
 // BuildSnapshotFromTx reads a consistent LayoutStateSnapshot inside an active
 // transaction (or read store) for the caller's already-authorized workspaceIDs.
 func BuildSnapshotFromTx(ctx context.Context, tx store.Store, owner userid.UserID, workspaceIDs []string) (*leapmuxv1.LayoutStateSnapshot, error) {
@@ -231,16 +244,29 @@ func BuildSnapshotFromTx(ctx context.Context, tx store.Store, owner userid.UserI
 	if err != nil {
 		return nil, fmt.Errorf("read sync rev: %w", err)
 	}
-	snap := &leapmuxv1.LayoutStateSnapshot{
-		UserId: owner.String(),
-		Rev:    rev,
-	}
 	if len(workspaceIDs) == 0 {
-		return snap, nil
+		return &leapmuxv1.LayoutStateSnapshot{
+			UserId: owner.String(),
+			Rev:    rev,
+		}, nil
 	}
 	workspaces, err := tx.Workspaces().ListByIDs(ctx, workspaceIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list snapshot workspaces: %w", err)
+	}
+	return BuildSnapshotWithPreloaded(ctx, tx, owner, rev, workspaces)
+}
+
+// BuildSnapshotWithPreloaded builds a LayoutStateSnapshot inside an active
+// transaction using already-fetched sync rev and workspace rows so callers
+// that already read those rows do not issue duplicate queries.
+func BuildSnapshotWithPreloaded(ctx context.Context, tx store.Store, owner userid.UserID, rev uint64, workspaces []store.Workspace) (*leapmuxv1.LayoutStateSnapshot, error) {
+	snap := &leapmuxv1.LayoutStateSnapshot{
+		UserId: owner.String(),
+		Rev:    rev,
+	}
+	if len(workspaces) == 0 {
+		return snap, nil
 	}
 	ownedWS := make([]store.Workspace, 0, len(workspaces))
 	allowedIDs := make([]string, 0, len(workspaces))
@@ -379,45 +405,46 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 		return resp, err
 	}
 
-	unlock := e.lockUser(input.Owner)
-	defer unlock()
-
 	var (
 		finalResults  []*leapmuxv1.LayoutCommandResult
-		finalRev      uint64
 		finalAckedSeq uint64
-		anyMutated    bool
-		hasJournal    bool
-		nudgedWorkers []string
+		auditOrphans  []orphanTabCloseAudit
 	)
 
-	err := e.store.RunInTransaction(ctx, func(tx store.Store) error {
-		now := e.clock()
-		newRev, err := tx.UserSync().EnsureAndBumpRev(ctx, input.Owner)
-		if err != nil {
-			return fmt.Errorf("lock user sync head: %w", err)
-		}
+	keys := make([]string, len(input.Commands))
+	for i, env := range input.Commands {
+		keys[i] = env.GetIdempotencyKey()
+	}
 
+	finalRev, err := e.runUserLayoutTx(ctx, input.Owner, func(tx store.Store, now time.Time, _ uint64, nextRev uint64) (layoutTxResult, error) {
 		// Reset per-attempt state so retryable SQL conflicts never accumulate.
 		results := make([]*leapmuxv1.LayoutCommandResult, len(input.Commands))
 		pending := make([]bool, len(input.Commands))
-		canCloseViewers := input.ArtifactViewers != nil && input.ArtifactViewers.CanCloseArtifactViewers()
+		pendingCount := 0
+		canCloseViewers := input.CanCloseArtifactViewers
 
-		// Step 4 (pre-check): resolve existing idempotency receipts first so
+		// Step 4 (pre-check): batch-read existing idempotency receipts so
 		// replayed/conflicting commands do not mutate state or acquire locks.
+		existingReceipts, err := tx.CommandReceipts().ListCommandReceiptsByKeys(ctx, input.Owner, keys)
+		if err != nil {
+			return layoutTxResult{}, fmt.Errorf("read command receipts: %w", err)
+		}
+		receiptByKey := make(map[string]store.CommandReceipt, len(existingReceipts))
+		for _, r := range existingReceipts {
+			receiptByKey[r.IdempotencyKey] = r
+		}
+
 		for i, env := range input.Commands {
-			receipt, err := tx.CommandReceipts().GetCommandReceipt(ctx, input.Owner, env.GetIdempotencyKey())
-			if errors.Is(err, store.ErrNotFound) {
+			receipt, found := receiptByKey[env.GetIdempotencyKey()]
+			if !found {
 				pending[i] = true
+				pendingCount++
 				continue
-			}
-			if err != nil {
-				return fmt.Errorf("read command receipt: %w", err)
 			}
 			if bytes.Equal(receipt.RequestHash, reqHashes[i]) && receipt.PrincipalID == input.PrincipalID {
 				var stored leapmuxv1.LayoutCommandResult
 				if err := proto.Unmarshal(receipt.ResponsePayload, &stored); err != nil {
-					return fmt.Errorf("decode stored command receipt: %w", err)
+					return layoutTxResult{}, fmt.Errorf("decode stored command receipt: %w", err)
 				}
 				stored.ClientSeq = env.GetClientSeq()
 				stored.IdempotencyKey = env.GetIdempotencyKey()
@@ -432,82 +459,93 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 			results[i] = rejectedResult(env, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_IDEMPOTENCY_CONFLICT, "idempotency key already used for a different command or principal")
 		}
 
-		execCtx := newBatchExecContext(e, tx, input, newRev, now)
+		var (
+			batchFacts     []*leapmuxv1.LayoutEventFact
+			mutatedAny     bool
+			workerNudgeSet = make(map[string]struct{})
+			attemptAudits  []orphanTabCloseAudit
+		)
 
-		// Steps 2 & 3: collect affected workspaces and artifact viewers for
-		// non-replayed commands, then acquire locks in strict sorted order:
-		// user_sync_heads (held) -> sorted workspaces -> sorted artifact_viewer_lifetimes.
-		wsIDs, artifactTabIDs, err := execCtx.collectLockTargets(ctx, input.Commands, pending)
-		if err != nil {
-			return err
-		}
-		if err := execCtx.lockWorkspacesSorted(ctx, wsIDs); err != nil {
-			return err
-		}
-		if err := execCtx.lockArtifactViewersSorted(ctx, artifactTabIDs); err != nil {
-			return err
-		}
+		if pendingCount > 0 {
+			execCtx := newBatchExecContext(e, tx, input, nextRev, now)
 
-		// Step 5: execute each newly evaluated command and store its receipt.
-		var batchFacts []*leapmuxv1.LayoutEventFact
-		mutatedAny := false
-		workerNudgeSet := make(map[string]struct{})
-
-		for i, env := range input.Commands {
-			if !pending[i] {
-				continue
-			}
-			outcome, err := execCtx.executeOne(ctx, env)
+			// Steps 2 & 3: collect affected workspaces and artifact viewers for
+			// non-replayed commands, then acquire locks in strict sorted order:
+			// user_sync_heads (held) -> sorted workspaces -> sorted artifact_viewer_lifetimes.
+			wsIDs, artifactTabIDs, err := execCtx.collectLockTargets(ctx, input.Commands, pending)
 			if err != nil {
-				return err
+				return layoutTxResult{}, err
 			}
-			var res *leapmuxv1.LayoutCommandResult
-			if outcome.rejectedReason != leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_UNSPECIFIED {
-				res = rejectedResult(env, outcome.rejectedReason, outcome.rejectedMessage)
-			} else {
-				mutatedAny = true
-				res = &leapmuxv1.LayoutCommandResult{
-					ClientSeq:      env.GetClientSeq(),
-					IdempotencyKey: env.GetIdempotencyKey(),
-					Outcome: &leapmuxv1.LayoutCommandResult_Committed{
-						Committed: &leapmuxv1.LayoutCommandCommitted{
-							Rev:                      newRev,
-							ClosedArtifactPlacements: outcome.closedArtifactPlacements,
-						},
-					},
+			if err := execCtx.lockWorkspacesSorted(ctx, wsIDs); err != nil {
+				return layoutTxResult{}, err
+			}
+			if err := execCtx.lockArtifactViewersSorted(ctx, artifactTabIDs); err != nil {
+				return layoutTxResult{}, err
+			}
+
+			// Step 5: execute each newly evaluated command and store its receipt.
+			for i, env := range input.Commands {
+				if !pending[i] {
+					continue
 				}
-				batchFacts = append(batchFacts, outcome.facts...)
-				for _, p := range outcome.closedArtifactPlacements {
-					if p.GetWorkerId() != "" {
-						workerNudgeSet[p.GetWorkerId()] = struct{}{}
+				outcome, err := execCtx.executeOne(ctx, env)
+				if err != nil {
+					return layoutTxResult{}, err
+				}
+				var res *leapmuxv1.LayoutCommandResult
+				if outcome.rejectedReason != leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_UNSPECIFIED {
+					res = rejectedResult(env, outcome.rejectedReason, outcome.rejectedMessage)
+				} else {
+					mutatedAny = true
+					res = &leapmuxv1.LayoutCommandResult{
+						ClientSeq:      env.GetClientSeq(),
+						IdempotencyKey: env.GetIdempotencyKey(),
+						Outcome: &leapmuxv1.LayoutCommandResult_Committed{
+							Committed: &leapmuxv1.LayoutCommandCommitted{
+								Rev:                      nextRev,
+								ClosedArtifactPlacements: outcome.closedArtifactPlacements,
+							},
+						},
+					}
+					batchFacts = append(batchFacts, outcome.facts...)
+					for _, p := range outcome.closedArtifactPlacements {
+						if p.GetWorkerId() != "" {
+							workerNudgeSet[p.GetWorkerId()] = struct{}{}
+						}
+					}
+					for _, t := range outcome.lostWorkerClosedTabs {
+						attemptAudits = append(attemptAudits, orphanTabCloseAudit{
+							tab:            t,
+							idempotencyKey: env.GetIdempotencyKey(),
+						})
 					}
 				}
+
+				encoded, err := proto.Marshal(res)
+				if err != nil {
+					return layoutTxResult{}, fmt.Errorf("encode command receipt: %w", err)
+				}
+				if err := tx.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
+					UserID:          input.Owner,
+					IdempotencyKey:  env.GetIdempotencyKey(),
+					PrincipalID:     input.PrincipalID,
+					RequestHash:     reqHashes[i],
+					ResponsePayload: encoded,
+					ExpiresAt:       now.Add(e.receiptTTL),
+				}); err != nil {
+					return layoutTxResult{}, fmt.Errorf("store command receipt: %w", err)
+				}
+				results[i] = res
 			}
 
-			encoded, err := proto.Marshal(res)
-			if err != nil {
-				return fmt.Errorf("encode command receipt: %w", err)
-			}
-			if err := tx.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
-				UserID:          input.Owner,
-				IdempotencyKey:  env.GetIdempotencyKey(),
-				PrincipalID:     input.PrincipalID,
-				RequestHash:     reqHashes[i],
-				ResponsePayload: encoded,
-				ExpiresAt:       now.Add(e.receiptTTL),
-			}); err != nil {
-				return fmt.Errorf("store command receipt: %w", err)
-			}
-			results[i] = res
-		}
-
-		if len(batchFacts) > 0 {
-			payloads, err := MarshalLayoutFacts(batchFacts)
-			if err != nil {
-				return err
-			}
-			if err := AppendLayoutEvents(ctx, tx.LayoutEvents(), input.Owner, now.UnixMilli(), payloads, ""); err != nil {
-				return fmt.Errorf("append layout events: %w", err)
+			if len(batchFacts) > 0 {
+				payloads, err := MarshalLayoutFacts(batchFacts)
+				if err != nil {
+					return layoutTxResult{}, err
+				}
+				if err := AppendLayoutEvents(ctx, tx.LayoutEvents(), input.Owner, now.UnixMilli(), payloads, ""); err != nil {
+					return layoutTxResult{}, fmt.Errorf("append layout events: %w", err)
+				}
 			}
 		}
 
@@ -517,48 +555,50 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 		if input.ClientID != "" {
 			if maxClientSeq > 0 {
 				if err := tx.UserSync().UpsertClientAck(ctx, input.Owner, input.ClientID, maxClientSeq, now); err != nil {
-					return fmt.Errorf("upsert client ack: %w", err)
+					return layoutTxResult{}, fmt.Errorf("upsert client ack: %w", err)
 				}
 			}
 			ackedSeq, err = tx.UserSync().GetClientAck(ctx, input.Owner, input.ClientID)
 			if err != nil {
-				return fmt.Errorf("read client ack: %w", err)
+				return layoutTxResult{}, fmt.Errorf("read client ack: %w", err)
 			}
 		}
 
 		finalResults = results
-		finalRev = newRev
 		finalAckedSeq = ackedSeq
-		anyMutated = mutatedAny
-		hasJournal = len(batchFacts) > 0
-		nudgedWorkers = make([]string, 0, len(workerNudgeSet))
-		for wid := range workerNudgeSet {
-			nudgedWorkers = append(nudgedWorkers, wid)
+		auditOrphans = attemptAudits
+
+		var txRes layoutTxResult
+		if mutatedAny {
+			txRes.domains = syncbus.DomainLayout
+			if len(batchFacts) > 0 {
+				txRes.domains |= syncbus.DomainLayoutJournal
+			}
 		}
-		slices.Sort(nudgedWorkers)
-		return nil
+		if len(workerNudgeSet) > 0 {
+			txRes.nudgedWorkers = make([]string, 0, len(workerNudgeSet))
+			for wid := range workerNudgeSet {
+				txRes.nudgedWorkers = append(txRes.nudgedWorkers, wid)
+			}
+			slices.Sort(txRes.nudgedWorkers)
+		}
+		return txRes, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	// Step 7: publish post-commit notification ONLY when at least one command
-	// mutated layout rows.
-	if anyMutated && e.broadcaster != nil {
-		domains := syncbus.DomainLayout
-		if hasJournal {
-			domains |= syncbus.DomainLayoutJournal
-		}
-		e.broadcaster.Publish(input.Owner, syncbus.Notification{
-			Rev:             finalRev,
-			Domains:         domains,
-			OriginClientID:  input.ClientID,
-			OriginClientSeq: maxClientSeq,
-		})
-	}
-	if e.reconcileNudger != nil {
-		for _, wid := range nudgedWorkers {
-			e.reconcileNudger.NudgeReconcile(wid)
+	if e.logger != nil {
+		for _, a := range auditOrphans {
+			e.logger.Warn("layout: orphan tab closed (worker inaccessible to principal)",
+				"user_id", input.Owner.String(),
+				"workspace_id", a.tab.WorkspaceID,
+				"tab_id", a.tab.TabID,
+				"tab_type", a.tab.TabType.String(),
+				"worker_id", a.tab.WorkerID,
+				"principal_id", input.PrincipalID,
+				"idempotency_key", a.idempotencyKey,
+			)
 		}
 	}
 
@@ -567,6 +607,11 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 		Rev:            finalRev,
 		AckedClientSeq: finalAckedSeq,
 	}, nil
+}
+
+type orphanTabCloseAudit struct {
+	tab            store.LayoutTab
+	idempotencyKey string
 }
 
 func rejectedResult(env *leapmuxv1.LayoutCommandEnvelope, reason leapmuxv1.LayoutCommandRejectionReason, msg string) *leapmuxv1.LayoutCommandResult {

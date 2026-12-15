@@ -5,20 +5,13 @@ import (
 	"slices"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 )
 
-const maxGridDimension = 20
+const maxGridDimension = int(layout.MaxGridDimension)
 
 func equalRatios(n int) []float64 {
-	if n <= 0 {
-		return nil
-	}
-	out := make([]float64, n)
-	share := 1.0 / float64(n)
-	for i := range out {
-		out[i] = share
-	}
-	return out
+	return layout.EqualRatios(n)
 }
 
 func gridCellPosition(row, col int) string {
@@ -141,86 +134,15 @@ func cmdUpdateSplitRatios(nodeID string, ratios []float64) *leapmuxv1.LayoutComm
 	}
 }
 
-func cmdUpdateGridRatios(nodeID string, rowRatios, colRatios []float64) *leapmuxv1.LayoutCommand {
-	return &leapmuxv1.LayoutCommand{
-		Kind: &leapmuxv1.LayoutCommand_UpdateGridRatios{
-			UpdateGridRatios: &leapmuxv1.UpdateGridRatiosCommand{
-				NodeId:    nodeID,
-				RowRatios: slices.Clone(rowRatios),
-				ColRatios: slices.Clone(colRatios),
-			},
-		},
-	}
-}
-
 func cmdReplaceGridWithLeaf(cmd *leapmuxv1.ReplaceGridWithLeafCommand) *leapmuxv1.LayoutCommand {
 	return &leapmuxv1.LayoutCommand{
 		Kind: &leapmuxv1.LayoutCommand_ReplaceGridWithLeaf{ReplaceGridWithLeaf: cmd},
 	}
 }
 
-func cmdSwapTiles(tileAID, tileBID string) *leapmuxv1.LayoutCommand {
-	return &leapmuxv1.LayoutCommand{
-		Kind: &leapmuxv1.LayoutCommand_SwapTiles{
-			SwapTiles: &leapmuxv1.SwapTilesCommand{
-				TileAId: tileAID,
-				TileBId: tileBID,
-			},
-		},
-	}
-}
-
-func cmdRewriteWorkspaceLayout(cmd *leapmuxv1.RewriteWorkspaceLayoutCommand) *leapmuxv1.LayoutCommand {
-	return &leapmuxv1.LayoutCommand{
-		Kind: &leapmuxv1.LayoutCommand_RewriteWorkspaceLayout{RewriteWorkspaceLayout: cmd},
-	}
-}
-
-func cmdAddFloatingWindow(cmd *leapmuxv1.AddFloatingWindowCommand) *leapmuxv1.LayoutCommand {
-	return &leapmuxv1.LayoutCommand{
-		Kind: &leapmuxv1.LayoutCommand_AddFloatingWindow{AddFloatingWindow: cmd},
-	}
-}
-
 func cmdUpdateFloatingWindow(cmd *leapmuxv1.UpdateFloatingWindowCommand) *leapmuxv1.LayoutCommand {
 	return &leapmuxv1.LayoutCommand{
 		Kind: &leapmuxv1.LayoutCommand_UpdateFloatingWindow{UpdateFloatingWindow: cmd},
-	}
-}
-
-func cmdCloseFloatingWindow(cmd *leapmuxv1.CloseFloatingWindowCommand) *leapmuxv1.LayoutCommand {
-	return &leapmuxv1.LayoutCommand{
-		Kind: &leapmuxv1.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: cmd},
-	}
-}
-
-func cmdMoveTab(tab *leapmuxv1.TabIdent, targetTileID, position string, clearSeparatedParents bool) *leapmuxv1.LayoutCommand {
-	return &leapmuxv1.LayoutCommand{
-		Kind: &leapmuxv1.LayoutCommand_MoveTab{
-			MoveTab: &leapmuxv1.MoveTabCommand{
-				Tab:                   tab,
-				TargetTileId:          targetTileID,
-				Position:              position,
-				ClearSeparatedParents: clearSeparatedParents,
-			},
-		},
-	}
-}
-
-func cmdSetTabParent(tab *leapmuxv1.TabIdent, parentTabID string) *leapmuxv1.LayoutCommand {
-	return &leapmuxv1.LayoutCommand{
-		Kind: &leapmuxv1.LayoutCommand_SetTabParent{
-			SetTabParent: &leapmuxv1.SetTabParentCommand{
-				Tab:         tab,
-				ParentTabId: parentTabID,
-			},
-		},
-	}
-}
-
-func cmdSetTabPresentation(cmd *leapmuxv1.SetTabPresentationCommand) *leapmuxv1.LayoutCommand {
-	return &leapmuxv1.LayoutCommand{
-		Kind: &leapmuxv1.LayoutCommand_SetTabPresentation{SetTabPresentation: cmd},
 	}
 }
 
@@ -349,20 +271,16 @@ func findNodeRoot(state *layoutSnapshot, nodeID string) (workspaceID, rootNodeID
 
 // collectSubtreeNodeIDs returns nodeID and all its descendant node IDs.
 func collectSubtreeNodeIDs(state *layoutSnapshot, rootID string) map[string]bool {
-	out := make(map[string]bool)
-	if state == nil || rootID == "" {
-		return out
+	if state == nil || rootID == "" || state.Nodes[rootID] == nil {
+		return make(map[string]bool)
 	}
-	queue := []string{rootID}
-	for i := 0; i < len(queue); i++ {
-		id := queue[i]
-		if out[id] || state.Nodes[id] == nil {
-			continue
+	sub := layout.CollectSubtree(state.Children, rootID)
+	for id := range sub {
+		if state.Nodes[id] == nil {
+			delete(sub, id)
 		}
-		out[id] = true
-		queue = append(queue, state.Children[id]...)
 	}
-	return out
+	return sub
 }
 
 // tabsInSubtree returns all live tabs anchored to nodeID or any of its

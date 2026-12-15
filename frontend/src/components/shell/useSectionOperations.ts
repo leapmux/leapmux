@@ -2,13 +2,15 @@ import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import type { createSectionStore } from '~/stores/section.store'
 import { sectionClient } from '~/api/clients'
 import { showWarnToast } from '~/components/common/Toast'
-import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 import { cleanName } from '~/lib/validate'
+import { runOnSectionsLane } from './useWorkspaceLoader'
 
 export interface UseSectionOperationsProps {
   sectionStore: ReturnType<typeof createSectionStore>
   /** Re-read the sections and their items from the hub. */
   loadSections: () => Promise<void>
+  /** When true, `/ws/userevents` pushes authoritative section updates after mutations. */
+  isSyncConnected?: () => boolean
 }
 
 /**
@@ -60,12 +62,14 @@ export function useSectionOperations(props: UseSectionOperationsProps) {
     // unreachable today -- and that is exactly why it must fail loudly if that
     // guard ever loosens.
     const cleaned = requireName(name)
-    const resp = await sectionClient.createSection({
-      name: cleaned,
-      sidebar,
-      clientId: laneClientId('sections'),
-      clientSeq: nextLaneClientSeq('sections'),
-    })
+    const resp = await runOnSectionsLane((clientId, clientSeq) =>
+      sectionClient.createSection({
+        name: cleaned,
+        sidebar,
+        clientId,
+        clientSeq,
+      }),
+    )
     const section = resp.section
     if (!section)
       throw new Error('No section in response')
@@ -74,12 +78,14 @@ export function useSectionOperations(props: UseSectionOperationsProps) {
 
   const renameSection = async (sectionId: string, name: string): Promise<void> => {
     const cleaned = requireName(name)
-    await sectionClient.renameSection({
-      sectionId,
-      name: cleaned,
-      clientId: laneClientId('sections'),
-      clientSeq: nextLaneClientSeq('sections'),
-    })
+    await runOnSectionsLane((clientId, clientSeq) =>
+      sectionClient.renameSection({
+        sectionId,
+        name: cleaned,
+        clientId,
+        clientSeq,
+      }),
+    )
     store.updateSection(sectionId, { name: cleaned })
   }
 
@@ -87,20 +93,23 @@ export function useSectionOperations(props: UseSectionOperationsProps) {
    * Delete a custom section. Its workspaces move to In progress, which is what
    * the hub does inside the delete transaction.
    *
-   * The sections are re-read afterwards rather than patched: the hub re-stamps
-   * every relocated item's lexorank to append past the existing In-progress
-   * items, and those positions are the server's to compute. That reload is
-   * NOT part of the delete's success: it runs after the section is already
-   * gone, so a failure there must not report the delete as failed. It re-raises
-   * under its own message instead.
+   * The sections are re-read afterwards when `/ws/userevents` is offline: the
+   * hub re-stamps every relocated item's lexorank to append past the existing
+   * In-progress items, and those positions are the server's to compute. That
+   * reload is NOT part of the delete's success: it runs after the section is
+   * already gone, so a failure there must not report the delete as failed.
    */
   const deleteSection = async (sectionId: string): Promise<void> => {
-    await sectionClient.deleteSection({
-      sectionId,
-      clientId: laneClientId('sections'),
-      clientSeq: nextLaneClientSeq('sections'),
-    })
+    await runOnSectionsLane((clientId, clientSeq) =>
+      sectionClient.deleteSection({
+        sectionId,
+        clientId,
+        clientSeq,
+      }),
+    )
     store.removeSection(sectionId)
+    if (props.isSyncConnected?.())
+      return
     try {
       await props.loadSections()
     }

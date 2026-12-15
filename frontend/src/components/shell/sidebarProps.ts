@@ -157,6 +157,9 @@ export interface SidebarWorkspaceListProps {
   onRefreshWorkspaces: () => void | Promise<void>
   onDeleteWorkspace: (deletedId: string) => void
   onPostArchiveWorkspace?: (workspaceId: string) => void
+  onPendingWorkspaceMove?: (clientSeq: bigint, workspaceId: string, sectionId: string, position: string) => void
+  onDropPendingWorkspaceMove?: (clientSeq: bigint) => void
+  isSyncConnected?: () => boolean
   /** Register/unregister each sidebar's section-expand function with AppShell. */
   onExpandSectionRef?: ((side: Sidebar, fn: (sectionId: string) => void) => (() => void) | void) | undefined
 }

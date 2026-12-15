@@ -21,7 +21,7 @@ import (
 )
 
 // payloadOneofStart is the number a payload oneof starts at when a header
-// precedes it, as frame.proto, user_ops.proto and worker.proto do on purpose.
+// precedes it, as frame.proto, worker_private.proto, and worker.proto do on purpose.
 const payloadOneofStart = 10
 
 // TestProtoNumberingHasNoHoleAndNoReservation checks every message and enum in

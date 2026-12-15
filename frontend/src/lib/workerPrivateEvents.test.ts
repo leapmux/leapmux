@@ -29,7 +29,7 @@ vi.mock('~/api/workerRpc', () => ({
 }))
 
 const { channelManager } = await import('~/api/workerRpc')
-const { createWorkerMetaSyncRegistry, openWorkerPrivateEventStream } = await import('./workerPrivateEvents')
+const { openWorkerPrivateEventStream } = await import('./workerPrivateEvents')
 
 interface FakeStream {
   requestId: string
@@ -946,60 +946,5 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     expect(onTerminalSignal).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 't2', isQuake: false }), { rev: 16n, ackedClientSeq: 3n })
     expect(onEventMeta).toHaveBeenCalledTimes(16)
     stop()
-  })
-})
-
-describe('createWorkerMetaSyncRegistry', () => {
-  it('suppresses stale echo flicker during in-flight renames and requeues on workerBootId change', async () => {
-    const sent: Array<{ workerId: string, clientSeq: number, cmd: unknown }> = []
-    let releaseFirst!: () => void
-    let callIndex = 0
-    const registry = createWorkerMetaSyncRegistry({
-      send: async (workerId, entries) => {
-        for (const e of entries)
-          sent.push({ workerId, clientSeq: e.clientSeq, cmd: e.cmd })
-        callIndex++
-        if (callIndex === 1) {
-          await new Promise<void>((resolve) => {
-            releaseFirst = resolve
-          })
-        }
-        return entries.map(() => ({ kind: 'committed' as const, value: 'New Title' }))
-      },
-    })
-
-    // Seed initial confirmed state + bootId.
-    registry.applyAuthoritative('w1', {
-      agentTitle: { agentId: 'a1', title: 'Old Title' },
-    }, 0n, { bootId: 'boot-1' })
-
-    // Queue optimistic rename (clientSeq 1).
-    const commitPromise = registry.engineFor('w1').commit({ kind: 'renameAgent', agentId: 'a1', title: 'New Title' })
-    expect(registry.speculativeAgentTitle('w1', 'a1')).toBe('New Title')
-
-    // Stale server frame with ackedClientSeq 0 still keeps optimistic title.
-    const specBeforeAck = registry.applyAuthoritative('w1', {
-      agentTitle: { agentId: 'a1', title: 'Old Title' },
-    }, 0n)
-    expect(specBeforeAck.agentTitles.a1).toBe('New Title')
-
-    // Worker restarts with a new bootId while command 1 is still unsettled -> re-queued with clientSeq 2.
-    registry.applyAuthoritative('w1', {
-      agentTitle: { agentId: 'a1', title: 'Old Title' },
-    }, 0n, { bootId: 'boot-2' })
-    expect(registry.speculativeAgentTitle('w1', 'a1')).toBe('New Title')
-    await vi.waitFor(() => expect(sent).toHaveLength(2))
-    expect(sent[1]!.clientSeq).toBe(2)
-
-    // Confirmed echo with ackedClientSeq 2 settles the overlay.
-    const specAfterAck = registry.applyAuthoritative('w1', {
-      agentTitle: { agentId: 'a1', title: 'New Title' },
-    }, 2n)
-    expect(specAfterAck.agentTitles.a1).toBe('New Title')
-    expect(registry.engineFor('w1').pendingCount()).toBe(0)
-
-    releaseFirst()
-    await commitPromise
-    registry.resetAll()
   })
 })

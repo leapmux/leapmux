@@ -20,6 +20,12 @@ SELECT * FROM layout_nodes
 WHERE user_id = sqlc.arg(user_id)
   AND node_id = sqlc.arg(node_id);
 
+-- name: ListLayoutNodesByIDs :many
+SELECT * FROM layout_nodes
+WHERE user_id = sqlc.arg(user_id)
+  AND node_id IN (sqlc.slice('node_ids'))
+ORDER BY node_id ASC;
+
 -- name: LocateLayoutTile :one
 SELECT n.*
 FROM layout_nodes n
@@ -93,7 +99,19 @@ SELECT * FROM layout_floating_windows
 WHERE user_id = sqlc.arg(user_id)
   AND window_id = sqlc.arg(window_id);
 
--- name: UpsertLayoutFloatingWindow :exec
+-- name: UpdateLayoutFloatingWindow :execresult
+UPDATE layout_floating_windows
+SET workspace_id = sqlc.arg(workspace_id),
+    root_node_id = sqlc.arg(root_node_id),
+    x            = sqlc.arg(x),
+    y            = sqlc.arg(y),
+    width        = sqlc.arg(width),
+    height       = sqlc.arg(height),
+    opacity      = sqlc.arg(opacity)
+WHERE user_id = sqlc.arg(user_id)
+  AND window_id = sqlc.arg(window_id);
+
+-- name: InsertLayoutFloatingWindow :exec
 INSERT INTO layout_floating_windows (
     user_id, window_id, workspace_id, root_node_id, x, y, width, height, opacity
 ) VALUES (
@@ -106,15 +124,7 @@ INSERT INTO layout_floating_windows (
     sqlc.arg(width),
     sqlc.arg(height),
     sqlc.arg(opacity)
-)
-ON DUPLICATE KEY UPDATE
-    workspace_id = VALUES(workspace_id),
-    root_node_id = VALUES(root_node_id),
-    x            = VALUES(x),
-    y            = VALUES(y),
-    width        = VALUES(width),
-    height       = VALUES(height),
-    opacity      = VALUES(opacity);
+);
 
 -- name: DeleteLayoutFloatingWindow :exec
 DELETE FROM layout_floating_windows
@@ -410,12 +420,6 @@ SELECT * FROM workspace_checkout_pins
 WHERE user_id = sqlc.arg(user_id)
   AND workspace_id = sqlc.arg(workspace_id)
 ORDER BY pin_id;
-
--- name: ListCheckoutPinsByWorker :many
-SELECT * FROM workspace_checkout_pins
-WHERE user_id = sqlc.arg(user_id)
-  AND worker_id = sqlc.arg(worker_id)
-ORDER BY workspace_id, pin_id;
 
 -- name: ListCheckoutPinsByWorkerAndIDs :many
 SELECT * FROM workspace_checkout_pins

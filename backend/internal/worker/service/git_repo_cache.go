@@ -31,12 +31,14 @@ type gitRepoCache struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu            sync.Mutex
-	stopped       bool
-	timer         *quartz.Timer
-	pendingDirs   map[string]struct{}
-	repos         map[string]*leapmuxv1.GitRepoStatus
-	dirToToplevel map[string]string
+	mu             sync.Mutex
+	stopped        bool
+	flushing       bool
+	timer          *quartz.Timer
+	pendingDirs    map[string]struct{}
+	repos          map[string]*leapmuxv1.GitRepoStatus
+	dirToToplevel  map[string]string
+	onDirsResolved func(dirs []string)
 }
 
 func newGitRepoCache(
@@ -91,6 +93,66 @@ func (c *gitRepoCache) Snapshot() []*leapmuxv1.GitRepoStateLevel {
 	return out
 }
 
+// SetOnDirsResolved registers a callback invoked after a flush whenever one or
+// more directories newly resolve to a git toplevel or change toplevel.
+func (c *gitRepoCache) SetOnDirsResolved(fn func(dirs []string)) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.onDirsResolved = fn
+	c.mu.Unlock()
+}
+
+// NeedsProbe reports whether workingDir has never been probed yet. Known
+// non-git directories are negatively cached so cold-path triggers do not
+// repeatedly spawn git subprocesses.
+func (c *gitRepoCache) NeedsProbe(workingDir string) bool {
+	if c == nil {
+		return false
+	}
+	dir := strings.TrimSpace(workingDir)
+	if dir == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, known := c.dirToToplevel[dir]
+	return !known
+}
+
+// TriggerColdDir schedules a probe for workingDir only if it has never been
+// probed before.
+func (c *gitRepoCache) TriggerColdDir(workingDir string) {
+	if c == nil || !c.NeedsProbe(workingDir) {
+		return
+	}
+	c.TriggerRefresh(workingDir)
+}
+
+// TriggerColdDirs schedules probes only for directories in dirs that have
+// never been probed before.
+func (c *gitRepoCache) TriggerColdDirs(dirs []string) {
+	if c == nil || len(dirs) == 0 {
+		return
+	}
+	c.mu.Lock()
+	var cold []string
+	for _, raw := range dirs {
+		dir := strings.TrimSpace(raw)
+		if dir == "" {
+			continue
+		}
+		if _, known := c.dirToToplevel[dir]; !known {
+			cold = append(cold, dir)
+		}
+	}
+	c.mu.Unlock()
+	if len(cold) > 0 {
+		c.TriggerDirs(cold)
+	}
+}
+
 // ToplevelForDir returns the cached git toplevel for workingDir, or "" if
 // workingDir has not been probed yet or is not inside a git repository.
 func (c *gitRepoCache) ToplevelForDir(workingDir string) string {
@@ -139,21 +201,22 @@ func (c *gitRepoCache) TriggerDirs(dirs []string) {
 		c.pendingDirs[dir] = struct{}{}
 		added = true
 	}
-	if !added || c.timer != nil {
+	if !added || c.timer != nil || c.flushing {
 		return
 	}
 	c.timer = c.clock.AfterFunc(c.debounce, func() {
 		c.runFlush()
-	})
+	}, "git-repo-cache", "debounce")
 }
 
 func (c *gitRepoCache) runFlush() {
 	c.mu.Lock()
 	c.timer = nil
-	if c.stopped || len(c.pendingDirs) == 0 {
+	if c.stopped || c.flushing || len(c.pendingDirs) == 0 {
 		c.mu.Unlock()
 		return
 	}
+	c.flushing = true
 	dirs := make([]string, 0, len(c.pendingDirs))
 	for d := range c.pendingDirs {
 		dirs = append(dirs, d)
@@ -162,7 +225,17 @@ func (c *gitRepoCache) runFlush() {
 	c.wg.Add(1)
 	c.mu.Unlock()
 
-	defer c.wg.Done()
+	defer func() {
+		c.mu.Lock()
+		c.flushing = false
+		if !c.stopped && len(c.pendingDirs) > 0 && c.timer == nil {
+			c.timer = c.clock.AfterFunc(c.debounce, func() {
+				c.runFlush()
+			}, "git-repo-cache", "debounce")
+		}
+		c.mu.Unlock()
+		c.wg.Done()
+	}()
 	sort.Strings(dirs)
 
 	if c.batchFn == nil || c.ctx.Err() != nil {
@@ -178,9 +251,13 @@ func (c *gitRepoCache) runFlush() {
 		status   *leapmuxv1.GitRepoStatus
 	}
 	var changed []changedRepo
+	var resolvedDirs []string
+	var onDirsResolved func(dirs []string)
 
 	c.mu.Lock()
 	if !c.stopped {
+		onDirsResolved = c.onDirsResolved
+		var evictedToplevels map[string]struct{}
 		for i, dir := range dirs {
 			if i >= len(results) {
 				break
@@ -190,26 +267,43 @@ func (c *gitRepoCache) runFlush() {
 			if st != nil {
 				toplevel = strings.TrimSpace(st.GetToplevel())
 			}
+			oldToplevel, wasKnown := c.dirToToplevel[dir]
+			c.dirToToplevel[dir] = toplevel
+			if oldToplevel != "" && oldToplevel != toplevel {
+				if evictedToplevels == nil {
+					evictedToplevels = make(map[string]struct{})
+				}
+				evictedToplevels[oldToplevel] = struct{}{}
+			}
+			if toplevel != oldToplevel || (!wasKnown && toplevel != "") {
+				resolvedDirs = append(resolvedDirs, dir)
+			}
 			if toplevel == "" {
-				delete(c.dirToToplevel, dir)
 				continue
 			}
-			c.dirToToplevel[dir] = toplevel
 			prev := c.repos[toplevel]
 			if !proto.Equal(prev, st) {
-				cloned := proto.Clone(st).(*leapmuxv1.GitRepoStatus)
+				// Stored protos are immutable; Snapshot clones on read, so one
+				// clone serves both cache storage and the publish callback.
+				cloned := proto.CloneOf(st)
 				c.repos[toplevel] = cloned
 				changed = append(changed, changedRepo{
 					toplevel: toplevel,
-					status:   proto.Clone(cloned).(*leapmuxv1.GitRepoStatus),
+					status:   cloned,
 				})
 			}
 		}
-		// If more directories arrived while batchFn was running, arm a follow-up timer.
-		if len(c.pendingDirs) > 0 && c.timer == nil {
-			c.timer = c.clock.AfterFunc(c.debounce, func() {
-				c.runFlush()
-			})
+		for oldTop := range evictedToplevels {
+			stillReferenced := false
+			for _, mappedTop := range c.dirToToplevel {
+				if mappedTop == oldTop {
+					stillReferenced = true
+					break
+				}
+			}
+			if !stillReferenced {
+				delete(c.repos, oldTop)
+			}
 		}
 	}
 	c.mu.Unlock()
@@ -218,6 +312,9 @@ func (c *gitRepoCache) runFlush() {
 		for _, ch := range changed {
 			c.publishFn(ch.toplevel, ch.status)
 		}
+	}
+	if onDirsResolved != nil && len(resolvedDirs) > 0 {
+		onDirsResolved(resolvedDirs)
 	}
 }
 

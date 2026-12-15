@@ -120,7 +120,7 @@ type PrivateEventsBus struct {
 
 	mu             sync.RWMutex
 	subscribers    map[string]map[string]*privateEventSubscriber
-	entityVersions map[privateStateKey]uint64
+	entityVersions map[leapmuxv1.WorkerStateDomain]map[string]uint64
 	clientAcks     map[string]*clientAckLRU
 	rev            uint64
 	closed         bool
@@ -151,7 +151,7 @@ func NewPrivateEventsBus() *PrivateEventsBus {
 	return &PrivateEventsBus{
 		workerBootID:   id.Generate(),
 		subscribers:    make(map[string]map[string]*privateEventSubscriber),
-		entityVersions: make(map[privateStateKey]uint64),
+		entityVersions: make(map[leapmuxv1.WorkerStateDomain]map[string]uint64),
 		clientAcks:     make(map[string]*clientAckLRU),
 		cmdBufSize:     defaultPrivateCommandRingCap,
 	}
@@ -186,11 +186,13 @@ func (b *PrivateEventsBus) LockEntityPublish(domain leapmuxv1.WorkerStateDomain,
 func (b *PrivateEventsBus) SnapshotDomainVersions(domain leapmuxv1.WorkerStateDomain) map[privateStateKey]uint64 {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	out := make(map[privateStateKey]uint64)
-	for k, v := range b.entityVersions {
-		if k.domain == domain {
-			out[k] = v
-		}
+	domMap := b.entityVersions[domain]
+	if len(domMap) == 0 {
+		return nil
+	}
+	out := make(map[privateStateKey]uint64, len(domMap))
+	for entityKey, v := range domMap {
+		out[privateStateKey{domain: domain, entityKey: entityKey}] = v
 	}
 	return out
 }
@@ -281,7 +283,7 @@ func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey,
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS, entityKey: v.AgentControls.GetAgentId()}, true
 	case *leapmuxv1.WorkerStateUpdate_TabAttention:
 		tab := v.TabAttention.GetTab()
-		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION, entityKey: fmt.Sprintf("%d:%s", tab.GetTabType(), tab.GetTabId())}, true
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION, entityKey: tabAttentionEntityKey(tab.GetTabType(), tab.GetTabId())}, true
 	case *leapmuxv1.WorkerStateUpdate_GitRepo:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS, entityKey: v.GitRepo.GetToplevel()}, true
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRegistered:
@@ -353,6 +355,38 @@ func isSheddableLiveCommand(c *leapmuxv1.WorkerLiveCommand) bool {
 	}
 }
 
+func tabIdentEntityIDs(tabType leapmuxv1.TabType, tabID string) (agentID, terminalID string) {
+	switch tabType {
+	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+		return tabID, ""
+	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+		return "", tabID
+	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
+		leapmuxv1.TabType_TAB_TYPE_FILE,
+		leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
+		leapmuxv1.TabType_TAB_TYPE_BROWSER:
+	}
+	return "", ""
+}
+
+func isRemovalOrOneShotStateUpdate(u *leapmuxv1.WorkerStateUpdate) bool {
+	if u == nil {
+		return false
+	}
+	switch u.Update.(type) {
+	case *leapmuxv1.WorkerStateUpdate_AgentRemoved,
+		*leapmuxv1.WorkerStateUpdate_TerminalRemoved,
+		*leapmuxv1.WorkerStateUpdate_TabPayloadRevoked,
+		*leapmuxv1.WorkerStateUpdate_UserNotificationCleared,
+		*leapmuxv1.WorkerStateUpdate_TabCloseFinished:
+		return true
+	default:
+		return false
+	}
+}
+
 func stateUpdateEntityFilter(u *leapmuxv1.WorkerStateUpdate) (agentID, terminalID string) {
 	if u == nil {
 		return "", ""
@@ -372,32 +406,12 @@ func stateUpdateEntityFilter(u *leapmuxv1.WorkerStateUpdate) (agentID, terminalI
 		return "", v.TerminalRemoved.GetTerminalId()
 	case *leapmuxv1.WorkerStateUpdate_TabAttention:
 		tab := v.TabAttention.GetTab()
-		switch tab.GetTabType() {
-		case leapmuxv1.TabType_TAB_TYPE_AGENT:
-			return tab.GetTabId(), ""
-		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-			return "", tab.GetTabId()
-		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
-			leapmuxv1.TabType_TAB_TYPE_FILE,
-			leapmuxv1.TabType_TAB_TYPE_IMAGE,
-			leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
-			leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
-			leapmuxv1.TabType_TAB_TYPE_BROWSER:
-		}
+		return tabIdentEntityIDs(tab.GetTabType(), tab.GetTabId())
 	case *leapmuxv1.WorkerStateUpdate_TabCloseFinished:
 		tab := v.TabCloseFinished.GetTab()
-		switch tab.GetTabType() {
-		case leapmuxv1.TabType_TAB_TYPE_AGENT:
-			return tab.GetTabId(), ""
-		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-			return "", tab.GetTabId()
-		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
-			leapmuxv1.TabType_TAB_TYPE_FILE,
-			leapmuxv1.TabType_TAB_TYPE_IMAGE,
-			leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
-			leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
-			leapmuxv1.TabType_TAB_TYPE_BROWSER:
-		}
+		return tabIdentEntityIDs(tab.GetTabType(), tab.GetTabId())
+	case *leapmuxv1.WorkerStateUpdate_TabStatusChanged:
+		return tabIdentEntityIDs(v.TabStatusChanged.GetTabType(), v.TabStatusChanged.GetTabId())
 	}
 	return "", ""
 }
@@ -413,6 +427,8 @@ func liveCommandEntityFilter(c *leapmuxv1.WorkerLiveCommand) (agentID, terminalI
 		return v.AgentInputReplyChanged.GetAgentId(), ""
 	case *leapmuxv1.WorkerLiveCommand_TerminalSignal:
 		return "", v.TerminalSignal.GetTerminalId()
+	case *leapmuxv1.WorkerLiveCommand_TabRevealCommand:
+		return tabIdentEntityIDs(v.TabRevealCommand.GetTabType(), v.TabRevealCommand.GetTabId())
 	}
 	return "", ""
 }
@@ -511,13 +527,27 @@ func (b *PrivateEventsBus) PublishStateWithVersion(owner userid.UserID, update *
 	if b.closed {
 		return
 	}
-	latestVer := b.entityVersions[key]
+	domMap := b.entityVersions[key.domain]
+	latestVer := domMap[key.entityKey]
 	if entityVer == 0 {
 		entityVer = latestVer + 1
 	} else if entityVer < latestVer {
 		return
 	}
-	b.entityVersions[key] = entityVer
+	if isRemovalOrOneShotStateUpdate(update) {
+		if domMap != nil {
+			delete(domMap, key.entityKey)
+			if len(domMap) == 0 {
+				delete(b.entityVersions, key.domain)
+			}
+		}
+	} else {
+		if domMap == nil {
+			domMap = make(map[string]uint64)
+			b.entityVersions[key.domain] = domMap
+		}
+		domMap[key.entityKey] = entityVer
+	}
 	b.rev++
 	rev := b.rev
 	prevAck := b.clientAckLocked(ownerKey, clientID)
@@ -643,14 +673,14 @@ func (b *PrivateEventsBus) PublishAgentRemoved(owner userid.UserID, agentID stri
 }
 
 func (b *PrivateEventsBus) PublishAgentInputQueueRevision(owner userid.UserID, agentID string, revision uint64) {
-	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
+	b.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision{
 			AgentInputQueueRevision: &leapmuxv1.AgentInputQueueRevisionLevel{
 				AgentId:  agentID,
 				Revision: revision,
 			},
 		},
-	})
+	}, revision, "", 0)
 }
 
 func (b *PrivateEventsBus) PublishTerminalState(owner userid.UserID, level *leapmuxv1.TerminalStateLevel, clientID string, clientSeq uint64) {
@@ -960,11 +990,12 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	}
 
 	// Switch buffering off and discard only state updates already reflected in
-	// the domain snapshots (entityVer != 0 && entityVer <= snapshotVers[key]).
+	// the domain snapshots AND carrying no newer client_seq ack than the
+	// bootstrap frame reported.
 	sub.mu.Lock()
 	for key, entry := range sub.pendingState {
 		snapVer := snap.Versions[key]
-		if entry.entityVer != 0 && entry.entityVer <= snapVer {
+		if entry.entityVer != 0 && entry.entityVer <= snapVer && entry.ackedSeq <= snapshotAckedSeq {
 			delete(sub.pendingState, key)
 		}
 	}

@@ -3082,8 +3082,8 @@ ${goConstBlock(Object.keys(DESKTOP_GO_ENV_NAMES).map(k => ({
 )
 
 // MaxFrameSizeBytes caps a single desktop RPC frame. It must exceed the
-// largest payload the sidecar relays -- a userevents UserMaterialized
-// bootstrap up to channelwire.UserEventsReadLimit -- plus its Frame/Event
+// largest payload the sidecar relays -- a userevents UserSyncBootstrap
+// snapshot up to channelwire.UserEventsReadLimit -- plus its Frame/Event
 // proto envelope; the Rust shell enforces the same cap on read.
 const MaxFrameSizeBytes = ${d.maxFrameSizeBytes}
 

@@ -32,17 +32,13 @@ func TestMemoryBroadcasterCoalescesBursts(t *testing.T) {
 			domains = DomainUserSettings
 		}
 		b.Publish(u1, Notification{
-			Rev:             i,
-			Domains:         domains,
-			OriginClientID:  "tabA:prefs",
-			OriginClientSeq: i,
+			Rev:     i,
+			Domains: domains,
 		})
 	}
 	b.Publish(u1, Notification{
-		Rev:             500,
-		Domains:         DomainLayout,
-		OriginClientID:  "tabB:layout",
-		OriginClientSeq: 42,
+		Rev:     500,
+		Domains: DomainLayout,
 	})
 	b.PublishPresence(u1, PresenceNotification{
 		WorkspaceID:        "ws-1",
@@ -64,8 +60,6 @@ func TestMemoryBroadcasterCoalescesBursts(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, uint64(1000), note.Rev)
 	assert.Equal(t, DomainWorkspaces|DomainSections|DomainUserSettings|DomainLayout, note.Domains)
-	assert.Equal(t, uint64(1000), note.OriginAcks["tabA:prefs"])
-	assert.Equal(t, uint64(42), note.OriginAcks["tabB:layout"])
 	require.Len(t, note.PresenceUpdates, 2)
 	assert.Equal(t, "client-new", note.PresenceUpdates["ws-1"].ActiveClientID)
 	assert.Equal(t, int64(200), note.PresenceUpdates["ws-1"].UpdatedAtUnixMilli)
@@ -158,16 +152,14 @@ func TestMemoryBroadcasterConcurrentRaceAndContextCancel(t *testing.T) {
 	ch, _ := b.Subscribe(ctx, u, true)
 
 	var wg sync.WaitGroup
-	for g := range 4 {
+	for range 4 {
 		wg.Add(1)
-		go func(id int) {
+		go func() {
 			defer wg.Done()
 			for i := uint64(1); i <= 200; i++ {
 				b.Publish(u, Notification{
-					Rev:             i,
-					Domains:         DomainLayout,
-					OriginClientID:  "c",
-					OriginClientSeq: i + uint64(id),
+					Rev:     i,
+					Domains: DomainLayout,
 				})
 				b.PublishPresence(u, PresenceNotification{
 					WorkspaceID:        "ws",
@@ -175,7 +167,7 @@ func TestMemoryBroadcasterConcurrentRaceAndContextCancel(t *testing.T) {
 					UpdatedAtUnixMilli: int64(i),
 				})
 			}
-		}(g)
+		}()
 	}
 
 	// Drain a few notifications while publishers run, then cancel ctx.

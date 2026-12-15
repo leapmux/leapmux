@@ -43,7 +43,7 @@ func NewLayoutService(st store.Store, engine *layout.Engine, logger *slog.Logger
 	}
 }
 
-// ExecuteLayoutCommands validates the caller's scopes and delegation bounds
+// ExecuteLayoutCommands validates the caller's scopes and delegation limits
 // and executes the command batch atomically in layout.Engine.
 func (s *LayoutService) ExecuteLayoutCommands(
 	ctx context.Context,
@@ -71,15 +71,15 @@ func (s *LayoutService) ExecuteLayoutCommands(
 	}
 
 	resp, err := s.engine.ExecuteCommands(ctx, layout.ExecuteInput{
-		Owner:                user.ID,
-		PrincipalID:          user.ID.String(),
-		ClientID:             req.GetClientId(),
-		Commands:             req.GetCommands(),
-		WorkerScope:          submitWorkerBound(user, workerScope),
-		CanEditCheckoutPins:  !user.Credential.IsDelegation() && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE),
-		WorkerRetired:        workerRetired,
-		TabCloseScopeAllowed: tabCloseScopeAllowed,
-		ArtifactViewers:      newServiceArtifactViewerAdapter(canCloseArtifactViewers(user)),
+		Owner:                   user.ID,
+		PrincipalID:             user.ID.String(),
+		ClientID:                req.GetClientId(),
+		Commands:                req.GetCommands(),
+		WorkerScope:             submitWorkerBound(user, workerScope),
+		CanEditCheckoutPins:     !user.Credential.IsDelegation() && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE),
+		WorkerRetired:           workerRetired,
+		TabCloseScopeAllowed:    tabCloseScopeAllowed,
+		CanCloseArtifactViewers: canCloseArtifactViewers(user),
 	})
 	if err != nil {
 		if errors.Is(err, layout.ErrInvalidArgument) {
@@ -180,8 +180,8 @@ func (s *LayoutService) tabWorkerRetired(ctx context.Context, tx store.Store, wo
 }
 
 // presenceClientID derives the hub-side identity for an authenticated user.
-// Cookie sessions distinguish each browser tab, bearer tokens fall back to
-// their credential principal key, and user ID is the last-resort fallback.
+// Each credential maps to its principal key (shared across tabs of the same
+// cookie session, or per bearer token), with the user ID as last-resort fallback.
 func presenceClientID(user *auth.UserInfo) string {
 	if user == nil {
 		return ""
@@ -190,11 +190,6 @@ func presenceClientID(user *auth.UserInfo) string {
 		return principal
 	}
 	return "user:" + user.ID.String()
-}
-
-// ResolveAllowedWorkspacesForTest exposes resolveAllowedWorkspaces to external tests.
-func ResolveAllowedWorkspacesForTest(ctx context.Context, st store.Store, requested []string, userID userid.UserID) ([]string, error) {
-	return resolveAllowedWorkspaces(ctx, st, requested, userID)
 }
 
 func resolveAllowedWorkspacesForUser(ctx context.Context, st store.Store, requested []string, user *auth.UserInfo) ([]string, error) {

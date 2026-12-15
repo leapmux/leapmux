@@ -5,7 +5,7 @@ import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { AgentChatMessageSchema, AgentProvider, ContentCompression, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
-import { applyNotificationMetadata, dropFinishedToolProgress, handleAgentInactive, handleAgentMessage, handleAgentSessionInfo, handleControlRequest, handleResultDivider, wireRunningToolToUpdate } from '~/hooks/agentEvents'
+import { applyNotificationMetadata, dropFinishedToolProgress, handleAgentInactive, handleAgentMessage, handleAgentSessionInfo, handleResultDivider, wireRunningToolToUpdate } from '~/hooks/agentEvents'
 import { parseMessageContent } from '~/lib/messageParser'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
@@ -686,7 +686,7 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
         agentProvider: AgentProvider.REASONIX,
         payload: new TextEncoder().encode(JSON.stringify({ method: 'x' })),
       } as unknown as AgentControlRequest
-      handleControlRequest('a1', req, 'live', s)
+      s.controlStore.reconcileAgentControls('a1', [req])
       expect(s.controlStore.getRequests('a1')[0]?.agentProvider).toBe(AgentProvider.REASONIX)
       expect(running(s.chatStore)).toHaveLength(2)
       expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.elapsedSeconds).toBe(30)

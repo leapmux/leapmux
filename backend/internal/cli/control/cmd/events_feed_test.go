@@ -101,6 +101,7 @@ func (h *feedHarness) requireNoOutput() {
 // bootstrap state updates and live events in wire order, and emits
 // feedBootstrapComplete once per session.
 func TestWorkerFeed_DeliversBootstrapAndLiveEventsInWireOrder(t *testing.T) {
+	t.Parallel()
 	filter := streamevents.PrivateStreamFilter{
 		Domains: []leapmuxv1.WorkerStateDomain{
 			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS,
@@ -150,6 +151,7 @@ func TestWorkerFeed_DeliversBootstrapAndLiveEventsInWireOrder(t *testing.T) {
 // emits feedDown while keeping the stream open so a late BootstrapComplete
 // still brings the feed live.
 func TestWorkerFeed_BootstrapTimeoutReportsDownAndLateBootstrapRecovers(t *testing.T) {
+	t.Parallel()
 	var bootTimer *quartz.Trap
 	h := startFeedHarness(t, streamevents.PrivateStreamFilter{}, func(h *feedHarness) {
 		bootTimer = trapNewTimer(t, h.clock, feedBootstrapTimerTag)
@@ -182,6 +184,7 @@ func TestWorkerFeed_BootstrapTimeoutReportsDownAndLateBootstrapRecovers(t *testi
 // A session that ends before bootstrap delivers any frames received so far,
 // reports feedDown, waits for backoff, and starts session 2.
 func TestWorkerFeed_SessionEndsBeforeBootstrapRetriesAfterBackoff(t *testing.T) {
+	t.Parallel()
 	var reconnect *quartz.Trap
 	h := startFeedHarness(t, streamevents.PrivateStreamFilter{}, func(h *feedHarness) {
 		reconnect = trapNewTimer(t, h.clock, feedReconnectTimerTag)
@@ -311,6 +314,7 @@ func TestRefusedForGood(t *testing.T) {
 // When noReconnect is true, a retryable error emits a non-retrying feedDown
 // and exits cleanly without leaking goroutines.
 func TestWorkerFeed_NoReconnectEmitsNonRetryingDownAndExits(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
 	priv := newFakeEventsPrivateTransport()
@@ -525,8 +529,7 @@ func TestSharedWorkerChannels_MultiplexesStreamsAndIsolatesRefusal(t *testing.T)
 
 	channels := newSharedWorkerChannels(client)
 	feedOut := make(chan feedOutput, 16)
-	privEvents := make(chan *leapmuxv1.WorkerPrivateEvent, 16)
-	privErrCh := make(chan error, 1)
+	siblingOut := make(chan feedOutput, 16)
 	var wg sync.WaitGroup
 	defer func() {
 		cancel()
@@ -543,29 +546,30 @@ func TestSharedWorkerChannels_MultiplexesStreamsAndIsolatesRefusal(t *testing.T)
 	assert.Equal(t, "ag-1", initialEv.event.GetStateUpdate().GetAgentState().GetAgentId())
 	require.Equal(t, feedBootstrapComplete, receive(t, ctx, feedOut).kind)
 
-	privSrc := workerPrivateSourceOf(client, "worker-A", channels)
-	wg.Go(func() {
-		privErrCh <- privSrc(ctx, func(evt *leapmuxv1.WorkerPrivateEvent) {
-			privEvents <- evt
-		})
-	})
+	siblingFeed := newWorkerFeed("worker-A", workerFeedSourceWithChannels(client, "worker-A", channels), siblingOut)
+	siblingFeed.start(ctx, &wg)
 
+	require.Equal(t, feedSessionStarted, receive(t, ctx, siblingOut).kind)
 	siblingStream := receive(t, ctx, worker.privateStreams)
 	// Drain bootstrap frames delivered to the sibling stream.
-	_ = receive(t, ctx, privEvents)
-	_ = receive(t, ctx, privEvents)
+	require.Equal(t, feedEvent, receive(t, ctx, siblingOut).kind)
+	require.Equal(t, feedBootstrapComplete, receive(t, ctx, siblingOut).kind)
 
 	siblingStream.sendEvent(tabStatusPrivateEvent("ag-1", &leapmuxv1.TabStatus{Text: "Shared"}))
-	privEv := receive(t, ctx, privEvents)
-	assert.Equal(t, "Shared", privEv.GetStateUpdate().GetTabStatusChanged().GetStatus().GetText())
+	privEv := receive(t, ctx, siblingOut)
+	require.Equal(t, feedEvent, privEv.kind)
+	assert.Equal(t, "Shared", privEv.event.GetStateUpdate().GetTabStatusChanged().GetStatus().GetText())
 	assert.Equal(t, int32(1), hub.opens.Load(), "concurrent Worker streams must share one E2EE channel")
 
 	// Refusing one stream with PermissionDenied must NOT close the shared
 	// channel or disturb the sibling workerFeed.
 	siblingStream.fail <- &leapmuxv1.RpcError{Code: int32(codes.PermissionDenied), Message: "private stream denied"}
-	refusedErr := receive(t, ctx, privErrCh)
-	require.Error(t, refusedErr)
-	assert.Equal(t, cli.CodePermissionDenied, cli.FromError(refusedErr).Code)
+	refused := receive(t, ctx, siblingOut)
+	require.Equal(t, feedRefused, refused.kind)
+	require.Error(t, refused.err)
+	var rpcErr *channelwire.RPCError
+	require.ErrorAs(t, refused.err, &rpcErr)
+	assert.Equal(t, int32(codes.PermissionDenied), rpcErr.Code)
 
 	feedStream.sendEvent(agentTurnEndPrivateEvent("ag-1"))
 	ev := receive(t, ctx, feedOut)

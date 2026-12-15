@@ -48,11 +48,6 @@ type Notification struct {
 	Domains         DomainMask
 	AccountDomains  AccountDomainMask
 	PresenceUpdates map[string]PresenceNotification
-	OriginClientID  string
-	OriginClientSeq uint64
-	// OriginAcks records the maximum observed client_seq per lane-scoped
-	// origin client_id when multiple notifications coalesce into one frame.
-	OriginAcks map[string]uint64
 }
 
 // Clone returns a deep copy safe to hand across goroutine boundaries.
@@ -62,17 +57,11 @@ func (n Notification) Clone() Notification {
 		out.PresenceUpdates = make(map[string]PresenceNotification, len(n.PresenceUpdates))
 		maps.Copy(out.PresenceUpdates, n.PresenceUpdates)
 	}
-	if len(n.OriginAcks) > 0 {
-		out.OriginAcks = make(map[string]uint64, len(n.OriginAcks))
-		maps.Copy(out.OriginAcks, n.OriginAcks)
-	} else if n.OriginClientID != "" && n.OriginClientSeq > 0 {
-		out.OriginAcks = map[string]uint64{n.OriginClientID: n.OriginClientSeq}
-	}
 	return out
 }
 
 // Merge folds other into n in place, keeping the maximum rev, unioned domains,
-// latest presence per workspace, and maximum client_seq per origin client_id.
+// and latest presence per workspace.
 func (n *Notification) Merge(other Notification) {
 	if other.Rev > n.Rev {
 		n.Rev = other.Rev
@@ -90,34 +79,6 @@ func (n *Notification) Merge(other Notification) {
 				n.PresenceUpdates[wsID] = upd
 			}
 		}
-	}
-
-	recordOrigin := func(clientID string, seq uint64) {
-		if clientID == "" || seq == 0 {
-			return
-		}
-		if n.OriginAcks == nil {
-			n.OriginAcks = make(map[string]uint64, 1)
-		}
-		if seq > n.OriginAcks[clientID] {
-			n.OriginAcks[clientID] = seq
-		}
-	}
-
-	if n.OriginClientID != "" && n.OriginClientSeq > 0 {
-		recordOrigin(n.OriginClientID, n.OriginClientSeq)
-	}
-	if other.OriginClientID != "" && other.OriginClientSeq > 0 {
-		recordOrigin(other.OriginClientID, other.OriginClientSeq)
-		if n.OriginClientID == "" || n.OriginClientID == other.OriginClientID {
-			n.OriginClientID = other.OriginClientID
-			if other.OriginClientSeq > n.OriginClientSeq {
-				n.OriginClientSeq = other.OriginClientSeq
-			}
-		}
-	}
-	for cid, seq := range other.OriginAcks {
-		recordOrigin(cid, seq)
 	}
 }
 

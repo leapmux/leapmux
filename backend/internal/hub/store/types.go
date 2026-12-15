@@ -1,8 +1,10 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -1069,6 +1071,21 @@ type UpsertLayoutNodeParams struct {
 	ColRatiosJSON *string
 }
 
+// Validate checks that required IDs are non-empty and any supplied ratio JSON
+// fields contain valid JSON, keeping validation uniform across SQLite,
+// PostgreSQL-family (including CockroachDB and YugabyteDB), and MySQL/TiDB.
+func (p UpsertLayoutNodeParams) Validate() error {
+	if p.NodeID == "" || p.WorkspaceID == "" {
+		return ErrInvalidArgument
+	}
+	for _, raw := range []*string{p.RatiosJSON, p.RowRatiosJSON, p.ColRatiosJSON} {
+		if raw != nil && !json.Valid([]byte(*raw)) {
+			return fmt.Errorf("%w: invalid layout ratios json", ErrInvalidArgument)
+		}
+	}
+	return nil
+}
+
 type UpsertLayoutFloatingWindowParams struct {
 	UserID      userid.UserID
 	WindowID    string
@@ -1079,6 +1096,21 @@ type UpsertLayoutFloatingWindowParams struct {
 	Width       float64
 	Height      float64
 	Opacity     float64
+}
+
+// Validate checks required IDs and rejects non-finite coordinates, dimensions,
+// or opacity values that PostgreSQL DOUBLE PRECISION CHECK constraints alone
+// would otherwise accept (NaN / +Infinity).
+func (p UpsertLayoutFloatingWindowParams) Validate() error {
+	if p.WindowID == "" || p.WorkspaceID == "" || p.RootNodeID == "" {
+		return ErrInvalidArgument
+	}
+	for _, v := range []float64{p.X, p.Y, p.Width, p.Height, p.Opacity} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("%w: non-finite floating window geometry", ErrInvalidArgument)
+		}
+	}
+	return nil
 }
 
 type UpsertLayoutTabParams struct {

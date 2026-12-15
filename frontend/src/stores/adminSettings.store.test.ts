@@ -387,7 +387,7 @@ describe('createAdminSettingsStore AccountStateChanged subscription', () => {
 
     const accountKey = storageAccountId()!
 
-    // Before load: !store.state.loaded gates refetch.
+    // Before load: !store.state.loaded prevents refetch.
     emitAccountStateChanged({ accountKey, domain: AccountStateDomain.ADMIN_SETTINGS })
     await Promise.resolve()
     expect(listSettings).not.toHaveBeenCalled()
@@ -418,7 +418,7 @@ describe('createAdminSettingsStore AccountStateChanged subscription', () => {
     expect(loadSystemInfo).not.toHaveBeenCalled()
     setStorageAccountForTests('admin-user-1')
 
-    // Disabled (!enabled()) gates refetch.
+    // Disabled (!enabled()) prevents refetch.
     setEnabled(false)
     emitAccountStateChanged({ accountKey, domain: AccountStateDomain.ADMIN_SETTINGS })
     await Promise.resolve()

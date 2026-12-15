@@ -170,6 +170,7 @@ func TestEventMapping_EveryWorkerPrivateEventHasADecision(t *testing.T) {
 			tabType string
 		}{
 			"bootstrap_complete": {
+				setup:  func(d *directStream) { clear(d.tabs) },
 				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_BootstrapComplete{BootstrapComplete: &leapmuxv1.WorkerBootstrapComplete{}}},
 			},
 			"worker_identity": {
@@ -520,17 +521,24 @@ func TestEventMapping_AgentEvents(t *testing.T) {
 		assert.Equal(t, "completed", ended[1].State)
 		assert.Equal(t, "canceled", ended[2].State)
 	})
-	t.Run("todos: count changes and zero reset", func(t *testing.T) {
+	t.Run("todos: count, in-progress, and active-task changes plus zero reset", func(t *testing.T) {
 		d := newDirectStream(t)
 		d.agentState(t, &leapmuxv1.AgentStateLevel{TodoTotal: 3, TodoCompleted: 1})
 		d.agentState(t, &leapmuxv1.AgentStateLevel{TodoTotal: 3, TodoCompleted: 1})
+		d.agentState(t, &leapmuxv1.AgentStateLevel{TodoTotal: 3, TodoCompleted: 1, TodoInProgress: 1, TodoCurrent: "Running the tests"})
+		d.agentState(t, &leapmuxv1.AgentStateLevel{TodoTotal: 3, TodoCompleted: 1, TodoInProgress: 1, TodoCurrent: "Running the tests"})
+		d.agentState(t, &leapmuxv1.AgentStateLevel{TodoTotal: 3, TodoCompleted: 1, TodoInProgress: 1, TodoCurrent: "Writing docs"})
 		d.agentState(t, &leapmuxv1.AgentStateLevel{TodoTotal: 0, TodoCompleted: 0})
 		got := d.events(t)
-		require.Len(t, got, 2, "unchanged todo counts print nothing")
+		require.Len(t, got, 4, "unchanged todo summaries print nothing; in_progress and current changes emit")
 		assert.Equal(t, &todoCounts{Total: 3, Completed: 1}, got[0].Todos)
 		assert.Equal(t, "1 of 3 done", got[0].Summary)
-		assert.Equal(t, &todoCounts{}, got[1].Todos, "an empty list prints its zero counts")
-		assert.Equal(t, "0 of 0 done", got[1].Summary)
+		assert.Equal(t, &todoCounts{Total: 3, Completed: 1, InProgress: 1}, got[1].Todos)
+		assert.Equal(t, "1 of 3 done; in progress: Running the tests", got[1].Summary)
+		assert.Equal(t, &todoCounts{Total: 3, Completed: 1, InProgress: 1}, got[2].Todos)
+		assert.Equal(t, "1 of 3 done; in progress: Writing docs", got[2].Summary)
+		assert.Equal(t, &todoCounts{}, got[3].Todos, "an empty list prints its zero counts")
+		assert.Equal(t, "0 of 0 done", got[3].Summary)
 	})
 	t.Run("background tasks: count changes", func(t *testing.T) {
 		d := newDirectStream(t)

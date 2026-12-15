@@ -4,6 +4,11 @@ VALUES (sqlc.arg(user_id), 1)
 ON CONFLICT(user_id) DO UPDATE SET rev = user_sync_heads.rev + 1
 RETURNING rev;
 
+-- name: EnsureUserSyncHead :exec
+INSERT INTO user_sync_heads (user_id, rev)
+VALUES (sqlc.arg(user_id), 0)
+ON CONFLICT(user_id) DO NOTHING;
+
 -- name: GetUserSyncRev :one
 SELECT rev FROM user_sync_heads
 WHERE user_id = sqlc.arg(user_id);
@@ -29,4 +34,9 @@ ORDER BY client_id ASC;
 
 -- name: PruneClientAcksBefore :execresult
 DELETE FROM user_client_acks
-WHERE updated_at < sqlc.arg(before);
+WHERE rowid IN (
+    SELECT a.rowid
+    FROM user_client_acks a
+    WHERE a.updated_at < sqlc.arg(before)
+    LIMIT 1000
+);

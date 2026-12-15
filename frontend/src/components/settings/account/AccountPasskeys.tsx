@@ -2,7 +2,7 @@ import type { Component } from 'solid-js'
 import type { StatusMessage } from '~/components/common/StatusLine'
 import type { PasskeyInfo } from '~/generated/proto/leapmux/v1/user_pb'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createSignal, For, onMount, Show } from 'solid-js'
 import { userClient } from '~/api/clients'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
@@ -22,7 +22,7 @@ import {
   credentialIdFromRegistrationJson,
   loadPasskeys,
 } from '~/lib/passkeyManagement'
-import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { passkeyBlocker } from '~/lib/systemInfo'
 import { passkeyBlockerMessage, passkeyErrorMessage, registerForChallenge, signalAcceptedPasskeys, signalPasskeyRemoved } from '~/lib/webauthn'
 import { warningText } from '~/styles/shared.css'
@@ -142,13 +142,14 @@ export const AccountPasskeys: Component = () => {
 
   onMount(() => {
     void refresh()
-    onCleanup(subscribeAccountStateChanged([AccountStateDomain.CREDENTIALS], (event) => {
-      const accountKey = auth.storageAccount?.() ?? storageAccountId()
-      if (!accountKey || event.accountKey !== accountKey)
-        return
-      void refresh({ preserveSuccess: true })
-      void auth.refreshProfile?.()
-    }))
+    useAccountStateChanged(
+      [AccountStateDomain.CREDENTIALS],
+      () => auth.storageAccount?.() ?? storageAccountId(),
+      () => {
+        void refresh({ preserveSuccess: true })
+        void auth.refreshProfile?.()
+      },
+    )
   })
 
   // A busy dialog is not dismissible; everything else is forceCloseModal.

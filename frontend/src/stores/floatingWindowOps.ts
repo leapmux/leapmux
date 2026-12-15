@@ -59,13 +59,22 @@ export function emitRemoveFloatingWindow(
   }, undefined as void)
 }
 
-export function emitUpdatePosition(bridge: LayoutBridge, windowId: string, x: number, y: number): void {
+function emitUpdateFloatingWindow(
+  bridge: LayoutBridge,
+  windowId: string,
+  coalescePrefix: string,
+  patch: { x?: number, y?: number, width?: number, height?: number, opacity?: number },
+): void {
   bridge.enqueue(create(LayoutCommandSchema, {
     kind: {
       case: 'updateFloatingWindow',
-      value: create(UpdateFloatingWindowCommandSchema, { windowId, x, y }),
+      value: create(UpdateFloatingWindowCommandSchema, { windowId, ...patch }),
     },
-  }), { coalesceKey: `fw-pos:${windowId}` })
+  }), { coalesceKey: `${coalescePrefix}:${windowId}` })
+}
+
+export function emitUpdatePosition(bridge: LayoutBridge, windowId: string, x: number, y: number): void {
+  emitUpdateFloatingWindow(bridge, windowId, 'fw-pos', { x, y })
 }
 
 export function emitUpdateGeometry(
@@ -76,21 +85,11 @@ export function emitUpdateGeometry(
   width: number,
   height: number,
 ): void {
-  bridge.enqueue(create(LayoutCommandSchema, {
-    kind: {
-      case: 'updateFloatingWindow',
-      value: create(UpdateFloatingWindowCommandSchema, { windowId, x, y, width, height }),
-    },
-  }), { coalesceKey: `fw-geom:${windowId}` })
+  emitUpdateFloatingWindow(bridge, windowId, 'fw-geom', { x, y, width, height })
 }
 
 export function emitUpdateOpacity(bridge: LayoutBridge, windowId: string, opacity: number): void {
-  bridge.enqueue(create(LayoutCommandSchema, {
-    kind: {
-      case: 'updateFloatingWindow',
-      value: create(UpdateFloatingWindowCommandSchema, { windowId, opacity }),
-    },
-  }), { coalesceKey: `fw-opacity:${windowId}` })
+  emitUpdateFloatingWindow(bridge, windowId, 'fw-opacity', { opacity })
 }
 
 export function emitFwReplaceGridWithLeaf(bridge: LayoutBridge, gridId: string, drafts?: DraftTabStore): string | null {

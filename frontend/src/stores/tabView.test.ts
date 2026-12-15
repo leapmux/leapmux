@@ -1369,7 +1369,7 @@ describe('tabView', () => {
           }))
           expect(view.getById(TabType.AGENT, 'a1'), 'a live non-leaf owns no tabs').toBeUndefined()
 
-          // Now the hub removes `moved` entirely. Its tile id names nothing this
+          // Now the hub removes `moved` entirely. Its tile id identifies nothing this
           // client knows -- the shape that normally triggers the hold.
           removeNode(harness, moved)
 

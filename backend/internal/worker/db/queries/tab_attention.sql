@@ -73,6 +73,11 @@ ORDER BY tab_type, tab_id;
 DELETE FROM tab_attention
 WHERE tab_id = sqlc.arg(tab_id) AND tab_type = sqlc.arg(tab_type);
 
+-- name: DeleteTabAttentionReturning :one
+DELETE FROM tab_attention
+WHERE tab_id = sqlc.arg(tab_id) AND tab_type = sqlc.arg(tab_type)
+RETURNING tab_id, tab_type, attention_seq, ack_seq, attention_kind, exit_code, occurred_at, updated_at;
+
 -- name: DeleteClosedTabAttention :exec
 DELETE FROM tab_attention
 WHERE (tab_type = sqlc.arg(agent_tab_type)

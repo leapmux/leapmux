@@ -4,6 +4,12 @@ VALUES (sqlc.arg(user_id), 1)
 ON CONFLICT (user_id) DO UPDATE SET rev = user_sync_heads.rev + 1
 RETURNING rev;
 
+-- name: EnsureAndLockUserSyncRev :one
+INSERT INTO user_sync_heads (user_id, rev)
+VALUES (sqlc.arg(user_id), 0)
+ON CONFLICT (user_id) DO UPDATE SET rev = user_sync_heads.rev
+RETURNING rev;
+
 -- name: GetUserSyncRev :one
 SELECT rev FROM user_sync_heads
 WHERE user_id = sqlc.arg(user_id);
@@ -28,5 +34,14 @@ WHERE user_id = sqlc.arg(user_id)
 ORDER BY client_id ASC;
 
 -- name: PruneClientAcksBefore :execresult
-DELETE FROM user_client_acks
-WHERE updated_at < sqlc.arg(before);
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
+WITH to_delete AS (
+    SELECT a.user_id, a.client_id
+    FROM user_client_acks a
+    WHERE a.updated_at < sqlc.arg(before)
+    LIMIT 1000
+)
+DELETE FROM user_client_acks t
+USING to_delete d
+WHERE t.user_id = d.user_id
+  AND t.client_id = d.client_id;

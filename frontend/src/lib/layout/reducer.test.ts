@@ -897,4 +897,138 @@ describe('applyLayoutCommand', () => {
     }))!
     expect(state.workspaces['ws-1']?.pins).toEqual([])
   })
+
+  it('rejects mismatched split ratios, duplicate grid cells in rewrite, and closing a direct grid child', () => {
+    const splitState = applyLayoutCommand(baseState(), create(LayoutCommandSchema, {
+      kind: {
+        case: 'splitTile',
+        value: create(SplitTileCommandSchema, {
+          tileId: 'root-1',
+          direction: SplitDirection.HORIZONTAL,
+          childAId: 'a',
+          childBId: 'b',
+        }),
+      },
+    }))!
+
+    // 3 ratios on a 2-child split must be rejected (no-op).
+    const badRatios = applyLayoutCommand(splitState, create(LayoutCommandSchema, {
+      kind: {
+        case: 'updateSplitRatios',
+        value: create(UpdateSplitRatiosCommandSchema, {
+          nodeId: 'root-1',
+          ratios: [0.2, 0.3, 0.5],
+        }),
+      },
+    }))!
+    expect(badRatios).toBe(splitState)
+
+    // Rewrite with mismatched split ratio count must be rejected.
+    const initial = baseState()
+    const badRewriteSplit = applyLayoutCommand(initial, create(LayoutCommandSchema, {
+      kind: {
+        case: 'rewriteWorkspaceLayout',
+        value: create(RewriteWorkspaceLayoutCommandSchema, {
+          workspaceId: 'ws-1',
+          nodes: [
+            create(LayoutNodeRecordSchema, {
+              nodeId: 'root-1',
+              workspaceId: 'ws-1',
+              kind: NodeKind.SPLIT,
+              direction: SplitDirection.HORIZONTAL,
+              ratios: [0.2, 0.3, 0.5],
+            }),
+            create(LayoutNodeRecordSchema, {
+              nodeId: 'a',
+              workspaceId: 'ws-1',
+              kind: NodeKind.LEAF,
+              parentId: 'root-1',
+              position: 'a',
+            }),
+            create(LayoutNodeRecordSchema, {
+              nodeId: 'b',
+              workspaceId: 'ws-1',
+              kind: NodeKind.LEAF,
+              parentId: 'root-1',
+              position: 'b',
+            }),
+          ],
+          tabPlacements: [
+            create(TabPlacementTargetSchema, {
+              tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 't-1' }),
+              tileId: 'a',
+              position: 'n',
+            }),
+          ],
+        }),
+      },
+    }))!
+    expect(badRewriteSplit).toBe(initial)
+
+    // Rewrite with duplicate grid cell position "0,0" must be rejected.
+    const badRewriteGrid = applyLayoutCommand(initial, create(LayoutCommandSchema, {
+      kind: {
+        case: 'rewriteWorkspaceLayout',
+        value: create(RewriteWorkspaceLayoutCommandSchema, {
+          workspaceId: 'ws-1',
+          nodes: [
+            create(LayoutNodeRecordSchema, {
+              nodeId: 'root-1',
+              workspaceId: 'ws-1',
+              kind: NodeKind.GRID,
+              gridRows: 1,
+              gridCols: 2,
+              rowRatios: [1],
+              colRatios: [0.5, 0.5],
+            }),
+            create(LayoutNodeRecordSchema, {
+              nodeId: 'g-a',
+              workspaceId: 'ws-1',
+              kind: NodeKind.LEAF,
+              parentId: 'root-1',
+              position: '0,0',
+            }),
+            create(LayoutNodeRecordSchema, {
+              nodeId: 'g-b',
+              workspaceId: 'ws-1',
+              kind: NodeKind.LEAF,
+              parentId: 'root-1',
+              position: '0,0',
+            }),
+          ],
+          tabPlacements: [
+            create(TabPlacementTargetSchema, {
+              tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 't-1' }),
+              tileId: 'g-a',
+              position: 'n',
+            }),
+          ],
+        }),
+      },
+    }))!
+    expect(badRewriteGrid).toBe(initial)
+
+    // Closing a direct child of NODE_KIND_GRID must be rejected.
+    const gridState = applyLayoutCommand(baseState(), create(LayoutCommandSchema, {
+      kind: {
+        case: 'makeGrid',
+        value: create(MakeGridCommandSchema, {
+          tileId: 'root-1',
+          rows: 1,
+          cols: 2,
+          cells: [
+            create(GridCellSeedSchema, { nodeId: 'c-0', position: '0,0' }),
+            create(GridCellSeedSchema, { nodeId: 'c-1', position: '0,1' }),
+          ],
+        }),
+      },
+    }))!
+    const badGridClose = applyLayoutCommand(gridState, create(LayoutCommandSchema, {
+      kind: {
+        case: 'closeTile',
+        value: create(CloseTileCommandSchema, { tileId: 'c-0' }),
+      },
+    }))!
+    expect(badGridClose).toBe(gridState)
+  })
 })

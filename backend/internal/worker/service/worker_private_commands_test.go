@@ -102,11 +102,18 @@ func (l *privateEventLog) waitForSentinel(t *testing.T, svc *Service) []*leapmux
 	const sentinelTabID = "sentinel"
 	svc.PrivateEvents.PublishTabRevealCommand(userid.MustNew("user-1"), leapmuxv1.TabType_TAB_TYPE_AGENT, sentinelTabID)
 	var events []*leapmuxv1.WorkerPrivateEvent
+	sentinelIdx := -1
 	require.Eventually(t, func() bool {
 		events = l.events(t)
-		return len(events) > 0 && events[len(events)-1].GetCommand().GetTabRevealCommand().GetTabId() == sentinelTabID
+		for i, evt := range events {
+			if evt.GetCommand().GetTabRevealCommand().GetTabId() == sentinelTabID {
+				sentinelIdx = i
+				return true
+			}
+		}
+		return false
 	}, 30*time.Second, 5*time.Millisecond, "the sentinel must arrive")
-	return events[:len(events)-1]
+	return events[:sentinelIdx]
 }
 
 // dispatchFromTab dispatches as the worker's owner through the control token

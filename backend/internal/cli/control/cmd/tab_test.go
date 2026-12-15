@@ -198,6 +198,7 @@ func TestFirstLiveLeaf_DescendsIntoSplits(t *testing.T) {
 // TestFirstLiveLeaf_SkipsEmptySplitSubtree pins that a split branch with no
 // leaves is skipped in DFS order so the first reachable leaf wins.
 func TestFirstLiveLeaf_SkipsEmptySplitSubtree(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		splitNode("root-1", "", "").
@@ -406,6 +407,7 @@ func TestResolvePositionSpec_BeforeRejectsMissingRef(t *testing.T) {
 // TestResolvePositionSpec_BeforeRejectsUnplacedRef pins that a ref tab
 // with no tile placement is rejected rather than landing at an empty tile.
 func TestResolvePositionSpec_BeforeRejectsUnplacedRef(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "").
@@ -1114,6 +1116,7 @@ func TestDispatchWorkerClose_SendsEveryTabTypeThroughCloseTab(t *testing.T) {
 // subagent view rooted on it in one CloseTabsCommand, without touching
 // unrelated tabs or unopened subagents absent from the layout snapshot.
 func TestCloseTabsCommand_RetiresRootAndNativeSubagentViewsTogether(t *testing.T) {
+	t.Parallel()
 	b := newStateBuilder().
 		workspace("ws-1", "tile-1").
 		leafNode("tile-1", "", "m").
@@ -1122,7 +1125,7 @@ func TestCloseTabsCommand_RetiresRootAndNativeSubagentViewsTogether(t *testing.T
 		nativeTabOnWorker("grandchild-1", "root-1", "tile-1", "worker-A").
 		tabOnWorker("unrelated-1", "tile-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
 
-	topology := freezeTabClose(b.indexed(), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "root-1"}}, false)
+	topology := freezeTabClose(b.indexed(), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "root-1"}})
 	cmd := topology.closeTabsCommand()
 	closeTabs := cmd.GetCloseTabs()
 	require.NotNil(t, closeTabs)
@@ -1144,12 +1147,13 @@ func TestCloseTabsCommand_RetiresRootAndNativeSubagentViewsTogether(t *testing.T
 // A tab with no subagents closes with just that single tab, keeping its own
 // TabType (e.g. TERMINAL).
 func TestCloseTabsCommand_PreservesTabTypeWhenNoSubagents(t *testing.T) {
+	t.Parallel()
 	b := newStateBuilder().
 		workspace("ws-1", "tile-1").
 		leafNode("tile-1", "", "m").
 		tabOnWorker("t-1", "tile-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 
-	topology := freezeTabClose(b.indexed(), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: "t-1"}}, false)
+	topology := freezeTabClose(b.indexed(), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: "t-1"}})
 	cmd := topology.closeTabsCommand()
 	closeTabs := cmd.GetCloseTabs()
 	require.NotNil(t, closeTabs)
@@ -1163,8 +1167,9 @@ func TestCloseTabsCommand_PreservesTabTypeWhenNoSubagents(t *testing.T) {
 
 // An empty selection produces an empty topology and an empty CloseTabsCommand.
 func TestFreezeTabClose_EmptySelectionProducesEmptyCommand(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().workspace("ws-1", "tile-1").leafNode("tile-1", "", "m").indexed()
-	topology := freezeTabClose(state, nil, false)
+	topology := freezeTabClose(state, nil)
 	assert.Empty(t, topology.all())
 	assert.Empty(t, topology.closeTabsCommand().GetCloseTabs().GetTabs())
 }

@@ -213,7 +213,8 @@ func TestPinReservation(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, liveResp.GetRetiredPinIds())
 
-	// Attach succeeds; idempotent replay succeeds; delegated replay rejected; new key with same pin rejected.
+	// Attach succeeds, idempotent replay with the same key succeeds, and a new
+	// key reusing the consumed pin is rejected.
 	attachKey := id.Generate()
 	require.NotNil(t, exec(principal, attachKey, addCmd(ws, worker.ID, pin)).GetCommitted())
 	require.NotNil(t, exec(principal, attachKey, addCmd(ws, worker.ID, pin)).GetCommitted())

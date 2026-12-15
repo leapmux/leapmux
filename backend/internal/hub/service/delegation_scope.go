@@ -27,16 +27,16 @@ func workerScopePredicate(scope auth.DelegationWorkerScope) func(string) bool {
 	return scope.Allows
 }
 
-// submitWorkerBound is the ONE function that answers "may this caller reference
+// submitWorkerBound is the ONE function that answers "may this caller target
 // this worker" for LayoutService.ExecuteLayoutCommands, and it composes BOTH limits.
 //
 // ExecuteLayoutCommands is one procedure that mutates the layout tables, so
 // workspace:write is the honest method scope. What a scope can still narrow is
-// any command referencing a MACHINE (tab close, reparent, checkout pin), and
+// any command targeting a MACHINE (tab close, reparent, checkout pin), and
 // two separate rules limit it:
 //
 //   - the delegation limit, which stops a bearer minted by worker A from
-//     referencing worker B, and
+//     targeting worker B, and
 //   - worker:read, without which an app was never granted the right to reach
 //     a machine at all.
 //

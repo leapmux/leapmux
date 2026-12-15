@@ -81,6 +81,7 @@ func TestMaxConnectRequestBytes_CapsInboundRequestBodies(t *testing.T) {
 // TestMaxConnectRequestBytes_TracksMaxMessageSize pins that the inbound Connect
 // request cap tracks contracts.MaxMessageSize.
 func TestMaxConnectRequestBytes_TracksMaxMessageSize(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, contracts.MaxMessageSize, maxConnectRequestBytes,
 		"the inbound cap tracks contracts.MaxMessageSize; see maxConnectRequestBytes")
 	assert.Greater(t, maxConnectRequestBytes, 1<<20,

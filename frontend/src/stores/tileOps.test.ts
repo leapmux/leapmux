@@ -21,7 +21,6 @@ import {
   buildCloseFloatingWindowCommand,
   buildCloseTileCommand,
   buildReplaceGridWithLeafCommand,
-  buildSwapTilesCommand,
   computeTileClosePromotions,
 } from './tileOps'
 
@@ -282,7 +281,7 @@ describe('buildReplaceGridWithLeafCommand', () => {
   })
 })
 
-describe('buildCloseFloatingWindowCommand & buildSwapTilesCommand', () => {
+describe('buildCloseFloatingWindowCommand', () => {
   it('closes a floating window and removes its nodes and tabs', () => {
     let state = seedWorkspaceWithTab('user-1', 'w1', 'root')
     state = applyLayoutCommand(state, create(LayoutCommandSchema, {
@@ -304,14 +303,5 @@ describe('buildCloseFloatingWindowCommand & buildSwapTilesCommand', () => {
     state = applyLayoutCommand(state, cmd)
     expect(state.floatingWindows.fw1).toBeUndefined()
     expect(state.nodes['fw-leaf']).toBeUndefined()
-  })
-
-  it('builds a SwapTilesCommand', () => {
-    const cmd = buildSwapTilesCommand('a', 'b')
-    expect(cmd.kind.case).toBe('swapTiles')
-    if (cmd.kind.case === 'swapTiles') {
-      expect(cmd.kind.value.tileAId).toBe('a')
-      expect(cmd.kind.value.tileBId).toBe('b')
-    }
   })
 })

@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"log/slog"
 
 	"connectrpc.com/connect/v2"
 
@@ -61,51 +60,62 @@ func (s *WorkerConnectorService) DeregisterSelf(
 	// A retained deleted row confirms the commit. The prior call may have
 	// stopped before its effects, so complete those before local cleanup.
 	if worker.DeletedAt != nil {
-		return s.completeSelfDeregistration(ctx, worker)
+		var rev uint64
+		if owner, ok := s.ownerOfWorker(worker); ok {
+			if curRev, revErr := s.store.UserSync().GetRev(ctx, owner); revErr == nil {
+				rev = curRev
+			}
+		}
+		s.deregisterEffects.ApplyWithRev(ctx, worker.ID, worker.RegisteredBy, rev)
+		return &leapmuxv1.DeregisterSelfResponse{}, nil
 	}
 
 	// Complete deletion inside the user's transaction, fencing the same
-	// admission races every other removal fences.
+	// admission races every other removal fences while preserving strict
+	// user_sync_heads -> users lock order.
 	owner, ownerOK := s.ownerOfWorker(worker)
 	if !ownerOK {
 		return nil, wrappedConnectError(connect.CodeInternal,
 			errors.New("the worker row identifies an unusable owner"))
 	}
-	if err := s.store.RunInUserAuthTransaction(ctx, owner, func(tx store.Store) error {
-		// Re-read under the owner's lock: a concurrent deregistration or
-		// deletion must not be double-counted or outrun.
-		fresh, freshErr := tx.Workers().GetByAuthTokenHashIncludeDeleted(ctx, digest)
-		if freshErr != nil {
-			return freshErr
+	var rev uint64
+	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		curRev, err := tx.UserSync().EnsureAndLockRev(ctx, owner)
+		if err != nil {
+			return err
 		}
-		if fresh.DeletedAt != nil {
+		rev = curRev
+		return tx.RunInUserAuthTransaction(ctx, owner, func(tx store.Store) error {
+			// Re-read under the owner's lock: a concurrent deregistration or
+			// deletion must not be double-counted or outrun.
+			fresh, freshErr := tx.Workers().GetByAuthTokenHashIncludeDeleted(ctx, digest)
+			if freshErr != nil {
+				return freshErr
+			}
+			if fresh.DeletedAt != nil {
+				return nil
+			}
+			if fresh.AutoRegistered {
+				return connect.Errorf(connect.CodeFailedPrecondition,
+					"the bundled local worker cannot deregister itself; use its own launcher")
+			}
+			if err := tx.Workers().MarkDeleted(ctx, fresh.ID); err != nil {
+				return err
+			}
+			nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, owner)
+			if err != nil {
+				return err
+			}
+			rev = nextRev
 			return nil
-		}
-		if fresh.AutoRegistered {
-			return connect.Errorf(connect.CodeFailedPrecondition,
-				"the bundled local worker cannot deregister itself; use its own launcher")
-		}
-		return tx.Workers().MarkDeleted(ctx, fresh.ID)
+		})
 	}); err != nil {
 		// A transaction callback may run more than once; publish only the
 		// final verdict.
 		return nil, err
 	}
 
-	var rev uint64
-	if nextRev, revErr := s.store.UserSync().EnsureAndBumpRev(ctx, owner); revErr != nil {
-		slog.Warn("bump user sync rev after worker self-deregister", "user_id", worker.RegisteredBy, "error", revErr)
-	} else {
-		rev = nextRev
-	}
 	s.deregisterEffects.ApplyWithRev(ctx, worker.ID, worker.RegisteredBy, rev)
-	return &leapmuxv1.DeregisterSelfResponse{}, nil
-}
-
-// completeSelfDeregistration runs effects after the commit, including retries
-// whose deletion committed before a previous Hub stopped.
-func (s *WorkerConnectorService) completeSelfDeregistration(ctx context.Context, worker *store.Worker) (*leapmuxv1.DeregisterSelfResponse, error) {
-	s.deregisterEffects.Apply(ctx, worker.ID, worker.RegisteredBy)
 	return &leapmuxv1.DeregisterSelfResponse{}, nil
 }
 

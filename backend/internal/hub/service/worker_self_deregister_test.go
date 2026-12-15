@@ -47,17 +47,38 @@ func registerSelfDeregisterableWorker(t *testing.T, env *regKeyEnv, ctx context.
 	return key, resp.GetAuthToken()
 }
 
+type workerNotificationBroadcaster struct {
+	notifications chan<- string
+}
+
+func (workerNotificationBroadcaster) Subscribe(context.Context, userid.UserID, bool) (<-chan syncbus.Notification, func()) {
+	return nil, func() {}
+}
+
+func (b workerNotificationBroadcaster) Publish(userID userid.UserID, note syncbus.Notification) {
+	if note.Domains&syncbus.DomainWorkers != 0 {
+		b.notifications <- userID.String()
+	}
+}
+
+func (workerNotificationBroadcaster) PublishPresence(userid.UserID, syncbus.PresenceNotification) {}
+func (workerNotificationBroadcaster) PublishAdmins(syncbus.Notification)                          {}
+func (workerNotificationBroadcaster) PublishAll(syncbus.Notification)                             {}
+func (workerNotificationBroadcaster) Close()                                                      {}
+
 func TestSelfDeregisterRepairsEffectsAfterCommittedDeletion(t *testing.T) {
 	t.Parallel()
 	notifications := make(chan string, 2)
 	env := newRegKeyEnv(t, testConfig(), seedSMTP, regKeyEnvOptions{deregisterEffects: func(*notifier.Notifier, syncbus.SyncBroadcaster) *service.WorkerDeregisterEffects {
-		return service.NewWorkerDeregisterEffects(nil, nil, func(userID string) { notifications <- userID })
+		return service.NewWorkerDeregisterEffects(nil, nil, workerNotificationBroadcaster{notifications: notifications})
 	}})
 	ctx := context.Background()
 	_, token := registerSelfDeregisterableWorker(t, env, ctx)
 	worker, err := env.store.Workers().GetByAuthTokenHashIncludeDeleted(ctx, hubtestutil.TestSecretHasher().Hash(token))
 	require.NoError(t, err)
 	owner := userid.MustNew(worker.RegisteredBy)
+	revBefore, err := env.store.UserSync().GetRev(ctx, owner)
+	require.NoError(t, err)
 	// Commit the same deletion as the handler, without running effects. This
 	// represents a Hub exit between the commit and the first effect.
 	require.NoError(t, env.store.RunInUserAuthTransaction(ctx, owner, func(tx store.Store) error {
@@ -72,8 +93,27 @@ func TestSelfDeregisterRepairsEffectsAfterCommittedDeletion(t *testing.T) {
 			t.Fatal("a successful deletion retry must complete the post-commit effects")
 		}
 	}
+	revAfter, err := env.store.UserSync().GetRev(ctx, owner)
+	require.NoError(t, err)
+	assert.Equal(t, revBefore, revAfter, "retrying an already-deleted worker must not bump user_sync rev")
 	_, err = auth.AuthenticateWorkerBearer(ctx, env.store, hubtestutil.TestSecretHasher(), "Bearer "+token)
 	require.ErrorIs(t, err, auth.ErrWorkerDeleted)
+}
+
+func TestSelfDeregisterBumpsUserSyncRev(t *testing.T) {
+	t.Parallel()
+	env := newRegKeyEnv(t, testConfig(), seedSMTP, regKeyEnvOptions{})
+	ctx := context.Background()
+	_, token := registerSelfDeregisterableWorker(t, env, ctx)
+	worker, err := env.store.Workers().GetByAuthTokenHashIncludeDeleted(ctx, hubtestutil.TestSecretHasher().Hash(token))
+	require.NoError(t, err)
+	owner := userid.MustNew(worker.RegisteredBy)
+	revBefore, err := env.store.UserSync().GetRev(ctx, owner)
+	require.NoError(t, err)
+	require.NoError(t, env.deregisterSelfCall(t, ctx, token))
+	revAfter, err := env.store.UserSync().GetRev(ctx, owner)
+	require.NoError(t, err)
+	assert.Greater(t, revAfter, revBefore, "first self-deregister must bump user_sync rev atomically with deletion")
 }
 
 func TestSelfDeregisterFencesDelayedAdmission(t *testing.T) {

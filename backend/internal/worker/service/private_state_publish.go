@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
-	"math"
 	"strings"
 	"sync"
 
@@ -19,11 +17,10 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
-	"github.com/leapmux/leapmux/internal/worker/todoevents"
+	"github.com/leapmux/leapmux/util/validate"
 )
 
 const (
-	maxPrivateClientIDBytes       = 255
 	maxInlineControlPayloadBytes  = 64 * 1024
 	defaultPeerControlOriginLabel = "cli"
 	privateSnapshotBatchSize      = 500
@@ -35,23 +32,11 @@ type terminalLiveSignal struct {
 }
 
 func validatePrivateClientID(clientID string) error {
-	if len(clientID) > maxPrivateClientIDBytes {
-		return fmt.Errorf("client_id exceeds %d bytes", maxPrivateClientIDBytes)
-	}
-	if strings.ContainsRune(clientID, '\x00') {
-		return errors.New("client_id must not contain NUL bytes")
-	}
-	return nil
+	return validate.SyncClientID(clientID)
 }
 
 func validatePrivateClientMeta(clientID string, clientSeq uint64) error {
-	if err := validatePrivateClientID(clientID); err != nil {
-		return err
-	}
-	if clientSeq > math.MaxInt64 {
-		return errors.New("client_seq exceeds int64 range")
-	}
-	return nil
+	return validate.SyncClientMeta(clientID, clientSeq)
 }
 
 // registerActiveControlDelivery records an in-flight control delivery in RAM
@@ -133,21 +118,23 @@ func (svc *Service) terminalLiveSignalOf(terminalID string) terminalLiveSignal {
 	return cur
 }
 
-// buildAgentControlRequestWithOrigin constructs one AgentControlRequest proto,
-// stamping origin_client_id only when the request is PENDING and its deliveryID
-// is actively tracked in RAM. When capInlinePayload is true, payloads larger
-// than 64 KiB are omitted inline with payload_truncated=true while always
-// populating the parsed ControlPrompt from the full payload.
-func (svc *Service) buildAgentControlRequestWithOrigin(
+// assembleAgentControlRequest builds one AgentControlRequest proto from a
+// resolved response state and optional origin client ID. When capInlinePayload
+// is true, payloads larger than 64 KiB are omitted inline with
+// payload_truncated=true while always populating ControlPrompt from the full
+// payload.
+func assembleAgentControlRequest(
+	queries *db.Queries,
 	plugin agent.Provider,
 	agentID string,
 	provider leapmuxv1.AgentProvider,
 	request agent.ControlRequest,
 	claimToken string,
+	state leapmuxv1.ControlResponseState,
+	originClientID string,
 	capInlinePayload bool,
-) (*leapmuxv1.AgentControlRequest, error) {
-	state, originClientID, stateErr := svc.controlResponseStateAndOrigin(bgCtx(), agentID, request.RequestID, claimToken)
-	prompt := controlRequestPrompt(svc.Output.queries, plugin, agentID, request)
+) *leapmuxv1.AgentControlRequest {
+	prompt := controlRequestPrompt(queries, plugin, agentID, request)
 	payload := request.Payload
 	truncated := false
 	if capInlinePayload && len(payload) > maxInlineControlPayloadBytes {
@@ -166,38 +153,98 @@ func (svc *Service) buildAgentControlRequestWithOrigin(
 		NonBlocking:      request.NonBlocking,
 		OriginClientId:   originClientID,
 		PayloadTruncated: truncated,
-	}, stateErr
+	}
 }
 
-func (svc *Service) controlResponseStateAndOrigin(
+// buildAgentControlRequestWithOrigin constructs one AgentControlRequest proto,
+// stamping origin_client_id only when the request is PENDING and its deliveryID
+// is actively tracked in RAM.
+func (svc *Service) buildAgentControlRequestWithOrigin(
 	ctx context.Context,
-	agentID, requestID, claimToken string,
-) (leapmuxv1.ControlResponseState, string, error) {
-	answer, err := svc.Queries.GetControlResponseAnswer(ctx, db.GetControlResponseAnswerParams{
-		AgentID: agentID, RequestID: requestID, ClaimToken: claimToken,
-	})
-	if err == nil {
-		state, convErr := controlDeliveryResponseState(answer.State)
-		if convErr != nil {
-			return state, "", convErr
+	plugin agent.Provider,
+	agentID string,
+	provider leapmuxv1.AgentProvider,
+	request agent.ControlRequest,
+	claimToken string,
+	capInlinePayload bool,
+) (*leapmuxv1.AgentControlRequest, error) {
+	state, deliveryID, stateErr := controlResponseStateWithDeliveryForQueries(ctx, &svc.Output.controls, svc.Queries, agentID, request.RequestID, claimToken)
+	var originClientID string
+	if deliveryID != "" {
+		originClientID, _ = svc.activeControlDeliveryOrigin(deliveryID)
+	}
+	return assembleAgentControlRequest(svc.Output.queries, plugin, agentID, provider, request, claimToken, state, originClientID, capInlinePayload), stateErr
+}
+
+type todoCountSummary struct {
+	total      int32
+	completed  int32
+	inProgress int32
+	current    string
+}
+
+type agentControlSnapshotKey struct {
+	agentID    string
+	requestID  string
+	claimToken string
+}
+
+// buildAgentControlsFromPreloaded builds the active control list for one agent
+// from pre-batched SQLite rows so bulk snapshots avoid N+1 queries.
+func (svc *Service) buildAgentControlsFromPreloaded(
+	agentID string,
+	provider leapmuxv1.AgentProvider,
+	rows []storedControlRequest,
+	awaitingAnswers []db.ControlResponseAnswer,
+	answersByKey map[agentControlSnapshotKey]db.ControlResponseAnswer,
+	capInlinePayload bool,
+) []*leapmuxv1.AgentControlRequest {
+	if len(rows) == 0 && len(awaitingAnswers) == 0 {
+		return nil
+	}
+	plugin := svc.Agents.Registry().Plugin(provider)
+	seen := make(map[controlRequestInstance]struct{}, len(rows)+len(awaitingAnswers))
+	out := make([]*leapmuxv1.AgentControlRequest, 0, len(rows)+len(awaitingAnswers))
+
+	resolvePreloadedState := func(requestID, claimToken string, inLiveRows bool) (leapmuxv1.ControlResponseState, string) {
+		if ans, ok := answersByKey[agentControlSnapshotKey{agentID: agentID, requestID: requestID, claimToken: claimToken}]; ok {
+			state, convErr := controlDeliveryResponseState(ans.State)
+			if convErr != nil {
+				slog.Warn("control state conversion failed while building snapshot controls", "agent_id", agentID, "request_id", requestID, "error", convErr)
+				return state, ""
+			}
+			var origin string
+			if ans.State == storedStatePending {
+				origin, _ = svc.activeControlDeliveryOrigin(ans.DeliveryID)
+			}
+			return state, origin
 		}
-		var origin string
-		if answer.State == storedStatePending {
-			origin, _ = svc.activeControlDeliveryOrigin(answer.DeliveryID)
+		if inLiveRows {
+			return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY, ""
 		}
-		return state, origin, nil
+		return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED, ""
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNSPECIFIED, "", err
+
+	for _, row := range rows {
+		seen[controlRequestInstance{RequestID: row.RequestID, ClaimToken: row.ClaimToken}] = struct{}{}
+		state, origin := resolvePreloadedState(row.RequestID, row.ClaimToken, true)
+		out = append(out, assembleAgentControlRequest(svc.Output.queries, plugin, agentID, provider, row.controlRequest(), row.ClaimToken, state, origin, capInlinePayload))
 	}
-	request, found, lookupErr := svc.Output.controls.lookup(ctx, svc.Queries, agentID, requestID)
-	if lookupErr != nil {
-		return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNSPECIFIED, "", lookupErr
+	for _, answer := range awaitingAnswers {
+		key := controlRequestInstance{RequestID: answer.RequestID, ClaimToken: answer.ClaimToken}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		ansPlugin := svc.Agents.Registry().Plugin(answer.AgentProvider)
+		state, origin := resolvePreloadedState(answer.RequestID, answer.ClaimToken, false)
+		out = append(out, assembleAgentControlRequest(
+			svc.Output.queries, ansPlugin, agentID, answer.AgentProvider,
+			storedControlFromAnswer(answer).controlRequest(),
+			answer.ClaimToken, state, origin, capInlinePayload,
+		))
 	}
-	if !found || request.ClaimToken != claimToken {
-		return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED, "", nil
-	}
-	return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY, "", nil
+	return out
 }
 
 // buildAgentControlsList builds the active control list for one agent by
@@ -219,7 +266,7 @@ func (svc *Service) buildAgentControlsList(
 	out := make([]*leapmuxv1.AgentControlRequest, 0, len(rows))
 	for _, row := range rows {
 		seen[controlRequestInstance{RequestID: row.RequestID, ClaimToken: row.ClaimToken}] = struct{}{}
-		item, stateErr := svc.buildAgentControlRequestWithOrigin(plugin, agentID, provider, row.controlRequest(), row.ClaimToken, capInlinePayload)
+		item, stateErr := svc.buildAgentControlRequestWithOrigin(ctx, plugin, agentID, provider, row.controlRequest(), row.ClaimToken, capInlinePayload)
 		if stateErr != nil {
 			slog.Warn("control state read failed while building agent controls", "agent_id", agentID, "request_id", row.RequestID, "error", stateErr)
 		}
@@ -240,7 +287,7 @@ func (svc *Service) buildAgentControlsList(
 		seen[key] = struct{}{}
 		ansPlugin := svc.Agents.Registry().Plugin(answer.AgentProvider)
 		item, stateErr := svc.buildAgentControlRequestWithOrigin(
-			ansPlugin, agentID, answer.AgentProvider,
+			ctx, ansPlugin, agentID, answer.AgentProvider,
 			storedControlFromAnswer(answer).controlRequest(),
 			answer.ClaimToken,
 			capInlinePayload,
@@ -287,7 +334,42 @@ func (svc *Service) publishAgentControls(ctx context.Context, agentID string) {
 	svc.PrivateEvents.PublishAgentControls(owner, agentID, controls)
 }
 
-func (svc *Service) agentStateLevel(ctx context.Context, a *db.Agent, rootCache map[string]*db.Agent) *leapmuxv1.AgentStateLevel {
+// optionValuesForAgent returns the compact map of active option values for a
+// from its persisted DB columns and static provider defaults, without sampling
+// a live provider catalog (live sampling is owned by OptionGroupsChanged).
+func (svc *Service) optionValuesForAgent(a *db.Agent) map[string]string {
+	current := parseOptions(a.Options)
+	if a.OptionGroups != "" {
+		for _, group := range parseOptionGroups(a.OptionGroups) {
+			if group == nil || group.GetId() == "" || group.GetCurrentValue() == "" {
+				continue
+			}
+			if _, present := current[group.GetId()]; !present {
+				current[group.GetId()] = group.GetCurrentValue()
+			}
+		}
+	}
+	if !a.ParentAgentID.Valid && svc.Agents != nil {
+		current = resolveProviderDefaults(svc.Agents.Registry(), current, a.AgentProvider)
+	}
+	for k, v := range current {
+		if v == "" {
+			delete(current, k)
+		}
+	}
+	if len(current) == 0 {
+		return nil
+	}
+	return current
+}
+
+func (svc *Service) agentStateLevel(
+	ctx context.Context,
+	a *db.Agent,
+	rootCache map[string]*db.Agent,
+	rootIDCache map[string]string,
+	todoCounts map[string]todoCountSummary,
+) *leapmuxv1.AgentStateLevel {
 	var rootAgentID string
 	var acceptsMessages, acceptsInterrupt bool
 	if a.ParentAgentID.Valid {
@@ -295,14 +377,23 @@ func (svc *Service) agentStateLevel(ctx context.Context, a *db.Agent, rootCache 
 		capabilities := plugin.ChildCapabilities(parseOptions(a.Options))
 		acceptsMessages = capabilities.AcceptsMessages
 		acceptsInterrupt = capabilities.AcceptsInterrupt
-		rootAgentID = svc.rootAgentIDFor(ctx, a.ID)
+		if cached, ok := rootIDCache[a.ID]; ok && cached != "" {
+			rootAgentID = cached
+		} else {
+			rootAgentID = svc.rootAgentIDFor(ctx, a.ID)
+			if rootIDCache != nil {
+				rootIDCache[a.ID] = rootAgentID
+			}
+		}
 	} else {
 		acceptsMessages = true
 		acceptsInterrupt = true
 		rootAgentID = a.ID
 	}
 
-	live := svc.agentLivenessOf(a)
+	// Reuse the already-resolved rootAgentID instead of running the recursive
+	// GetRootAgentID CTE a second time inside agentProcessRunning.
+	live := svc.sampleAgentLiveness(a.ID, func() bool { return svc.agentsHasAgentFor(a, rootAgentID) })
 	if live.running && !svc.agentMayReportActive(rootAgentID) {
 		live.running = false
 	}
@@ -335,14 +426,13 @@ func (svc *Service) agentStateLevel(ctx context.Context, a *db.Agent, rootCache 
 	activity, bgRows := svc.Output.agentActivityWithRowsCtx(ctx, a.ID, rootAgentID)
 	publishedState, settleSeq, lastSettleCause, lastSettleToolUses := svc.Output.AgentPublishedActivityMeta(a.ID, rootAgentID)
 
-	var todoTotal, todoCompleted int32
-	if todos, todoErr := svc.Output.LoadTodos(ctx, a.ID); todoErr == nil {
-		todoTotal = int32(len(todos))
-		for i := range todos {
-			if todos[i].Status == todoevents.StatusCompleted {
-				todoCompleted++
-			}
-		}
+	var todoSummary todoCountSummary
+	if cached, ok := svc.Output.CachedTodoCounts(a.ID); ok {
+		todoSummary = cached
+	} else if todoCounts != nil {
+		todoSummary = todoCounts[a.ID]
+	} else if todos, todoErr := svc.Output.LoadTodos(ctx, a.ID); todoErr == nil {
+		todoSummary = summarizeTodoItems(todos)
 	}
 
 	var bgTaskTotal int32
@@ -386,13 +476,16 @@ func (svc *Service) agentStateLevel(ctx context.Context, a *db.Agent, rootCache 
 		MessageSeqHwm:          a.MessageSeqHwm,
 		ReadSeq:                a.ReadSeq,
 		Goal:                   svc.Output.GoalSnapshotFrom(GoalColumnsOfAgent(*a)).Proto(svc.Output.SupportedGoalActions(a.ID)),
-		TodoTotal:              todoTotal,
-		TodoCompleted:          todoCompleted,
+		TodoTotal:              todoSummary.total,
+		TodoCompleted:          todoSummary.completed,
+		TodoInProgress:         todoSummary.inProgress,
+		TodoCurrent:            todoSummary.current,
 		BgTaskTotal:            bgTaskTotal,
 		BgTaskActive:           activity.ActiveTasks,
 		PlanFilePath:           a.PlanFilePath,
 		PlanTitle:              a.PlanTitle,
 		WorkspaceArchived:      a.WorkspaceArchived,
+		OptionValues:           svc.optionValuesForAgent(a),
 	}
 	if a.ParentAgentID.Valid {
 		level.ParentAgentId = a.ParentAgentID.String
@@ -435,10 +528,10 @@ func (svc *Service) publishAgentState(ctx context.Context, agentID, clientID str
 		}
 		return
 	}
-	level := svc.agentStateLevel(ctx, &row, nil)
+	level := svc.agentStateLevel(ctx, &row, nil, nil, nil)
 	svc.PrivateEvents.PublishAgentState(owner, level, clientID, clientSeq)
 	if level.GitToplevel == "" && row.WorkingDir != "" && svc.GitRepos != nil {
-		svc.GitRepos.TriggerRefresh(row.WorkingDir)
+		svc.GitRepos.TriggerColdDir(row.WorkingDir)
 	}
 }
 
@@ -500,7 +593,7 @@ func (svc *Service) publishTerminalState(ctx context.Context, terminalID, client
 			level := svc.terminalStateLevel(&rec, q.generation)
 			svc.PrivateEvents.PublishTerminalState(owner, level, clientID, clientSeq)
 			if level.GitToplevel == "" && svc.GitRepos != nil {
-				svc.GitRepos.TriggerRefresh(gitutil.ResolveGitDir(level.ShellStartDir, level.WorkingDir))
+				svc.GitRepos.TriggerColdDir(gitutil.ResolveGitDir(level.ShellStartDir, level.WorkingDir))
 			}
 			return
 		}
@@ -524,7 +617,82 @@ func (svc *Service) publishTerminalState(ctx context.Context, terminalID, client
 	level := svc.terminalStateLevel(&rec, 0)
 	svc.PrivateEvents.PublishTerminalState(owner, level, clientID, clientSeq)
 	if level.GitToplevel == "" && svc.GitRepos != nil {
-		svc.GitRepos.TriggerRefresh(gitutil.ResolveGitDir(level.ShellStartDir, level.WorkingDir))
+		svc.GitRepos.TriggerColdDir(gitutil.ResolveGitDir(level.ShellStartDir, level.WorkingDir))
+	}
+}
+
+// republishTabsForGitDirs re-publishes open agent and terminal state levels
+// whose resolved git directory changed toplevel in gitRepoCache so subscribers
+// receive the newly resolved GitToplevel without waiting for an unrelated write.
+func (svc *Service) republishTabsForGitDirs(dirs []string) {
+	if svc == nil || svc.PrivateEvents == nil || len(dirs) == 0 {
+		return
+	}
+	owner := svc.RegisteredBy()
+	if owner.IsZero() || !svc.PrivateEvents.HasSubscribers(owner) {
+		return
+	}
+	dirSet := make(map[string]struct{}, len(dirs))
+	for _, raw := range dirs {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			dirSet[trimmed] = struct{}{}
+		}
+	}
+	if len(dirSet) == 0 {
+		return
+	}
+	ctx := bgCtx()
+	if svc.Queries != nil {
+		if agentIDs, err := svc.Queries.ListAllOpenAgentIDs(ctx); err == nil {
+			for start := 0; start < len(agentIDs); start += privateSnapshotBatchSize {
+				end := min(start+privateSnapshotBatchSize, len(agentIDs))
+				rows, batchErr := svc.Queries.ListAgentsByIDs(ctx, agentIDs[start:end])
+				if batchErr != nil {
+					break
+				}
+				for i := range rows {
+					if _, ok := dirSet[strings.TrimSpace(rows[i].WorkingDir)]; ok {
+						svc.publishAgentState(ctx, rows[i].ID, "", 0)
+					}
+				}
+			}
+		}
+		if termIDs, err := svc.Queries.ListAllOpenTerminalIDs(ctx); err == nil {
+			for start := 0; start < len(termIDs); start += privateSnapshotBatchSize {
+				end := min(start+privateSnapshotBatchSize, len(termIDs))
+				rows, batchErr := svc.Queries.ListTerminalsByIDs(ctx, termIDs[start:end])
+				if batchErr != nil {
+					break
+				}
+				for i := range rows {
+					rec := terminalRecordFromDB(rows[i])
+					workingDir, shellStartDir := rec.WorkingDir, rec.ShellStartDir
+					if meta, ok := svc.Terminals.GetMeta(rec.ID); ok {
+						if meta.WorkingDir != "" {
+							workingDir = meta.WorkingDir
+						}
+						if meta.ShellStartDir != "" {
+							shellStartDir = meta.ShellStartDir
+						}
+					}
+					if dir := strings.TrimSpace(gitutil.ResolveGitDir(shellStartDir, workingDir)); dir != "" {
+						if _, ok := dirSet[dir]; ok {
+							svc.publishTerminalState(ctx, rec.ID, "", 0)
+						}
+					}
+				}
+			}
+		}
+	}
+	if svc.QuakeTerminals != nil {
+		for _, q := range svc.QuakeTerminals.ListOpen() {
+			rec := terminalRecordFromQuake(q)
+			if dir := strings.TrimSpace(gitutil.ResolveGitDir(rec.ShellStartDir, rec.WorkingDir)); dir != "" {
+				if _, ok := dirSet[dir]; ok {
+					svc.publishTerminalState(ctx, rec.ID, "", 0)
+				}
+			}
+		}
 	}
 }
 
@@ -695,6 +863,22 @@ func liveCommandVisible(caller channel.Caller, c *leapmuxv1.WorkerLiveCommand) b
 // it snapshots PrivateEvents.SnapshotDomainVersions(domain) so SnapshotAndSubscribe
 // can replay only mutations committed after that domain's read. It performs
 // batched SQLite reads (never N+1) and runs zero git subprocesses.
+func filterIDsByAllowlist(ids []string, allow map[string]bool) []string {
+	if len(allow) == 0 {
+		return ids
+	}
+	filtered := make([]string, 0, min(len(ids), len(allow)))
+	for _, id := range ids {
+		if allow[id] {
+			filtered = append(filtered, id)
+		}
+	}
+	return filtered
+}
+
+// buildPrivateEventsSnapshot collects the initial state levels for a
+// WatchWorkerPrivateEvents subscription without spawning any git subprocesses.
+// Visibility filtering (opts.Visible) is enforced once by SnapshotAndSubscribe.
 func (svc *Service) buildPrivateEventsSnapshot(
 	ctx context.Context,
 	caller channel.Caller,
@@ -712,17 +896,9 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	captureVersions := func(d leapmuxv1.WorkerStateDomain) {
 		maps.Copy(res.Versions, svc.PrivateEvents.SnapshotDomainVersions(d))
 	}
-	appendVisible := func(u *leapmuxv1.WorkerStateUpdate) {
+	appendUpdate := func(u *leapmuxv1.WorkerStateUpdate) {
 		if u == nil {
 			return
-		}
-		if opts.Visible != nil {
-			probe := &leapmuxv1.WorkerPrivateEvent{
-				Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: u},
-			}
-			if !opts.Visible(probe) {
-				return
-			}
 		}
 		res.Updates = append(res.Updates, u)
 	}
@@ -730,11 +906,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	// 1. Worker identity.
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO) {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO)
-		appendVisible(&leapmuxv1.WorkerStateUpdate{
-			Update: &leapmuxv1.WorkerStateUpdate_WorkerIdentity{
-				WorkerIdentity: &leapmuxv1.WorkerIdentityState{Name: svc.DisplayName()},
-			},
-		})
+		appendUpdate(workerIdentityStateUpdate(svc.DisplayName()))
 	}
 
 	// Determine open agent and terminal IDs once if any of AGENTS / CONTROLS /
@@ -759,16 +931,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 				slog.Warn("private snapshot: list open agent IDs failed", "error", err)
 			}
 		} else {
-			if len(opts.AgentIDs) > 0 {
-				filtered := make([]string, 0, min(len(ids), len(opts.AgentIDs)))
-				for _, id := range ids {
-					if opts.AgentIDs[id] {
-						filtered = append(filtered, id)
-					}
-				}
-				ids = filtered
-			}
-			openAgentIDs = ids
+			openAgentIDs = filterIDsByAllowlist(ids, opts.AgentIDs)
 			if (needAgents || needControls) && len(openAgentIDs) > 0 {
 				for start := 0; start < len(openAgentIDs); start += privateSnapshotBatchSize {
 					end := min(start+privateSnapshotBatchSize, len(openAgentIDs))
@@ -787,15 +950,75 @@ func (svc *Service) buildPrivateEventsSnapshot(
 
 	if needAgents && len(openAgents) > 0 {
 		rootCache := make(map[string]*db.Agent, len(openAgents))
+		parentByID := make(map[string]string, len(openAgents))
 		for i := range openAgents {
 			if !openAgents[i].ParentAgentID.Valid {
 				rootCache[openAgents[i].ID] = &openAgents[i]
+			} else {
+				parentByID[openAgents[i].ID] = openAgents[i].ParentAgentID.String
 			}
 		}
+		// Resolve root IDs in memory for children whose ancestor chain is open,
+		// falling back to SQLite only when an ancestor is closed or filtered out.
+		rootIDCache := make(map[string]string, len(openAgents))
+		for i := range openAgents {
+			if !openAgents[i].ParentAgentID.Valid {
+				rootIDCache[openAgents[i].ID] = openAgents[i].ID
+				continue
+			}
+			cur := openAgents[i].ID
+			for steps := 0; steps < len(openAgents); steps++ {
+				if _, isRoot := rootCache[cur]; isRoot {
+					rootIDCache[openAgents[i].ID] = cur
+					break
+				}
+				next, ok := parentByID[cur]
+				if !ok || next == "" || next == cur {
+					break
+				}
+				cur = next
+			}
+		}
+		// Batch-read todo counts for cold agents not yet cached in RAM.
+		var coldTodoIDs []string
+		for i := range openAgents {
+			if _, cached := svc.Output.CachedTodoCounts(openAgents[i].ID); !cached {
+				coldTodoIDs = append(coldTodoIDs, openAgents[i].ID)
+			}
+		}
+		var todoCounts map[string]todoCountSummary
+		if len(coldTodoIDs) > 0 && svc.Queries != nil {
+			todoCounts = make(map[string]todoCountSummary, len(coldTodoIDs))
+			for start := 0; start < len(coldTodoIDs); start += privateSnapshotBatchSize {
+				end := min(start+privateSnapshotBatchSize, len(coldTodoIDs))
+				rows, todoErr := svc.Queries.ListTodoCountsByAgentIDs(ctx, db.ListTodoCountsByAgentIDsParams{
+					DeletedStatus:    leapmuxv1.TodoStatus_TODO_STATUS_DELETED,
+					CompletedStatus:  leapmuxv1.TodoStatus_TODO_STATUS_COMPLETED,
+					InProgressStatus: leapmuxv1.TodoStatus_TODO_STATUS_IN_PROGRESS,
+					AgentIds:         coldTodoIDs[start:end],
+				})
+				if todoErr != nil {
+					if ctx.Err() == nil {
+						slog.Warn("private snapshot: batch todo counts failed", "error", todoErr)
+					}
+					todoCounts = nil
+					break
+				}
+				for _, r := range rows {
+					todoCounts[r.AgentID] = todoCountSummary{
+						total:      int32(r.Total),
+						completed:  int32(r.Completed),
+						inProgress: int32(r.InProgress),
+						current:    r.CurrentTodo,
+					}
+				}
+			}
+		}
+
 		var coldGitDirs []string
 		for i := range openAgents {
-			level := svc.agentStateLevel(ctx, &openAgents[i], rootCache)
-			appendVisible(&leapmuxv1.WorkerStateUpdate{
+			level := svc.agentStateLevel(ctx, &openAgents[i], rootCache, rootIDCache, todoCounts)
+			appendUpdate(&leapmuxv1.WorkerStateUpdate{
 				Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: level},
 			})
 			if level.GitToplevel == "" && openAgents[i].WorkingDir != "" {
@@ -803,30 +1026,74 @@ func (svc *Service) buildPrivateEventsSnapshot(
 			}
 		}
 		if len(coldGitDirs) > 0 && svc.GitRepos != nil {
-			svc.GitRepos.TriggerDirs(coldGitDirs)
+			svc.GitRepos.TriggerColdDirs(coldGitDirs)
 		}
 	}
 
 	if needControls && len(openAgents) > 0 {
+		agentIDs := make([]string, len(openAgents))
 		for i := range openAgents {
-			controls, err := svc.buildAgentControlsList(ctx, openAgents[i].ID, openAgents[i].AgentProvider, true)
-			if err != nil {
-				if ctx.Err() == nil {
-					slog.Warn("private snapshot: build agent controls failed", "agent_id", openAgents[i].ID, "error", err)
-				}
-				continue
-			}
-			if len(controls) == 0 {
-				continue
-			}
-			appendVisible(&leapmuxv1.WorkerStateUpdate{
-				Update: &leapmuxv1.WorkerStateUpdate_AgentControls{
-					AgentControls: &leapmuxv1.AgentControlsState{
-						AgentId:  openAgents[i].ID,
-						Requests: controls,
-					},
-				},
+			agentIDs[i] = openAgents[i].ID
+		}
+		controlsByAgent, ctrlErr := svc.Output.controls.listByAgentIDs(ctx, svc.Queries, agentIDs)
+		awaitingByAgent := make(map[string][]db.ControlResponseAnswer)
+		var awaitingErr error
+		for start := 0; start < len(agentIDs) && ctrlErr == nil; start += privateSnapshotBatchSize {
+			end := min(start+privateSnapshotBatchSize, len(agentIDs))
+			rows, err := svc.Queries.ListControlResponsesAwaitingRecordingByAgentIDs(ctx, db.ListControlResponsesAwaitingRecordingByAgentIDsParams{
+				AgentIds: agentIDs[start:end],
+				State:    storedStateDelivered,
 			})
+			if err != nil {
+				awaitingErr = err
+				break
+			}
+			for _, r := range rows {
+				awaitingByAgent[r.AgentID] = append(awaitingByAgent[r.AgentID], r)
+			}
+		}
+		if ctrlErr != nil || awaitingErr != nil {
+			if ctx.Err() == nil {
+				slog.Warn("private snapshot: batch control read failed", "controls_error", ctrlErr, "awaiting_error", awaitingErr)
+			}
+		} else {
+			// Only fetch answer rows for agents that actually have live or awaiting controls.
+			var activeControlAgentIDs []string
+			for i := range openAgents {
+				aid := openAgents[i].ID
+				if len(controlsByAgent[aid]) > 0 || len(awaitingByAgent[aid]) > 0 {
+					activeControlAgentIDs = append(activeControlAgentIDs, aid)
+				}
+			}
+			answersByKey := make(map[agentControlSnapshotKey]db.ControlResponseAnswer)
+			for start := 0; start < len(activeControlAgentIDs); start += privateSnapshotBatchSize {
+				end := min(start+privateSnapshotBatchSize, len(activeControlAgentIDs))
+				rows, err := svc.Queries.ListControlResponseAnswersByAgentIDs(ctx, activeControlAgentIDs[start:end])
+				if err != nil {
+					if ctx.Err() == nil {
+						slog.Warn("private snapshot: batch control answers failed", "error", err)
+					}
+					break
+				}
+				for _, r := range rows {
+					answersByKey[agentControlSnapshotKey{agentID: r.AgentID, requestID: r.RequestID, claimToken: r.ClaimToken}] = r
+				}
+			}
+			for i := range openAgents {
+				aid := openAgents[i].ID
+				controls := svc.buildAgentControlsFromPreloaded(aid, openAgents[i].AgentProvider, controlsByAgent[aid], awaitingByAgent[aid], answersByKey, true)
+				if len(controls) == 0 {
+					continue
+				}
+				appendUpdate(&leapmuxv1.WorkerStateUpdate{
+					Update: &leapmuxv1.WorkerStateUpdate_AgentControls{
+						AgentControls: &leapmuxv1.AgentControlsState{
+							AgentId:  aid,
+							Requests: controls,
+						},
+					},
+				})
+			}
 		}
 	}
 
@@ -843,16 +1110,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 				slog.Warn("private snapshot: list open terminal IDs failed", "error", err)
 			}
 		} else {
-			if len(opts.TerminalIDs) > 0 {
-				filtered := make([]string, 0, min(len(ids), len(opts.TerminalIDs)))
-				for _, id := range ids {
-					if opts.TerminalIDs[id] {
-						filtered = append(filtered, id)
-					}
-				}
-				ids = filtered
-			}
-			openTerminalIDs = ids
+			openTerminalIDs = filterIDsByAllowlist(ids, opts.TerminalIDs)
 			if needTerminals && len(openTerminalIDs) > 0 {
 				var coldGitDirs []string
 				for start := 0; start < len(openTerminalIDs); start += privateSnapshotBatchSize {
@@ -867,7 +1125,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 					for i := range batch {
 						rec := terminalRecordFromDB(batch[i])
 						level := svc.terminalStateLevel(&rec, 0)
-						appendVisible(&leapmuxv1.WorkerStateUpdate{
+						appendUpdate(&leapmuxv1.WorkerStateUpdate{
 							Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: level},
 						})
 						if level.GitToplevel == "" {
@@ -878,7 +1136,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 					}
 				}
 				if len(coldGitDirs) > 0 && svc.GitRepos != nil {
-					svc.GitRepos.TriggerDirs(coldGitDirs)
+					svc.GitRepos.TriggerColdDirs(coldGitDirs)
 				}
 			}
 		}
@@ -892,7 +1150,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 				}
 				rec := terminalRecordFromQuake(q)
 				level := svc.terminalStateLevel(&rec, q.generation)
-				appendVisible(&leapmuxv1.WorkerStateUpdate{
+				appendUpdate(&leapmuxv1.WorkerStateUpdate{
 					Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: level},
 				})
 				if level.GitToplevel == "" {
@@ -902,7 +1160,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 				}
 			}
 			if len(coldQuakeDirs) > 0 && svc.GitRepos != nil {
-				svc.GitRepos.TriggerDirs(coldQuakeDirs)
+				svc.GitRepos.TriggerColdDirs(coldQuakeDirs)
 			}
 		}
 	}
@@ -925,7 +1183,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 			}
 		} else {
 			for _, item := range attItems {
-				appendVisible(&leapmuxv1.WorkerStateUpdate{
+				appendUpdate(&leapmuxv1.WorkerStateUpdate{
 					Update: &leapmuxv1.WorkerStateUpdate_TabAttention{TabAttention: item},
 				})
 			}
@@ -936,7 +1194,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS) && svc.GitRepos != nil {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS)
 		for _, repo := range svc.GitRepos.Snapshot() {
-			appendVisible(&leapmuxv1.WorkerStateUpdate{
+			appendUpdate(&leapmuxv1.WorkerStateUpdate{
 				Update: &leapmuxv1.WorkerStateUpdate_GitRepo{GitRepo: repo},
 			})
 		}
@@ -952,7 +1210,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 			}
 		} else {
 			for _, u := range payloads {
-				appendVisible(u)
+				appendUpdate(u)
 			}
 		}
 	}
@@ -961,7 +1219,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_STATUSES) && svc.TabStatuses != nil {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_STATUSES)
 		for _, u := range svc.TabStatuses.snapshotFor(caller.UserID) {
-			appendVisible(u)
+			appendUpdate(u)
 		}
 	}
 
@@ -969,7 +1227,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_TUNNELS) && svc.TabTunnels != nil {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_TUNNELS)
 		for _, u := range svc.TabTunnels.snapshotFor(caller.UserID) {
-			appendVisible(u)
+			appendUpdate(u)
 		}
 	}
 
@@ -977,7 +1235,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS) {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
 		for _, u := range svc.snapshotSshHostsForPrivateEvents(ctx, caller.UserID) {
-			appendVisible(u)
+			appendUpdate(u)
 		}
 	}
 
@@ -985,7 +1243,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES) && svc.closeOutcomes != nil {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES)
 		for _, u := range svc.closeOutcomes.replay(caller.UserID) {
-			appendVisible(u)
+			appendUpdate(u)
 		}
 	}
 
@@ -993,7 +1251,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ARTIFACTS) &&
 		isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ARTIFACTS)
-		appendVisible(&leapmuxv1.WorkerStateUpdate{
+		appendUpdate(&leapmuxv1.WorkerStateUpdate{
 			Update: &leapmuxv1.WorkerStateUpdate_ArtifactRevisionSubscriptionReady{
 				ArtifactRevisionSubscriptionReady: &leapmuxv1.ArtifactRevisionSubscriptionReady{},
 			},

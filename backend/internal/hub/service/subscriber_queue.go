@@ -11,11 +11,12 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/config"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 )
 
-// liveQueueDepth is the steady-state bounded channel depth per subscriber.
+// liveQueueDepth is the steady-state per-subscriber queue frame limit.
 const liveQueueDepth = 64
 
 var (
@@ -26,7 +27,8 @@ var (
 // marshaledUserEvent memoizes proto marshaling and reference-counted pool
 // residency for a WatchUserEvent frame.
 type marshaledUserEvent struct {
-	event *leapmuxv1.WatchUserEvent
+	event        *leapmuxv1.WatchUserEvent
+	deltaDomains syncbus.DomainMask
 
 	once    sync.Once
 	bytes   []byte
@@ -35,8 +37,35 @@ type marshaledUserEvent struct {
 	holders atomic.Int32
 }
 
+func deltaDomainsOf(evt *leapmuxv1.WatchUserEvent) syncbus.DomainMask {
+	d := evt.GetDelta()
+	if d == nil {
+		return 0
+	}
+	var mask syncbus.DomainMask
+	if d.GetWorkspaces() != nil {
+		mask |= syncbus.DomainWorkspaces
+	}
+	if d.GetSections() != nil {
+		mask |= syncbus.DomainSections
+	}
+	if d.GetLayout() != nil {
+		mask |= syncbus.DomainLayout
+	}
+	if d.GetUserSettings() != nil {
+		mask |= syncbus.DomainUserSettings
+	}
+	if d.GetWorkers() != nil {
+		mask |= syncbus.DomainWorkers
+	}
+	return mask
+}
+
 func newMarshaledUserEvent(evt *leapmuxv1.WatchUserEvent) *marshaledUserEvent {
-	return &marshaledUserEvent{event: evt}
+	return &marshaledUserEvent{
+		event:        evt,
+		deltaDomains: deltaDomainsOf(evt),
+	}
 }
 
 func (m *marshaledUserEvent) marshal() {
@@ -46,6 +75,9 @@ func (m *marshaledUserEvent) marshal() {
 			return
 		}
 		m.bytes, m.err = proto.Marshal(m.event)
+		// Drop the Go protobuf graph once serialized so queued frames hold only
+		// their wire bytes instead of retaining both representations in RAM.
+		m.event = nil
 		n := max(int64(len(m.bytes)), 1)
 		m.size = n * config.UserEventsResidentFactor
 	})
@@ -159,20 +191,21 @@ const (
 	bootstrapNotAdmissible
 )
 
-// subscriberQueue bounds one /ws/userevents subscriber's memory against the
+// subscriberQueue limits one /ws/userevents subscriber's memory against the
 // Hub's shared sendq.Pool for both opening bootstrap frames and steady-state
-// live deltas.
+// live deltas, coalescing superseded full-domain UserSyncDelta frames in place.
 type subscriberQueue struct {
 	mu        sync.Mutex
 	closed    bool
-	live      chan *marshaledUserEvent
+	pending   []*marshaledUserEvent
+	notify    chan struct{}
 	bootstrap *marshaledUserEvent
 	member    *sendq.SharedMember
 }
 
 func newSubscriberQueue(pool *sendq.Pool, evict func(error) bool) *subscriberQueue {
 	return &subscriberQueue{
-		live:   make(chan *marshaledUserEvent, liveQueueDepth),
+		notify: make(chan struct{}, 1),
 		member: pool.AttachShared(evict),
 	}
 }
@@ -230,6 +263,13 @@ func (q *subscriberQueue) releaseBootstrapLocked() {
 	q.dropLocked(evt)
 }
 
+func (q *subscriberQueue) signalLocked() {
+	select {
+	case q.notify <- struct{}{}:
+	default:
+	}
+}
+
 func (q *subscriberQueue) Send(ctx context.Context, evt *marshaledUserEvent) error {
 	size := evt.Size()
 	q.mu.Lock()
@@ -237,30 +277,63 @@ func (q *subscriberQueue) Send(ctx context.Context, evt *marshaledUserEvent) err
 		q.mu.Unlock()
 		return errQueueClosed
 	}
+	// Drop any queued full-state UserSyncDelta whose domains are completely
+	// superseded by evt BEFORE admitting evt so a burst of rapid mutations does
+	// not accumulate stale full-account snapshots in RAM or evict slow readers.
+	if evt.deltaDomains != 0 && len(q.pending) > 0 {
+		kept := q.pending[:0]
+		for _, old := range q.pending {
+			if old.deltaDomains != 0 && (old.deltaDomains&^evt.deltaDomains) == 0 {
+				q.dropLocked(old)
+				continue
+			}
+			kept = append(kept, old)
+		}
+		for i := len(kept); i < len(q.pending); i++ {
+			q.pending[i] = nil
+		}
+		q.pending = kept
+	}
+	if len(q.pending) >= liveQueueDepth {
+		q.mu.Unlock()
+		return refuseLiveFrame(ctx, dropBoundFrames)
+	}
 	if outcome := q.admitLocked(evt, size); outcome != sendq.Admitted {
 		q.mu.Unlock()
 		return refuseLiveFrame(ctx, dropBoundFor(outcome))
 	}
-	select {
-	case q.live <- evt:
-		q.mu.Unlock()
-		return nil
-	default:
-	}
-	q.dropLocked(evt)
+	q.pending = append(q.pending, evt)
+	q.signalLocked()
 	q.mu.Unlock()
-	return refuseLiveFrame(ctx, dropBoundFrames)
+	return nil
 }
 
 func (q *subscriberQueue) Next(ctx context.Context) (*marshaledUserEvent, bool) {
-	select {
-	case <-ctx.Done():
-		return nil, false
-	case evt := <-q.live:
+	for {
 		q.mu.Lock()
-		q.dropLocked(evt)
+		if len(q.pending) > 0 {
+			evt := q.pending[0]
+			copy(q.pending, q.pending[1:])
+			q.pending[len(q.pending)-1] = nil
+			q.pending = q.pending[:len(q.pending)-1]
+			q.dropLocked(evt)
+			if len(q.pending) > 0 {
+				q.signalLocked()
+			}
+			q.mu.Unlock()
+			return evt, true
+		}
+		if q.closed {
+			q.mu.Unlock()
+			return nil, false
+		}
 		q.mu.Unlock()
-		return evt, true
+
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-q.notify:
+		}
 	}
 }
 
@@ -269,13 +342,11 @@ func (q *subscriberQueue) Close() {
 	defer q.mu.Unlock()
 	q.closed = true
 	q.releaseBootstrapLocked()
-	for {
-		select {
-		case evt := <-q.live:
-			q.dropLocked(evt)
-		default:
-			q.member.Detach()
-			return
-		}
+	for i, evt := range q.pending {
+		q.dropLocked(evt)
+		q.pending[i] = nil
 	}
+	q.pending = nil
+	q.signalLocked()
+	q.member.Detach()
 }

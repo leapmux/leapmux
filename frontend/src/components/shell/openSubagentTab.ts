@@ -20,12 +20,12 @@ export interface OpenSubagentTabDeps {
   hasFloatingTile?: (tileId: string) => boolean
   selection: Pick<TabSelectionStore, 'activeKeyForTile'>
   metadata: Pick<TabMetadataStore, 'patch'>
-  /** Layout snapshot used to report a reopen of a previously closed transcript. */
-  speculativeTabs: () => Readonly<Record<string, LayoutTab | { tombstoneAt?: unknown } | undefined>>
+  /** Layout snapshot for consistency with shell callers. */
+  speculativeTabs?: () => Readonly<Record<string, LayoutTab | undefined>>
   revealTab: (tab: AgentTab) => void
 }
 
-export type OpenSubagentTabResult = 'activated' | 'opened' | 'revived' | 'no-tile' | 'error'
+export type OpenSubagentTabResult = 'activated' | 'opened' | 'no-tile' | 'error'
 
 interface NativeTabPlacementItem {
   childAgentId?: string
@@ -74,10 +74,6 @@ export async function openSubagentTab(
   const parentId = relativeTab?.tileId === tileId
     ? relativeTab.id
     : undefined
-  const existingTab = deps.speculativeTabs()[childAgentId]
-  const label = existingTab && 'tombstoneAt' in existingTab && existingTab.tombstoneAt != null
-    ? 'revived'
-    : 'opened'
   try {
     const bridge = getLayoutBridge()
     const seq = bridge?.latestSeqForTile(tileId) ?? 0
@@ -116,7 +112,7 @@ export async function openSubagentTab(
         dispose()
       })
     })
-    return label
+    return 'opened'
   }
   catch (error) {
     showWarnToast('Could not open the subagent tab', error)

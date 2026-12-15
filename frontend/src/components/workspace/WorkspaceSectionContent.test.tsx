@@ -135,8 +135,8 @@ describe('WorkspaceSectionContent', () => {
       repoGit: createRepoGitStore(),
       retryPinEdit,
       retryablePinEdits: () => [
-        { workspaceId: 'ws-1', batchId: 'retained' },
-        { workspaceId: 'ws-2', batchId: 'sibling' },
+        { workspaceId: 'ws-1', idempotencyKey: 'retained' },
+        { workspaceId: 'ws-2', idempotencyKey: 'sibling' },
       ],
     })
     const onSelect = vi.fn()
@@ -159,7 +159,7 @@ describe('WorkspaceSectionContent', () => {
       repoGit: createRepoGitStore(),
       retryPinEdit,
       retryablePinEdits: () => [
-        { workspaceId: 'ws-1', batchId: 'retained' },
+        { workspaceId: 'ws-1', idempotencyKey: 'retained' },
       ],
     })
     renderContent({ pins, replaceOnAccountChange: true })

@@ -730,7 +730,7 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 	})
 }
 
-func TestWorkspaceDelete_ReportsPendingLifecycleAndUsesAuthoritativeLateTabs(t *testing.T) {
+func TestWorkspaceDelete_ReportsPendingCleanupAndUsesAuthoritativeLateTabs(t *testing.T) {
 	lateTab := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: fullTestID("late-terminal")}
 	for _, pending := range []bool{false, true} {
 		t.Run(fmt.Sprint(pending), func(t *testing.T) {
@@ -739,8 +739,7 @@ func TestWorkspaceDelete_ReportsPendingLifecycleAndUsesAuthoritativeLateTabs(t *
 			hub.deleteWorkspace = func(request *leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error) {
 				assert.Equal(t, "ws-1", request.GetWorkspaceId())
 				return &leapmuxv1.DeleteWorkspaceResponse{
-					LifecyclePending: pending,
-					WorkerTabs:       []*leapmuxv1.WorkerTabs{{WorkerId: "worker-A", Tabs: []*leapmuxv1.TabIdent{lateTab}}},
+					WorkerTabs: []*leapmuxv1.WorkerTabs{{WorkerId: "worker-A", Tabs: []*leapmuxv1.TabIdent{lateTab}}},
 				}, nil
 			}
 			worker := &deleteGuardDispatcher{cleanup: &leapmuxv1.CleanupWorkspaceResponse{}}
@@ -749,7 +748,6 @@ func TestWorkspaceDelete_ReportsPendingLifecycleAndUsesAuthoritativeLateTabs(t *
 			}
 			harness := startHubChannelHarness(t, hub, worker)
 			out := runControl(t, "workspace", "delete", "id:ws-1", "--hub", harness.url).Data(t)
-			assert.Equal(t, pending, out["lifecycle_pending"])
 			cleanup := out["cleanup"].([]any)
 			require.Len(t, cleanup, 1)
 			row := cleanup[0].(map[string]any)

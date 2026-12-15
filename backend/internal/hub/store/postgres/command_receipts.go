@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/postgres/generated/db"
@@ -43,6 +42,36 @@ func (s *commandReceiptStore) GetCommandReceipt(ctx context.Context, userID user
 	}, nil
 }
 
+func (s *commandReceiptStore) ListCommandReceiptsByKeys(ctx context.Context, userID userid.UserID, idempotencyKeys []string) ([]store.CommandReceipt, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || len(idempotencyKeys) == 0 {
+		return nil, nil
+	}
+	rows, err := s.conn.q.ListCommandReceiptsByKeys(ctx, gendb.ListCommandReceiptsByKeysParams{
+		UserID:          owner,
+		IdempotencyKeys: idempotencyKeys,
+	})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]store.CommandReceipt, 0, len(rows))
+	for _, row := range rows {
+		payload, err := s.conn.ks.OpenBytes(row.ResponsePayload, sqlutil.UserCommandReceiptResponseAAD(owner, row.IdempotencyKey))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, store.CommandReceipt{
+			UserID:          row.UserID,
+			IdempotencyKey:  row.IdempotencyKey,
+			PrincipalID:     row.PrincipalID,
+			RequestHash:     row.RequestHash,
+			ResponsePayload: payload,
+			ExpiresAt:       row.ExpiresAt.Time,
+		})
+	}
+	return out, nil
+}
+
 func (s *commandReceiptStore) InsertCommandReceipt(ctx context.Context, p store.InsertCommandReceiptParams) error {
 	if err := p.Validate(); err != nil {
 		return err
@@ -63,8 +92,4 @@ func (s *commandReceiptStore) InsertCommandReceipt(ctx context.Context, p store.
 		ResponsePayload: sealed,
 		ExpiresAt:       pgtime.New(p.ExpiresAt),
 	}))
-}
-
-func (s *commandReceiptStore) DeleteExpiredCommandReceipts(ctx context.Context, before time.Time) (int64, error) {
-	return rowsAffected(s.conn.q.DeleteExpiredCommandReceipts(ctx, pgtime.New(before)))
 }

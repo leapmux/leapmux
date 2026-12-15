@@ -41,6 +41,7 @@ func TestEventToJSON_ClassifiesEveryWatchUserEventKind(t *testing.T) {
 }
 
 func TestSnapshotWorkspaceIDs_SortsTheIds(t *testing.T) {
+	t.Parallel()
 	snap := &leapmuxv1.LayoutStateSnapshot{
 		Workspaces: []*leapmuxv1.WorkspaceLayoutSummary{
 			{WorkspaceId: "ws-delta"},

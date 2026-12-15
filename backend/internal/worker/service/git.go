@@ -688,6 +688,9 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendInternalError(sender, err.Error())
 			return
 		}
+		if svc.GitRepos != nil {
+			svc.GitRepos.TriggerRefresh(workingDir)
+		}
 		sendProtoResponse(sender, &leapmuxv1.PushBranchResponse{})
 	})
 
@@ -862,7 +865,13 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 				if _, err := svc.verifyPinnedGit(ctx, caller.UserID, r.GetCheckoutPinId(), dirPath); err != nil {
 					return err
 				}
-				return checkoutBranchInDir(ctx, dirPath, r.GetBranch())
+				if err := checkoutBranchInDir(ctx, dirPath, r.GetBranch()); err != nil {
+					return err
+				}
+				if svc.GitRepos != nil {
+					svc.GitRepos.TriggerRefresh(dirPath)
+				}
+				return nil
 			})
 		})
 	})
@@ -894,7 +903,13 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 				if _, err := svc.verifyPinnedGit(ctx, caller.UserID, r.GetCheckoutPinId(), dirPath); err != nil {
 					return err
 				}
-				return createBranchInDir(ctx, dirPath, r.GetNewBranch(), r.GetBaseBranch())
+				if err := createBranchInDir(ctx, dirPath, r.GetNewBranch(), r.GetBaseBranch()); err != nil {
+					return err
+				}
+				if svc.GitRepos != nil {
+					svc.GitRepos.TriggerRefresh(dirPath)
+				}
+				return nil
 			})
 		})
 	})

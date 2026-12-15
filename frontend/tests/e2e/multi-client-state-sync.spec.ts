@@ -349,8 +349,12 @@ test.describe('Multi-client live state sync', () => {
       }
       finally {
         // Restore account default back to initialChecked so other tests start cleanly.
-        if (await toggleA.isChecked() !== initialChecked)
-          await toggleA.click()
+        if (await toggleA.isChecked() !== initialChecked) {
+          await Promise.all([
+            pageA.waitForResponse(resp => resp.url().includes('UpdateUserSetting')),
+            toggleA.click(),
+          ])
+        }
       }
     })
   })

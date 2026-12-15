@@ -36,12 +36,18 @@ export interface SyncCommandEnvelope<Cmd> {
 }
 
 export type SyncDispatchOutcome<R = void>
-  = | { kind: 'committed', value: R }
-    | { kind: 'rejected', reason: unknown }
-    | { kind: 'unknown', reason?: unknown }
+  = | { kind: 'committed', value: R, ackedClientSeq?: number }
+    | { kind: 'rejected', reason: unknown, ackedClientSeq?: number }
+    | { kind: 'unknown', reason?: unknown, ackedClientSeq?: number }
 
 export interface SyncEngineOptions<S, Cmd, R = void> {
   lane: SyncLane
+  /**
+   * Optional sequence-counter scope key (defaults to `lane`). Use a per-Worker
+   * key such as `` `worker-meta:${workerId}` `` when multiple engines share a
+   * wire lane name so one Worker's ack watermark never skews another's counter.
+   */
+  seqScope?: SyncLane
   initialState: S
   reducer: (state: S, cmd: Cmd) => S
   /**
@@ -61,9 +67,29 @@ export interface SyncEngineOptions<S, Cmd, R = void> {
    */
   classifyError?: (err: unknown) => 'rejected' | 'unknown'
   /**
+   * Optional pure updater applied to the authoritative baseline when a command
+   * commits with a server-computed response value (e.g. `UpdateUserSetting` /
+   * `ResetUserSetting`), avoiding re-entrant `applyAuthoritative` calls inside
+   * `send()`.
+   */
+  applyCommittedValue?: (authoritative: S, cmd: Cmd, value: R) => S
+  /**
    * Coalescing window for `enqueue()` in milliseconds (default 16 ms).
    */
   coalesceMs?: number
+  /**
+   * Optional semantic merger invoked when `enqueue()` finds a queued entry with
+   * the same `coalesceKey`. Return the merged command, or `null` to skip
+   * coalescing and append as a distinct command. When omitted, the newer
+   * command replaces the older one at the tail of the queue.
+   */
+  coalesce?: (prev: Cmd, next: Cmd) => Cmd | null
+  /**
+   * Number of immediate retries on an `'unknown'` transport error for
+   * fire-and-forget `enqueue()` batches (default 0; `submitConfirmed` always
+   * replays once with the exact same envelope).
+   */
+  enqueueUnknownRetries?: number
   /**
    * Optional callback invoked when a fire-and-forget `enqueue()` command is
    * rejected or fails with an unknown transport error.
@@ -80,6 +106,8 @@ export interface EnqueueOptions {
 export interface CommitOptions {
   idempotencyKey?: string
   requeueOnBootChange?: boolean
+  /** Invoked synchronously with the allocated `clientSeq` before dispatch. */
+  onAllocated?: (clientSeq: number) => void
 }
 
 export interface FlushNowOptions {
@@ -97,26 +125,39 @@ export interface SyncEngine<S, Cmd, R = void> {
   readonly speculative: Accessor<S>
   readonly pendingCount: Accessor<number>
   readonly ackedClientSeq: Accessor<number>
+  readonly latestPendingSeq: () => number
   enqueue: (cmd: Cmd, opts?: EnqueueOptions) => number
   commit: (cmd: Cmd, opts?: CommitOptions) => Promise<CommitOutcome<R>>
-  submitConfirmed: (cmd: Cmd, opts?: { idempotencyKey?: string }) => Promise<CommitOutcome<R>>
+  submitConfirmed: (cmd: Cmd, opts?: { idempotencyKey?: string, onAllocated?: (clientSeq: number) => void }) => Promise<CommitOutcome<R>>
   flushThrough: (clientSeq: number) => Promise<void>
   flushNow: (opts?: FlushNowOptions) => void
   applyAuthoritative: (nextConfirmed: S, ackedClientSeq: number, opts?: ApplyAuthoritativeOptions) => void
+  /**
+   * Applies an incremental update directly against the raw `authoritativeConfirmed`
+   * snapshot (never folding un-echoed `committed_awaiting_ack` entries into it).
+   */
+  updateAuthoritative: (updater: (prevAuthoritative: S) => S, ackedClientSeq: number, opts?: ApplyAuthoritativeOptions) => void
+  /**
+   * Advances `ackedClientSeq` and prunes acknowledged pending entries without
+   * mutating `authoritativeConfirmed`.
+   */
+  advanceAck: (ackedClientSeq: number, opts?: ApplyAuthoritativeOptions) => void
   reset: (emptyState: S) => void
   dispose: () => void
 }
 
 interface PendingEntry<Cmd, R> {
-  clientSeq: number
-  idempotencyKey: string
-  cmd: Cmd
-  coalesceKey?: string | undefined
-  optimistic: boolean
-  requeueOnBootChange: boolean
-  retryOnceOnUnknown?: boolean | undefined
-  status: 'queued' | 'in_flight' | 'committed_awaiting_ack'
-  resolveCommit?: ((outcome: CommitOutcome<R>) => void) | undefined
+  readonly clientSeq: number
+  /** Lowest clientSeq absorbed into this entry via coalescing, for flushThrough rejection. */
+  readonly minClientSeq: number
+  readonly idempotencyKey: string
+  readonly cmd: Cmd
+  readonly coalesceKey?: string | undefined
+  readonly optimistic: boolean
+  readonly requeueOnBootChange: boolean
+  readonly retryOnceOnUnknown?: boolean | undefined
+  readonly status: 'queued' | 'in_flight' | 'committed_awaiting_ack'
+  readonly resolveCommit?: ((outcome: CommitOutcome<R>) => void) | undefined
 }
 
 interface FlushWaiter {
@@ -137,7 +178,9 @@ export function createSyncEngine<S, Cmd, R = void>(
   options: SyncEngineOptions<S, Cmd, R>,
 ): SyncEngine<S, Cmd, R> {
   const coalesceMs = options.coalesceMs ?? DEFAULT_COALESCE_WINDOW_MS
+  const seqScope = options.seqScope ?? options.lane
   const classifyError = options.classifyError ?? (() => 'unknown')
+  const enqueueUnknownRetries = Math.max(0, options.enqueueUnknownRetries ?? 0)
 
   let disposeRoot: (() => void) | null = null
   let authoritativeConfirmed!: Accessor<S>
@@ -159,20 +202,49 @@ export function createSyncEngine<S, Cmd, R = void>(
     ;[speculative, setSpeculative] = createSignal<S>(options.initialState)
     ;[ackedSeqSignal, setAckedSeqSignal] = createSignal<number>(0)
 
+    // Cache confirmedState across pure enqueue() ticks so adding queued entries
+    // does not allocate a new confirmed() object reference when authoritative
+    // state and committed_awaiting_ack entries have not changed.
+    let cachedAuthInitialized = false
+    let cachedAuth!: S
+    let cachedCommittedEntries: PendingEntry<Cmd, R>[] = []
+    let cachedConfirmedState: S = options.initialState
+
     // Synchronous recomputation guarantees confirmed() and speculative() are
     // immediately current on the line after enqueue(), commit(), or
     // applyAuthoritative(). HTTP-committed entries awaiting their WebSocket
     // delta echo advance confirmed() immediately so callers reading confirmed
     // state do not stall while the push stream catches up.
     createComputed(() => {
-      let confirmedState = authoritativeConfirmed()
+      const auth = authoritativeConfirmed()
       const entries = pendingEntries()
+      const committedNow: PendingEntry<Cmd, R>[] = []
       for (const entry of entries) {
         if (entry.status === 'committed_awaiting_ack') {
-          confirmedState = options.reducer(confirmedState, entry.cmd)
+          committedNow.push(entry)
         }
       }
-      setConfirmed(() => confirmedState)
+
+      const confirmedUnchanged = cachedAuthInitialized
+        && Object.is(auth, cachedAuth)
+        && committedNow.length === cachedCommittedEntries.length
+        && committedNow.every((e, i) => e === cachedCommittedEntries[i])
+
+      let confirmedState: S
+      if (confirmedUnchanged) {
+        confirmedState = cachedConfirmedState
+      }
+      else {
+        confirmedState = auth
+        for (const entry of committedNow) {
+          confirmedState = options.reducer(confirmedState, entry.cmd)
+        }
+        cachedAuthInitialized = true
+        cachedAuth = auth
+        cachedCommittedEntries = committedNow
+        cachedConfirmedState = confirmedState
+        setConfirmed(() => confirmedState)
+      }
 
       let speculativeState = confirmedState
       for (const entry of entries) {
@@ -184,11 +256,12 @@ export function createSyncEngine<S, Cmd, R = void>(
     })
   })
 
-  // Allocate clientSeq from the shared per-(tabInstanceId, lane) counter so
+  // Allocate clientSeq from the shared per-(tabInstanceId, seqScope) counter so
   // engine resets, remounts, and transient Worker reconnects never reuse a
   // lower clientSeq against persisted Hub or Worker client ack watermarks.
-  const allocClientSeq = (): number => Number(nextLaneClientSeq(options.lane))
+  const allocClientSeq = (): number => Number(nextLaneClientSeq(seqScope))
   let inFlight = false
+  let pendingUnloadFlush = false
   let coalesceTimer: ReturnType<typeof setTimeout> | null = null
   let lastBootId: string | null = null
   let epoch = 0
@@ -234,15 +307,80 @@ export function createSyncEngine<S, Cmd, R = void>(
     flushWaiters = remaining
   }
 
-  const removeEntriesBySeq = (seqs: ReadonlySet<number>) => {
-    if (seqs.size === 0)
-      return
-    setPendingEntries(prev => prev.filter(e => !seqs.has(e.clientSeq)))
+  const safeInvoke = (fn: () => void) => {
+    try {
+      fn()
+    }
+    catch {
+      // Never allow a caller callback to abort drainQueue cleanup or wedge inFlight.
+    }
+  }
+
+  const dispatchBatch = async (
+    envelopes: readonly SyncCommandEnvelope<Cmd>[],
+    batchEntries: readonly PendingEntry<Cmd, R>[],
+    unload: boolean,
+    dispatchEpoch: number,
+  ): Promise<readonly SyncDispatchOutcome<R>[]> => {
+    const canRetrySingleConfirmed = !unload
+      && batchEntries.length === 1
+      && Boolean(batchEntries[0]!.retryOnceOnUnknown)
+    const canRetryEnqueueBatch = !unload
+      && enqueueUnknownRetries > 0
+      && batchEntries.every(e => !e.resolveCommit)
+    const maxRetries = canRetrySingleConfirmed
+      ? 1
+      : canRetryEnqueueBatch
+        ? enqueueUnknownRetries
+        : 0
+
+    let attempt = 0
+    while (true) {
+      try {
+        const res = await options.send(envelopes, { unload })
+        const allUnknown = res.length > 0 && res.every(o => o.kind === 'unknown')
+        if (allUnknown && attempt < maxRetries && epoch === dispatchEpoch) {
+          attempt++
+          continue
+        }
+        return res
+      }
+      catch (err) {
+        const kind = classifyError(err)
+        if (kind === 'unknown' && attempt < maxRetries && epoch === dispatchEpoch) {
+          attempt++
+          continue
+        }
+        return batchEntries.map(() =>
+          kind === 'rejected'
+            ? { kind: 'rejected' as const, reason: err }
+            : { kind: 'unknown' as const, reason: err },
+        )
+      }
+    }
   }
 
   const drainQueue = async (unload: boolean): Promise<void> => {
-    if (inFlight)
+    if (inFlight) {
+      if (unload) {
+        pendingUnloadFlush = true
+        // During pagehide, an existing non-keepalive fetch may be aborted by the
+        // browser before it finishes; fire a best-effort keepalive send for queued
+        // entries using their idempotent keys so final edits are not lost.
+        const queuedNow = pendingEntries().filter(e => e.status === 'queued')
+        if (queuedNow.length > 0) {
+          const cid = getClientId()
+          const unloadEnvelopes: SyncCommandEnvelope<Cmd>[] = queuedNow.map(entry => ({
+            clientId: cid,
+            clientSeq: entry.clientSeq,
+            idempotencyKey: entry.idempotencyKey,
+            cmd: entry.cmd,
+          }))
+          void options.send(unloadEnvelopes, { unload: true }).catch(() => {})
+        }
+      }
       return
+    }
     const queued = pendingEntries().filter(e => e.status === 'queued')
     if (queued.length === 0)
       return
@@ -251,147 +389,161 @@ export function createSyncEngine<S, Cmd, R = void>(
     inFlight = true
     const dispatchEpoch = epoch
 
-    const clientId = getClientId()
-    const batchEntries: PendingEntry<Cmd, R>[] = []
-    const envelopes: SyncCommandEnvelope<Cmd>[] = []
-    for (const entry of queued) {
-      if (entry.retryOnceOnUnknown && batchEntries.length > 0)
-        break
-      entry.status = 'in_flight'
-      batchEntries.push(entry)
-      envelopes.push({
-        clientId,
-        clientSeq: entry.clientSeq,
-        idempotencyKey: entry.idempotencyKey,
-        cmd: entry.cmd,
-      })
-      if (entry.retryOnceOnUnknown)
-        break
-    }
-
-    let outcomes: readonly SyncDispatchOutcome<R>[]
     try {
-      outcomes = await options.send(envelopes, { unload })
-    }
-    catch (err) {
-      const kind = classifyError(err)
-      if (
-        kind === 'unknown'
-        && !unload
-        && batchEntries.length === 1
-        && batchEntries[0]!.retryOnceOnUnknown
-        && epoch === dispatchEpoch
-      ) {
-        // The server may already have committed before the reply was lost.
-        // Replay the exact same envelope once so idempotency receipt replay
-        // recovers the committed result even if the push echo already arrived.
-        try {
-          outcomes = await options.send(envelopes, { unload })
+      const clientId = getClientId()
+      const batchEntries: PendingEntry<Cmd, R>[] = []
+      const envelopes: SyncCommandEnvelope<Cmd>[] = []
+      const inFlightSeqs = new Set<number>()
+      for (const entry of queued) {
+        if (entry.retryOnceOnUnknown && batchEntries.length > 0)
+          break
+        inFlightSeqs.add(entry.clientSeq)
+        batchEntries.push(entry)
+        envelopes.push({
+          clientId,
+          clientSeq: entry.clientSeq,
+          idempotencyKey: entry.idempotencyKey,
+          cmd: entry.cmd,
+        })
+        if (entry.retryOnceOnUnknown)
+          break
+      }
+
+      setPendingEntries(prev => prev.map(e =>
+        inFlightSeqs.has(e.clientSeq)
+          ? { ...e, status: 'in_flight' as const }
+          : e,
+      ))
+
+      const outcomes = await dispatchBatch(envelopes, batchEntries, unload, dispatchEpoch)
+
+      // If reset(), dispose(), or bootChanged ran while this request was in flight, discard stale outcomes.
+      if (epoch !== dispatchEpoch) {
+        return
+      }
+
+      let returnedAcked = ackedSeqSignal()
+      for (const outcome of outcomes) {
+        if (typeof outcome.ackedClientSeq === 'number' && Number.isFinite(outcome.ackedClientSeq) && outcome.ackedClientSeq > returnedAcked) {
+          returnedAcked = outcome.ackedClientSeq
         }
-        catch (retryErr) {
-          const retryKind = classifyError(retryErr)
-          outcomes = batchEntries.map(() =>
-            retryKind === 'rejected'
-              ? { kind: 'rejected' as const, reason: retryErr }
-              : { kind: 'unknown' as const, reason: retryErr },
-          )
+      }
+
+      const toRemove = new Set<number>()
+      const committedSeqs = new Set<number>()
+      const failuresToNotify: Array<{ entry: PendingEntry<Cmd, R>, outcome: CommitOutcome<R> }> = []
+      const flushRejects: Array<{ seq: number, reason: unknown }> = []
+      const commitsToResolve: Array<{ entry: PendingEntry<Cmd, R>, outcome: CommitOutcome<R> }> = []
+      let nextAuthoritative = authoritativeConfirmed()
+      let authoritativeChanged = false
+
+      for (let i = 0; i < batchEntries.length; i++) {
+        const entry = batchEntries[i]!
+        const outcome = outcomes[i] ?? {
+          kind: 'unknown' as const,
+          reason: new Error('Missing command outcome'),
         }
-      }
-      else {
-        outcomes = batchEntries.map(() =>
-          kind === 'rejected'
-            ? { kind: 'rejected' as const, reason: err }
-            : { kind: 'unknown' as const, reason: err },
-        )
-      }
-    }
 
-    // If reset() ran while this request was in flight, discard stale outcomes.
-    if (epoch !== dispatchEpoch) {
-      return
-    }
-
-    const toRemove = new Set<number>()
-    let anyCommittedAwaitingAck = false
-    const failuresToNotify: Array<{ entry: PendingEntry<Cmd, R>, outcome: CommitOutcome<R> }> = []
-    const flushRejects: Array<{ seq: number, reason: unknown }> = []
-    const commitsToResolve: Array<{ entry: PendingEntry<Cmd, R>, outcome: CommitOutcome<R> }> = []
-    const currentAcked = ackedSeqSignal()
-
-    for (let i = 0; i < batchEntries.length; i++) {
-      const entry = batchEntries[i]!
-      const outcome = outcomes[i] ?? {
-        kind: 'unknown' as const,
-        reason: new Error('Missing command outcome'),
-      }
-
-      if (outcome.kind === 'committed') {
-        entry.status = 'committed_awaiting_ack'
-        // Non-optimistic commands or already-acknowledged commands can drop immediately.
-        if (!entry.optimistic || entry.clientSeq <= currentAcked) {
+        if (outcome.kind === 'committed') {
+          if (options.applyCommittedValue) {
+            try {
+              const updated = options.applyCommittedValue(nextAuthoritative, entry.cmd, outcome.value)
+              if (updated !== nextAuthoritative) {
+                nextAuthoritative = updated
+                authoritativeChanged = true
+              }
+            }
+            catch {
+              // Preserve the previous authoritative baseline if the callback throws.
+            }
+          }
+          // Non-optimistic commands or already-acknowledged commands can drop immediately.
+          if (!entry.optimistic || entry.clientSeq <= returnedAcked) {
+            toRemove.add(entry.clientSeq)
+          }
+          else {
+            committedSeqs.add(entry.clientSeq)
+          }
+          commitsToResolve.push({
+            entry,
+            outcome: { kind: 'committed', value: outcome.value },
+          })
+        }
+        else if (outcome.kind === 'rejected') {
           toRemove.add(entry.clientSeq)
+          const rejected: CommitOutcome<R> = { kind: 'rejected', reason: outcome.reason }
+          commitsToResolve.push({ entry, outcome: rejected })
+          if (!entry.resolveCommit) {
+            failuresToNotify.push({ entry, outcome: rejected })
+          }
+          flushRejects.push({ seq: entry.minClientSeq, reason: outcome.reason })
         }
         else {
-          anyCommittedAwaitingAck = true
+          // Transport / ambiguous failure: remove from the active FIFO lane and
+          // revert optimistic overlay so later gestures never wedge; resolve
+          // { kind: 'unknown', idempotencyKey } so callers can persist & retry.
+          toRemove.add(entry.clientSeq)
+          const unknown: CommitOutcome<R> = {
+            kind: 'unknown',
+            idempotencyKey: entry.idempotencyKey,
+            reason: outcome.reason,
+          }
+          commitsToResolve.push({ entry, outcome: unknown })
+          if (!entry.resolveCommit) {
+            failuresToNotify.push({ entry, outcome: unknown })
+          }
+          flushRejects.push({ seq: entry.minClientSeq, reason: outcome.reason ?? new Error('Transport error') })
         }
-        commitsToResolve.push({
-          entry,
-          outcome: { kind: 'committed', value: outcome.value },
+      }
+
+      batch(() => {
+        if (authoritativeChanged) {
+          setAuthoritativeConfirmed(() => nextAuthoritative)
+        }
+        if (returnedAcked > ackedSeqSignal()) {
+          setAckedSeqSignal(returnedAcked)
+          floorLaneClientSeq(seqScope, returnedAcked)
+        }
+        setPendingEntries((prev) => {
+          const next: PendingEntry<Cmd, R>[] = []
+          for (const e of prev) {
+            if (toRemove.has(e.clientSeq))
+              continue
+            if (e.status === 'committed_awaiting_ack' && e.clientSeq <= returnedAcked)
+              continue
+            if (committedSeqs.has(e.clientSeq)) {
+              next.push({ ...e, status: 'committed_awaiting_ack' })
+            }
+            else {
+              next.push(e)
+            }
+          }
+          return next
         })
+      })
+
+      for (const item of commitsToResolve) {
+        safeInvoke(() => item.entry.resolveCommit?.(item.outcome))
       }
-      else if (outcome.kind === 'rejected') {
-        toRemove.add(entry.clientSeq)
-        const rejected: CommitOutcome<R> = { kind: 'rejected', reason: outcome.reason }
-        commitsToResolve.push({ entry, outcome: rejected })
-        if (!entry.resolveCommit) {
-          failuresToNotify.push({ entry, outcome: rejected })
+      for (const item of failuresToNotify) {
+        if (item.outcome.kind !== 'committed') {
+          safeInvoke(() => options.onCommandFailure?.(item.entry.cmd, item.outcome as { kind: 'rejected', reason: unknown } | { kind: 'unknown', idempotencyKey: string, reason?: unknown }))
         }
-        flushRejects.push({ seq: entry.clientSeq, reason: outcome.reason })
       }
-      else {
-        // Transport / ambiguous failure: remove from the active FIFO lane and
-        // revert optimistic overlay so later gestures never wedge; resolve
-        // { kind: 'unknown', idempotencyKey } so callers can persist & retry.
-        toRemove.add(entry.clientSeq)
-        const unknown: CommitOutcome<R> = {
-          kind: 'unknown',
-          idempotencyKey: entry.idempotencyKey,
-          reason: outcome.reason,
+      for (const rej of flushRejects) {
+        rejectFlushWaitersUpTo(rej.seq, rej.reason)
+      }
+    }
+    finally {
+      if (epoch === dispatchEpoch) {
+        inFlight = false
+        settleFlushWaiters()
+        const nextUnload = pendingUnloadFlush
+        pendingUnloadFlush = false
+        if (pendingEntries().some(e => e.status === 'queued')) {
+          void drainQueue(nextUnload)
         }
-        commitsToResolve.push({ entry, outcome: unknown })
-        if (!entry.resolveCommit) {
-          failuresToNotify.push({ entry, outcome: unknown })
-        }
-        flushRejects.push({ seq: entry.clientSeq, reason: outcome.reason ?? new Error('Transport error') })
       }
-    }
-
-    batch(() => {
-      if (toRemove.size > 0) {
-        removeEntriesBySeq(toRemove)
-      }
-      else if (anyCommittedAwaitingAck) {
-        setPendingEntries(prev => prev.slice())
-      }
-    })
-
-    for (const item of commitsToResolve) {
-      item.entry.resolveCommit?.(item.outcome)
-    }
-    for (const item of failuresToNotify) {
-      if (item.outcome.kind !== 'committed') {
-        options.onCommandFailure?.(item.entry.cmd, item.outcome)
-      }
-    }
-    for (const rej of flushRejects) {
-      rejectFlushWaitersUpTo(rej.seq, rej.reason)
-    }
-
-    inFlight = false
-    settleFlushWaiters()
-
-    if (pendingEntries().some(e => e.status === 'queued')) {
-      void drainQueue(false)
     }
   }
 
@@ -419,21 +571,33 @@ export function createSyncEngine<S, Cmd, R = void>(
         const idx = prev.findIndex(e => e.status === 'queued' && e.coalesceKey === coalesceKey && !e.resolveCommit)
         if (idx >= 0) {
           const existing = prev[idx]!
-          const next = prev.slice()
-          next[idx] = {
-            ...existing,
-            clientSeq: seq,
-            idempotencyKey,
-            cmd,
-            requeueOnBootChange,
+          const mergedCmd = options.coalesce
+            ? options.coalesce(existing.cmd, cmd)
+            : cmd
+          if (mergedCmd !== null) {
+            // Move the coalesced entry to the tail so pendingEntries stays strictly
+            // ordered by clientSeq and later entries never apply after newer ones.
+            const withoutExisting = [
+              ...prev.slice(0, idx),
+              ...prev.slice(idx + 1),
+            ]
+            withoutExisting.push({
+              ...existing,
+              clientSeq: seq,
+              minClientSeq: Math.min(existing.minClientSeq, seq),
+              idempotencyKey,
+              cmd: mergedCmd,
+              requeueOnBootChange,
+            })
+            return withoutExisting
           }
-          return next
         }
       }
       return [
         ...prev,
         {
           clientSeq: seq,
+          minClientSeq: seq,
           idempotencyKey,
           cmd,
           coalesceKey,
@@ -457,12 +621,14 @@ export function createSyncEngine<S, Cmd, R = void>(
     const seq = allocClientSeq()
     const idempotencyKey = opts?.idempotencyKey ?? generateId()
     const requeueOnBootChange = opts?.requeueOnBootChange ?? optimistic
+    opts?.onAllocated?.(seq)
 
     return new Promise<CommitOutcome<R>>((resolve) => {
       setPendingEntries(prev => [
         ...prev,
         {
           clientSeq: seq,
+          minClientSeq: seq,
           idempotencyKey,
           cmd,
           optimistic,
@@ -481,10 +647,19 @@ export function createSyncEngine<S, Cmd, R = void>(
     return commitInternal(cmd, true, opts)
   }
 
-  const submitConfirmed = (cmd: Cmd, opts?: { idempotencyKey?: string }): Promise<CommitOutcome<R>> => {
-    const commitOpts: CommitOptions = opts?.idempotencyKey !== undefined
-      ? { idempotencyKey: opts.idempotencyKey, requeueOnBootChange: false }
-      : { requeueOnBootChange: false }
+  const submitConfirmed = (
+    cmd: Cmd,
+    opts?: { idempotencyKey?: string, onAllocated?: (clientSeq: number) => void },
+  ): Promise<CommitOutcome<R>> => {
+    const commitOpts: CommitOptions = {
+      ...(opts?.idempotencyKey !== undefined
+        ? { idempotencyKey: opts.idempotencyKey }
+        : {}),
+      ...(opts?.onAllocated !== undefined
+        ? { onAllocated: opts.onAllocated }
+        : {}),
+      requeueOnBootChange: false,
+    }
     return commitInternal(cmd, false, commitOpts, true)
   }
 
@@ -504,8 +679,8 @@ export function createSyncEngine<S, Cmd, R = void>(
     void drainQueue(opts?.unload ?? false)
   }
 
-  const applyAuthoritative = (
-    nextConfirmed: S,
+  const reconcileAuthoritative = (
+    nextConfirmedUpdater: ((prev: S) => S) | null,
     ackedClientSeq: number,
     opts?: ApplyAuthoritativeOptions,
   ): void => {
@@ -516,34 +691,54 @@ export function createSyncEngine<S, Cmd, R = void>(
     }
 
     let shouldRedrain = false
+    const droppedOnBoot: PendingEntry<Cmd, R>[] = []
+    const seqRemaps: Array<{ oldMin: number, oldMax: number, newSeq: number }> = []
+
     batch(() => {
-      setAuthoritativeConfirmed(() => nextConfirmed)
+      if (nextConfirmedUpdater !== null) {
+        setAuthoritativeConfirmed(nextConfirmedUpdater)
+      }
       if (bootChanged) {
-        // Worker restarted: previous RAM clientAcks were reset. Re-queue any
-        // unsettled idempotent commands with fresh monotonic clientSeqs.
+        // Worker restarted: previous RAM clientAcks were reset. Re-queue only
+        // unsettled idempotent commands (never already-committed entries) with
+        // fresh monotonic clientSeqs, and settle dropped non-requeued entries.
         setAckedSeqSignal(ackedClientSeq)
-        floorLaneClientSeq(options.lane, ackedClientSeq)
+        floorLaneClientSeq(seqScope, ackedClientSeq)
         setPendingEntries((prev) => {
           const next: PendingEntry<Cmd, R>[] = []
           for (const entry of prev) {
+            if (entry.status === 'committed_awaiting_ack') {
+              // Already committed and resolved before restart; do not re-dispatch.
+              continue
+            }
             if (entry.status === 'queued') {
-              next.push(
-                entry.clientSeq <= ackedClientSeq
-                  ? {
-                      ...entry,
-                      clientSeq: allocClientSeq(),
-                    }
-                  : entry,
-              )
+              if (entry.clientSeq <= ackedClientSeq) {
+                const newSeq = allocClientSeq()
+                seqRemaps.push({ oldMin: entry.minClientSeq, oldMax: entry.clientSeq, newSeq })
+                next.push({
+                  ...entry,
+                  clientSeq: newSeq,
+                  minClientSeq: newSeq,
+                })
+              }
+              else {
+                next.push(entry)
+              }
               shouldRedrain = true
             }
             else if (entry.requeueOnBootChange) {
+              const newSeq = allocClientSeq()
+              seqRemaps.push({ oldMin: entry.minClientSeq, oldMax: entry.clientSeq, newSeq })
               next.push({
                 ...entry,
-                clientSeq: allocClientSeq(),
+                clientSeq: newSeq,
+                minClientSeq: newSeq,
                 status: 'queued',
               })
               shouldRedrain = true
+            }
+            else {
+              droppedOnBoot.push(entry)
             }
           }
           return next
@@ -552,7 +747,7 @@ export function createSyncEngine<S, Cmd, R = void>(
       else {
         const nextAcked = Math.max(ackedSeqSignal(), ackedClientSeq)
         setAckedSeqSignal(nextAcked)
-        floorLaneClientSeq(options.lane, nextAcked)
+        floorLaneClientSeq(seqScope, nextAcked)
         setPendingEntries(prev => prev.filter(e => e.clientSeq > nextAcked))
       }
     })
@@ -560,7 +755,32 @@ export function createSyncEngine<S, Cmd, R = void>(
     if (bootChanged) {
       epoch++
       inFlight = false
+      pendingUnloadFlush = false
       clearCoalesceTimer()
+
+      // Remap flushWaiters targeting renumbered entries so they track the new seq.
+      if (seqRemaps.length > 0 && flushWaiters.length > 0) {
+        for (const waiter of flushWaiters) {
+          for (const remap of seqRemaps) {
+            if (waiter.targetSeq >= remap.oldMin && waiter.targetSeq <= remap.oldMax) {
+              waiter.targetSeq = remap.newSeq
+              break
+            }
+          }
+        }
+      }
+
+      if (droppedOnBoot.length > 0) {
+        const restartErr = new Error('Sync authority restarted while command was in flight')
+        for (const entry of droppedOnBoot) {
+          safeInvoke(() => entry.resolveCommit?.({
+            kind: 'unknown',
+            idempotencyKey: entry.idempotencyKey,
+            reason: restartErr,
+          }))
+          rejectFlushWaitersUpTo(entry.minClientSeq, restartErr)
+        }
+      }
     }
 
     settleFlushWaiters()
@@ -570,12 +790,55 @@ export function createSyncEngine<S, Cmd, R = void>(
     }
   }
 
+  const applyAuthoritative = (
+    nextConfirmed: S,
+    ackedClientSeq: number,
+    opts?: ApplyAuthoritativeOptions,
+  ): void => {
+    reconcileAuthoritative(() => nextConfirmed, ackedClientSeq, opts)
+  }
+
+  const updateAuthoritative = (
+    updater: (prevAuthoritative: S) => S,
+    ackedClientSeq: number,
+    opts?: ApplyAuthoritativeOptions,
+  ): void => {
+    reconcileAuthoritative(updater, ackedClientSeq, opts)
+  }
+
+  const advanceAck = (
+    ackedClientSeq: number,
+    opts?: ApplyAuthoritativeOptions,
+  ): void => {
+    reconcileAuthoritative(null, ackedClientSeq, opts)
+  }
+
+  const settleAllOnAbort = (reason: Error, message: string) => {
+    const oldEntries = pendingEntries()
+    const oldWaiters = flushWaiters
+    flushWaiters = []
+    for (const entry of oldEntries) {
+      if (entry.status !== 'committed_awaiting_ack') {
+        safeInvoke(() => entry.resolveCommit?.({
+          kind: 'unknown',
+          idempotencyKey: entry.idempotencyKey,
+          reason,
+        }))
+      }
+    }
+    for (const waiter of oldWaiters) {
+      waiter.reject(new SyncFlushRejectedError(waiter.targetSeq, reason, message))
+    }
+  }
+
   const reset = (emptyState: S): void => {
     epoch++
     inFlight = false
+    pendingUnloadFlush = false
     lastBootId = null
     clearCoalesceTimer()
 
+    const resetErr = new Error('SyncEngine reset')
     const oldEntries = pendingEntries()
     const oldWaiters = flushWaiters
     flushWaiters = []
@@ -586,13 +849,14 @@ export function createSyncEngine<S, Cmd, R = void>(
       setAckedSeqSignal(0)
     })
 
-    const resetErr = new Error('SyncEngine reset')
     for (const entry of oldEntries) {
-      entry.resolveCommit?.({
-        kind: 'unknown',
-        idempotencyKey: entry.idempotencyKey,
-        reason: resetErr,
-      })
+      if (entry.status !== 'committed_awaiting_ack') {
+        safeInvoke(() => entry.resolveCommit?.({
+          kind: 'unknown',
+          idempotencyKey: entry.idempotencyKey,
+          reason: resetErr,
+        }))
+      }
     }
     for (const waiter of oldWaiters) {
       waiter.reject(new SyncFlushRejectedError(waiter.targetSeq, resetErr, 'SyncEngine reset'))
@@ -600,9 +864,20 @@ export function createSyncEngine<S, Cmd, R = void>(
   }
 
   const dispose = (): void => {
+    epoch++
+    inFlight = false
+    pendingUnloadFlush = false
     clearCoalesceTimer()
+    settleAllOnAbort(new Error('SyncEngine disposed'), 'SyncEngine disposed')
     disposeRoot?.()
     disposeRoot = null
+  }
+
+  const latestPendingSeq = (): number => {
+    const entries = pendingEntries()
+    return entries.length > 0
+      ? entries[entries.length - 1]!.clientSeq
+      : 0
   }
 
   return {
@@ -612,12 +887,15 @@ export function createSyncEngine<S, Cmd, R = void>(
     speculative,
     pendingCount: () => pendingEntries().length,
     ackedClientSeq: ackedSeqSignal,
+    latestPendingSeq,
     enqueue,
     commit,
     submitConfirmed,
     flushThrough,
     flushNow,
     applyAuthoritative,
+    updateAuthoritative,
+    advanceAck,
     reset,
     dispose,
   }

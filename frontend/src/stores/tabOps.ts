@@ -19,6 +19,7 @@ import {
   ordinaryTabRecord,
   tabWorkspaces,
 } from '~/lib/layout'
+import { isLayoutRejectedPayload, layoutRejectionLabel } from '~/lib/layout/rejectionLabel'
 import { after, first, positionAtInsertIdx } from '~/lib/lexorank'
 import { tabKey } from './tab.helpers'
 import {
@@ -27,20 +28,32 @@ import {
   encodeFileViewMode,
 } from './tabPresentation'
 
-export function emitRemoveTab(type: TabType, id: string): number {
-  const bridge = getLayoutBridge()
-  if (!bridge)
-    return 0
-  return bridge.enqueue(create(LayoutCommandSchema, {
+function makeMoveTabCommand(
+  type: TabType,
+  id: string,
+  targetTileId: string,
+  position?: string,
+  clearSeparatedParents = false,
+) {
+  return create(LayoutCommandSchema, {
     kind: {
-      case: 'closeTabs',
-      value: create(CloseTabsCommandSchema, {
-        tabs: [
-          create(TabIdentSchema, { tabType: type, tabId: id }),
-        ],
+      case: 'moveTab',
+      value: create(MoveTabCommandSchema, {
+        tab: create(TabIdentSchema, { tabType: type, tabId: id }),
+        targetTileId,
+        ...(position !== undefined
+          ? { position }
+          : {}),
+        ...(clearSeparatedParents
+          ? { clearSeparatedParents: true }
+          : {}),
       }),
     },
-  }))
+  })
+}
+
+export function emitRemoveTab(type: TabType, id: string): number {
+  return emitRemoveTabs(type, [id])
 }
 
 export async function removeArtifactTabConfirmed(id: string): Promise<LayoutCommandCommitted | undefined> {
@@ -60,21 +73,15 @@ export async function removeArtifactTabConfirmed(id: string): Promise<LayoutComm
   if (outcome.kind === 'committed')
     return outcome.value
   if (outcome.kind === 'rejected') {
-    const reason = outcome.reason
-    if (typeof reason === 'object' && reason !== null && 'reason' in reason) {
-      const code = (reason as { reason: LayoutCommandRejectionReason }).reason
-      if (code === LayoutCommandRejectionReason.NOT_FOUND)
-        return undefined
-      const message = 'message' in reason && typeof (reason as { message?: unknown }).message === 'string'
-        ? (reason as { message: string }).message
-        : ''
-      throw new Error(message || 'The Hub rejected closing the artifact viewer.')
-    }
-    throw reason instanceof Error
-      ? reason
-      : new Error('The Hub rejected closing the artifact viewer.')
+    if (isLayoutRejectedPayload(outcome.reason) && outcome.reason.reason === LayoutCommandRejectionReason.NOT_FOUND)
+      return undefined
+    if (outcome.reason instanceof Error)
+      throw outcome.reason
+    throw new Error(layoutRejectionLabel(outcome.reason, 'The Hub rejected closing the artifact viewer.'))
   }
-  return undefined
+  if (outcome.reason instanceof Error)
+    throw outcome.reason
+  throw new Error(layoutRejectionLabel(outcome.reason, 'Failed to close the artifact viewer.'))
 }
 
 export function hasLiveTabRecord(id: string): boolean {
@@ -212,16 +219,7 @@ export function emitMoveTabToTile(type: TabType, id: string, tileId: string, pos
   const current = bridge.speculativeState()?.tabs[id]?.tileId
   if (current === tileId && !position)
     return 0
-  return bridge.enqueue(create(LayoutCommandSchema, {
-    kind: {
-      case: 'moveTab',
-      value: create(MoveTabCommandSchema, {
-        tab: create(TabIdentSchema, { tabType: type, tabId: id }),
-        targetTileId: tileId,
-        position,
-      }),
-    },
-  }))
+  return bridge.enqueue(makeMoveTabCommand(type, id, tileId, position))
 }
 
 export function emitReorderTabs(tabsInTile: Tab[], fromKey: string, toKey: string): number {
@@ -235,29 +233,6 @@ export function emitReorderTabs(tabsInTile: Tab[], fromKey: string, toKey: strin
     return 0
   const newPosition = positionAtInsertIdx(reordered.map(tabPositionView), toIdx)
   return emitSetTabPosition(moved.type, moved.id, newPosition)
-}
-
-export function emitReassignTabsToTile(tabs: Tab[], oldTileIds: string[], newTileId: string): number {
-  const bridge = getLayoutBridge()
-  if (!bridge)
-    return 0
-  const oldSet = new Set(oldTileIds)
-  const reassigned = tabs.filter(t => t.tileId !== undefined && oldSet.has(t.tileId) && t.tileId !== newTileId)
-  if (reassigned.length === 0)
-    return 0
-  let lastSeq = 0
-  for (const t of reassigned) {
-    lastSeq = bridge.enqueue(create(LayoutCommandSchema, {
-      kind: {
-        case: 'moveTab',
-        value: create(MoveTabCommandSchema, {
-          tab: create(TabIdentSchema, { tabType: t.type, tabId: t.id }),
-          targetTileId: newTileId,
-        }),
-      },
-    }))
-  }
-  return lastSeq
 }
 
 export function emitMergeTabsIntoTile(
@@ -275,16 +250,7 @@ export function emitMergeTabsIntoTile(
       ? after(lastPos)
       : first()
     lastPos = newPos
-    lastSeq = bridge.enqueue(create(LayoutCommandSchema, {
-      kind: {
-        case: 'moveTab',
-        value: create(MoveTabCommandSchema, {
-          tab: create(TabIdentSchema, { tabType: tab.type, tabId: tab.id }),
-          targetTileId,
-          position: newPos,
-        }),
-      },
-    }))
+    lastSeq = bridge.enqueue(makeMoveTabCommand(tab.type, tab.id, targetTileId, newPos))
   }
   return lastSeq
 }
@@ -324,17 +290,7 @@ export function emitMoveTabToWorkspace(
   const detachedCount = state && targetWorkspace
     ? countSeparatedParentLinks(state, id, targetWorkspace)
     : 0
-  const cmd = create(LayoutCommandSchema, {
-    kind: {
-      case: 'moveTab',
-      value: create(MoveTabCommandSchema, {
-        tab: create(TabIdentSchema, { tabType: type, tabId: id }),
-        targetTileId: tileId,
-        position,
-        clearSeparatedParents: true,
-      }),
-    },
-  })
+  const cmd = makeMoveTabCommand(type, id, tileId, position, true)
   if (!onDetachedLinks || detachedCount === 0)
     return bridge.enqueue(cmd)
   void bridge.commit(cmd, { reportRejection: true }).then((result) => {

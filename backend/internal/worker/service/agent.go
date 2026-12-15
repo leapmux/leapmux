@@ -753,8 +753,8 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendProtoResponse(sender, &leapmuxv1.AdvanceAgentReadPositionResponse{})
 		})
 
-	// RenameAgent persists the new title and broadcasts a TabRenamed event
-	// to the owner's other clients. The DB write + broadcast
+	// RenameAgent persists the new title and publishes an updated AgentStateLevel
+	// to the owner's subscribed clients. The DB write + publish
 	// must complete past a client disconnect (otherwise sibling clients
 	// would miss the rename); dispatcher ctx is intentionally not threaded.
 	// registerAgentGuardedByID, not registerAgentGuarded: the handler needs no
@@ -4777,19 +4777,7 @@ func broadcastReplayAgentEvent(sink *replaySink, replayAgentID string, event *le
 
 func buildAgentControlRequest(output *OutputHandler, plugin agent.Provider, agentID string, provider leapmuxv1.AgentProvider, request agent.ControlRequest, claimToken string) (*leapmuxv1.AgentControlRequest, error) {
 	state, err := controlResponseState(bgCtx(), output, agentID, request.RequestID, claimToken)
-	return &leapmuxv1.AgentControlRequest{
-		Prompt:         controlRequestPrompt(output.queries, plugin, agentID, request),
-		ResponseState:  state,
-		AgentSessionId: request.AgentSessionID,
-		RequestId:      request.RequestID,
-		Payload:        request.Payload,
-		SourceSeq:      request.SourceSeq,
-		AgentProvider:  provider,
-		// The per-instance token the frontend echoes in its answer so the idempotency claim can dedup
-		// a reused request_id per INSTANCE (see AgentControlRequest.claim_token).
-		ClaimToken:  claimToken,
-		NonBlocking: request.NonBlocking,
-	}, err
+	return assembleAgentControlRequest(output.queries, plugin, agentID, provider, request, claimToken, state, "", false), err
 }
 
 // messagePageMode is the DB scan resolveMessagePage selects for an anchor.

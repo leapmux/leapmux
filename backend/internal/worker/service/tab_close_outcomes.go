@@ -65,10 +65,12 @@ func (o *tabCloseOutcomes) report(owner userid.UserID, tab *leapmuxv1.TabIdent, 
 	o.mu.Lock()
 	o.pruneLocked(now)
 	o.kept[closeID] = &keptTabCloseOutcome{owner: owner.String(), finished: finished, expiresAt: now.Add(contracts.TabCloseOutcomeLifetime)}
+	o.mu.Unlock()
+	o.events.PublishTabCloseFinished(owner, finished.GetTab(), closeID, finished.GetOutcome())
+	o.mu.Lock()
 	close(o.reported)
 	o.reported = make(chan struct{})
 	o.mu.Unlock()
-	o.events.PublishTabCloseFinished(owner, finished.GetTab(), closeID, finished.GetOutcome())
 }
 
 // replay returns one TabCloseFinished for each outcome of owner that has not

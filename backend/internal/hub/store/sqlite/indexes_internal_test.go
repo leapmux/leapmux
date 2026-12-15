@@ -427,3 +427,23 @@ func TestIDPrefixQueriesAreSargable(t *testing.T) {
 		})
 	}
 }
+
+func TestLayoutTabLookupQueriesUseCompositeIndexes(t *testing.T) {
+	_, db := newSessionTestStore(t)
+	cases := []struct {
+		query string
+		index string
+	}{
+		{"ListLayoutTabsByTile", "idx_layout_tabs_tile"},
+		{"DetachLayoutTabsByParentIDs", "idx_layout_tabs_parent"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.query, func(t *testing.T) {
+			sqlText := strings.ReplaceAll(loadQuerySQL(t, "layout.sql", tc.query), "sqlc.slice('parent_tab_ids')", "?, ?")
+			plan := explainPlan(t, db, sqlText)
+			joined := strings.Join(plan, "\n")
+			assert.NotContains(t, joined, "SCAN ", "%s must not table-scan; plan:\n%s", tc.query, joined)
+			assert.Contains(t, joined, "INDEX "+tc.index, "%s must seek %s; plan:\n%s", tc.query, tc.index, joined)
+		})
+	}
+}

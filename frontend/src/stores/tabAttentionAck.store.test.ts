@@ -4,13 +4,14 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useVisibleFocusedAttentionAutoAck } from '~/components/shell/useVisibleFocusedAttentionAutoAck'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { AckTabAttentionResponseSchema, TabAttentionKind, TabAttentionStateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { KEY_PENDING_ATTENTION_ACKS, localStorageGet, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { flush } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
-import { attentionStorageTabKey, createTabAttentionAckStore, useVisibleFocusedAttentionAutoAck } from './tabAttentionAck.store'
+import { attentionStorageTabKey, createTabAttentionAckStore } from './tabAttentionAck.store'
 
 useTestStorage()
 

@@ -208,7 +208,7 @@ func TestLayoutTree_BoxDrawingAndWatchTextLine(t *testing.T) {
 	assert.Contains(t, text, "50% / 50%")
 	assert.Contains(t, text, "[agent tab-abcd]")
 
-	ev := layoutWatchEvent{data: eventToJSON(&leapmuxv1.WatchUserEvent{
+	ev := layoutWatchEvent{event: &leapmuxv1.WatchUserEvent{
 		Event: &leapmuxv1.WatchUserEvent_Delta{
 			Delta: &leapmuxv1.UserSyncDelta{
 				Rev: 5,
@@ -217,7 +217,7 @@ func TestLayoutTree_BoxDrawingAndWatchTextLine(t *testing.T) {
 				},
 			},
 		},
-	})}
+	}}
 	assert.Contains(t, ev.TextLine(), `delta rev=5 (workspaces)`)
 	raw, err := json.Marshal(ev)
 	require.NoError(t, err)

@@ -22,6 +22,7 @@ import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
+import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps } from '~/stores/tab.types'
@@ -30,7 +31,7 @@ import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { isTauriApp, isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
-import { workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
+import { channelManager, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
 import { createOpenArtifactTabsIndex, createWorkspaceArtifactsPresence, createWorkspaceArtifactWorkers } from '~/components/artifacts/artifactCatalog'
 import { artifactLinkAddress, clearArtifactContinuation, isArtifactLinkHash, parseArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
@@ -43,7 +44,7 @@ import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { Dialog } from '~/components/common/Dialog'
-import { dismissNotificationToast, showInfoToast, showNotificationToast, showWarningNotificationToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
+import { dismissNotificationToast, showInfoToast, showNotificationToast, showStickyWarnToast, showWarningNotificationToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
@@ -65,7 +66,7 @@ import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { createLinkConfirm } from '~/hooks/createLinkConfirm'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
-import { handleTerminalNotification } from '~/hooks/terminalEvents'
+import { handleTerminalBell, handleTerminalNotification } from '~/hooks/terminalEvents'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { useChatAutoFocus } from '~/hooks/useChatAutoFocus'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
@@ -80,6 +81,7 @@ import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
 import { formatErrorMessage } from '~/lib/errors'
+import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
 import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { canNotifyOnTabCompletion, getLayoutBridge, tabParentEligibility } from '~/lib/layout'
@@ -120,7 +122,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { agentTabToInfo, isTabReadyForGitStatus, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
-import { attentionTabKindFromProto, createTabAttentionAckStore, useVisibleFocusedAttentionAutoAck } from '~/stores/tabAttentionAck.store'
+import { attentionTabKindFromProto, createTabAttentionAckStore } from '~/stores/tabAttentionAck.store'
 import { createTabMetadataStore, tabPayloadMetadata, useMetadataSweep } from '~/stores/tabMetadata.store'
 import { hasLiveTabRecord, setTabParent } from '~/stores/tabOps'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
@@ -174,6 +176,8 @@ import { useTabOperations } from './useTabOperations'
 import { useTabPersistence } from './useTabPersistence'
 import { useTerminalOperations } from './useTerminalOperations'
 import { useTileDragDrop } from './useTileDragDrop'
+import { useUserEvents } from './useUserEvents'
+import { useVisibleFocusedAttentionAutoAck } from './useVisibleFocusedAttentionAutoAck'
 import { useWorkerPrivateStreams } from './useWorkerPrivateStreams'
 import { useWorkerSection } from './useWorkerSection'
 import { isDefinitiveWorkspaceCreationError, useWorkspaceCreation } from './useWorkspaceCreation'
@@ -211,6 +215,7 @@ export const AppShell: Component = () => {
     wakeWorkerStreams,
     workerTrustScope: auth.workerTrustScope,
     keyPinConfirmDialog,
+    deferInitialLoadToSync: () => true,
   })
 
   // Workspace & section loading. Keyed by `auth.storageAccount()` (Hub origin
@@ -222,12 +227,15 @@ export const AppShell: Component = () => {
     loadSections,
     applyWorkspacesDelta,
     applySectionsDelta,
+    recordPendingWorkspaceMove,
+    dropPendingWorkspaceMove,
     handleMoveSection,
     handleMoveSectionServer,
   } = useWorkspaceLoader({
     userId: () => auth.storageAccount() ?? undefined,
     workspaceStore,
     sectionStore,
+    deferInitialLoadToSync: () => true,
   })
 
   // The only writer of WorkspaceContext's activeWorkspaceId. It flips the
@@ -273,8 +281,10 @@ export const AppShell: Component = () => {
   const {
     layoutState,
     projection,
-    userEvents,
     effectiveClientId,
+    setEffectiveClientId,
+    applySyncBootstrap,
+    applySyncDelta,
     retryablePinEdits,
     retryPinEdit,
     ownClientId,
@@ -283,36 +293,62 @@ export const AppShell: Component = () => {
     onAccountEnd: auth.onAccountEnd,
     getWorkspaceId: () => workspace.activeWorkspaceId() ?? null,
     canWriteWorkspace: isWorkspaceMutatableById,
-    activeClient,
   })
 
-  const applyAccountSync = (msg: UserSyncBootstrap | UserSyncDelta) => {
-    batch(() => {
-      if (msg.workspaces)
-        applyWorkspacesDelta(msg.workspaces.workspaces, Number(msg.ackedClientSeqs.workspaces ?? 0n))
-      if (msg.sections)
-        applySectionsDelta(msg.sections.sections, msg.sections.items, Number(msg.ackedClientSeqs.sections ?? 0n))
-      if (msg.workers)
-        workerSection.applyWorkersDelta(msg.workers.workers)
-      if (msg.userSettings) {
-        emitUserSettingsPush({
-          accountKey: auth.storageAccount() ?? '',
-          values: msg.userSettings.values,
-          ackedClientSeq: Number(msg.ackedClientSeqs.prefs ?? 0n),
-        })
-      }
-    })
+  const announceFatalClose = (info: FatalCloseInfo) => {
+    showStickyWarnToast(fatalCloseMessage(info))
   }
-  onCleanup(userEvents.subscribeAccountEvents({
-    onSyncBootstrap: applyAccountSync,
-    onSyncDelta: applyAccountSync,
+
+  const applyAccountSync = (msg: UserSyncBootstrap | UserSyncDelta) => {
+    if (msg.workspaces)
+      applyWorkspacesDelta(msg.workspaces.workspaces, Number(msg.ackedClientSeqs.workspaces ?? 0n))
+    if (msg.sections) {
+      applySectionsDelta(
+        msg.sections.sections,
+        msg.sections.items,
+        Number(msg.ackedClientSeqs.sections ?? 0n),
+        Number(msg.ackedClientSeqs.workspaces ?? 0n),
+      )
+    }
+    if (msg.workers)
+      workerSection.applyWorkersDelta(msg.workers.workers)
+    if (msg.userSettings) {
+      emitUserSettingsPush({
+        accountKey: auth.storageAccount() ?? '',
+        values: msg.userSettings.values,
+        ackedClientSeq: Number(msg.ackedClientSeqs.prefs ?? 0n),
+      })
+    }
+  }
+
+  const userEvents = useUserEvents({
+    userId: () => hubUserId() ?? '',
+    activeClient,
+    onSubscriberClientId: setEffectiveClientId,
+    onSyncBootstrap: (msg) => {
+      batch(() => {
+        applySyncBootstrap(msg)
+        applyAccountSync(msg)
+      })
+    },
+    onSyncDelta: (msg) => {
+      batch(() => {
+        applySyncDelta(msg)
+        applyAccountSync(msg)
+      })
+    },
     onAccountStateChanged: (changed) => {
       emitAccountStateChanged({
         accountKey: auth.storageAccount() ?? '',
         domain: changed.domain,
       })
     },
-  }))
+    onFatalClose: (info) => {
+      void channelManager.closeAll()
+      announceFatalClose(info)
+    },
+  })
+  onCleanup(channelManager.onFatalClose(announceFatalClose))
 
   // Stores for what the CRDT does NOT carry. Tab metadata is keyed by tab id —
   // globally unique across the account — so one flat store holds every
@@ -325,7 +361,7 @@ export const AppShell: Component = () => {
   const tabTunnels = createTabTunnelStore()
   const tabAttentionAck = createTabAttentionAckStore()
   onCleanup(auth.onAccountEnd(tabAttentionAck.reset))
-  // The workers whose watch stream this client lost. `useWorkspaceConnection`
+  // The workers whose private stream this client lost. `useWorkerPrivateStreams`
   // writes it, and each surface that shows a terminal status reads it.
   const workerOnline = createWorkerOnlineStore()
   // The quake store is built BEFORE the tab view, and the back-reference to the
@@ -666,19 +702,21 @@ export const AppShell: Component = () => {
   const privateStreams = useWorkerPrivateStreams({
     workers: workerSection.workers,
     pins,
-    acceptsEarlyMetadata: creation.acceptsEarlyMetadata,
     state: layoutState,
     view: tabView,
     metadata: tabMetadata,
     quakeStore,
     tabStatuses,
     tabTunnels,
+    chatStore,
+    agentSessionStore,
     workerOnline,
     repoGit: repoGitStore,
     agentActivityStore,
     controlStore,
     sshGatewayWorkerIds,
     sshHosts: sshHostsStore,
+    settingsPendingAxes: agentId => settingsLoading.pendingAxes(agentId),
     hasFullTerminalWatch: (terminalId) => {
       const quakeEntry = quakeStore.entryForTerminal(terminalId)
       if (quakeEntry)
@@ -710,6 +748,8 @@ export const AppShell: Component = () => {
       }
       if (evt.signal.case === 'notification')
         handleTerminalNotification(evt.terminalId, evt.signal.value, badgeDeps)
+      else if (evt.signal.case === 'bell')
+        handleTerminalBell(evt.terminalId, badgeDeps)
     },
     onWorkerOnlineChange: (workerId, online) => {
       if (online)
@@ -2969,6 +3009,9 @@ export const AppShell: Component = () => {
           controlStore.clearAgent(tab.id)
       }
     },
+    onPendingWorkspaceMove: recordPendingWorkspaceMove,
+    onDropPendingWorkspaceMove: dropPendingWorkspaceMove,
+    isSyncConnected: userEvents.bootstrapped,
     onConfirmDelete: handleConfirmDeleteWorkspace,
     onConfirmArchive: handleConfirmArchiveWorkspace,
     onConfirmEmptyArchive: handleConfirmEmptyArchive,

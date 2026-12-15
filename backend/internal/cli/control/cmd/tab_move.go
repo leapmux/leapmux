@@ -8,7 +8,7 @@ import (
 
 // runTabMove writes a new tile_id and position on a tab. The
 // destination tile may live in a different workspace — cross-workspace
-// moves are one CRDT op at this layer.
+// moves are a single MoveTab layout command at this layer.
 //
 // Destination tile resolution:
 //
@@ -25,8 +25,8 @@ import (
 // the destination tile.
 //
 // There is no worker-side bookkeeping to pair this with: a Worker stores no
-// workspace id, so the CRDT op is the entire move -- which is also why it lands
-// with the tab's Worker offline.
+// workspace id, so the Hub MoveTab command is the entire move -- which is also
+// why it lands with the tab's Worker offline.
 func runTabMove(inv *cli.Invocation) (any, error) {
 	rawSpec, err := parsePositionSpec(
 		boolFlag(inv, "first"),
@@ -126,7 +126,16 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 	}
 	clearedCount := countSeparatedParentLinks(lc.bs.State, map[string]string{got.ID: destWS})
 	tabIdent := &leapmuxv1.TabIdent{TabType: tt, TabId: got.ID}
-	if err := lc.submitCommands(cmdMoveTab(tabIdent, resolvedTileID, resolvedPos, true)); err != nil {
+	if err := lc.submitCommands(&leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_MoveTab{
+			MoveTab: &leapmuxv1.MoveTabCommand{
+				Tab:                   tabIdent,
+				TargetTileId:          resolvedTileID,
+				Position:              resolvedPos,
+				ClearSeparatedParents: true,
+			},
+		},
+	}); err != nil {
 		return nil, err
 	}
 	if clearedCount != 0 {

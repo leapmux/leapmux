@@ -78,7 +78,9 @@ func run(ctx context.Context, st store.Store) {
 	// sweep drops them.
 	step("expired altcha salts", func() (int64, error) { return cs.DeleteExpiredAltchaSalts(ctx) })
 	step("expired command receipts", func() (int64, error) {
-		return cs.DeleteExpiredCommandReceipts(ctx, now)
+		return DrainUntilEmpty(ctx, maxRevocationCompactionBatches, func() (int64, error) {
+			return cs.DeleteExpiredCommandReceipts(ctx, now)
+		})
 	})
 	step("published revocation events", func() (int64, error) {
 		return DrainUntilEmpty(ctx, maxRevocationCompactionBatches, func() (int64, error) {
@@ -88,7 +90,9 @@ func run(ctx context.Context, st store.Store) {
 		})
 	})
 	step("stale user client acks", func() (int64, error) {
-		return st.UserSync().PruneClientAcksBefore(ctx, cutoff)
+		return DrainUntilEmpty(ctx, maxRevocationCompactionBatches, func() (int64, error) {
+			return st.UserSync().PruneClientAcksBefore(ctx, cutoff)
+		})
 	})
 }
 

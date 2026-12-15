@@ -146,7 +146,6 @@ function renderDialogs(
   const dialogs = makeDialogs()
   const onBranchChanged = vi.fn()
   const creation = {
-    acceptsEarlyMetadata: () => false,
     capturePayloadOpenOrigin: vi.fn(),
     openAgent: vi.fn(async () => true),
     openTerminal: vi.fn(async () => true),

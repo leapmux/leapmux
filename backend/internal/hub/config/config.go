@@ -459,10 +459,10 @@ func userEventsQueueClass(configured int64) queueClass {
 		reclaim:    sendq.ReclaimRefuseAsker,
 		share:      UserEventsQueueMemoryShare,
 		configured: configured,
-		// A bootstrap frame -- a whole filtered account snapshot -- is bounded
+		// A bootstrap frame -- a whole filtered account snapshot -- is capped
 		// only by what the socket will carry, and a user-event frame costs
-		// UserEventsResidentFactor times its wire size because the queue holds
-		// the proto tree alongside the marshaled buffer.
+		// UserEventsResidentFactor times its wire size to leave headroom for
+		// marshaled buffers and frame overhead.
 		maxFrame: (channelwire.UserEventsReadLimit + queueFrameEnvelopeHeadroom) * UserEventsResidentFactor,
 	}
 }

@@ -5,6 +5,25 @@
 -- name: ListAgentTodosNewestFirst :many
 SELECT * FROM agent_todos WHERE agent_id = ? ORDER BY seq DESC LIMIT ?;
 
+-- name: ListTodoCountsByAgentIDs :many
+SELECT
+    t1.agent_id,
+    CAST(COALESCE(SUM(CASE WHEN t1.status != sqlc.arg(deleted_status) THEN 1 ELSE 0 END), 0) AS INTEGER) AS total,
+    CAST(COALESCE(SUM(CASE WHEN t1.status = sqlc.arg(completed_status) THEN 1 ELSE 0 END), 0) AS INTEGER) AS completed,
+    CAST(COALESCE(SUM(CASE WHEN t1.status = sqlc.arg(in_progress_status) THEN 1 ELSE 0 END), 0) AS INTEGER) AS in_progress,
+    CAST(COALESCE((
+        SELECT CASE WHEN TRIM(t2.active_form, char(9, 10, 11, 12, 13, 32)) != '' THEN t2.active_form ELSE t2.content END
+        FROM agent_todos AS t2
+        WHERE t2.agent_id = t1.agent_id
+          AND t2.status = sqlc.arg(in_progress_status)
+          AND (TRIM(t2.active_form, char(9, 10, 11, 12, 13, 32)) != '' OR TRIM(t2.content, char(9, 10, 11, 12, 13, 32)) != '')
+        ORDER BY t2.seq ASC
+        LIMIT 1
+    ), '') AS TEXT) AS current_todo
+FROM agent_todos AS t1
+WHERE t1.agent_id IN (sqlc.slice('agent_ids'))
+GROUP BY t1.agent_id;
+
 -- InsertAgentTodo adds one row at the seq the registry cache allocates. A plain
 -- INSERT, not an upsert: the cache mirrors the table, so a row that already
 -- holds the seq or the task id is a divergence, and the primary key or

@@ -26,6 +26,17 @@ func (h *streamHarness) bringLive(w *fakeWorkerSide, updates ...*leapmuxv1.Worke
 	w.priv.push(bootstrapCompleteEvent())
 }
 
+func terminalStateLevelUpdate(id string) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TerminalState{
+			TerminalState: &leapmuxv1.TerminalStateLevel{
+				TerminalId: id,
+				Status:     leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY,
+			},
+		},
+	}
+}
+
 // requireReady reads stream.ready and returns its scope.
 func (h *streamHarness) requireReady() *scopeCounts {
 	h.t.Helper()
@@ -52,7 +63,7 @@ func TestEventStream_MergesTheEventsOfEveryWorker(t *testing.T) {
 
 	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 	h.requireQuiet()
-	h.bringLive(b)
+	h.bringLive(b, terminalStateLevelUpdate("tm-1"))
 	assert.Equal(t, &scopeCounts{Workspaces: 1, Tabs: 2, Workers: 2, WorkersLive: 2, HubLive: true}, h.requireReady(),
 		"stream.ready waits for every Worker, and the levels of the start print nothing")
 
@@ -119,7 +130,7 @@ func TestEventStream_ATabThatOpensJoinsTheStream(t *testing.T) {
 	assert.Equal(t, "tm-9", h.next().TabID)
 	c := h.worker("worker-C")
 	receive(t, h.ctx, c.priv.opened)
-	h.bringLive(c)
+	h.bringLive(c, terminalStateLevelUpdate("tm-9"))
 	c.priv.push(terminalBellPrivateEvent("tm-9"))
 	assert.Equal(t, kindTerminalBell, h.next().Kind, "the new stream delivers, and stream.ready does not print again")
 }
@@ -135,7 +146,7 @@ func TestEventStream_ATabThatClosesLeavesTheStream(t *testing.T) {
 	receive(t, h.ctx, a.priv.opened)
 	receive(t, h.ctx, b.priv.opened)
 	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle), agentStateLevelUpdate("ag-2", statusActive, idle))
-	h.bringLive(b)
+	h.bringLive(b, terminalStateLevelUpdate("tm-1"))
 	h.requireReady()
 
 	hub.send(layoutDeltaEvent([]string{"ws-1"},
@@ -374,7 +385,7 @@ func TestEventStream_AWorkerOutageOfSeveralSessionsPrintsOneUnavailable(t *testi
 	h.session().send(snapshotEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
 	receive(t, h.ctx, a.priv.opened)
-	h.bringLive(a)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	h.requireReady()
 	dropped := h.clock.Now()
 
@@ -391,7 +402,7 @@ func TestEventStream_AWorkerOutageOfSeveralSessionsPrintsOneUnavailable(t *testi
 	a.mu.Unlock()
 	h.clock.Advance(second).MustWait(h.ctx)
 	receive(t, h.ctx, a.priv.opened)
-	h.bringLive(a)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 
 	gap := h.next()
 	require.Equal(t, kindStreamGap, gap.Kind, "a session that fails during the outage prints nothing")
@@ -460,7 +471,7 @@ func TestEventStream_AWorkerThatIsOfflineIsWatchedOnceItComesOnline(t *testing.T
 	b.mu.Unlock()
 	hub.send(workersChangedEvent())
 	receive(t, h.ctx, b.priv.opened)
-	h.bringLive(b)
+	h.bringLive(b, terminalStateLevelUpdate("tm-1"))
 	gap := h.next()
 	assert.Equal(t, kindStreamGap, gap.Kind)
 	require.NotNil(t, gap.Since)
@@ -487,7 +498,7 @@ func TestEventStream_ABootstrapThatDoesNotArriveIsAnEvent(t *testing.T) {
 	assert.Contains(t, down.Message, "did not complete bootstrap")
 	h.requireReady()
 
-	h.bringLive(a)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	assert.Equal(t, kindStreamGap, h.next().Kind)
 	a.priv.push(terminalBellPrivateEvent("tm-1"))
 	assert.Equal(t, kindTerminalBell, h.next().Kind)
@@ -564,7 +575,7 @@ func TestEventStream_AFilterSendsTheStreamEventsThatItDropsToStderr(t *testing.T
 	req := receive(t, h.ctx, a.priv.opened)
 	assert.Equal(t, []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS}, req.GetDomains(),
 		"terminal-only filter requests only the terminals domain")
-	h.bringLive(a)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	notice := h.nextNotice()
 	assert.Contains(t, notice, " stream.ready watching 1 workspace and 2 tabs on 1 worker")
 
@@ -609,7 +620,7 @@ func TestEventStream_StopsWithItsContext(t *testing.T) {
 	h.session().send(snapshotEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
 	receive(t, h.ctx, a.priv.opened)
-	h.bringLive(a)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	h.requireReady()
 
 	h.cancel()
@@ -647,7 +658,7 @@ func TestEventStream_AWatchThatStopsBeforeItSettledDoesNotHoldReadyBack(t *testi
 	a, b := h.worker("worker-A"), h.worker("worker-B")
 	receive(t, h.ctx, a.priv.opened)
 	receive(t, h.ctx, b.priv.opened)
-	h.bringLive(a)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	// An event prints before stream.ready too. The watch sends BootstrapComplete
 	// before this bell, so the stream settled worker-A when the bell prints.
 	a.priv.push(terminalBellPrivateEvent("tm-1"))
@@ -684,7 +695,7 @@ func TestEventStream_NoReconnectReportsRetryingFalseOnWorkerDisconnect(t *testin
 	h.session().send(snapshotEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
 	receive(t, h.ctx, a.priv.opened)
-	h.bringLive(a)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	h.requireReady()
 
 	a.priv.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker stopped"))
@@ -838,7 +849,7 @@ func TestEventStream_LayoutOnlyDeltaSkipsTabEmission(t *testing.T) {
 	hub.send(snapshotEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
 	receive(t, h.ctx, a.priv.opened)
-	h.bringLive(a)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	h.requireReady()
 
 	snap := layoutSnapshotFor([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A"))
@@ -849,4 +860,87 @@ func TestEventStream_LayoutOnlyDeltaSkipsTabEmission(t *testing.T) {
 	a.priv.push(terminalBellPrivateEvent("tm-1"))
 	assert.Equal(t, kindTerminalBell, h.next().Kind)
 	h.requireQuiet()
+}
+
+func TestEventStream_AbsentTabAtBootstrapEmitsPerTabUnavailable(t *testing.T) {
+	t.Parallel()
+	h := startStreamHarness(t, streamHarnessOptions{})
+	hub := h.session()
+	hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-missing", "ws-1", "worker-A")))
+	a := h.worker("worker-A")
+	receive(t, h.ctx, a.priv.opened)
+	// Worker completes bootstrap without reporting ag-missing.
+	h.bringLive(a)
+
+	ev := h.next()
+	assert.Equal(t, kindStreamUnavailable, ev.Kind)
+	assert.Equal(t, "worker", ev.Source)
+	assert.Equal(t, "worker-A", ev.WorkerID)
+	assert.Equal(t, "ag-missing", ev.TabID)
+	require.NotNil(t, ev.Retrying)
+	assert.False(t, *ev.Retrying)
+	h.requireReady()
+}
+
+func TestEventStream_WorkspaceScopeReconnectMovedOutSetsReconciled(t *testing.T) {
+	t.Parallel()
+	var reconnect *quartz.Trap
+	h := startStreamHarness(t, streamHarnessOptions{
+		workspace: "ws-1",
+		beforeRun: func(clock *quartz.Mock) {
+			reconnect = trapNewTimer(t, clock, hubReconnectTimerTag)
+		},
+	})
+	hub := h.session()
+	hub.send(snapshotEvent([]string{"ws-1", "ws-2"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	a := h.worker("worker-A")
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
+	h.requireReady()
+
+	// Drop Hub and reconnect with ag-1 now in ws-2.
+	hub.end(errors.New("hub drop"))
+	assert.Equal(t, kindStreamUnavailable, h.next().Kind)
+	h.clock.Advance(testutil.WaitForTimer(t, h.ctx, reconnect)).MustWait(h.ctx)
+	hub2 := h.session()
+	hub2.send(snapshotEvent([]string{"ws-1", "ws-2"}, agentTabRecord("ag-1", "ws-2", "worker-A")))
+	assert.Equal(t, kindStreamGap, h.next().Kind)
+
+	moved := h.next()
+	assert.Equal(t, kindTabMoved, moved.Kind)
+	assert.Equal(t, "ag-1", moved.TabID)
+	assert.Equal(t, "ws-1", moved.FromWorkspaceID)
+	assert.True(t, moved.Reconciled, "tab moved out of watched workspace during gap must carry Reconciled=true")
+}
+
+func TestEventStream_TabScopeReconnectWorkspaceDeletedEmitsWorkspaceDeleted(t *testing.T) {
+	t.Parallel()
+	var reconnect *quartz.Trap
+	h := startStreamHarness(t, streamHarnessOptions{
+		tabID: "ag-1",
+		beforeRun: func(clock *quartz.Mock) {
+			reconnect = trapNewTimer(t, clock, hubReconnectTimerTag)
+		},
+	})
+	hub := h.session()
+	hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	a := h.worker("worker-A")
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
+	h.requireReady()
+
+	// Drop Hub and reconnect with ws-1 deleted.
+	hub.end(errors.New("hub drop"))
+	assert.Equal(t, kindStreamUnavailable, h.next().Kind)
+	h.clock.Advance(testutil.WaitForTimer(t, h.ctx, reconnect)).MustWait(h.ctx)
+	hub2 := h.session()
+	hub2.send(snapshotEvent(nil))
+	assert.Equal(t, kindStreamGap, h.next().Kind)
+
+	closed := h.next()
+	assert.Equal(t, kindTabClosed, closed.Kind)
+	assert.Equal(t, "ag-1", closed.TabID)
+	assert.Equal(t, "ws-1", closed.WorkspaceID)
+	assert.Equal(t, "its workspace was deleted", closed.Summary)
+	assert.True(t, closed.Reconciled)
 }

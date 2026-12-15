@@ -9,6 +9,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
 	"github.com/leapmux/leapmux/internal/semanticevents"
 )
@@ -341,18 +342,32 @@ func (s *eventStream) onBootstrapComplete(fs *feedState, _ *leapmuxv1.WorkerBoot
 		}
 	}
 
+	seenAgents := make(map[string]bool)
+	seenTerminals := make(map[string]bool)
 	var seenControls map[string]bool
 	var seenTabStatuses map[string]bool
 	if reconcile {
 		seenControls = make(map[string]bool)
 		seenTabStatuses = make(map[string]bool)
-		for _, u := range updates {
-			switch v := u.GetUpdate().(type) {
-			case *leapmuxv1.WorkerStateUpdate_AgentControls:
+	}
+	for _, u := range updates {
+		switch v := u.GetUpdate().(type) {
+		case *leapmuxv1.WorkerStateUpdate_AgentState:
+			if id := v.AgentState.GetAgentId(); id != "" {
+				seenAgents[id] = true
+			}
+		case *leapmuxv1.WorkerStateUpdate_TerminalState:
+			if id := v.TerminalState.GetTerminalId(); id != "" {
+				seenTerminals[id] = true
+			}
+		case *leapmuxv1.WorkerStateUpdate_AgentControls:
+			if reconcile {
 				if id := v.AgentControls.GetAgentId(); id != "" {
 					seenControls[id] = true
 				}
-			case *leapmuxv1.WorkerStateUpdate_TabStatusChanged:
+			}
+		case *leapmuxv1.WorkerStateUpdate_TabStatusChanged:
+			if reconcile {
 				if id := v.TabStatusChanged.GetTabId(); id != "" {
 					seenTabStatuses[id] = true
 				}
@@ -362,6 +377,51 @@ func (s *eventStream) onBootstrapComplete(fs *feedState, _ *leapmuxv1.WorkerBoot
 
 	for _, u := range updates {
 		if err := s.applyStateUpdate(fs, u, true, reconcile); err != nil {
+			return err
+		}
+	}
+
+	// Report any Hub-listed agent or terminal tab on this Worker that did not
+	// appear in the Worker's bootstrap snapshot (missing or forbidden), scoped
+	// to the domains this stream actually subscribed to.
+	subscribedDomains := privateDomainsForFilter(s.printer.filter)
+	checkAgents := len(subscribedDomains) == 0 || slices.Contains(subscribedDomains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	checkTerminals := len(subscribedDomains) == 0 || slices.Contains(subscribedDomains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
+	for _, id := range slices.Sorted(maps.Keys(s.tabs)) {
+		tab := s.tabs[id]
+		if tab.WorkerID != fs.workerID {
+			continue
+		}
+		var present bool
+		var noun string
+		switch tab.Type {
+		case leapmuxv1.TabType_TAB_TYPE_AGENT:
+			if !checkAgents {
+				continue
+			}
+			present, noun = seenAgents[id], "agent"
+		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+			if !checkTerminals {
+				continue
+			}
+			present, noun = seenTerminals[id], "terminal"
+		default:
+			continue
+		}
+		if present {
+			delete(fs.unavailableTabs, id)
+			continue
+		}
+		if fs.unavailableTabs[id] {
+			continue
+		}
+		if fs.unavailableTabs == nil {
+			fs.unavailableTabs = make(map[string]bool)
+		}
+		fs.unavailableTabs[id] = true
+		ev := tabStreamEvent(kindStreamUnavailable, tab)
+		ev.Source = "worker"
+		if err := s.emit(unavailableEvent(ev, cli.Newf(cli.CodeNotFound, "the worker holds no %s %s", noun, tab.ID), false)); err != nil {
 			return err
 		}
 	}
@@ -398,6 +458,9 @@ func (s *eventStream) applyStateUpdate(fs *feedState, u *leapmuxv1.WorkerStateUp
 	case *leapmuxv1.WorkerStateUpdate_BootstrapComplete:
 		return nil
 	case *leapmuxv1.WorkerStateUpdate_AgentState:
+		if id := v.AgentState.GetAgentId(); id != "" {
+			delete(fs.unavailableTabs, id)
+		}
 		return s.onAgentStateLevel(fs, v.AgentState, bootstrap, reconcile)
 	case *leapmuxv1.WorkerStateUpdate_AgentRemoved:
 		s.onAgentRemoved(fs, v.AgentRemoved)
@@ -407,6 +470,9 @@ func (s *eventStream) applyStateUpdate(fs *feedState, u *leapmuxv1.WorkerStateUp
 	case *leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision:
 		return s.onAgentInputQueueRevision(fs, v.AgentInputQueueRevision, bootstrap)
 	case *leapmuxv1.WorkerStateUpdate_TerminalState:
+		if id := v.TerminalState.GetTerminalId(); id != "" {
+			delete(fs.unavailableTabs, id)
+		}
 		return s.onTerminalStateLevel(fs, v.TerminalState, bootstrap)
 	case *leapmuxv1.WorkerStateUpdate_TerminalRemoved:
 		s.onTerminalRemoved(fs, v.TerminalRemoved)
@@ -606,24 +672,33 @@ func (s *eventStream) onAgentStateLevel(fs *feedState, level *leapmuxv1.AgentSta
 	}
 
 	// 5. Todo summary counts (agent.todos).
-	nextTodos := todoCountsState{total: level.GetTodoTotal(), completed: level.GetTodoCompleted()}
+	nextTodos := todoCountsState{
+		total:      level.GetTodoTotal(),
+		completed:  level.GetTodoCompleted(),
+		inProgress: level.GetTodoInProgress(),
+		current:    level.GetTodoCurrent(),
+	}
 	if bootstrap {
 		track.todos = nextTodos
 		track.todosKnown = true
 	} else if !track.todosKnown {
 		track.todos = nextTodos
 		track.todosKnown = true
-		if nextTodos.total > 0 || nextTodos.completed > 0 {
+		if nextTodos != (todoCountsState{}) {
 			events = append(events, agentTodoEvent(tab, &leapmuxv1.SemanticAgentTodos{
-				Total:     nextTodos.total,
-				Completed: nextTodos.completed,
+				Total:      nextTodos.total,
+				Completed:  nextTodos.completed,
+				InProgress: nextTodos.inProgress,
+				Current:    nextTodos.current,
 			}))
 		}
 	} else if nextTodos != track.todos {
 		track.todos = nextTodos
 		events = append(events, agentTodoEvent(tab, &leapmuxv1.SemanticAgentTodos{
-			Total:     nextTodos.total,
-			Completed: nextTodos.completed,
+			Total:      nextTodos.total,
+			Completed:  nextTodos.completed,
+			InProgress: nextTodos.inProgress,
+			Current:    nextTodos.current,
 		}))
 	}
 
@@ -980,7 +1055,7 @@ func (s *eventStream) onTerminalSignal(fs *feedState, sig *leapmuxv1.TerminalSig
 
 // announceCachedTabStates applies any unscoped Worker state that arrived before
 // a newly added tab entered s.tabs (for example, when a Worker state frame
-// raced ahead of Hub CRDT tab creation or a tab moved into a watched workspace).
+// raced ahead of Hub layout tab creation or a tab moved into a watched workspace).
 func (s *eventStream) announceCachedTabStates(addedTabs []string) error {
 	for _, id := range addedTabs {
 		tab, ok := s.tabs[id]

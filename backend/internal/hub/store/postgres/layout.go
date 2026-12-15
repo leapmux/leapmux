@@ -145,6 +145,21 @@ func (s *layoutStore) ListNodesByWorkspace(ctx context.Context, userID userid.Us
 	return store.MapSlice(rows, layoutNodeFromDB), nil
 }
 
+func (s *layoutStore) ListNodesByIDs(ctx context.Context, userID userid.UserID, nodeIDs []string) ([]store.LayoutNode, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.conn.q.ListLayoutNodesByIDs(ctx, gendb.ListLayoutNodesByIDsParams{
+		UserID:  owner,
+		NodeIds: nodeIDs,
+	})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return store.MapSlice(rows, layoutNodeFromDB), nil
+}
+
 func (s *layoutStore) GetNode(ctx context.Context, userID userid.UserID, nodeID string) (*store.LayoutNode, error) {
 	owner, ok := userid.OwnerFilter(userID)
 	if !ok || nodeID == "" {
@@ -179,8 +194,11 @@ func (s *layoutStore) LocateTile(ctx context.Context, userID userid.UserID, tile
 
 func (s *layoutStore) UpsertNode(ctx context.Context, p store.UpsertLayoutNodeParams) error {
 	owner, ok := userid.OwnerFilter(p.UserID)
-	if !ok || p.NodeID == "" || p.WorkspaceID == "" {
+	if !ok {
 		return store.ErrInvalidArgument
+	}
+	if err := p.Validate(); err != nil {
+		return err
 	}
 	return mapErr(s.conn.q.UpsertLayoutNode(ctx, gendb.UpsertLayoutNodeParams{
 		UserID:        owner,
@@ -288,8 +306,11 @@ func (s *layoutStore) GetFloatingWindow(ctx context.Context, userID userid.UserI
 
 func (s *layoutStore) UpsertFloatingWindow(ctx context.Context, p store.UpsertLayoutFloatingWindowParams) error {
 	owner, ok := userid.OwnerFilter(p.UserID)
-	if !ok || p.WindowID == "" || p.WorkspaceID == "" || p.RootNodeID == "" {
+	if !ok {
 		return store.ErrInvalidArgument
+	}
+	if err := p.Validate(); err != nil {
+		return err
 	}
 	return mapErr(s.conn.q.UpsertLayoutFloatingWindow(ctx, gendb.UpsertLayoutFloatingWindowParams{
 		UserID:      owner,
@@ -409,36 +430,6 @@ func (s *layoutStore) ListTabsByParentIDs(ctx context.Context, userID userid.Use
 		return nil, mapErr(err)
 	}
 	return store.MapSlice(rows, func(r gendb.ListLayoutTabsByParentIDsRow) store.LayoutTab {
-		return layoutTabFromDB(r.LayoutTab, r.NativeRootAgentID)
-	}), nil
-}
-
-func (s *layoutStore) ListTabsByIDExact(ctx context.Context, userID userid.UserID, tabID string, workspaceIDs []string) ([]store.LayoutTab, error) {
-	owner, ok := userid.OwnerFilter(userID)
-	if !ok || tabID == "" {
-		return nil, nil
-	}
-	if len(workspaceIDs) == 0 {
-		rows, err := s.conn.q.ListTabsByIDExact(ctx, gendb.ListTabsByIDExactParams{
-			UserID: owner,
-			TabID:  tabID,
-		})
-		if err != nil {
-			return nil, mapErr(err)
-		}
-		return store.MapSlice(rows, func(r gendb.ListTabsByIDExactRow) store.LayoutTab {
-			return layoutTabFromDB(r.LayoutTab, r.NativeRootAgentID)
-		}), nil
-	}
-	rows, err := s.conn.q.ListTabsByIDExactInWorkspaces(ctx, gendb.ListTabsByIDExactInWorkspacesParams{
-		UserID:       owner,
-		TabID:        tabID,
-		WorkspaceIds: workspaceIDs,
-	})
-	if err != nil {
-		return nil, mapErr(err)
-	}
-	return store.MapSlice(rows, func(r gendb.ListTabsByIDExactInWorkspacesRow) store.LayoutTab {
 		return layoutTabFromDB(r.LayoutTab, r.NativeRootAgentID)
 	}), nil
 }
@@ -797,21 +788,6 @@ func (s *layoutStore) ListCheckoutPinsByWorkspace(ctx context.Context, userID us
 	rows, err := s.conn.q.ListCheckoutPinsByWorkspace(ctx, gendb.ListCheckoutPinsByWorkspaceParams{
 		UserID:      owner,
 		WorkspaceID: workspaceID,
-	})
-	if err != nil {
-		return nil, mapErr(err)
-	}
-	return store.MapSlice(rows, checkoutPinFromDB), nil
-}
-
-func (s *layoutStore) ListCheckoutPinsByWorker(ctx context.Context, userID userid.UserID, workerID string) ([]store.WorkspaceCheckoutPin, error) {
-	owner, ok := userid.OwnerFilter(userID)
-	if !ok || workerID == "" {
-		return nil, nil
-	}
-	rows, err := s.conn.q.ListCheckoutPinsByWorker(ctx, gendb.ListCheckoutPinsByWorkerParams{
-		UserID:   owner,
-		WorkerID: workerID,
 	})
 	if err != nil {
 		return nil, mapErr(err)

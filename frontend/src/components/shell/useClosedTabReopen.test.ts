@@ -433,7 +433,7 @@ describe('useClosedTabReopen', () => {
     const h = createHarness({
       initialTabs: [existingFile, existingArtifact, rootAgent],
     })
-    mockOpenSubagentTab.mockResolvedValue('revived')
+    mockOpenSubagentTab.mockResolvedValue('opened')
     h.registerPayload.mockResolvedValue(true)
 
     // Subagent with live root.

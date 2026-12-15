@@ -22,6 +22,7 @@ import (
 	huboauth "github.com/leapmux/leapmux/internal/hub/oauth"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/util/validate"
@@ -50,6 +51,7 @@ type IdPHandler struct {
 	// elevates a session, so this process re-reads the new deadline instead
 	// of serving the old one for the rest of the auth cache's life.
 	lifecycle      *auth.CredentialLifecycleEffects
+	broadcaster    syncbus.SyncBroadcaster
 	states         OAuthStateStore
 	pendingSignups *PendingOAuthSignupStore
 
@@ -119,6 +121,7 @@ type IdPHandlerDeps struct {
 	Config        *config.Config
 	Settings      *settings.Manager
 	Lifecycle     *auth.CredentialLifecycleEffects
+	Broadcaster   syncbus.SyncBroadcaster
 	// OAuthStates holds short-lived inbound OAuth authorization states in
 	// memory. Nil defaults to a fresh MemoryOAuthStateStore.
 	OAuthStates OAuthStateStore
@@ -149,6 +152,7 @@ func NewIdPHandler(deps IdPHandlerDeps) *IdPHandler {
 		cfg:            deps.Config,
 		set:            deps.Settings,
 		lifecycle:      deps.Lifecycle,
+		broadcaster:    deps.Broadcaster,
 		states:         states,
 		pendingSignups: pendingSignups,
 		providers:      make(map[providerCacheKey]huboauth.Provider),
@@ -833,7 +837,9 @@ func (h *IdPHandler) createOAuthLoginSession(
 	options auth.SessionCreationOptions,
 ) (auth.CreatedSession, error) {
 	var session auth.CreatedSession
+	autoLinked := false
 	if err := h.store.RunInUserAuthTransaction(ctx, userID, func(tx store.Store) error {
+		autoLinked = false
 		user, err := tx.Users().GetByID(ctx, userID.String())
 		if err != nil {
 			return fmt.Errorf("load account for provider sign-in proof: %w", err)
@@ -853,6 +859,7 @@ func (h *IdPHandler) createOAuthLoginSession(
 			}); err != nil {
 				return fmt.Errorf("create user link for auto-link: %w", err)
 			}
+			autoLinked = true
 			link = &store.OAuthUserLink{UserID: userID.String(), ProviderID: providerID, ProviderSubject: providerSubject}
 			err = nil
 		}
@@ -876,6 +883,11 @@ func (h *IdPHandler) createOAuthLoginSession(
 		return err
 	}); err != nil {
 		return auth.CreatedSession{}, err
+	}
+	if autoLinked {
+		publishSync(h.broadcaster, userID, syncbus.Notification{
+			AccountDomains: syncbus.AccountDomainProfile | syncbus.AccountDomainCredentials,
+		})
 	}
 	return session, nil
 }

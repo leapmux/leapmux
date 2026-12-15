@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/hub/workermgr/workermgrtest"
@@ -40,19 +41,31 @@ func deletingAdminCtx(t *testing.T, ctx context.Context, st store.Store) context
 	return hubtestutil.ElevatedAdminContext(t, ctx, admin.ID)
 }
 
-// workersChangedRecorder stands in for the CRDT registry's
-// BroadcastWorkersChanged and records each user it was called for, in call
-// order, so a test sees one entry per notification rather than a set.
+// workersChangedRecorder implements syncbus.SyncBroadcaster and records each
+// user that receives a DomainWorkers notification, in call order, so a test
+// sees one entry per notification rather than a set.
 type workersChangedRecorder struct {
 	mu    sync.Mutex
 	users []string
 }
 
-func (r *workersChangedRecorder) notify(userID string) {
+func (*workersChangedRecorder) Subscribe(context.Context, userid.UserID, bool) (<-chan syncbus.Notification, func()) {
+	return nil, func() {}
+}
+
+func (r *workersChangedRecorder) Publish(userID userid.UserID, note syncbus.Notification) {
+	if note.Domains&syncbus.DomainWorkers == 0 {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.users = append(r.users, userID)
+	r.users = append(r.users, userID.String())
 }
+
+func (*workersChangedRecorder) PublishPresence(userid.UserID, syncbus.PresenceNotification) {}
+func (*workersChangedRecorder) PublishAdmins(syncbus.Notification)                          {}
+func (*workersChangedRecorder) PublishAll(syncbus.Notification)                             {}
+func (*workersChangedRecorder) Close()                                                      {}
 
 func (r *workersChangedRecorder) notified() []string {
 	r.mu.Lock()
@@ -99,7 +112,7 @@ func TestAdminDeregisterNotifiesTheWorkersOwner(t *testing.T) {
 	worker := storetest.SeedWorker(t, st, owner.ID)
 
 	recorder := &workersChangedRecorder{}
-	svc := NewAdminWorkerService(st, workermgr.New(workermgr.DenyAllReach()), NewWorkerDeregisterEffects(nil, nil, recorder.notify))
+	svc := NewAdminWorkerService(st, workermgr.New(workermgr.DenyAllReach()), NewWorkerDeregisterEffects(nil, nil, recorder))
 
 	_, err := svc.DeregisterWorker(ctx, connectRequestForTest(&leapmuxv1.AdminWorkerServiceDeregisterWorkerRequest{
 		Id: worker.ID,
@@ -122,7 +135,7 @@ func TestAdminDeregisterRunsNoEffectWhenTheStoreRefuses(t *testing.T) {
 	worker := storetest.SeedWorker(t, st, owner.ID)
 
 	recorder := &workersChangedRecorder{}
-	svc := NewAdminWorkerService(st, workermgr.New(workermgr.DenyAllReach()), NewWorkerDeregisterEffects(nil, nil, recorder.notify))
+	svc := NewAdminWorkerService(st, workermgr.New(workermgr.DenyAllReach()), NewWorkerDeregisterEffects(nil, nil, recorder))
 
 	// Already deregistered: ForceDeregister matches no ACTIVE row.
 	_, err := svc.DeregisterWorker(ctx, connectRequestForTest(&leapmuxv1.AdminWorkerServiceDeregisterWorkerRequest{
@@ -212,7 +225,7 @@ func TestDeleteUserTellsEveryWorkerToStop(t *testing.T) {
 	reg := newFlagRecordingRegistry(st)
 	svc := newTestAdminUserService(AdminUserServiceDeps{
 		Store:         st,
-		WorkerEffects: NewWorkerDeregisterEffects(scopeCache, newTestNotifier(t, reg), recorder.notify),
+		WorkerEffects: NewWorkerDeregisterEffects(scopeCache, newTestNotifier(t, reg), recorder),
 	})
 
 	// One memoized delegation scope per worker, so the eviction branch is
@@ -619,7 +632,7 @@ func TestWorkerDeregisterEffectsToleratesAnAbsentCollaborator(t *testing.T) {
 		"no collaborator at all": NewWorkerDeregisterEffects(nil, nil, nil),
 		"scope cache only":       NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(st), nil, nil),
 		"notifier only":          NewWorkerDeregisterEffects(nil, newTestNotifier(t, newFlagRecordingRegistry(st)), nil),
-		"notification only":      NewWorkerDeregisterEffects(nil, nil, (&workersChangedRecorder{}).notify),
+		"notification only":      NewWorkerDeregisterEffects(nil, nil, &workersChangedRecorder{}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.NotPanics(t, func() { effects.Apply(ctx, worker.ID, owner.ID) })

@@ -28,7 +28,7 @@ import { requestFrame } from '~/lib/animationFrame'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import {
-  canParentTabRecord,
+  canParentTab,
   cmpStr,
   getLayoutBridge,
   layoutStateFromSnapshot,
@@ -633,7 +633,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
             throw new Error('The Hub did not return a workspace snapshot.')
           const state = layoutStateFromSnapshot(snapshot)
           const parent = state.tabs[parentId]
-          if (!canParentTabRecord(parent) || tabWorkspaces(state)(parent.tileId) !== attempt.creation.placement.workspaceId) {
+          if (!canParentTab(parent) || tabWorkspaces(state)(parent.tileId) !== attempt.creation.placement.workspaceId) {
             for (const observer of observers) {
               if (accountIsCurrent(observer.frame) && viewIsCurrent(observer.frame))
                 observer.onParentInvalid?.(parentId)
@@ -1094,26 +1094,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
     }
   }
 
-  function acceptsEarlyMetadata(tabId: string, type: TabType, workerId: string): boolean {
-    for (const operation of operations.values()) {
-      if (operation.stage.kind !== 'tab_pending')
-        continue
-      const attempt = operation.stage.prepared
-      if (attempt.creation.tabId !== tabId || attempt.operation.type !== type || attempt.operation.workerId !== workerId
-        || !accountIsCurrent(attempt.frame)) {
-        continue
-      }
-      const state = options.state()
-      if (state?.userId !== attempt.frame.account)
-        return false
-      const record = state.tabs[tabId]
-      return !record
-        ? !attempt.seenLive
-        : record.tabType === type && (!record.workerId || record.workerId === workerId)
-    }
-    return false
-  }
-
   function retireDraft(draftId: string): void {
     for (const operation of [
       ...operations.values(),
@@ -1139,7 +1119,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
   }
 
   return {
-    acceptsEarlyMetadata,
     capturePayloadOpenOrigin,
     openAgent,
     openTerminal,

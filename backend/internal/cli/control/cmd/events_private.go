@@ -1,91 +1,13 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
-	"io"
 	"strings"
 
-	"google.golang.org/protobuf/proto"
-
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 )
-
-// errPrivateStreamFellBehind is reported when a private event consumer stalls
-// behind incoming frames on a shared Worker channel.
-var errPrivateStreamFellBehind = cli.Newf(cli.CodeUnavailable, "the private event stream fell behind")
-
-// workerPrivateSource streams WatchWorkerPrivateEvents for one Worker until
-// ctx ends, calling onEvent for each received event. Used by closeOutcomeWatch
-// and direct stream helpers.
-type workerPrivateSource func(ctx context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error
-
-// privateEventDecoder decodes each frame of a WatchWorkerPrivateEvents stream
-// and hands its event to onEvent.
-func privateEventDecoder(onEvent func(*leapmuxv1.WorkerPrivateEvent)) func([]byte) error {
-	return func(raw []byte) error {
-		if len(raw) == 0 {
-			return nil
-		}
-		var evt leapmuxv1.WorkerPrivateEvent
-		if err := proto.Unmarshal(raw, &evt); err != nil {
-			return cli.Wrap(cli.CodeInternal, err, "the Worker sent an invalid private event frame")
-		}
-		if evt.GetPayload() != nil {
-			onEvent(&evt)
-		}
-		return nil
-	}
-}
-
-func workerPrivateSourceOf(c control.Peer, workerID string, channels *sharedWorkerChannels) workerPrivateSource {
-	return func(ctx context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error {
-		payload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{})
-		if err != nil {
-			return err
-		}
-		decode := privateEventDecoder(onEvent)
-		if channels != nil {
-			ch, release, err := channels.acquire(ctx, workerID)
-			if err != nil {
-				return err
-			}
-			defer release()
-			return readPrivateEventsOnChannel(ctx, ch, payload, decode)
-		}
-		return streamWorkerInner(ctx, c, workerID,
-			leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
-			payload,
-			decode,
-		)
-	}
-}
-
-func readPrivateEventsOnChannel(ctx context.Context, ch semanticWatchChannel, payload []byte, decode func([]byte) error) error {
-	return readEncryptedStream(ctx, ch,
-		leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
-		payload,
-		errPrivateStreamFellBehind,
-		func(raw []byte, rpcError *leapmuxv1.RpcError, end bool) error {
-			if err := semanticFrameError(rpcError); err != nil {
-				return err
-			}
-			if len(raw) != 0 {
-				if err := decode(raw); err != nil {
-					return err
-				}
-			}
-			if end {
-				return io.EOF
-			}
-			return nil
-		},
-	)
-}
 
 // tabStatusState holds the last seen status of one tab so unchanged replays
 // do not emit duplicate tab.status events.

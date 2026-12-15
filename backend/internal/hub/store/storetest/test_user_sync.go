@@ -157,4 +157,46 @@ func (s *Suite) testUserSync(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, acks)
 	})
+
+	t.Run("ListCommandReceiptsByKeys batches and isolates owners", func(t *testing.T) {
+		st := s.NewStore(t)
+		userA := SeedUser(t, st, "receipts-batch-a")
+		userB := SeedUser(t, st, "receipts-batch-b")
+		uidA := userid.MustNew(userA.ID)
+		uidB := userid.MustNew(userB.ID)
+		exp := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+
+		h1 := make([]byte, 32)
+		h1[0] = 1
+		h2 := make([]byte, 32)
+		h2[0] = 2
+		hb := make([]byte, 32)
+		hb[0] = 3
+		require.NoError(t, st.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
+			UserID: uidA, IdempotencyKey: "k1", PrincipalID: "p1",
+			RequestHash: h1, ResponsePayload: []byte("r1"), ExpiresAt: exp,
+		}))
+		require.NoError(t, st.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
+			UserID: uidA, IdempotencyKey: "k2", PrincipalID: "p1",
+			RequestHash: h2, ResponsePayload: []byte("r2"), ExpiresAt: exp,
+		}))
+		require.NoError(t, st.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
+			UserID: uidB, IdempotencyKey: "k1", PrincipalID: "p2",
+			RequestHash: hb, ResponsePayload: []byte("rb"), ExpiresAt: exp,
+		}))
+
+		rows, err := st.CommandReceipts().ListCommandReceiptsByKeys(ctx, uidA, []string{"k1", "k2", "missing"})
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		byKey := map[string]store.CommandReceipt{}
+		for _, r := range rows {
+			byKey[r.IdempotencyKey] = r
+		}
+		assert.Equal(t, []byte("r1"), byKey["k1"].ResponsePayload)
+		assert.Equal(t, []byte("r2"), byKey["k2"].ResponsePayload)
+
+		empty, err := st.CommandReceipts().ListCommandReceiptsByKeys(ctx, uidA, nil)
+		require.NoError(t, err)
+		assert.Empty(t, empty)
+	})
 }

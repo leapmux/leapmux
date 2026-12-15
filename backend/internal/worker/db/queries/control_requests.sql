@@ -42,6 +42,9 @@ RETURNING *;
 -- name: ListControlRequestsByAgentID :many
 SELECT * FROM control_requests WHERE agent_id = ? ORDER BY created_at ASC;
 
+-- name: ListControlRequestsByAgentIDs :many
+SELECT * FROM control_requests WHERE agent_id IN (sqlc.slice('agent_ids')) ORDER BY created_at ASC;
+
 -- name: GetControlRequest :one
 SELECT * FROM control_requests WHERE agent_id = ? AND request_id = ?;
 

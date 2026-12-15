@@ -2207,7 +2207,7 @@ describe('in-place reconciliation during submitting and peer answering', () => {
 
     store.reconcileAgentControls('test-agent', [
       wire(ControlResponseState.READY),
-    ], 'tab-a')
+    ])
 
     const { result, dispose } = createRoot(dispose => ({
       dispose,
@@ -2234,7 +2234,7 @@ describe('in-place reconciliation during submitting and peer answering', () => {
       // and does not reset responsePending.
       store.reconcileAgentControls('test-agent', [
         wire(ControlResponseState.PENDING, 'tab-a'),
-      ], 'tab-a')
+      ])
       expect(result.activeControlRequest()).toBe(active)
       expect(state.responsePending()).toBe(true)
 
@@ -2269,7 +2269,7 @@ describe('in-place reconciliation during submitting and peer answering', () => {
 
     store.reconcileAgentControls('test-agent', [
       wire(ControlResponseState.READY),
-    ], 'tab-b')
+    ])
 
     const { result, dispose } = createRoot(dispose => ({
       dispose,
@@ -2289,7 +2289,7 @@ describe('in-place reconciliation during submitting and peer answering', () => {
       // Peer client begins answering -> Worker broadcasts PENDING with foreign originClientId.
       store.reconcileAgentControls('test-agent', [
         wire(ControlResponseState.PENDING, 'tab-a'),
-      ], 'tab-b')
+      ])
       expect(result.editorPurpose()).toBe('none')
       expect(result.handleControlSend('too late')).toBe(false)
 

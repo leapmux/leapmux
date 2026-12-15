@@ -57,8 +57,9 @@ func TestLayoutCall_SubmitCloseCommandRetriesSameIdempotencyKeyAfterRPCFailure(t
 }
 
 func TestLayoutCall_ExecuteEnvelopesRefusesNilBootstrap(t *testing.T) {
+	t.Parallel()
 	lc := &layoutCall{ctx: context.Background()}
-	_, err := lc.executeCommands(cmdCloseTabs(&leapmuxv1.CloseTabsCommand{}))
+	_, err := lc.executeEnvelopes([]*leapmuxv1.LayoutCommandEnvelope{{ClientSeq: 1, Command: cmdCloseTabs(&leapmuxv1.CloseTabsCommand{})}})
 	require.ErrorContains(t, err, "bootstrap is nil")
 }
 
@@ -70,7 +71,7 @@ func TestLayoutCall_ExecuteEnvelopesRefusesInvalidResultCount(t *testing.T) {
 		}
 		client, _ := newLayoutSubmitTestClient(t, &leapmuxv1.ExecuteLayoutCommandsResponse{Results: results})
 		lc := &layoutCall{ctx: context.Background(), c: client, bs: &LayoutBootstrap{Rev: 1, ClientID: "cli-test:layout"}}
-		_, err := lc.executeCommands(cmdCloseTabs(&leapmuxv1.CloseTabsCommand{}))
+		_, err := lc.executeEnvelopes(lc.wrapCommands([]*leapmuxv1.LayoutCommand{cmdCloseTabs(&leapmuxv1.CloseTabsCommand{})}))
 		assert.ErrorContains(t, err, "expected 1 results")
 	}
 }
@@ -365,4 +366,20 @@ func TestStreamWatchUserLocal_KeepsTheCodeOfAnInBandError(t *testing.T) {
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	assert.Contains(t, err.Error(), "this bearer cannot watch the user")
 	assert.Zero(t, delivered, "an error frame carries no event")
+}
+
+func TestLayoutCall_SubmitCloseCommandRejectsEmptyIdempotencyKey(t *testing.T) {
+	client, _ := newLayoutSubmitTestClient(t, &leapmuxv1.ExecuteLayoutCommandsResponse{
+		Rev: 2,
+		Results: []*leapmuxv1.LayoutCommandResult{{
+			ClientSeq:      1,
+			IdempotencyKey: "",
+			Outcome:        &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 2}},
+		}},
+	})
+	lc := &layoutCall{ctx: context.Background(), c: client, bs: &LayoutBootstrap{Rev: 1, ClientID: "cli-test:layout"}}
+	err := lc.submitCloseCommand(cmdCloseTabs(&leapmuxv1.CloseTabsCommand{
+		Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "ag-1"}},
+	}), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "ag-1"}})
+	require.Error(t, err, "empty idempotency_key from Hub must not be accepted as a confirmed close")
 }

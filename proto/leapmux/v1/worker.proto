@@ -508,18 +508,18 @@ message ConnectResponse {
 
 // ReconcileNudge asks a worker to run its orphan reconciler now.
 //
-// Sent when a CRDT batch tombstones a tab the worker hosts. Closing a tab is a
-// CRDT op, and the worker learns of it either through the close RPC or, when
-// that never arrives, through the reconciler -- which otherwise runs on an
-// hourly timer and is triggered only by the worker's own reconnect handshake. So
-// a close whose RPC failed against a still-CONNECTED worker, or one a peer
-// client or `leapmux control tab close` performed CRDT-only, left the agent
-// subprocess running (and, for an active agent, burning tokens) for up to an
-// hour, its worktree for up to two passes more.
+// Sent when a Hub layout command or workspace deletion closes a tab the worker
+// hosts. Closing a tab updates Hub layout state, and the worker learns of it
+// either through the close RPC or, when that never arrives, through the
+// reconciler -- which otherwise runs on an hourly timer and is triggered only
+// by the worker's own reconnect handshake. Without a nudge, a close whose RPC
+// failed against a still-CONNECTED worker, or one performed Hub-only, would
+// leave the agent subprocess running (and, for an active agent, burning tokens)
+// for up to an hour, and its worktree for up to two passes more.
 //
 // Carries no tab ids on purpose. The reconciler already re-reads the hub's
 // authoritative owned-tab list on every pass, so a nudge only has to say "now";
-// naming the tabs would add a second, staler source of truth for the same fact.
+// listing the tabs would add a second, staler source of truth for the same fact.
 message ReconcileNudge {}
 
 // WorkerIdentity tells a worker who owns it. The Hub enqueues it as the FIRST

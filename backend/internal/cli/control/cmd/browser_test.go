@@ -1070,7 +1070,7 @@ func startBrowserCloseEnv(t *testing.T, checkClose func([]byte) (proto.Message, 
 				return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
 			case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
 				order.add("ExecuteLayoutCommands")
-				return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}}}}}, nil
+				return committedLayoutCommandsResponse(body, 1)
 			default:
 				return &leapmuxv1.ListTabsResponse{Tabs: []*leapmuxv1.WorkspaceTab{row}}, nil
 			}

@@ -1159,7 +1159,7 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 
 // findWorkerForWorkspaceInState returns the worker_id hosting the live tab
 // with the lexicographically smallest tab_id in the given workspace, reading
-// from the already-bootstrapped UserMaterialized state. Used by `file open`
+// from the already-bootstrapped layout snapshot. Used by `file open`
 // when neither --worker nor the tab that runs the command selects a worker —
 // a workspace that has at least one live tab tells us which worker owns its
 // filesystem context. Returns "" when no live worker is on file.

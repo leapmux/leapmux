@@ -2,8 +2,8 @@ import type {
   ExecuteLayoutCommandsRequest,
   ExecuteLayoutCommandsResponse,
 } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
-import { create, toBinary } from '@bufbuild/protobuf'
+import type { StorageAccount } from '~/lib/browserStorage'
+import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,7 +29,6 @@ import {
 import {
   UserSyncBootstrapSchema,
   UserSyncDeltaSchema,
-  WatchUserEventSchema,
 } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import {
   KEY_PENDING_PIN_COMMANDS,
@@ -40,64 +39,14 @@ import {
   storageAccountFor,
   TEST_HUB,
 } from '~/lib/browserStorage'
-import { frameBytes } from '~/lib/channelFraming'
-import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
-import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { rejectionLabel, useLayoutRuntime } from './useLayoutRuntime'
 
 const warnToastSpy = vi.fn()
-const stickyWarnToastSpy = vi.fn()
-const channelFatalCloseListeners = new Set<(info: FatalCloseInfo) => void>()
-const closeAllChannelsSpy = vi.fn()
 
 vi.mock('~/components/common/Toast', () => ({
   showWarnToast: (...args: unknown[]) => warnToastSpy(...args),
-  showStickyWarnToast: (...args: unknown[]) => stickyWarnToastSpy(...args),
 }))
-
-vi.mock('~/api/workerRpc', () => ({
-  channelManager: {
-    closeAll: () => closeAllChannelsSpy(),
-    onFatalClose: (listener: (info: FatalCloseInfo) => void) => {
-      channelFatalCloseListeners.add(listener)
-      return () => {
-        channelFatalCloseListeners.delete(listener)
-      }
-    },
-  },
-}))
-
-class FakeWebSocket {
-  static instances: FakeWebSocket[] = []
-  binaryType = 'arraybuffer'
-  private listeners = new Map<string, Set<(ev: unknown) => void>>()
-  closed = false
-
-  constructor(public url: string, public protocols?: string[]) {
-    FakeWebSocket.instances.push(this)
-  }
-
-  addEventListener(type: string, fn: (ev: unknown) => void) {
-    let set = this.listeners.get(type)
-    if (!set) {
-      set = new Set()
-      this.listeners.set(type, set)
-    }
-    set.add(fn)
-  }
-
-  emitFrame(evt: ReturnType<typeof create<typeof WatchUserEventSchema>>) {
-    const framed = frameBytes(toBinary(WatchUserEventSchema, evt))
-    const buf = framed.buffer.slice(framed.byteOffset, framed.byteOffset + framed.byteLength)
-    for (const fn of this.listeners.get('message') ?? [])
-      fn({ data: buf })
-  }
-
-  close() {
-    this.closed = true
-  }
-}
 
 const USER_ID = 'user-layout-runtime'
 const ACCOUNT = storageAccountFor(TEST_HUB, USER_ID)
@@ -144,23 +93,15 @@ async function flushMicrotasks(turns = 6): Promise<void> {
 }
 
 describe('useLayoutRuntime', () => {
-  const origWebSocket = globalThis.WebSocket
-
   beforeEach(() => {
-    FakeWebSocket.instances = []
     warnToastSpy.mockReset()
-    stickyWarnToastSpy.mockReset()
-    channelFatalCloseListeners.clear()
-    closeAllChannelsSpy.mockReset()
     setLayoutBridge(null)
     resetBrowserStorageForTests()
     setStorageAccountForTests(USER_ID)
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket
   })
 
   afterEach(() => {
     setLayoutBridge(null)
-    globalThis.WebSocket = origWebSocket
   })
 
   it('refuses bootstrap for another tenant and adopts matching tenant bootstrap', async () => {
@@ -170,38 +111,23 @@ describe('useLayoutRuntime', () => {
         storageAccount: account,
         onAccountEnd: () => () => {},
         getWorkspaceId: () => 'ws-1',
-        activeClient: createActiveClientStore(),
-        buildWsUrl: () => 'ws://test/ws/userevents',
       })
 
-      await flushMicrotasks()
-      const ws = FakeWebSocket.instances.at(-1)!
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, {
-            userId: 'other-user',
-            subscriberClientId: 'sub-other',
-            rev: 1n,
-            layout: makeSnapshot({ userId: 'other-user' }),
-          }),
-        },
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: 'other-user',
+        subscriberClientId: 'sub-other',
+        rev: 1n,
+        layout: makeSnapshot({ userId: 'other-user' }),
       }))
       expect(runtime.layoutState()).toBeNull()
-      expect(runtime.userEvents.bootstrapped()).toBe(false)
 
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, {
-            userId: USER_ID,
-            subscriberClientId: 'sub-1',
-            rev: 1n,
-            layout: makeSnapshot(),
-          }),
-        },
+      runtime.setEffectiveClientId('sub-1')
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        subscriberClientId: 'sub-1',
+        rev: 1n,
+        layout: makeSnapshot(),
       }))
-      expect(runtime.userEvents.bootstrapped()).toBe(true)
       expect(runtime.effectiveClientId()).toBe('sub-1')
       expect(runtime.layoutState()?.workspaces['ws-1']?.rootNodeId).toBe('root-1')
       dispose()
@@ -226,26 +152,17 @@ describe('useLayoutRuntime', () => {
         }),
       )
 
-      useLayoutRuntime({
+      const runtime = useLayoutRuntime({
         storageAccount: account,
         onAccountEnd: () => () => {},
         getWorkspaceId: () => 'ws-1',
-        activeClient: createActiveClientStore(),
         client: { executeLayoutCommands } as never,
-        buildWsUrl: () => 'ws://test/ws/userevents',
       })
 
-      await flushMicrotasks()
-      const ws = FakeWebSocket.instances.at(-1)!
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, {
-            userId: USER_ID,
-            rev: 1n,
-            layout: makeSnapshot(),
-          }),
-        },
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 1n,
+        layout: makeSnapshot(),
       }))
 
       const bridge = getLayoutBridge()!
@@ -266,17 +183,12 @@ describe('useLayoutRuntime', () => {
       bridge.flushNow()
       await flushMicrotasks()
 
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'delta',
-          value: create(UserSyncDeltaSchema, {
-            rev: 2n,
-            ackedClientSeqs: {
-              layout: BigInt(seq),
-            },
-            layout: makeSnapshot({ rev: 2n }),
-          }),
+      runtime.applySyncDelta(create(UserSyncDeltaSchema, {
+        rev: 2n,
+        ackedClientSeqs: {
+          layout: BigInt(seq),
         },
+        layout: makeSnapshot({ rev: 2n }),
       }))
       await waitBarrier
       expect(bridge.latestSeqForTile('tile-b')).toBe(0)
@@ -305,26 +217,17 @@ describe('useLayoutRuntime', () => {
         }),
       )
 
-      useLayoutRuntime({
+      const runtime = useLayoutRuntime({
         storageAccount: account,
         onAccountEnd: () => () => {},
         getWorkspaceId: () => 'ws-1',
-        activeClient: createActiveClientStore(),
         client: { executeLayoutCommands } as never,
-        buildWsUrl: () => 'ws://test/ws/userevents',
       })
 
-      await flushMicrotasks()
-      const ws = FakeWebSocket.instances.at(-1)!
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, {
-            userId: USER_ID,
-            rev: 1n,
-            layout: makeSnapshot(),
-          }),
-        },
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 1n,
+        layout: makeSnapshot(),
       }))
 
       const bridge = getLayoutBridge()!
@@ -391,22 +294,13 @@ describe('useLayoutRuntime', () => {
         onAccountEnd: () => () => {},
         getWorkspaceId: () => 'ws-1',
         canWriteWorkspace: () => true,
-        activeClient: createActiveClientStore(),
         client: { executeLayoutCommands } as never,
-        buildWsUrl: () => 'ws://test/ws/userevents',
       })
 
-      await flushMicrotasks()
-      const ws = FakeWebSocket.instances.at(-1)!
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, {
-            userId: USER_ID,
-            rev: 1n,
-            layout: makeSnapshot(),
-          }),
-        },
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 1n,
+        layout: makeSnapshot(),
       }))
 
       const bridge = getLayoutBridge()!
@@ -422,7 +316,7 @@ describe('useLayoutRuntime', () => {
       }), { idempotencyKey: 'idem-pin-1' })
       expect(outcome.kind).toBe('unknown')
       expect(runtime.retryablePinEdits()).toEqual([
-        { batchId: 'idem-pin-1', idempotencyKey: 'idem-pin-1', workspaceId: 'ws-1' },
+        { idempotencyKey: 'idem-pin-1', workspaceId: 'ws-1' },
       ])
       expect(localStorageGet(KEY_PENDING_PIN_COMMANDS)).toEqual([
         {
@@ -459,15 +353,10 @@ describe('useLayoutRuntime', () => {
         workerId: 'w-1',
         pinId: 'pin-2',
       })
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, {
-            userId: USER_ID,
-            rev: 2n,
-            layout: makeSnapshot({ rev: 2n }),
-          }),
-        },
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 2n,
+        layout: makeSnapshot({ rev: 2n }),
       }))
       await flushMicrotasks()
       expect(runtime.retryablePinEdits()).toEqual([])
@@ -482,20 +371,15 @@ describe('useLayoutRuntime', () => {
         pinId: 'pin-3',
       })
       const callsBefore = executeLayoutCommands.mock.calls.length
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, {
-            userId: USER_ID,
-            rev: 3n,
-            layout: makeSnapshot({
-              rev: 3n,
-              pins: [
-                { pinId: 'pin-3', workerId: 'w-1' },
-              ],
-            }),
-          }),
-        },
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 3n,
+        layout: makeSnapshot({
+          rev: 3n,
+          pins: [
+            { pinId: 'pin-3', workerId: 'w-1' },
+          ],
+        }),
       }))
       await flushMicrotasks()
       expect(runtime.retryablePinEdits()).toEqual([])
@@ -537,38 +421,12 @@ describe('useLayoutRuntime', () => {
           }
         },
         getWorkspaceId: () => 'ws-1',
-        activeClient: createActiveClientStore(),
-        buildWsUrl: () => 'ws://test/ws/userevents',
       })
       expect(getLayoutBridge()).not.toBeNull()
 
       endListener?.(ACCOUNT)
       expect(getLayoutBridge()).toBeNull()
       dispose()
-    })
-  })
-
-  it('shows a sticky warning toast on channelManager fatal close and unsubscribes on dispose', () => {
-    createRoot((dispose) => {
-      const [account] = createSignal(ACCOUNT)
-      useLayoutRuntime({
-        storageAccount: account,
-        onAccountEnd: () => () => {},
-        getWorkspaceId: () => 'ws-1',
-        activeClient: createActiveClientStore(),
-        buildWsUrl: () => 'ws://test/ws/userevents',
-      })
-
-      expect(channelFatalCloseListeners.size).toBe(1)
-      const info: FatalCloseInfo = { code: 1008, reason: 'too_many_connections' }
-      for (const listener of channelFatalCloseListeners)
-        listener(info)
-
-      expect(stickyWarnToastSpy).toHaveBeenCalledTimes(1)
-      expect(stickyWarnToastSpy).toHaveBeenCalledWith(fatalCloseMessage(info))
-
-      dispose()
-      expect(channelFatalCloseListeners.size).toBe(0)
     })
   })
 
@@ -587,26 +445,17 @@ describe('useLayoutRuntime', () => {
         storageAccount: account,
         onAccountEnd: () => () => {},
         getWorkspaceId: () => 'ws-1',
-        activeClient: createActiveClientStore(),
         client: { executeLayoutCommands } as never,
-        buildWsUrl: () => 'ws://test/ws/userevents',
       })
 
-      await flushMicrotasks()
-      const ws = FakeWebSocket.instances.at(-1)!
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, {
-            userId: USER_ID,
-            rev: 1n,
-            layout: makeSnapshot({
-              tabs: [
-                { tabId: 't-1', tabType: TabType.AGENT },
-              ],
-            }),
-          }),
-        },
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 1n,
+        layout: makeSnapshot({
+          tabs: [
+            { tabId: 't-1', tabType: TabType.AGENT },
+          ],
+        }),
       }))
 
       const closeCmd = create(LayoutCommandSchema, {
@@ -706,22 +555,13 @@ describe('useLayoutRuntime', () => {
         onAccountEnd: () => () => {},
         getWorkspaceId: () => 'ws-1',
         canWriteWorkspace: () => true,
-        activeClient: createActiveClientStore(),
         client: { executeLayoutCommands } as never,
-        buildWsUrl: () => 'ws://test/ws/userevents',
       })
 
-      await flushMicrotasks()
-      const ws = FakeWebSocket.instances.at(-1)!
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, {
-            userId: USER_ID,
-            rev: 1n,
-            layout: makeSnapshot({ rev: 1n }),
-          }),
-        },
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 1n,
+        layout: makeSnapshot({ rev: 1n }),
       }))
 
       // (a) UserSyncDelta carrying the pin prunes pending pin without retrying.
@@ -733,19 +573,14 @@ describe('useLayoutRuntime', () => {
         pinId: 'pin-delta-1',
       })
       expect(runtime.retryablePinEdits()).toHaveLength(1)
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'delta',
-          value: create(UserSyncDeltaSchema, {
-            rev: 2n,
-            layout: makeSnapshot({
-              rev: 2n,
-              pins: [
-                { pinId: 'pin-delta-1', workerId: 'w-1' },
-              ],
-            }),
-          }),
-        },
+      runtime.applySyncDelta(create(UserSyncDeltaSchema, {
+        rev: 2n,
+        layout: makeSnapshot({
+          rev: 2n,
+          pins: [
+            { pinId: 'pin-delta-1', workerId: 'w-1' },
+          ],
+        }),
       }))
       await flushMicrotasks()
       expect(runtime.retryablePinEdits()).toEqual([])
@@ -761,15 +596,10 @@ describe('useLayoutRuntime', () => {
         workerId: 'w-1',
         pinId: 'pin-commit-1',
       })
-      ws.emitFrame(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, {
-            userId: USER_ID,
-            rev: 3n,
-            layout: makeSnapshot({ rev: 3n }),
-          }),
-        },
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 3n,
+        layout: makeSnapshot({ rev: 3n }),
       }))
       await flushMicrotasks()
       expect(seenKeys).toEqual(['idem-commit-1'])
@@ -818,6 +648,159 @@ describe('useLayoutRuntime', () => {
       expect(seenKeys).toEqual(['idem-commit-1', 'idem-dedup-1'])
       expect(runtime.retryablePinEdits()).toEqual([])
       expect(localStorageGet(KEY_PENDING_PIN_COMMANDS)).toBeUndefined()
+
+      dispose()
+    })
+  })
+
+  it('uses exact SyncEngine clientSeq for tileCreationSeqs after high ackedClientSeq and advances ack from ExecuteLayoutCommandsResponse', async () => {
+    await createRoot(async (dispose) => {
+      let resolveSplit!: (resp: ExecuteLayoutCommandsResponse) => void
+      const executeLayoutCommands = vi.fn((req: ExecuteLayoutCommandsRequest) => new Promise<ExecuteLayoutCommandsResponse>((resolve) => {
+        resolveSplit = resolve
+        void req
+      }))
+      const client = { executeLayoutCommands } as never
+      const unloadClient = { executeLayoutCommands } as never
+      const [account] = createSignal<StorageAccount | null>(ACCOUNT)
+      const runtime = useLayoutRuntime({
+        storageAccount: account,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => 'ws-1',
+        client,
+        unloadClient,
+      })
+
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 10n,
+        ackedClientSeqs: { layout: 50n },
+        layout: makeSnapshot({ rev: 10n }),
+      }))
+      await flushMicrotasks()
+
+      const bridge = getLayoutBridge()!
+      const splitCmd = create(LayoutCommandSchema, {
+        kind: {
+          case: 'splitTile',
+          value: create(SplitTileCommandSchema, {
+            tileId: 'root-1',
+            direction: SplitDirection.HORIZONTAL,
+            childAId: 'child-a',
+            childBId: 'child-b',
+            ratios: [0.5, 0.5],
+          }),
+        },
+      })
+      const commitP = bridge.commit(splitCmd)
+      const recordedSeq = bridge.latestSeqForTile('child-b')
+      expect(recordedSeq).toBeGreaterThan(50)
+
+      let barrierResolved = false
+      const barrierP = bridge.flushThrough(recordedSeq).then(() => {
+        barrierResolved = true
+      })
+      await flushMicrotasks()
+      expect(barrierResolved).toBe(false)
+
+      const sentReq = executeLayoutCommands.mock.calls[0]![0]!
+      const sentSeq = sentReq.commands[0]!.clientSeq
+      expect(Number(sentSeq)).toBe(recordedSeq)
+
+      // Hub unary response carries ackedClientSeq (e.g. idempotency replay with no delta).
+      resolveSplit(create(ExecuteLayoutCommandsResponseSchema, {
+        rev: 11n,
+        ackedClientSeq: sentSeq,
+        results: [
+          create(LayoutCommandResultSchema, {
+            clientSeq: sentSeq,
+            idempotencyKey: sentReq.commands[0]!.idempotencyKey,
+            outcome: {
+              case: 'committed',
+              value: create(LayoutCommandCommittedSchema, { rev: 11n }),
+            },
+          }),
+        ],
+      }))
+      await commitP
+      await barrierP
+      expect(barrierResolved).toBe(true)
+
+      dispose()
+    })
+  })
+
+  it('prunes rejected created tile IDs from tileCreationSeqs and flushes on window pagehide', async () => {
+    await createRoot(async (dispose) => {
+      const unloadCalls: ExecuteLayoutCommandsRequest[] = []
+      const executeLayoutCommands = vi.fn(async (req: ExecuteLayoutCommandsRequest) => create(ExecuteLayoutCommandsResponseSchema, {
+        rev: 2n,
+        ackedClientSeq: 0n,
+        results: req.commands.map(env => create(LayoutCommandResultSchema, {
+          clientSeq: env.clientSeq,
+          idempotencyKey: env.idempotencyKey,
+          outcome: {
+            case: 'rejected',
+            value: create(LayoutCommandRejectedSchema, {
+              reason: LayoutCommandRejectionReason.NOT_FOUND,
+              message: 'missing target',
+            }),
+          },
+        })),
+      }))
+      const client = { executeLayoutCommands } as never
+      const unloadClient = {
+        executeLayoutCommands: vi.fn(async (req: ExecuteLayoutCommandsRequest) => {
+          unloadCalls.push(req)
+          return create(ExecuteLayoutCommandsResponseSchema, { rev: 3n, ackedClientSeq: 0n, results: [] })
+        }),
+      } as never
+      const [account] = createSignal<StorageAccount | null>(ACCOUNT)
+      const runtime = useLayoutRuntime({
+        storageAccount: account,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => 'ws-1',
+        client,
+        unloadClient,
+      })
+
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 1n,
+        layout: makeSnapshot({ rev: 1n }),
+      }))
+      await flushMicrotasks()
+
+      const bridge = getLayoutBridge()!
+      const badSplit = create(LayoutCommandSchema, {
+        kind: {
+          case: 'splitTile',
+          value: create(SplitTileCommandSchema, {
+            tileId: 'missing-node',
+            direction: SplitDirection.HORIZONTAL,
+            childAId: 'bad-a',
+            childBId: 'bad-b',
+            ratios: [0.5, 0.5],
+          }),
+        },
+      })
+      const outcome = await bridge.commit(badSplit)
+      expect(outcome.kind).toBe('rejected')
+      expect(bridge.latestSeqForTile('bad-b')).toBe(0)
+
+      // Queued non-floating command flushes on window pagehide via unloadClient.
+      bridge.enqueue(create(LayoutCommandSchema, {
+        kind: {
+          case: 'updateSplitRatios',
+          value: create(UpdateSplitRatiosCommandSchema, {
+            nodeId: 'root-1',
+            ratios: [0.4, 0.6],
+          }),
+        },
+      }))
+      window.dispatchEvent(new Event('pagehide'))
+      await flushMicrotasks()
+      expect(unloadCalls.length).toBeGreaterThanOrEqual(1)
 
       dispose()
     })

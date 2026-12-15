@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
-import { applyTerminalStatusChange, handleTerminalNotification, markTerminalExited } from './terminalEvents'
+import { applyTerminalStatusChange, handleTerminalBell, handleTerminalNotification, markTerminalExited } from './terminalEvents'
 
 const notifyOs = vi.fn()
 vi.mock('~/lib/osNotification', () => ({
@@ -112,6 +112,29 @@ describe('handleTerminalNotification for a quake terminal', () => {
 
     notifyOs.mock.calls.at(-1)![0].open()
     expect(revealTabById).toHaveBeenCalledExactlyOnceWith('agent-2')
+  })
+
+  it('records an activity badge on the owning tab for an off-screen quake terminal notification and bell', () => {
+    const d = deps({
+      isDetachedOnScreen: () => false,
+      detachedOwnerOf: id => (id === QUAKE_ID
+        ? 'agent-1'
+        : undefined),
+    })
+
+    handleTerminalNotification(QUAKE_ID, NOTIFICATION, d)
+    expect(d.metadata.get('agent-1')?.attentionEvent?.kind).toBe('activity')
+    expect(d.metadata.get(QUAKE_ID)?.attentionEvent).toBeUndefined()
+
+    const d2 = deps({
+      isDetachedOnScreen: () => false,
+      detachedOwnerOf: id => (id === QUAKE_ID
+        ? 'agent-2'
+        : undefined),
+    })
+    handleTerminalBell(QUAKE_ID, d2)
+    expect(d2.metadata.get('agent-2')?.attentionEvent?.kind).toBe('activity')
+    expect(d2.metadata.get(QUAKE_ID)?.attentionEvent).toBeUndefined()
   })
 
   it('reveals a placed terminal\'s own tab on a click on its desktop notification', () => {

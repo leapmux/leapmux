@@ -285,10 +285,8 @@ func (s *WorkspaceService) CreateWorkspace(
 		domains |= syncbus.DomainSections
 	}
 	publishSync(s.broadcaster, user.ID, syncbus.Notification{
-		Rev:             rev,
-		Domains:         domains,
-		OriginClientID:  clientID,
-		OriginClientSeq: clientSeq,
+		Rev:     rev,
+		Domains: domains,
 	})
 	return &leapmuxv1.CreateWorkspaceResponse{WorkspaceId: p.WorkspaceID}, nil
 }
@@ -406,10 +404,8 @@ func (s *WorkspaceService) RenameWorkspace(
 		return nil, err
 	}
 	publishSync(s.broadcaster, user.ID, syncbus.Notification{
-		Rev:             rev,
-		Domains:         syncbus.DomainWorkspaces | syncbus.DomainLayoutJournal,
-		OriginClientID:  clientID,
-		OriginClientSeq: clientSeq,
+		Rev:     rev,
+		Domains: syncbus.DomainWorkspaces | syncbus.DomainLayoutJournal,
 	})
 
 	return &leapmuxv1.RenameWorkspaceResponse{}, nil
@@ -526,10 +522,8 @@ func (s *WorkspaceService) MoveWorkspace(
 	}
 
 	publishSync(s.broadcaster, user.ID, syncbus.Notification{
-		Rev:             rev,
-		Domains:         syncbus.DomainWorkspaces | syncbus.DomainSections,
-		OriginClientID:  clientID,
-		OriginClientSeq: clientSeq,
+		Rev:     rev,
+		Domains: syncbus.DomainWorkspaces | syncbus.DomainSections,
 	})
 	if s.reconcileNudger != nil {
 		for _, workerID := range workerIDs {
@@ -684,10 +678,8 @@ func (s *WorkspaceService) DeleteWorkspace(
 		return nil, err
 	}
 	publishSync(s.broadcaster, user.ID, syncbus.Notification{
-		Rev:             rev,
-		Domains:         syncbus.DomainWorkspaces | syncbus.DomainSections | syncbus.DomainLayout | syncbus.DomainLayoutJournal,
-		OriginClientID:  clientID,
-		OriginClientSeq: clientSeq,
+		Rev:     rev,
+		Domains: syncbus.DomainWorkspaces | syncbus.DomainSections | syncbus.DomainLayout | syncbus.DomainLayoutJournal,
 	})
 	if s.reconcileNudger != nil {
 		nudged := make(map[string]bool)
@@ -705,8 +697,7 @@ func (s *WorkspaceService) DeleteWorkspace(
 		}
 	}
 	return &leapmuxv1.DeleteWorkspaceResponse{
-		WorkerTabs:       workerTabs,
-		LifecyclePending: false,
+		WorkerTabs: workerTabs,
 	}, nil
 }
 

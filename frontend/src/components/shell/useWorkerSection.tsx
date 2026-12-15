@@ -78,6 +78,8 @@ export interface UseWorkerSectionOpts {
    * that must be registered exactly once.
    */
   keyPinConfirmDialog: DialogState<KeyPinConfirmState>
+  /** When true, skip the duplicate mount `listWorkers` RPC while `/ws/userevents` bootstraps. */
+  deferInitialLoadToSync?: () => boolean
   // No `clearRepoGitForWorker`. See `onDeregistered` below for why the
   // repo-keyed git store outlives a deregistration.
 }
@@ -280,6 +282,14 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
   // Track scope changes even when a fetch queues behind an active request.
   createEffect(on(opts.workerTrustScope, () => {
+    if (opts.deferInitialLoadToSync?.()) {
+      const timer = setTimeout(() => {
+        if (!workersLoaded())
+          void refetchWorkers()
+      }, 1500)
+      onCleanup(() => clearTimeout(timer))
+      return
+    }
     void refetchWorkers()
   }))
 

@@ -564,7 +564,9 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 	}
 
 	if svc.GitRepos != nil {
-		svc.GitRepos.TriggerRefresh(dirPath)
+		// Probe both the deleted worktree dir (evicting its cached entry) and
+		// the surviving repository root (refreshing its worktree status).
+		svc.GitRepos.TriggerDirs([]string{dirPath, info.RepoRoot})
 	}
 	sendProtoResponse(sender, &leapmuxv1.RemoveGitWorktreeResponse{BranchCleanup: branchCleanup})
 }

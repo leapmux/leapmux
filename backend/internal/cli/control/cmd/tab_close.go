@@ -223,7 +223,7 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 	for _, got := range resolved {
 		seeds = append(seeds, layoutTabRef{TabType: got.Type, TabID: got.ID})
 	}
-	topology := freezeTabClose(lc.bs.State, seeds, false)
+	topology := freezeTabClose(lc.bs.State, seeds)
 	if len(resolved) > 1 && (wt == closeWorktreePush || wt == closeWorktreeDiscard) {
 		return nil, cli.Usagef("--worktree %s applies to a single tab only", wt).
 			WithHint("pass --worktree keep and use the Git commands for individual checkouts")

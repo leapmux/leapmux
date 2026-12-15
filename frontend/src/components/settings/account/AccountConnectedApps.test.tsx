@@ -505,8 +505,13 @@ describe('AccountConnectedApps deadlines', () => {
       accountKey: storageAccountFor(TEST_HUB, 'other-user'),
       domain: AccountStateDomain.APPS,
     })
-    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.CREDENTIALS })
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.PROFILE })
     expect(mockList).not.toHaveBeenCalled()
+
+    // Matching CREDENTIALS event refetches (DisconnectApp / RevokeMyAPIToken publish CREDENTIALS).
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.CREDENTIALS })
+    expect(mockList).toHaveBeenCalledTimes(1)
+    mockList.mockClear()
 
     // Matching APPS event refetches and updates the rendered list.
     mockList.mockResolvedValueOnce({

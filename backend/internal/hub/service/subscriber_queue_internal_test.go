@@ -9,6 +9,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/metrics"
@@ -79,7 +80,15 @@ func next(t *testing.T, q *subscriberQueue) *marshaledUserEvent {
 }
 
 func originID(e *marshaledUserEvent) string {
-	for k := range e.event.GetDelta().GetAckedClientSeqs() {
+	raw, err := e.Bytes()
+	if err != nil {
+		return ""
+	}
+	var decoded leapmuxv1.WatchUserEvent
+	if err := proto.Unmarshal(raw, &decoded); err != nil {
+		return ""
+	}
+	for k := range decoded.GetDelta().GetAckedClientSeqs() {
 		return k
 	}
 	return ""
@@ -168,6 +177,57 @@ func TestSubscriberQueue(t *testing.T) {
 		got, ok := q.Next(cctx)
 		assert.False(t, ok)
 		assert.Nil(t, got)
+	})
+
+	t.Run("marshal drops proto graph and Send coalesces superseded full-domain deltas", func(t *testing.T) {
+		t.Parallel()
+		pool := roomyPool(t)
+		q := newTestQueue(t, pool)
+
+		older := newMarshaledUserEvent(&leapmuxv1.WatchUserEvent{
+			Event: &leapmuxv1.WatchUserEvent_Delta{
+				Delta: &leapmuxv1.UserSyncDelta{
+					Rev:    1,
+					Layout: &leapmuxv1.LayoutStateSnapshot{UserId: "u1", Rev: 1},
+				},
+			},
+		})
+		newer := newMarshaledUserEvent(&leapmuxv1.WatchUserEvent{
+			Event: &leapmuxv1.WatchUserEvent_Delta{
+				Delta: &leapmuxv1.UserSyncDelta{
+					Rev:        2,
+					Layout:     &leapmuxv1.LayoutStateSnapshot{UserId: "u1", Rev: 2},
+					Workspaces: &leapmuxv1.WorkspacesDelta{},
+				},
+			},
+		})
+		disjoint := newMarshaledUserEvent(&leapmuxv1.WatchUserEvent{
+			Event: &leapmuxv1.WatchUserEvent_Delta{
+				Delta: &leapmuxv1.UserSyncDelta{
+					Rev:          3,
+					UserSettings: &leapmuxv1.UserSettingsDelta{},
+				},
+			},
+		})
+
+		require.NoError(t, q.Send(ctx, older))
+		assert.Nil(t, older.event, "marshal must release proto graph immediately")
+		require.NoError(t, q.Send(ctx, newer))
+		require.NoError(t, q.Send(ctx, disjoint))
+
+		// older (Layout) was superseded by newer (Layout|Workspaces), while disjoint (UserSettings) stays.
+		first := next(t, q)
+		second := next(t, q)
+		var d1, d2 leapmuxv1.WatchUserEvent
+		b1, err := first.Bytes()
+		require.NoError(t, err)
+		require.NoError(t, proto.Unmarshal(b1, &d1))
+		b2, err := second.Bytes()
+		require.NoError(t, err)
+		require.NoError(t, proto.Unmarshal(b2, &d2))
+		assert.Equal(t, uint64(2), d1.GetDelta().GetRev())
+		assert.Equal(t, uint64(3), d2.GetDelta().GetRev())
+		assert.Zero(t, pool.Used())
 	})
 }
 

@@ -19,6 +19,30 @@ type userSyncStore struct {
 
 var _ store.UserSyncStore = (*userSyncStore)(nil)
 
+func (s *userSyncStore) EnsureAndLockRev(ctx context.Context, userID userid.UserID) (uint64, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok {
+		return 0, store.ErrInvalidArgument
+	}
+	var rev uint64
+	err := s.conn.withTransaction(ctx, func(tx *mysqlConn) error {
+		rev = 0
+		if err := tx.q.EnsureUserSyncHead(ctx, owner); err != nil {
+			return tx.queryError(err)
+		}
+		got, err := tx.q.GetUserSyncRevForUpdate(ctx, owner)
+		if err != nil {
+			return tx.queryError(err)
+		}
+		rev = uint64(got)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return rev, nil
+}
+
 func (s *userSyncStore) EnsureAndBumpRev(ctx context.Context, userID userid.UserID) (uint64, error) {
 	owner, ok := userid.OwnerFilter(userID)
 	if !ok {

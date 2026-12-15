@@ -24,7 +24,7 @@ import { dropElevation as dropElevationRequest, elevateWithPasskey as elevateWit
 import { formatErrorMessage } from '~/lib/errors'
 import { hubOrigin } from '~/lib/hubSite'
 import { createLogger } from '~/lib/logger'
-import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { isAutoAuthenticated, isPasswordSetupGate, loadSystemInfo } from '~/lib/systemInfo'
 import { authenticateForChallenge, passkeyErrorMessage } from '~/lib/webauthn'
 import { sshHostsStore } from '~/stores/sshHosts.store'
@@ -740,12 +740,11 @@ export const AuthProvider: ParentComponent = (props) => {
   }
 
   onMount(() => {
-    onCleanup(subscribeAccountStateChanged([AccountStateDomain.PROFILE], (event) => {
-      const currentAccount = untrack(storageAccount)
-      if (!currentAccount || event.accountKey !== currentAccount)
-        return
-      void refreshProfile()
-    }))
+    useAccountStateChanged(
+      [AccountStateDomain.PROFILE],
+      () => untrack(storageAccount),
+      () => { void refreshProfile() },
+    )
   })
 
   /**

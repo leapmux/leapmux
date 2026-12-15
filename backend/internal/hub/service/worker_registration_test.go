@@ -167,7 +167,7 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	if options.connectorStore != nil {
 		connectorSt = options.connectorStore(st)
 	}
-	effects := service.NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(st), notif, nil).WithBroadcaster(broadcaster)
+	effects := service.NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(st), notif, broadcaster)
 	if options.deregisterEffects != nil {
 		effects = options.deregisterEffects(notif, broadcaster)
 	}
@@ -195,7 +195,7 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	probes := make(chan time.Time)
 	mux.Handle(channelwire.WSRouteWorker, service.NewWorkerStreamHandler(connectorSvc).WithForcedKeepaliveProbesForTest(probes, probeTimeout))
 
-	mgmtSvc := service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, service.NewWorkerDeregisterEffects(nil, notif, nil).WithBroadcaster(broadcaster), mailer, mail.Renderer{}, set)
+	mgmtSvc := service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, service.NewWorkerDeregisterEffects(nil, notif, broadcaster), mailer, mail.Renderer{}, set)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, mgmtSvc)
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 
@@ -2054,9 +2054,8 @@ func workersChangedSoFar(events <-chan syncbus.Notification) int {
 
 // The client loads a worker's name only while the list reads the worker online,
 // and a worker registers before it connects. So the list must be re-fetched when
-// the worker comes online and when it goes offline, not only when it registers.
-// A connection that replaces a live one leaves the worker online, so it
-// announces nothing.
+// the worker comes online, when a new socket replaces an existing connection,
+// and when it goes offline -- not only when it registers.
 func TestConnectAndDisconnectNotifyTheOwnersUserEvents(t *testing.T) {
 	t.Parallel()
 	env := setupRegKeyEnv(t)

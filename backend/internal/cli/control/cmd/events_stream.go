@@ -140,6 +140,9 @@ type feedState struct {
 	// bootstrapUpdates buffers WorkerStateUpdate frames until BootstrapComplete
 	// arrives so stream.gap always precedes reconciled state transitions.
 	bootstrapUpdates []*leapmuxv1.WorkerStateUpdate
+	// unavailableTabs tracks Hub-listed tabs already reported unavailable on
+	// this Worker so reconnects do not repeat identical per-tab notices.
+	unavailableTabs map[string]bool
 
 	// unscoped* caches the latest state level for entities on this Worker that
 	// are not currently in s.tabs (for example, when a Worker state frame races
@@ -169,8 +172,10 @@ type agentGoalState struct {
 }
 
 type todoCountsState struct {
-	total     int32
-	completed int32
+	total      int32
+	completed  int32
+	inProgress int32
+	current    string
 }
 
 type bgTaskCountsState struct {
@@ -460,6 +465,16 @@ func (s *eventStream) onBootstrap(b *leapmuxv1.UserSyncBootstrap) error {
 			}
 		}
 	}
+	// If the stream tracks a single tab whose workspace disappeared during the
+	// Hub gap, report workspace.deleted before applyProjection exits early with
+	// a generic tab.closed.
+	if s.tabID != "" {
+		if tab, ok := s.tabs[s.tabID]; ok {
+			if _, kept := snapshotWorkspaces[tab.WorkspaceID]; !kept {
+				return s.workspaceDeleted(tab.WorkspaceID, true)
+			}
+		}
+	}
 	if err := s.applyProjection(true); err != nil {
 		return err
 	}
@@ -640,7 +655,7 @@ func (s *eventStream) tabEvents(prev, next map[string]scopedTab, reconciled bool
 				if live := s.layout.Tabs[id]; live != nil {
 					if movedWS := live.GetWorkspaceId(); movedWS != "" && !s.inScope(movedWS) {
 						ev := tabStreamEvent(kindTabMoved, oldTab)
-						ev.WorkspaceID, ev.FromWorkspaceID = "", oldTab.WorkspaceID
+						ev.WorkspaceID, ev.FromWorkspaceID, ev.Reconciled = "", oldTab.WorkspaceID, reconciled
 						ev.Summary = resolve.TabTypeWireName(oldTab.Type) + " tab left the watched workspace"
 						out = append(out, ev)
 						continue

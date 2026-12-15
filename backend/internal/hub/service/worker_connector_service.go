@@ -294,43 +294,53 @@ func (s *WorkerConnectorService) Register(
 	if !mintOK {
 		return nil, connect.NewError(connect.CodeInternal, "registration key has a blank creator")
 	}
-	err = s.store.RunInUserAuthTransaction(ctx, registrantUID, func(tx store.Store) error {
-		// The owner lock precedes this read. An overlapping request can have
-		// committed after the initial lookup but before this transaction.
-		if err := registeredAttemptRefusal(ctx, tx.Workers(), req, keyDigest); err != nil {
-			return err
-		}
-		// Atomic consume: returns the row only if expires_at > now and
-		// flips it into the soft-deleted state. Any concurrent caller
-		// loses the race and sees ErrNotFound.
-		row, err := tx.RegistrationKeys().Consume(ctx, key.ID)
+	var rev uint64
+	err = s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		// Acquire user_sync_heads before users (RunInUserAuthTransaction) to
+		// preserve strict global lock ordering across Hub services.
+		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, registrantUID)
 		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return connect.NewError(connect.CodeUnauthenticated, "registration key invalid or already consumed")
+			return wrappedConnectError(connect.CodeInternal, fmt.Errorf("bump user sync rev: %w", err))
+		}
+		return tx.RunInUserAuthTransaction(ctx, registrantUID, func(tx store.Store) error {
+			// The owner lock precedes this read. An overlapping request can have
+			// committed after the initial lookup but before this transaction.
+			if err := registeredAttemptRefusal(ctx, tx.Workers(), req, keyDigest); err != nil {
+				return err
 			}
-			return wrappedConnectError(connect.CodeInternal, fmt.Errorf("consume registration key: %w", err))
-		}
+			// Atomic consume: returns the row only if expires_at > now and
+			// flips it into the soft-deleted state. Any concurrent caller
+			// loses the race and sees ErrNotFound.
+			row, err := tx.RegistrationKeys().Consume(ctx, key.ID)
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return connect.NewError(connect.CodeUnauthenticated, "registration key invalid or already consumed")
+				}
+				return wrappedConnectError(connect.CodeInternal, fmt.Errorf("consume registration key: %w", err))
+			}
 
-		if !registrantUID.Matches(row.CreatedBy) {
-			return connect.NewError(connect.CodeUnauthenticated, "registration key creator changed")
-		}
-		// The live owner's lock serializes this count and insert against other
-		// registrations and account deletion. Different keys otherwise lock
-		// different rows and can both observe a count below the maximum.
-		if err := s.refuseIfAtWorkerCap(ctx, tx, registrantUID); err != nil {
-			return err
-		}
-		if err := tx.Workers().Create(ctx, store.CreateWorkerParams{
-			ID:                    workerID,
-			AuthTokenHash:         s.hasher.Hash(authToken),
-			RegisteredBy:          registrantUID,
-			PublicKeys:            store.WorkerPublicKeysFromProto(req.GetKeys()),
-			RegistrationAttemptID: attemptID,
-			RegistrationKeyHash:   keyDigest,
-		}); err != nil {
-			return wrappedConnectError(connect.CodeInternal, fmt.Errorf("create worker: %w", err))
-		}
-		return nil
+			if !registrantUID.Matches(row.CreatedBy) {
+				return connect.NewError(connect.CodeUnauthenticated, "registration key creator changed")
+			}
+			// The live owner's lock serializes this count and insert against other
+			// registrations and account deletion. Different keys otherwise lock
+			// different rows and can both observe a count below the maximum.
+			if err := s.refuseIfAtWorkerCap(ctx, tx, registrantUID); err != nil {
+				return err
+			}
+			if err := tx.Workers().Create(ctx, store.CreateWorkerParams{
+				ID:                    workerID,
+				AuthTokenHash:         s.hasher.Hash(authToken),
+				RegisteredBy:          registrantUID,
+				PublicKeys:            store.WorkerPublicKeysFromProto(req.GetKeys()),
+				RegistrationAttemptID: attemptID,
+				RegistrationKeyHash:   keyDigest,
+			}); err != nil {
+				return wrappedConnectError(connect.CodeInternal, fmt.Errorf("create worker: %w", err))
+			}
+			rev = nextRev
+			return nil
+		})
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -350,12 +360,6 @@ func (s *WorkerConnectorService) Register(
 		"worker_id", workerID,
 		"registered_by", registeredBy,
 	)
-	var rev uint64
-	if nextRev, revErr := s.store.UserSync().EnsureAndBumpRev(ctx, registrantUID); revErr != nil {
-		slog.Warn("bump user sync rev after worker registration", "user_id", registeredBy, "error", revErr)
-	} else {
-		rev = nextRev
-	}
 	// After the commit, never inside the transaction: a subscriber that
 	// reads the worker list at once must see the new worker.
 	s.announceWorkersChanged(registeredBy, rev)

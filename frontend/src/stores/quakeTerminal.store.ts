@@ -208,6 +208,22 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
   const isQuakeTerminal = (terminalId: string): boolean => entryForTerminal(terminalId) !== undefined
 
   /**
+   * Adopt a Quake terminal ID delivered by `WatchWorkerPrivateEvents` while
+   * `openTerminal` is still in flight for `(workerId, workingDir)` so early
+   * state, exit, and signal frames are never discarded.
+   */
+  const adoptOpeningTerminal = (workerId: string, workingDir: string, terminalId: string): boolean => {
+    if (!workerId || !workingDir || !terminalId)
+      return false
+    const keyId = quakeKeyId({ workerId, workingDir })
+    const entry = entries[keyId]
+    if (!entry || entry.terminalId !== undefined)
+      return false
+    setEntries(keyId, 'terminalId', terminalId)
+    return true
+  }
+
+  /**
    * The tab a background shell's notification badge belongs on.
    *
    * A quake terminal has no row any surface renders, so its own id is the wrong
@@ -312,10 +328,16 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
    * here would be a second teardown racing those.
    */
   function recordResolvedTerminal(keyId: string, terminalId: string, applyMetadata: () => void) {
-    if (entries[keyId] === undefined)
+    const entry = entries[keyId]
+    if (entry === undefined)
       return
-    applyMetadata()
-    setEntries(keyId, 'terminalId', terminalId)
+    // If WatchWorkerPrivateEvents already adopted this terminal early and
+    // hydrated its authoritative level, avoid overwriting fresher fields with
+    // sparse openTerminal defaults.
+    if (entry.terminalId !== terminalId || !deps.metadata.get(terminalId)?.hydrated)
+      applyMetadata()
+    if (entry.terminalId !== terminalId)
+      setEntries(keyId, 'terminalId', terminalId)
   }
 
   /**
@@ -511,6 +533,7 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
     entryForTerminal,
     badgeTabFor,
     isQuakeTerminal,
+    adoptOpeningTerminal,
     open,
     close,
     toggle,

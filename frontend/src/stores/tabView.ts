@@ -2,12 +2,14 @@ import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
 import type { LayoutState, LayoutTab, Projection, RenderedTab } from '~/lib/layout'
+import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import { createMemo, mapArray } from 'solid-js'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '~/lib/assertNever'
 import { shallowEqual, shallowEqualArraysDeep } from '~/lib/shallowEqual'
 import { cmpStr } from '~/lib/sync/id'
+import { workerMetaSync } from '~/lib/workerMetaSync'
 import { tabKey } from './tab.helpers'
 import { decodeArtifactViewMode, decodeDisplayMode, decodeFileDiffBase, decodeFileViewMode } from './tabPresentation'
 
@@ -94,6 +96,11 @@ export interface CreateTabViewOpts {
    * `hasNotification` clears at 0 ms when the user views or dismisses a tab.
    */
   pendingAckSeq?: (workerId: string, tabType: TabType, tabId: string) => number
+  /**
+   * Optional `worker-meta` `SyncEngine` registry (defaults to shared
+   * `workerMetaSync`) supplying fine-grained speculative title overlays.
+   */
+  metaSync?: WorkerMetaSyncRegistry
 }
 
 /**
@@ -362,8 +369,16 @@ export function createTabView(opts: CreateTabViewOpts) {
   type Complete<T> = T & Record<keyof T, unknown>
 
   /** Assemble one `Tab` from its projected placement plus its metadata. */
+  const metaSync = opts.metaSync ?? workerMetaSync
   function assemble(r: RenderedTab): Tab {
     const m = opts.metadata.get(r.tabId) ?? {}
+    const pendingTitle = r.workerId
+      ? (r.tabType === TabType.AGENT
+          ? metaSync.pendingAgentTitle(r.workerId, r.tabId)
+          : r.tabType === TabType.TERMINAL
+            ? metaSync.pendingTerminalTitle(r.workerId, r.tabId)
+            : undefined)
+      : undefined
     const rawAttention = m.attentionEvent ?? undefined
     const isChildOrNative = Boolean(r.parentTabId) || Boolean(r.nativeRootAgentId)
     const attentionEvent = isChildOrNative && (rawAttention?.kind === 'completed' || rawAttention?.kind === 'activity')
@@ -397,7 +412,7 @@ export function createTabView(opts: CreateTabViewOpts) {
       workerId: r.workerId || undefined,
       parentTabId: r.parentTabId,
       nativeRootAgentId: r.nativeRootAgentId,
-      title: m.title,
+      title: pendingTitle ?? m.title,
       cachedTitle: opts.metadata.getCachedTitle(r.tabId),
       hasNotification: hasSyncedAttention || attentionEvent !== undefined,
       attentionEvent,
@@ -451,7 +466,9 @@ export function createTabView(opts: CreateTabViewOpts) {
           contentReady: m.contentReady,
           startupError: m.startupError,
           startupMessage: m.startupMessage,
-          ptyTitle: m.ptyTitle,
+          ptyTitle: pendingTitle !== undefined
+            ? ''
+            : m.ptyTitle,
           progressState: m.progressState,
           progressPercent: m.progressPercent,
         } satisfies Complete<TerminalTab>

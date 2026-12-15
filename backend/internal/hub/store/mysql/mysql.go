@@ -122,13 +122,10 @@ func OpenWithoutMigrate(cfg config.MySQLConfig, ks *keystore.Keystore) (store.St
 // it is one that can lose the wrapper with nothing to notice. See
 // conflict_retry.go.
 //
-// exec is the RAW-SQL path -- the workspace tab index composes its bulk
-// INSERT and DELETE statements by hand, because sqlc cannot generate a
-// variable-length VALUES list. Those statements take the same row locks the
-// generated ones do, so they need the same retry. Leaving exec raw made the
-// coverage depend on who called: the tab index runs inside RunInTransaction
-// today, which repeats the whole unit of work, but the store interface states
-// no such requirement.
+// exec is the RAW-SQL path for store helpers that compose variable-length
+// statements sqlc cannot generate. Those statements take the same row locks
+// the generated ones do, so they need the same retry wrapper regardless of
+// whether the caller already runs inside RunInTransaction.
 //
 // Inside a transaction runTransaction installs the raw *sql.Tx in exec and
 // rebuilds q through WithTx, so neither field retries there and nothing runs
@@ -154,7 +151,7 @@ func newPoolConn(shared *mysqlShared, db gendb.DBTX, ks *keystore.Keystore) *mys
 var tidbEnforcementVariables = []struct{ name, unenforced string }{
 	{
 		name: "tidb_enable_check_constraint",
-		unenforced: "every CHECK in the schema -- the elevation pair, users.id <> '', op_count > 0, " +
+		unenforced: "every CHECK in the schema -- the elevation pair, users.id <> '', " +
 			"holder_id <> '', last_seq >= 0, the seq/published_at coupling, and the kind allowlists",
 	},
 	{

@@ -62,9 +62,8 @@ func runTileSetRatios(inv *cli.Invocation) (any, error) {
 
 // runTileSetGridRatios writes rowRatios and/or colRatios on a GRID
 // node. At least one of --row-ratios / --col-ratios must be supplied;
-// passing both updates both axes in the same batch (one CRDT op per
-// axis). The <tile> argument takes every target form, as every other
-// tile command's does.
+// passing both updates both axes in a single UpdateGridRatios command.
+// The <tile> argument takes every target form, as every other tile command's does.
 func runTileSetGridRatios(inv *cli.Invocation) (any, error) {
 	rowRatiosCSV := stringFlag(inv, "row-ratios")
 	colRatiosCSV := stringFlag(inv, "col-ratios")
@@ -101,7 +100,15 @@ func runTileSetGridRatios(inv *cli.Invocation) (any, error) {
 	if err := validateGridRatiosShape(lc.bs.State, gridID, rowRatios, colRatios); err != nil {
 		return nil, err
 	}
-	if err := lc.submitCommands(cmdUpdateGridRatios(gridID, rowRatios, colRatios)); err != nil {
+	if err := lc.submitCommands(&leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_UpdateGridRatios{
+			UpdateGridRatios: &leapmuxv1.UpdateGridRatiosCommand{
+				NodeId:    gridID,
+				RowRatios: slices.Clone(rowRatios),
+				ColRatios: slices.Clone(colRatios),
+			},
+		},
+	}); err != nil {
 		return nil, err
 	}
 	return gridRatiosResult{GridTileID: gridID, RowRatios: rowRatios, ColRatios: colRatios}, nil

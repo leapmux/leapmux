@@ -783,8 +783,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// the user-deletion cascade and Server.RetireLocalWorker -- so a worker
 	// torn down by any of the four is told to stop, loses its memoized
 	// delegation scope, and leaves its owner's client informed.
-	workerEffects := service.NewWorkerDeregisterEffects(scopeCache, notifierSvc, nil).
-		WithBroadcaster(broadcaster)
+	workerEffects := service.NewWorkerDeregisterEffects(scopeCache, notifierSvc, broadcaster)
 	hubAuthorityID, err := settings.EnsureHubAuthority(context.Background(), st.Settings())
 	if err != nil {
 		return nil, acquired.close(err)
@@ -904,6 +903,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Config:              cfg,
 		Settings:            setMgr,
 		Lifecycle:           lifecycle,
+		Broadcaster:         broadcaster,
 		OAuthStates:         oauthStates,
 		PendingOAuthSignups: pendingSignups,
 	})
@@ -926,6 +926,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Notices:              credentialNotices,
 		ServingCtx:           servingCtx,
 		DeviceAuthorizations: deviceAuths,
+		Broadcaster:          broadcaster,
 	})
 	oauthServer.RegisterRoutes(mux)
 
@@ -1029,6 +1030,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Lifecycle:     lifecycle,
 		WorkerEffects: workerEffects,
 		Notices:       credentialNotices,
+		Broadcaster:   broadcaster,
 	})
 	leapmuxv1connect.RegisterAdminUserServiceHandler(connectServer, adminUserSvc)
 
@@ -1401,24 +1403,31 @@ func (s *Server) RegisterWorker(ctx context.Context, registeredBy string, keys *
 	if !ok {
 		return nil, errors.New("register worker: registeredBy is required")
 	}
-	if err := s.store.RunInUserAuthTransaction(ctx, registrantUID, func(tx store.Store) error {
-		return tx.Workers().Create(ctx, store.CreateWorkerParams{
-			ID:             workerID,
-			AuthTokenHash:  s.hasher.Hash(authToken),
-			RegisteredBy:   registrantUID,
-			AutoRegistered: true,
-			PublicKeys:     store.WorkerPublicKeysFromProto(keys),
+	var rev uint64
+	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		// Acquire user_sync_heads before users (RunInUserAuthTransaction) to
+		// preserve strict global lock ordering across Hub services.
+		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, registrantUID)
+		if err != nil {
+			return fmt.Errorf("bump user sync rev: %w", err)
+		}
+		return tx.RunInUserAuthTransaction(ctx, registrantUID, func(tx store.Store) error {
+			if err := tx.Workers().Create(ctx, store.CreateWorkerParams{
+				ID:             workerID,
+				AuthTokenHash:  s.hasher.Hash(authToken),
+				RegisteredBy:   registrantUID,
+				AutoRegistered: true,
+				PublicKeys:     store.WorkerPublicKeysFromProto(keys),
+			}); err != nil {
+				return err
+			}
+			rev = nextRev
+			return nil
 		})
 	}); err != nil {
 		return nil, fmt.Errorf("create worker: %w", err)
 	}
 
-	var rev uint64
-	if nextRev, revErr := s.store.UserSync().EnsureAndBumpRev(ctx, registrantUID); revErr != nil {
-		slog.Warn("bump user sync rev after local worker registration", "user_id", registeredBy, "error", revErr)
-	} else {
-		rev = nextRev
-	}
 	if s.broadcaster != nil {
 		s.broadcaster.Publish(registrantUID, syncbus.Notification{
 			Rev:     rev,
@@ -1526,16 +1535,18 @@ func (s *Server) RetireLocalWorker(ctx context.Context, workerID string) error {
 	if !w.AutoRegistered {
 		return fmt.Errorf("retire local worker %s: %w", workerID, ErrNotAutoRegistered)
 	}
-	if err := s.store.Workers().MarkDeleted(ctx, workerID); err != nil {
-		return fmt.Errorf("retire local worker %s: %w", workerID, err)
-	}
 	var rev uint64
-	if ownerUID, ok := userid.New(w.RegisteredBy); ok {
-		if nextRev, revErr := s.store.UserSync().EnsureAndBumpRev(ctx, ownerUID); revErr != nil {
-			slog.Warn("bump user sync rev after retiring local worker", "user_id", w.RegisteredBy, "error", revErr)
-		} else {
+	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		if ownerUID, ok := userid.New(w.RegisteredBy); ok {
+			nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, ownerUID)
+			if err != nil {
+				return err
+			}
 			rev = nextRev
 		}
+		return tx.Workers().MarkDeleted(ctx, workerID)
+	}); err != nil {
+		return fmt.Errorf("retire local worker %s: %w", workerID, err)
 	}
 	s.workerEffects.ApplyWithRev(ctx, workerID, w.RegisteredBy, rev)
 	return nil
@@ -1633,6 +1644,7 @@ func (s *Server) Serve(ctx context.Context) error {
 			s.pendingSignups.DeleteExpired(now)
 			s.webauthnSessions.DeleteExpired(now)
 			s.deviceAuths.DeleteExpired(now)
+			s.layoutEngine.Presence().SweepInactive(now.Add(-layout.PresenceClearGrace))
 		}),
 	)
 

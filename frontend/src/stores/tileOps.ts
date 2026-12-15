@@ -7,7 +7,6 @@ import {
   CloseTileCommandSchema,
   LayoutCommandSchema,
   ReplaceGridWithLeafCommandSchema,
-  SwapTilesCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
   buildChildrenIndex,
@@ -48,6 +47,20 @@ export function computeTileClosePromotions(
  * recursively closing a subtree such as a non-root grid). Populates `promoted`
  * with any inverse-split sibling -> destId remap.
  */
+function structuralCloseFields(close?: StructuralTabClosePayload) {
+  return {
+    tabGuards: close?.tabGuards
+      ? [...close.tabGuards]
+      : [],
+    expectedPhysicalTabs: (close?.expectedPhysicalTabs ?? []).map(t => create(TabIdentSchema, t)),
+    enforceExpectedPhysicalTabs: close?.enforceExpectedPhysicalTabs ?? false,
+    additionalCloseTabs: (close?.additionalCloseTabs ?? []).map(t => create(TabIdentSchema, t)),
+    reparents: close?.reparents
+      ? [...close.reparents]
+      : [],
+  }
+}
+
 export function buildCloseTileCommand(
   state: LayoutState,
   tileId: string,
@@ -59,7 +72,6 @@ export function buildCloseTileCommand(
   },
 ): LayoutCommand {
   computeTileClosePromotions(state, tileId, opts?.promoted)
-  const close = opts?.close
   return create(LayoutCommandSchema, {
     kind: {
       case: 'closeTile',
@@ -69,15 +81,7 @@ export function buildCloseTileCommand(
         ...(opts?.migrateTabsToTileId
           ? { migrateTabsToTileId: opts.migrateTabsToTileId }
           : {}),
-        tabGuards: close?.tabGuards
-          ? [...close.tabGuards]
-          : [],
-        expectedPhysicalTabs: (close?.expectedPhysicalTabs ?? []).map(t => create(TabIdentSchema, t)),
-        enforceExpectedPhysicalTabs: close?.enforceExpectedPhysicalTabs ?? false,
-        additionalCloseTabs: (close?.additionalCloseTabs ?? []).map(t => create(TabIdentSchema, t)),
-        reparents: close?.reparents
-          ? [...close.reparents]
-          : [],
+        ...structuralCloseFields(opts?.close),
       }),
     },
   })
@@ -105,7 +109,6 @@ export function buildReplaceGridWithLeafCommand(
   const migrateTo = opts?.migrateTabsToLeafId ?? (opts?.migrateTabs ? survivingLeafId : '')
   const removedNodeIds = descendantsLeavesFirst(state, gridNodeId)
     .filter(id => !(isRoot && id === gridNodeId))
-  const close = opts?.close
 
   const command = create(LayoutCommandSchema, {
     kind: {
@@ -114,15 +117,7 @@ export function buildReplaceGridWithLeafCommand(
         gridNodeId,
         replacementLeafId,
         migrateTabsToLeafId: migrateTo,
-        tabGuards: close?.tabGuards
-          ? [...close.tabGuards]
-          : [],
-        expectedPhysicalTabs: (close?.expectedPhysicalTabs ?? []).map(t => create(TabIdentSchema, t)),
-        enforceExpectedPhysicalTabs: close?.enforceExpectedPhysicalTabs ?? false,
-        additionalCloseTabs: (close?.additionalCloseTabs ?? []).map(t => create(TabIdentSchema, t)),
-        reparents: close?.reparents
-          ? [...close.reparents]
-          : [],
+        ...structuralCloseFields(opts?.close),
       }),
     },
   })
@@ -139,25 +134,8 @@ export function buildCloseFloatingWindowCommand(
       case: 'closeFloatingWindow',
       value: create(CloseFloatingWindowCommandSchema, {
         windowId,
-        tabGuards: close?.tabGuards
-          ? [...close.tabGuards]
-          : [],
-        expectedPhysicalTabs: (close?.expectedPhysicalTabs ?? []).map(t => create(TabIdentSchema, t)),
-        enforceExpectedPhysicalTabs: close?.enforceExpectedPhysicalTabs ?? false,
-        additionalCloseTabs: (close?.additionalCloseTabs ?? []).map(t => create(TabIdentSchema, t)),
-        reparents: close?.reparents
-          ? [...close.reparents]
-          : [],
+        ...structuralCloseFields(close),
       }),
-    },
-  })
-}
-
-export function buildSwapTilesCommand(tileAId: string, tileBId: string): LayoutCommand {
-  return create(LayoutCommandSchema, {
-    kind: {
-      case: 'swapTiles',
-      value: create(SwapTilesCommandSchema, { tileAId, tileBId }),
     },
   })
 }

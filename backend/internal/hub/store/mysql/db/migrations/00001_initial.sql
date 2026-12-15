@@ -397,11 +397,11 @@ CREATE TABLE layout_nodes (
     parent_id       VARCHAR(255) NOT NULL DEFAULT '',
     position        VARCHAR(255) NOT NULL DEFAULT '',
     direction       SMALLINT CHECK (direction BETWEEN 1 AND 2),
-    ratios_json     TEXT,
+    ratios_json     TEXT CHECK (ratios_json IS NULL OR JSON_VALID(ratios_json)),
     grid_rows       INT CHECK (grid_rows IS NULL OR grid_rows BETWEEN 1 AND 20),
     grid_cols       INT CHECK (grid_cols IS NULL OR grid_cols BETWEEN 1 AND 20),
-    row_ratios_json TEXT,
-    col_ratios_json TEXT,
+    row_ratios_json TEXT CHECK (row_ratios_json IS NULL OR JSON_VALID(row_ratios_json)),
+    col_ratios_json TEXT CHECK (col_ratios_json IS NULL OR JSON_VALID(col_ratios_json)),
     PRIMARY KEY (user_id, node_id),
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
 ) COLLATE=utf8mb4_bin;
@@ -445,7 +445,8 @@ CREATE TABLE layout_tabs (
 ) COLLATE=utf8mb4_bin;
 CREATE INDEX idx_layout_tabs_worker ON layout_tabs(user_id, worker_id);
 CREATE INDEX idx_layout_tabs_workspace ON layout_tabs(workspace_id, user_id);
-CREATE INDEX idx_layout_tabs_tile ON layout_tabs(user_id, workspace_id, tile_id);
+CREATE INDEX idx_layout_tabs_tile ON layout_tabs(user_id, tile_id);
+CREATE INDEX idx_layout_tabs_parent ON layout_tabs(user_id, parent_tab_id);
 
 CREATE TABLE native_agent_tab_lineages (
     user_id       VARCHAR(255) NOT NULL,
@@ -795,7 +796,7 @@ CREATE TABLE altcha_used_salts (
 ) COLLATE=utf8mb4_bin;
 CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 
--- Durable results survive ordinary CRDT deduplication cleanup.
+-- Durable results survive ordinary command-receipt cleanup.
 CREATE TABLE worker_tab_publications (
     user_id VARCHAR(48) NOT NULL,
     worker_id VARCHAR(48) NOT NULL,

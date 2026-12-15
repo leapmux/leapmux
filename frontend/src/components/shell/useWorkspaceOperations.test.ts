@@ -47,7 +47,7 @@ interface RenameWorkspaceRequestLike {
   clientSeq?: bigint
 }
 
-const mockDeleteWorkspace = vi.fn<(req: DeleteWorkspaceRequestLike) => Promise<{ workerTabs: WorkerTabsLike[], lifecyclePending?: boolean }>>()
+const mockDeleteWorkspace = vi.fn<(req: DeleteWorkspaceRequestLike) => Promise<{ workerTabs: WorkerTabsLike[] }>>()
 const mockRenameWorkspace = vi.fn<(req: RenameWorkspaceRequestLike) => Promise<unknown>>()
 const mockCleanupWorkspace = vi.fn<(workerId: string, req: { tabs: TabRefLike[] }) => Promise<unknown>>()
 const mockMoveWorkspace = vi.fn<(req: MoveWorkspaceRequestLike) => Promise<unknown>>()
@@ -230,23 +230,6 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
       expect(mockDeleteWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-1' }))
       expect(mockCleanupWorkspace).not.toHaveBeenCalled()
       expect(mockShowWarnToast).not.toHaveBeenCalled()
-    }
-    finally {
-      h.dispose()
-    }
-  })
-
-  it('reports pending Hub lifecycle work even when the workspace had no Workers', async () => {
-    mockDeleteWorkspace.mockResolvedValue({ workerTabs: [], lifecyclePending: true })
-    const onDeleteWorkspace = vi.fn()
-    const h = harness({ onDeleteWorkspace })
-    try {
-      await h.ops.deleteWorkspace('ws-1')
-
-      expect(mockDeleteWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workspaceId: 'ws-1' }))
-      expect(mockCleanupWorkspace).not.toHaveBeenCalled()
-      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1')
-      expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Workspace deleted. Worker cleanup is pending.')
     }
     finally {
       h.dispose()

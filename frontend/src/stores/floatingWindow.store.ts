@@ -929,10 +929,10 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
     },
 
     /**
-     * End a drag by emitting ONE CRDT op for the final geometry and clearing
+     * End a drag by emitting ONE layout command for the final geometry and clearing
      * the local override. Idempotent if no drag is in flight (a pointercancel
      * that already cleared it, or a drop with no movement). Compares against
-     * the CRDT-projected geometry (not the override) so a drag that returned
+     * the layout-projected geometry (not the override) so a drag that returned
      * to its start emits nothing.
      */
     commitDragGeometry(id: string) {
@@ -940,7 +940,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       if (!override)
         return
       dragOverrides.clear(id)
-      // Read the CRDT-projected geometry to short-circuit a no-op drag.
+      // Read the layout-projected geometry to short-circuit a no-op drag.
       withLayoutBridge((bridge) => {
         const w = findWindow(id)
         if (!w)

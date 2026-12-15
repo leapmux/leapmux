@@ -419,7 +419,6 @@ func TestWorkspaceDeletionSnapshotExcludesNativeTranscripts(t *testing.T) {
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: f.owner})
 	result, err := f.workspaces.DeleteWorkspace(ctx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: deletedWorkspace})
 	require.NoError(t, err)
-	assert.False(t, result.GetLifecyclePending())
 	require.Len(t, result.GetWorkerTabs(), 1)
 	assert.Equal(t, f.workerID, result.GetWorkerTabs()[0].GetWorkerId())
 	cleanup := result.GetWorkerTabs()[0].GetTabs()

@@ -417,7 +417,7 @@ func ParseUserEventsTopicsFromQuery(q url.Values) ([]leapmuxv1.UserEventTopic, e
 	return topics, nil
 }
 
-// MaxUserEventsClientIDBytes bounds the optional `client_id` query parameter on
+// MaxUserEventsClientIDBytes caps the optional `client_id` query parameter on
 // /ws/userevents so appending a ":<lane>" suffix always fits within the
 // VARCHAR(255) column of user_client_acks.
 const MaxUserEventsClientIDBytes = 200
@@ -650,7 +650,7 @@ func PeekChannelID(frame []byte) (string, bool) {
 // busy accounts).
 //
 // Independent of contracts.DefaultMaxReassembledMessageSize: user events are
-// plaintext CRDT frames on their own socket, not chunked encrypted channel
+// plaintext Hub sync frames on their own socket, not chunked encrypted channel
 // messages, so the two limits answer different questions and are free to
 // diverge.
 const UserEventsReadLimit = 16 * 1024 * 1024

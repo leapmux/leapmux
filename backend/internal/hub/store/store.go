@@ -386,6 +386,7 @@ type LayoutStore interface {
 	// Nodes
 	ListNodesByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]LayoutNode, error)
 	ListNodesByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) ([]LayoutNode, error)
+	ListNodesByIDs(ctx context.Context, userID userid.UserID, nodeIDs []string) ([]LayoutNode, error)
 	GetNode(ctx context.Context, userID userid.UserID, nodeID string) (*LayoutNode, error)
 	LocateTile(ctx context.Context, userID userid.UserID, tileID string) (*LayoutNode, error)
 	UpsertNode(ctx context.Context, p UpsertLayoutNodeParams) error
@@ -407,7 +408,6 @@ type LayoutStore interface {
 	ListTabsByTile(ctx context.Context, userID userid.UserID, tileID string) ([]LayoutTab, error)
 	ListTabsByIDs(ctx context.Context, userID userid.UserID, tabIDs []string) ([]LayoutTab, error)
 	ListTabsByParentIDs(ctx context.Context, userID userid.UserID, parentTabIDs []string) ([]LayoutTab, error)
-	ListTabsByIDExact(ctx context.Context, userID userid.UserID, tabID string, workspaceIDs []string) ([]LayoutTab, error)
 	ListTabsByIDPrefix(ctx context.Context, p ListLayoutTabsByIDPrefixParams) ([]LayoutTab, error)
 	GetTab(ctx context.Context, userID userid.UserID, tabID string) (*LayoutTab, error)
 	LocateTab(ctx context.Context, p LocateLayoutTabParams) (*LayoutTab, error)
@@ -430,7 +430,6 @@ type LayoutStore interface {
 	// Workspace checkout pins
 	ListCheckoutPinsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]WorkspaceCheckoutPin, error)
 	ListCheckoutPinsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) ([]WorkspaceCheckoutPin, error)
-	ListCheckoutPinsByWorker(ctx context.Context, userID userid.UserID, workerID string) ([]WorkspaceCheckoutPin, error)
 	ListCheckoutPinsByWorkerAndIDs(ctx context.Context, userID userid.UserID, workerID string, pinIDs []string) ([]WorkspaceCheckoutPin, error)
 	UpsertCheckoutPin(ctx context.Context, p UpsertCheckoutPinParams) error
 	DeleteCheckoutPin(ctx context.Context, userID userid.UserID, workspaceID, pinID string) (int64, error)
@@ -441,12 +440,18 @@ type LayoutStore interface {
 // Response payloads are sealed and opened transparently at the store boundary.
 type CommandReceiptStore interface {
 	GetCommandReceipt(ctx context.Context, userID userid.UserID, idempotencyKey string) (*CommandReceipt, error)
+	ListCommandReceiptsByKeys(ctx context.Context, userID userid.UserID, idempotencyKeys []string) ([]CommandReceipt, error)
 	InsertCommandReceipt(ctx context.Context, p InsertCommandReceiptParams) error
-	DeleteExpiredCommandReceipts(ctx context.Context, before time.Time) (int64, error)
 }
 
 // UserSyncStore manages monotonic per-user sync revisions and lane-scoped client ack watermarks.
 type UserSyncStore interface {
+	// EnsureAndLockRev locks the user's sync head row (creating it at rev 0 if
+	// absent) inside the active transaction without advancing rev. Callers use
+	// this to acquire the per-user serialization lock in strict lock order
+	// before checking whether any mutation will commit, then call
+	// EnsureAndBumpRev only when state actually changes.
+	EnsureAndLockRev(ctx context.Context, userID userid.UserID) (uint64, error)
 	// EnsureAndBumpRev locks the user's sync head row (creating it if absent) inside the
 	// active transaction, increments rev by 1, and returns the new rev.
 	EnsureAndBumpRev(ctx context.Context, userID userid.UserID) (uint64, error)

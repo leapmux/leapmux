@@ -104,7 +104,7 @@ vi.mock('~/stores/workerInfo.store', () => ({
     workerInfo: (...a: unknown[]) => mockWorkerInfo(...a),
     fetchWorkerInfo: (...a: unknown[]) => mockFetchWorkerInfo(...a),
     getName: (id: string) => (mockWorkerInfo(id) as { name?: string } | null)?.name ?? '',
-    applyRenamed: (...a: unknown[]) => mockApplyRenamed(...a),
+    applyIdentity: (...a: unknown[]) => mockApplyRenamed(...a),
     removeName: (...a: unknown[]) => mockRemoveName(...a),
     pruneNames: (...a: unknown[]) => mockPruneNames(...a),
   },

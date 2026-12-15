@@ -281,16 +281,20 @@ func runWindowCreate(inv *cli.Invocation) (any, error) {
 	}
 	windowID := id.Generate()
 	rootNodeID := id.Generate()
-	if err := lc.submitCommands(cmdAddFloatingWindow(&leapmuxv1.AddFloatingWindowCommand{
-		WindowId:    windowID,
-		WorkspaceId: wsID,
-		RootNodeId:  rootNodeID,
-		X:           x,
-		Y:           y,
-		Width:       width,
-		Height:      height,
-		Opacity:     opacity,
-	})); err != nil {
+	if err := lc.submitCommands(&leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_AddFloatingWindow{
+			AddFloatingWindow: &leapmuxv1.AddFloatingWindowCommand{
+				WindowId:    windowID,
+				WorkspaceId: wsID,
+				RootNodeId:  rootNodeID,
+				X:           x,
+				Y:           y,
+				Width:       width,
+				Height:      height,
+				Opacity:     opacity,
+			},
+		},
+	}); err != nil {
 		return nil, err
 	}
 	return windowRow{
@@ -431,7 +435,7 @@ func runWindowClose(inv *cli.Invocation) (any, error) {
 	slices.SortFunc(tabs, func(a, b layoutTabRef) int {
 		return strings.Compare(a.TabID, b.TabID)
 	})
-	topology := freezeTabClose(lc.bs.State, tabs, true)
+	topology := freezeTabClose(lc.bs.State, tabs)
 	if err := guardLayoutClose("floating window "+fw.GetWindowId(), topology.all(), boolFlag(inv, allowSelfFlag)); err != nil {
 		return nil, err
 	}
@@ -439,13 +443,17 @@ func runWindowClose(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := cmdCloseFloatingWindow(&leapmuxv1.CloseFloatingWindowCommand{
-		WindowId:                    fw.GetWindowId(),
-		TabGuards:                   topology.guards,
-		ExpectedPhysicalTabs:        tabIdentities(tabs),
-		EnforceExpectedPhysicalTabs: true,
-		AdditionalCloseTabs:         topology.additionalCloseIdents(tabs),
-	})
+	cmd := &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_CloseFloatingWindow{
+			CloseFloatingWindow: &leapmuxv1.CloseFloatingWindowCommand{
+				WindowId:                    fw.GetWindowId(),
+				TabGuards:                   topology.guards,
+				ExpectedPhysicalTabs:        tabIdentities(tabs),
+				EnforceExpectedPhysicalTabs: true,
+				AdditionalCloseTabs:         topology.additionalCloseIdents(tabs),
+			},
+		},
+	}
 	cleanup, err := submitStructuralTabClose(lc, topology, cmd, review.BusyOverride)
 	if err != nil {
 		return nil, err

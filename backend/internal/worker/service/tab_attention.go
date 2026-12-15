@@ -121,7 +121,7 @@ func (svc *Service) ClearTabAttention(ctx context.Context, tabType leapmuxv1.Tab
 		)
 		defer unlock()
 	}
-	existing, err := svc.Queries.GetTabAttention(ctx, db.GetTabAttentionParams{
+	existing, err := svc.Queries.DeleteTabAttentionReturning(ctx, db.DeleteTabAttentionReturningParams{
 		TabID:   tabID,
 		TabType: tabType,
 	})
@@ -129,15 +129,6 @@ func (svc *Service) ClearTabAttention(ctx context.Context, tabType leapmuxv1.Tab
 		return
 	}
 	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("failed to read tab attention before clear", "tab_type", tabType, "tab_id", tabID, "error", err)
-		}
-		return
-	}
-	if err := svc.Queries.DeleteTabAttention(ctx, db.DeleteTabAttentionParams{
-		TabID:   tabID,
-		TabType: tabType,
-	}); err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("failed to delete tab attention", "tab_type", tabType, "tab_id", tabID, "error", err)
 		}

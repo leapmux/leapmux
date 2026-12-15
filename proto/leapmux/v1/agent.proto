@@ -420,7 +420,7 @@ enum QueuedInputDispatch {
 
 message AgentInfo {
   // Identity. No workspace_id: the Worker does not know which workspace hosts
-  // the tab -- the CRDT projection does, from the tab's tile.
+  // the tab -- Hub layout state does, from the tab's tile.
   string id = 1;
   string title = 2;
 

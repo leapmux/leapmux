@@ -287,7 +287,7 @@ func TestFreezeTabCloseIncludesOrdinaryChildrenAcrossWorkers(t *testing.T) {
 			b.tabRecord(grandchild.TabID).ParentTabId = child.TabID
 			state := b.indexed()
 
-			topology := freezeTabClose(state, tc.selected, false)
+			topology := freezeTabClose(state, tc.selected)
 
 			require.True(t, topology.cascade())
 			require.Equal(t, tc.ordinary, topology.ordinary)
@@ -321,14 +321,14 @@ func TestFreezeTabCloseKeepsSiblingRootsAndMergesOverlap(t *testing.T) {
 	}
 
 	t.Run("two sibling roots", func(t *testing.T) {
-		topology := freezeTabClose(build(), []layoutTabRef{second, first}, false)
+		topology := freezeTabClose(build(), []layoutTabRef{second, first})
 		require.Equal(t, []layoutTabRef{second, first}, topology.requested)
 		require.Equal(t, []layoutTabRef{second, first, nested}, topology.ordinary)
 		require.Len(t, topology.guards, 3)
 	})
 
 	t.Run("an ancestor selected with its descendants", func(t *testing.T) {
-		topology := freezeTabClose(build(), []layoutTabRef{first, top, nested}, false)
+		topology := freezeTabClose(build(), []layoutTabRef{first, top, nested})
 		require.Equal(t, []layoutTabRef{first, top, nested}, topology.requested)
 		require.Equal(t, []layoutTabRef{top, first, second, nested}, topology.ordinary)
 		require.True(t, topology.cascade())
@@ -966,7 +966,7 @@ func TestRunTabClose_SelfTargetRefusesBeforeClosingOtherTabs(t *testing.T) {
 				mu.Lock()
 				submitCount++
 				mu.Unlock()
-				return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}}}}}, nil
+				return committedLayoutCommandsResponse(body, 1)
 			default:
 				return &leapmuxv1.ListTabsResponse{Tabs: []*leapmuxv1.WorkspaceTab{selfRow, otherRow}}, nil
 			}
@@ -1029,7 +1029,7 @@ func TestAgentCloseChildren_SkipsUnopenedSubagents(t *testing.T) {
 			case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
 				return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
 			case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
-				return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}}}}}, nil
+				return committedLayoutCommandsResponse(body, 1)
 			default:
 				return &leapmuxv1.ListTabsResponse{Tabs: []*leapmuxv1.WorkspaceTab{parentRow, openedRow}}, nil
 			}
@@ -1111,7 +1111,7 @@ func TestRunTabClose_MultiTabPreflightsDirtyWorktreeBeforeClosingFirstTab(t *tes
 				mu.Lock()
 				submitCount++
 				mu.Unlock()
-				return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}}}}}, nil
+				return committedLayoutCommandsResponse(body, 1)
 			default:
 				return &leapmuxv1.ListTabsResponse{Tabs: []*leapmuxv1.WorkspaceTab{row1, row2}}, nil
 			}

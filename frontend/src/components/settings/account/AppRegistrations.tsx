@@ -3,7 +3,7 @@ import type { StatusMessage } from '~/components/common/StatusLine'
 import type { App } from '~/generated/proto/leapmux/v1/app_pb'
 import type { Scope } from '~/generated/proto/leapmux/v1/scope_pb'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import { createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, For, onMount, Show, untrack } from 'solid-js'
 import { appClient } from '~/api/clients'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -20,7 +20,8 @@ import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { storageAccountId } from '~/lib/browserStorage'
 import { formatErrorMessage } from '~/lib/errors'
 import { fetchAllPages } from '~/lib/fetchAllPages'
-import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { shallowEqualArrays } from '~/lib/shallowEqual'
+import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import * as styles from './credentialList.css'
 import { closeScopes, impliedScopes, SCOPE_CATEGORIES } from './scopeCatalogue'
 import { scopeToken } from './scopeToken'
@@ -402,10 +403,8 @@ function appRowUnchanged(prev: App, next: App): boolean {
     && prev.visibility === next.visibility
     && prev.clientType === next.clientType
     && prev.registrationSource === next.registrationSource
-    && prevRedirects.length === nextRedirects.length
-    && prevRedirects.every((u, i) => u === nextRedirects[i])
-    && prevScopes.length === nextScopes.length
-    && prevScopes.every((s, i) => s === nextScopes[i])
+    && shallowEqualArrays(prevRedirects, nextRedirects)
+    && shallowEqualArrays(prevScopes, nextScopes)
 }
 
 export interface AppRegistrationsProps {
@@ -536,12 +535,11 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
 
   onMount(() => {
     void refresh()
-    onCleanup(subscribeAccountStateChanged([AccountStateDomain.APPS], (event) => {
-      const accountKey = auth.storageAccount?.() ?? storageAccountId()
-      if (!accountKey || event.accountKey !== accountKey)
-        return
-      void refresh()
-    }))
+    useAccountStateChanged(
+      [AccountStateDomain.APPS],
+      () => auth.storageAccount?.() ?? storageAccountId(),
+      () => { void refresh() },
+    )
   })
 
   /**

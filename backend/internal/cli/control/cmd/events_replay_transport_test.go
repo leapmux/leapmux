@@ -147,7 +147,7 @@ func TestSemanticFrameErrorMapsFailedPreconditionToConflictWithoutOverridingReso
 	assert.NotEqual(t, cli.CodeConflict, ex.Code)
 }
 
-func TestReadPrivateEventsOnChannel_StalledConsumerOverflowsWithoutBlockingCallback(t *testing.T) {
+func TestReadEncryptedStream_StalledConsumerOverflowsWithoutBlockingCallback(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -155,9 +155,10 @@ func TestReadPrivateEventsOnChannel_StalledConsumerOverflowsWithoutBlockingCallb
 		fixture := &replayChannelFixture{ctx: ctx, callbacks: make(chan tunnel.RPCHandlers)}
 		firstReached := make(chan struct{})
 		releaseFirst := make(chan struct{})
+		overflowErr := cli.Newf(cli.CodeUnavailable, "the stream fell behind")
 		result := make(chan error, 1)
 		go func() {
-			result <- readPrivateEventsOnChannel(ctx, fixture, nil, func([]byte) error {
+			result <- readEncryptedStream(ctx, fixture, "test.Stream", nil, overflowErr, func([]byte, *leapmuxv1.RpcError, bool) error {
 				select {
 				case <-firstReached:
 				default:
@@ -173,13 +174,13 @@ func TestReadPrivateEventsOnChannel_StalledConsumerOverflowsWithoutBlockingCallb
 
 		// Pushing more than the handoff buffer while the consumer is stalled must
 		// return immediately from handlers.Stream (never wedging the shared channel)
-		// and fail only this stream with errPrivateStreamFellBehind.
+		// and fail only this stream with overflowErr.
 		for range 80 {
 			handlers.Stream(&leapmuxv1.InnerStreamMessage{Payload: []byte{2}})
 		}
 		close(releaseFirst)
 		err := <-result
-		require.ErrorIs(t, err, errPrivateStreamFellBehind)
+		require.ErrorIs(t, err, overflowErr)
 		assert.True(t, cli.FromError(err).Retryable())
 	})
 }

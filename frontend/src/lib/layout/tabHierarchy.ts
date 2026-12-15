@@ -1,12 +1,10 @@
 import type { LayoutState, LayoutTab } from './state'
-import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { LayoutCommand, SetTabParentCommand, TabCloseGuard } from '~/generated/proto/leapmux/v1/layout_pb'
 import { create } from '@bufbuild/protobuf'
 import { TabIdentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   CloseTabsCommandSchema,
   LayoutCommandSchema,
-  SetTabParentCommandSchema,
   TabCloseGuardSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { isPlacedTile, ownershipHolds, registeredRoots, resolveTileWorkspace } from './project'
@@ -14,10 +12,6 @@ import { canParentTab, isOrdinaryTab } from './reducer'
 
 export function ordinaryTabRecord(tab: LayoutTab | undefined): tab is LayoutTab {
   return isOrdinaryTab(tab)
-}
-
-export function canParentTabRecord(tab: LayoutTab | undefined): tab is LayoutTab {
-  return canParentTab(tab)
 }
 
 export function canNotifyOnTabCompletion(state: LayoutState | null | undefined, agentId: string): boolean {
@@ -92,7 +86,7 @@ export function tabParentEligibility(state: LayoutState, tabId: string): (parent
       seen.add(ancestor)
       path.push(ancestor)
       const parent = state.tabs[ancestor]
-      if (!canParentTabRecord(parent) || workspaceOf(parent.tileId) !== childWorkspace) {
+      if (!canParentTab(parent) || workspaceOf(parent.tileId) !== childWorkspace) {
         allowed = false
         break
       }
@@ -227,28 +221,4 @@ export function buildCloseTabsCommand(
       }),
     },
   })
-}
-
-export function buildDetachChildrenReparents(
-  state: LayoutState,
-  closedTabIds: ReadonlySet<string>,
-): SetTabParentCommand[] {
-  const reparents: SetTabParentCommand[] = []
-  for (const tab of Object.values(state.tabs)) {
-    if (!ordinaryTabRecord(tab))
-      continue
-    if (closedTabIds.has(tab.tabId))
-      continue
-    if (tab.parentTabId && closedTabIds.has(tab.parentTabId)) {
-      reparents.push(create(SetTabParentCommandSchema, {
-        tab: create(TabIdentSchema, { tabType: tab.tabType, tabId: tab.tabId }),
-        parentTabId: '',
-      }))
-    }
-  }
-  return reparents
-}
-
-export function tabIdent(tabType: TabType, tabId: string) {
-  return create(TabIdentSchema, { tabType, tabId })
 }

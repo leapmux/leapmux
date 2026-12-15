@@ -1646,7 +1646,7 @@ describe('useWatchEventsStreams', () => {
 
   // A fatal close schedules no reconnect timer or reconnect toast.
 
-  it('a fatal relay close schedules no reconnect or reconnecting toast', async () => {
+  it('schedules no reconnect or reconnecting toast on a fatal relay close', async () => {
     const { harness } = mount(
       () => new Map([
         [

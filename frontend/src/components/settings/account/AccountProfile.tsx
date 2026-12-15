@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import { userClient } from '~/api/clients'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { StatusLine } from '~/components/common/StatusLine'
@@ -7,7 +7,7 @@ import { UsernameField } from '~/components/common/UsernameField'
 import { useAuth } from '~/context/AuthContext'
 import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { storageAccountId } from '~/lib/browserStorage'
-import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { sanitizeDisplayName, sanitizeName, sanitizeSlug } from '~/lib/validate'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './accountFields.css'
@@ -68,12 +68,11 @@ export const AccountProfile: Component = () => {
     syncFromUser()
   })
 
-  onCleanup(subscribeAccountStateChanged([AccountStateDomain.PROFILE], (event) => {
-    const accountKey = auth.storageAccount?.() ?? storageAccountId()
-    if (!accountKey || event.accountKey !== accountKey)
-      return
-    syncFromUser()
-  }))
+  useAccountStateChanged(
+    [AccountStateDomain.PROFILE],
+    () => auth.storageAccount?.() ?? storageAccountId(),
+    () => syncFromUser(),
+  )
 
   const save = async () => {
     const [slug, slugErr] = sanitizeSlug('Username', username())

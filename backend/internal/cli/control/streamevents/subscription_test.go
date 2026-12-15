@@ -2116,6 +2116,7 @@ func TestSubscriptionReplayIdentityKeepsAFreshOpeningRetryAfterAnOlderTimerRetir
 // A FULL WatchEvents subscription delivers terminal exit/status events without
 // moving the terminal screen offset cursor.
 func TestSubscription_TerminalClosedAndStatusChangeKeepCursor(t *testing.T) {
+	t.Parallel()
 	tr := &fakeTransport{}
 	terminals := NewTerminalCursor()
 	var got []*leapmuxv1.TerminalEvent

@@ -430,7 +430,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                             if (!pins)
                               return
                             const accountCurrent = pins.captureAccount()
-                            void pins.retryPinEdit(edit.batchId).then((outcome) => {
+                            void pins.retryPinEdit(edit.idempotencyKey).then((outcome) => {
                               if (accountCurrent() && outcome.kind !== 'committed')
                                 showWarnToast('The Hub did not confirm this pin change.')
                             })

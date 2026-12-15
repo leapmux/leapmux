@@ -60,7 +60,7 @@ service WorkerPrivateService {
   }
 
   // GetTabPayload returns the worker-stored payload for a tab. Used by
-  // late-joining clients that received a TabRecord via the CRDT before the
+  // late-joining clients that received a layout tab from Hub state before the
   // corresponding TabPayloadRegistered event.
   // The method requires worker:read; the handler then enforces the stored
   // payload kind's read scope and answers NotFound when ungranted.
@@ -324,11 +324,15 @@ message AgentStateLevel {
   AgentGoalSnapshot goal = 36;
   int32 todo_total = 37;
   int32 todo_completed = 38;
-  int32 bg_task_total = 39;
-  int32 bg_task_active = 40;
-  string plan_file_path = 41;
-  string plan_title = 42;
-  bool workspace_archived = 43;
+  int32 todo_in_progress = 39;
+  string todo_current = 40;
+  int32 bg_task_total = 41;
+  int32 bg_task_active = 42;
+  string plan_file_path = 43;
+  string plan_title = 44;
+  bool workspace_archived = 45;
+  // Compact active option values (keyed by option group id, excluding empty values).
+  map<string, string> option_values = 46;
 }
 
 message AgentStateRemoved {
@@ -676,7 +680,7 @@ message RevealTabResponse {}
 message TabRevealCommand {
   string tab_id = 1;
   // The kind of the tab. The Worker sends the event only to a subscriber that
-  // may read tabs of this kind, as it does for a TabRenamed.
+  // may read tabs of this kind, as it does for AgentStateLevel and TerminalStateLevel.
   TabType tab_type = 2;
 }
 
@@ -731,7 +735,7 @@ enum TabStatusTone {
 message TabStatusChanged {
   string tab_id = 1;
   // The kind of the tab. The Worker sends the event only to a subscriber that
-  // may read tabs of this kind, as it does for a TabRenamed.
+  // may read tabs of this kind, as it does for AgentStateLevel and TerminalStateLevel.
   TabType tab_type = 2;
   // Unset when no status entries remain.
   TabStatus status = 3;

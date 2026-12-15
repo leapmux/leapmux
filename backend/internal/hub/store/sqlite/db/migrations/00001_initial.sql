@@ -341,13 +341,6 @@ CREATE TABLE workspace_section_items (
 CREATE INDEX idx_workspace_section_items_user ON workspace_section_items(user_id);
 CREATE INDEX idx_workspace_section_items_section ON workspace_section_items(section_id, user_id);
 
--- CRDT op-batch journal. The per-user CRDT manager appends every committed
--- batch here in the same transaction that updates the in-memory state and
--- the derived tab index. One row per OpBatch (not per CrdtOp); ops within a
--- batch share a contiguous canonical HLC range anchored at
--- (physical_ms, logical) with op_count ops, so the last op's
--- logical = logical + op_count - 1.
---
 -- Normalized Layout and Command Idempotency
 CREATE TABLE user_command_receipts (
     user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -425,7 +418,8 @@ CREATE TABLE layout_tabs (
 );
 CREATE INDEX idx_layout_tabs_worker ON layout_tabs(user_id, worker_id);
 CREATE INDEX idx_layout_tabs_workspace ON layout_tabs(workspace_id, user_id);
-CREATE INDEX idx_layout_tabs_tile ON layout_tabs(user_id, workspace_id, tile_id);
+CREATE INDEX idx_layout_tabs_tile ON layout_tabs(user_id, tile_id);
+CREATE INDEX idx_layout_tabs_parent ON layout_tabs(user_id, parent_tab_id);
 
 CREATE TABLE native_agent_tab_lineages (
     user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -863,7 +857,7 @@ CREATE TABLE altcha_used_salts (
 );
 CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 
--- Durable results survive ordinary CRDT deduplication cleanup.
+-- Durable results survive ordinary command-receipt cleanup.
 CREATE TABLE worker_tab_publications (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     worker_id TEXT NOT NULL,

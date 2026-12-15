@@ -696,7 +696,7 @@ describe('createControlStore reconcileAgentControls', () => {
         const store = createControlStore()
         store.reconcileAgentControls('agent-1', [
           wireControl({ requestId: 'r1', claimToken: 'tok-1', responseState: ControlResponseState.READY }),
-        ], 'tab-a')
+        ])
 
         const first = store.getRequests('agent-1')[0]
         expect(first?.receivedAt).toBe(1_000_000)
@@ -712,7 +712,7 @@ describe('createControlStore reconcileAgentControls', () => {
             originClientId: 'tab-b',
           }),
           wireControl({ requestId: 'r2', claimToken: 'tok-2', responseState: ControlResponseState.READY }),
-        ], 'tab-a')
+        ])
 
         const requests = store.getRequests('agent-1')
         expect(requests).toHaveLength(2)
@@ -727,7 +727,7 @@ describe('createControlStore reconcileAgentControls', () => {
         // Rolling back PENDING -> READY clears originClientId.
         store.reconcileAgentControls('agent-1', [
           wireControl({ requestId: 'r1', claimToken: 'tok-1', responseState: ControlResponseState.READY }),
-        ], 'tab-a')
+        ])
         expect(store.getRequests('agent-1')).toHaveLength(1)
         expect(store.getRequests('agent-1')[0]).toBe(first)
         expect(store.getRequests('agent-1')[0]?.responseState).toBe(ControlResponseState.READY)
@@ -748,7 +748,7 @@ describe('createControlStore reconcileAgentControls', () => {
         wireControl({ requestId: 'b1', nonBlocking: false }),
         wireControl({ requestId: 'q2', nonBlocking: true }),
         wireControl({ requestId: 'b2', nonBlocking: false }),
-      ], 'tab-a')
+      ])
 
       expect(store.getRequests('agent-1').map(r => r.requestId)).toEqual(['b1', 'b2', 'q1', 'q2'])
 
@@ -761,7 +761,7 @@ describe('createControlStore reconcileAgentControls', () => {
         wireControl({ requestId: 'b1', nonBlocking: false }),
         wireControl({ requestId: 'q1', nonBlocking: true }),
         wireControl({ requestId: 'q3', nonBlocking: true }),
-      ], 'tab-a')
+      ])
 
       expect(store.getRequests('agent-1').map(r => r.requestId)).toEqual(['b1', 'b2', 'b3', 'q1', 'q2', 'q3'])
       dispose()
@@ -774,7 +774,7 @@ describe('createControlStore reconcileAgentControls', () => {
       store.reconcileAgentControls('agent-1', [
         wireControl({ requestId: 'q1', nonBlocking: true }),
         wireControl({ requestId: 'q2', nonBlocking: true }),
-      ], 'tab-a')
+      ])
       store.setQuestionsOpen('agent-1', true)
       expect(store.questionsOpen('agent-1')).toBe(true)
 
@@ -782,13 +782,13 @@ describe('createControlStore reconcileAgentControls', () => {
       store.reconcileAgentControls('agent-1', [
         wireControl({ requestId: 'b1', nonBlocking: false }),
         wireControl({ requestId: 'q2', nonBlocking: true }),
-      ], 'tab-a')
+      ])
       expect(store.questionsOpen('agent-1')).toBe(true)
 
       // Answering q2 leaves only blocking b1 -> questions close automatically.
       store.reconcileAgentControls('agent-1', [
         wireControl({ requestId: 'b1', nonBlocking: false }),
-      ], 'tab-a')
+      ])
       expect(store.questionsOpen('agent-1')).toBe(false)
       dispose()
     })
@@ -799,7 +799,7 @@ describe('createControlStore reconcileAgentControls', () => {
       const store = createControlStore()
       const canceledWire = wireControl({ requestId: 'r-cancel', claimToken: 'tok-cancel' })
       const completedWire = wireControl({ requestId: 'r-done', claimToken: 'tok-done' })
-      store.reconcileAgentControls('agent-1', [canceledWire, completedWire], 'tab-a')
+      store.reconcileAgentControls('agent-1', [canceledWire, completedWire])
 
       store.cancelRequest('agent-1', {
         requestId: 'r-cancel',
@@ -810,14 +810,14 @@ describe('createControlStore reconcileAgentControls', () => {
       expect(store.getRequests('agent-1')).toEqual([])
 
       // Stale READY snapshot must not re-insert either locally removed instance.
-      store.reconcileAgentControls('agent-1', [canceledWire, completedWire], 'tab-a')
+      store.reconcileAgentControls('agent-1', [canceledWire, completedWire])
       expect(store.getRequests('agent-1')).toEqual([])
 
       // Worker reporting DELIVERED restores the canceled instance, never the completed one.
       store.reconcileAgentControls('agent-1', [
         wireControl({ requestId: 'r-cancel', claimToken: 'tok-cancel', responseState: ControlResponseState.DELIVERED }),
         wireControl({ requestId: 'r-done', claimToken: 'tok-done', responseState: ControlResponseState.DELIVERED }),
-      ], 'tab-a')
+      ])
       expect(store.getRequests('agent-1').map(r => [r.requestId, r.responseState])).toEqual([
         ['r-cancel', ControlResponseState.DELIVERED],
       ])
@@ -837,7 +837,7 @@ describe('createControlStore reconcileAgentControls', () => {
         }),
         wireControl({ requestId: 'done', responseState: ControlResponseState.COMPLETED }),
         wireControl({ requestId: 'gone', responseState: ControlResponseState.CANCELED }),
-      ], 'tab-a')
+      ])
 
       const requests = store.getRequests('agent-1')
       expect(requests).toHaveLength(1)
@@ -847,7 +847,7 @@ describe('createControlStore reconcileAgentControls', () => {
       expect(requests[0]?.prompt.kind).toBe('permission')
 
       // Empty snapshot dismisses the request automatically across devices.
-      store.reconcileAgentControls('agent-1', [], 'tab-a')
+      store.reconcileAgentControls('agent-1', [])
       expect(store.getRequests('agent-1')).toEqual([])
       dispose()
     })
@@ -859,7 +859,7 @@ describe('createControlStore reconcileAgentControls', () => {
       store.reconcileAgentControls('agent-1', [
         wireControl({ requestId: 'r-deliv', claimToken: 'tok-deliv', responseState: ControlResponseState.DELIVERED }),
         wireControl({ requestId: 'r-unc', claimToken: 'tok-unc', responseState: ControlResponseState.UNCERTAIN }),
-      ], 'tab-a')
+      ])
 
       store.reconcileAgentControls('agent-1', [
         wireControl({
@@ -869,7 +869,7 @@ describe('createControlStore reconcileAgentControls', () => {
           originClientId: 'peer-1',
         }),
         wireControl({ requestId: 'r-unc', claimToken: 'tok-unc', responseState: ControlResponseState.READY }),
-      ], 'tab-a')
+      ])
 
       const [deliv, unc] = store.getRequests('agent-1')
       expect(deliv?.responseState).toBe(ControlResponseState.DELIVERED)
@@ -920,7 +920,7 @@ describe('createControlStore retireDeliveredRequest', () => {
       store.reconcileAgentControls('agent-1', [
         wireControl({ requestId: 'r1', claimToken: 'tok-1', responseState: ControlResponseState.DELIVERED }),
         wireControl({ requestId: 'r2', claimToken: 'tok-2', responseState: ControlResponseState.READY }),
-      ], 'tab-a')
+      ])
       expect(store.getRequests('agent-1').map(r => r.requestId)).toEqual(['r2'])
       dispose()
     })

@@ -1340,7 +1340,7 @@ func TestBroadcast_ReregisterChangesDelivery(t *testing.T) {
 	assert.Equal(t, int64(1), mock.streamCount.Load(), "unwatched channel again skips content")
 }
 
-func TestBroadcast_ContentSelfGatesWithoutWatcher(t *testing.T) {
+func TestBroadcast_ContentSkipsWithoutWatcher(t *testing.T) {
 	t.Parallel()
 
 	t.Run("empty audience skips content", func(t *testing.T) {

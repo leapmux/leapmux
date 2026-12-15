@@ -372,6 +372,7 @@ func requireNoEvent(t *testing.T, events <-chan activityEvent) {
 }
 
 func TestActivityFeed_SendsTheLevelOfEachAgentOnBootstrapComplete(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
 	tr := newFakeActivityPrivateTransport()
@@ -398,6 +399,7 @@ func TestActivityFeed_SendsTheLevelOfEachAgentOnBootstrapComplete(t *testing.T) 
 }
 
 func TestActivityFeed_HandlesBootstrapRemovalAndPostBootstrapChanges(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
 	tr := newFakeActivityPrivateTransport()
@@ -442,6 +444,7 @@ func TestActivityFeed_HandlesBootstrapRemovalAndPostBootstrapChanges(t *testing.
 }
 
 func TestActivityFeed_ForwardsTurnEndsInputChangesAndStatusChanges(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
 	tr := newFakeActivityPrivateTransport()
@@ -485,6 +488,7 @@ func TestActivityFeed_FailsWhenTheFirstSubscriptionFails(t *testing.T) {
 }
 
 func TestActivityFeed_EndsOnUpfrontPermissionDenied(t *testing.T) {
+	t.Parallel()
 	t.Run("on initial open", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 		defer cancel()
@@ -530,6 +534,7 @@ func TestActivityFeed_EndsOnUpfrontPermissionDenied(t *testing.T) {
 }
 
 func TestActivityFeed_EndsOnPermanentStreamRefusal(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
 	clock := testutil.NewQuartzMock(t)
@@ -596,6 +601,7 @@ func TestActivityFeed_StopsWithItsContext(t *testing.T) {
 }
 
 func TestActivityFeed_StopIsIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	tr := newFakeActivityPrivateTransport()
 	out := make(chan activityEvent, 16)
@@ -615,6 +621,7 @@ func TestActivityFeed_StopIsIdempotent(t *testing.T) {
 }
 
 func TestActivityFeed_FailsWhenFirstSessionBootstrapTimesOut(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
 	clock := testutil.NewQuartzMock(t)
@@ -639,6 +646,7 @@ func TestActivityFeed_FailsWhenFirstSessionBootstrapTimesOut(t *testing.T) {
 }
 
 func TestActivityFeed_ReconnectsWhenReconnectSessionBootstrapTimesOut(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
 	clock := testutil.NewQuartzMock(t)

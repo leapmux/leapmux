@@ -19,6 +19,18 @@ type userSyncStore struct {
 
 var _ store.UserSyncStore = (*userSyncStore)(nil)
 
+func (s *userSyncStore) EnsureAndLockRev(ctx context.Context, userID userid.UserID) (uint64, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok {
+		return 0, store.ErrInvalidArgument
+	}
+	rev, err := s.conn.q.EnsureAndLockUserSyncRev(ctx, owner)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return uint64(rev), nil
+}
+
 func (s *userSyncStore) EnsureAndBumpRev(ctx context.Context, userID userid.UserID) (uint64, error) {
 	owner, ok := userid.OwnerFilter(userID)
 	if !ok {

@@ -83,6 +83,10 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 	if err != nil {
 		return fmt.Errorf("marshal tab payload: %w", err)
 	}
+	if s.events != nil {
+		unlock := s.events.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, p.TabID)
+		defer unlock()
+	}
 	if err := s.q.UpsertWorkerTabPayload(ctx, db.UpsertWorkerTabPayloadParams{
 		UserID:          owner.String(),
 		TabID:           p.TabID,
@@ -405,6 +409,10 @@ func decodeTabPayload(blob []byte) (*leapmuxv1.TabPayload, error) {
 // for the same reason as Get -- and here the stakes are higher, since the bound
 // predicate drives a DELETE.
 func (s *TabPayloadStore) RevokeRow(ctx context.Context, userID, tabID string) error {
+	if s.events != nil {
+		unlock := s.events.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, tabID)
+		defer unlock()
+	}
 	kind, err := revokeTabPayloadRow(ctx, s.q, userID, tabID, false)
 	if err != nil {
 		return err

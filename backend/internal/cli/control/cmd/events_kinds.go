@@ -24,11 +24,12 @@ import (
 //         first one prints nothing. One after a reconnect prints what changed
 //         during the gap.
 //       - delta (UserSyncDelta): updated workspace, layout, and worker domain
-//         snapshots. Workspace diffs print workspace.created,
-//         workspace.renamed, and workspace.deleted; layout diffs print
-//         tab.opened, tab.closed, and tab.moved; a worker delta wakes the
-//         reconnect of every Worker that cannot be reached, because one of
-//         them may be online now.
+//         snapshots:
+//           - workspace diffs print workspace.created, workspace.renamed, and
+//             workspace.deleted
+//           - layout diffs print tab.opened, tab.closed, and tab.moved
+//           - worker deltas wake the reconnect of every unreachable Worker,
+//             because one of them may be online now
 //       - presence: prints nothing. It says which browser has the input focus,
 //         which no script acts on; `layout watch` prints it.
 //   - Each Worker's WatchWorkerPrivateEvents stream for the agent and terminal

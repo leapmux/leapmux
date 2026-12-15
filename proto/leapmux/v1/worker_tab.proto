@@ -125,8 +125,8 @@ message TabCloseOutcome {
   //
   // These are agent ROWS, and a row exists for every subagent the provider ever
   // spawned -- not only the ones someone opened a tab for. A client MUST retire
-  // only the ids it holds a live tab record for; tombstoning an id the CRDT has
-  // never seen is rejected, and it takes the whole batch with it.
+  // only the ids it holds a live layout tab for; Hub layout close commands
+  // validate requested tab ids against live layout tabs.
   repeated string descendant_agent_ids = 6;
   TabTeardownState teardown_state = 7;
   // Set when worktree_removal is REMOVED and the Worker knew the branch that

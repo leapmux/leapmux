@@ -25,7 +25,6 @@ import {
   emitMergeTabsIntoTile,
   emitMoveTabToTile,
   emitMoveTabToWorkspace,
-  emitReassignTabsToTile,
   emitRemoveTab,
   emitRemoveTabs,
   emitReorderTabs,
@@ -149,7 +148,7 @@ describe('tabOps', () => {
   })
 
   describe('removeArtifactTabConfirmed', () => {
-    it('returns committed placements on success, undefined on NOT_FOUND or unknown, and throws on refusals', async () => {
+    it('returns committed placements on success, undefined on NOT_FOUND, and throws on unknown or refusals', async () => {
       await withTestLayoutBridge(async (harness) => {
         const placement = create(LayoutTabPlacementSchema, {
           workspaceId: harness.workspaceId,
@@ -176,7 +175,7 @@ describe('tabOps', () => {
         await expect(removeArtifactTabConfirmed('art-1')).resolves.toBeUndefined()
 
         harness.onCommit = () => ({ kind: 'unknown', idempotencyKey: 'k-1' })
-        await expect(removeArtifactTabConfirmed('art-1')).resolves.toBeUndefined()
+        await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('Failed to close the artifact viewer.')
 
         const refusal = new ConnectError('The test refused this viewer close.', Code.PermissionDenied)
         harness.onCommit = () => ({ kind: 'rejected', reason: refusal })
@@ -189,7 +188,7 @@ describe('tabOps', () => {
             message: 'forbidden workspace',
           }),
         })
-        await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('forbidden workspace')
+        await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('You do not have permission to edit this workspace.')
       })
     })
   })
@@ -392,56 +391,6 @@ describe('tabOps', () => {
         const before = harness.submittedCommands.length
 
         expect(emitMoveTabToTile(TabType.AGENT, 'a1', harness.rootTileId)).toBe(0)
-        expect(harness.submittedCommands.length).toBe(before)
-      })
-    })
-  })
-
-  describe('emitReassignTabsToTile', () => {
-    it('emits MoveTabCommand for each moved tab', () => {
-      withTestLayoutBridge((harness) => {
-        seedLeafChild(harness, 'leaf-x')
-        seedLeafChild(harness, 'leaf-y')
-        seedLeafChild(harness, 'leaf-z')
-        const tabs = [
-          tab('a1', 'leaf-x', 'M'),
-          tab('a2', 'leaf-y', 'M'),
-          tab('t1', 'leaf-x', 'V', TabType.TERMINAL),
-        ]
-        const before = harness.submittedCommands.length
-
-        emitReassignTabsToTile(tabs, ['leaf-x', 'leaf-y'], 'leaf-z')
-
-        expect(harness.submittedCommands.length - before).toBe(3)
-        expect(harness.submittedCommands.slice(before).map(c => c.kind.case)).toEqual([
-          'moveTab',
-          'moveTab',
-          'moveTab',
-        ])
-      })
-    })
-
-    it('skips tabs that are not on one of the old tiles', () => {
-      withTestLayoutBridge((harness) => {
-        seedLeafChild(harness, 'leaf-x')
-        seedLeafChild(harness, 'leaf-z')
-        const tabs = [
-          tab('a1', 'leaf-x', 'M'),
-          tab('elsewhere', 'other-tile', 'M'),
-        ]
-        const before = harness.submittedCommands.length
-        emitReassignTabsToTile(tabs, ['leaf-x'], 'leaf-z')
-        expect(harness.submittedCommands.length - before).toBe(1)
-      })
-    })
-
-    it('emits nothing when no tab matches', () => {
-      withTestLayoutBridge((harness) => {
-        seedLeafChild(harness, 'leaf-z')
-        const before = harness.submittedCommands.length
-        expect(emitReassignTabsToTile([
-          tab('a1', 'other', 'M'),
-        ], ['leaf-x'], 'leaf-z')).toBe(0)
         expect(harness.submittedCommands.length).toBe(before)
       })
     })
@@ -696,6 +645,26 @@ describe('setTabParent', () => {
       await repeated
       expect(reported).toHaveBeenCalledExactlyOnceWith(false)
       expect(harness.speculativeState.tabs.child?.parentTabId).toBe('')
+    })
+  })
+})
+
+describe('removeArtifactTabConfirmed', () => {
+  it('throws on unknown transport failures instead of silently returning undefined', async () => {
+    await withTestLayoutBridge(async (harness) => {
+      addTestTab({
+        type: TabType.ARTIFACT,
+        id: 'art-1',
+        tileId: harness.rootTileId,
+        position: 'a',
+      })
+      harness.onCommit = vi.fn(async () => ({
+        kind: 'unknown' as const,
+        idempotencyKey: 'k1',
+        reason: new ConnectError('hub unreachable', Code.Unavailable),
+      }))
+
+      await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('hub unreachable')
     })
   })
 })

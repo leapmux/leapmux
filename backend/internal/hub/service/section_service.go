@@ -175,10 +175,8 @@ func (s *SectionService) CreateSection(
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	publishSync(s.broadcaster, user.ID, syncbus.Notification{
-		Rev:             rev,
-		Domains:         syncbus.DomainSections,
-		OriginClientID:  clientID,
-		OriginClientSeq: clientSeq,
+		Rev:     rev,
+		Domains: syncbus.DomainSections,
 	})
 
 	// The whole row, because the SERVER computed the position. A client that
@@ -255,10 +253,8 @@ func (s *SectionService) RenameSection(
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	publishSync(s.broadcaster, user.ID, syncbus.Notification{
-		Rev:             rev,
-		Domains:         syncbus.DomainSections,
-		OriginClientID:  clientID,
-		OriginClientSeq: clientSeq,
+		Rev:     rev,
+		Domains: syncbus.DomainSections,
 	})
 
 	return &leapmuxv1.RenameSectionResponse{}, nil
@@ -393,10 +389,8 @@ func (s *SectionService) DeleteSection(
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	publishSync(s.broadcaster, user.ID, syncbus.Notification{
-		Rev:             rev,
-		Domains:         syncbus.DomainSections,
-		OriginClientID:  clientID,
-		OriginClientSeq: clientSeq,
+		Rev:     rev,
+		Domains: syncbus.DomainSections,
 	})
 
 	return &leapmuxv1.DeleteSectionResponse{}, nil
@@ -615,10 +609,8 @@ func (s *SectionService) MoveSection(
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	publishSync(s.broadcaster, user.ID, syncbus.Notification{
-		Rev:             rev,
-		Domains:         syncbus.DomainSections,
-		OriginClientID:  clientID,
-		OriginClientSeq: clientSeq,
+		Rev:     rev,
+		Domains: syncbus.DomainSections,
 	})
 
 	return &leapmuxv1.MoveSectionResponse{}, nil

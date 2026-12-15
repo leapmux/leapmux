@@ -2,13 +2,13 @@ package layout
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -71,35 +71,20 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 		return nil, err
 	}
 
-	unlock := e.lockUser(owner)
-	defer unlock()
-
 	const duplicateIDMessage = "A tab with this ID already exists."
 	tabID := captured.GetCreation().GetTabId()
 
-	var (
-		finalResp *leapmuxv1.PublishTabResponse
-		finalRev  uint64
-		mutated   bool
-	)
+	var finalResp *leapmuxv1.PublishTabResponse
 
-	err = e.store.RunInTransaction(ctx, func(tx store.Store) error {
-		now := e.clock()
-		newRev, err := tx.UserSync().EnsureAndBumpRev(ctx, owner)
-		if err != nil {
-			return fmt.Errorf("lock user sync head: %w", err)
-		}
-
+	_, err = e.runUserLayoutTx(ctx, owner, func(tx store.Store, now time.Time, _ uint64, nextRev uint64) (layoutTxResult, error) {
 		finalResp = nil
-		finalRev = newRev
-		mutated = false
 
 		// Permanent native lineage reservation blocks ordinary reuse forever.
 		if _, err := tx.Layout().GetNativeAgentLineage(ctx, owner, tabID); err == nil {
 			finalResp = tabPublicationRejection(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, duplicateIDMessage)
-			return nil
+			return layoutTxResult{}, nil
 		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		// Idempotent replay check against worker_tab_publications.
@@ -107,56 +92,56 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 		if err == nil {
 			if previous.WorkerID != workerID {
 				finalResp = tabPublicationRejection(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, duplicateIDMessage)
-				return nil
+				return layoutTxResult{}, nil
 			}
 			if !bytes.Equal(hash, previous.RequestHash) {
-				return errors.New("the tab ID was already used by a different creation request")
+				return layoutTxResult{}, errors.New("the tab ID was already used by a different creation request")
 			}
 			resp, decErr := decodePublishTabResponse(previous.ResponsePayload)
 			if decErr != nil {
-				return decErr
+				return layoutTxResult{}, decErr
 			}
 			finalResp = resp
-			return nil
+			return layoutTxResult{}, nil
 		}
 		if !errors.Is(err, store.ErrNotFound) {
-			return err
+			return layoutTxResult{}, err
 		}
 
-		rejectAndStore := func(reason leapmuxv1.LayoutCommandRejectionReason, message string) error {
+		rejectAndStore := func(reason leapmuxv1.LayoutCommandRejectionReason, message string) (layoutTxResult, error) {
 			resp := tabPublicationRejection(reason, message)
 			payload, mErr := proto.Marshal(resp)
 			if mErr != nil {
-				return fmt.Errorf("encode rejected tab publication: %w", mErr)
+				return layoutTxResult{}, fmt.Errorf("encode rejected tab publication: %w", mErr)
 			}
 			if err := tx.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
 				WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: owner, WorkerID: workerID, TabID: tabID},
 				WorkerTabPublication:    store.WorkerTabPublication{RequestHash: hash, ResponsePayload: payload},
 			}); err != nil {
-				return err
+				return layoutTxResult{}, err
 			}
 			finalResp = resp
-			return nil
+			return layoutTxResult{}, nil
 		}
 
 		if _, err := tx.Layout().GetTab(ctx, owner, tabID); err == nil {
 			return rejectAndStore(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, duplicateIDMessage)
 		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		// Never resurrect a previously reserved artifact viewer ID (for any tab type).
 		if _, err := tx.ArtifactViewerLifetimes().Get(ctx, owner, tabID); err == nil {
 			return rejectAndStore(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_FORBIDDEN_WORKSPACE, "The Hub rejected the tab placement.")
 		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		// Check worker authorization.
 		if e.authChecker != nil {
 			allowed, err := e.authChecker.CanUseWorker(ctx, tx, workerID, owner.String())
 			if err != nil {
-				return err
+				return layoutTxResult{}, err
 			}
 			if !allowed {
 				return rejectAndStore(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_INVALID_WORKER_REF, "The Hub rejected the tab placement.")
@@ -169,14 +154,14 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			return rejectAndStore(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "the destination workspace no longer exists")
 		}
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		parentID := placement.GetParentTabId()
 		if parentID != "" {
 			allowed, err := e.canPublishChild(ctx, tx, owner, workerID, placement, reach)
 			if err != nil {
-				return err
+				return layoutTxResult{}, err
 			}
 			if captured.GetInitiatingAuthority() == nil || !allowed {
 				return rejectAndStore(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID, "The parent tab is unavailable. Choose another parent or open at the top level.")
@@ -193,17 +178,8 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			return rejectAndStore(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, err.Error())
 		}
 
-		for _, upd := range resolved.positionUpdates {
-			if err := tx.Layout().RepointTabsTile(ctx, store.RepointTabTileParams{
-				UserID:      owner,
-				TabID:       upd.tabID,
-				WorkspaceID: ws.ID,
-				TileID:      resolved.tileID,
-				Position:    upd.position,
-				UpdatedRev:  newRev,
-			}); err != nil {
-				return err
-			}
+		if err := applySiblingPositionUpdates(ctx, tx, owner, ws.ID, resolved.tileID, resolved.positionUpdates, nextRev); err != nil {
+			return layoutTxResult{}, err
 		}
 
 		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
@@ -216,13 +192,13 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			Position:         resolved.position,
 			ParentTabID:      parentID,
 			ParentRev:        0,
-			UpdatedRev:       newRev,
+			UpdatedRev:       nextRev,
 			DisplayMode:      pres.displayMode,
 			FileViewMode:     pres.fileViewMode,
 			FileDiffBase:     pres.fileDiffBase,
 			ArtifactViewMode: pres.artifactViewMode,
 		}); err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		if captured.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
@@ -231,7 +207,7 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 				WorkerID:    workerID,
 				WorkspaceID: ws.ID,
 			}); err != nil {
-				return err
+				return layoutTxResult{}, err
 			}
 		}
 
@@ -248,13 +224,13 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 		}
 		payload, err := proto.Marshal(resp)
 		if err != nil {
-			return fmt.Errorf("encode published tab response: %w", err)
+			return layoutTxResult{}, fmt.Errorf("encode published tab response: %w", err)
 		}
 		if err := tx.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
 			WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: owner, WorkerID: workerID, TabID: tabID},
 			WorkerTabPublication:    store.WorkerTabPublication{RequestHash: hash, ResponsePayload: payload},
 		}); err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		facts, err := MarshalLayoutFacts([]*leapmuxv1.LayoutEventFact{
@@ -267,25 +243,17 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			}),
 		})
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if err := AppendLayoutEvents(ctx, tx.LayoutEvents(), owner, now.UnixMilli(), facts, ""); err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		finalResp = resp
-		mutated = true
-		return nil
+		return layoutTxResult{domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal}, nil
 	})
 	if err != nil {
 		return nil, err
-	}
-
-	if mutated && e.broadcaster != nil {
-		e.broadcaster.Publish(owner, syncbus.Notification{
-			Rev:     finalRev,
-			Domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal,
-		})
 	}
 	return finalResp, nil
 }
@@ -314,55 +282,40 @@ func (e *Engine) canPublishChild(ctx context.Context, tx store.Store, owner user
 	return e.authChecker.CanUseWorker(ctx, tx, parent.WorkerID, owner.String())
 }
 
-type creationPresentation struct {
-	displayMode      *leapmuxv1.TabDisplayMode
-	fileViewMode     *leapmuxv1.TabFileViewMode
-	fileDiffBase     *string
-	artifactViewMode *leapmuxv1.TabArtifactViewMode
+func extractCreationPresentation(pres *leapmuxv1.TabPresentation) (tabPresentationFields, error) {
+	if pres == nil {
+		return tabPresentationFields{}, nil
+	}
+	return normalizeTabPresentation(
+		tabPresentationFields{},
+		pres.DisplayMode,
+		pres.FileViewMode,
+		pres.FileDiffBase,
+		pres.ArtifactViewMode,
+	)
 }
 
-func extractCreationPresentation(pres *leapmuxv1.TabPresentation) (creationPresentation, error) {
-	if pres == nil {
-		return creationPresentation{}, nil
-	}
-	var out creationPresentation
-	if pres.DisplayMode != nil {
-		v := *pres.DisplayMode
-		if v != leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED {
-			if v < leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_RENDER || v > leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SPLIT {
-				return creationPresentation{}, errors.New("invalid display_mode")
-			}
-			out.displayMode = &v
+func applySiblingPositionUpdates(
+	ctx context.Context,
+	tx store.Store,
+	owner userid.UserID,
+	workspaceID, tileID string,
+	updates []siblingPositionUpdate,
+	updatedRev uint64,
+) error {
+	for _, upd := range updates {
+		if err := tx.Layout().RepointTabsTile(ctx, store.RepointTabTileParams{
+			UserID:      owner,
+			TabID:       upd.tabID,
+			WorkspaceID: workspaceID,
+			TileID:      tileID,
+			Position:    upd.position,
+			UpdatedRev:  updatedRev,
+		}); err != nil {
+			return err
 		}
 	}
-	if pres.FileViewMode != nil {
-		v := *pres.FileViewMode
-		if v != leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED {
-			if v < leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_WORKING || v > leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF {
-				return creationPresentation{}, errors.New("invalid file_view_mode")
-			}
-			out.fileViewMode = &v
-		}
-	}
-	if pres.ArtifactViewMode != nil {
-		v := *pres.ArtifactViewMode
-		if v != leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_UNSPECIFIED {
-			if v < leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_PREVIEW || v > leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_COMPARE {
-				return creationPresentation{}, errors.New("invalid artifact_view_mode")
-			}
-			out.artifactViewMode = &v
-		}
-	}
-	if pres.FileDiffBase != nil {
-		v := *pres.FileDiffBase
-		if strings.ContainsRune(v, '\x00') {
-			return creationPresentation{}, errors.New("invalid file_diff_base")
-		}
-		if v != "" {
-			out.fileDiffBase = &v
-		}
-	}
-	return out, nil
+	return nil
 }
 
 type siblingPositionUpdate struct {
@@ -522,76 +475,61 @@ func (e *Engine) CancelTabPublication(ctx context.Context, owner userid.UserID, 
 		return 0, err
 	}
 
-	unlock := e.lockUser(owner)
-	defer unlock()
-
 	tabID := captured.GetCreation().GetTabId()
-	var (
-		outcome  leapmuxv1.TabPublicationCancellationOutcome
-		finalRev uint64
-		mutated  bool
-	)
+	var outcome leapmuxv1.TabPublicationCancellationOutcome
 
-	err = e.store.RunInTransaction(ctx, func(tx store.Store) error {
-		now := e.clock()
-		newRev, err := tx.UserSync().EnsureAndBumpRev(ctx, owner)
-		if err != nil {
-			return fmt.Errorf("lock user sync head: %w", err)
-		}
-
+	_, err = e.runUserLayoutTx(ctx, owner, func(tx store.Store, now time.Time, _ uint64, nextRev uint64) (layoutTxResult, error) {
 		outcome = 0
-		finalRev = newRev
-		mutated = false
 
 		previous, err := tx.WorkerTabPublications().GetByTabID(ctx, owner, tabID)
 		if errors.Is(err, store.ErrNotFound) {
 			if mode == leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_RETIRED_BY_LAYOUT {
-				return ErrNotFound
+				return layoutTxResult{}, ErrNotFound
 			}
 			if _, err := tx.Layout().GetTab(ctx, owner, tabID); err == nil {
-				return ErrTabPublicationConflict
+				return layoutTxResult{}, ErrTabPublicationConflict
 			} else if !errors.Is(err, store.ErrNotFound) {
-				return err
+				return layoutTxResult{}, err
 			}
 			if _, err := tx.Layout().GetNativeAgentLineage(ctx, owner, tabID); err == nil {
-				return ErrTabPublicationConflict
+				return layoutTxResult{}, ErrTabPublicationConflict
 			} else if !errors.Is(err, store.ErrNotFound) {
-				return err
+				return layoutTxResult{}, err
 			}
 			rejected := tabPublicationRejection(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "Tab creation was canceled.")
 			payload, mErr := proto.Marshal(rejected)
 			if mErr != nil {
-				return mErr
+				return layoutTxResult{}, mErr
 			}
 			if err := tx.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
 				WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: owner, WorkerID: workerID, TabID: tabID},
 				WorkerTabPublication:    store.WorkerTabPublication{RequestHash: hash, ResponsePayload: payload},
 			}); err != nil {
-				return err
+				return layoutTxResult{}, err
 			}
 			outcome = cancelAdmitted
-			return nil
+			return layoutTxResult{}, nil
 		}
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if previous.WorkerID != workerID || !bytes.Equal(previous.RequestHash, hash) {
-			return ErrTabPublicationConflict
+			return layoutTxResult{}, ErrTabPublicationConflict
 		}
 		prevResp, err := decodePublishTabResponse(previous.ResponsePayload)
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if prevResp.GetRejected() != nil {
 			if mode == leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_RETIRED_BY_LAYOUT {
-				return ErrNotFound
+				return layoutTxResult{}, ErrNotFound
 			}
 			outcome = cancelAdmitted
-			return nil
+			return layoutTxResult{}, nil
 		}
 		published := prevResp.GetPublished().GetTab()
 		if published.GetTabId() != tabID || published.GetTabType() != captured.GetTabType() {
-			return errors.New("the stored publication does not match its creation")
+			return layoutTxResult{}, errors.New("the stored publication does not match its creation")
 		}
 		artifact := captured.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT
 
@@ -600,67 +538,59 @@ func (e *Engine) CancelTabPublication(ctx context.Context, owner userid.UserID, 
 			// Already retired from layout_tabs.
 			if artifact {
 				if err := revokeArtifactViewerInTx(ctx, tx, owner, workerID, tabID); err != nil {
-					return err
+					return layoutTxResult{}, err
 				}
 			}
 			outcome = cancelAdmitted
-			return nil
+			return layoutTxResult{}, nil
 		}
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if !IsOrdinaryTab(*current) || current.TabType != published.GetTabType() || current.WorkerID != workerID {
 			if artifact {
-				return ErrArtifactViewerDenied
+				return layoutTxResult{}, ErrArtifactViewerDenied
 			}
-			return errors.New("the publication no longer owns this tab")
+			return layoutTxResult{}, errors.New("the publication no longer owns this tab")
 		}
 		if mode != leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE {
 			outcome = cancelHosted
-			return nil
+			return layoutTxResult{}, nil
 		}
 
 		// LOST_RESOURCE: lock workspace (+ artifact viewer), retire tab and any
 		// same-worker native views, detach surviving ordinary children across all Workers.
 		ws, err := tx.Workspaces().LockForArtifactViewer(ctx, current.WorkspaceID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
+			return layoutTxResult{}, err
 		}
 		if artifact {
 			viewer, err := tx.ArtifactViewerLifetimes().Lock(ctx, owner, tabID)
 			if errors.Is(err, store.ErrNotFound) || (err == nil && viewer.WorkerID != workerID) {
-				return ErrArtifactViewerDenied
+				return layoutTxResult{}, ErrArtifactViewerDenied
 			}
 			if err != nil {
-				return err
+				return layoutTxResult{}, err
 			}
 			if !viewer.Revoked {
 				if ws == nil || ws.DeletedAt != nil || !owner.Matches(ws.OwnerUserID) {
-					return ErrArtifactViewerDenied
+					return layoutTxResult{}, ErrArtifactViewerDenied
 				}
 				if err := tx.ArtifactViewerLifetimes().Revoke(ctx, owner, tabID); err != nil {
-					return err
+					return layoutTxResult{}, err
 				}
 			}
 		}
 
 		stale := map[string]store.LayoutTab{tabID: *current}
-		if err := retireTabsInTx(ctx, tx, owner, workerID, stale, newRev, now.UnixMilli()); err != nil {
-			return err
+		if err := retireTabsInTx(ctx, tx, owner, workerID, stale, nil, nextRev, now.UnixMilli()); err != nil {
+			return layoutTxResult{}, err
 		}
 		outcome = cancelAdmitted
-		mutated = true
-		return nil
+		return layoutTxResult{domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal}, nil
 	})
 	if err != nil {
 		return 0, err
-	}
-
-	if mutated && e.broadcaster != nil {
-		e.broadcaster.Publish(owner, syncbus.Notification{
-			Rev:     finalRev,
-			Domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal,
-		})
 	}
 	return outcome, nil
 }
@@ -850,78 +780,63 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 		return nil, errors.New("the native transcript placement is invalid")
 	}
 
-	unlock := e.lockUser(owner)
-	defer unlock()
+	var result *leapmuxv1.PublishedTab
 
-	var (
-		result   *leapmuxv1.PublishedTab
-		finalRev uint64
-		mutated  bool
-	)
-
-	err := e.store.RunInTransaction(ctx, func(tx store.Store) error {
-		now := e.clock()
-		newRev, err := tx.UserSync().EnsureAndBumpRev(ctx, owner)
-		if err != nil {
-			return fmt.Errorf("lock user sync head: %w", err)
-		}
-
+	_, err := e.runUserLayoutTx(ctx, owner, func(tx store.Store, now time.Time, _ uint64, nextRev uint64) (layoutTxResult, error) {
 		result = nil
-		finalRev = newRev
-		mutated = false
 
 		root, err := tx.Layout().GetTab(ctx, owner, rootID)
 		if errors.Is(err, store.ErrNotFound) {
-			return errors.New("the transcript's root agent is unavailable")
+			return layoutTxResult{}, errors.New("the transcript's root agent is unavailable")
 		}
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if !IsOrdinaryTab(*root) || root.TabType != agentType || root.WorkerID != workerID {
-			return errors.New("the transcript's root agent is unavailable")
+			return layoutTxResult{}, errors.New("the transcript's root agent is unavailable")
 		}
 		allowed, err := reach(ctx, tx, workerID)
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if !allowed {
-			return errors.New("the transcript's root agent is unavailable")
+			return layoutTxResult{}, errors.New("the transcript's root agent is unavailable")
 		}
 		if e.authChecker != nil {
 			canUse, err := e.authChecker.CanUseWorker(ctx, tx, workerID, owner.String())
 			if err != nil {
-				return err
+				return layoutTxResult{}, err
 			}
 			if !canUse {
-				return errors.New("the transcript's root agent is unavailable")
+				return layoutTxResult{}, errors.New("the transcript's root agent is unavailable")
 			}
 		}
 
 		// Refuse reuse of an ordinary publication ID or artifact viewer ID.
 		if _, err := tx.WorkerTabPublications().GetByTabID(ctx, owner, tabID); err == nil {
-			return errors.New("the transcript ID is already in use")
+			return layoutTxResult{}, errors.New("the transcript ID is already in use")
 		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
+			return layoutTxResult{}, err
 		}
 		if _, err := tx.ArtifactViewerLifetimes().Get(ctx, owner, tabID); err == nil {
-			return errors.New("the transcript ID is already in use")
+			return layoutTxResult{}, errors.New("the transcript ID is already in use")
 		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		// Permanent native lineage reservation must match (workerID, rootID).
 		if lineage, err := tx.Layout().GetNativeAgentLineage(ctx, owner, tabID); err == nil {
 			if lineage.WorkerID != workerID || lineage.RootAgentID != rootID {
-				return errors.New("the transcript ID is already in use")
+				return layoutTxResult{}, errors.New("the transcript ID is already in use")
 			}
 		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		tabIdent := &leapmuxv1.TabIdent{TabId: tabID, TabType: agentType}
 		if existing, err := tx.Layout().GetTab(ctx, owner, tabID); err == nil {
 			if existing.TabType != agentType || existing.NativeRootAgentID != rootID || existing.WorkerID != workerID {
-				return errors.New("the transcript ID is already in use")
+				return layoutTxResult{}, errors.New("the transcript ID is already in use")
 			}
 			result = &leapmuxv1.PublishedTab{
 				Tab:         tabIdent,
@@ -929,36 +844,27 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 				TileId:      existing.TileID,
 				Position:    existing.Position,
 			}
-			return nil
+			return layoutTxResult{}, nil
 		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		placement := creation.GetPlacement()
 		ws, err := tx.Workspaces().LockForArtifactViewer(ctx, placement.GetWorkspaceId())
 		if errors.Is(err, store.ErrNotFound) || (err == nil && (ws.DeletedAt != nil || !owner.Matches(ws.OwnerUserID))) {
-			return errors.New("the destination workspace no longer exists")
+			return layoutTxResult{}, errors.New("the destination workspace no longer exists")
 		}
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		resolved, err := resolveCreationPlacement(ctx, tx, owner, ws, placement)
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 
-		for _, upd := range resolved.positionUpdates {
-			if err := tx.Layout().RepointTabsTile(ctx, store.RepointTabTileParams{
-				UserID:      owner,
-				TabID:       upd.tabID,
-				WorkspaceID: ws.ID,
-				TileID:      resolved.tileID,
-				Position:    upd.position,
-				UpdatedRev:  newRev,
-			}); err != nil {
-				return err
-			}
+		if err := applySiblingPositionUpdates(ctx, tx, owner, ws.ID, resolved.tileID, resolved.positionUpdates, nextRev); err != nil {
+			return layoutTxResult{}, err
 		}
 
 		if err := tx.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
@@ -967,7 +873,7 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 			WorkerID:    workerID,
 			RootAgentID: rootID,
 		}); err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 			UserID:      owner,
@@ -979,9 +885,9 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 			Position:    resolved.position,
 			ParentTabID: "",
 			ParentRev:   0,
-			UpdatedRev:  newRev,
+			UpdatedRev:  nextRev,
 		}); err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		facts, err := MarshalLayoutFacts([]*leapmuxv1.LayoutEventFact{
@@ -994,10 +900,10 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 			}),
 		})
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if err := AppendLayoutEvents(ctx, tx.LayoutEvents(), owner, now.UnixMilli(), facts, ""); err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		result = &leapmuxv1.PublishedTab{
@@ -1006,18 +912,10 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 			TileId:      resolved.tileID,
 			Position:    resolved.position,
 		}
-		mutated = true
-		return nil
+		return layoutTxResult{domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal}, nil
 	})
 	if err != nil {
 		return nil, err
-	}
-
-	if mutated && e.broadcaster != nil {
-		e.broadcaster.Publish(owner, syncbus.Notification{
-			Rev:     finalRev,
-			Domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal,
-		})
 	}
 	return result, nil
 }
@@ -1029,50 +927,33 @@ func (e *Engine) RetireNativeAgentTabs(ctx context.Context, owner userid.UserID,
 		return errors.New("native tab retirement requires an ordinary root identity")
 	}
 
-	unlock := e.lockUser(owner)
-	defer unlock()
-
-	var (
-		finalRev uint64
-		mutated  bool
-	)
-
-	err := e.store.RunInTransaction(ctx, func(tx store.Store) error {
-		now := e.clock()
-		newRev, err := tx.UserSync().EnsureAndBumpRev(ctx, owner)
-		if err != nil {
-			return fmt.Errorf("lock user sync head: %w", err)
-		}
-
-		finalRev = newRev
-		mutated = false
-
+	_, err := e.runUserLayoutTx(ctx, owner, func(tx store.Store, now time.Time, _ uint64, _ uint64) (layoutTxResult, error) {
 		pub, err := tx.WorkerTabPublications().GetByTabID(ctx, owner, root.GetTabId())
 		if errors.Is(err, store.ErrNotFound) {
-			return ErrNotFound
+			return layoutTxResult{}, ErrNotFound
 		}
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		pubResp, err := decodePublishTabResponse(pub.ResponsePayload)
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if pub.WorkerID != workerID || !proto.Equal(root, pubResp.GetPublished().GetTab()) {
-			return errors.New("the ordinary root has no retirement proof")
+			return layoutTxResult{}, errors.New("the ordinary root has no retirement proof")
 		}
 		if _, err := tx.Layout().GetTab(ctx, owner, root.GetTabId()); err == nil {
-			return errors.New("the ordinary root has no retirement proof")
+			return layoutTxResult{}, errors.New("the ordinary root has no retirement proof")
 		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		lineages, err := tx.Layout().ListNativeAgentLineagesByRoot(ctx, owner, workerID, root.GetTabId())
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if len(lineages) == 0 {
-			return nil
+			return layoutTxResult{}, nil
 		}
 		lineageIDs := make([]string, len(lineages))
 		for i, l := range lineages {
@@ -1080,7 +961,7 @@ func (e *Engine) RetireNativeAgentTabs(ctx context.Context, owner userid.UserID,
 		}
 		liveTabs, err := tx.Layout().ListTabsByIDs(ctx, owner, lineageIDs)
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		var deleteIDs []string
 		var facts []*leapmuxv1.LayoutEventFact
@@ -1091,34 +972,23 @@ func (e *Engine) RetireNativeAgentTabs(ctx context.Context, owner userid.UserID,
 			}
 		}
 		if len(deleteIDs) == 0 {
-			return nil
+			return layoutTxResult{}, nil
 		}
 		slices.Sort(deleteIDs)
 		// Delete ONLY from layout_tabs; NEVER delete native_agent_tab_lineages.
 		if err := tx.Layout().DeleteTabsByIDs(ctx, owner, deleteIDs); err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		payloads, err := MarshalLayoutFacts(facts)
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if err := AppendLayoutEvents(ctx, tx.LayoutEvents(), owner, now.UnixMilli(), payloads, ""); err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
-		mutated = true
-		return nil
+		return layoutTxResult{domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal}, nil
 	})
-	if err != nil {
-		return err
-	}
-
-	if mutated && e.broadcaster != nil {
-		e.broadcaster.Publish(owner, syncbus.Notification{
-			Rev:     finalRev,
-			Domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal,
-		})
-	}
-	return nil
+	return err
 }
 
 // CheckPinRetirement expires overdue pin reservations and returns the subset of
@@ -1173,85 +1043,60 @@ func (e *Engine) CloseArtifactViewer(ctx context.Context, owner userid.UserID, w
 		return ErrArtifactViewerDenied
 	}
 
-	unlock := e.lockUser(owner)
-	defer unlock()
-
-	var (
-		finalRev uint64
-		mutated  bool
-	)
-
-	err := e.store.RunInTransaction(ctx, func(tx store.Store) error {
-		now := e.clock()
-		newRev, err := tx.UserSync().EnsureAndBumpRev(ctx, owner)
-		if err != nil {
-			return fmt.Errorf("lock user sync head: %w", err)
-		}
-
-		finalRev = newRev
-		mutated = false
-
+	_, err := e.runUserLayoutTx(ctx, owner, func(tx store.Store, now time.Time, _ uint64, _ uint64) (layoutTxResult, error) {
 		tab, err := tx.Layout().GetTab(ctx, owner, tabID)
 		if errors.Is(err, store.ErrNotFound) {
 			// Receipt-only close (tab already removed by inventory or earlier close).
-			return revokeArtifactViewerInTx(ctx, tx, owner, workerID, tabID)
+			if err := revokeArtifactViewerInTx(ctx, tx, owner, workerID, tabID); err != nil {
+				return layoutTxResult{}, err
+			}
+			return layoutTxResult{nudgedWorkers: []string{workerID}}, nil
 		}
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if tab.TabType != leapmuxv1.TabType_TAB_TYPE_ARTIFACT || tab.WorkerID != workerID {
-			return ErrArtifactViewerDenied
+			return layoutTxResult{}, ErrArtifactViewerDenied
 		}
 
 		// Lock workspace BEFORE artifact_viewer_lifetimes (strict lock order).
 		ws, err := tx.Workspaces().LockForArtifactViewer(ctx, tab.WorkspaceID)
 		if errors.Is(err, store.ErrNotFound) || (err == nil && (ws.DeletedAt != nil || !owner.Matches(ws.OwnerUserID))) {
-			return ErrArtifactViewerDenied
+			return layoutTxResult{}, ErrArtifactViewerDenied
 		}
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 
 		viewer, err := tx.ArtifactViewerLifetimes().Lock(ctx, owner, tabID)
 		if errors.Is(err, store.ErrNotFound) || (err == nil && viewer.WorkerID != workerID) {
-			return ErrArtifactViewerDenied
+			return layoutTxResult{}, ErrArtifactViewerDenied
 		}
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if !viewer.Revoked {
 			if err := tx.ArtifactViewerLifetimes().Revoke(ctx, owner, tabID); err != nil {
-				return err
+				return layoutTxResult{}, err
 			}
 		}
 
 		if err := tx.Layout().DeleteTabsByIDs(ctx, owner, []string{tabID}); err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		facts, err := MarshalLayoutFacts([]*leapmuxv1.LayoutEventFact{TabClosedFact(*tab)})
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		if err := AppendLayoutEvents(ctx, tx.LayoutEvents(), owner, now.UnixMilli(), facts, ""); err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
-		mutated = true
-		return nil
+		return layoutTxResult{
+			domains:       syncbus.DomainLayout | syncbus.DomainLayoutJournal,
+			nudgedWorkers: []string{workerID},
+		}, nil
 	})
-	if err != nil {
-		return err
-	}
-
-	if mutated && e.broadcaster != nil {
-		e.broadcaster.Publish(owner, syncbus.Notification{
-			Rev:     finalRev,
-			Domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal,
-		})
-	}
-	if e.reconcileNudger != nil {
-		e.reconcileNudger.NudgeReconcile(workerID)
-	}
-	return nil
+	return err
 }
 
 func revokeArtifactViewerInTx(ctx context.Context, tx store.Store, owner userid.UserID, workerID, tabID string) error {
@@ -1364,27 +1209,10 @@ func (e *Engine) FinishWorkerTabInventory(ctx context.Context, snapshot *WorkerT
 		return nil
 	}
 
-	unlock := e.lockUser(snapshot.owner)
-	defer unlock()
-
-	var (
-		finalRev uint64
-		mutated  bool
-	)
-
-	err := e.store.RunInTransaction(ctx, func(tx store.Store) error {
-		now := e.clock()
-		newRev, err := tx.UserSync().EnsureAndBumpRev(ctx, snapshot.owner)
-		if err != nil {
-			return fmt.Errorf("lock user sync head: %w", err)
-		}
-
-		finalRev = newRev
-		mutated = false
-
+	_, err := e.runUserLayoutTx(ctx, snapshot.owner, func(tx store.Store, now time.Time, _ uint64, nextRev uint64) (layoutTxResult, error) {
 		currentRows, err := tx.Layout().ListOwnedTabsByWorker(ctx, snapshot.owner, snapshot.workerID)
 		if err != nil {
-			return err
+			return layoutTxResult{}, err
 		}
 		stale := make(map[string]store.LayoutTab)
 		for _, r := range currentRows {
@@ -1394,68 +1222,60 @@ func (e *Engine) FinishWorkerTabInventory(ctx context.Context, snapshot *WorkerT
 			}
 		}
 		if len(stale) == 0 {
-			return nil
+			return layoutTxResult{}, nil
 		}
-		// Cascade-include live native subagent views on the same Worker whose
-		// ordinary root is stale.
-		for _, r := range currentRows {
-			if r.NativeRootAgentID != "" && r.WorkerID == snapshot.workerID {
-				if root, ok := stale[r.NativeRootAgentID]; ok && IsOrdinaryTab(root) {
-					stale[r.TabID] = r.LayoutTab
-				}
-			}
+		if err := retireTabsInTx(ctx, tx, snapshot.owner, snapshot.workerID, stale, currentRows, nextRev, now.UnixMilli()); err != nil {
+			return layoutTxResult{}, err
 		}
-		if err := retireTabsInTx(ctx, tx, snapshot.owner, snapshot.workerID, stale, newRev, now.UnixMilli()); err != nil {
-			return err
-		}
-		mutated = true
-		return nil
+		return layoutTxResult{domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal}, nil
 	})
-	if err != nil {
-		return err
-	}
-
-	if mutated && e.broadcaster != nil {
-		e.broadcaster.Publish(snapshot.owner, syncbus.Notification{
-			Rev:     finalRev,
-			Domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal,
-		})
-	}
-	return nil
+	return err
 }
 
 // retireTabsInTx cascades same-worker native views for any ordinary roots in
 // stale, detaches ALL surviving ordinary children across every Worker, deletes
-// stale rows from layout_tabs, and appends sorted TabClosedFacts.
-func retireTabsInTx(ctx context.Context, tx store.Store, owner userid.UserID, workerID string, stale map[string]store.LayoutTab, newRev uint64, observedMS int64) error {
+// stale rows from layout_tabs, and appends sorted TabClosedFacts. When
+// workerRows is non-nil it contains all current tabs for (owner, workerID),
+// allowing in-memory native cascade without per-root SQL queries.
+func retireTabsInTx(ctx context.Context, tx store.Store, owner userid.UserID, workerID string, stale map[string]store.LayoutTab, workerRows []store.OwnedTab, newRev uint64, observedMS int64) error {
 	if len(stale) == 0 {
 		return nil
 	}
 	ls := tx.Layout()
 
 	// Find any live native subagent tabs under ordinary roots in stale on workerID.
-	for _, tab := range stale {
-		if !IsOrdinaryTab(tab) || tab.TabType != leapmuxv1.TabType_TAB_TYPE_AGENT {
-			continue
+	if workerRows != nil {
+		for _, r := range workerRows {
+			if r.NativeRootAgentID != "" && r.WorkerID == workerID {
+				if root, ok := stale[r.NativeRootAgentID]; ok && IsOrdinaryTab(root) {
+					stale[r.TabID] = r.LayoutTab
+				}
+			}
 		}
-		lineages, err := ls.ListNativeAgentLineagesByRoot(ctx, owner, workerID, tab.TabID)
-		if err != nil {
-			return err
-		}
-		if len(lineages) == 0 {
-			continue
-		}
-		lineageIDs := make([]string, len(lineages))
-		for i, l := range lineages {
-			lineageIDs[i] = l.TabID
-		}
-		nativeRows, err := ls.ListTabsByIDs(ctx, owner, lineageIDs)
-		if err != nil {
-			return err
-		}
-		for _, nr := range nativeRows {
-			if nr.WorkerID == workerID && nr.NativeRootAgentID == tab.TabID {
-				stale[nr.TabID] = nr
+	} else {
+		for _, tab := range stale {
+			if !IsOrdinaryTab(tab) || tab.TabType != leapmuxv1.TabType_TAB_TYPE_AGENT {
+				continue
+			}
+			lineages, err := ls.ListNativeAgentLineagesByRoot(ctx, owner, workerID, tab.TabID)
+			if err != nil {
+				return err
+			}
+			if len(lineages) == 0 {
+				continue
+			}
+			lineageIDs := make([]string, len(lineages))
+			for i, l := range lineages {
+				lineageIDs[i] = l.TabID
+			}
+			nativeRows, err := ls.ListTabsByIDs(ctx, owner, lineageIDs)
+			if err != nil {
+				return err
+			}
+			for _, nr := range nativeRows {
+				if nr.WorkerID == workerID && nr.NativeRootAgentID == tab.TabID {
+					stale[nr.TabID] = nr
+				}
 			}
 		}
 	}
@@ -1483,9 +1303,6 @@ func retireTabsInTx(ctx context.Context, tx store.Store, owner userid.UserID, wo
 	for _, tid := range staleIDs {
 		facts = append(facts, TabClosedFact(stale[tid]))
 	}
-	slices.SortFunc(facts, func(a, b *leapmuxv1.LayoutEventFact) int {
-		return cmp.Compare(a.GetTab().GetTab().GetTabId(), b.GetTab().GetTab().GetTabId())
-	})
 	payloads, err := MarshalLayoutFacts(facts)
 	if err != nil {
 		return err

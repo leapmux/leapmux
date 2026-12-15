@@ -127,6 +127,7 @@ func (p *fakePrivateIPCStream) sendEvent(evt *leapmuxv1.WorkerPrivateEvent) {
 type eventsWorker struct {
 	mu             sync.Mutex
 	agents         map[string]*leapmuxv1.AgentInfo
+	terminals      map[string]*leapmuxv1.TerminalStateLevel
 	watches        chan *fakeWatch
 	privateStreams chan *fakePrivateIPCStream
 }
@@ -134,11 +135,24 @@ type eventsWorker struct {
 func newEventsWorker(rows ...*leapmuxv1.AgentInfo) *eventsWorker {
 	w := &eventsWorker{
 		agents:         map[string]*leapmuxv1.AgentInfo{},
+		terminals:      map[string]*leapmuxv1.TerminalStateLevel{},
 		watches:        make(chan *fakeWatch, 8),
 		privateStreams: make(chan *fakePrivateIPCStream, 8),
 	}
 	for _, row := range rows {
 		w.agents[row.GetId()] = row
+	}
+	return w
+}
+
+func (w *eventsWorker) withTerminals(ids ...string) *eventsWorker {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, id := range ids {
+		w.terminals[id] = &leapmuxv1.TerminalStateLevel{
+			TerminalId: id,
+			Status:     leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY,
+		}
 	}
 	return w
 }
@@ -179,6 +193,30 @@ func (w *eventsWorker) servePrivate(ctx context.Context, payload []byte, send fu
 				SpawnedByAgentId:       row.GetSpawnedByAgentId(),
 				ParentAgentId:          row.GetParentAgentId(),
 			})) != nil {
+				return
+			}
+		}
+	}
+	wantTerminals := len(req.GetDomains()) == 0 || slices.Contains(req.GetDomains(), leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
+	if wantTerminals {
+		w.mu.Lock()
+		ids := slices.Sorted(maps.Keys(w.terminals))
+		snapshot := make([]*leapmuxv1.TerminalStateLevel, 0, len(ids))
+		for _, id := range ids {
+			if len(req.GetTerminalIds()) > 0 && !slices.Contains(req.GetTerminalIds(), id) {
+				continue
+			}
+			snapshot = append(snapshot, proto.CloneOf(w.terminals[id]))
+		}
+		w.mu.Unlock()
+		for _, level := range snapshot {
+			if sendEvt(&leapmuxv1.WorkerPrivateEvent{
+				Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{
+					StateUpdate: &leapmuxv1.WorkerStateUpdate{
+						Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: level},
+					},
+				},
+			}) != nil {
 				return
 			}
 		}
@@ -387,7 +425,7 @@ func startEventsIPC(t *testing.T, workerA, workerB *eventsWorker) *fakeUserEvent
 func TestEventsOverIPC_PrintsTheMergedStream(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
 	workerA := newEventsWorker(agentLevelRow("ag-1", statusActive, idle))
-	workerB := newEventsWorker()
+	workerB := newEventsWorker().withTerminals("tm-1")
 	userEvents := startEventsIPC(t, workerA, workerB)
 
 	run := runControlLive(t, "events", "--json")
@@ -477,7 +515,7 @@ func TestEventsOverIPC_WatchesTheWorkspaceThatItSelects(t *testing.T) {
 	userEvents := startEventsIPC(t, workerA, newEventsWorker())
 
 	run := runControlLive(t, "events", "--workspace", "title:First", "--json")
-	assert.Equal(t, []string{"ws-1"}, receive(t, ctx, userEvents.workspaceIDs), "the hub streams the resolved workspace alone")
+	assert.Empty(t, receive(t, ctx, userEvents.workspaceIDs), "the Hub stream keeps full layout visibility so tabs moved out emit tab.moved")
 	hub := receive(t, ctx, userEvents.sessions)
 	hub.send(snapshotEvent([]string{"ws-1", "ws-2"}, agentTabRecord("ag-1", "ws-1", "worker-A"), agentTabRecord("ag-9", "ws-2", "worker-A")))
 	priv := receive(t, ctx, workerA.privateStreams)
@@ -498,9 +536,9 @@ func TestEventsOverIPC_WatchesTheWorkspaceThatItSelects(t *testing.T) {
 
 func TestEventsOverIPC_WatchesOnlyTheSelectedTabAcrossAMove(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
-	worker := newEventsWorker()
-	userEvents := startEventsIPC(t, worker, newEventsWorker())
 	tm1 := fullTestID("tm-1")
+	worker := newEventsWorker().withTerminals(tm1, "tm-2")
+	userEvents := startEventsIPC(t, worker, newEventsWorker())
 	run := runControlLive(t, "events", "--tab", "id:"+tm1, "--json")
 	var hub *fakeHubSession
 	select {
@@ -559,7 +597,7 @@ func TestEventsOverIPC_RefusesATabOutsideTheSelectedWorkspace(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("events did not open the Hub stream")
 	}
-	assert.Equal(t, []string{"ws-1"}, receive(t, ctx, userEvents.workspaceIDs))
+	assert.Empty(t, receive(t, ctx, userEvents.workspaceIDs))
 	hub.send(snapshotEvent([]string{"ws-1", "ws-2"}, terminalTabRecord(tm1, "ws-2", "worker-A")))
 	assert.Equal(t, cli.ExitNotFound, receive(t, ctx, run.code))
 	assert.Contains(t, receive(t, ctx, run.out.lines), `"code":"not_found"`)
@@ -568,8 +606,8 @@ func TestEventsOverIPC_RefusesATabOutsideTheSelectedWorkspace(t *testing.T) {
 
 func TestEventsOverIPC_ClosesTheSelectedTabWhenItsWorkspaceIsDeleted(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
-	userEvents := startEventsIPC(t, newEventsWorker(), newEventsWorker())
 	tm1 := fullTestID("tm-1")
+	userEvents := startEventsIPC(t, newEventsWorker().withTerminals(tm1), newEventsWorker())
 	run := runControlLive(t, "events", "--tab", "id:"+tm1, "--json")
 	hub := receive(t, ctx, userEvents.sessions)
 	hub.send(snapshotEvent([]string{"ws-1"}, terminalTabRecord(tm1, "ws-1", "worker-A")))

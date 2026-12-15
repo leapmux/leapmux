@@ -801,6 +801,7 @@ func bootstrapCompletePrivateEvent(bootID string) *leapmuxv1.WorkerPrivateEvent 
 var exitSpec = terminalWaitSpec{mode: terminalWaitExit}
 
 func TestAwaitShellExit_SubscribesFilteredTerminalDomainAndPrintsExitCode(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	tr := newFakeTerminalExitTransport()
 	tr.enqueueSession(fakeTerminalExitSession{
@@ -844,6 +845,7 @@ func TestAwaitShellExit_PrintsNoExitCodeThatTheWorkerDoesNotRecord(t *testing.T)
 // subscribed resolves directly from the bootstrap TerminalStateLevel without
 // needing a follow-up ListTerminals call.
 func TestAwaitShellExit_ResolvesFromBootstrapTerminalState(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		level   *leapmuxv1.TerminalStateLevel
 		outcome terminalWaitOutcome
@@ -904,6 +906,7 @@ func TestAwaitShellExit_EndsWithoutTheConditionWhenTheShellFailsToStart(t *testi
 // Updates for other terminals, non-terminal state domains, and live commands
 // do not end the wait.
 func TestAwaitShellExit_GoesOnAfterNonExitAndUnrelatedUpdates(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	tr := newFakeTerminalExitTransport()
 	tr.enqueueSession(fakeTerminalExitSession{
@@ -928,6 +931,7 @@ func TestAwaitShellExit_GoesOnAfterNonExitAndUnrelatedUpdates(t *testing.T) {
 }
 
 func TestAwaitShellExit_EndsWhenTerminalRemoved(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	tr := newFakeTerminalExitTransport()
 	tr.enqueueSession(fakeTerminalExitSession{
@@ -946,6 +950,7 @@ func TestAwaitShellExit_EndsWhenTerminalRemoved(t *testing.T) {
 }
 
 func TestAwaitShellExit_EndsAsClosedWhenAbsentAtBootstrapComplete(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	tr := newFakeTerminalExitTransport()
 	tr.enqueueSession(fakeTerminalExitSession{
@@ -963,6 +968,7 @@ func TestAwaitShellExit_EndsAsClosedWhenAbsentAtBootstrapComplete(t *testing.T) 
 }
 
 func TestAwaitShellExit_ReconnectsAfterTransientDrop(t *testing.T) {
+	t.Parallel()
 	t.Run("sees exit in reconnect bootstrap", func(t *testing.T) {
 		ctx := testutil.DeadlineContext(t)
 		clock := testutil.NewQuartzMock(t)
@@ -1047,6 +1053,7 @@ func TestAwaitShellExit_ReconnectsAfterTransientDrop(t *testing.T) {
 }
 
 func TestAwaitShellExit_ReturnsUpfrontPermissionDeniedWithoutRetrying(t *testing.T) {
+	t.Parallel()
 	t.Run("upfront open refusal", func(t *testing.T) {
 		ctx := testutil.DeadlineContext(t)
 		clock := testutil.NewQuartzMock(t)
@@ -1115,6 +1122,7 @@ func TestAwaitShellExit_ReturnsUpfrontPermissionDeniedWithoutRetrying(t *testing
 }
 
 func TestAwaitShellExit_DrainsExitRacingWithStreamEOF(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	tr := newFakeTerminalExitTransport()
 	tr.enqueueSession(fakeTerminalExitSession{
@@ -1385,6 +1393,7 @@ func TestConsumeScreenOutput_SkipsRedundantFinalObserveWhenNoTrailingBytes(t *te
 }
 
 func TestAwaitShellExit_ResolvesImmediatelyOnLiveTerminalStateWithExitCode(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	tr := newFakeTerminalExitTransport()
 	tr.enqueueSession(fakeTerminalExitSession{

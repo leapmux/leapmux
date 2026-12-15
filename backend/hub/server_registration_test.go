@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/sendq"
@@ -131,6 +132,22 @@ func (s retireFaultStore) Workers() store.WorkerStore {
 	return retireFaultWorkers{WorkerStore: s.Store.Workers(), retireFaultStore: s}
 }
 
+func (s retireFaultStore) RunInTransaction(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
+		wrapped := s
+		wrapped.Store = tx
+		return fn(wrapped)
+	})
+}
+
+func (s retireFaultStore) RunInUserAuthTransaction(ctx context.Context, userID userid.UserID, fn func(tx store.Store) error) error {
+	return s.Store.RunInUserAuthTransaction(ctx, userID, func(tx store.Store) error {
+		wrapped := s
+		wrapped.Store = tx
+		return fn(wrapped)
+	})
+}
+
 type retireFaultWorkers struct {
 	store.WorkerStore
 	retireFaultStore
@@ -157,15 +174,34 @@ func (s retireFaultWorkers) MarkDeleted(ctx context.Context, id string) error {
 	return s.WorkerStore.MarkDeleted(ctx, id)
 }
 
+type workersChangedBroadcaster struct {
+	owners *[]string
+}
+
+func (workersChangedBroadcaster) Subscribe(context.Context, userid.UserID, bool) (<-chan syncbus.Notification, func()) {
+	return nil, func() {}
+}
+
+func (b workersChangedBroadcaster) Publish(userID userid.UserID, note syncbus.Notification) {
+	if note.Domains&syncbus.DomainWorkers != 0 {
+		*b.owners = append(*b.owners, userID.String())
+	}
+}
+
+func (workersChangedBroadcaster) PublishPresence(userid.UserID, syncbus.PresenceNotification) {}
+func (workersChangedBroadcaster) PublishAdmins(syncbus.Notification)                          {}
+func (workersChangedBroadcaster) PublishAll(syncbus.Notification)                             {}
+func (workersChangedBroadcaster) Close()                                                      {}
+
 // RetireLocalWorker removes a bundled Worker row at once and runs the
 // deregistration effects; it refuses any other row and treats an absent one as
 // nothing to retire.
 func TestRetireLocalWorkerDeletesOnlyAnAutoRegisteredWorker(t *testing.T) {
 	t.Parallel()
 
-	newRecord := func() (*[]string, func(string)) {
+	newRecord := func() (*[]string, syncbus.SyncBroadcaster) {
 		var owners []string
-		return &owners, func(ownerID string) { owners = append(owners, ownerID) }
+		return &owners, workersChangedBroadcaster{owners: &owners}
 	}
 
 	t.Run("an auto-registered row is retired", func(t *testing.T) {

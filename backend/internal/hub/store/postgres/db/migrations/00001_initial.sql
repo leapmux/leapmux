@@ -357,8 +357,8 @@ CREATE TABLE layout_floating_windows (
     root_node_id TEXT COLLATE "C" NOT NULL CHECK (root_node_id <> ''),
     x            DOUBLE PRECISION NOT NULL,
     y            DOUBLE PRECISION NOT NULL,
-    width        DOUBLE PRECISION NOT NULL CHECK (width > 0.0),
-    height       DOUBLE PRECISION NOT NULL CHECK (height > 0.0),
+    width        DOUBLE PRECISION NOT NULL CHECK (width > 0.0 AND width < 'Infinity'::double precision),
+    height       DOUBLE PRECISION NOT NULL CHECK (height > 0.0 AND height < 'Infinity'::double precision),
     opacity      DOUBLE PRECISION NOT NULL CHECK (opacity >= 0.0 AND opacity <= 1.0),
     PRIMARY KEY (user_id, window_id),
     UNIQUE (user_id, root_node_id),
@@ -388,7 +388,8 @@ CREATE TABLE layout_tabs (
 );
 CREATE INDEX idx_layout_tabs_worker ON layout_tabs(user_id, worker_id);
 CREATE INDEX idx_layout_tabs_workspace ON layout_tabs(workspace_id, user_id);
-CREATE INDEX idx_layout_tabs_tile ON layout_tabs(user_id, workspace_id, tile_id);
+CREATE INDEX idx_layout_tabs_tile ON layout_tabs(user_id, tile_id);
+CREATE INDEX idx_layout_tabs_parent ON layout_tabs(user_id, parent_tab_id);
 
 CREATE TABLE native_agent_tab_lineages (
     user_id       TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -720,7 +721,7 @@ CREATE TABLE altcha_used_salts (
 );
 CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 
--- Durable results survive ordinary CRDT deduplication cleanup.
+-- Durable results survive ordinary command-receipt cleanup.
 CREATE TABLE worker_tab_publications (
     user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     worker_id TEXT COLLATE "C" NOT NULL,

@@ -1312,6 +1312,82 @@ func TestUserEvents_AccountStateChangedDomainsAndIsolation(t *testing.T) {
 	require.NotNil(t, readWatchUserEvent(t, ctx, adminFullConn).GetDelta().GetSections())
 	assertNoUnexpectedAccountEvents(userBUID, userBConn, userBAdminScopeConn)
 	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 10. RevokeMyAPIToken emits CREDENTIALS and APPS to owner only.
+	revokableBearer := issueScopedAPIBearer(t, st, tv, sessionCache, userBID, "workspace:read")
+	_, err = userClient.RevokeMyAPIToken(authedReq(ctx, &leapmuxv1.RevokeMyAPITokenRequest{
+		Id: revokableBearer.tokenID,
+	}, userBSession))
+	require.NoError(t, err)
+	wantCredsAndApps := []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_CREDENTIALS,
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_APPS,
+	}
+	assert.Equal(t, wantCredsAndApps, readAccountDomains(userBConn, 2))
+	assert.Equal(t, wantCredsAndApps, readAccountDomains(userBAdminScopeConn, 2))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 11. ChangePassword emits BOTH PROFILE and CREDENTIALS to the surviving
+	// acting session (other credentials like API bearer tokens are revoked).
+	wsURL, err := channelwire.UserEventsURL(srv.URL, channelwire.UserEventsOptions{})
+	require.NoError(t, err)
+	sessionHeader := http.Header{}
+	sessionHeader.Set("Cookie", auth.CookieName+"="+userBSession)
+	userBSessionConn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
+		HTTPHeader:   sessionHeader,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = userBSessionConn.CloseNow() })
+	require.NotNil(t, readWatchUserEvent(t, ctx, userBSessionConn).GetBootstrap())
+
+	_, err = userClient.ChangePassword(authedReq(ctx, &leapmuxv1.ChangePasswordRequest{
+		NewPassword: "new-password-123!",
+	}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBSessionConn, 2))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+}
+
+func TestUserEventsBootstrapSeedsInitialPresence(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "presence-seed-user")
+	userUID := userid.MustNew(user.ID)
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	wsSvc := service.NewWorkspaceService(st, nil).WithBroadcaster(broadcaster)
+	ownerCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userUID})
+	created, err := wsSvc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Presence Workspace"})
+	require.NoError(t, err)
+	wsID := created.GetWorkspaceId()
+
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+	engine.Presence().Heartbeat(userUID, wsID, "client-active-1")
+
+	tv, sessionCache := newBearerValidator(t, st)
+	bearer := issueScopedAPIBearer(t, st, tv, sessionCache, user.ID, "workspace:read")
+
+	wsSrv := httptest.NewServer(service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(tv))
+	t.Cleanup(wsSrv.Close)
+
+	conn := dialUserEvents(t, ctx, wsSrv.URL, bearer, channelwire.UserEventsOptions{})
+	boot := readWatchUserEvent(t, ctx, conn).GetBootstrap()
+	require.NotNil(t, boot)
+
+	presEvt := readWatchUserEvent(t, ctx, conn).GetPresence()
+	require.NotNil(t, presEvt, "bootstrap must seed initial workspace presence")
+	assert.Equal(t, wsID, presEvt.GetWorkspaceId())
+	assert.Equal(t, "client-active-1", presEvt.GetActiveClientId())
 }
 
 func TestUserEvents_WorkerSocketReplacementBroadcastsPresence(t *testing.T) {
@@ -1346,7 +1422,7 @@ func TestUserEvents_WorkerSocketReplacementBroadcastsPresence(t *testing.T) {
 	// against env's shared store, broadcaster, and WorkerManager.
 	mgmtSvc := service.NewWorkerManagementService(
 		env.store, hubtestutil.TestSecretHasher(), env.wMgr,
-		service.NewWorkerDeregisterEffects(nil, env.notifier, nil).WithBroadcaster(env.broadcaster),
+		service.NewWorkerDeregisterEffects(nil, env.notifier, env.broadcaster),
 		env.mailer, mail.Renderer{}, servicetest.NewSettingsManager(t, env.store),
 	)
 	tv, sessionCache := newBearerValidator(t, env.store)
@@ -1430,7 +1506,7 @@ func TestUserEvents_WorkerSocketReplacementBroadcastsPresence(t *testing.T) {
 	}
 
 	// 4. Admin deregisters the offline Worker -> owner receives updated WorkersDelta with worker removed.
-	adminEffects := service.NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(env.store), env.notifier, nil).WithBroadcaster(env.broadcaster)
+	adminEffects := service.NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(env.store), env.notifier, env.broadcaster)
 	adminWorkerSvc := service.NewAdminWorkerService(env.store, env.wMgr, adminEffects)
 	_, err = adminWorkerSvc.DeregisterWorker(ctx, &leapmuxv1.AdminWorkerServiceDeregisterWorkerRequest{Id: workerID})
 	require.NoError(t, err)

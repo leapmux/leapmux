@@ -257,10 +257,6 @@ func runEvents(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var workspaceIDs []string
-	if workspaceID != "" {
-		workspaceIDs = []string{workspaceID}
-	}
 	channels := newSharedWorkerChannels(s.c)
 	stream := newEventStream(eventStreamConfig{
 		printer:     newEventPrinter(inv.Printer, opts.filter, opts.limit),
@@ -271,7 +267,10 @@ func runEvents(inv *cli.Invocation) (any, error) {
 		timeout:     opts.timeout,
 		snapshot:    opts.snapshot,
 		noReconnect: opts.noReconnect,
-		hubSession:  hubUserEvents(s.c, workspaceIDs),
+		// Keep the full layout snapshot from Hub even when scoped to one
+		// workspace so tabs moved out of the workspace emit tab.moved instead
+		// of tab.closed; eventStream.inScope filters output locally.
+		hubSession: hubUserEvents(s.c, nil),
 		workerSource: func(workerID string) workerFeedSource {
 			return workerFeedSourceWithChannels(s.c, workerID, channels)
 		},

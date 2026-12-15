@@ -379,7 +379,7 @@ func closeShellTabBestEffort(c control.Peer, workspaceID, terminalID string, cal
 		writeShellCloseWarning(errOut, terminalID, err)
 		return
 	}
-	topology := freezeTabClose(bs.State, []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: terminalID}}, false)
+	topology := freezeTabClose(bs.State, []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: terminalID}})
 	if len(topology.ordinary) == 0 {
 		return
 	}

@@ -3,6 +3,11 @@ INSERT INTO user_sync_heads (user_id, rev)
 VALUES (sqlc.arg(user_id), 1)
 ON DUPLICATE KEY UPDATE rev = rev + 1;
 
+-- name: EnsureUserSyncHead :exec
+INSERT INTO user_sync_heads (user_id, rev)
+VALUES (sqlc.arg(user_id), 0)
+ON DUPLICATE KEY UPDATE rev = rev;
+
 -- name: GetUserSyncRevForUpdate :one
 SELECT rev FROM user_sync_heads
 WHERE user_id = sqlc.arg(user_id)
@@ -33,4 +38,5 @@ ORDER BY client_id ASC;
 
 -- name: PruneClientAcksBefore :execresult
 DELETE FROM user_client_acks
-WHERE updated_at < sqlc.arg(before);
+WHERE updated_at < sqlc.arg(before)
+LIMIT 1000;

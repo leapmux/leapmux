@@ -20,6 +20,12 @@ SELECT * FROM layout_nodes
 WHERE user_id = sqlc.arg(user_id)
   AND node_id = sqlc.arg(node_id);
 
+-- name: ListLayoutNodesByIDs :many
+SELECT * FROM layout_nodes
+WHERE user_id = sqlc.arg(user_id)
+  AND node_id = ANY(sqlc.arg(node_ids)::TEXT[])
+ORDER BY node_id ASC;
+
 -- name: LocateLayoutTile :one
 SELECT n.*
 FROM layout_nodes n
@@ -410,12 +416,6 @@ SELECT * FROM workspace_checkout_pins
 WHERE user_id = sqlc.arg(user_id)
   AND workspace_id = sqlc.arg(workspace_id)
 ORDER BY pin_id;
-
--- name: ListCheckoutPinsByWorker :many
-SELECT * FROM workspace_checkout_pins
-WHERE user_id = sqlc.arg(user_id)
-  AND worker_id = sqlc.arg(worker_id)
-ORDER BY workspace_id, pin_id;
 
 -- name: ListCheckoutPinsByWorkerAndIDs :many
 SELECT * FROM workspace_checkout_pins

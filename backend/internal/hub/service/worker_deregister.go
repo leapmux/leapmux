@@ -54,28 +54,18 @@ func refuseConnectedBundledWorker(w *store.Worker, online bool) error {
 // the worker's owner. One type carried by every caller is what removes
 // that difference.
 type WorkerDeregisterEffects struct {
-	scopeCache           *auth.DelegationScopeCache
-	notifier             *notifier.Notifier
-	notifyWorkersChanged func(userID string)
-	broadcaster          syncbus.SyncBroadcaster
+	scopeCache  *auth.DelegationScopeCache
+	notifier    *notifier.Notifier
+	broadcaster syncbus.SyncBroadcaster
 }
 
-// NewWorkerDeregisterEffects binds the three collaborators. Production
-// passes all three; notifyWorkersChanged is the CRDT registry's
-// BroadcastWorkersChanged. Each one is nil-tolerant so a test that exercises
-// only the store half can pass nil, the same rule
+// NewWorkerDeregisterEffects binds the three collaborators: the delegation
+// scope cache, the Worker notifier, and the post-commit SyncBroadcaster that
+// publishes DomainWorkers wakes. Each one is nil-tolerant so a test that
+// exercises only the store half can pass nil, the same rule
 // auth.CredentialLifecycleEffects holds.
-func NewWorkerDeregisterEffects(scopeCache *auth.DelegationScopeCache, n *notifier.Notifier, notifyWorkersChanged func(userID string)) *WorkerDeregisterEffects {
-	return &WorkerDeregisterEffects{scopeCache: scopeCache, notifier: n, notifyWorkersChanged: notifyWorkersChanged}
-}
-
-// WithBroadcaster attaches a SyncBroadcaster to publish DomainWorkers wakes
-// whenever a worker is deregistered.
-func (e *WorkerDeregisterEffects) WithBroadcaster(b syncbus.SyncBroadcaster) *WorkerDeregisterEffects {
-	if e != nil {
-		e.broadcaster = b
-	}
-	return e
+func NewWorkerDeregisterEffects(scopeCache *auth.DelegationScopeCache, n *notifier.Notifier, broadcaster syncbus.SyncBroadcaster) *WorkerDeregisterEffects {
+	return &WorkerDeregisterEffects{scopeCache: scopeCache, notifier: n, broadcaster: broadcaster}
 }
 
 // Apply runs the effects for one deregistered worker. ownerID is the
@@ -106,10 +96,6 @@ func (e *WorkerDeregisterEffects) ApplyWithRev(ctx context.Context, workerID, ow
 
 	if e.notifier != nil {
 		e.notifier.SendDeregister(ctx, workerID)
-	}
-
-	if e.notifyWorkersChanged != nil {
-		e.notifyWorkersChanged(ownerID)
 	}
 
 	if e.broadcaster != nil {

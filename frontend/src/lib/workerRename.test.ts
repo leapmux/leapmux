@@ -1,9 +1,9 @@
 import { Code } from '@connectrpc/connect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { KEY_WORKER_NAMES, localStorageGet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
-import { workerMetaSync } from '~/lib/workerPrivateEvents'
+import { workerMetaSync } from '~/lib/workerMetaSync'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred, settle } from '~/test-support/async'
 import { syncRemoteWorkerName } from './workerRename'
@@ -50,9 +50,11 @@ describe('syncRemoteWorkerName', () => {
       online: true,
     })
 
-    // 0 ms optimistic state before the RPC resolves.
+    // 0 ms optimistic state before the RPC resolves without persisting unconfirmed name.
     expect(workerInfoStore.getName('w1')).toBe('Build Box')
+    expect(workerMetaSync.pendingWorkerName('w1')).toBe('Build Box')
     expect(workerMetaSync.speculativeWorkerName('w1')).toBe('Build Box')
+    expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)?.w1).toBe('Old Box')
 
     await settle()
     expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith('w1', {
@@ -64,6 +66,7 @@ describe('syncRemoteWorkerName', () => {
     rpc.resolve({ name: 'Build Box' })
     await expect(promise).resolves.toBe('Build Box')
     expect(workerInfoStore.getName('w1')).toBe('Build Box')
+    expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)?.w1).toBe('Build Box')
   })
 
   it('returns an empty string without calling RenameWorker when cleaning empties the name', async () => {
@@ -106,7 +109,9 @@ describe('syncRemoteWorkerName', () => {
     expect(workerInfoStore.getName('w1')).toBe('Forbidden Name')
     await expect(promise).rejects.toBe(err)
     expect(workerInfoStore.getName('w1')).toBe('Original Name')
+    expect(workerMetaSync.pendingWorkerName('w1')).toBeUndefined()
     expect(workerMetaSync.speculativeWorkerName('w1')).toBe('Original Name')
+    expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)?.w1).toBe('Original Name')
   })
 
   it('clears an unseeded optimistic name when RenameWorker fails on a cold workerInfoStore', async () => {
@@ -136,10 +141,11 @@ describe('syncRemoteWorkerName', () => {
       online: true,
     })
 
-    // Stale Option 1b push while in flight (ackedClientSeq=0 < clientSeq=1).
+    // Stale Option 1b push while in flight (ackedClientSeq=0 < clientSeq=1):
+    // even if authoritative storage receives 'Old Name', workerInfoStore overlays 'New Name'.
     const staleInFlight = workerMetaSync.applyAuthoritative('w1', { workerName: 'Old Name' }, 0n)
     expect(staleInFlight.workerName).toBe('New Name')
-    workerInfoStore.applyIdentity('w1', staleInFlight.workerName ?? 'Old Name')
+    workerInfoStore.applyIdentity('w1', 'Old Name')
     expect(workerInfoStore.getName('w1')).toBe('New Name')
 
     // RPC commits, still awaiting stream ack (ackedClientSeq=0 < clientSeq=1).
@@ -221,10 +227,11 @@ describe('syncRemoteWorkerName', () => {
     expect(workerInfoStore.getName('w1')).toBe('User1 Rename')
 
     setStorageAccountForTests('user-2')
+    expect(workerMetaSync.pendingWorkerName('w1')).toBeUndefined()
     workerInfoStore.applyIdentity('w1', 'User2 Box')
     const err2 = new Error('rejected')
     rpc2.reject(err2)
-    await expect(p2).rejects.toBe(err2)
+    await expect(p2).rejects.toThrow('SyncEngine reset')
     expect(workerInfoStore.getName('w1')).toBe('User2 Box')
   })
 

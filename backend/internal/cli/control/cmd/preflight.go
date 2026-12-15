@@ -17,8 +17,8 @@ import (
 // Preflight helpers validate that user-supplied entity IDs refer to
 // real, accessible entities BEFORE the CLI submits a mutation. They
 // fail fast with clear error envelopes (`not_found`, `invalid_request`)
-// instead of letting a CRDT batch land with garbage references and
-// produce orphan rows.
+// instead of submitting a layout command with invalid worker or tile
+// references.
 //
 // Defense in depth: the hub also validates `worker_id` references in
 // `layout.Engine` (`LAYOUT_COMMAND_REJECTION_REASON_INVALID_WORKER_REF`), so a
@@ -59,8 +59,8 @@ func preflightTileKind(state *layoutSnapshot, tileID string, want leapmuxv1.Node
 // The check reads only whether GetWorker finds the row. GetWorker hides a
 // deleted worker as ListWorkers does, so such a worker answers not_found here
 // too. The hub stays the authority on whether the worker is usable now: its
-// reach gate refuses a channel to a worker that is not ACTIVE, and the CRDT
-// validator refuses a tab bound to one.
+// reach check refuses a channel to a worker that is not ACTIVE, and
+// layout.Engine refuses a tab placed on one.
 //
 // A FAILED lookup is not fatal: the command proceeds unvalidated.
 // This check is advisory (see the file header -- the hub independently
@@ -190,7 +190,7 @@ func nodeWorkspaceFromState(state *layoutSnapshot, nodeID string) string {
 // can't be talked to — the worker row is gone, the bearer can't
 // reach it, or the hub-side handshake refuses for an existence/auth
 // reason. This is the carve-out close commands use to fall back to
-// a CRDT-only tombstone: a tab whose worker no longer exists must
+// a Hub-only layout close: a tab whose worker no longer exists must
 // still be removable.
 //
 // Conservative on purpose. Transient transport failures (timeouts,
@@ -215,7 +215,7 @@ func isWorkerUnreachable(err error) bool {
 }
 
 // classifyConnectCode returns true when err's connect.Code is one of
-// the four existence/auth codes that warrant a CRDT-only fallback.
+// the four existence/auth codes that warrant a Hub-only close fallback.
 func classifyConnectCode(err error) bool {
 	switch connect.CodeOf(err) {
 	case connect.CodeNotFound,

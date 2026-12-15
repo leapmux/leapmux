@@ -249,13 +249,12 @@ describe('useUserEvents (websocket dispatch)', () => {
     })
   })
 
-  it('routes UserSyncBootstrap to callbacks and subscribers, adopts subscriberClientId, and sets bootstrapped', async () => {
+  it('routes UserSyncBootstrap to callbacks, adopts subscriberClientId, and sets bootstrapped', async () => {
     await createRoot(async (dispose) => {
       const [userId] = createSignal('user-1')
       const order: string[] = []
       const onSubscriberClientId = vi.fn(() => order.push('subscriber'))
       const onSyncBootstrap = vi.fn((_msg: unknown) => order.push('bootstrap'))
-      const subscribedBootstrap = vi.fn((_msg: unknown) => order.push('listener'))
       const hook = useUserEvents({
         userId,
         activeClient: createActiveClientStore(),
@@ -263,7 +262,6 @@ describe('useUserEvents (websocket dispatch)', () => {
         onSyncBootstrap,
         buildWsUrl: () => 'ws://test/userevents',
       })
-      const unsub = hook.subscribeAccountEvents({ onSyncBootstrap: subscribedBootstrap })
       await flushEffects()
       const sock = FakeSocket.instances[0]!
       expect(hook.bootstrapped()).toBe(false)
@@ -295,11 +293,9 @@ describe('useUserEvents (websocket dispatch)', () => {
         rev: 7n,
         ackedClientSeqs: { workspaces: 5n, layout: 3n },
       })
-      expect(subscribedBootstrap).toHaveBeenCalledTimes(1)
-      expect(order).toEqual(['subscriber', 'bootstrap', 'listener'])
+      expect(order).toEqual(['subscriber', 'bootstrap'])
       expect(hook.bootstrapped()).toBe(true)
 
-      unsub()
       dispose()
     })
   })
@@ -352,7 +348,6 @@ describe('useUserEvents (websocket dispatch)', () => {
       const [userId] = createSignal('user-1')
       const onSyncBootstrap = vi.fn()
       const onSubscriberClientId = vi.fn()
-      const subscribedBootstrap = vi.fn()
       const hook = useUserEvents({
         userId,
         activeClient: createActiveClientStore(),
@@ -360,7 +355,6 @@ describe('useUserEvents (websocket dispatch)', () => {
         onSubscriberClientId,
         buildWsUrl: () => 'ws://test/userevents',
       })
-      hook.subscribeAccountEvents({ onSyncBootstrap: subscribedBootstrap })
       await flushEffects()
       const sock = FakeSocket.instances[0]!
 
@@ -376,7 +370,6 @@ describe('useUserEvents (websocket dispatch)', () => {
       }))
 
       expect(onSyncBootstrap).not.toHaveBeenCalled()
-      expect(subscribedBootstrap).not.toHaveBeenCalled()
       expect(onSubscriberClientId).not.toHaveBeenCalled()
       expect(hook.bootstrapped()).toBe(false)
 
@@ -392,7 +385,6 @@ describe('useUserEvents (websocket dispatch)', () => {
         },
       }))
       expect(onSyncBootstrap).toHaveBeenCalledTimes(1)
-      expect(subscribedBootstrap).toHaveBeenCalledTimes(1)
       expect(onSubscriberClientId).toHaveBeenCalledExactlyOnceWith('own-client')
       expect(hook.bootstrapped()).toBe(true)
       dispose()
@@ -487,23 +479,17 @@ describe('useUserEvents (websocket dispatch)', () => {
     })
   })
 
-  it('routes UserSyncDelta and AccountStateChanged frames and respects unsubscribe', async () => {
+  it('routes UserSyncDelta and AccountStateChanged frames to direct callbacks', async () => {
     await createRoot(async (dispose) => {
       const [userId] = createSignal('user-1')
       const onSyncDelta = vi.fn()
       const onAccountStateChanged = vi.fn()
-      const subscribedDelta = vi.fn()
-      const subscribedChanged = vi.fn()
-      const hook = useUserEvents({
+      useUserEvents({
         userId,
         activeClient: createActiveClientStore(),
         onSyncDelta,
         onAccountStateChanged,
         buildWsUrl: () => 'ws://test/userevents',
-      })
-      const unsub = hook.subscribeAccountEvents({
-        onSyncDelta: subscribedDelta,
-        onAccountStateChanged: subscribedChanged,
       })
       await flushEffects()
       const sock = FakeSocket.instances[0]!
@@ -526,7 +512,6 @@ describe('useUserEvents (websocket dispatch)', () => {
         rev: 9n,
         ackedClientSeqs: { sections: 3n, layout: 4n },
       })
-      expect(subscribedDelta).toHaveBeenCalledTimes(1)
 
       sock.sendEvent(create(WatchUserEventSchema, {
         event: {
@@ -540,9 +525,7 @@ describe('useUserEvents (websocket dispatch)', () => {
       expect(onAccountStateChanged.mock.calls[0]?.[0]).toMatchObject({
         domain: AccountStateDomain.PROFILE,
       })
-      expect(subscribedChanged).toHaveBeenCalledTimes(1)
 
-      unsub()
       sock.sendEvent(create(WatchUserEventSchema, {
         event: {
           case: 'delta',
@@ -558,9 +541,7 @@ describe('useUserEvents (websocket dispatch)', () => {
         },
       }))
       expect(onSyncDelta).toHaveBeenCalledTimes(2)
-      expect(subscribedDelta).toHaveBeenCalledTimes(1)
       expect(onAccountStateChanged).toHaveBeenCalledTimes(2)
-      expect(subscribedChanged).toHaveBeenCalledTimes(1)
 
       dispose()
     })

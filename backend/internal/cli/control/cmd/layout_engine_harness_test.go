@@ -253,11 +253,11 @@ func validateCommandsAgainstSnapshot(t *testing.T, state *leapmuxv1.LayoutStateS
 		}
 	}
 	resp, err := engine.ExecuteCommands(ctx, layout.ExecuteInput{
-		Owner:           owner,
-		PrincipalID:     u.ID,
-		ClientID:        "cli-validator:layout",
-		Commands:        envelopes,
-		ArtifactViewers: layout.DirectArtifactViewerAdapter(true),
+		Owner:                   owner,
+		PrincipalID:             u.ID,
+		ClientID:                "cli-validator:layout",
+		Commands:                envelopes,
+		CanCloseArtifactViewers: true,
 	})
 	require.NoError(t, err)
 	require.Len(t, resp.GetResults(), len(cmds))

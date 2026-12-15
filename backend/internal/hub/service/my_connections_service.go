@@ -196,7 +196,7 @@ func (s *UserService) DisconnectApp(ctx context.Context, req *leapmuxv1.Disconne
 	// ONE batched eviction, exactly as RevokeApp runs its cascade's effects.
 	s.lifecycle.BearerRevokedBatch(auth.BearerKindAPI, ids)
 	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
-		AccountDomains: syncbus.AccountDomainCredentials,
+		AccountDomains: syncbus.AccountDomainApps | syncbus.AccountDomainCredentials,
 	})
 	return &leapmuxv1.DisconnectAppResponse{RevokedCredentialCount: revoked}, nil
 }
@@ -225,7 +225,7 @@ func (s *UserService) RevokeMyAPIToken(ctx context.Context, req *leapmuxv1.Revok
 	}
 	s.lifecycle.BearerRevoked(auth.BearerKindAPI, req.GetId())
 	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
-		AccountDomains: syncbus.AccountDomainCredentials,
+		AccountDomains: syncbus.AccountDomainApps | syncbus.AccountDomainCredentials,
 	})
 	return &leapmuxv1.RevokeMyAPITokenResponse{}, nil
 }

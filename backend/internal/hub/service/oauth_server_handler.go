@@ -34,6 +34,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/ratelimit"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -139,6 +140,7 @@ type OAuthServerDeps struct {
 	// DeviceAuthorizations holds short-lived RFC 8628 device grants in memory.
 	// Nil defaults to a fresh MemoryDeviceAuthorizationStore.
 	DeviceAuthorizations DeviceAuthorizationStore
+	Broadcaster          syncbus.SyncBroadcaster
 }
 
 // OAuthServerHandler implements /oauth/* and the two metadata documents. It
@@ -151,6 +153,7 @@ type OAuthServerHandler struct {
 	soloUser      *auth.UserInfo
 	soloGate      *auth.SoloGate
 	lifecycle     *auth.CredentialLifecycleEffects
+	broadcaster   syncbus.SyncBroadcaster
 	hubURL        func() string
 	notices       *CredentialNotices
 	// servingCtx is the hub's lifetime, canceled just before the store
@@ -197,6 +200,7 @@ func NewOAuthServerHandler(deps OAuthServerDeps) *OAuthServerHandler {
 		soloUser:      deps.SoloUser,
 		soloGate:      deps.SoloGate,
 		lifecycle:     deps.Lifecycle,
+		broadcaster:   deps.Broadcaster,
 		hubURL:        deps.HubURL,
 		notices:       deps.Notices,
 		set:           deps.Settings,

@@ -1112,7 +1112,7 @@ func TestReplayIncludesBackgroundTasksSnapshot(t *testing.T) {
 	}))
 
 	// Watch the root in FULL mode: this triggers replayAgentCatchUp, which must
-	// emit a BackgroundTasksChanged event alongside the message/todo legs.
+	// emit a BackgroundTasksChanged event alongside the message and todo replays.
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
 		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "root-1", ReplayId: 1}},
 	}, w)

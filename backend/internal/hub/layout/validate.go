@@ -14,6 +14,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/util/validate"
 )
 
 // MaxGridDimension caps grid rows and columns.
@@ -21,7 +22,6 @@ const MaxGridDimension uint32 = 20
 
 const (
 	ratioTolerance = 1e-9
-	maxClientIDLen = 255
 	maxIdemKeyLen  = 255
 )
 
@@ -162,20 +162,76 @@ func IsOrdinaryTab(tab store.LayoutTab) bool {
 	return tab.NativeRootAgentID == ""
 }
 
-// IsNativeTab reports whether tab is a native subagent transcript view.
-func IsNativeTab(tab store.LayoutTab) bool {
-	return tab.NativeRootAgentID != ""
-}
-
 // CanParentTab reports whether tab is an ordinary tab whose type may own children.
 func CanParentTab(tab store.LayoutTab) bool {
 	return IsOrdinaryTab(tab) && CanParentTabType(tab.TabType)
 }
 
+type tabPresentationFields struct {
+	displayMode      *leapmuxv1.TabDisplayMode
+	fileViewMode     *leapmuxv1.TabFileViewMode
+	fileDiffBase     *string
+	artifactViewMode *leapmuxv1.TabArtifactViewMode
+}
+
+// normalizeTabPresentation applies optional proto presentation overrides onto
+// base and validates every enum ordinal and string boundary.
+func normalizeTabPresentation(
+	base tabPresentationFields,
+	displayMode *leapmuxv1.TabDisplayMode,
+	fileViewMode *leapmuxv1.TabFileViewMode,
+	fileDiffBase *string,
+	artifactViewMode *leapmuxv1.TabArtifactViewMode,
+) (tabPresentationFields, error) {
+	out := base
+	if displayMode != nil {
+		v := *displayMode
+		if v == leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED {
+			out.displayMode = nil
+		} else if v < leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_RENDER || v > leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SPLIT {
+			return tabPresentationFields{}, errors.New("invalid display_mode")
+		} else {
+			out.displayMode = &v
+		}
+	}
+	if fileViewMode != nil {
+		v := *fileViewMode
+		if v == leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED {
+			out.fileViewMode = nil
+		} else if v < leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_WORKING || v > leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF {
+			return tabPresentationFields{}, errors.New("invalid file_view_mode")
+		} else {
+			out.fileViewMode = &v
+		}
+	}
+	if artifactViewMode != nil {
+		v := *artifactViewMode
+		if v == leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_UNSPECIFIED {
+			out.artifactViewMode = nil
+		} else if v < leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_PREVIEW || v > leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_COMPARE {
+			return tabPresentationFields{}, errors.New("invalid artifact_view_mode")
+		} else {
+			out.artifactViewMode = &v
+		}
+	}
+	if fileDiffBase != nil {
+		v := *fileDiffBase
+		if strings.ContainsRune(v, '\x00') {
+			return tabPresentationFields{}, errors.New("invalid file_diff_base")
+		}
+		if v == "" {
+			out.fileDiffBase = nil
+		} else {
+			out.fileDiffBase = &v
+		}
+	}
+	return out, nil
+}
+
 // ValidateClientID checks ExecuteLayoutCommandsRequest.client_id boundaries.
 func ValidateClientID(clientID string) error {
-	if len(clientID) > maxClientIDLen || strings.ContainsRune(clientID, '\x00') || !utf8.ValidString(clientID) {
-		return fmt.Errorf("%w: client_id must be valid UTF-8, <= %d bytes, and contain no NUL", ErrInvalidArgument, maxClientIDLen)
+	if err := validate.SyncClientID(clientID); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 	}
 	return nil
 }

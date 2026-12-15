@@ -18,6 +18,7 @@ import { isTabOnScreen } from '~/hooks/watchPlan'
 import { notifyOs } from '~/lib/osNotification'
 import { migrateErrorHintFromForResolvedRepo, upsertRepoGitFromProtoStatus } from '~/stores/repoGit'
 import { tabKey } from '~/stores/tab.helpers'
+import { recordTabAttentionEvent } from '~/stores/tabMetadata.store'
 
 /**
  * The metadata half of a terminal TAB's exit, in one place.
@@ -184,11 +185,21 @@ function terminalBadgeTabId(terminalId: string, deps: TerminalBadgeDeps): string
 }
 
 /**
- * Legacy no-op export: bell attention is now owned by Worker-authoritative
- * `tab_attention` on Option 1b.
+ * Terminal bell from Option 1b `TerminalSignalEvent`: placed terminals receive
+ * unread badges from Worker-authoritative `tab_attention`, while detached Quake
+ * terminals have no placed tab on the Worker and therefore badge their owning
+ * tab here when the Quake panel is off screen.
  */
-export function handleTerminalBell(_terminalId: string, _deps: TerminalBadgeDeps): void {
-  // Worker-authoritative `tab_attention` drives terminal bell badges.
+export function handleTerminalBell(terminalId: string, deps: TerminalBadgeDeps): void {
+  const ownerTabId = deps.detachedOwnerOf?.(terminalId)
+  if (!ownerTabId)
+    return
+  if (isWorkspaceActiveTerminal(terminalId, deps.selection, deps.getActiveWorkspaceId, deps.view, deps.isDetachedOnScreen, deps.isTileCoveredByDraft))
+    return
+  recordTabAttentionEvent(deps.metadata, ownerTabId, {
+    kind: 'activity',
+    at: Date.now(),
+  })
 }
 
 /**
@@ -196,7 +207,8 @@ export function handleTerminalBell(_terminalId: string, _deps: TerminalBadgeDeps
  * notification when the terminal is not on screen. A click on the OS
  * notification reveals the tab that stands for the terminal, resolved at click
  * time so a quake terminal's directory may have another tab by then.
- * Attention badges come from Worker-authoritative `tab_attention`.
+ * Placed terminal badges come from Worker-authoritative `tab_attention`;
+ * detached Quake terminals badge their owning tab locally here.
  */
 export function handleTerminalNotification(
   terminalId: string,
@@ -206,6 +218,13 @@ export function handleTerminalNotification(
   // Skip the desktop notification when the user is already looking at this tab.
   if (isWorkspaceActiveTerminal(terminalId, deps.selection, deps.getActiveWorkspaceId, deps.view, deps.isDetachedOnScreen, deps.isTileCoveredByDraft))
     return
+  const ownerTabId = deps.detachedOwnerOf?.(terminalId)
+  if (ownerTabId) {
+    recordTabAttentionEvent(deps.metadata, ownerTabId, {
+      kind: 'activity',
+      at: Date.now(),
+    })
+  }
   const title = value.title || 'Terminal'
   const body = value.body || ''
   const reveal = deps.revealTabById

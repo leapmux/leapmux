@@ -386,7 +386,7 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		return svc.resumeControlResponseFinalization(bgCtx(), answer)
 	}
 
-	svc.broadcastControlResponseState(dbAgent, requestID, claimToken)
+	svc.publishAgentControls(bgCtx(), dbAgent.ID)
 	if err := svc.deliverControlOperation(deliveryID, func() error {
 		return svc.executeControlResponse(agentID, dbAgent, plan)
 	}); err != nil {

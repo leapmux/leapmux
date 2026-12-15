@@ -141,7 +141,11 @@ func (p *PresenceTracker) Heartbeat(owner userid.UserID, workspaceID, clientID s
 	row[clientID] = &presenceEntry{clientID: clientID, receivedAt: now}
 	active = u.activeLocked(workspaceID)
 	if active != u.lastActive[workspaceID] {
-		u.lastActive[workspaceID] = active
+		if active == "" {
+			delete(u.lastActive, workspaceID)
+		} else {
+			u.lastActive[workspaceID] = active
+		}
 		changed = true
 	}
 	p.mu.Unlock()
@@ -220,16 +224,18 @@ func (p *PresenceTracker) OnDisconnect(owner userid.UserID, clientID string) {
 		return
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed {
+		p.mu.Unlock()
 		return
 	}
 	u := p.users[owner.String()]
 	if u == nil {
+		p.mu.Unlock()
 		return
 	}
 	u.connCounts[clientID]--
 	if u.connCounts[clientID] > 0 {
+		p.mu.Unlock()
 		return
 	}
 	delete(u.connCounts, clientID)
@@ -243,7 +249,6 @@ func (p *PresenceTracker) OnDisconnect(owner userid.UserID, clientID string) {
 		nowMS := p.now().UnixMilli()
 		p.mu.Unlock()
 		p.publishChanges(owner, changes, nowMS)
-		p.mu.Lock()
 		return
 	}
 	u.clearGen[clientID]++
@@ -251,6 +256,7 @@ func (p *PresenceTracker) OnDisconnect(owner userid.UserID, clientID string) {
 	u.clearTimers[clientID] = time.AfterFunc(p.clearGrace, func() {
 		p.processClear(owner, clientID, gen)
 	})
+	p.mu.Unlock()
 }
 
 func (p *PresenceTracker) processClear(owner userid.UserID, clientID string, expectedGen uint64) {
@@ -282,27 +288,6 @@ func (p *PresenceTracker) processClear(owner userid.UserID, clientID string, exp
 	p.publishChanges(owner, changes, nowMS)
 }
 
-// RemoveClient immediately drops every presence entry for (owner, clientID)
-// and publishes any workspace leader transitions.
-func (p *PresenceTracker) RemoveClient(owner userid.UserID, clientID string) map[string]string {
-	if owner.IsZero() || clientID == "" {
-		return nil
-	}
-	p.mu.Lock()
-	u := p.users[owner.String()]
-	if u == nil {
-		p.mu.Unlock()
-		return nil
-	}
-	changes := p.removeClientLocked(u, clientID)
-	p.maybeDeleteUserLocked(owner)
-	nowMS := p.now().UnixMilli()
-	p.mu.Unlock()
-
-	p.publishChanges(owner, changes, nowMS)
-	return changes
-}
-
 func (p *PresenceTracker) removeClientLocked(u *userPresence, clientID string) map[string]string {
 	var changes map[string]string
 	for wsID, row := range u.rows {
@@ -329,8 +314,9 @@ func (p *PresenceTracker) removeClientLocked(u *userPresence, clientID string) m
 	return changes
 }
 
-// SweepInactive drops presence entries older than cutoff across all users and
-// publishes any resulting leader changes.
+// SweepInactive drops presence entries older than cutoff for clients without
+// an active WebSocket subscription and publishes any resulting leader changes.
+// Connected subscribers keep their presence for the lifetime of the stream.
 func (p *PresenceTracker) SweepInactive(cutoff time.Time) {
 	type userChanges struct {
 		owner   userid.UserID
@@ -344,7 +330,7 @@ func (p *PresenceTracker) SweepInactive(cutoff time.Time) {
 		var changes map[string]string
 		for wsID, row := range u.rows {
 			for clientID, entry := range row {
-				if entry.receivedAt.Before(cutoff) {
+				if u.connCounts[clientID] == 0 && entry.receivedAt.Before(cutoff) {
 					delete(row, clientID)
 				}
 			}
@@ -353,6 +339,9 @@ func (p *PresenceTracker) SweepInactive(cutoff time.Time) {
 			}
 			active := u.activeLocked(wsID)
 			if active == u.lastActive[wsID] {
+				if active == "" {
+					delete(u.lastActive, wsID)
+				}
 				continue
 			}
 			if active == "" {

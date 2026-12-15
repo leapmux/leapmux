@@ -70,15 +70,12 @@ export {
 
 export {
   buildCloseTabsCommand,
-  buildDetachChildrenReparents,
   canNotifyOnTabCompletion,
-  canParentTabRecord,
   canSetTabParent,
   directOrdinaryChildren,
   ordinaryTabRecord,
   planTabClose,
   type TabCloseTopology,
-  tabIdent,
   tabParentEligibility,
   tabWorkspaceClaims,
   tabWorkspaces,

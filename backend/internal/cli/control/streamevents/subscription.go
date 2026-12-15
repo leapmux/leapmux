@@ -48,8 +48,7 @@ type Subscription struct {
 
 	// onAgent / onTerminal are user callbacks invoked for every
 	// AgentEvent / TerminalEvent the Transport delivers, except a message
-	// that repeats a seen seq, and a notification-class terminal frame
-	// without WithTerminalNotifications. They run on the Transport's frame
+	// that repeats a seen seq. They run on the Transport's frame
 	// goroutine; long-running work should dispatch to a separate goroutine
 	// to avoid back-pressuring the stream.
 	onAgent    func(*leapmuxv1.AgentEvent)

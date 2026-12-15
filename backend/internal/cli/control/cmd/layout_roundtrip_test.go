@@ -87,6 +87,7 @@ func TestBuildRewriteLayoutCommand_WritesGridCellCoordinates(t *testing.T) {
 }
 
 func TestBuildRewriteLayoutCommand_ResetsRatiosForANewGridShape(t *testing.T) {
+	t.Parallel()
 	b := newStateBuilder().workspace("workspace", "root").gridNode("root", "", "")
 	grid := b.nodeRecord("root")
 	grid.GridRows, grid.GridCols = 2, 2

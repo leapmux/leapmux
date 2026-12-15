@@ -431,7 +431,9 @@ func runFileSet(inv *cli.Invocation) (any, error) {
 		base := stringFlag(inv, "diff-base")
 		pres.FileDiffBase = &base
 	}
-	if err := lc.submitCommands(cmdSetTabPresentation(pres)); err != nil {
+	if err := lc.submitCommands(&leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_SetTabPresentation{SetTabPresentation: pres},
+	}); err != nil {
 		return nil, err
 	}
 	return struct {

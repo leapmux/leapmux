@@ -143,9 +143,9 @@ type PrivateTransport interface {
 //     socket.
 //
 // Both flows decode the same `WatchEventsResponse` payload off the
-// wire. Its callers -- `agent messages --follow`, `agent wait`, `agent send
-// --wait` and `events` -- write their reconnect logic against this
-// interface, so one implementation serves both modes.
+// wire. Its callers -- `agent messages --follow`, `agent wait`, and `agent send
+// --wait` -- write their reconnect logic against this interface, so one
+// implementation serves both modes.
 type Transport interface {
 	// OpenWatchEvents starts a WatchEvents subscription with the
 	// given request. onFrame is called once per delivered
@@ -193,12 +193,25 @@ func NewChannelTransport(ch channelLike, logger *slog.Logger) *ChannelTransport 
 
 type channelHandle struct {
 	*endReason
-	ch        channelLike
-	reqID     uint64
-	ctx       context.Context
-	cancel    context.CancelFunc
-	done      <-chan struct{}
-	cancelled atomic.Bool
+	ch         channelLike
+	reqID      uint64
+	ctx        context.Context
+	cancel     context.CancelFunc
+	done       <-chan struct{}
+	cancelled  atomic.Bool
+	cancelSent atomic.Bool
+}
+
+func (h *channelHandle) sendCancelStream() {
+	if h.cancelSent.Swap(true) {
+		return
+	}
+	// Detach from the stream ctx so a Done-raced cancel still reaches the worker.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), 5*time.Second)
+	defer cancel()
+	if err := h.ch.CancelStream(ctx, h.reqID); err != nil {
+		slog.Debug("channelHandle: CancelStream failed", "error", err)
+	}
 }
 
 func (h *channelHandle) Update(req *leapmuxv1.WatchEventsRequest) error {
@@ -227,12 +240,7 @@ func (h *channelHandle) Cancel() {
 	// concurrent Update fails immediately and teardown does not wait for
 	// CancelStream's round trip.
 	h.cancel()
-	// Detach from the stream ctx so a Done-raced cancel still reaches the worker.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), 5*time.Second)
-	defer cancel()
-	if err := h.ch.CancelStream(ctx, h.reqID); err != nil {
-		slog.Debug("channelHandle.Cancel: CancelStream failed", "error", err)
-	}
+	h.sendCancelStream()
 }
 
 func (h *channelHandle) Done() <-chan struct{} { return h.done }
@@ -288,10 +296,14 @@ func (t *ChannelTransport) OpenWatchEvents(parentCtx context.Context, req *leapm
 		return nil, err
 	}
 	done := make(chan struct{})
+	handle := &channelHandle{endReason: reason, ch: t.channel, reqID: reqID, ctx: ctx, cancel: cancel, done: done}
 	go func() {
 		defer close(done)
 		select {
 		case <-ctx.Done():
+			if parentCtx.Err() != nil {
+				handle.sendCancelStream()
+			}
 		case <-t.channel.Context().Done():
 			reason.record(fmt.Errorf("%w: %w", errChannelClosed, context.Cause(t.channel.Context())))
 		case resp := <-respCh:
@@ -305,7 +317,7 @@ func (t *ChannelTransport) OpenWatchEvents(parentCtx context.Context, req *leapm
 		t.channel.UnregisterPending(reqID)
 		cancel()
 	}()
-	return &channelHandle{endReason: reason, ch: t.channel, reqID: reqID, ctx: ctx, cancel: cancel, done: done}, nil
+	return handle, nil
 }
 
 // OpenWorkerPrivateEvents implements PrivateTransport over an E2EE channel.
@@ -357,10 +369,14 @@ func (t *ChannelTransport) OpenWorkerPrivateEvents(parentCtx context.Context, re
 		return nil, err
 	}
 	done := make(chan struct{})
+	handle := &channelHandle{endReason: reason, ch: t.channel, reqID: reqID, ctx: ctx, cancel: cancel, done: done}
 	go func() {
 		defer close(done)
 		select {
 		case <-ctx.Done():
+			if parentCtx.Err() != nil {
+				handle.sendCancelStream()
+			}
 		case <-t.channel.Context().Done():
 			reason.record(fmt.Errorf("%w: %w", errChannelClosed, context.Cause(t.channel.Context())))
 		case resp := <-respCh:
@@ -374,7 +390,7 @@ func (t *ChannelTransport) OpenWorkerPrivateEvents(parentCtx context.Context, re
 		t.channel.UnregisterPending(reqID)
 		cancel()
 	}()
-	return &channelHandle{endReason: reason, ch: t.channel, reqID: reqID, ctx: ctx, cancel: cancel, done: done}, nil
+	return handle, nil
 }
 
 // errChannelClosed is the end reason of a subscription whose E2EE channel

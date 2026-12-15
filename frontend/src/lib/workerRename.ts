@@ -1,8 +1,7 @@
-import type { WorkerMetaSyncRegistry } from '~/lib/workerPrivateEvents'
-import { untrack } from 'solid-js'
+import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import { storageAccountId } from '~/lib/browserStorage'
 import { cleanName } from '~/lib/validate'
-import { workerMetaSync } from '~/lib/workerPrivateEvents'
+import { workerMetaSync } from '~/lib/workerMetaSync'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 
 export interface SyncRemoteWorkerNameOptions {
@@ -17,9 +16,10 @@ export interface SyncRemoteWorkerNameOptions {
 
 /**
  * Persist a Worker rename via the per-Worker `worker-meta` `SyncEngine` when
- * online: applies a 0 ms optimistic rename to `workerInfoStore`, suppresses
- * stale Option 1b `WorkerIdentityState` echoes until `ackedClientSeq` catches
- * up, and rolls back automatically on rejection or transport failure.
+ * online: `workerInfoStore` overlays the pending name at 0 ms, stale Option 1b
+ * `WorkerIdentityState` echoes stay masked until `ackedClientSeq` catches up,
+ * `workerInfoStore` / IndexedDB persists on commit, and rejections drop the
+ * overlay automatically with no manual rollback.
  */
 export async function syncRemoteWorkerName(opts: SyncRemoteWorkerNameOptions): Promise<string> {
   const cleaned = cleanName(opts.name)
@@ -31,33 +31,19 @@ export async function syncRemoteWorkerName(opts: SyncRemoteWorkerNameOptions): P
 
   if (!opts.online) {
     if (stillLive())
-      workerInfoStore.applyRenamed(opts.workerId, cleaned)
+      workerInfoStore.applyIdentity(opts.workerId, cleaned)
     return cleaned
   }
 
   const metaSync = opts.metaSync ?? workerMetaSync
   const engine = metaSync.engineFor(opts.workerId)
-  const previousName = untrack(() => workerInfoStore.getName(opts.workerId))
-  const appliedOptimistically = stillLive()
-
-  const commitPromise = engine.commit({ kind: 'renameWorker', name: cleaned })
-  if (appliedOptimistically)
-    workerInfoStore.applyRenamed(opts.workerId, cleaned)
-
-  const outcome = await commitPromise
+  const outcome = await engine.commit({ kind: 'renameWorker', name: cleaned })
   if (outcome.kind === 'committed') {
     const finalName = outcome.value || cleaned
-    if (stillLive() && finalName !== cleaned && metaSync.speculativeWorkerName(opts.workerId) === cleaned)
-      workerInfoStore.applyRenamed(opts.workerId, finalName)
+    if (stillSameAccount())
+      workerInfoStore.applyIdentity(opts.workerId, finalName)
     return finalName
   }
 
-  if (appliedOptimistically && stillSameAccount()) {
-    const rollbackName = metaSync.speculativeWorkerName(opts.workerId) ?? previousName
-    if (rollbackName)
-      workerInfoStore.applyRenamed(opts.workerId, rollbackName)
-    else
-      workerInfoStore.removeName(opts.workerId)
-  }
   throw outcome.reason ?? new Error('Failed to rename worker')
 }

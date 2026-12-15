@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { GoldenKey } from '~/test-support/accountSchema'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { render, waitFor } from '@solidjs/testing-library'
 import { createEffect, createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -2348,5 +2349,19 @@ describe('PreferencesContext — SyncEngine prefs lane and pushed user settings'
       ],
     })
     expect(ctx.get().dual.turnEndSound.account()).toBe('none')
+  })
+
+  it('retries transient unavailable errors once on resetUserSetting instead of classifying every RPC error as rejected', async () => {
+    resetUserSetting
+      .mockRejectedValueOnce(new ConnectError('temporary outage', Code.Unavailable))
+      .mockResolvedValueOnce({
+        value: settingValue('diff_view', '"unified"', false),
+      })
+    const ctx = captureContext()
+    await flushMicrotasks()
+
+    await ctx.get().dual.diffView.reset()
+    expect(resetUserSetting).toHaveBeenCalledTimes(2)
+    expect(ctx.get().dual.diffView.account()).toBe('unified')
   })
 })

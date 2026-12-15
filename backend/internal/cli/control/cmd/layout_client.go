@@ -302,12 +302,6 @@ func (lc *layoutCall) executeEnvelopes(envelopes []*leapmuxv1.LayoutCommandEnvel
 	return &resp, nil
 }
 
-// executeCommands wraps cmds in idempotent envelopes and submits them in one
-// LayoutService.ExecuteLayoutCommands RPC.
-func (lc *layoutCall) executeCommands(cmds ...*leapmuxv1.LayoutCommand) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
-	return lc.executeEnvelopes(lc.wrapCommands(cmds))
-}
-
 // submitCommands executes cmds and returns nil when every command commits, or a
 // cli.CodeConflict error on the first rejection.
 func (lc *layoutCall) submitCommands(cmds ...*leapmuxv1.LayoutCommand) error {
@@ -351,7 +345,7 @@ func (lc *layoutCall) submitCloseCommand(cmd *leapmuxv1.LayoutCommand, closedTab
 			return nil, err
 		}
 		res := resp.GetResults()[0]
-		if res.GetIdempotencyKey() != "" && res.GetIdempotencyKey() != expectedKey {
+		if res.GetIdempotencyKey() != expectedKey {
 			return nil, errors.New("the Hub did not acknowledge the submitted command key")
 		}
 		return res, nil

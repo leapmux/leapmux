@@ -1,4 +1,5 @@
 import type { Projection } from '~/lib/layout'
+import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
@@ -76,6 +77,7 @@ export function createTestTabStores(
    * overrides apply).
    */
   isWorkspaceMutatable?: (workspaceId: string) => boolean,
+  metaSync?: WorkerMetaSyncRegistry,
 ): TestTabStores {
   const { state, projection } = projectionMemo()
   const metadata = createTabMetadataStore()
@@ -90,6 +92,9 @@ export function createTestTabStores(
       : {}),
     ...(isWorkspaceMutatable !== undefined
       ? { isWorkspaceMutatable }
+      : {}),
+    ...(metaSync !== undefined
+      ? { metaSync }
       : {}),
   })
   const selection = createTabSelectionStore(view, metadata)

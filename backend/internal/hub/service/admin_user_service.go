@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/hub/usernames"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/util/validate"
@@ -41,7 +42,8 @@ type AdminUserService struct {
 	// the workers a user deletion tears down.
 	workerEffects *WorkerDeregisterEffects
 	// notices owns detached issuance mail and its shutdown join.
-	notices *CredentialNotices
+	notices     *CredentialNotices
+	broadcaster syncbus.SyncBroadcaster
 
 	// The clock this service reads. It mints an API token pair exactly as
 	// OAuthServerHandler.issueAPIToken does, and it requires the same elevation
@@ -63,7 +65,8 @@ type AdminUserServiceDeps struct {
 	// WorkerEffects runs the out-of-database half of a deregistration.
 	WorkerEffects *WorkerDeregisterEffects
 	// Notices owns detached issuance mail and its shutdown join. Required.
-	Notices *CredentialNotices
+	Notices     *CredentialNotices
+	Broadcaster syncbus.SyncBroadcaster
 }
 
 func NewAdminUserService(deps AdminUserServiceDeps) *AdminUserService {
@@ -77,6 +80,7 @@ func NewAdminUserService(deps AdminUserServiceDeps) *AdminUserService {
 		lifecycle:     deps.Lifecycle,
 		workerEffects: deps.WorkerEffects,
 		notices:       deps.Notices,
+		broadcaster:   deps.Broadcaster,
 	}
 }
 
@@ -1131,6 +1135,9 @@ func (s *AdminUserService) IssueAPIToken(ctx context.Context, req *leapmuxv1.Iss
 		InstallationName: installationName,
 		Scopes:           granted.SortedTokens(),
 		IssuedByAdmin:    issuedByAnotherPerson(actor, user),
+	})
+	publishSync(s.broadcaster, owner, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainCredentials | syncbus.AccountDomainApps,
 	})
 	// The secrets cross the wire exactly once; they cannot be retrieved. The
 	// client id and the granted scopes state what the hub DECIDED, not what

@@ -2,7 +2,7 @@ import type { Component } from 'solid-js'
 import type { StatusMessage } from '~/components/common/StatusLine'
 import type { MyAPIToken } from '~/generated/proto/leapmux/v1/user_pb'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createMemo, createSignal, For, onMount, Show } from 'solid-js'
 import { userClient } from '~/api/clients'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
@@ -13,7 +13,7 @@ import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { storageAccountId } from '~/lib/browserStorage'
 import { formatErrorMessage } from '~/lib/errors'
 import { fetchAllPages } from '~/lib/fetchAllPages'
-import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import * as styles from './credentialList.css'
 
 /**
@@ -119,12 +119,11 @@ export const AccountConnectedApps: Component = () => {
     void refresh()
   })
 
-  onCleanup(subscribeAccountStateChanged([AccountStateDomain.APPS], (event) => {
-    const accountKey = auth?.storageAccount?.() ?? storageAccountId()
-    if (!accountKey || event.accountKey !== accountKey)
-      return
-    void refresh()
-  }))
+  useAccountStateChanged(
+    [AccountStateDomain.APPS, AccountStateDomain.CREDENTIALS],
+    () => auth?.storageAccount?.() ?? storageAccountId(),
+    () => { void refresh() },
+  )
 
   /**
    * End the account's whole authorization of one app.

@@ -22,6 +22,22 @@ import (
 // userControlsBrowserMessage is the refusal of a delegated close under user control.
 const userControlsBrowserMessage = "the user controls this browser tab"
 
+func committedLayoutCommandsResponse(body []byte, rev uint64) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
+	var req leapmuxv1.ExecuteLayoutCommandsRequest
+	if err := proto.Unmarshal(body, &req); err != nil {
+		return nil, err
+	}
+	results := make([]*leapmuxv1.LayoutCommandResult, len(req.GetCommands()))
+	for i, env := range req.GetCommands() {
+		results[i] = &leapmuxv1.LayoutCommandResult{
+			ClientSeq:      env.GetClientSeq(),
+			IdempotencyKey: env.GetIdempotencyKey(),
+			Outcome:        &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: rev}},
+		}
+	}
+	return &leapmuxv1.ExecuteLayoutCommandsResponse{Rev: rev, Results: results}, nil
+}
+
 // browserCloseRefusingWorker answers both close inspections as the Worker
 // does for an agent trying to close a user-controlled Browser tab. It returns FailedPrecondition for
 // any request that includes a BROWSER tab, and a clean inspection otherwise. It
@@ -112,7 +128,7 @@ func TestTabClose_StopsBeforeTheTombstoneWhenTheWorkerRefusesABrowserClose(t *te
 				mu.Lock()
 				submitCount++
 				mu.Unlock()
-				return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}}}}}, nil
+				return committedLayoutCommandsResponse(body, 1)
 			default:
 				return &leapmuxv1.ListTabsResponse{Tabs: []*leapmuxv1.WorkspaceTab{row}}, nil
 			}
@@ -525,7 +541,7 @@ func TestBulkCloses_DoNotTreatGitReadDenialAsFatalBrowserRefusal(t *testing.T) {
 				case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
 					return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
 				case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
-					return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}}}}}, nil
+					return committedLayoutCommandsResponse(body, 1)
 				default:
 					return &leapmuxv1.ListTabsResponse{Tabs: rows}, nil
 				}

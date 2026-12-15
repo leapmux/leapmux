@@ -602,6 +602,7 @@ func TestValidateSplitRatiosLength_RejectsMismatch(t *testing.T) {
 // count includes only direct children of the split node, not nested
 // grandchildren.
 func TestValidateSplitRatiosLength_CountsOnlyDirectChildren(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "T").
 		splitNode("T", "", "").
@@ -663,6 +664,7 @@ func TestValidateGridRatiosShape_RejectsColMismatch(t *testing.T) {
 // and every live tab repoints to the root (since firstLeaf == root when the
 // target is a bare leaf). This is the "reset to a blank workspace" path.
 func TestBuildRewriteLayoutCommand_LeafTarget(t *testing.T) {
+	t.Parallel()
 	b := newStateBuilder().
 		workspace("ws-1", "R").
 		splitNode("R", "", "").
@@ -702,6 +704,7 @@ func TestBuildRewriteLayoutCommand_LeafTarget(t *testing.T) {
 // sibling positions, and every live tab repoints to firstLeaf -- the
 // depth-first first leaf, which is the first synthesized child (not the root).
 func TestBuildRewriteLayoutCommand_SplitTarget(t *testing.T) {
+	t.Parallel()
 	b := newStateBuilder().
 		workspace("ws-1", "R").
 		leafNode("R", "", "").
@@ -739,6 +742,7 @@ func TestBuildRewriteLayoutCommand_SplitTarget(t *testing.T) {
 // TestBuildRewriteLayoutCommand_RejectsMissingRoot covers the degenerate case
 // where the resolved workspace has no root node yet.
 func TestBuildRewriteLayoutCommand_RejectsMissingRoot(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().workspace("ws-1", "").indexed()
 	bs := &LayoutBootstrap{State: state, Rev: 1, ClientID: "test-cli:layout"}
 	code, msg := captureEmit(t, func() error {
@@ -753,6 +757,7 @@ func TestBuildRewriteLayoutCommand_RejectsMissingRoot(t *testing.T) {
 // tab placements are emitted only for tabs in the replaced workspace subtree
 // and never touch tabs belonging to another workspace.
 func TestBuildRewriteLayoutCommand_OnlyRemapsTabsInTargetWorkspace(t *testing.T) {
+	t.Parallel()
 	b := newStateBuilder().
 		workspace("ws-1", "R").
 		leafNode("R", "", "").

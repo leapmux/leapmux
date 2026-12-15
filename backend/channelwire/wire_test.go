@@ -775,6 +775,7 @@ func TestUserEventsURL_RoundTripsThroughTheHubReader(t *testing.T) {
 }
 
 func TestValidateUserEventsClientID(t *testing.T) {
+	t.Parallel()
 	require.NoError(t, ValidateUserEventsClientID(""))
 	require.NoError(t, ValidateUserEventsClientID("tab-123"))
 	require.NoError(t, ValidateUserEventsClientID(strings.Repeat("a", MaxUserEventsClientIDBytes)))

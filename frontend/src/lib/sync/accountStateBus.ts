@@ -1,5 +1,9 @@
 import type { SettingValue } from '~/generated/proto/leapmux/v1/settings_pb'
 import type { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { onCleanup } from 'solid-js'
+import { createLogger } from '~/lib/logger'
+
+const log = createLogger('accountStateBus')
 
 export interface UserSettingsPushEvent {
   readonly accountKey: string
@@ -23,8 +27,13 @@ const accountStateListeners = new Set<AccountStateListener>()
  * subscribers without introducing circular imports between AppShell and context/.
  */
 export function emitUserSettingsPush(event: UserSettingsPushEvent): void {
-  for (const listener of userSettingsListeners) {
-    listener(event)
+  for (const listener of [...userSettingsListeners]) {
+    try {
+      listener(event)
+    }
+    catch (err) {
+      log.warn('user settings push listener threw', { err })
+    }
   }
 }
 
@@ -40,8 +49,13 @@ export function subscribeUserSettingsPush(listener: UserSettingsListener): () =>
  * APPS, ADMIN_SETTINGS) to mounted AuthContext / settings panels / admin store.
  */
 export function emitAccountStateChanged(event: AccountStateChangedEvent): void {
-  for (const listener of accountStateListeners) {
-    listener(event)
+  for (const listener of [...accountStateListeners]) {
+    try {
+      listener(event)
+    }
+    catch (err) {
+      log.warn('account state listener threw', { domain: event.domain, err })
+    }
   }
 }
 
@@ -59,6 +73,24 @@ export function subscribeAccountStateChanged(
   return () => {
     accountStateListeners.delete(wrapped)
   }
+}
+
+/**
+ * Subscribe to `AccountStateChanged` for the current Solid owner, invoking
+ * `listener` only when `event.accountKey` matches the active account returned
+ * by `getAccountKey`.
+ */
+export function useAccountStateChanged(
+  domains: readonly AccountStateDomain[],
+  getAccountKey: () => string | null | undefined,
+  listener: AccountStateListener,
+): void {
+  onCleanup(subscribeAccountStateChanged(domains, (event) => {
+    const accountKey = getAccountKey()
+    if (!accountKey || event.accountKey !== accountKey)
+      return
+    listener(event)
+  }))
 }
 
 /**

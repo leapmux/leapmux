@@ -105,7 +105,7 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 			tileID, len(tabsAffected))
 	}
 
-	topology := freezeTabClose(lc.bs.State, tabsAffected, true)
+	topology := freezeTabClose(lc.bs.State, tabsAffected)
 
 	var review bulkTabCloseReview
 	if policy != withTabsMove {
@@ -120,31 +120,19 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 	keepRoot := tileID == enclosingRootID
 	migrateTo := ""
 	heirID := ""
-	switch {
-	case recursive:
-		if policy == withTabsMove && len(tabsAffected) > 0 {
-			if keepRoot {
-				migrateTo = tileID
-				heirID = tileID
-			} else {
-				migrateTo = findHeirTileID(lc.bs.State, tileID, enclosingRootID)
-				if migrateTo == "" {
-					return nil, cli.Usagef("no heir tile available for the tabs on %s; pass --with-tabs=close instead", tileID)
-				}
-				heirID = migrateTo
-				if sibID, destID, collapses := findInverseSplitCollapse(lc.bs.State, tileID); collapses && heirID == sibID {
-					heirID = destID
-				}
+	if policy == withTabsMove && len(tabsAffected) > 0 {
+		if recursive && keepRoot {
+			migrateTo = tileID
+			heirID = tileID
+		} else {
+			migrateTo = findHeirTileID(lc.bs.State, tileID, enclosingRootID)
+			if migrateTo == "" {
+				return nil, cli.Usagef("no heir tile available for the tabs on %s; pass --with-tabs=close instead", tileID)
 			}
-		}
-	case policy == withTabsMove && len(tabsAffected) > 0:
-		migrateTo = findHeirTileID(lc.bs.State, tileID, enclosingRootID)
-		if migrateTo == "" {
-			return nil, cli.Usagef("no heir tile available for tabs on %s; pass --with-tabs=close instead", tileID)
-		}
-		heirID = migrateTo
-		if sibID, destID, collapses := findInverseSplitCollapse(lc.bs.State, tileID); collapses && heirID == sibID {
-			heirID = destID
+			heirID = migrateTo
+			if sibID, destID, collapses := findInverseSplitCollapse(lc.bs.State, tileID); collapses && heirID == sibID {
+				heirID = destID
+			}
 		}
 	}
 
@@ -348,7 +336,7 @@ func runTileRemoveGrid(inv *cli.Invocation) (any, error) {
 			gridID, len(tabsInSub))
 	}
 
-	topology := freezeTabClose(lc.bs.State, tabsInSub, true)
+	topology := freezeTabClose(lc.bs.State, tabsInSub)
 
 	var review bulkTabCloseReview
 	if policy != withTabsMove {
@@ -472,7 +460,11 @@ func runTileSwap(inv *cli.Invocation) (any, error) {
 			return nil, cli.Newf(cli.CodeConflict, "cannot swap a tile with one of its descendants")
 		}
 
-		committed, reason, submitErr := lc.trySubmitCommands(cmdSwapTiles(tileA, tileB))
+		committed, reason, submitErr := lc.trySubmitCommands(&leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_SwapTiles{
+				SwapTiles: &leapmuxv1.SwapTilesCommand{TileAId: tileA, TileBId: tileB},
+			},
+		})
 		if committed {
 			return tileSwapResult{
 				TileA:       tileA,

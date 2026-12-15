@@ -455,7 +455,7 @@ func TestBroadcastControlResponseStateCarriesNonBlocking(t *testing.T) {
 			}
 			before := len(rec.snapshot())
 
-			svc.broadcastControlResponseState(row, "question-1", "claim-1")
+			svc.publishAgentControls(bgCtx(), row.ID)
 
 			var published *leapmuxv1.AgentControlRequest
 			require.Eventually(t, func() bool {

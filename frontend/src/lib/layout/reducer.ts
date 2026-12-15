@@ -529,12 +529,83 @@ function reduceMakeGrid(state: LayoutState, cmd: MakeGridCommand): LayoutState {
   }
 }
 
+function makeLeafNode(nodeId: string, workspaceId: string, parentId = '', position = ''): LayoutNode {
+  return {
+    nodeId,
+    workspaceId,
+    kind: NodeKind.LEAF,
+    parentId,
+    position,
+    direction: SplitDirection.UNSPECIFIED,
+    ratios: [],
+    gridRows: 0,
+    gridCols: 0,
+    rowRatios: [],
+    colRatios: [],
+  }
+}
+
+function collectStructuralClosedIds(
+  state: LayoutState,
+  physicalTabs: LayoutTab[],
+  additionalCloseTabs: { tabId: string }[],
+): Set<string> | null {
+  const closedIds = new Set<string>()
+  const physicalOrdinary = new Set<string>()
+  for (const t of physicalTabs) {
+    closedIds.add(t.tabId)
+    if (!t.nativeRootAgentId)
+      physicalOrdinary.add(t.tabId)
+  }
+  for (const ident of additionalCloseTabs) {
+    const tid = ident.tabId
+    if (!tid || !state.tabs[tid] || closedIds.has(tid))
+      return null
+    closedIds.add(tid)
+  }
+  // Structural closes may only add transitive ordinary descendants of physicalTabs.
+  for (const ident of additionalCloseTabs) {
+    const tid = ident.tabId
+    const tab = state.tabs[tid]!
+    if (tab.nativeRootAgentId)
+      return null
+    const seen = new Set<string>([tid])
+    let cur = tab.parentTabId
+    let reachedPhysical = false
+    while (cur) {
+      if (physicalOrdinary.has(cur)) {
+        reachedPhysical = true
+        break
+      }
+      if (seen.has(cur))
+        break
+      seen.add(cur)
+      const parent = closedIds.has(cur)
+        ? state.tabs[cur]
+        : undefined
+      if (!parent || parent.nativeRootAgentId)
+        break
+      cur = parent.parentTabId
+    }
+    if (!reachedPhysical)
+      return null
+  }
+  return closedIds
+}
+
 function reduceUpdateSplitRatios(state: LayoutState, cmd: UpdateSplitRatiosCommand): LayoutState {
   const { nodeId, ratios } = cmd
   if (!nodeId || !validRatios(ratios, 0))
     return state
   const node = state.nodes[nodeId]
   if (!node || node.kind !== NodeKind.SPLIT || !state.workspaces[node.workspaceId])
+    return state
+  let childCount = 0
+  for (const n of Object.values(state.nodes)) {
+    if (n.parentId === nodeId)
+      childCount++
+  }
+  if (childCount === 0 || !validRatios(ratios, childCount))
     return state
   return {
     ...state,
@@ -610,19 +681,7 @@ function reduceAddFloatingWindow(state: LayoutState, cmd: AddFloatingWindowComma
     ...state,
     nodes: {
       ...state.nodes,
-      [rootNodeId]: {
-        nodeId: rootNodeId,
-        workspaceId,
-        kind: NodeKind.LEAF,
-        parentId: '',
-        position: '',
-        direction: SplitDirection.UNSPECIFIED,
-        ratios: [],
-        gridRows: 0,
-        gridCols: 0,
-        rowRatios: [],
-        colRatios: [],
-      },
+      [rootNodeId]: makeLeafNode(rootNodeId, workspaceId),
     },
     floatingWindows: {
       ...state.floatingWindows,
@@ -703,17 +762,14 @@ function reduceCloseFloatingWindow(state: LayoutState, cmd: CloseFloatingWindowC
   const children = buildChildrenIndex(state.nodes)
   const subtree = collectSubtree(children, fw.rootNodeId)
 
-  const closedIds = new Set<string>()
+  const physicalTabs: LayoutTab[] = []
   for (const t of Object.values(state.tabs)) {
     if (subtree.has(t.tileId))
-      closedIds.add(t.tabId)
+      physicalTabs.push(t)
   }
-  for (const ident of cmd.additionalCloseTabs) {
-    const tid = ident.tabId
-    if (!tid || !state.tabs[tid])
-      return state
-    closedIds.add(tid)
-  }
+  const closedIds = collectStructuralClosedIds(state, physicalTabs, cmd.additionalCloseTabs)
+  if (!closedIds)
+    return state
 
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
   if (!applyTabCloseMutations(tabs, closedIds, cmd.reparents))
@@ -747,6 +803,8 @@ function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState
     return state
   if (!isRoot && tile.kind !== NodeKind.LEAF && !recursive)
     return state
+  if (!isRoot && state.nodes[tile.parentId]?.kind === NodeKind.GRID)
+    return state
 
   const children = buildChildrenIndex(state.nodes)
   const subtree = collectSubtree(children, tileId)
@@ -775,14 +833,8 @@ function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState
 
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
   if (!migrating) {
-    const closedIds = new Set<string>(subtreeTabs.map(t => t.tabId))
-    for (const ident of cmd.additionalCloseTabs) {
-      const tid = ident.tabId
-      if (!tid || !state.tabs[tid])
-        return state
-      closedIds.add(tid)
-    }
-    if (!applyTabCloseMutations(tabs, closedIds, cmd.reparents))
+    const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd.additionalCloseTabs)
+    if (!closedIds || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
       return state
   }
 
@@ -790,18 +842,7 @@ function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState
 
   if (isRoot) {
     if (tile.kind !== NodeKind.LEAF) {
-      nodes[tileId] = {
-        ...tile,
-        kind: NodeKind.LEAF,
-        parentId: '',
-        position: '',
-        direction: SplitDirection.UNSPECIFIED,
-        ratios: [],
-        gridRows: 0,
-        gridCols: 0,
-        rowRatios: [],
-        colRatios: [],
-      }
+      nodes[tileId] = makeLeafNode(tileId, tile.workspaceId)
     }
     if (migrating && subtreeTabs.length > 0) {
       if (migrateTo === tileId) {
@@ -823,16 +864,7 @@ function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState
   const collapse = findInverseSplitCollapse(state.nodes, children, tileId)
   if (collapse) {
     const destNode = state.nodes[collapse.destId]!
-    nodes[collapse.destId] = {
-      ...destNode,
-      kind: NodeKind.LEAF,
-      direction: SplitDirection.UNSPECIFIED,
-      ratios: [],
-      gridRows: 0,
-      gridCols: 0,
-      rowRatios: [],
-      colRatios: [],
-    }
+    nodes[collapse.destId] = makeLeafNode(destNode.nodeId, destNode.workspaceId, destNode.parentId, destNode.position)
     const siblingTabs = listTabsByTile(tabs, collapse.siblingId)
     for (const t of siblingTabs) {
       tabs[t.tabId] = { ...t, workspaceId: destNode.workspaceId, tileId: collapse.destId }
@@ -909,46 +941,17 @@ function reduceReplaceGridWithLeaf(state: LayoutState, cmd: ReplaceGridWithLeafC
 
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
   if (!migrating) {
-    const closedIds = new Set<string>(subtreeTabs.map(t => t.tabId))
-    for (const ident of cmd.additionalCloseTabs) {
-      const tid = ident.tabId
-      if (!tid || !state.tabs[tid])
-        return state
-      closedIds.add(tid)
-    }
-    if (!applyTabCloseMutations(tabs, closedIds, cmd.reparents))
+    const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd.additionalCloseTabs)
+    if (!closedIds || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
       return state
   }
 
   const nodes: Record<string, LayoutNode> = { ...state.nodes }
   if (isRoot) {
-    nodes[gridNodeId] = {
-      ...gridNode,
-      kind: NodeKind.LEAF,
-      parentId: '',
-      position: '',
-      direction: SplitDirection.UNSPECIFIED,
-      ratios: [],
-      gridRows: 0,
-      gridCols: 0,
-      rowRatios: [],
-      colRatios: [],
-    }
+    nodes[gridNodeId] = makeLeafNode(gridNodeId, gridNode.workspaceId)
   }
   else {
-    nodes[replacementLeafId] = {
-      nodeId: replacementLeafId,
-      workspaceId: gridNode.workspaceId,
-      kind: NodeKind.LEAF,
-      parentId: gridNode.parentId,
-      position: gridNode.position,
-      direction: SplitDirection.UNSPECIFIED,
-      ratios: [],
-      gridRows: 0,
-      gridCols: 0,
-      rowRatios: [],
-      colRatios: [],
-    }
+    nodes[replacementLeafId] = makeLeafNode(replacementLeafId, gridNode.workspaceId, gridNode.parentId, gridNode.position)
   }
 
   if (migrating && subtreeTabs.length > 0) {
@@ -1083,6 +1086,8 @@ function reduceRewriteWorkspaceLayout(state: LayoutState, cmd: RewriteWorkspaceL
     }
   }
 
+  const childCountByParent = new Map<string, number>()
+  const seenGridCells = new Map<string, Set<number>>()
   for (const [nid, n] of newNodes) {
     if (!n.parentId) {
       if (!registeredRoots.has(nid))
@@ -1092,8 +1097,20 @@ function reduceRewriteWorkspaceLayout(state: LayoutState, cmd: RewriteWorkspaceL
     const parent = newNodes.get(n.parentId)
     if (!parent || parent.kind === NodeKind.LEAF)
       return state
-    if (parent.kind === NodeKind.GRID && parseGridCellPosition(n.position, parent.gridRows, parent.gridCols) === null)
-      return state
+    childCountByParent.set(n.parentId, (childCountByParent.get(n.parentId) ?? 0) + 1)
+    if (parent.kind === NodeKind.GRID) {
+      const cellIdx = parseGridCellPosition(n.position, parent.gridRows, parent.gridCols)
+      if (cellIdx === null)
+        return state
+      let cells = seenGridCells.get(n.parentId)
+      if (!cells) {
+        cells = new Set<number>()
+        seenGridCells.set(n.parentId, cells)
+      }
+      if (cells.has(cellIdx))
+        return state
+      cells.add(cellIdx)
+    }
     const seen = new Set<string>([nid])
     let cur = n.parentId
     while (cur) {
@@ -1101,6 +1118,13 @@ function reduceRewriteWorkspaceLayout(state: LayoutState, cmd: RewriteWorkspaceL
         return state
       seen.add(cur)
       cur = newNodes.get(cur)?.parentId ?? ''
+    }
+  }
+  for (const [nid, n] of newNodes) {
+    if (n.kind === NodeKind.SPLIT) {
+      const childCount = childCountByParent.get(nid) ?? 0
+      if (childCount === 0 || !validRatios(n.ratios, childCount))
+        return state
     }
   }
 

@@ -83,9 +83,7 @@ export function extractCreatedTileIds(cmd: LayoutCommand): string[] {
     case 'makeGrid':
       return cmd.kind.value.cells.map(c => c.nodeId).filter(Boolean)
     case 'replaceGridWithLeaf':
-      return cmd.kind.value.replacementLeafId
-        ? [cmd.kind.value.replacementLeafId]
-        : []
+      return [cmd.kind.value.replacementLeafId || cmd.kind.value.gridNodeId].filter(Boolean)
     case 'rewriteWorkspaceLayout':
       return cmd.kind.value.nodes.map(n => n.nodeId).filter(Boolean)
     case 'addFloatingWindow':

@@ -1,9 +1,11 @@
 package layout_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"path/filepath"
 	"strings"
@@ -142,12 +144,12 @@ func (f *layoutFixture) seedTab(t *testing.T, wsID, tileID, workerID string, tab
 func (f *layoutFixture) exec(t *testing.T, clientID string, cmds ...*leapmuxv1.LayoutCommandEnvelope) *leapmuxv1.ExecuteLayoutCommandsResponse {
 	t.Helper()
 	resp, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
-		Owner:               f.owner,
-		PrincipalID:         f.owner.String(),
-		ClientID:            clientID,
-		Commands:            cmds,
-		CanEditCheckoutPins: true,
-		ArtifactViewers:     layout.DirectArtifactViewerAdapter(true),
+		Owner:                   f.owner,
+		PrincipalID:             f.owner.String(),
+		ClientID:                clientID,
+		Commands:                cmds,
+		CanEditCheckoutPins:     true,
+		CanCloseArtifactViewers: true,
 	})
 	require.NoError(t, err)
 	return resp
@@ -1074,11 +1076,11 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 
 		// Idempotency replay by a credential WITHOUT CanCloseArtifactViewers strips closed_artifact_placements.
 		replayResp, err := f.engine.ExecuteCommands(ctx, layout.ExecuteInput{
-			Owner:           f.owner,
-			PrincipalID:     f.owner.String(),
-			ClientID:        "cli:layout",
-			Commands:        []*leapmuxv1.LayoutCommandEnvelope{env(7, "k-close-all", closeSubtree)},
-			ArtifactViewers: layout.DirectArtifactViewerAdapter(false),
+			Owner:                   f.owner,
+			PrincipalID:             f.owner.String(),
+			ClientID:                "cli:layout",
+			Commands:                []*leapmuxv1.LayoutCommandEnvelope{env(7, "k-close-all", closeSubtree)},
+			CanCloseArtifactViewers: false,
 		})
 		require.NoError(t, err)
 		require.NotNil(t, replayResp.GetResults()[0].GetCommitted())
@@ -1912,10 +1914,10 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 		for i := range iterations {
 			r := 0.25 + float64(i%5)*0.1
 			resp, execErr := hub1.ExecuteCommands(ctx, layout.ExecuteInput{
-				Owner:           owner,
-				PrincipalID:     owner.String(),
-				ClientID:        "h1-ws1:layout",
-				ArtifactViewers: layout.DirectArtifactViewerAdapter(true),
+				Owner:                   owner,
+				PrincipalID:             owner.String(),
+				ClientID:                "h1-ws1:layout",
+				CanCloseArtifactViewers: true,
 				Commands: []*leapmuxv1.LayoutCommandEnvelope{
 					env(uint64(i*2+1), fmt.Sprintf("h1-ratio-%d", i), &leapmuxv1.LayoutCommand{
 						Kind: &leapmuxv1.LayoutCommand_UpdateSplitRatios{
@@ -1959,10 +1961,10 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 		for i := range iterations {
 			r := 0.30 + float64(i%4)*0.1
 			resp, execErr := hub2.ExecuteCommands(ctx, layout.ExecuteInput{
-				Owner:           owner,
-				PrincipalID:     owner.String(),
-				ClientID:        "h2-ws1:layout",
-				ArtifactViewers: layout.DirectArtifactViewerAdapter(true),
+				Owner:                   owner,
+				PrincipalID:             owner.String(),
+				ClientID:                "h2-ws1:layout",
+				CanCloseArtifactViewers: true,
 				Commands: []*leapmuxv1.LayoutCommandEnvelope{
 					env(uint64(i*2+1), fmt.Sprintf("h2-ratio-%d", i), &leapmuxv1.LayoutCommand{
 						Kind: &leapmuxv1.LayoutCommand_UpdateSplitRatios{
@@ -2009,10 +2011,10 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 				targetTile = "mh-a"
 			}
 			resp, execErr := hub1.ExecuteCommands(ctx, layout.ExecuteInput{
-				Owner:           owner,
-				PrincipalID:     owner.String(),
-				ClientID:        "h1-xws:layout",
-				ArtifactViewers: layout.DirectArtifactViewerAdapter(true),
+				Owner:                   owner,
+				PrincipalID:             owner.String(),
+				ClientID:                "h1-xws:layout",
+				CanCloseArtifactViewers: true,
 				Commands: []*leapmuxv1.LayoutCommandEnvelope{
 					env(uint64(i*2+1), fmt.Sprintf("h1-mv-tab-%d", i), &leapmuxv1.LayoutCommand{
 						Kind: &leapmuxv1.LayoutCommand_MoveTab{
@@ -2056,10 +2058,10 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 				targetTile = "w2-a"
 			}
 			resp, execErr := hub2.ExecuteCommands(ctx, layout.ExecuteInput{
-				Owner:           owner,
-				PrincipalID:     owner.String(),
-				ClientID:        "h2-xws:layout",
-				ArtifactViewers: layout.DirectArtifactViewerAdapter(true),
+				Owner:                   owner,
+				PrincipalID:             owner.String(),
+				ClientID:                "h2-xws:layout",
+				CanCloseArtifactViewers: true,
 				Commands: []*leapmuxv1.LayoutCommandEnvelope{
 					env(uint64(i*2+1), fmt.Sprintf("h2-mv-tab-%d", i), &leapmuxv1.LayoutCommand{
 						Kind: &leapmuxv1.LayoutCommand_MoveTab{
@@ -2303,4 +2305,247 @@ func TestPresenceTracker(t *testing.T) {
 		t.Fatal("timed out waiting for presence clear notification")
 	}
 	assert.Equal(t, "", tracker.Active(owner, "ws1"))
+}
+
+func TestEngine_Wave4BugReproductions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("UpdateSplitRatios rejects ratio count mismatch with split children", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		// Split root into 2 children.
+		resp := f.exec(t, "tab1:layout", env(1, "split-1", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_SplitTile{
+				SplitTile: &leapmuxv1.SplitTileCommand{
+					TileId:    f.ws1Root,
+					Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL,
+					ChildAId:  "child-a",
+					ChildBId:  "child-b",
+				},
+			},
+		}))
+		require.NotNil(t, resp.GetResults()[0].GetCommitted())
+
+		// 3 ratios on a 2-child split must be rejected.
+		resp = f.exec(t, "tab1:layout", env(2, "bad-ratios", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_UpdateSplitRatios{
+				UpdateSplitRatios: &leapmuxv1.UpdateSplitRatiosCommand{
+					NodeId: f.ws1Root,
+					Ratios: []float64{0.2, 0.3, 0.5},
+				},
+			},
+		}))
+		require.NotNil(t, resp.GetResults()[0].GetRejected(), "mismatched split ratios count must be rejected")
+		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, resp.GetResults()[0].GetRejected().GetReason())
+	})
+
+	t.Run("RewriteWorkspaceLayout rejects split ratio count mismatch and duplicate grid cells", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+
+		// Split with 2 children but 3 ratios.
+		resp := f.exec(t, "tab1:layout", env(1, "rw-bad-split", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_RewriteWorkspaceLayout{
+				RewriteWorkspaceLayout: &leapmuxv1.RewriteWorkspaceLayoutCommand{
+					WorkspaceId: f.ws1,
+					Nodes: []*leapmuxv1.LayoutNodeRecord{
+						{NodeId: f.ws1Root, WorkspaceId: f.ws1, Kind: leapmuxv1.NodeKind_NODE_KIND_SPLIT, Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL, Ratios: []float64{0.2, 0.3, 0.5}},
+						{NodeId: "s-a", WorkspaceId: f.ws1, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, ParentId: f.ws1Root, Position: "a"},
+						{NodeId: "s-b", WorkspaceId: f.ws1, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, ParentId: f.ws1Root, Position: "b"},
+					},
+				},
+			},
+		}))
+		require.NotNil(t, resp.GetResults()[0].GetRejected(), "rewrite with mismatched split ratios must be rejected")
+		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, resp.GetResults()[0].GetRejected().GetReason())
+
+		// Grid with duplicate cell position "0,0".
+		resp = f.exec(t, "tab1:layout", env(2, "rw-dup-grid", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_RewriteWorkspaceLayout{
+				RewriteWorkspaceLayout: &leapmuxv1.RewriteWorkspaceLayoutCommand{
+					WorkspaceId: f.ws1,
+					Nodes: []*leapmuxv1.LayoutNodeRecord{
+						{NodeId: f.ws1Root, WorkspaceId: f.ws1, Kind: leapmuxv1.NodeKind_NODE_KIND_GRID, GridRows: 1, GridCols: 2, RowRatios: []float64{1}, ColRatios: []float64{0.5, 0.5}},
+						{NodeId: "g-a", WorkspaceId: f.ws1, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, ParentId: f.ws1Root, Position: "0,0"},
+						{NodeId: "g-b", WorkspaceId: f.ws1, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, ParentId: f.ws1Root, Position: "0,0"},
+					},
+				},
+			},
+		}))
+		require.NotNil(t, resp.GetResults()[0].GetRejected(), "rewrite with duplicate grid cell position must be rejected")
+		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, resp.GetResults()[0].GetRejected().GetReason())
+	})
+
+	t.Run("CloseTile rejects deleting a direct leaf child of a grid", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		resp := f.exec(t, "tab1:layout", env(1, "make-grid", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_MakeGrid{
+				MakeGrid: &leapmuxv1.MakeGridCommand{
+					TileId: f.ws1Root,
+					Rows:   1,
+					Cols:   2,
+					Cells: []*leapmuxv1.GridCellSeed{
+						{NodeId: "cell-0", Position: "0,0"},
+						{NodeId: "cell-1", Position: "0,1"},
+					},
+				},
+			},
+		}))
+		require.NotNil(t, resp.GetResults()[0].GetCommitted())
+
+		resp = f.exec(t, "tab1:layout", env(2, "close-grid-cell", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_CloseTile{
+				CloseTile: &leapmuxv1.CloseTileCommand{
+					TileId: "cell-0",
+				},
+			},
+		}))
+		require.NotNil(t, resp.GetResults()[0].GetRejected(), "closing a direct child of NODE_KIND_GRID must be rejected")
+		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, resp.GetResults()[0].GetRejected().GetReason())
+		_, err := f.st.Layout().GetNode(ctx, f.owner, "cell-0")
+		require.NoError(t, err)
+	})
+
+	t.Run("structural close rejects unrelated AdditionalCloseTabs outside physical subtree", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		resp := f.exec(t, "tab1:layout", env(1, "split", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_SplitTile{
+				SplitTile: &leapmuxv1.SplitTileCommand{
+					TileId:    f.ws1Root,
+					Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL,
+					ChildAId:  "tile-a",
+					ChildBId:  "tile-b",
+				},
+			},
+		}))
+		require.NotNil(t, resp.GetResults()[0].GetCommitted())
+		f.seedTab(t, f.ws1, "tile-a", f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "tab-a", "a", "")
+		f.seedTab(t, f.ws1, "tile-b", f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "tab-unrelated", "a", "")
+
+		// Attempt to close tile-a while smuggling unrelated tab-unrelated in AdditionalCloseTabs.
+		resp = f.exec(t, "tab1:layout", env(2, "close-tile-a", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_CloseTile{
+				CloseTile: &leapmuxv1.CloseTileCommand{
+					TileId: "tile-a",
+					AdditionalCloseTabs: []*leapmuxv1.TabIdent{
+						{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "tab-unrelated"},
+					},
+				},
+			},
+		}))
+		require.NotNil(t, resp.GetResults()[0].GetRejected(), "unrelated AdditionalCloseTabs must be rejected")
+		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_SUBTREE_CHANGED, resp.GetResults()[0].GetRejected().GetReason())
+		_, err := f.st.Layout().GetTab(ctx, f.owner, "tab-unrelated")
+		require.NoError(t, err)
+	})
+
+	t.Run("replays and rejected commands do not bump user_sync_heads rev", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		cmd := env(1, "split-once", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_SplitTile{
+				SplitTile: &leapmuxv1.SplitTileCommand{
+					TileId:    f.ws1Root,
+					Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL,
+					ChildAId:  "c-a",
+					ChildBId:  "c-b",
+				},
+			},
+		})
+		resp1 := f.exec(t, "tab1:layout", cmd)
+		require.NotNil(t, resp1.GetResults()[0].GetCommitted())
+		revAfterCommit := resp1.GetRev()
+
+		// Replay identical idempotency key must not advance rev.
+		resp2 := f.exec(t, "tab1:layout", cmd)
+		assert.Equal(t, revAfterCommit, resp2.GetRev(), "replay must not bump rev")
+
+		// Rejected command must not advance rev.
+		resp3 := f.exec(t, "tab1:layout", env(2, "missing-tile", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_CloseTile{
+				CloseTile: &leapmuxv1.CloseTileCommand{TileId: "does-not-exist"},
+			},
+		}))
+		require.NotNil(t, resp3.GetResults()[0].GetRejected())
+		assert.Equal(t, revAfterCommit, resp3.GetRev(), "rejected command must not bump rev")
+	})
+
+	t.Run("lost-worker tab close emits slog.Warn audit record", func(t *testing.T) {
+		t.Parallel()
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		f := newLayoutFixture(t, stubAuthChecker{
+			allowWorker: func(workerID, _ string) (bool, error) {
+				return workerID != "lost-worker", nil
+			},
+		})
+		f.engine.Close()
+		f.engine = layout.NewEngine(f.st, f.broadcaster, stubAuthChecker{
+			allowWorker: func(workerID, _ string) (bool, error) {
+				return workerID != "lost-worker", nil
+			},
+		}, layout.WithClock(func() time.Time { return f.now }), layout.WithLogger(logger))
+		t.Cleanup(f.engine.Close)
+
+		f.seedTab(t, f.ws1, f.ws1Root, "lost-worker", leapmuxv1.TabType_TAB_TYPE_TERMINAL, "orphan-tab", "a", "")
+
+		resp, err := f.engine.ExecuteCommands(ctx, layout.ExecuteInput{
+			Owner:       f.owner,
+			PrincipalID: f.owner.String(),
+			ClientID:    "tab1:layout",
+			WorkerRetired: func(context.Context, store.Store, string) (bool, error) {
+				return true, nil
+			},
+			Commands: []*leapmuxv1.LayoutCommandEnvelope{
+				env(1, "close-orphan", &leapmuxv1.LayoutCommand{
+					Kind: &leapmuxv1.LayoutCommand_CloseTabs{
+						CloseTabs: &leapmuxv1.CloseTabsCommand{
+							Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "orphan-tab"}},
+						},
+					},
+				}),
+			},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, resp.GetResults()[0].GetCommitted())
+		logged := logBuf.String()
+		assert.Contains(t, logged, "orphan tab closed")
+		assert.Contains(t, logged, "tab_id=orphan-tab")
+		assert.Contains(t, logged, "worker_id=lost-worker")
+	})
+
+	t.Run("PresenceTracker sweep preserves connected clients and cleans tied unconnected entries", func(t *testing.T) {
+		t.Parallel()
+		now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+		broadcaster := syncbus.NewMemoryBroadcaster()
+		defer broadcaster.Close()
+
+		owner := userid.MustNew("u-presence-sweep")
+		tracker := layout.NewPresenceTracker(broadcaster, func() time.Time { return now }, layout.WithPresenceClearGrace(0))
+		defer tracker.Close()
+
+		// Connected client stays alive across SweepInactive even when its heartbeat is old.
+		tracker.OnConnect(owner, "connected-c")
+		tracker.Heartbeat(owner, "ws-live", "connected-c")
+
+		// Two unconnected clients tie at the exact same timestamp -> active is "" (must not leak lastActive).
+		tracker.Heartbeat(owner, "ws-tie", "unconn-1")
+		tracker.Heartbeat(owner, "ws-tie", "unconn-2")
+		assert.Equal(t, "", tracker.Active(owner, "ws-tie"))
+
+		tracker.SweepInactive(now.Add(time.Minute))
+		assert.Equal(t, "connected-c", tracker.Active(owner, "ws-live"), "connected subscriber must survive SweepInactive")
+		assert.Equal(t, "", tracker.Active(owner, "ws-tie"))
+
+		// ActiveForWorkspaces reports live leader only.
+		activeMap := tracker.ActiveForWorkspaces(owner, []string{"ws-live", "ws-tie"})
+		assert.Equal(t, map[string]string{"ws-live": "connected-c"}, activeMap)
+
+		// Immediate OnDisconnect (clearGrace=0) removes connected client cleanly without mutex panic.
+		tracker.OnDisconnect(owner, "connected-c")
+		assert.Equal(t, "", tracker.Active(owner, "ws-live"))
+	})
 }

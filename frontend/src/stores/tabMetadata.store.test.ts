@@ -1819,8 +1819,8 @@ describe('tabPayloadMetadata', () => {
     })
   })
 
-  describe('Option 1b Worker-scoped state levels and reconciliation', () => {
-    it('hydrates all 43 AgentStateLevel fields and indexes by (workerId, tabId) before Hub placement', () => {
+  describe('worker-scoped state levels and reconciliation', () => {
+    it('hydrates all 43 AgentStateLevel fields before Hub placement', () => {
       const m = createTabMetadataStore()
       const goal = create(AgentGoalSnapshotSchema, {
         goal: { objective: 'Ship M1-24' },
@@ -1879,10 +1879,8 @@ describe('tabPayloadMetadata', () => {
       m.applyAgentStateLevel('w1', level)
 
       const flat = m.get('a-full')
-      const scoped = m.getForWorker('w1', 'a-full')
       expect(flat).toBeDefined()
-      expect(scoped).toBeDefined()
-      for (const row of [flat!, scoped!]) {
+      for (const row of [flat!]) {
         expect(row).toMatchObject({
           hydrated: true,
           agentProvider: AgentProvider.CLAUDE_CODE,
@@ -1943,7 +1941,6 @@ describe('tabPayloadMetadata', () => {
       // Input queue revision updates independently.
       m.applyAgentInputQueueRevision('w1', 'a-full', 12n)
       expect(m.get('a-full')?.inputQueueRevision).toBe(12n)
-      expect(m.getForWorker('w1', 'a-full')?.inputQueueRevision).toBe(12n)
     })
 
     it('hydrates all 16 TerminalStateLevel fields and supports skipStatus for FULL-watched exits', () => {
@@ -2021,10 +2018,10 @@ describe('tabPayloadMetadata', () => {
         exitCode: 0,
         occurredAtMs: 9999n,
       }))
-      // Different worker with same tabId does not overwrite w1's scoped metadata.
-      m.applyAgentStateLevel('w2', create(AgentStateLevelSchema, { agentId: 'a1', title: 'W2 A1' }))
-      expect(m.getForWorker('w1', 'a1')?.title).toBe('W1 A1')
-      expect(m.getForWorker('w2', 'a1')?.title).toBe('W2 A1')
+      // Different worker's tab does not collide with w1's reconciliation.
+      m.applyAgentStateLevel('w2', create(AgentStateLevelSchema, { agentId: 'a2', title: 'W2 A2' }))
+      expect(m.get('a1')?.title).toBe('W1 A1')
+      expect(m.get('a2')?.title).toBe('W2 A2')
 
       expect(m.get('a1')).toMatchObject({
         attentionSeq: 5n,
@@ -2049,7 +2046,7 @@ describe('tabPayloadMetadata', () => {
       expect(m.get('a-gone')).toBeUndefined()
       expect(m.get('t-gone')).toBeUndefined()
       // Surviving a1 keeps its agent metadata while its cleared tab_attention row resets to 0.
-      expect(m.getForWorker('w1', 'a1')).toMatchObject({
+      expect(m.get('a1')).toMatchObject({
         title: 'W1 A1',
         attentionSeq: 0n,
         ackSeq: 0n,
@@ -2058,12 +2055,41 @@ describe('tabPayloadMetadata', () => {
         attentionOccurredAtMs: 0n,
       })
       // w2's data is completely untouched by w1's reconciliation.
-      expect(m.getForWorker('w2', 'a1')?.title).toBe('W2 A1')
+      expect(m.get('a2')?.title).toBe('W2 A2')
 
-      // Removing a1 on w1 promotes w2's row into the flat lookup.
+      // Removing a1 on w1 deletes a1 without affecting w2's tab.
       m.removeAgentState('w1', 'a1')
-      expect(m.getForWorker('w1', 'a1')).toBeUndefined()
-      expect(m.get('a1')?.title).toBe('W2 A1')
+      expect(m.get('a1')).toBeUndefined()
+      expect(m.get('a2')?.title).toBe('W2 A2')
+    })
+
+    it('hydrates optionValues from AgentStateLevel and preserves pending optimistic axes', () => {
+      const m = createTabMetadataStore()
+      m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, {
+        agentId: 'a-opts',
+        title: 'Off-screen Agent',
+        optionValues: { model: 'claude-opus-4-6', effort: 'high', emptyIgnored: '' },
+      }))
+      expect(m.get('a-opts')?.optionValues).toEqual({
+        model: 'claude-opus-4-6',
+        effort: 'high',
+      })
+
+      // Optimistic local edit sets model to sonnet; while pending, stale server level must not overwrite model.
+      m.patch('a-opts', {
+        optionValues: { model: 'claude-sonnet-4-6', effort: 'high' },
+      })
+      m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, {
+        agentId: 'a-opts',
+        title: 'Off-screen Agent',
+        optionValues: { model: 'claude-opus-4-6', effort: 'medium' },
+      }), {
+        pendingAxes: new Set(['model']),
+      })
+      expect(m.get('a-opts')?.optionValues).toEqual({
+        model: 'claude-sonnet-4-6',
+        effort: 'medium',
+      })
     })
   })
 })

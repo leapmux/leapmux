@@ -6,7 +6,7 @@ import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { createRoot, createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SectionSchema, SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
+import { SectionItemSchema, SectionSchema, SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { ChannelError } from '~/lib/channelError'
 import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
@@ -537,6 +537,30 @@ describe('useWorkspaceLoader sections lane clientSeq', () => {
         makeSec2(),
       ], emptyItems, Number(moveReq.clientSeq!))
       expect(sectionStore.state.sections.find(s => s.id === 'sec-1')?.sidebar).toBe(Sidebar.LEFT)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('preserves pending workspace drag moves across stale SectionsDelta pushes until workspacesAckedClientSeq catches up', async () => {
+    const { loader, sectionStore, dispose } = mount()
+    try {
+      await settle()
+      loader.recordPendingWorkspaceMove(5n, 'ws-1', 'sec-2', 'z')
+
+      const staleItems: SectionItem[] = [
+        create(SectionItemSchema, { workspaceId: 'ws-1', sectionId: 'sec-1', position: 'a' }),
+      ]
+      // Earlier workspaces ack (4 < 5) must NOT snap ws-1 back to sec-1.
+      loader.applySectionsDelta([], staleItems, 0, 4)
+      expect(sectionStore.getSectionForWorkspace('ws-1')).toBe('sec-2')
+
+      // Once workspaces ack catches up (5 >= 5), the pending move is pruned and server state wins.
+      loader.applySectionsDelta([], [
+        create(SectionItemSchema, { workspaceId: 'ws-1', sectionId: 'sec-1', position: 'b' }),
+      ], 0, 5)
+      expect(sectionStore.getSectionForWorkspace('ws-1')).toBe('sec-1')
     }
     finally {
       dispose()

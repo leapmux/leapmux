@@ -259,7 +259,7 @@ func TestCatchUpReplayDoesNotReportALateProcessOfAClosedTab(t *testing.T) {
 
 	// Compute a state snapshot from the pre-close row while the late process of
 	// the closed tab is still registered in the manager.
-	level := svc.agentStateLevel(ctx, &rowBeforeClose, nil)
+	level := svc.agentStateLevel(ctx, &rowBeforeClose, nil, nil, nil)
 	assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE.String(), level.GetStatus().String(),
 		"the state snapshot reported ACTIVE for a closed tab, from the row it read before the close")
 

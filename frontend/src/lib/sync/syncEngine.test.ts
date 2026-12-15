@@ -480,4 +480,204 @@ describe('createSyncEngine', () => {
     expect(engine2.pendingCount()).toBe(1)
     engine2.dispose()
   })
+
+  it('preserves monotonic clientSeq order on coalesced enqueue and rejects earlier flushThrough waiters', async () => {
+    const sent: SyncCommandEnvelope<CounterCmd>[][] = []
+    const engine = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: 'init' },
+      reducer: reduceCounter,
+      send: async (entries) => {
+        sent.push([...entries])
+        return entries.map(e =>
+          e.cmd.type === 'label' && e.cmd.label === 'final-fail'
+            ? { kind: 'rejected' as const, reason: 'bad label' }
+            : { kind: 'committed' as const, value: undefined },
+        )
+      },
+    })
+
+    const seq1 = engine.enqueue({ type: 'label', label: 'first' }, { coalesceKey: 'lbl' })
+    const seq2 = engine.enqueue({ type: 'add', delta: 5 })
+    const seq3 = engine.enqueue({ type: 'label', label: 'final-fail' }, { coalesceKey: 'lbl' })
+    expect(seq3).toBeGreaterThan(seq2)
+
+    const waiter1 = engine.flushThrough(seq1)
+    await expect(waiter1).rejects.toBeInstanceOf(SyncFlushRejectedError)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.map(e => e.clientSeq)).toEqual([seq2, seq3])
+
+    engine.dispose()
+  })
+
+  it('settles non-requeued promises, drops committed_awaiting_ack, and remaps flushWaiters on bootChanged', async () => {
+    let callCount = 0
+    let resolveInFlight!: (outcomes: SyncDispatchOutcome<string>[]) => void
+    const dispatches: Array<{ seq: number, cmd: CounterCmd }> = []
+    const engine = createSyncEngine<CounterState, CounterCmd, string>({
+      lane: 'worker-meta',
+      initialState: { value: 0, label: 'init' },
+      reducer: reduceCounter,
+      send: (entries) => {
+        callCount++
+        for (const e of entries) dispatches.push({ seq: e.clientSeq, cmd: e.cmd })
+        if (callCount === 1) {
+          return Promise.resolve(entries.map(() => ({ kind: 'committed' as const, value: 'ok' })))
+        }
+        if (callCount === 2) {
+          return new Promise<SyncDispatchOutcome<string>[]>((resolve) => {
+            resolveInFlight = resolve
+          })
+        }
+        return Promise.resolve(entries.map(() => ({ kind: 'rejected' as const, reason: 'post-boot-reject' })))
+      },
+    })
+
+    engine.applyAuthoritative({ value: 0, label: 'init' }, 0, { bootId: 'boot-1' })
+
+    // 1. Committed entry awaiting ack must NOT be re-dispatched on bootChanged.
+    const committedOutcome = await engine.commit({ type: 'add', delta: 1 })
+    expect(committedOutcome).toEqual({ kind: 'committed', value: 'ok' })
+
+    // 2. Non-requeued submitConfirmed in flight must settle (not hang) on bootChanged.
+    const submitPromise = engine.submitConfirmed({ type: 'label', label: 'confirm-only' })
+    // 3. Queued entry with flushThrough waiter must reject waiter if requeued send rejects.
+    const queuedSeq = engine.enqueue({ type: 'label', label: 'queued-after' })
+    const flushPromise = engine.flushThrough(queuedSeq)
+
+    engine.applyAuthoritative({ value: 1, label: 'init' }, 0, { bootId: 'boot-2' })
+
+    const settled = await submitPromise
+    expect(settled.kind).toBe('unknown')
+    await expect(flushPromise).rejects.toBeInstanceOf(SyncFlushRejectedError)
+    // Only queued-after should have been re-dispatched after boot-2 (not the already-committed add).
+    expect(dispatches.slice(2).map(d => d.cmd)).toEqual([
+      { type: 'label', label: 'queued-after' },
+    ])
+
+    // Settling old boot-1 request must be a safe no-op.
+    resolveInFlight([
+      { kind: 'committed', value: 'late' },
+    ])
+    await Promise.resolve()
+
+    engine.dispose()
+  })
+
+  it('dispatches keepalive unload batch even while a normal batch is in flight', async () => {
+    const dispatches: Array<{ unload: boolean, cmds: CounterCmd[] }> = []
+    let resolveFirst!: (outcomes: SyncDispatchOutcome[]) => void
+    const engine = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      send: (entries, opts) => {
+        dispatches.push({
+          unload: opts.unload,
+          cmds: entries.map(e => e.cmd),
+        })
+        if (dispatches.length === 1) {
+          return new Promise<SyncDispatchOutcome[]>((resolve) => {
+            resolveFirst = resolve
+          })
+        }
+        return Promise.resolve(entries.map(() => ({ kind: 'committed' as const, value: undefined })))
+      },
+    })
+
+    engine.enqueue({ type: 'add', delta: 1 })
+    await vi.advanceTimersByTimeAsync(16)
+    expect(dispatches).toHaveLength(1)
+
+    engine.enqueue({ type: 'add', delta: 2 })
+    engine.flushNow({ unload: true })
+    await Promise.resolve()
+
+    expect(dispatches.some(d => d.unload && d.cmds.some(c => c.type === 'add' && c.delta === 2))).toBe(true)
+
+    resolveFirst([
+      { kind: 'committed', value: undefined },
+    ])
+    await Promise.resolve()
+    engine.dispose()
+  })
+
+  it('does not wedge inFlight when onCommandFailure throws synchronously and settles waiters on dispose', async () => {
+    let throwOnFail = true
+    const sent: CounterCmd[] = []
+    const engine = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      send: async (entries) => {
+        sent.push(...entries.map(e => e.cmd))
+        if (entries[0]!.cmd.type === 'label') {
+          return [
+            { kind: 'rejected', reason: 'boom' },
+          ]
+        }
+        return entries.map(() => ({ kind: 'committed' as const, value: undefined }))
+      },
+      onCommandFailure: () => {
+        if (throwOnFail) {
+          throwOnFail = false
+          throw new Error('listener threw')
+        }
+      },
+    })
+
+    engine.enqueue({ type: 'label', label: 'bad' })
+    await vi.advanceTimersByTimeAsync(16)
+    await Promise.resolve()
+
+    // Subsequent commands must still dispatch (lane is not wedged).
+    const outcome = await engine.commit({ type: 'add', delta: 3 })
+    expect(outcome.kind).toBe('committed')
+    expect(sent).toContainEqual({ type: 'add', delta: 3 })
+
+    // dispose() must settle pending waiters and ignore late send completions.
+    let resolveLate!: (outcomes: SyncDispatchOutcome[]) => void
+    const lateCalls: number[] = []
+    const engine2 = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      send: () => {
+        lateCalls.push(1)
+        return new Promise<SyncDispatchOutcome[]>((resolve) => {
+          resolveLate = resolve
+        })
+      },
+    })
+    const commitP = engine2.commit({ type: 'add', delta: 1 })
+    engine2.enqueue({ type: 'add', delta: 2 })
+    engine2.dispose()
+    const disposedOutcome = await commitP
+    expect(disposedOutcome.kind).toBe('unknown')
+    resolveLate([
+      { kind: 'committed', value: undefined },
+    ])
+    await Promise.resolve()
+    expect(lateCalls).toHaveLength(1)
+
+    engine.dispose()
+  })
+
+  it('keeps confirmed() reference stable across enqueue() calls while a prior command awaits ack', async () => {
+    const engine = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: 'init' },
+      reducer: reduceCounter,
+      send: async entries => entries.map(() => ({ kind: 'committed' as const, value: undefined })),
+    })
+
+    await engine.commit({ type: 'add', delta: 1 })
+    const confirmedRef = engine.confirmed()
+    expect(confirmedRef.value).toBe(1)
+
+    engine.enqueue({ type: 'add', delta: 2 })
+    expect(engine.confirmed()).toBe(confirmedRef)
+
+    engine.dispose()
+  })
 })

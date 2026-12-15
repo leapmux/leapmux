@@ -55,7 +55,7 @@ func tabIdentities(tabs []layoutTabRef) []*leapmuxv1.TabIdent {
 // freezeTabClose expands selected tabs to include all ordinary descendants and
 // any native subagent views rooted on those tabs, capturing TabCloseGuards from
 // the current LayoutStateSnapshot.
-func freezeTabClose(state *layoutSnapshot, selected []layoutTabRef, isStructural bool) tabCloseTopology {
+func freezeTabClose(state *layoutSnapshot, selected []layoutTabRef) tabCloseTopology {
 	topology := tabCloseTopology{requested: selected}
 	if state == nil {
 		return topology
@@ -112,20 +112,11 @@ func freezeTabClose(state *layoutSnapshot, selected []layoutTabRef, isStructural
 			queue = append(queue, children[tabID]...)
 		}
 	}
-	if !isStructural {
-		for _, id := range ids {
-			row := tabs[id]
-			if row.GetNativeRootAgentId() != "" && covered[row.GetNativeRootAgentId()] {
-				appendNative(refForTab(row))
-			}
-		}
-	} else {
-		// Structural closes also cascade off-tile native views rooted on closed ordinary tabs.
-		for _, id := range ids {
-			row := tabs[id]
-			if row.GetNativeRootAgentId() != "" && covered[row.GetNativeRootAgentId()] {
-				appendNative(refForTab(row))
-			}
+	// Cascade off-tile native views rooted on closed ordinary tabs.
+	for _, id := range ids {
+		row := tabs[id]
+		if row.GetNativeRootAgentId() != "" && covered[row.GetNativeRootAgentId()] {
+			appendNative(refForTab(row))
 		}
 	}
 	return topology

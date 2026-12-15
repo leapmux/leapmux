@@ -10,6 +10,7 @@ import (
 )
 
 func TestCloseTile_InverseSplit_EmptySibling(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "T").
 		splitNode("T", "", "").
@@ -36,6 +37,7 @@ func TestCloseTile_InverseSplit_EmptySibling(t *testing.T) {
 }
 
 func TestCloseTile_InverseSplit_TabbedSibling(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "T").
 		splitNode("T", "", "").
@@ -55,6 +57,7 @@ func TestCloseTile_InverseSplit_TabbedSibling(t *testing.T) {
 }
 
 func TestCloseTile_NoInverseSplit_GridSibling(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "T").
 		splitNode("T", "", "").
@@ -81,6 +84,7 @@ func TestCloseTile_NoInverseSplit_GridSibling(t *testing.T) {
 }
 
 func TestCloseTile_NoInverseSplit_SplitSibling(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "T").
 		splitNode("T", "", "").
@@ -105,6 +109,7 @@ func TestCloseTile_NoInverseSplit_SplitSibling(t *testing.T) {
 }
 
 func TestCloseTile_InverseSplit_StrandedGrandparent(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "A").
 		splitNode("A", "", "").
@@ -131,6 +136,7 @@ func TestCloseTile_InverseSplit_StrandedGrandparent(t *testing.T) {
 }
 
 func TestCloseTile_InverseSplit_DeepChain(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "R").
 		splitNode("R", "", "").
@@ -154,6 +160,7 @@ func TestCloseTile_InverseSplit_DeepChain(t *testing.T) {
 }
 
 func TestCloseTile_InverseSplit_StopsAtMultiChildAncestor(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "R").
 		splitNode("R", "", "").
@@ -177,6 +184,7 @@ func TestCloseTile_InverseSplit_StopsAtMultiChildAncestor(t *testing.T) {
 }
 
 func TestCloseTile_NoInverseSplit_ThreeChildSplit(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "T").
 		splitNode("T", "", "").
@@ -199,6 +207,7 @@ func TestCloseTile_NoInverseSplit_ThreeChildSplit(t *testing.T) {
 }
 
 func TestCloseTile_InverseSplit_FloatingWindowRoot(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "wsRoot").
 		leafNode("wsRoot", "", "").
@@ -222,6 +231,7 @@ func TestCloseTile_InverseSplit_FloatingWindowRoot(t *testing.T) {
 }
 
 func TestCloseTile_InverseSplit_StopsAtGridAncestor(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "G").
 		gridNode("G", "", "").
@@ -244,6 +254,7 @@ func TestCloseTile_InverseSplit_StopsAtGridAncestor(t *testing.T) {
 }
 
 func TestCloseTile_InverseSplit_TabsOnBothSidesWithChain(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "A").
 		splitNode("A", "", "").

@@ -1228,3 +1228,41 @@ func TestLocalIPCTransport_RemoteStreamEndAbortsInFlightUpdateAndRejectsLaterUpd
 	waitDone(t, handle)
 	assert.ErrorIs(t, handle.Update(&leapmuxv1.WatchEventsRequest{}), errHandleClosed)
 }
+
+func TestChannelTransport_ParentCtxCancelSendsCancelStream(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OpenWatchEvents", func(t *testing.T) {
+		t.Parallel()
+		fc := &fakeChannel{ctx: context.Background()}
+		transport := NewChannelTransport(fc, nil)
+		parentCtx, parentCancel := context.WithCancel(context.Background())
+		handle, err := transport.OpenWatchEvents(parentCtx, &leapmuxv1.WatchEventsRequest{}, func(*leapmuxv1.WatchEventsResponse) {})
+		require.NoError(t, err)
+
+		parentCancel()
+		select {
+		case <-handle.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("private handle did not close after parentCtx cancel")
+		}
+		assert.Equal(t, []uint64{1}, fc.cancelledStreams, "canceling parentCtx must send CancelStream")
+	})
+
+	t.Run("OpenWorkerPrivateEvents", func(t *testing.T) {
+		t.Parallel()
+		fc := &fakeChannel{ctx: context.Background()}
+		transport := NewChannelTransport(fc, nil)
+		parentCtx, parentCancel := context.WithCancel(context.Background())
+		handle, err := transport.OpenWorkerPrivateEvents(parentCtx, &leapmuxv1.WatchWorkerPrivateEventsRequest{}, func(*leapmuxv1.WorkerPrivateEvent) {})
+		require.NoError(t, err)
+
+		parentCancel()
+		select {
+		case <-handle.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("private handle did not close after parentCtx cancel")
+		}
+		assert.Equal(t, []uint64{1}, fc.cancelledStreams, "canceling parentCtx must send CancelStream")
+	})
+}

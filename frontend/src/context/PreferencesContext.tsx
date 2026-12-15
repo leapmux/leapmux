@@ -80,6 +80,7 @@ import { createKeyedSeq } from '~/lib/keyedSeq'
 import { createLogger, setDebugEnabled } from '~/lib/logger'
 import { parseSettingJson } from '~/lib/settingJson'
 import { subscribeUserSettingsPush } from '~/lib/sync/accountStateBus'
+import { classifySyncRpcError } from '~/lib/sync/errorClassification'
 import { createSyncEngine } from '~/lib/sync/syncEngine'
 import { getTerminalRendererPreference } from '~/lib/terminal'
 import { applyTheme, DEFAULT_SYNTAX_THEME_VALUE, DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from '~/lib/themeStore'
@@ -768,11 +769,24 @@ export const PreferencesProvider: ParentComponent = (props) => {
   const issuedWrites = createKeyedSeq()
   const acceptedWrites = createKeyedSeq()
   const loadSeq = createKeyedSeq()
+  const lastRawValues = new Map<string, { effectiveJson: string, customized: boolean }>()
 
   const prefsEngine = createSyncEngine<AccountSettingsMap, PrefsSyncCmd, SettingValue | undefined>({
     lane: 'prefs',
     initialState: new Map(),
     reducer: reducePrefsState,
+    classifyError: classifySyncRpcError,
+    applyCommittedValue: (prev, cmd, value) => {
+      if (value === undefined)
+        return prev
+      lastRawValues.set(cmd.key, { effectiveJson: value.effectiveJson, customized: value.customized })
+      const parsed = parseAccountValue(cmd.key, value)
+      if (parsed === undefined)
+        return prev
+      const next = new Map(prev)
+      next.set(cmd.key, parsed)
+      return next
+    },
     send: async (entries) => {
       const outcomes: SyncDispatchOutcome<SettingValue | undefined>[] = []
       for (const entry of entries) {
@@ -841,24 +855,15 @@ export const PreferencesProvider: ParentComponent = (props) => {
           // Even a response superseded on screen is the state to restore if
           // the newer request fails. Record it before dispatching that request.
           acceptedWrites.next(cmd.key)
-          if (value !== undefined) {
-            const parsed = parseAccountValue(cmd.key, value)
-            if (parsed !== undefined) {
-              const next = new Map(prefsEngine.confirmed())
-              next.set(cmd.key, parsed)
-              prefsEngine.applyAuthoritative(next, entry.clientSeq)
-            }
-            else if (cmd.kind === 'update' && !cmd.hasOptimisticValue) {
-              prefsEngine.applyAuthoritative(prefsEngine.confirmed(), entry.clientSeq)
-            }
-          }
-          else if (cmd.kind === 'update' && !cmd.hasOptimisticValue) {
-            prefsEngine.applyAuthoritative(prefsEngine.confirmed(), entry.clientSeq)
-          }
-          outcomes.push({ kind: 'committed', value })
+          outcomes.push({ kind: 'committed', value, ackedClientSeq: entry.clientSeq })
         }
         catch (err) {
-          outcomes.push({ kind: 'rejected', reason: err })
+          const kind = classifySyncRpcError(err)
+          outcomes.push(
+            kind === 'rejected'
+              ? { kind: 'rejected', reason: err }
+              : { kind: 'unknown', reason: err },
+          )
         }
       }
       return outcomes
@@ -920,16 +925,21 @@ export const PreferencesProvider: ParentComponent = (props) => {
     batch(() => {
       setAccountLoadError(null)
       setAccountDescriptors(resp.descriptors)
-      const next = new Map(prefsEngine.confirmed())
-      for (const value of resp.values) {
-        if (issuedWrites.isNewest(value.key, issuedAt.get(value.key) ?? 0)
-          && acceptedWrites.isNewest(value.key, acceptedAt.get(value.key) ?? 0)) {
-          const parsed = parseAccountValue(value.key, value)
-          if (parsed !== undefined)
-            next.set(value.key, parsed)
+      prefsEngine.updateAuthoritative((prev) => {
+        let next: Map<string, AccountSettingEntry> | undefined
+        for (const value of resp.values) {
+          if (issuedWrites.isNewest(value.key, issuedAt.get(value.key) ?? 0)
+            && acceptedWrites.isNewest(value.key, acceptedAt.get(value.key) ?? 0)) {
+            lastRawValues.set(value.key, { effectiveJson: value.effectiveJson, customized: value.customized })
+            const parsed = parseAccountValue(value.key, value)
+            if (parsed !== undefined) {
+              next ??= new Map(prev)
+              next.set(value.key, parsed)
+            }
+          }
         }
-      }
-      prefsEngine.applyAuthoritative(next, prefsEngine.ackedClientSeq())
+        return next ?? prev
+      }, prefsEngine.ackedClientSeq())
     })
   }
 
@@ -1343,6 +1353,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
 
   const resetAccountSettings = () => {
     accountEpoch++
+    lastRawValues.clear()
     batch(() => {
       prefsEngine.reset(new Map())
       setAccountLoadError(null)
@@ -1373,13 +1384,30 @@ export const PreferencesProvider: ParentComponent = (props) => {
     const currentAccount = activeAccountKey()
     if (currentAccount === null || event.accountKey !== currentAccount)
       return
-    const next = new Map(prefsEngine.confirmed())
+    let changed: SettingValue[] | undefined
     for (const value of event.values) {
-      const parsed = parseAccountValue(value.key, value)
-      if (parsed !== undefined)
-        next.set(value.key, parsed)
+      const prevRaw = lastRawValues.get(value.key)
+      if (prevRaw && prevRaw.effectiveJson === value.effectiveJson && prevRaw.customized === value.customized)
+        continue
+      lastRawValues.set(value.key, { effectiveJson: value.effectiveJson, customized: value.customized })
+      changed ??= []
+      changed.push(value)
     }
-    prefsEngine.applyAuthoritative(next, event.ackedClientSeq)
+    if (!changed) {
+      prefsEngine.advanceAck(event.ackedClientSeq)
+      return
+    }
+    prefsEngine.updateAuthoritative((prev) => {
+      let next: Map<string, AccountSettingEntry> | undefined
+      for (const value of changed) {
+        const parsed = parseAccountValue(value.key, value)
+        if (parsed !== undefined) {
+          next ??= new Map(prev)
+          next.set(value.key, parsed)
+        }
+      }
+      return next ?? prev
+    }, event.ackedClientSeq)
   }))
 
   // Seed from the account in force, and re-seed each time it moves.

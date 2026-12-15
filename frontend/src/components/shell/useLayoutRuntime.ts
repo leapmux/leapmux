@@ -1,28 +1,24 @@
 import type {
   LayoutCommand,
   LayoutCommandCommitted,
-  LayoutCommandRejected,
   LayoutStateSnapshot,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { LayoutBridge, LayoutCommandOutcome, LayoutCommitOptions, LayoutState, Projection } from '~/lib/layout'
-import type { createActiveClientStore } from '~/lib/presence/activeClient'
 import type { EnqueueOptions, FlushNowOptions, SyncDispatchOutcome } from '~/lib/sync/syncEngine'
-import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import { create, toBinary } from '@bufbuild/protobuf'
-import { Code, ConnectError } from '@connectrpc/connect'
 import { batch, createComputed, createSignal, onCleanup, untrack } from 'solid-js'
 import { layoutClient, layoutUnloadClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
-import { channelManager } from '~/api/workerRpc'
-import { showStickyWarnToast, showWarnToast } from '~/components/common/Toast'
+import { showWarnToast } from '~/components/common/Toast'
 import {
   AddCheckoutPinCommandSchema,
   ExecuteLayoutCommandsRequestSchema,
   LayoutCommandEnvelopeSchema,
   LayoutCommandRejectionReason,
   LayoutCommandSchema,
+  NodeKind,
   RemoveCheckoutPinCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
@@ -33,7 +29,6 @@ import {
   localStorageSet,
   storageAccountUserId,
 } from '~/lib/browserStorage'
-import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
 import {
   applyLayoutCommand,
   createLayoutProjectionMemo,
@@ -41,10 +36,11 @@ import {
   layoutStateFromSnapshot,
   setLayoutBridge,
 } from '~/lib/layout'
+import { isLayoutRejectedPayload, layoutRejectionLabel } from '~/lib/layout/rejectionLabel'
 import { createLogger } from '~/lib/logger'
 import { getTabInstanceId } from '~/lib/sync/clientId'
+import { classifySyncRpcError } from '~/lib/sync/errorClassification'
 import { createSyncEngine } from '~/lib/sync/syncEngine'
-import { useUserEvents } from './useUserEvents'
 
 const log = createLogger('useLayoutRuntime')
 
@@ -62,7 +58,6 @@ export interface PendingPinCommand {
 }
 
 export interface RetryablePinEdit {
-  readonly batchId: string
   readonly idempotencyKey: string
   readonly workspaceId: string
 }
@@ -72,11 +67,9 @@ export interface UseLayoutRuntimeOpts {
   onAccountEnd: (listener: (account: StorageAccount) => void) => () => void
   getWorkspaceId: () => string | null
   canWriteWorkspace?: (workspaceId: string) => boolean
-  activeClient: ReturnType<typeof createActiveClientStore>
   /** Optional overrides for tests. */
   client?: typeof layoutClient
   unloadClient?: typeof layoutClient
-  buildWsUrl?: (workspaceIds: string[], clientId: string) => string
 }
 
 export interface LayoutRuntime {
@@ -86,7 +79,9 @@ export interface LayoutRuntime {
   layoutState: () => LayoutState | null
   confirmedLayoutState: () => LayoutState | null
   projection: () => Projection | null
-  userEvents: ReturnType<typeof useUserEvents>
+  applySyncBootstrap: (msg: UserSyncBootstrap) => void
+  applySyncDelta: (msg: UserSyncDelta) => void
+  setEffectiveClientId: (clientId: string) => void
   effectiveClientId: () => string
   ownClientId: () => string
 }
@@ -99,69 +94,19 @@ const SILENT_NOT_FOUND_GESTURES = new Set<LayoutCommand['kind']['case']>([
   'setTabPresentation',
 ])
 
-function isRejectedPayload(reason: unknown): reason is LayoutCommandRejected {
-  return typeof reason === 'object' && reason !== null && 'reason' in reason
+const SMALL_UNLOAD_COMMANDS = new Set<LayoutCommand['kind']['case']>([
+  'updateSplitRatios',
+  'updateGridRatios',
+  'updateFloatingWindow',
+  'reorderTabs',
+  'setTabPresentation',
+])
+
+function fitsKeepaliveWithoutFullMeasure(commands: readonly LayoutCommand[]): boolean {
+  return commands.length <= 4 && commands.every(cmd => SMALL_UNLOAD_COMMANDS.has(cmd.kind.case))
 }
 
-function classifyTransportError(err: unknown): 'rejected' | 'unknown' {
-  if (err instanceof ConnectError) {
-    switch (err.code) {
-      case Code.InvalidArgument:
-      case Code.PermissionDenied:
-      case Code.FailedPrecondition:
-      case Code.NotFound:
-      case Code.Unauthenticated:
-        return 'rejected'
-      default:
-        return 'unknown'
-    }
-  }
-  return 'unknown'
-}
-
-export function rejectionLabel(reason: unknown): string {
-  if (isRejectedPayload(reason)) {
-    switch (reason.reason) {
-      case LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE:
-        return 'You do not have permission to edit this workspace.'
-      case LayoutCommandRejectionReason.UNKNOWN_WORKSPACE:
-        return 'This workspace no longer exists.'
-      case LayoutCommandRejectionReason.NOT_FOUND:
-        return 'The target tab or tile no longer exists.'
-      case LayoutCommandRejectionReason.ROOT_NODE_PROTECTED:
-        return 'The workspace root tile cannot be closed.'
-      case LayoutCommandRejectionReason.TAB_PLACEMENT_INVALID:
-        return 'The target tile is no longer valid.'
-      case LayoutCommandRejectionReason.VALUE_DOMAIN:
-        return 'The layout change contained invalid values.'
-      case LayoutCommandRejectionReason.INVALID_WORKER_REF:
-        return 'The target Worker is unavailable.'
-      case LayoutCommandRejectionReason.TAB_PARENT_INVALID:
-        return 'The target parent tab is no longer valid.'
-      case LayoutCommandRejectionReason.TAB_SUBTREE_CHANGED:
-        return 'The tab hierarchy changed before this action could finish. Try again.'
-      case LayoutCommandRejectionReason.IDEMPOTENCY_CONFLICT:
-        return 'A conflicting layout request used the same key.'
-      case LayoutCommandRejectionReason.WORKSPACE_ARCHIVED:
-        return 'This workspace is archived and cannot be modified.'
-      case LayoutCommandRejectionReason.FLOATING_MOVE_WITH_DESCENDANTS:
-        return 'Close or move tabs out of the floating window before moving it to another workspace.'
-      case LayoutCommandRejectionReason.DUPLICATE_ID:
-        return 'A layout item with that ID already exists.'
-      default:
-        return reason.message || 'The Hub rejected this layout change.'
-    }
-  }
-  if (reason instanceof ConnectError && reason.rawMessage)
-    return reason.rawMessage
-  if (reason instanceof Error && reason.message)
-    return reason.message
-  return 'The Hub rejected this layout change.'
-}
-
-function formatRejectionToast(reason: unknown): string {
-  return rejectionLabel(reason)
-}
+export const rejectionLabel = layoutRejectionLabel
 
 function pinCommandToPending(cmd: LayoutCommand, idempotencyKey: string): PendingPinCommand | null {
   if (cmd.kind.case === 'addCheckoutPin') {
@@ -264,7 +209,6 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   const [pendingPins, setPendingPins] = createSignal<PendingPinCommand[]>([])
   const tileCreationSeqs = new Map<string, number>()
   const inFlightPinRetries = new Map<string, Promise<LayoutCommandOutcome>>()
-  let lastAllocatedSeq = 0
   let currentAccount: StorageAccount | null = null
   let disposed = false
 
@@ -272,7 +216,8 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     lane: 'layout',
     initialState: null,
     reducer: applyLayoutCommand,
-    classifyError: classifyTransportError,
+    classifyError: classifySyncRpcError,
+    enqueueUnknownRetries: 1,
     send: async (entries, sendOpts) => {
       const req = create(ExecuteLayoutCommandsRequestSchema, {
         clientId: engine.clientId(),
@@ -282,12 +227,16 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
           command: e.cmd,
         })),
       })
-      const activeClient = sendOpts.unload
-        && toBinary(ExecuteLayoutCommandsRequestSchema, req).byteLength <= MAX_KEEPALIVE_BODY_BYTES
+      const canUseKeepalive = sendOpts.unload && (
+        fitsKeepaliveWithoutFullMeasure(entries.map(e => e.cmd))
+        || toBinary(ExecuteLayoutCommandsRequestSchema, req).byteLength <= MAX_KEEPALIVE_BODY_BYTES
+      )
+      const activeClient = canUseKeepalive
         ? unloadClient
         : client
 
       const resp = await activeClient.executeLayoutCommands(req)
+      const responseAckedSeq = Number(resp.ackedClientSeq ?? 0n)
       const bySeq = new Map(resp.results.map(r => [
         Number(r.clientSeq),
         r,
@@ -297,24 +246,53 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
         const res = bySeq.get(entry.clientSeq) ?? resp.results[idx]
         if (res?.outcome.case === 'committed') {
           anyCommitted = true
-          return { kind: 'committed', value: res.outcome.value }
+          return {
+            kind: 'committed',
+            value: res.outcome.value,
+            ...(responseAckedSeq > 0
+              ? { ackedClientSeq: responseAckedSeq }
+              : {}),
+          }
         }
-        if (res?.outcome.case === 'rejected')
-          return { kind: 'rejected', reason: res.outcome.value }
-        return { kind: 'unknown' }
+        if (res?.outcome.case === 'rejected') {
+          return {
+            kind: 'rejected',
+            reason: res.outcome.value,
+            ...(responseAckedSeq > 0
+              ? { ackedClientSeq: responseAckedSeq }
+              : {}),
+          }
+        }
+        return {
+          kind: 'unknown',
+          ...(responseAckedSeq > 0
+            ? { ackedClientSeq: responseAckedSeq }
+            : {}),
+        }
       })
       if (anyCommitted && typeof window !== 'undefined')
         window.dispatchEvent(new CustomEvent('leapmux:layout-saved'))
       return outcomes
     },
     onCommandFailure: (cmd, outcome) => {
+      clearFailedCreatedTiles(cmd)
       if (outcome.kind === 'rejected') {
         if (SILENT_NOT_FOUND_GESTURES.has(cmd.kind.case)
-          && isRejectedPayload(outcome.reason)
+          && isLayoutRejectedPayload(outcome.reason)
           && outcome.reason.reason === LayoutCommandRejectionReason.NOT_FOUND) {
           return
         }
-        showWarnToast(formatRejectionToast(outcome.reason))
+        showWarnToast(rejectionLabel(outcome.reason))
+      }
+      else if (outcome.kind === 'unknown') {
+        const pendingPin = pinCommandToPending(cmd, outcome.idempotencyKey)
+        if (pendingPin) {
+          recordUnknownPinCommand(pendingPin)
+          return
+        }
+        if (!SILENT_NOT_FOUND_GESTURES.has(cmd.kind.case)) {
+          showWarnToast('The layout change could not reach the Hub. Try again.')
+        }
       }
     },
   })
@@ -351,9 +329,17 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       tileCreationSeqs.set(tileId, seq)
   }
 
+  function clearFailedCreatedTiles(cmd: LayoutCommand, failedSeq?: number): void {
+    for (const tileId of extractCreatedTileIds(cmd)) {
+      const recorded = tileCreationSeqs.get(tileId)
+      if (recorded !== undefined && (failedSeq === undefined || recorded === failedSeq))
+        tileCreationSeqs.delete(tileId)
+    }
+  }
+
   function pruneCreatedTiles(confirmed: LayoutState, ackedSeq: number): void {
     for (const [tileId, seq] of tileCreationSeqs) {
-      if (seq <= ackedSeq || confirmed.nodes[tileId] !== undefined)
+      if (seq <= ackedSeq || confirmed.nodes[tileId]?.kind === NodeKind.LEAF)
         tileCreationSeqs.delete(tileId)
     }
   }
@@ -363,22 +349,30 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     commitOpts?: LayoutCommitOptions,
     mode: 'commit' | 'submitConfirmed' = 'commit',
   ): Promise<LayoutCommandOutcome> {
-    const seq = ++lastAllocatedSeq
-    recordCreatedTiles(cmd, seq)
-    const engineCommitOpts = commitOpts?.idempotencyKey !== undefined
-      ? { idempotencyKey: commitOpts.idempotencyKey }
-      : undefined
+    let allocatedSeq = 0
+    const engineCommitOpts = {
+      ...(commitOpts?.idempotencyKey !== undefined
+        ? { idempotencyKey: commitOpts.idempotencyKey }
+        : {}),
+      onAllocated: (seq: number) => {
+        allocatedSeq = seq
+        recordCreatedTiles(cmd, seq)
+      },
+    }
     const outcomePromise = mode === 'commit'
       ? engine.commit(cmd, engineCommitOpts)
       : engine.submitConfirmed(cmd, engineCommitOpts)
     const outcome = await outcomePromise
+    if (outcome.kind !== 'committed') {
+      clearFailedCreatedTiles(cmd, allocatedSeq)
+    }
     if (outcome.kind === 'unknown') {
       const pendingPin = pinCommandToPending(cmd, outcome.idempotencyKey)
       if (pendingPin)
         recordUnknownPinCommand(pendingPin)
     }
     else if (outcome.kind === 'rejected' && commitOpts?.reportRejection) {
-      showWarnToast(formatRejectionToast(outcome.reason))
+      showWarnToast(rejectionLabel(outcome.reason))
     }
     return outcome
   }
@@ -393,7 +387,6 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       return Promise.resolve({ kind: 'unknown', idempotencyKey })
 
     const cmd = pendingPinToCommand(entry)
-    lastAllocatedSeq++
     const promise = engine.commit(cmd, { idempotencyKey }).then((outcome) => {
       if (outcome.kind === 'committed') {
         prunePendingPin(idempotencyKey)
@@ -401,7 +394,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       else if (outcome.kind === 'rejected') {
         prunePendingPin(idempotencyKey)
         if (retryOpts.background)
-          showWarnToast(formatRejectionToast(outcome.reason))
+          showWarnToast(rejectionLabel(outcome.reason))
       }
       return outcome
     }).finally(() => {
@@ -461,8 +454,6 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     speculativeState: engine.speculative,
     enqueue: (cmd: LayoutCommand, enqueueOpts?: EnqueueOptions) => {
       const seq = engine.enqueue(cmd, enqueueOpts)
-      if (seq > lastAllocatedSeq)
-        lastAllocatedSeq = seq
       recordCreatedTiles(cmd, seq)
       return seq
     },
@@ -470,7 +461,17 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     submitConfirmed: (cmd: LayoutCommand, commitOpts?: LayoutCommitOptions) => runCommit(cmd, commitOpts, 'submitConfirmed'),
     flushThrough: (clientSeq: number) => engine.flushThrough(clientSeq),
     flushNow: (flushOpts?: FlushNowOptions) => engine.flushNow(flushOpts),
-    latestSeqForTile: (tileId: string) => tileCreationSeqs.get(tileId) ?? 0,
+    latestSeqForTile: (tileId: string) => {
+      const recorded = tileCreationSeqs.get(tileId)
+      if (recorded !== undefined)
+        return recorded
+      const confirmed = engine.confirmed()
+      if (confirmed?.nodes[tileId]?.kind === NodeKind.LEAF)
+        return 0
+      if (engine.speculative()?.nodes[tileId]?.kind === NodeKind.LEAF)
+        return engine.latestPendingSeq()
+      return 0
+    },
   }
 
   createComputed(() => {
@@ -501,45 +502,35 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       : ''
   }
 
-  const announceFatalClose = (info: FatalCloseInfo) => {
-    showStickyWarnToast(fatalCloseMessage(info))
+  const applySyncBootstrap = (msg: UserSyncBootstrap): void => {
+    if (!msg.layout)
+      return
+    const expectedUid = hubUserId()
+    if (!expectedUid || (msg.layout.userId && msg.layout.userId !== expectedUid)) {
+      log.warn('refusing layout bootstrap for another tenant', { expected: expectedUid, got: msg.layout.userId })
+      return
+    }
+    const acked = Number(msg.ackedClientSeqs.layout ?? 0n)
+    applyLayoutSnapshot(msg.layout, acked, true)
   }
 
-  const userEvents = useUserEvents({
-    userId: hubUserId,
-    activeClient: opts.activeClient,
-    ...(opts.buildWsUrl !== undefined
-      ? { buildWsUrl: opts.buildWsUrl }
-      : {}),
-    onSubscriberClientId: setEffectiveClientId,
-    onSyncBootstrap: (msg: UserSyncBootstrap) => {
-      if (msg.layout) {
-        const expectedUid = hubUserId()
-        if (!expectedUid || (msg.layout.userId && msg.layout.userId !== expectedUid)) {
-          log.warn('refusing layout bootstrap for another tenant', { expected: expectedUid, got: msg.layout.userId })
-          return
-        }
-        const acked = Number(msg.ackedClientSeqs.layout ?? 0n)
-        applyLayoutSnapshot(msg.layout, acked, true)
-      }
-    },
-    onSyncDelta: (msg: UserSyncDelta) => {
-      if (msg.layout) {
-        const acked = Number(msg.ackedClientSeqs.layout ?? 0n)
-        applyLayoutSnapshot(msg.layout, acked, false)
-      }
-    },
-    onFatalClose: (info: FatalCloseInfo) => {
-      void channelManager.closeAll()
-      announceFatalClose(info)
-    },
-  })
+  const applySyncDelta = (msg: UserSyncDelta): void => {
+    if (!msg.layout)
+      return
+    const acked = Number(msg.ackedClientSeqs.layout ?? 0n)
+    applyLayoutSnapshot(msg.layout, acked, false)
+  }
 
-  onCleanup(channelManager.onFatalClose(announceFatalClose))
+  if (typeof window !== 'undefined') {
+    const handlePageHide = () => {
+      engine.flushNow({ unload: true })
+    }
+    window.addEventListener('pagehide', handlePageHide)
+    onCleanup(() => window.removeEventListener('pagehide', handlePageHide))
+  }
 
   const retryablePinEdits = (): readonly RetryablePinEdit[] =>
     pendingPins().map(entry => ({
-      batchId: entry.idempotencyKey,
       idempotencyKey: entry.idempotencyKey,
       workspaceId: entry.workspaceId,
     }))
@@ -557,7 +548,9 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     layoutState: engine.speculative,
     confirmedLayoutState: engine.confirmed,
     projection,
-    userEvents,
+    applySyncBootstrap,
+    applySyncDelta,
+    setEffectiveClientId,
     effectiveClientId,
     ownClientId: getTabInstanceId,
   }

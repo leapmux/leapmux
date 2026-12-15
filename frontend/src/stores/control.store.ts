@@ -129,6 +129,18 @@ function canonicalJSON(value: unknown): string {
   return `{${Object.keys(obj).filter(key => obj[key] !== undefined).sort().map(key => `${JSON.stringify(key)}:${canonicalJSON(obj[key])}`).join(',')}}`
 }
 
+function equalBytes(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {
+  if (a === b)
+    return true
+  if (!a || !b || a.length !== b.length)
+    return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i])
+      return false
+  }
+  return true
+}
+
 function decodeWireControlRequest(agentId: string, cr: AgentControlRequest): Omit<ControlRequest, 'receivedAt'> {
   const payloadFault = controlPayloadFaultFromWire(cr.prompt)
   let payload: Record<string, unknown> = {}
@@ -306,7 +318,6 @@ export function createControlStore() {
     reconcileAgentControls(
       agentId: string,
       wireRequests: readonly AgentControlRequest[],
-      _ownClientId?: string,
     ) {
       const activeWire = new Map<string, Omit<ControlRequest, 'receivedAt'>>()
       for (const cr of wireRequests) {
@@ -331,8 +342,8 @@ export function createControlStore() {
       setState(produce((s) => {
         const prevList = s.pendingByAgent[agentId]
         if (activeWire.size === 0) {
-          if (prevList && prevList.length > 0)
-            s.pendingByAgent[agentId] = []
+          if (prevList !== undefined)
+            delete s.pendingByAgent[agentId]
           return
         }
 
@@ -376,10 +387,13 @@ export function createControlStore() {
             }
             else {
               delete entry.payloadTruncated
-              if (incoming.originalPayload !== undefined)
-                entry.originalPayload = incoming.originalPayload
-              if (canonicalJSON(entry.payload) !== canonicalJSON(incoming.payload))
-                entry.payload = incoming.payload
+              const bytesEqual = equalBytes(entry.originalPayload, incoming.originalPayload)
+              if (!bytesEqual) {
+                if (incoming.originalPayload !== undefined)
+                  entry.originalPayload = incoming.originalPayload
+                if (canonicalJSON(entry.payload) !== canonicalJSON(incoming.payload))
+                  entry.payload = incoming.payload
+              }
             }
             if (incoming.agentSessionId)
               entry.agentSessionId = incoming.agentSessionId
@@ -412,12 +426,20 @@ export function createControlStore() {
         survivingBlocking.sort((a, b) => a.index - b.index)
         survivingNonBlocking.sort((a, b) => a.index - b.index)
 
-        s.pendingByAgent[agentId] = [
+        const nextList = [
           ...survivingBlocking.map(item => item.entry),
           ...newBlocking,
           ...survivingNonBlocking.map(item => item.entry),
           ...newNonBlocking,
         ]
+        if (
+          prevList
+          && prevList.length === nextList.length
+          && prevList.every((item, idx) => item === nextList[idx])
+        ) {
+          return
+        }
+        s.pendingByAgent[agentId] = nextList
       }))
       closeQuestionsWithoutOne(agentId)
     },
@@ -503,7 +525,9 @@ export function createControlStore() {
     },
 
     clearAgent(agentId: string) {
-      setState('pendingByAgent', agentId, [])
+      setState(produce((s) => {
+        delete s.pendingByAgent[agentId]
+      }))
       closeQuestionsWithoutOne(agentId)
     },
 

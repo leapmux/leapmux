@@ -1,11 +1,11 @@
 import type { Accessor } from 'solid-js'
 import type { SettingsStore } from './settingsStore'
 import type { SettingValue } from '~/generated/proto/leapmux/v1/settings_pb'
-import { getOwner, onCleanup } from 'solid-js'
+import { getOwner } from 'solid-js'
 import { adminSettingsClient } from '~/api/clients'
 import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { storageAccountId } from '~/lib/browserStorage'
-import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { loadSystemInfo } from '~/lib/systemInfo'
 import { createSettingsStore } from './settingsStore'
 
@@ -87,15 +87,12 @@ export function createAdminSettingsStore(enabled: Accessor<boolean>): SettingsSt
   // owns this store, and only refetch once admin settings have been unlocked
   // and loaded so idle sessions or locked dialogs never issue unsolicited RPCs.
   if (getOwner() !== null) {
-    onCleanup(subscribeAccountStateChanged([AccountStateDomain.ADMIN_SETTINGS], (event) => {
-      const currentAccount = storageAccountId()
-      if (!currentAccount || event.accountKey !== currentAccount)
-        return
+    useAccountStateChanged([AccountStateDomain.ADMIN_SETTINGS], storageAccountId, () => {
       if (!enabled() || !store.state.loaded)
         return
       void store.load()
       void loadSystemInfo(true).catch(() => {})
-    }))
+    })
   }
 
   return store
