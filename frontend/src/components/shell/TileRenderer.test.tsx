@@ -5,7 +5,7 @@ import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLo
 import type { AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { ImperativeRef } from '~/lib/imperativeRef'
-import type { DraftTab } from '~/stores/draftTabs.store'
+import type { DraftTab, DraftTabStore } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
@@ -322,6 +322,24 @@ type RendererSetup = ReturnType<typeof createTestTabStores> & {
   addFile: (id: string, tileId: string) => Tab
   /** Same, for a BROWSER tab, with its payload in metadata. */
   addBrowser: (id: string, tileId: string, workerId?: string) => Tab
+}
+
+/**
+ * Build a Launcher with only the members that the renderer and its children call
+ * in these cases. The cast hides a missing member from the type checker, so every
+ * case shares this one fake instead of its own partial copy.
+ */
+function fakeLauncher(drafts: DraftTabStore) {
+  const members = {
+    drafts,
+    blocked: () => undefined,
+    bind: vi.fn(),
+    close: vi.fn<Launcher['close']>(draft => drafts.closeDraft(draft.id)),
+    confirmation: () => undefined,
+    workspaceLabel: (id: string) => id,
+    workspaceBlock: () => undefined,
+  } satisfies Partial<Launcher>
+  return members as typeof members & Launcher
 }
 
 interface RenderRendererOptions {
@@ -1073,14 +1091,7 @@ describe('TileRenderer browser panes', () => {
     s.layoutStore.drafts = drafts
     const tab = s.addTerminal('terminal', tileId)
     s.selection.setActive(tab)
-    const launcher = {
-      drafts,
-      blocked: () => undefined,
-      bind: vi.fn(),
-      confirmation: () => undefined,
-      workspaceLabel: (id: string) => id,
-      workspaceBlock: () => undefined,
-    } as unknown as Launcher
+    const launcher = fakeLauncher(drafts)
     renderRenderer(s, tileId, {
       launcher,
       handleTabSelect: (tab) => {
@@ -1109,14 +1120,7 @@ describe('TileRenderer browser panes', () => {
     s.layoutStore.drafts = drafts
     const old = s.addTerminal('old', tileId)
     s.selection.setActive(old)
-    const launcher = {
-      drafts,
-      blocked: () => undefined,
-      bind: vi.fn(),
-      confirmation: () => undefined,
-      workspaceLabel: (id: string) => id,
-      workspaceBlock: () => undefined,
-    } as unknown as Launcher
+    const launcher = fakeLauncher(drafts)
     renderRenderer(s, tileId, { launcher })
     const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId })
     drafts.originFor(draft).onPrepared('early', TabType.TERMINAL, 'worker-1', vi.fn())
@@ -1140,14 +1144,7 @@ describe('TileRenderer browser panes', () => {
     s.layoutStore.drafts = drafts
     s.addTerminal('first', tileId, 'First terminal')
     const last = s.addTerminal('last', tileId, 'Last terminal')
-    const launcher = {
-      drafts,
-      blocked: () => undefined,
-      bind: vi.fn(),
-      confirmation: () => undefined,
-      workspaceLabel: (id: string) => id,
-      workspaceBlock: () => undefined,
-    } as unknown as Launcher
+    const launcher = fakeLauncher(drafts)
     renderRenderer(s, tileId, { launcher })
     const seed = { workspaceId: s.workspaceId, tileId }
     const first = drafts.openDraft(seed, s.view.forTile(tileId), last.id)
@@ -1479,13 +1476,9 @@ describe('TileRenderer close-tile flow', () => {
       return removeWindowImpl(...args)
     })
     let renderer!: ReturnType<typeof createTileRenderer>
+    const launcher = fakeLauncher(drafts)
     renderRenderer(s, tileId, {
-      launcher: {
-        drafts,
-        blocked: () => undefined,
-        bind: vi.fn(),
-        workspaceBlock: () => undefined,
-      } as unknown as Launcher,
+      launcher,
       onRenderer: (value) => { renderer = value },
       closeTabTree,
     })
@@ -1506,8 +1499,16 @@ describe('TileRenderer close-tile flow', () => {
     expect(drafts.get(pending.id)).toMatchObject({ hidden: false, phase: 'pending' })
     expect(s.floatingWindowStore.getWindow(windowId)).toBeDefined()
 
+    expect(launcher.close).not.toHaveBeenCalled()
+
     disposition.resolve()
     await closeTabTree.mock.results[0]?.value
+    // The launcher records a discarded draft for Reopen Closed Tab. A draft that
+    // moves or stays must not enter that record.
+    if (outcome === 'discard')
+      expect(launcher.close).toHaveBeenCalledExactlyOnceWith(edited, undefined, { showUndoToast: false, selectSibling: false })
+    else
+      expect(launcher.close).not.toHaveBeenCalled()
     if (outcome === 'refuse') {
       expect(drafts.get(edited.id)).toMatchObject({
         tileId,

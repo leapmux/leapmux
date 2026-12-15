@@ -105,10 +105,14 @@ describe('superviseSiteMedia', () => {
   it('removes the run directory and reports the failure when the generator cannot start', async () => {
     const missing = join(root, 'no-such-generator')
 
-    const error = await superviseSiteMedia(missing, [], { runParent: root, stop: new AbortController().signal })
-      .then(() => null, (reason: unknown) => reason)
+    const outcome = superviseSiteMedia(missing, [], { runParent: root, stop: new AbortController().signal })
 
-    expect(error).toMatchObject({ code: 'ENOENT' })
+    // On Windows, Node starts the PowerShell job host, and the host looks for the executable. Node therefore
+    // reports no spawn error: the host writes the reason to stderr and exits with code 1.
+    if (process.platform === 'win32')
+      expect(await outcome).toBe(1)
+    else
+      await expect(outcome).rejects.toMatchObject({ code: 'ENOENT' })
     expect(readdirSync(root).filter(name => name.startsWith('lm-docs-'))).toEqual([])
   })
 
