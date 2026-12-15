@@ -4,8 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sync"
+	"strings"
 	"testing"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -169,8 +170,8 @@ func TestRecordControlResponseOnlyReportsTheStateOfAnUnansweredRequest(t *testin
 					Payload: []byte(`{"id":"request","method":"item/commandExecution/requestApproval"}`),
 				})
 			}
-			watcher := &responseChangedWriter{mockResponseWriter: mockResponseWriter{channelID: "record-only"}}
-			registerAgentWatch(svc, "record-only", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, watcher)
+			rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
+			before := len(rec.snapshot())
 			row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
 			require.NoError(t, err)
 			svc.sendControlResponseFn = func(string, agent.RawInput) error {
@@ -196,13 +197,24 @@ func TestRecordControlResponseOnlyReportsTheStateOfAnUnansweredRequest(t *testin
 			messages, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "agent-1"})
 			require.NoError(t, err)
 			assert.Empty(t, messages)
-			events := watcher.snapshot()
+			var published *leapmuxv1.AgentControlsState
+			require.Eventually(t, func() bool {
+				for _, evt := range rec.snapshot()[before:] {
+					if ctrl := evt.GetStateUpdate().GetAgentControls(); ctrl != nil && ctrl.GetAgentId() == "agent-1" {
+						published = ctrl
+					}
+				}
+				return published != nil
+			}, inputQueueWait, 10*time.Millisecond)
 			if tc.want == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY {
-				require.Len(t, events, 1, "every window learns the state of the waiting instance")
-				assert.Equal(t, tc.want, events[0].ResponseState)
-				assert.Equal(t, tc.claimToken, events[0].ClaimToken)
+				require.Len(t, published.GetRequests(), 1, "every window learns the state of the waiting instance")
+				assert.Equal(t, tc.want, published.GetRequests()[0].GetResponseState())
+				assert.Equal(t, tc.claimToken, published.GetRequests()[0].GetClaimToken())
 			} else {
-				assert.Empty(t, events, "an instance that no longer waits and has no answer has no state to publish")
+				for _, req := range published.GetRequests() {
+					assert.NotEqual(t, tc.claimToken, req.GetClaimToken(),
+						"an instance that no longer waits and has no answer must not appear in published controls")
+				}
 			}
 		})
 	}
@@ -249,28 +261,55 @@ func TestControlResponseBroadcastsDeliveryProgress(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
-	watcher := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "response-state"}}
-	registerAgentWatch(svc, "response-state", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, watcher)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
 	payload := []byte(`{"id":1,"method":"item/commandExecution/requestApproval"}`)
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "jsonrpc:1", Payload: payload}))
-	first := watcher.snapshot()[0]
+
+	latestControl := func() *leapmuxv1.AgentControlRequest {
+		var latest *leapmuxv1.AgentControlRequest
+		for _, evt := range rec.snapshot() {
+			ctrl := evt.GetStateUpdate().GetAgentControls()
+			if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+				continue
+			}
+			for _, req := range ctrl.GetRequests() {
+				if req.GetRequestId() == "jsonrpc:1" {
+					latest = req
+				}
+			}
+		}
+		return latest
+	}
+	var first *leapmuxv1.AgentControlRequest
+	require.Eventually(t, func() bool {
+		first = latestControl()
+		return first != nil && first.GetResponseState() == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY
+	}, inputQueueWait, 10*time.Millisecond)
+	require.Equal(t, payload, first.GetPayload())
+
 	_, err := svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_broadcast BEFORE INSERT ON messages WHEN NEW.landmark_kind=%d BEGIN SELECT RAISE(ABORT, 'response storage unavailable'); END`, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE))
 	require.NoError(t, err)
 	svc.sendControlResponseFn = func(string, agent.RawInput) error {
-		events := watcher.snapshot()
-		require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING, events[len(events)-1].ResponseState)
+		var pending *leapmuxv1.AgentControlRequest
+		require.Eventually(t, func() bool {
+			pending = latestControl()
+			return pending != nil && pending.GetResponseState() == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING
+		}, inputQueueWait, 10*time.Millisecond)
+		require.Equal(t, payload, pending.GetPayload())
+		require.Equal(t, first.GetClaimToken(), pending.GetClaimToken())
 		return nil
 	}
 	deliverControlAnswerForTest(t, svc, "agent-1", "jsonrpc:1", workerAnswer{
-		claimToken: first.ClaimToken,
+		claimToken: first.GetClaimToken(),
 		content:    []byte(`{"id":"jsonrpc:1","result":{"decision":"accept"}}`),
 	})
-	events := watcher.snapshot()
-	require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED, events[len(events)-1].ResponseState)
-	for _, event := range events {
-		require.Equal(t, payload, event.Payload)
-		require.Equal(t, first.ClaimToken, event.ClaimToken)
-	}
+	var delivered *leapmuxv1.AgentControlRequest
+	require.Eventually(t, func() bool {
+		delivered = latestControl()
+		return delivered != nil && delivered.GetResponseState() == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED
+	}, inputQueueWait, 10*time.Millisecond)
+	require.Equal(t, payload, delivered.GetPayload())
+	require.Equal(t, first.GetClaimToken(), delivered.GetClaimToken())
 }
 
 func TestControlResponseReplayRecoversADeletedRequest(t *testing.T) {
@@ -297,22 +336,26 @@ func TestControlResponseReplayRecoversADeletedRequest(t *testing.T) {
 					Payload: []byte(`{"id":1,"method":"item/commandExecution/requestApproval","params":{"command":"date"}}`),
 				})
 			}
-			replay := newTestWriter()
-			svc.replayAgentCatchUp(newReplaySink(replay, 0, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: "agent-1"}, row, nil)
+			rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
 			var recovered *leapmuxv1.AgentControlRequest
-			for _, stream := range replay.streamsSnapshot() {
-				request := decodeWatchAgentEvent(t, stream).GetControlRequest()
-				if request != nil && request.ClaimToken == "old" {
-					require.Nil(t, recovered, "a saved response needs only one recovery control")
-					recovered = request
+			for _, evt := range rec.snapshot() {
+				ctrl := evt.GetStateUpdate().GetAgentControls()
+				if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+					continue
+				}
+				for _, request := range ctrl.GetRequests() {
+					if request.GetClaimToken() == "old" {
+						require.Nil(t, recovered, "a saved response needs only one recovery control")
+						recovered = request
+					}
 				}
 			}
 			require.NotNil(t, recovered)
-			require.Equal(t, payload, recovered.Payload)
-			require.Equal(t, int64(23), recovered.SourceSeq)
-			require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED, recovered.ResponseState)
-			watcher := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "recovered-response"}}
-			registerAgentWatch(svc, "recovered-response", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, watcher)
+			require.Equal(t, payload, recovered.GetPayload())
+			require.Equal(t, int64(23), recovered.GetSourceSeq())
+			require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED, recovered.GetResponseState())
+
+			beforeRecord := len(rec.snapshot())
 			_, err = svc.DB.ExecContext(t.Context(), "DROP TRIGGER fail_control_replay")
 			require.NoError(t, err)
 			response, err := svc.recordControlResponse(row, &leapmuxv1.RecordControlResponseRequest{
@@ -321,10 +364,28 @@ func TestControlResponseReplayRecoversADeletedRequest(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, response.State)
 			require.Equal(t, 1, sends)
-			cancellations := watcher.cancellationSnapshot()
-			require.Len(t, cancellations, 1, "every window must remove the completed recovery control")
-			require.Equal(t, "old", cancellations[0].ClaimToken)
-			require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, cancellations[0].ResponseState)
+			require.Eventually(t, func() bool {
+				for _, evt := range rec.snapshot()[beforeRecord:] {
+					ctrl := evt.GetStateUpdate().GetAgentControls()
+					if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+						continue
+					}
+					hasOld := false
+					hasNew := false
+					for _, req := range ctrl.GetRequests() {
+						if req.GetClaimToken() == "old" {
+							hasOld = true
+						}
+						if req.GetClaimToken() == "new" {
+							hasNew = true
+						}
+					}
+					if !hasOld && (!replaced || hasNew) {
+						return true
+					}
+				}
+				return false
+			}, inputQueueWait, 10*time.Millisecond, "every window must remove the completed recovery control")
 			if replaced {
 				remaining := requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "jsonrpc:1")
 				require.Equal(t, "new", remaining.ClaimToken)
@@ -333,7 +394,7 @@ func TestControlResponseReplayRecoversADeletedRequest(t *testing.T) {
 	}
 }
 
-// The catch-up replay carries the non_blocking flag on both recovery paths: a
+// The bootstrap replay carries the non_blocking flag on both recovery paths: a
 // stored request row, and a delivered answer whose request row is gone.
 func TestControlRequestReplayCarriesNonBlocking(t *testing.T) {
 	t.Parallel()
@@ -351,51 +412,24 @@ func TestControlRequestReplayCarriesNonBlocking(t *testing.T) {
 		AgentID: "agent-1", RequestID: "question-2", ClaimToken: "claim-3", State: storedStateDelivered,
 		RequestPayload: payload, NonBlocking: true,
 	}))
-	row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
-	require.NoError(t, err)
-	replay := newTestWriter()
-	svc.replayAgentCatchUp(newReplaySink(replay, 0, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: "agent-1"}, row, nil)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
 
 	replayed := map[string]*leapmuxv1.AgentControlRequest{}
-	for _, stream := range replay.streamsSnapshot() {
-		if request := decodeWatchAgentEvent(t, stream).GetControlRequest(); request != nil {
-			replayed[request.RequestId] = request
+	for _, evt := range rec.snapshot() {
+		ctrl := evt.GetStateUpdate().GetAgentControls()
+		if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+			continue
+		}
+		for _, request := range ctrl.GetRequests() {
+			replayed[request.GetRequestId()] = request
 		}
 	}
 	require.Contains(t, replayed, "question-1")
 	require.Contains(t, replayed, "question-2")
 	require.Contains(t, replayed, "approval-1")
-	assert.True(t, replayed["question-1"].NonBlocking)
-	assert.True(t, replayed["question-2"].NonBlocking, "the answer replay keeps the presentation of its request")
-	assert.False(t, replayed["approval-1"].NonBlocking)
-}
-
-// responseChangedWriter records the controlResponseChanged events alone. A
-// catch-up replay of the same rows emits controlRequest events, which this
-// writer drops so a state assertion cannot absorb one.
-type responseChangedWriter struct {
-	mockResponseWriter
-	mu     sync.Mutex
-	events []*leapmuxv1.AgentControlRequest
-}
-
-func (w *responseChangedWriter) SendStream(message *leapmuxv1.InnerStreamMessage) error {
-	var response leapmuxv1.WatchEventsResponse
-	if err := proto.Unmarshal(message.GetPayload(), &response); err != nil {
-		return err
-	}
-	if event := response.GetAgentEvent().GetControlResponseChanged(); event != nil {
-		w.mu.Lock()
-		w.events = append(w.events, event)
-		w.mu.Unlock()
-	}
-	return nil
-}
-
-func (w *responseChangedWriter) snapshot() []*leapmuxv1.AgentControlRequest {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return append([]*leapmuxv1.AgentControlRequest(nil), w.events...)
+	assert.True(t, replayed["question-1"].GetNonBlocking())
+	assert.True(t, replayed["question-2"].GetNonBlocking(), "the answer replay keeps the presentation of its request")
+	assert.False(t, replayed["approval-1"].GetNonBlocking())
 }
 
 func TestBroadcastControlResponseStateCarriesNonBlocking(t *testing.T) {
@@ -404,8 +438,7 @@ func TestBroadcastControlResponseStateCarriesNonBlocking(t *testing.T) {
 			t.Parallel()
 			svc, _, _ := setupTestService(t)
 			createClaimTestAgent(t, svc, "agent-1")
-			watcher := &responseChangedWriter{mockResponseWriter: mockResponseWriter{channelID: "state-change"}}
-			registerAgentWatch(svc, "state-change", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, watcher)
+			rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
 			row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
 			require.NoError(t, err)
 			payload := []byte(` {"id":"question","method":"item/tool/requestUserInput"} `)
@@ -419,17 +452,32 @@ func TestBroadcastControlResponseStateCarriesNonBlocking(t *testing.T) {
 					RequestPayload: payload, NonBlocking: true,
 				}))
 			}
+			before := len(rec.snapshot())
 
 			svc.broadcastControlResponseState(row, "question-1", "claim-1")
 
-			events := watcher.snapshot()
-			require.Len(t, events, 1)
-			assert.True(t, events[0].NonBlocking, "the state change carries the presentation of its request")
+			var published *leapmuxv1.AgentControlRequest
+			require.Eventually(t, func() bool {
+				for _, evt := range rec.snapshot()[before:] {
+					ctrl := evt.GetStateUpdate().GetAgentControls()
+					if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+						continue
+					}
+					for _, req := range ctrl.GetRequests() {
+						if req.GetRequestId() == "question-1" {
+							published = req
+							return true
+						}
+					}
+				}
+				return false
+			}, inputQueueWait, 10*time.Millisecond)
+			assert.True(t, published.GetNonBlocking(), "the state change carries the presentation of its request")
 			want := leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY
 			if branch == "answer row" {
 				want = leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED
 			}
-			assert.Equal(t, want, events[0].ResponseState)
+			assert.Equal(t, want, published.GetResponseState())
 		})
 	}
 }
@@ -439,17 +487,276 @@ func TestControlCancellationRetainsConfirmedDelivery(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
-	watcher := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "delivered-cancel"}}
-	registerAgentWatch(svc, "delivered-cancel", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, watcher)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "request", Payload: []byte(`{"id":1}`)}))
-	request := watcher.snapshot()[0]
+
+	var request *leapmuxv1.AgentControlRequest
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot() {
+			ctrl := evt.GetStateUpdate().GetAgentControls()
+			if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+				continue
+			}
+			for _, req := range ctrl.GetRequests() {
+				if req.GetRequestId() == "request" {
+					request = req
+					return true
+				}
+			}
+		}
+		return false
+	}, inputQueueWait, 10*time.Millisecond)
+
 	err := dbtest.StoreControlResponse(t.Context(), svc.DB, db.ControlResponseAnswer{
-		AgentID: "agent-1", RequestID: "request", ClaimToken: request.ClaimToken,
+		AgentID: "agent-1", RequestID: "request", ClaimToken: request.GetClaimToken(),
 		State: storedStateDelivered,
 	})
 	require.NoError(t, err)
+	beforeCancel := len(rec.snapshot())
 	sink.CancelControlRequest("request")
-	cancellations := watcher.cancellationSnapshot()
-	require.Len(t, cancellations, 1)
-	require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED, cancellations[0].ResponseState)
+
+	var afterCancel *leapmuxv1.AgentControlRequest
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot()[beforeCancel:] {
+			ctrl := evt.GetStateUpdate().GetAgentControls()
+			if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+				continue
+			}
+			for _, req := range ctrl.GetRequests() {
+				if req.GetRequestId() == "request" && req.GetClaimToken() == request.GetClaimToken() {
+					afterCancel = req
+					return true
+				}
+			}
+		}
+		return false
+	}, inputQueueWait, 10*time.Millisecond)
+	require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED, afterCancel.GetResponseState())
+}
+
+func TestControlDeliveryPendingOriginClientIDAndRestartUncertain(t *testing.T) {
+	t.Parallel()
+
+	t.Run("active in RAM reports origin_client_id and empty error", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name       string
+			originIn   string
+			wantOrigin string
+		}{
+			{"explicit client id", "tab-instance-A:worker-meta", "tab-instance-A:worker-meta"},
+			{"empty defaults to cli", "", defaultPeerControlOriginLabel},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				svc, _, _ := setupTestService(t)
+				createClaimTestAgent(t, svc, "agent-1")
+				payload := []byte(`{"id":1,"method":"item/commandExecution/requestApproval"}`)
+				createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
+					AgentID: "agent-1", RequestID: "jsonrpc:1", ClaimToken: "claim-1", Payload: payload,
+				})
+				row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
+				require.NoError(t, err)
+				rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
+
+				inFlight := make(chan struct{})
+				releaseSend := make(chan struct{})
+				svc.sendControlResponseFn = func(string, agent.RawInput) error {
+					close(inFlight)
+					<-releaseSend
+					return nil
+				}
+
+				type deliverResult struct {
+					state   leapmuxv1.ControlResponseState
+					errText string
+					err     error
+				}
+				done := make(chan deliverResult, 1)
+				go func() {
+					st, errText, deliverErr := svc.deliverControlAnswer(row, "jsonrpc:1", workerAnswer{
+						claimToken:     "claim-1",
+						originClientID: tc.originIn,
+						content:        []byte(`{"id":"jsonrpc:1","result":{"decision":"accept"}}`),
+					})
+					done <- deliverResult{state: st, errText: errText, err: deliverErr}
+				}()
+				select {
+				case <-inFlight:
+				case res := <-done:
+					t.Fatalf("deliverControlAnswer returned before reaching sendControlResponseFn: state=%v errText=%q err=%v", res.state, res.errText, res.err)
+				}
+
+				// PrivateEvents must surface PENDING with the active in-RAM origin_client_id.
+				var pendingEvt *leapmuxv1.AgentControlRequest
+				require.Eventually(t, func() bool {
+					for _, evt := range rec.snapshot() {
+						ctrl := evt.GetStateUpdate().GetAgentControls()
+						if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+							continue
+						}
+						for _, req := range ctrl.GetRequests() {
+							if req.GetRequestId() == "jsonrpc:1" && req.GetResponseState() == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING {
+								pendingEvt = req
+								return true
+							}
+						}
+					}
+					return false
+				}, inputQueueWait, 10*time.Millisecond)
+				assert.Equal(t, tc.wantOrigin, pendingEvt.GetOriginClientId())
+
+				// ListControlRequests agrees on PENDING + origin_client_id.
+				listed, err := svc.listControlRequests(row)
+				require.NoError(t, err)
+				require.Len(t, listed.GetRequests(), 1)
+				assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING, listed.GetRequests()[0].GetResponseState())
+				assert.Equal(t, tc.wantOrigin, listed.GetRequests()[0].GetOriginClientId())
+
+				// Recording while the delivery is still active in RAM returns PENDING with NO error.
+				recordResp, err := svc.recordControlResponse(row, &leapmuxv1.RecordControlResponseRequest{
+					RequestId: "jsonrpc:1", ClaimToken: "claim-1",
+				})
+				require.NoError(t, err)
+				assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING, recordResp.GetState())
+				assert.Empty(t, recordResp.GetError(), "an active in-RAM delivery must not report ErrDeliveryUncertain")
+
+				close(releaseSend)
+				res := <-done
+				require.NoError(t, res.err)
+				assert.Empty(t, res.errText)
+				assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, res.state)
+			})
+		}
+	})
+
+	t.Run("recovered PENDING after restart omits origin_client_id and reports ErrDeliveryUncertain", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		createClaimTestAgent(t, svc, "agent-1")
+		payload := []byte(`{"id":"jsonrpc:1","method":"item/commandExecution/requestApproval"}`)
+		createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
+			AgentID: "agent-1", RequestID: "jsonrpc:1", ClaimToken: "claim-1", Payload: payload,
+		})
+		// Persist a PENDING row without any active RAM entry (the exact state after a Worker restart).
+		require.NoError(t, dbtest.StoreControlResponse(t.Context(), svc.DB, db.ControlResponseAnswer{
+			DeliveryID: "pre-restart-delivery",
+			AgentID:    "agent-1", RequestID: "jsonrpc:1", ClaimToken: "claim-1",
+			State: storedStatePending, RequestPayload: payload,
+		}))
+		row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
+		require.NoError(t, err)
+
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
+		var bootstrapped *leapmuxv1.AgentControlRequest
+		for _, evt := range rec.snapshot() {
+			ctrl := evt.GetStateUpdate().GetAgentControls()
+			if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+				continue
+			}
+			for _, req := range ctrl.GetRequests() {
+				if req.GetRequestId() == "jsonrpc:1" {
+					bootstrapped = req
+				}
+			}
+		}
+		require.NotNil(t, bootstrapped)
+		assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING, bootstrapped.GetResponseState())
+		assert.Empty(t, bootstrapped.GetOriginClientId(), "a recovered PENDING row after restart has no active in-RAM origin")
+
+		listed, err := svc.listControlRequests(row)
+		require.NoError(t, err)
+		require.Len(t, listed.GetRequests(), 1)
+		assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING, listed.GetRequests()[0].GetResponseState())
+		assert.Empty(t, listed.GetRequests()[0].GetOriginClientId())
+
+		recordResp, err := svc.recordControlResponse(row, &leapmuxv1.RecordControlResponseRequest{
+			RequestId: "jsonrpc:1", ClaimToken: "claim-1",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING, recordResp.GetState())
+		assert.Contains(t, recordResp.GetError(), agent.ErrDeliveryUncertain.Error(),
+			"a recovered PENDING row after restart must surface ErrDeliveryUncertain")
+	})
+}
+
+func TestControlInlinePayloadTruncationAndListControlRequestsDeliveredFallback(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	createClaimTestAgent(t, svc, "agent-1")
+
+	largeCommand := strings.Repeat("x", maxInlineControlPayloadBytes+4096)
+	largeLivePayload := []byte(fmt.Sprintf(`{"id":"large-live","method":"item/commandExecution/requestApproval","params":{"command":"echo %s"}}`, largeCommand))
+	largeDeliveredPayload := []byte(fmt.Sprintf(`{"id":"large-delivered","method":"item/commandExecution/requestApproval","params":{"command":"printf %s"}}`, largeCommand))
+	require.Greater(t, len(largeLivePayload), maxInlineControlPayloadBytes)
+	require.Greater(t, len(largeDeliveredPayload), maxInlineControlPayloadBytes)
+
+	// 1. Live request > 64 KiB.
+	createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
+		AgentID: "agent-1", RequestID: "large-live", ClaimToken: "claim-live", Payload: largeLivePayload,
+	})
+	// 2. Unfinalized DELIVERED answer > 64 KiB whose control_requests row is gone.
+	require.NoError(t, dbtest.StoreControlResponse(t.Context(), svc.DB, db.ControlResponseAnswer{
+		AgentID: "agent-1", RequestID: "large-delivered", ClaimToken: "claim-delivered",
+		State: storedStateDelivered, RequestPayload: largeDeliveredPayload,
+	}))
+	// 3. Gone PENDING and UNCERTAIN answer rows must never be resurrected.
+	require.NoError(t, dbtest.StoreControlResponse(t.Context(), svc.DB, db.ControlResponseAnswer{
+		AgentID: "agent-1", RequestID: "gone-pending", ClaimToken: "claim-pending",
+		State: storedStatePending, RequestPayload: []byte(`{"id":"gone-pending","method":"item/commandExecution/requestApproval"}`),
+	}))
+	require.NoError(t, dbtest.StoreControlResponse(t.Context(), svc.DB, db.ControlResponseAnswer{
+		AgentID: "agent-1", RequestID: "gone-uncertain", ClaimToken: "claim-uncertain",
+		State: storedStateUncertain, RequestPayload: []byte(`{"id":"gone-uncertain","method":"item/commandExecution/requestApproval"}`),
+	}))
+
+	// PrivateEvents caps inline raw payload at 64 KiB (payload_truncated=true) while
+	// still populating the parsed ControlPrompt.
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
+	byID := map[string]*leapmuxv1.AgentControlRequest{}
+	for _, evt := range rec.snapshot() {
+		ctrl := evt.GetStateUpdate().GetAgentControls()
+		if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+			continue
+		}
+		for _, req := range ctrl.GetRequests() {
+			byID[req.GetRequestId()] = req
+		}
+	}
+	require.Len(t, byID, 2)
+	require.Contains(t, byID, "large-live")
+	require.Contains(t, byID, "large-delivered")
+	assert.NotContains(t, byID, "gone-pending")
+	assert.NotContains(t, byID, "gone-uncertain")
+	for _, id := range []string{"large-live", "large-delivered"} {
+		req := byID[id]
+		assert.True(t, req.GetPayloadTruncated(), "%s should be truncated inline on PrivateEvents", id)
+		assert.Empty(t, req.GetPayload(), "%s inline raw payload must be omitted when truncated", id)
+		assert.NotNil(t, req.GetPrompt(), "%s parsed ControlPrompt must still be populated", id)
+	}
+	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY, byID["large-live"].GetResponseState())
+	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED, byID["large-delivered"].GetResponseState())
+
+	// ListControlRequests serves full untruncated payload bytes for both live requests
+	// and unfinalized DELIVERED rows (and still omits gone PENDING/UNCERTAIN rows).
+	row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
+	require.NoError(t, err)
+	listed, err := svc.listControlRequests(row)
+	require.NoError(t, err)
+	listedByID := map[string]*leapmuxv1.AgentControlRequest{}
+	for _, req := range listed.GetRequests() {
+		listedByID[req.GetRequestId()] = req
+	}
+	require.Len(t, listedByID, 2)
+	require.Contains(t, listedByID, "large-live")
+	require.Contains(t, listedByID, "large-delivered")
+	assert.NotContains(t, listedByID, "gone-pending")
+	assert.NotContains(t, listedByID, "gone-uncertain")
+	assert.False(t, listedByID["large-live"].GetPayloadTruncated())
+	assert.Equal(t, largeLivePayload, listedByID["large-live"].GetPayload())
+	assert.NotNil(t, listedByID["large-live"].GetPrompt())
+	assert.False(t, listedByID["large-delivered"].GetPayloadTruncated())
+	assert.Equal(t, largeDeliveredPayload, listedByID["large-delivered"].GetPayload())
+	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED, listedByID["large-delivered"].GetResponseState())
+	assert.NotNil(t, listedByID["large-delivered"].GetPrompt())
 }

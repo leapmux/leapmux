@@ -3,8 +3,8 @@ import type { createSectionStore } from '~/stores/section.store'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { batch, createSignal, onCleanup } from 'solid-js'
 import { workspaceClient } from '~/api/clients'
-import { generateId } from '~/lib/crdt/ops'
 import { formatErrorMessage } from '~/lib/errors'
+import { generateId } from '~/lib/sync/id'
 
 export interface WorkspaceCreationInput {
   title: string

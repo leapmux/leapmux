@@ -124,7 +124,7 @@ func TestBrowserOpen_PlacesTheNewTabAtTheExplicitDestination(t *testing.T) {
 	for _, tileID := range []string{"ws-root", "fw-b"} {
 		t.Run(tileID, func(t *testing.T) {
 			w := &fakeBrowserWorker{}
-			startBrowserIPC(t, &recordingHub{locateTab: testAgentTabRow(), materialized: floatingWindowFixture()}, w)
+			startBrowserIPC(t, &recordingHub{locateTab: testAgentTabRow(), layout: floatingWindowFixture()}, w)
 
 			data := runControl(t, "browser", "open", "--tile", tileID, "http://localhost:5173/").Data(t)
 			assert.Equal(t, true, data["created"])

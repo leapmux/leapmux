@@ -6,7 +6,13 @@ import { create, fromBinary, fromJsonString, toBinary, toJsonString } from '@buf
 import { expect } from '@playwright/test'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
-import { BatchRejectionReason, BatchResultSchema, SubmitOpsRequestSchema, SubmitOpsResponseSchema, UserCRDT } from '../../src/generated/proto/leapmux/v1/user_ops_pb'
+import {
+  ExecuteLayoutCommandsRequestSchema,
+  ExecuteLayoutCommandsResponseSchema,
+  LayoutCommandRejectionReason,
+  LayoutCommandResultSchema,
+  LayoutService,
+} from '../../src/generated/proto/leapmux/v1/layout_pb'
 import { deferred } from '../../src/test-support/async'
 import { test } from './fixtures'
 import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, loginViaAPI, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './helpers/api'
@@ -19,7 +25,7 @@ import { createTestDirectory } from './helpers/runDirectory'
 import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspaceViaUI, expandSidebarSection, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, selectScratchFolder, sendMessage, sidebarSectionHeader, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
 
-const submitOpsPath = procedureOf(UserCRDT.method.submitOps)
+const executeLayoutPath = procedureOf(LayoutService.method.executeLayoutCommands)
 
 test('keeps two local drafts independent of a paused real agent', async ({ page, browser, authenticatedWorkspace, leapmuxServer }) => {
   const { workspaceId, agentId } = authenticatedWorkspace
@@ -32,7 +38,7 @@ test('keeps two local drafts independent of a paused real agent', async ({ page,
     await sendMessage(page, 'Keep this input paused')
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const readQueue = () => runCLI(cli, ['agent', 'queue', 'list', agentId]) as Promise<{ paused: boolean, items: { text: string }[] }>
-    const readTabs = () => callHub<{ state?: { tabs?: unknown } }>(hubUrl, 'UserCRDT/GetMaterialized', {}, { cookie: adminToken, operation: 'read confirmed tabs' })
+    const readTabs = () => callHub<{ snapshot?: { tabs?: unknown } }>(hubUrl, 'LayoutService/GetLayoutSnapshot', {}, { cookie: adminToken, operation: 'read confirmed tabs' })
     const before = await readTabs()
     const queued = await readQueue()
     expect(queued.paused).toBe(true)
@@ -41,7 +47,7 @@ test('keeps two local drafts independent of a paused real agent', async ({ page,
     ])
     const writes: Request[] = []
     const recordWrite = (request: Request) => {
-      if (new URL(request.url()).pathname === submitOpsPath)
+      if (new URL(request.url()).pathname === executeLayoutPath)
         writes.push(request)
     }
     page.on('request', recordWrite)
@@ -73,7 +79,7 @@ test('keeps two local drafts independent of a paused real agent', async ({ page,
     expect((await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).map(agent => agent.id)).toEqual([agentId])
     expect(await listTerminalsViaAPI(hubUrl, adminToken, workerId, workspaceId)).toHaveLength(0)
     expect(await readQueue()).toMatchObject({ paused: true, items: queued.items })
-    expect((await readTabs()).state?.tabs).toEqual(before.state?.tabs)
+    expect((await readTabs()).snapshot?.tabs).toEqual(before.snapshot?.tabs)
     await expect(peer.getByTestId('tab')).toHaveAttribute('data-tab-id', agentId)
     expect(writes).toHaveLength(0)
     page.off('request', recordWrite)
@@ -389,24 +395,25 @@ test('restores a draft and its selection when the Hub rejects a speculative spli
   const local = await openLocalDraft(page, text)
   const blocked = deferred<void>()
   const release = deferred<void>()
-  await page.route(url => url.pathname === submitOpsPath, async (route) => {
+  await page.route(url => url.pathname === executeLayoutPath, async (route) => {
     const request = route.request()
     const body = request.postDataBuffer()
     if (!body)
-      throw new Error('The split request has no batch body.')
+      throw new Error('The split request has no command body.')
     const contentType = request.headers()['content-type'] ?? 'application/proto'
     const json = contentType.includes('json')
     const message = json
-      ? fromJsonString(SubmitOpsRequestSchema, body.toString('utf8'))
-      : fromBinary(SubmitOpsRequestSchema, body)
+      ? fromJsonString(ExecuteLayoutCommandsRequestSchema, body.toString('utf8'))
+      : fromBinary(ExecuteLayoutCommandsRequestSchema, body)
     blocked.resolve()
     await release.promise
-    const response = create(SubmitOpsResponseSchema, {
-      results: message.batches.map(batch => create(BatchResultSchema, {
-        batchId: batch.batchId,
+    const response = create(ExecuteLayoutCommandsResponseSchema, {
+      results: message.commands.map(env => create(LayoutCommandResultSchema, {
+        clientSeq: env.clientSeq,
+        idempotencyKey: env.idempotencyKey,
         outcome: {
           case: 'rejected',
-          value: { reason: BatchRejectionReason.BATCH_REJECTION_FORBIDDEN_WORKSPACE },
+          value: { reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE },
         },
       })),
     })
@@ -414,8 +421,8 @@ test('restores a draft and its selection when the Hub rejects a speculative spli
       status: 200,
       contentType,
       body: json
-        ? toJsonString(SubmitOpsResponseSchema, response)
-        : Buffer.from(toBinary(SubmitOpsResponseSchema, response)),
+        ? toJsonString(ExecuteLayoutCommandsResponseSchema, response)
+        : Buffer.from(toBinary(ExecuteLayoutCommandsResponseSchema, response)),
     })
   }, { times: 1 })
   try {

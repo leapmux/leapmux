@@ -1,3 +1,4 @@
+import type { NotificationToastContent } from '~/components/common/Toast'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { showUserNotification } from './userNotification'
 
@@ -8,6 +9,11 @@ vi.mock('~/components/common/Toast', () => ({ showNotificationToast, dismissNoti
 const showDesktopNotification = vi.hoisted(() => vi.fn())
 vi.mock('~/lib/osNotification', () => ({ showDesktopNotification }))
 
+const clearNotification = vi.hoisted(() => vi.fn())
+vi.mock('~/api/workerRpc', () => ({
+  workerPrivate: { clearNotification },
+}))
+
 function setVisibility(state: DocumentVisibilityState) {
   Object.defineProperty(document, 'visibilityState', { value: state, configurable: true })
 }
@@ -17,6 +23,7 @@ describe('showUserNotification', () => {
     showNotificationToast.mockClear()
     dismissNotificationToast.mockClear()
     showDesktopNotification.mockClear()
+    clearNotification.mockReset().mockResolvedValue({ cleared: true })
   })
 
   afterEach(() => {
@@ -25,16 +32,80 @@ describe('showUserNotification', () => {
 
   it('shows a toast and no desktop notification while the page is visible', () => {
     setVisibility('visible')
-    const notification = {
+    showUserNotification({
+      workerId: 'w1',
       id: 'notice',
       title: 'Tests passed',
       body: 'All 42',
       sourceTabTitle: 'Builder',
-    }
-    showUserNotification(notification)
+    })
 
-    expect(showNotificationToast).toHaveBeenCalledExactlyOnceWith(notification)
+    expect(showNotificationToast).toHaveBeenCalledExactlyOnceWith({
+      id: 'notice',
+      title: 'Tests passed',
+      body: 'All 42',
+      sourceTabTitle: 'Builder',
+      onDismiss: expect.any(Function),
+    })
     expect(showDesktopNotification).not.toHaveBeenCalled()
+  })
+
+  it('clears the notification on the owning worker when the toast is dismissed', async () => {
+    setVisibility('visible')
+    const callerOnDismiss = vi.fn()
+    showUserNotification({
+      workerId: 'w1',
+      id: 'notice-42',
+      title: 'Tests passed',
+      body: 'All 42',
+      sourceTabTitle: 'Builder',
+      onDismiss: callerOnDismiss,
+    })
+
+    const toastContent = showNotificationToast.mock.calls[0]?.[0] as NotificationToastContent | undefined
+    expect(toastContent?.onDismiss).toBeTypeOf('function')
+    toastContent?.onDismiss?.()
+    await Promise.resolve()
+
+    expect(callerOnDismiss).toHaveBeenCalledOnce()
+    expect(clearNotification).toHaveBeenCalledExactlyOnceWith('w1', { id: 'notice-42' })
+  })
+
+  it('catches clearNotification errors without throwing unhandled rejections on toast dismiss', async () => {
+    setVisibility('visible')
+    clearNotification.mockRejectedValueOnce(new Error('channel closed'))
+    showUserNotification({
+      workerId: 'w1',
+      id: 'notice-err',
+      title: 'Tests passed',
+      body: '',
+      sourceTabTitle: undefined,
+    })
+
+    const toastContent = showNotificationToast.mock.calls[0]?.[0] as NotificationToastContent | undefined
+    expect(() => toastContent?.onDismiss?.()).not.toThrow()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(clearNotification).toHaveBeenCalledExactlyOnceWith('w1', { id: 'notice-err' })
+  })
+
+  it.each([
+    ['empty workerId', '', 'notice'],
+    ['empty notification id', 'w1', ''],
+  ])('skips clearNotification on dismiss when %s is provided', (_label, workerId, id) => {
+    setVisibility('visible')
+    showUserNotification({
+      workerId,
+      id,
+      title: 'Done',
+      body: '',
+      sourceTabTitle: undefined,
+    })
+
+    const toastContent = showNotificationToast.mock.calls[0]?.[0] as NotificationToastContent | undefined
+    toastContent?.onDismiss?.()
+    expect(clearNotification).not.toHaveBeenCalled()
   })
 
   // The toast stays for when the user comes back; the desktop notification is
@@ -42,6 +113,7 @@ describe('showUserNotification', () => {
   it('shows a toast and a desktop notification while the page is hidden', () => {
     setVisibility('hidden')
     showUserNotification({
+      workerId: 'w1',
       id: 'notice',
       title: 'Build failed',
       body: 'error: 3 tests failed',
@@ -84,6 +156,7 @@ describe('showUserNotification', () => {
   ])('leaves the empty parts out of the desktop notification with %s', (_name, body, sourceTabTitle, desktopBody) => {
     setVisibility('hidden')
     showUserNotification({
+      workerId: 'w1',
       id: 'notice',
       title: 'Done',
       body,
@@ -99,6 +172,7 @@ describe('showUserNotification', () => {
     setVisibility('hidden')
     showDesktopNotification.mockImplementationOnce((_opts: unknown, onUnavailable: () => void) => onUnavailable())
     showUserNotification({
+      workerId: 'w1',
       id: 'notice',
       title: 'Done',
       body: '',
@@ -112,12 +186,14 @@ describe('showUserNotification', () => {
   it('uses one tag for the same notification even while windows resolve its source differently', () => {
     setVisibility('hidden')
     showUserNotification({
+      workerId: 'w1',
       id: 'notice',
       title: 'Done',
       body: 'All 42',
       sourceTabTitle: 'Builder',
     })
     showUserNotification({
+      workerId: 'w1',
       id: 'notice',
       title: 'Done',
       body: 'All 42',
@@ -136,6 +212,7 @@ describe('showUserNotification', () => {
     setVisibility('hidden')
     const run = vi.fn()
     showUserNotification({
+      workerId: 'w1',
       id: 'notice',
       title: 'Build ready',
       body: '',
@@ -153,6 +230,7 @@ describe('showUserNotification', () => {
   it('gives a click nothing to open for a notification without a destination', () => {
     setVisibility('hidden')
     showUserNotification({
+      workerId: 'w1',
       id: 'notice',
       title: 'Done',
       body: '',
@@ -165,12 +243,14 @@ describe('showUserNotification', () => {
   it('keeps distinct posts with the same text separate', () => {
     setVisibility('hidden')
     showUserNotification({
+      workerId: 'w1',
       id: 'first',
       title: 'Done',
       body: '',
       sourceTabTitle: undefined,
     })
     showUserNotification({
+      workerId: 'w1',
       id: 'second',
       title: 'Done',
       body: '',

@@ -8,6 +8,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
+	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 // refuseConnectedBundledWorker is the one rule that both DeregisterWorker
@@ -55,6 +57,7 @@ type WorkerDeregisterEffects struct {
 	scopeCache           *auth.DelegationScopeCache
 	notifier             *notifier.Notifier
 	notifyWorkersChanged func(userID string)
+	broadcaster          syncbus.SyncBroadcaster
 }
 
 // NewWorkerDeregisterEffects binds the three collaborators. Production
@@ -66,6 +69,15 @@ func NewWorkerDeregisterEffects(scopeCache *auth.DelegationScopeCache, n *notifi
 	return &WorkerDeregisterEffects{scopeCache: scopeCache, notifier: n, notifyWorkersChanged: notifyWorkersChanged}
 }
 
+// WithBroadcaster attaches a SyncBroadcaster to publish DomainWorkers wakes
+// whenever a worker is deregistered.
+func (e *WorkerDeregisterEffects) WithBroadcaster(b syncbus.SyncBroadcaster) *WorkerDeregisterEffects {
+	if e != nil {
+		e.broadcaster = b
+	}
+	return e
+}
+
 // Apply runs the effects for one deregistered worker. ownerID is the
 // worker's registrant, because the workers-changed notification is
 // addressed to the OWNER, not to the administrator who typed the command.
@@ -75,13 +87,19 @@ func NewWorkerDeregisterEffects(scopeCache *auth.DelegationScopeCache, n *notifi
 // WorkerConnectorService.DeregisterSelf, the user-deletion cascade, and
 // Server.RetireLocalWorker.
 func (e *WorkerDeregisterEffects) Apply(ctx context.Context, workerID, ownerID string) {
+	e.ApplyWithRev(ctx, workerID, ownerID, 0)
+}
+
+// ApplyWithRev runs the post-deregister effects and publishes DomainWorkers
+// with the committed user_sync_heads revision when rev > 0.
+func (e *WorkerDeregisterEffects) ApplyWithRev(ctx context.Context, workerID, ownerID string, rev uint64) {
 	if e == nil {
 		return
 	}
 	// Deregistration is the operator's containment action against a
 	// compromised worker: evict its memoized delegation scope so
 	// outstanding tokens minted on it lose their cross-worker reach on the
-	// next SubmitOps, not a cache TTL later.
+	// next ExecuteLayoutCommands, not a cache TTL later.
 	if e.scopeCache != nil {
 		e.scopeCache.EvictWorker(workerID)
 	}
@@ -92,5 +110,14 @@ func (e *WorkerDeregisterEffects) Apply(ctx context.Context, workerID, ownerID s
 
 	if e.notifyWorkersChanged != nil {
 		e.notifyWorkersChanged(ownerID)
+	}
+
+	if e.broadcaster != nil {
+		if ownerUID, ok := userid.New(ownerID); ok {
+			e.broadcaster.Publish(ownerUID, syncbus.Notification{
+				Rev:     rev,
+				Domains: syncbus.DomainWorkers,
+			})
+		}
 	}
 }

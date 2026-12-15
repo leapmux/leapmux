@@ -3,12 +3,24 @@ import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { createSectionStore } from '~/stores/section.store'
 import type { createWorkspaceStore } from '~/stores/workspace.store'
 import { equals } from '@bufbuild/protobuf'
-import { createComputed, createEffect, on, onCleanup, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, on, onCleanup, untrack } from 'solid-js'
 import { sectionClient, workspaceClient } from '~/api/clients'
 import { showWarnToast, showWarnToastUnlessDisconnected } from '~/components/common/Toast'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
+import { laneClientId } from '~/lib/sync/clientId'
+
+// Strictly monotonic per tab lifetime so section writes never reuse a lower
+// client_seq against persisted Hub user_client_acks for `<tabInstanceId>:sections`.
+let sectionClientSeq = 0
+
+interface PendingSectionMove {
+  clientSeq: number
+  sectionId: string
+  sidebar: Sidebar
+  position: string
+}
 
 interface UseWorkspaceLoaderOpts {
   userId: () => string | undefined
@@ -46,12 +58,14 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
   // load stamps itself and only writes back if it is still the newest.
   let workspaceSeq = 0
   let sectionSeq = 0
+  const pendingSectionMoves: PendingSectionMove[] = []
 
   let generation = 0
   let disposed = false
   createComputed(() => {
     opts.userId()
     generation++
+    pendingSectionMoves.length = 0
     untrack(() => {
       workspaceStore.reset()
       sectionStore.reset()
@@ -147,6 +161,51 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     }
   }
 
+  const applyWorkspacesDelta = (workspaces: readonly Workspace[], _ackedClientSeq?: number) => {
+    if (disposed || !untrack(opts.userId))
+      return
+    ++workspaceSeq
+    batch(() => {
+      workspaceStore.setError(null)
+      workspaceStore.setWorkspaces(workspaceIdentity.stabilize(workspaces))
+      workspaceStore.setLoading(false)
+      workspaceStore.markLoaded()
+    })
+  }
+
+  const applySectionsDelta = (sections: readonly Section[], items: readonly SectionItem[], ackedClientSeq?: number) => {
+    if (disposed || !untrack(opts.userId))
+      return
+    ++sectionSeq
+    latestSectionLoad = Promise.resolve()
+    if (ackedClientSeq !== undefined && pendingSectionMoves.length > 0) {
+      let write = 0
+      for (let i = 0; i < pendingSectionMoves.length; i++) {
+        if (pendingSectionMoves[i]!.clientSeq > ackedClientSeq)
+          pendingSectionMoves[write++] = pendingSectionMoves[i]!
+      }
+      pendingSectionMoves.length = write
+    }
+    const stableSections = sectionIdentity.stabilize(sections)
+    const displaySections = pendingSectionMoves.length === 0
+      ? stableSections
+      : stableSections.map((sec) => {
+          let next = sec
+          for (const move of pendingSectionMoves) {
+            if (move.sectionId === sec.id)
+              next = { ...next, sidebar: move.sidebar, position: move.position }
+          }
+          return next
+        })
+    batch(() => {
+      sectionStore.setError(null)
+      sectionStore.setSections(displaySections)
+      sectionStore.setItems(sectionItemIdentity.stabilize(items))
+      sectionStore.setLoading(false)
+      sectionStore.markLoaded()
+    })
+  }
+
   createEffect(on(opts.userId, (account) => {
     if (!account)
       return
@@ -162,8 +221,24 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     const isCurrent = captureLifetime()
     if (!isCurrent())
       return
-    sectionClient.moveSection({ sectionId, sidebar, position })
+    const clientSeq = ++sectionClientSeq
+    pendingSectionMoves.push({
+      clientSeq,
+      sectionId,
+      sidebar,
+      position,
+    })
+    sectionClient.moveSection({
+      sectionId,
+      sidebar,
+      position,
+      clientId: laneClientId('sections'),
+      clientSeq: BigInt(clientSeq),
+    })
       .catch((err) => {
+        const idx = pendingSectionMoves.findIndex(m => m.clientSeq === clientSeq)
+        if (idx >= 0)
+          pendingSectionMoves.splice(idx, 1)
         if (!isCurrent())
           return
         showWarnToast('Failed to move section', err)
@@ -174,6 +249,8 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
   return {
     loadWorkspaces,
     loadSections,
+    applyWorkspacesDelta,
+    applySectionsDelta,
     handleMoveSection,
     handleMoveSectionServer,
   }

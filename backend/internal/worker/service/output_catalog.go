@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -231,7 +232,20 @@ func (sink *agentOutputSink) prepareCatalog(request catalogRequest, row db.Agent
 		prepared.marshaled = marshaled
 	}
 	if prepared.status != nil {
-		prepared.event = &leapmuxv1.AgentEvent{AgentId: sink.agentID, Event: &leapmuxv1.AgentEvent_StatusChange{StatusChange: prepared.status}}
+		optChanged := &leapmuxv1.AgentOptionGroupsChanged{
+			OptionGroups: prepared.status.GetOptionGroups(),
+		}
+		if sink.h.agents != nil {
+			optChanged.PermissionPresets = sink.h.agents.Registry().PermissionPresets(row.AgentProvider)
+		}
+		if row.PendingPermissionPreset.Valid {
+			p := leapmuxv1.PermissionPresetKind(row.PendingPermissionPreset.Int64)
+			optChanged.PendingPermissionPreset = &p
+		}
+		prepared.event = &leapmuxv1.AgentEvent{
+			AgentId: sink.agentID,
+			Event:   &leapmuxv1.AgentEvent_OptionGroupsChanged{OptionGroupsChanged: optChanged},
+		}
 		if _, err := proto.Marshal(prepared.event); err != nil {
 			prepared.event = nil
 			return prepared, catalogFailure{message: "skipping discovered option-group catalog persist; marshal failed", level: slog.LevelWarn, err: err}
@@ -302,7 +316,16 @@ func (sink *agentOutputSink) admitCatalog(operation *catalogOperation, prepared 
 	}
 	committed = true
 	if prepared.event != nil {
-		sink.h.watcher.EnqueueAgentEvent(sink.agentID, prepared.event)
+		if prepared.status != nil && prepared.status.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
+			sink.h.watcher.EnqueueAgentEventAndFact(sink.agentID, prepared.event, semanticevents.AgentFactInput{
+				Status: &semanticevents.AgentStatusFact{
+					Status:       prepared.status.GetStatus(),
+					StartupError: prepared.status.GetStartupError(),
+				},
+			})
+		} else {
+			sink.h.watcher.EnqueueAgentEvent(sink.agentID, prepared.event)
+		}
 	}
 	return catalogAdmitted, catalogFailure{}
 }
@@ -388,12 +411,18 @@ func (sink *agentOutputSink) persistCatalogIfChanged(existing db.Agent, groups [
 func (sink *agentOutputSink) broadcastChangedCatalog() {
 	if sink.buildChangedCatalogStatus() != nil {
 		sink.h.watcher.DrainAgentEvents(sink.agentID)
+		if sink.h.onAgentStateChanged != nil {
+			sink.h.onAgentStateChanged(sink.agentID)
+		}
 	}
 }
 
 func (sink *agentOutputSink) BroadcastStatusActive(sessionID string) {
 	if sink.persistCatalogAndBuildStatus(sessionID) != nil {
 		sink.h.watcher.DrainAgentEvents(sink.agentID)
+		if sink.h.onAgentStateChanged != nil {
+			sink.h.onAgentStateChanged(sink.agentID)
+		}
 	}
 }
 
@@ -425,6 +454,9 @@ func (sink *agentOutputSink) persistSettingsRefresh(refresh optionmap.Map, opera
 		if !settlement.startupWindow && sink.h.agents != nil {
 			if sink.runCatalogOperation(settlement.operation, catalogRequest{kind: catalogConfirmation}, nil) != nil {
 				sink.h.watcher.DrainAgentEvents(sink.agentID)
+				if sink.h.onAgentStateChanged != nil {
+					sink.h.onAgentStateChanged(sink.agentID)
+				}
 			}
 		}
 		return
@@ -432,6 +464,9 @@ func (sink *agentOutputSink) persistSettingsRefresh(refresh optionmap.Map, opera
 	request := catalogRequest{kind: catalogActive, sessionID: settlement.row.AgentSessionID, startup: settlement.startupWindow, allowClosed: true, useRowSession: true, refresh: refresh.Clone()}
 	if sink.runCatalogOperation(settlement.operation, request, nil) != nil {
 		sink.h.watcher.DrainAgentEvents(sink.agentID)
+		if sink.h.onAgentStateChanged != nil {
+			sink.h.onAgentStateChanged(sink.agentID)
+		}
 	}
 }
 

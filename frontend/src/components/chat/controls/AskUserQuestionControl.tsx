@@ -397,6 +397,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
 
   const { loading: submitting, start: startSubmitting, stop: stopSubmitting } = createLoadingSignal(apiLoadingTimeoutMs())
   const { loading: stopping, start: startStopping, stop: stopStopping } = createLoadingSignal(apiLoadingTimeoutMs())
+  const isSubmitting = () => submitting() || (props.answerState.responsePending() && !stopping())
 
   // The reset goes in `finally`, not in `catch`. A send that RESOLVES can still
   // leave the request open: the worker records a response it cannot confirm, the
@@ -543,11 +544,11 @@ export const AskUserQuestionActions: Component<ActionsProps & {
           <button
             class={actionButtonClass()}
             onClick={handleSubmit}
-            disabled={!allAnswered() || submitting()}
+            disabled={!allAnswered() || isSubmitting()}
             data-testid="control-submit-btn"
           >
-            <Show when={submitting()}><Spinner /></Show>
-            {submitting()
+            <Show when={isSubmitting()}><Spinner /></Show>
+            {isSubmitting()
               ? 'Submitting...'
               : 'Submit'}
           </button>

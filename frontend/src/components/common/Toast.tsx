@@ -106,6 +106,8 @@ export interface NotificationToastContent {
   sourceTabTitle: string | undefined
   /** What the notification is about. The toast shows it as its action, which opens it. */
   destination?: ToastAction | undefined
+  /** Invoked when the user clicks the close button (`[data-close]`). */
+  onDismiss?: (() => void) | undefined
 }
 
 /**
@@ -122,13 +124,13 @@ export const NOTIFICATION_TOAST_MS = 10_000
  * the title, the body below it, and the tab that sent it.
  */
 export function showNotificationToast(content: NotificationToastContent) {
-  renderToast(content, 'success', NOTIFICATION_TOAST_MS, content.destination)
+  renderToast(content, 'success', NOTIFICATION_TOAST_MS, content.destination, content.onDismiss)
 }
 
 /** Show a warning with an action that stays available until dismissed. */
 export function showWarningNotificationToast(content: NotificationToastContent, err?: unknown) {
   log.warn(content.title, err)
-  renderToast(content, 'danger', 0, content.destination)
+  renderToast(content, 'danger', 0, content.destination, content.onDismiss)
 }
 
 export function dismissNotificationToast(id: string) {

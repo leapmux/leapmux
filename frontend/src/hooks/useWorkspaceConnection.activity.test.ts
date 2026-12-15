@@ -3,9 +3,10 @@ import type { WatchEventsResponse } from '~/generated/proto/leapmux/v1/watch_pb'
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { MESSAGE_METADATA_FIELD } from '~/generated/contracts/worker-vocab'
+import { AgentChatMessageSchema, AgentProvider, AgentStatus, AvailableOptionGroupSchema, ContentCompression, ControlResponseState, LandmarkKind, MessageSource, PermissionPresetKind, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { AgentEventSchema, WatchAgentEntrySchema, WatchEventsResponseSchema, WatchMode, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
+import { AgentEventSchema, WatchAgentEntrySchema, WatchEventsResponseSchema, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
@@ -14,9 +15,8 @@ import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { emitAddTab } from '~/stores/tabOps'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 import { testWatchStreams } from '~/test-support/watchEvents'
 
@@ -26,9 +26,8 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
     ...actual,
     workerAgent: {
       ...actual.workerAgent,
-      // The tail-reconcile effect asks for the newest page of every agent tab.
-      // Return an empty page so the hook completes its history request.
       listAgentMessages: vi.fn().mockResolvedValue({ messages: [], hasMore: false }),
+      listAgentLandmarks: vi.fn().mockResolvedValue({ landmarks: [] }),
     },
     channelManager: {
       getOrOpenChannel: vi.fn().mockResolvedValue('ch-1'),
@@ -44,10 +43,6 @@ vi.mock('~/components/common/Toast', () => ({
   showWarnToastUnlessDisconnected: vi.fn(),
 }))
 
-/**
- * Capture the real stream hook's options so each test sends frames through the dispatcher.
- * Direct AgentActivityStore and handler tests do not verify which handler that dispatcher selects.
- */
 vi.mock('~/hooks/useWatchEventsStreams', async () => {
   const { testWatchStreams } = await import('~/test-support/watchEvents')
   return { useWatchEventsStreams: testWatchStreams.useWatchEventsStreams }
@@ -57,47 +52,33 @@ beforeEach(() => {
   testWatchStreams.reset()
 })
 
-const WS = 'ws-activity-dispatch'
+const WS = 'ws-full-dispatch'
 const WORKER = 'w-1'
 
 const deliverWatchEvent = testWatchStreams.deliverFor(WORKER)
 
-/**
- * Two agent tabs on one worker, with the activity store and the alert exposed.
- */
-function mountConnection() {
-  const harness = installTestBridge({ workspaceId: WS })
+function mountConnection(initialStatus: AgentStatus = AgentStatus.ACTIVE) {
+  const harness = installTestLayoutBridge({ workspaceId: WS })
   const { view, metadata, selection } = createTestTabStores(WS)
   const activity = createAgentActivityStore()
   const controlStore = createControlStore()
-  const settled: string[] = []
+  const settingsLoading = createLoadingSignal()
 
-  emitAddTab({
+  addTestTab({
     type: TabType.AGENT,
     id: 'a1',
     tileId: harness.rootTileId,
     position: 'p1',
     workerId: WORKER,
   })
-  emitAddTab({
-    type: TabType.AGENT,
-    id: 'a2',
-    tileId: harness.rootTileId,
-    position: 'p2',
-    workerId: WORKER,
-  })
-  metadata.patch('a1', { agentStatus: AgentStatus.ACTIVE })
-  metadata.patch('a2', { agentStatus: AgentStatus.ACTIVE })
-  // a2 is the active tab, so a1 is off screen and can receive a notification badge.
-  // A prompt on the visible tab adds no badge.
-  selection.setActiveById(TabType.AGENT, 'a2')
+  metadata.patch('a1', { agentStatus: initialStatus, agentProvider: AgentProvider.CLAUDE_CODE })
+  selection.setActiveById(TabType.AGENT, 'a1')
 
   let dispose!: () => void
   createRoot((d) => {
     dispose = d
     useWorkspaceConnection({
       workerOnline: createWorkerOnlineStore(),
-      revealTab: vi.fn(),
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
@@ -109,16 +90,13 @@ function mountConnection() {
       repoGitStore: createRepoGitStore(),
       quakeStore: createTestQuakeStore(),
       getActiveQuakeKeyId: () => null,
-      settingsLoading: createLoadingSignal(),
+      settingsLoading,
       getActiveWorkspaceId: () => WS,
-      onAgentSettled: (id: string) => settled.push(id),
-      canNotifyOnCompletion: () => true,
     })
   })
   testWatchStreams.getOptions().onReplayRequested?.(WORKER, 1n, [
     create(WatchAgentEntrySchema, {
       agentId: 'a1',
-      mode: WatchMode.FULL,
       replay: WatchReplayMode.LATEST,
       cursorSeq: 0n,
       replayId: 1n,
@@ -128,16 +106,12 @@ function mountConnection() {
   ]))
   return {
     dispose,
+    view,
+    metadata,
     activity,
-    settled,
     controlStore,
-    tabHasNotification: (id: string) => view.getAgentTab(id)?.hasNotification,
+    settingsLoading,
   }
-}
-
-/** The handler retains an unreadable control request and its decoding failure. This fixture supplies JSON bytes. */
-function controlPayload(): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({ tool_name: 'Bash' }))
 }
 
 function agentEvent(agentId: string, event: NonNullable<MessageInitShape<typeof AgentEventSchema>['event']>, replay = false): WatchEventsResponse {
@@ -157,95 +131,138 @@ function agentEvent(agentId: string, event: NonNullable<MessageInitShape<typeof 
   })
 }
 
-/**
- * Verify catchUpStart through handleAgentEvent.
- * Applying a transition handler to this baseline alerts once for each agent that settled while the client was disconnected.
- * The baseline handler restores the level without creating those alerts.
- */
-describe('useWorkspaceConnection catchUpStart activity', () => {
-  it('seeds the replay baseline instead of ringing for it', () => {
-    const { dispose, activity, settled } = mountConnection()
-    // The client watched this turn start.
-    activity.apply('a1', AgentActivityState.WORKING)
-
-    deliverWatchEvent(agentEvent('a1', {
-      case: 'catchUpStart',
-      value: { activityState: AgentActivityState.IDLE },
-    }))
-
-    expect(activity.isBusy('a1'), 'the level still lands').toBe(false)
-    expect(settled, 'a level is not news the user asked for').toEqual([])
-    dispose()
+function controlResponseMessage(requestId: string, claimToken: string, seq: bigint) {
+  const supplemental = JSON.stringify({
+    metadata: {
+      [MESSAGE_METADATA_FIELD.ControlRequestID]: requestId,
+      [MESSAGE_METADATA_FIELD.ControlRequestClaimToken]: claimToken,
+    },
+    provider: { tool_name: 'Bash' },
   })
-
-  it('paints the spinner from the replay baseline before the burst', () => {
-    const { dispose, activity, settled } = mountConnection()
-
-    deliverWatchEvent(agentEvent('a1', {
-      case: 'catchUpStart',
-      value: { activityState: AgentActivityState.WORKING },
-    }))
-
-    expect(activity.isBusy('a1'), 'the tab knows it is busy before the messages arrive').toBe(true)
-    expect(settled).toEqual([])
-    dispose()
+  return create(AgentChatMessageSchema, {
+    id: `msg-${seq}`,
+    source: MessageSource.USER,
+    content: new TextEncoder().encode(JSON.stringify({
+      type: 'control_response',
+      response: { request_id: requestId },
+    })),
+    contentCompression: ContentCompression.NONE,
+    supplementalContent: new TextEncoder().encode(supplemental),
+    supplementalContentCompression: ContentCompression.NONE,
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    landmarkKind: LandmarkKind.CONTROL_RESPONSE,
+    seq,
   })
+}
 
-  it('still rings for the settle that follows the baseline', () => {
-    // The baseline carries the published state.
-    // A held settle therefore restores WORKING and retains its later transition.
-    const { dispose, activity, settled } = mountConnection()
-    activity.apply('a1', AgentActivityState.WORKING)
-
-    deliverWatchEvent(agentEvent('a1', {
-      case: 'catchUpStart',
-      value: { activityState: AgentActivityState.WORKING },
-    }))
-    deliverWatchEvent(agentEvent('a1', {
-      case: 'activityChanged',
-      value: { state: AgentActivityState.IDLE },
-    }))
-
-    expect(settled, 'the turn that ended while the tab replayed still rings').toEqual(['a1'])
-    dispose()
-  })
-})
-
-/**
- * Verify the frame's explicit replay flag. The worker registers live interest before replay
- * starts. Live and replay frames share one stream. Arrival order cannot distinguish them.
- * Treating a live prompt as replay loses its notification badge.
- */
-describe('useWorkspaceConnection replay marking', () => {
-  it('badges an off-screen tab for a live control request that races a replay', () => {
-    const { dispose, controlStore, tabHasNotification } = mountConnection()
+describe('useWorkspaceConnection FULL WatchEvents dispatch', () => {
+  it('applies optionGroupsChanged on FULL WatchEvents without modifying agentStatus', () => {
+    const { dispose, view, metadata } = mountConnection(AgentStatus.INACTIVE)
 
     deliverWatchEvent(agentEvent('a1', {
-      case: 'controlRequest',
+      case: 'optionGroupsChanged',
       value: {
-        requestId: 'req-1',
-        payload: controlPayload(),
+        optionGroups: [
+          create(AvailableOptionGroupSchema, { id: 'model', currentValue: 'claude-opus-4-6' }),
+        ],
+        permissionPresets: [
+          create(PermissionPresetSchema, {
+            kind: PermissionPresetKind.BYPASS,
+            options: { permissionMode: 'bypassPermissions' },
+          }),
+        ],
+        pendingPermissionPreset: PermissionPresetKind.BYPASS,
       },
     }))
 
-    expect(controlStore.getRequests('a1').length, 'the prompt is recorded either way').toBe(1)
-    expect(tabHasNotification('a1'), 'and a live prompt badges the tab it arrived for').toBe(true)
+    expect(view.getAgentTab('a1')?.optionValues?.model).toBe('claude-opus-4-6')
+    expect(view.getAgentTab('a1')?.permissionPresets).toHaveLength(1)
+    expect(metadata.get('a1')?.pendingPermissionPreset).toBe(PermissionPresetKind.BYPASS)
+    expect(view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.INACTIVE)
     dispose()
   })
 
-  it('does not badge for the same request replayed', () => {
-    const { dispose, controlStore, tabHasNotification } = mountConnection()
+  it('does not infer INACTIVE -> ACTIVE status from live agent messages', () => {
+    const { dispose, view, metadata } = mountConnection(AgentStatus.INACTIVE)
+    const epochBefore = metadata.liveStatusEpoch('a1')
 
     deliverWatchEvent(agentEvent('a1', {
-      case: 'controlRequest',
-      value: {
-        requestId: 'req-1',
-        payload: controlPayload(),
-      },
-    }, true))
+      case: 'agentMessage',
+      value: create(AgentChatMessageSchema, {
+        id: 'm1',
+        source: MessageSource.AGENT,
+        content: new TextEncoder().encode(JSON.stringify({
+          type: 'assistant',
+          message: {
+            content: [
+              { type: 'text', text: 'hi' },
+            ],
+          },
+        })),
+        contentCompression: ContentCompression.NONE,
+        agentProvider: AgentProvider.CLAUDE_CODE,
+        seq: 1n,
+      }),
+    }))
 
-    expect(controlStore.getRequests('a1').length, 'the replay still hydrates the prompt').toBe(1)
-    expect(tabHasNotification('a1'), 'but a replay is not news the user asked for').not.toBe(true)
+    expect(view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.INACTIVE)
+    expect(metadata.liveStatusEpoch('a1')).toBe(epochBefore)
+    dispose()
+  })
+
+  it('retires a matching DELIVERED control card when LANDMARK_KIND_CONTROL_RESPONSE arrives', () => {
+    const { dispose, controlStore } = mountConnection()
+    controlStore.addRequest('a1', {
+      requestId: 'req-1',
+      agentId: 'a1',
+      prompt: {
+        kind: 'permission',
+        permission: { options: [] },
+      },
+      editorRole: 'none',
+      payload: { tool_name: 'Bash' },
+      claimToken: 'claim-1',
+      responseState: ControlResponseState.DELIVERED,
+    })
+    controlStore.addRequest('a1', {
+      requestId: 'req-2',
+      agentId: 'a1',
+      prompt: {
+        kind: 'permission',
+        permission: { options: [] },
+      },
+      editorRole: 'none',
+      payload: { tool_name: 'Edit' },
+      claimToken: 'claim-2',
+      responseState: ControlResponseState.READY,
+    })
+
+    // Non-DELIVERED request is left alone.
+    deliverWatchEvent(agentEvent('a1', {
+      case: 'agentMessage',
+      value: controlResponseMessage('req-2', 'claim-2', 1n),
+    }))
+    expect(controlStore.getRequests('a1').map(r => r.requestId)).toEqual(['req-1', 'req-2'])
+
+    // Matching DELIVERED request is retired.
+    deliverWatchEvent(agentEvent('a1', {
+      case: 'agentMessage',
+      value: controlResponseMessage('req-1', 'claim-1', 2n),
+    }))
+    expect(controlStore.getRequests('a1').map(r => r.requestId)).toEqual(['req-2'])
+    dispose()
+  })
+
+  it('delegates control-response retirement to controlStore.retireDeliveredRequest', () => {
+    const { dispose, controlStore } = mountConnection()
+    const retire = vi.spyOn(controlStore, 'retireDeliveredRequest')
+
+    deliverWatchEvent(agentEvent('a1', {
+      case: 'agentMessage',
+      value: controlResponseMessage('req-9', 'claim-9', 5n),
+    }))
+
+    expect(retire).toHaveBeenCalledExactlyOnceWith('a1', 'req-9', 'claim-9')
     dispose()
   })
 })

@@ -64,7 +64,8 @@ func TestWatchReplayIdentityRegistryKeepsAnImmutableTupleAndRejectsBeforeReplace
 	writer := newTestWatcher("tuple-channel")
 	session := manager.BeginSession(writer.channelID)
 	tuple := agentReplayTuple{replayID: 9007199254740995, replayMode: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR, cursorSeq: -1, windowTailSet: true}
-	entries := []watchEntry{{id: "agent", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, replay: tuple}, {id: "notify", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}
+	otherTuple := agentReplayTuple{replayID: 2}
+	entries := []watchEntry{{id: "agent", replay: tuple}, {id: "other", replay: otherTuple}}
 	previous, current, owned, err := manager.ApplyAgentWatchesForSession(writer.channelID, session, entries, true, writer)
 	require.NoError(t, err)
 	require.True(t, owned)
@@ -85,7 +86,7 @@ func TestWatchReplayIdentityRegistryKeepsAnImmutableTupleAndRejectsBeforeReplace
 	require.True(t, owned)
 	assert.Equal(t, previous, current)
 	assert.Equal(t, registrations, manager.agents.snapshot("agent"))
-	assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, manager.AgentModesForChannel(writer.channelID)["notify"])
+	assert.Equal(t, otherTuple, manager.AgentWatchesForChannel(writer.channelID)["other"].replay)
 	manager.BroadcastAgentEvent("agent", testAgentEvent("agent"))
 	assert.Equal(t, int64(1), writer.streamCount.Load())
 	assert.Zero(t, nextWriter.streamCount.Load())
@@ -94,7 +95,7 @@ func TestWatchReplayIdentityRegistryKeepsAnImmutableTupleAndRejectsBeforeReplace
 	require.NoError(t, err)
 	require.True(t, owned)
 	assert.Equal(t, entries[0].replay, current["agent"].replay)
-	assert.NotContains(t, current, "notify")
+	assert.NotContains(t, current, "other")
 }
 
 func TestWatchReplayIdentityRegistryProtectsASuccessorFromAnOlderInvalidRequest(t *testing.T) {
@@ -103,9 +104,9 @@ func TestWatchReplayIdentityRegistryProtectsASuccessorFromAnOlderInvalidRequest(
 	writer := newTestWatcher("replaced-channel")
 	first := manager.BeginSession(writer.channelID)
 	second := manager.BeginSession(writer.channelID)
-	entry := watchEntry{id: "successor", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, replay: agentReplayTuple{replayID: 8}}
+	entry := watchEntry{id: "successor", replay: agentReplayTuple{replayID: 8}}
 	require.NoError(t, manager.SetAgentWatchesForSession(writer.channelID, second, []watchEntry{entry}, writer))
-	previous, current, owned, err := manager.ApplyAgentWatchesForSession(writer.channelID, first, []watchEntry{{id: "invalid", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, true, writer)
+	previous, current, owned, err := manager.ApplyAgentWatchesForSession(writer.channelID, first, []watchEntry{{id: "invalid"}}, true, writer)
 	require.NoError(t, err)
 	assert.False(t, owned)
 	assert.Nil(t, previous)
@@ -124,7 +125,7 @@ func TestWatchReplayIdentityRegistryRetiresOnlyTheFailedTupleGeneration(t *testi
 	manager := NewWatcherManager()
 	first := newTestWatcher("generation-channel")
 	session := manager.BeginSession(first.channelID)
-	entry := watchEntry{id: "agent", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, replay: agentReplayTuple{replayID: 1}}
+	entry := watchEntry{id: "agent", replay: agentReplayTuple{replayID: 1}}
 	require.NoError(t, manager.SetAgentWatchesForSession(first.channelID, session, []watchEntry{entry}, first))
 	second := newTestWatcher(first.channelID)
 	entry.replay.replayID = 2
@@ -146,7 +147,7 @@ func TestCapturedWatcherPanicReleasesTheFIFOClaimWithoutLosingLaterEvents(t *tes
 	t.Parallel()
 	manager := NewWatcherManager()
 	writer := newTestWatcher("panic-queue-watcher")
-	manager.agents.setWatches(writer.channelID, []watchEntry{{id: "agent-panic", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, writer)
+	manager.agents.setWatches(writer.channelID, []watchEntry{{id: "agent-panic"}}, writer)
 	panicDuringSend := func() {
 		manager.EnqueueAgentEvent("agent-panic", testAgentEvent("agent-panic"))
 		panic("the watcher failed during delivery")
@@ -227,8 +228,9 @@ func assertSameSender(t *testing.T, want, got channel.ResponseWriter, msgAndArgs
 func testAgentEvent(agentID string) *leapmuxv1.AgentEvent {
 	return &leapmuxv1.AgentEvent{
 		AgentId: agentID,
-		Event: &leapmuxv1.AgentEvent_StatusChange{StatusChange: &leapmuxv1.AgentStatusChange{
-			Status: leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE,
+		Event: &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{
+			Id:  "msg-1",
+			Seq: 1,
 		}},
 	}
 }
@@ -248,7 +250,7 @@ func TestBroadcastTerminalEvent_DeduplicatesWithinPerTerminal(t *testing.T) {
 
 	// Register the same channel 5 times for the same terminal.
 	for i := 0; i < 5; i++ {
-		m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+		m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
 	}
 
 	m.BroadcastTerminalEvent("term-1", testTerminalEvent("term-1", []byte("a")))
@@ -263,7 +265,7 @@ func TestBroadcastAgentEvent_DeduplicatesWithinWatchers(t *testing.T) {
 	mock := newTestWatcher("ch-1")
 
 	for i := 0; i < 5; i++ {
-		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 	}
 
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
@@ -275,7 +277,7 @@ func TestBroadcastAgentEventQueuesSynchronousReentry(t *testing.T) {
 	t.Parallel()
 	manager := NewWatcherManager()
 	writer := newTestWatcher("reentrant-agent-event")
-	manager.agents.setWatches(writer.channelID, []watchEntry{{id: "agent", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, writer)
+	manager.agents.setWatches(writer.channelID, []watchEntry{{id: "agent"}}, writer)
 	var entered, reentered, nested atomic.Bool
 	callback := func() {
 		if !entered.CompareAndSwap(false, true) {
@@ -300,8 +302,8 @@ func TestBroadcastTerminalEvent_DistinctWatchersAllReceive(t *testing.T) {
 	mock1 := newTestWatcher("ch-1")
 	mock2 := newTestWatcher("ch-2")
 
-	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock1)
-	m.terminals.setWatches("ch-2", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock2)
+	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock1)
+	m.terminals.setWatches("ch-2", []watchEntry{{id: "term-1"}}, mock2)
 
 	m.BroadcastTerminalEvent("term-1", testTerminalEvent("term-1", []byte("a")))
 
@@ -320,7 +322,7 @@ func TestWatchTerminal_IdempotentRegistration(t *testing.T) {
 	mock := newTestWatcher("ch-1")
 
 	for i := 0; i < 5; i++ {
-		m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+		m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
 	}
 
 	assert.Equal(t, 1, m.terminals.count("term-1"))
@@ -338,7 +340,7 @@ func TestWatchAgent_IdempotentRegistration(t *testing.T) {
 	mock := newTestWatcher("ch-1")
 
 	for i := 0; i < 5; i++ {
-		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 	}
 
 	assert.Equal(t, 1, m.agents.count("agent-1"))
@@ -359,8 +361,8 @@ func TestWatchAgent_ReRegisterReplacesTheSender(t *testing.T) {
 	first := newTestWatcher("ch-1")
 	second := newTestWatcher("ch-1")
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, first)
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, second)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, first)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, second)
 
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
 
@@ -375,7 +377,7 @@ func TestAgentEvent_DoesNotReachTerminalWatchers(t *testing.T) {
 	mock := newTestWatcher("ch-1")
 
 	// Only register for terminal events.
-	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
 
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
 
@@ -389,7 +391,7 @@ func TestTerminalEvent_DoesNotReachAgentWatchers(t *testing.T) {
 	mock := newTestWatcher("ch-1")
 
 	// Only register for agent events.
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 
 	m.BroadcastTerminalEvent("term-1", testTerminalEvent("term-1", []byte("a")))
 
@@ -402,8 +404,8 @@ func TestUnwatchAll_RemovesFromAllLists(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}, {id: "agent-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
-	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}, {id: "term-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}, {id: "agent-2"}}, mock)
+	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}, {id: "term-2"}}, mock)
 
 	m.UnwatchAll("ch-1")
 
@@ -427,12 +429,12 @@ func TestUnwatchSession_DoesNotWipeSuccessor(t *testing.T) {
 	second := newTestWatcher("ch-1")
 
 	sid1 := m.BeginSession("ch-1")
-	require.NoError(t, m.SetAgentWatchesForSession("ch-1", sid1, []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, replay: agentReplayTuple{replayID: 1}}}, first))
+	require.NoError(t, m.SetAgentWatchesForSession("ch-1", sid1, []watchEntry{{id: "agent-1", replay: agentReplayTuple{replayID: 1}}}, first))
 
 	sid2 := m.BeginSession("ch-1")
 	// BeginSession clears predecessor watches so promotion starts clean.
 	assert.Equal(t, 0, m.agents.count("agent-1"))
-	require.NoError(t, m.SetAgentWatchesForSession("ch-1", sid2, []watchEntry{{id: "agent-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, replay: agentReplayTuple{replayID: 1}}}, second))
+	require.NoError(t, m.SetAgentWatchesForSession("ch-1", sid2, []watchEntry{{id: "agent-2", replay: agentReplayTuple{replayID: 1}}}, second))
 
 	// Predecessor teardown must not clear the successor's registrations.
 	m.UnwatchSession("ch-1", sid1)
@@ -450,37 +452,37 @@ func TestBeginSession_ClearsPredecessorWatches(t *testing.T) {
 	m := NewWatcherManager()
 	first := newTestWatcher("ch-1")
 	sid1 := m.BeginSession("ch-1")
-	require.NoError(t, m.SetAgentWatchesForSession("ch-1", sid1, []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, replay: agentReplayTuple{replayID: 1}}}, first))
-	require.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_FULL, m.AgentModesForChannel("ch-1")["agent-1"])
+	require.NoError(t, m.SetAgentWatchesForSession("ch-1", sid1, []watchEntry{{id: "agent-1", replay: agentReplayTuple{replayID: 1}}}, first))
+	require.Contains(t, m.AgentWatchesForChannel("ch-1"), "agent-1")
 
 	_ = m.BeginSession("ch-1")
-	assert.Empty(t, m.AgentModesForChannel("ch-1"), "successor BeginSession must drop stale FULL so catch-up can re-fire")
+	assert.Empty(t, m.AgentWatchesForChannel("ch-1"), "successor BeginSession must drop stale FULL so catch-up can re-fire")
 }
 
-func TestModesForChannel_ReflectsCurrentRegistrations(t *testing.T) {
+func TestWatchesForChannel_ReflectsCurrentRegistrations(t *testing.T) {
 	t.Parallel()
 
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 	m.agents.setWatches("ch-1", []watchEntry{
-		{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL},
-		{id: "agent-2", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY},
+		{id: "agent-1", replay: agentReplayTuple{replayID: 1}},
+		{id: "agent-2", replay: agentReplayTuple{replayID: 2}},
 	}, mock)
 	m.terminals.setWatches("ch-1", []watchEntry{
-		{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL},
+		{id: "term-1", geometry: true},
 	}, mock)
 
-	agentModes := m.AgentModesForChannel("ch-1")
-	require.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_FULL, agentModes["agent-1"])
-	require.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, agentModes["agent-2"])
-	require.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_FULL, m.TerminalWatchesForChannel("ch-1")["term-1"].mode)
-	assert.Empty(t, m.AgentModesForChannel("ch-other"))
+	agentWatches := m.AgentWatchesForChannel("ch-1")
+	require.Equal(t, uint64(1), agentWatches["agent-1"].replay.replayID)
+	require.Equal(t, uint64(2), agentWatches["agent-2"].replay.replayID)
+	require.True(t, m.TerminalWatchesForChannel("ch-1")["term-1"].geometry)
+	assert.Empty(t, m.AgentWatchesForChannel("ch-other"))
 
 	// After replace, omitted entities disappear from the snapshot.
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, mock)
-	agentModes = m.AgentModesForChannel("ch-1")
-	require.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, agentModes["agent-1"])
-	_, has2 := agentModes["agent-2"]
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", replay: agentReplayTuple{replayID: 3}}}, mock)
+	agentWatches = m.AgentWatchesForChannel("ch-1")
+	require.Equal(t, uint64(3), agentWatches["agent-1"].replay.replayID)
+	_, has2 := agentWatches["agent-2"]
 	assert.False(t, has2)
 }
 
@@ -493,9 +495,9 @@ func TestSetAgentWatchesForSession_IgnoresSupersededSession(t *testing.T) {
 
 	sid1 := m.BeginSession("ch-1")
 	sid2 := m.BeginSession("ch-1")
-	require.NoError(t, m.SetAgentWatchesForSession("ch-1", sid2, []watchEntry{{id: "agent-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, replay: agentReplayTuple{replayID: 1}}}, second))
+	require.NoError(t, m.SetAgentWatchesForSession("ch-1", sid2, []watchEntry{{id: "agent-2", replay: agentReplayTuple{replayID: 1}}}, second))
 	// Late apply from the cancelled session must not re-register.
-	require.NoError(t, m.SetAgentWatchesForSession("ch-1", sid1, []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, replay: agentReplayTuple{replayID: 1}}}, first))
+	require.NoError(t, m.SetAgentWatchesForSession("ch-1", sid1, []watchEntry{{id: "agent-1", replay: agentReplayTuple{replayID: 1}}}, first))
 
 	assert.Equal(t, 0, m.agents.count("agent-1"))
 	assert.Equal(t, 1, m.agents.count("agent-2"))
@@ -508,7 +510,7 @@ func TestBroadcast_DropsWatcherOnSendError(t *testing.T) {
 	mock := newTestWatcher("ch-dead")
 	mock.failSends(errors.New("transport gone"))
 
-	m.agents.setWatches("ch-dead", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-dead", []watchEntry{{id: "agent-1"}}, mock)
 
 	// First broadcast hits the dead sender once.
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
@@ -528,7 +530,7 @@ func TestBroadcast_TerminalDropsWatcherOnSendError(t *testing.T) {
 	mock := newTestWatcher("ch-dead")
 	mock.failSends(errors.New("transport gone"))
 
-	m.terminals.setWatches("ch-dead", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.terminals.setWatches("ch-dead", []watchEntry{{id: "term-1"}}, mock)
 
 	m.BroadcastTerminalEvent("term-1", testTerminalEvent("term-1", []byte("a")))
 	assert.Equal(t, int64(1), mock.streamCount.Load())
@@ -547,8 +549,8 @@ func TestBroadcast_DropsOnlyDeadWatcher(t *testing.T) {
 	mockDead.failSends(errors.New("transport gone"))
 	mockLive := newTestWatcher("ch-live")
 
-	m.agents.setWatches("ch-dead", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mockDead)
-	m.agents.setWatches("ch-live", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mockLive)
+	m.agents.setWatches("ch-dead", []watchEntry{{id: "agent-1"}}, mockDead)
+	m.agents.setWatches("ch-live", []watchEntry{{id: "agent-1"}}, mockLive)
 
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
 	assert.Equal(t, int64(1), mockDead.streamCount.Load())
@@ -575,7 +577,7 @@ func TestBroadcast_KeepsWatcherWhenChannelRejectsOneMessage(t *testing.T) {
 	mock := newTestWatcher("ch-1")
 	mock.failSends(fmt.Errorf("message too large: 99 > 10: %w", channel.ErrMessageRejected))
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
 
 	assert.Equal(t, 1, m.agents.count("agent-1"),
@@ -597,7 +599,7 @@ func TestBroadcast_TerminalKeepsWatcherWhenChannelRejectsOneMessage(t *testing.T
 	mock := newTestWatcher("ch-1")
 	mock.failSends(fmt.Errorf("message too large: 99 > 10: %w", channel.ErrMessageRejected))
 
-	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
 	m.BroadcastTerminalEvent("term-1", testTerminalEvent("term-1", []byte("a")))
 
 	assert.Equal(t, 1, m.terminals.count("term-1"),
@@ -617,14 +619,14 @@ func TestWatcher_ReSubscribeAfterInvalidate(t *testing.T) {
 	// First registration: send fails, watcher gets dropped.
 	mockDead := newTestWatcher("ch-1")
 	mockDead.failSends(errors.New("transport gone"))
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mockDead)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mockDead)
 
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
 	assert.Equal(t, 0, m.agents.count("agent-1"), "precondition: dead watcher should be dropped")
 
 	// Re-subscribe on the same channel ID with a fresh sender.
 	mockAlive := newTestWatcher("ch-1")
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mockAlive)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mockAlive)
 
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
 	assert.Equal(t, int64(1), mockAlive.streamCount.Load(), "re-subscribed watcher should receive broadcasts")
@@ -647,7 +649,7 @@ func TestWatcher_InvalidateScopedToEntity(t *testing.T) {
 	mock := newTestWatcher("ch-multi")
 	mock.failSends(errors.New("transport gone"))
 
-	m.agents.setWatches("ch-multi", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}, {id: "agent-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-multi", []watchEntry{{id: "agent-1"}, {id: "agent-2"}}, mock)
 
 	// First send to agent-1 fails — should drop the agent-1 registration
 	// but leave agent-2's intact (same channel, same sender).
@@ -683,13 +685,13 @@ func TestWatcher_AnotherChannelRegisteringDoesNotDisarmTheSweep(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 	mock.failSends(errors.New("transport gone"))
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 
 	// Subscribe the other channel from inside the (unlocked) send loop so
 	// the interleaving is deterministic rather than timing-dependent.
 	other := newTestWatcher("ch-2")
 	registerOther := func() {
-		m.agents.setWatches("ch-2", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, other)
+		m.agents.setWatches("ch-2", []watchEntry{{id: "agent-1"}}, other)
 	}
 	mock.onSend.Store(&registerOther)
 
@@ -711,10 +713,10 @@ func TestWatcher_TerminalRegistrationDoesNotDisarmTheAgentSweep(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 	mock.failSends(errors.New("transport gone"))
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 
 	registerTerminal := func() {
-		m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+		m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
 	}
 	mock.onSend.Store(&registerTerminal)
 
@@ -734,10 +736,10 @@ func TestUnwatchAll_PreservesOtherChannels(t *testing.T) {
 	mock1 := newTestWatcher("ch-1")
 	mock2 := newTestWatcher("ch-2")
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock1)
-	m.agents.setWatches("ch-2", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock2)
-	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock1)
-	m.terminals.setWatches("ch-2", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock2)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock1)
+	m.agents.setWatches("ch-2", []watchEntry{{id: "agent-1"}}, mock2)
+	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock1)
+	m.terminals.setWatches("ch-2", []watchEntry{{id: "term-1"}}, mock2)
 
 	// Unwatch only ch-1.
 	m.UnwatchAll("ch-1")
@@ -768,7 +770,7 @@ func TestWatcher_ResubscribeDuringBroadcastDoesNotRaceSender(t *testing.T) {
 
 	m := NewWatcherManager()
 	firstMock := newTestWatcher("ch-race")
-	m.agents.setWatches("ch-race", []watchEntry{{id: "agent-race", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, firstMock)
+	m.agents.setWatches("ch-race", []watchEntry{{id: "agent-race"}}, firstMock)
 
 	const rounds = 200
 	event := testAgentEvent("agent-race")
@@ -782,7 +784,7 @@ func TestWatcher_ResubscribeDuringBroadcastDoesNotRaceSender(t *testing.T) {
 		for i := 0; i < rounds; i++ {
 			nextMock := newTestWatcher("ch-race")
 			mocks = append(mocks, nextMock)
-			m.agents.setWatches("ch-race", []watchEntry{{id: "agent-race", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, nextMock)
+			m.agents.setWatches("ch-race", []watchEntry{{id: "agent-race"}}, nextMock)
 		}
 	}()
 
@@ -816,11 +818,11 @@ func TestWatcher_FailedSendDoesNotDropAFresherResubscribe(t *testing.T) {
 	m := NewWatcherManager()
 	staleMock := newTestWatcher("ch-1")
 	staleMock.failSends(errors.New("transport gone"))
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, staleMock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, staleMock)
 
 	freshMock := newTestWatcher("ch-1")
 	resubscribe := func() {
-		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, freshMock)
+		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, freshMock)
 	}
 	staleMock.onSend.Store(&resubscribe)
 
@@ -854,12 +856,12 @@ func TestWatcher_StaleFailureDoesNotDropAReusedChannelID(t *testing.T) {
 	m := NewWatcherManager()
 	staleMock := newTestWatcher("ch-1")
 	staleMock.failSends(errors.New("transport gone"))
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, staleMock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, staleMock)
 
 	freshMock := newTestWatcher("ch-1")
 	teardownAndResubscribe := func() {
 		m.UnwatchAll("ch-1")
-		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, freshMock)
+		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, freshMock)
 	}
 	staleMock.onSend.Store(&teardownAndResubscribe)
 
@@ -891,9 +893,9 @@ func TestBroadcast_DropsEverySimultaneouslyFailingWatcher(t *testing.T) {
 	mockDeadA.failSends(errors.New("transport gone"))
 	mockDeadB.failSends(errors.New("peer dropped"))
 
-	m.agents.setWatches("ch-dead-a", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mockDeadA)
-	m.agents.setWatches("ch-live", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mockLive)
-	m.agents.setWatches("ch-dead-b", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mockDeadB)
+	m.agents.setWatches("ch-dead-a", []watchEntry{{id: "agent-1"}}, mockDeadA)
+	m.agents.setWatches("ch-live", []watchEntry{{id: "agent-1"}}, mockLive)
+	m.agents.setWatches("ch-dead-b", []watchEntry{{id: "agent-1"}}, mockDeadB)
 
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
 
@@ -916,7 +918,7 @@ func TestRetire_RemovesTheEntityEntryWhenItEmpties(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 	mock.failSends(errors.New("transport gone"))
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
 
@@ -931,8 +933,8 @@ func TestUnwatchAll_RemovesTheEntityEntryWhenItEmpties(t *testing.T) {
 
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
-	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
+	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
 
 	m.UnwatchAll("ch-1")
 
@@ -954,11 +956,11 @@ func TestSetAgentWatches_DropsEntitiesTheNewRequestOmits(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}, {id: "agent-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}, {id: "agent-2"}}, mock)
 	require.Equal(t, 1, m.agents.count("agent-2"), "precondition: both agents watched")
 
 	// The tab for agent-2 closed; the client re-issues with the rest.
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 
 	assert.Equal(t, 0, m.agents.count("agent-2"), "the omitted agent must be unsubscribed")
 	m.BroadcastAgentEvent("agent-2", testAgentEvent("agent-2"))
@@ -976,8 +978,8 @@ func TestSetTerminalWatches_DropsEntitiesTheNewRequestOmits(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 
-	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}, {id: "term-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
-	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}, {id: "term-2"}}, mock)
+	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
 
 	assert.Equal(t, 0, m.terminals.count("term-2"), "the omitted terminal must be unsubscribed")
 	assert.Equal(t, 1, m.terminals.count("term-1"), "the retained terminal stays")
@@ -993,11 +995,11 @@ func TestSetAgentWatches_LeavesOtherChannelsAlone(t *testing.T) {
 	mine := newTestWatcher("ch-1")
 	theirs := newTestWatcher("ch-2")
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}, {id: "agent-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mine)
-	m.agents.setWatches("ch-2", []watchEntry{{id: "agent-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, theirs)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}, {id: "agent-2"}}, mine)
+	m.agents.setWatches("ch-2", []watchEntry{{id: "agent-2"}}, theirs)
 
 	// ch-1 drops agent-2; ch-2 still wants it.
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mine)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mine)
 
 	assert.Equal(t, []string{"ch-2"}, m.agents.channelIDs("agent-2"),
 		"pruning one channel must not disturb another channel's subscription")
@@ -1015,7 +1017,7 @@ func TestSetAgentWatches_EmptySetUnsubscribesEverything(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}, {id: "agent-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}, {id: "agent-2"}}, mock)
 	m.agents.setWatches("ch-1", nil, mock)
 
 	assert.False(t, m.agents.hasEntity("agent-1"), "agent-1 entry must be gone")
@@ -1031,7 +1033,7 @@ func TestSetAgentWatches_RepeatedIDRegistersOnce(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}, {id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}, {id: "agent-1"}}, mock)
 
 	assert.Equal(t, 1, m.agents.count("agent-1"))
 	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
@@ -1054,8 +1056,8 @@ func TestSetAgentWatches_SecondStreamOnSameChannelReplacesTheFirst(t *testing.T)
 	firstStream := newTestWatcher("ch-1")
 	secondStream := newTestWatcher("ch-1")
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, firstStream)
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-2", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, secondStream)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, firstStream)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-2"}}, secondStream)
 
 	assert.False(t, m.agents.hasEntity("agent-1"),
 		"the first stream's exclusive subscription is dropped, silently")
@@ -1201,7 +1203,7 @@ func TestBroadcast_ReportsATornDownTransportAtDebugAndARealFaultAtWarn(t *testin
 		r := newWatcherRegistry()
 		w := &mockResponseWriter{channelID: "ch-1"}
 		w.failSends(fmt.Errorf("send channel message: %w", channel.ErrTransportGone))
-		r.setWatches("ch-1", []watchEntry{{id: "e-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, w)
+		r.setWatches("ch-1", []watchEntry{{id: "e-1"}}, w)
 
 		r.broadcast("e-1", &leapmuxv1.WatchEventsResponse{}, classContent, nil)
 
@@ -1215,7 +1217,7 @@ func TestBroadcast_ReportsATornDownTransportAtDebugAndARealFaultAtWarn(t *testin
 		r := newWatcherRegistry()
 		w := &mockResponseWriter{channelID: "ch-1"}
 		w.failSends(fmt.Errorf("write: connection reset"))
-		r.setWatches("ch-1", []watchEntry{{id: "e-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, w)
+		r.setWatches("ch-1", []watchEntry{{id: "e-1"}}, w)
 
 		r.broadcast("e-1", &leapmuxv1.WatchEventsResponse{}, classContent, nil)
 
@@ -1255,8 +1257,9 @@ func TestReplaySink_KeepsGoingWhenOneEventCannotBeMarshalled(t *testing.T) {
 
 	unencodable := &leapmuxv1.AgentEvent{
 		AgentId: string([]byte{0x80}),
-		Event: &leapmuxv1.AgentEvent_StatusChange{StatusChange: &leapmuxv1.AgentStatusChange{
-			Status: leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE,
+		Event: &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{
+			Id:  "msg-bad",
+			Seq: 1,
 		}},
 	}
 	require.Error(t, broadcastWatchEvent(w, &leapmuxv1.WatchEventsResponse{
@@ -1304,76 +1307,41 @@ func TestRetire_DoesNotCleanUpAfterAnyoneElse(t *testing.T) {
 		"retire must not remove an entry it did not empty")
 }
 
-// TestRetire_DropsTheEntityOnceItsLastWatcherGoes is the other half: a
-// retire that DID drop something cleans up after itself.
-func TestBroadcast_ModeReregisterChangesDelivery(t *testing.T) {
+// TestBroadcast_ReregisterChangesDelivery verifies that unwatching stops
+// delivery, re-watching restores it with a single registration, and dropping
+// the entity from setWatches silences subsequent broadcasts.
+func TestBroadcast_ReregisterChangesDelivery(t *testing.T) {
 	t.Parallel()
 
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, mock)
 	m.BroadcastAgentEvent("agent-1", &leapmuxv1.AgentEvent{
 		AgentId: "agent-1",
 		Event:   &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{Seq: 1}},
 	})
-	assert.Equal(t, int64(0), mock.streamCount.Load(), "NOTIFY skips content")
+	assert.Equal(t, int64(0), mock.streamCount.Load(), "unwatched channel receives no content")
 
-	// Same channel, same entity, new mode — no extra registration.
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 	assert.Equal(t, 1, m.agents.count("agent-1"))
 
 	m.BroadcastAgentEvent("agent-1", &leapmuxv1.AgentEvent{
 		AgentId: "agent-1",
 		Event:   &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{Seq: 2}},
 	})
-	assert.Equal(t, int64(1), mock.streamCount.Load(), "FULL receives content after mode flip")
+	assert.Equal(t, int64(1), mock.streamCount.Load(), "FULL receives content once registered")
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, mock)
+	m.agents.setWatches("ch-1", nil, mock)
 	m.BroadcastAgentEvent("agent-1", &leapmuxv1.AgentEvent{
 		AgentId: "agent-1",
 		Event:   &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{Seq: 3}},
 	})
-	assert.Equal(t, int64(1), mock.streamCount.Load(), "NOTIFY again skips content")
+	assert.Equal(t, int64(1), mock.streamCount.Load(), "unwatched channel again skips content")
 }
 
-func TestBroadcast_ContentSkippedForNotifyOnlyRegistration(t *testing.T) {
+func TestBroadcast_ContentSelfGatesWithoutWatcher(t *testing.T) {
 	t.Parallel()
-
-	m := NewWatcherManager()
-	mock := newTestWatcher("ch-1")
-
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, mock)
-
-	m.BroadcastAgentEvent("agent-1", &leapmuxv1.AgentEvent{
-		AgentId: "agent-1",
-		Event:   &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{Seq: 1}},
-	})
-	assert.Equal(t, int64(0), mock.streamCount.Load(), "content must not reach NOTIFY registration")
-
-	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
-	assert.Equal(t, int64(1), mock.streamCount.Load(), "notify must reach NOTIFY registration")
-}
-
-func TestBroadcast_ContentSelfGatesWithoutFullWatcher(t *testing.T) {
-	t.Parallel()
-
-	// The interest gate now lives in broadcast itself (not at each content
-	// caller): when no channel holds the entity in FULL, a classContent event
-	// must short-circuit before any snapshot/send — whether the audience is
-	// NOTIFY-only, empty, or a mix. Pin the contract so a new content event
-	// does not need to remember its own FULL-mode guard.
-	t.Run("NOTIFY-only audience skips content", func(t *testing.T) {
-		t.Parallel()
-		m := NewWatcherManager()
-		notify := newTestWatcher("ch-1")
-		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, notify)
-		m.BroadcastAgentEvent("agent-1", &leapmuxv1.AgentEvent{
-			AgentId: "agent-1",
-			Event:   &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{Seq: 1}},
-		})
-		assert.Equal(t, int64(0), notify.streamCount.Load(), "no FULL watcher → content must self-gate")
-	})
 
 	t.Run("empty audience skips content", func(t *testing.T) {
 		t.Parallel()
@@ -1385,36 +1353,20 @@ func TestBroadcast_ContentSelfGatesWithoutFullWatcher(t *testing.T) {
 		})
 	})
 
-	t.Run("mixed audience delivers content only to FULL", func(t *testing.T) {
+	t.Run("registered audience delivers content to every FULL watcher", func(t *testing.T) {
 		t.Parallel()
 		m := NewWatcherManager()
-		notify := newTestWatcher("ch-notify")
-		full := newTestWatcher("ch-full")
-		m.agents.setWatches("ch-notify", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, notify)
-		m.agents.setWatches("ch-full", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, full)
+		first := newTestWatcher("ch-first")
+		second := newTestWatcher("ch-second")
+		m.agents.setWatches("ch-first", []watchEntry{{id: "agent-1"}}, first)
+		m.agents.setWatches("ch-second", []watchEntry{{id: "agent-1"}}, second)
 		m.BroadcastAgentEvent("agent-1", &leapmuxv1.AgentEvent{
 			AgentId: "agent-1",
 			Event:   &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{Seq: 1}},
 		})
-		assert.Equal(t, int64(0), notify.streamCount.Load(), "NOTIFY watcher must not receive content")
-		assert.Equal(t, int64(1), full.streamCount.Load(), "FULL watcher receives content")
+		assert.Equal(t, int64(1), first.streamCount.Load())
+		assert.Equal(t, int64(1), second.streamCount.Load())
 	})
-}
-
-func TestBroadcast_NotifyDeliveredToBothModes(t *testing.T) {
-	t.Parallel()
-
-	m := NewWatcherManager()
-	notify := newTestWatcher("ch-notify")
-	full := newTestWatcher("ch-full")
-
-	m.agents.setWatches("ch-notify", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, notify)
-	m.agents.setWatches("ch-full", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, full)
-
-	m.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
-
-	assert.Equal(t, int64(1), notify.streamCount.Load())
-	assert.Equal(t, int64(1), full.streamCount.Load())
 }
 
 type payloadCountingWriter struct {
@@ -1427,90 +1379,56 @@ func (m *payloadCountingWriter) SendStream(msg *leapmuxv1.InnerStreamMessage) er
 	return m.mockResponseWriter.SendStream(msg)
 }
 
-func TestBroadcast_LazyMarshalSkipsWhenAllNotify(t *testing.T) {
+func TestBroadcast_LazyMarshalSkipsWhenNoMatchingWatcher(t *testing.T) {
 	t.Parallel()
 
 	m := NewWatcherManager()
 	mock := &payloadCountingWriter{mockResponseWriter: *newTestWatcher("ch-1")}
 
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, mock)
-
-	m.BroadcastAgentEvent("agent-1", &leapmuxv1.AgentEvent{
-		AgentId: "agent-1",
-		Event:   &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{Seq: 1}},
+	// Geometry opt-out watcher must not receive or force marshalling for ScreenGeometry.
+	m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1", geometry: false}}, mock)
+	m.BroadcastTerminalEvent("term-1", &leapmuxv1.TerminalEvent{
+		TerminalId: "term-1",
+		Event: &leapmuxv1.TerminalEvent_ScreenGeometry{
+			ScreenGeometry: &leapmuxv1.TerminalScreenGeometry{Epoch: "screen", Revision: 1, Cols: 80, Rows: 24},
+		},
 	})
 
 	assert.Equal(t, int64(0), mock.streamCount.Load())
-	assert.Equal(t, int64(0), mock.payloadBytes.Load(), "content broadcast must not marshal when no FULL watcher exists")
+	assert.Equal(t, int64(0), mock.payloadBytes.Load(), "geometry broadcast must not send when no opted-in watcher exists")
 }
 
-func TestEventClassCoversEveryAgentOneofCase(t *testing.T) {
+func TestAgentEventOneofContainsOnlyFullWatchEvents(t *testing.T) {
 	t.Parallel()
 
-	wantNotify := map[string]bool{
-		"status_change":            true,
-		"control_response_changed": true,
-		"control_request":          true,
-		"control_cancel":           true,
-		"turn_end":                 true,
+	wantFullOnly := map[string]bool{
+		"agent_message":            true,
+		"catch_up_start":           true,
+		"catch_up_complete":        true,
 		"todos_changed":            true,
 		"background_tasks_changed": true,
-		"goal_changed":             true,
-		"activity_changed":         true,
-		"input_queue_revision":     true,
-		"input_reply_changed":      true,
-		// input_queue_changed is deliberately absent: a queue snapshot carries
-		// every item with a text preview, so it is content.
+		"input_queue_changed":      true,
+		"messages_retracted":       true,
+		"option_groups_changed":    true,
 	}
 
 	msg := &leapmuxv1.AgentEvent{}
 	desc := msg.ProtoReflect().Descriptor().Oneofs().ByName("event")
 	require.NotNil(t, desc)
+	seen := make(map[string]bool, desc.Fields().Len())
 	for i := 0; i < desc.Fields().Len(); i++ {
-		field := desc.Fields().Get(i)
-		t.Run(string(field.Name()), func(t *testing.T) {
-			ev := &leapmuxv1.AgentEvent{}
-			ev.ProtoReflect().Set(field, ev.ProtoReflect().NewField(field))
-			got := agentEventClass(ev)
-			if wantNotify[string(field.Name())] {
-				assert.Equal(t, classNotify, got)
-			} else {
-				assert.Equal(t, classContent, got)
-			}
-		})
+		name := string(desc.Fields().Get(i).Name())
+		seen[name] = true
+		assert.Truef(t, wantFullOnly[name], "unexpected AgentEvent oneof field %q on FULL-only WatchEvents", name)
 	}
+	assert.Equal(t, wantFullOnly, seen)
 }
 
-func TestBroadcast_ActivityChangedReachesNotifyWatcher(t *testing.T) {
+func TestBroadcast_InputQueueChangedReachesFullWatcher(t *testing.T) {
 	t.Parallel()
 
 	m := NewWatcherManager()
-	mock := newTestWatcher("ch-1")
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, mock)
-
-	m.BroadcastAgentEvent("agent-1", &leapmuxv1.AgentEvent{
-		AgentId: "agent-1",
-		Event: &leapmuxv1.AgentEvent_ActivityChanged{
-			ActivityChanged: &leapmuxv1.AgentActivityChanged{State: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
-		},
-	})
-	// The whole point of the event is the tab nobody is looking at: that is the
-	// one that has to ring and badge when its agent settles. A content-class
-	// classification would drop it for exactly that tab and for no other.
-	assert.Equal(t, int64(1), mock.streamCount.Load(), "ActivityChanged is notify-class")
-}
-
-// A queue snapshot carries every item with a text preview, so it is content
-// and not a notification. A NOTIFY watcher renders no composer and reads none
-// of it, and the promotion to FULL replays a fresh snapshot, so a tab that
-// comes forward loses nothing. Sending it to every watcher pushed the whole
-// snapshot to every open tab on every dispatch, accept, and turn boundary.
-func TestBroadcast_InputQueueChangedSkipsNotifyWatcher(t *testing.T) {
-	t.Parallel()
-
-	m := NewWatcherManager()
-	notify := newTestWatcher("ch-1")
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, notify)
+	unwatched := newTestWatcher("ch-1")
 
 	queueEvent := func() *leapmuxv1.AgentEvent {
 		return &leapmuxv1.AgentEvent{
@@ -1521,21 +1439,21 @@ func TestBroadcast_InputQueueChangedSkipsNotifyWatcher(t *testing.T) {
 		}
 	}
 	m.BroadcastAgentEvent("agent-1", queueEvent())
-	assert.Equal(t, int64(0), notify.streamCount.Load(), "a NOTIFY watcher reads no queue snapshot")
+	assert.Equal(t, int64(0), unwatched.streamCount.Load())
 
 	full := newTestWatcher("ch-2")
-	m.agents.setWatches("ch-2", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, full)
+	m.agents.setWatches("ch-2", []watchEntry{{id: "agent-1"}}, full)
 	m.BroadcastAgentEvent("agent-1", queueEvent())
-	assert.Equal(t, int64(1), full.streamCount.Load(), "a FULL watcher reads it")
-	assert.Equal(t, int64(0), notify.streamCount.Load())
+	assert.Equal(t, int64(1), full.streamCount.Load(), "a FULL watcher reads the queue snapshot")
+	assert.Equal(t, int64(0), unwatched.streamCount.Load())
 }
 
-func TestBroadcast_TodosChangedReachesNotifyWatcher(t *testing.T) {
+func TestBroadcast_TodosChangedReachesFullWatcher(t *testing.T) {
 	t.Parallel()
 
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
-	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, mock)
+	m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 
 	m.BroadcastAgentEvent("agent-1", &leapmuxv1.AgentEvent{
 		AgentId: "agent-1",
@@ -1546,18 +1464,18 @@ func TestBroadcast_TodosChangedReachesNotifyWatcher(t *testing.T) {
 	assert.Equal(t, int64(1), mock.streamCount.Load())
 }
 
-func TestHasFullWatcher(t *testing.T) {
+func TestHasWatcher(t *testing.T) {
 	t.Parallel()
 
 	r := newWatcherRegistry()
 	mock := newTestWatcher("ch-1")
-	assert.False(t, r.hasFullWatcher("term-1"))
+	assert.False(t, r.hasWatcher("term-1"))
 
-	r.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, mock)
-	assert.False(t, r.hasFullWatcher("term-1"))
+	r.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
+	assert.True(t, r.hasWatcher("term-1"))
 
-	r.setWatches("ch-1", []watchEntry{{id: "term-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, mock)
-	assert.True(t, r.hasFullWatcher("term-1"))
+	r.setWatches("ch-1", nil, mock)
+	assert.False(t, r.hasWatcher("term-1"))
 }
 
 func TestEventClassCoversEveryTerminalOneofCase(t *testing.T) {
@@ -1576,13 +1494,12 @@ func TestEventClassCoversEveryTerminalOneofCase(t *testing.T) {
 	}
 }
 
-func TestTerminalGeometryRequiresAFullOptInWatch(t *testing.T) {
+func TestTerminalGeometryRequiresAnOptInWatch(t *testing.T) {
 	t.Parallel()
 	registry := newWatcherRegistry()
-	legacy, geometry, notify := newTestWriter(), newTestWriter(), newTestWriter()
-	registry.setWatches("legacy", []watchEntry{{id: "terminal", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, legacy)
-	registry.setWatches("geometry", []watchEntry{{id: "terminal", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, geometry: true}}, geometry)
-	registry.setWatches("notify", []watchEntry{{id: "terminal", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, geometry: true}}, notify)
+	legacy, geometry := newTestWriter(), newTestWriter()
+	registry.setWatches("legacy", []watchEntry{{id: "terminal"}}, legacy)
+	registry.setWatches("geometry", []watchEntry{{id: "terminal", geometry: true}}, geometry)
 	event := &leapmuxv1.TerminalEvent{TerminalId: "terminal", Event: &leapmuxv1.TerminalEvent_ScreenGeometry{
 		ScreenGeometry: &leapmuxv1.TerminalScreenGeometry{Epoch: "screen", Revision: 2, Cols: 12, Rows: 2},
 	}}
@@ -1591,7 +1508,6 @@ func TestTerminalGeometryRequiresAFullOptInWatch(t *testing.T) {
 	}, terminalEventClass(event), nil)
 	assert.Empty(t, legacy.streamsSnapshot())
 	require.Len(t, geometry.streamsSnapshot(), 1)
-	assert.Empty(t, notify.streamsSnapshot())
 }
 
 func TestRetire_DropsTheEntityOnceItsLastWatcherGoes(t *testing.T) {
@@ -1599,7 +1515,7 @@ func TestRetire_DropsTheEntityOnceItsLastWatcherGoes(t *testing.T) {
 
 	r := newWatcherRegistry()
 	w := newTestWatcher("ch-1")
-	r.setWatches("ch-1", []watchEntry{{id: "e-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, w)
+	r.setWatches("ch-1", []watchEntry{{id: "e-1"}}, w)
 
 	live := r.snapshot("e-1")
 	require.Len(t, live, 1)
@@ -1641,11 +1557,9 @@ func TestBroadcast_IncludeReplyTextIsolationAndConcurrency(t *testing.T) {
 		watcherA := &testResponseWriter{channelID: "ch-a"}
 		watcherB := &testResponseWriter{channelID: "ch-b"}
 		watcherC := &testResponseWriter{channelID: "ch-c"}
-		watcherNotify := &testResponseWriter{channelID: "ch-notify"}
-		m.agents.setWatches("ch-a", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, includeReplyText: true}}, watcherA)
-		m.agents.setWatches("ch-b", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, includeReplyText: false}}, watcherB)
-		m.agents.setWatches("ch-c", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, includeReplyText: true}}, watcherC)
-		m.agents.setWatches("ch-notify", []watchEntry{{id: "agent-1", mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, includeReplyText: true}}, watcherNotify)
+		m.agents.setWatches("ch-a", []watchEntry{{id: "agent-1", includeReplyText: true}}, watcherA)
+		m.agents.setWatches("ch-b", []watchEntry{{id: "agent-1", includeReplyText: false}}, watcherB)
+		m.agents.setWatches("ch-c", []watchEntry{{id: "agent-1", includeReplyText: true}}, watcherC)
 
 		origEvent := &leapmuxv1.AgentEvent{
 			AgentId: "agent-1",
@@ -1655,7 +1569,6 @@ func TestBroadcast_IncludeReplyTextIsolationAndConcurrency(t *testing.T) {
 
 		assert.Equal(t, int64(1), resolveCalls.Load(), "resolveReplyText must run once across multiple opted-in watchers")
 		assert.Nil(t, origEvent.GetAgentMessage().ReplyText, "broadcast must never mutate the caller's event")
-		assert.Empty(t, watcherNotify.streamsSnapshot(), "NOTIFY watcher must not receive content messages")
 
 		msgsA := decodeMessages(watcherA)
 		msgsB := decodeMessages(watcherB)
@@ -1700,8 +1613,8 @@ func TestBroadcast_IncludeReplyTextIsolationAndConcurrency(t *testing.T) {
 		watcherA := &testResponseWriter{channelID: "ch-race-a"}
 		watcherB := &testResponseWriter{channelID: "ch-race-b"}
 		watcherToggle := &testResponseWriter{channelID: "ch-race-toggle"}
-		m.agents.setWatches("ch-race-a", []watchEntry{{id: "agent-race", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, includeReplyText: true}}, watcherA)
-		m.agents.setWatches("ch-race-b", []watchEntry{{id: "agent-race", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, includeReplyText: false}}, watcherB)
+		m.agents.setWatches("ch-race-a", []watchEntry{{id: "agent-race", includeReplyText: true}}, watcherA)
+		m.agents.setWatches("ch-race-b", []watchEntry{{id: "agent-race", includeReplyText: false}}, watcherB)
 
 		const workers = 4
 		const perWorker = 25
@@ -1710,7 +1623,6 @@ func TestBroadcast_IncludeReplyTextIsolationAndConcurrency(t *testing.T) {
 			for i := range workers * perWorker {
 				m.agents.setWatches("ch-race-toggle", []watchEntry{{
 					id:               "agent-race",
-					mode:             leapmuxv1.WatchMode_WATCH_MODE_FULL,
 					includeReplyText: i%2 == 0,
 				}}, watcherToggle)
 			}

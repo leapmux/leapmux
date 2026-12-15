@@ -1,11 +1,16 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
 
 import { mockLoadSystemInfo, resetSystemInfoMock, setSystemInfoMock } from '~/test-support/systemInfoMock'
 import { AccountPassword } from './AccountPassword'
 
 const mockChangePassword = vi.fn()
 const mockUser = vi.fn()
+const mockRefreshProfile = vi.fn().mockResolvedValue(undefined)
+const mockStorageAccount = vi.fn(() => storageAccountFor(TEST_HUB, 'user-1'))
 // The adoption the surface opens before the write leaves. The order records when
 // it opened relative to the RPC.
 const callOrder: string[] = []
@@ -24,6 +29,8 @@ vi.mock('~/api/clients', () => ({
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({
     user: () => mockUser(),
+    storageAccount: () => mockStorageAccount(),
+    refreshProfile: mockRefreshProfile,
     openUserAdoption: mockOpenUserAdoption,
   }),
 }))
@@ -258,6 +265,10 @@ describe('AccountPassword', () => {
     expect(screen.queryByText(/Failed to change password/)).not.toBeInTheDocument()
   })
 
+  afterEach(() => {
+    clearAccountStateBusForTest()
+  })
+
   it('reports the change although the adoption rejects', async () => {
     mockAdopt.mockRejectedValueOnce(new Error('the account read failed'))
     render(() => <AccountPassword />)
@@ -265,5 +276,24 @@ describe('AccountPassword', () => {
 
     expect(await screen.findByText('Password changed.')).toBeInTheDocument()
     expect(screen.queryByText(/Failed to change password/)).not.toBeInTheDocument()
+  })
+
+  it('refreshes credentials on AccountStateDomain.CREDENTIALS while mounted and stops after unmount', () => {
+    const accountKey = storageAccountFor(TEST_HUB, 'user-1')
+    const { unmount } = render(() => <AccountPassword />)
+
+    emitAccountStateChanged({
+      accountKey: storageAccountFor(TEST_HUB, 'other'),
+      domain: AccountStateDomain.CREDENTIALS,
+    })
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.PROFILE })
+    expect(mockRefreshProfile).not.toHaveBeenCalled()
+
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.CREDENTIALS })
+    expect(mockRefreshProfile).toHaveBeenCalledTimes(1)
+
+    unmount()
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.CREDENTIALS })
+    expect(mockRefreshProfile).toHaveBeenCalledTimes(1)
   })
 })

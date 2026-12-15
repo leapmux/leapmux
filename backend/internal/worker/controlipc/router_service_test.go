@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -79,7 +80,9 @@ func TestRouterRealWatchHandlersEndOnParentCancellation(t *testing.T) {
 						},
 					}))
 					method = leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure
-					request = &leapmuxv1.WatchWorkerPrivateEventsRequest{}
+					request = &leapmuxv1.WatchWorkerPrivateEventsRequest{
+						Domains: []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS},
+					}
 				}
 				payload, err := proto.Marshal(request)
 				require.NoError(t, err)
@@ -101,8 +104,8 @@ func TestRouterRealWatchHandlersEndOnParentCancellation(t *testing.T) {
 				if private {
 					var event leapmuxv1.WorkerPrivateEvent
 					require.NoError(t, proto.Unmarshal(frame, &event))
-					require.NotNil(t, event.GetTabPayloadRegistered())
-					assert.Equal(t, "snapshot-file", event.GetTabPayloadRegistered().GetTabId())
+					require.NotNil(t, event.GetStateUpdate().GetTabPayloadRegistered())
+					assert.Equal(t, "snapshot-file", event.GetStateUpdate().GetTabPayloadRegistered().GetTabId())
 				} else {
 					var event leapmuxv1.WatchEventsResponse
 					require.NoError(t, proto.Unmarshal(frame, &event))
@@ -235,4 +238,84 @@ func TestRouter_SshHostService_EnforcesLocalCallerCeiling(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRouter_WatchWorkerPrivateEvents_FiltersAndRelay(t *testing.T) {
+	t.Parallel()
+
+	t.Run("local IPC filters by domain and agent_id", func(t *testing.T) {
+		t.Parallel()
+		svc, _, router := newRouterService(t)
+		reqPayload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{
+			Domains:  []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS},
+			AgentIds: []string{"agent-wanted"},
+		})
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		bootstrapped := make(chan struct{})
+		wantedSeen := make(chan *leapmuxv1.AgentStateLevel, 4)
+		var unwantedSeen atomic.Bool
+		done := make(chan error, 1)
+		go func() {
+			done <- router.StreamInner(ctx, controlipc.TokenInfo{
+				UserID: router.UserID, WorkerID: router.WorkerID, TabID: "router-tab",
+			}, "worker."+leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, reqPayload, "", "priv-filter", func(frame *leapmuxv1.InnerStreamMessage) error {
+				if len(frame.GetPayload()) == 0 {
+					return nil
+				}
+				var evt leapmuxv1.WorkerPrivateEvent
+				if err := proto.Unmarshal(frame.GetPayload(), &evt); err != nil {
+					return err
+				}
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					close(bootstrapped)
+					return nil
+				}
+				if st := evt.GetStateUpdate().GetAgentState(); st != nil {
+					if st.GetAgentId() == "agent-wanted" {
+						wantedSeen <- st
+					} else {
+						unwantedSeen.Store(true)
+					}
+				}
+				return nil
+			})
+		}()
+		<-bootstrapped
+		svc.PrivateEvents.PublishAgentState(router.UserID, &leapmuxv1.AgentStateLevel{AgentId: "agent-other", Status: leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE}, "", 0)
+		svc.PrivateEvents.PublishAgentState(router.UserID, &leapmuxv1.AgentStateLevel{AgentId: "agent-wanted", Status: leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE}, "", 0)
+		got := <-wantedSeen
+		assert.Equal(t, "agent-wanted", got.GetAgentId())
+		assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, got.GetStatus())
+		assert.False(t, unwantedSeen.Load(), "unrequested agent_id must not pass the local IPC filter")
+		cancel()
+		require.NoError(t, <-done)
+	})
+
+	t.Run("cross-worker relay forwards WatchWorkerPrivateEventsRequest payload", func(t *testing.T) {
+		t.Parallel()
+		xw := &fakeCrossWorker{resp: []byte("boot")}
+		router := &controlipc.Router{
+			WorkerID:    "worker-A",
+			UserID:      userid.MustNew("user-1"),
+			CrossWorker: xw,
+		}
+		req := &leapmuxv1.WatchWorkerPrivateEventsRequest{
+			Domains:     []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS},
+			TerminalIds: []string{"term-7"},
+		}
+		reqPayload, err := proto.Marshal(req)
+		require.NoError(t, err)
+		err = router.StreamInner(t.Context(), controlipc.TokenInfo{UserID: router.UserID, WorkerID: router.WorkerID},
+			"worker."+leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, reqPayload, "worker-B", "xw-priv",
+			func(*leapmuxv1.InnerStreamMessage) error { return nil })
+		require.NoError(t, err)
+		assert.Equal(t, "worker-B", xw.callTarget)
+		assert.Equal(t, leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, xw.callMethod)
+		var decoded leapmuxv1.WatchWorkerPrivateEventsRequest
+		require.NoError(t, proto.Unmarshal(xw.callPayload, &decoded))
+		assert.Equal(t, req.GetDomains(), decoded.GetDomains())
+		assert.Equal(t, req.GetTerminalIds(), decoded.GetTerminalIds())
+	})
 }

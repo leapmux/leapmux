@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubwebauthn "github.com/leapmux/leapmux/internal/hub/webauthn"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -881,6 +882,9 @@ func (s *UserService) FinishPasskeyRegistration(ctx context.Context, req *leapmu
 		}); err != nil {
 		return nil, mapPasskeyConnectError(ctx, err)
 	}
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainProfile | syncbus.AccountDomainCredentials,
+	})
 
 	return &leapmuxv1.FinishPasskeyRegistrationResponse{
 		Passkey: passkeyInfoToProto(ctx, passkey),
@@ -942,6 +946,9 @@ func (s *UserService) RenamePasskey(ctx context.Context, req *leapmuxv1.RenamePa
 	}); err != nil {
 		return nil, mapPasskeyConnectError(ctx, err)
 	}
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainCredentials,
+	})
 	return &leapmuxv1.RenamePasskeyResponse{
 		Passkey: passkeyInfoToProto(ctx, row),
 	}, nil
@@ -1017,6 +1024,9 @@ func (s *UserService) DeletePasskey(ctx context.Context, req *leapmuxv1.DeletePa
 	}); err != nil {
 		return nil, mapPasskeyConnectError(ctx, err)
 	}
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainProfile | syncbus.AccountDomainCredentials,
+	})
 	return &leapmuxv1.DeletePasskeyResponse{
 		User: storedUserProto(ctx, s.store, userInfo.ID.String(), "passkey removal"),
 	}, nil
@@ -1058,6 +1068,9 @@ func (s *UserService) DeactivatePasskeyAuth(ctx context.Context, req *leapmuxv1.
 	}); err != nil {
 		return nil, mapPasskeyConnectError(ctx, err)
 	}
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainProfile | syncbus.AccountDomainCredentials,
+	})
 	return &leapmuxv1.DeactivatePasskeyAuthResponse{
 		User: storedUserProto(ctx, s.store, userInfo.ID.String(), "passkey deactivation"),
 	}, nil

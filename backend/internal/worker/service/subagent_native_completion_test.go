@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
@@ -31,7 +32,8 @@ func TestSubagentNativeCompletionSurvivesEveryRegistryOrder(t *testing.T) {
 				AgentSessionID: "native-session", IdempotencyKey: "native-turn:1",
 			}
 			writer := &testResponseWriter{channelID: "native-child-completion"}
-			registerAgentWatch(svc, writer.channelID, childID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+			registerAgentWatch(svc, writer.channelID, childID, writer)
+			privateRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 			closeRegistry := func() { assert.NoError(t, root.CloseBackgroundTask("native-child", bgtask.StatusFailed)) }
 			finishNative := func() { assert.NoError(t, child.PersistTurnEnd(content, agent.SpanInfo{})) }
 			switch order {
@@ -58,18 +60,31 @@ func TestSubagentNativeCompletionSurvivesEveryRegistryOrder(t *testing.T) {
 			assert.Equal(t, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, rows[0].Source)
 			assert.Equal(t, content.IdempotencyKey, rows[0].IdempotencyKey)
 			assert.Equal(t, content.AgentSessionID, rows[0].AgentSessionID)
-			var messageCount, turnCount int
+			var messageCount int
 			for _, stream := range writer.streamsSnapshot() {
 				event := decodeWatchAgentEvent(t, stream)
 				if event.GetAgentMessage() != nil {
 					messageCount++
 				}
-				if event.GetTurnEnd() != nil {
-					assert.Equal(t, 1, messageCount, "publish the native message before its completion")
+			}
+			assert.Equal(t, 1, messageCount)
+			// Flush PrivateEvents with a live command barrier so any duplicate TurnEnd from replay would arrive before counting.
+			const barrierID = "turn-end-barrier"
+			svc.PrivateEvents.PublishTabRevealCommand(svc.RegisteredBy(), leapmuxv1.TabType_TAB_TYPE_AGENT, barrierID)
+			require.Eventually(t, func() bool {
+				for _, evt := range privateRec.snapshot() {
+					if rev := evt.GetCommand().GetTabRevealCommand(); rev != nil && rev.GetTabId() == barrierID {
+						return true
+					}
+				}
+				return false
+			}, 5*time.Second, 10*time.Millisecond)
+			var turnCount int
+			for _, evt := range privateRec.snapshot() {
+				if te := evt.GetCommand().GetAgentTurnEnd(); te != nil && te.GetAgentId() == childID {
 					turnCount++
 				}
 			}
-			assert.Equal(t, 1, messageCount)
 			assert.Equal(t, 1, turnCount)
 			row := registrySnapshotRow(t, svc, "root-1", "native-child")
 			assert.Equal(t, bgtask.StatusFailed, row.Status)

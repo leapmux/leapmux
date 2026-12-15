@@ -274,8 +274,13 @@ describe('createBrowserRows without a loaded account schema', () => {
 
   it('renders the browser-only rows and no account row', () => {
     const ids = descriptorsOf(prefs(), []).map(d => d.id)
-    expect(ids).toContain('chat.expandAgentThoughts')
+    expect(ids).toContain('chat.enterKeyMode')
     expect(ids).toContain('advanced.resetBrowserOverrides')
+    expect(ids).not.toContain('chat.expandAgentThoughts')
+    expect(ids).not.toContain('chat.showHiddenMessages')
+    expect(ids).not.toContain('chat.steerOnSend')
+    expect(ids).not.toContain('chat.showComposerStatusBar')
+    expect(ids).not.toContain('files.directoryPickerHiddenFiles')
     expect(ids).not.toContain('appearance.theme')
     expect(ids).not.toContain('appearance.uiFontStack')
     expect(ids).not.toContain('shortcuts.keybindings')
@@ -583,6 +588,11 @@ describe('buildBrowserReset', () => {
     expect(fake.dual.debugLogging.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.uiFonts.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.monoFonts.setBrowser).toHaveBeenCalledWith(null)
+    expect(fake.dual.expandAgentThoughts.setBrowser).toHaveBeenCalledWith(null)
+    expect(fake.dual.showHiddenMessages.setBrowser).toHaveBeenCalledWith(null)
+    expect(fake.dual.steerOnSend.setBrowser).toHaveBeenCalledWith(null)
+    expect(fake.dual.showComposerStatusBar.setBrowser).toHaveBeenCalledWith(null)
+    expect(fake.dual.directoryPickerShowHidden.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.setEnterKeyMode).toHaveBeenCalledWith(null)
     expect(fake.dual.terminalFontSize.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.setTerminalRenderer).toHaveBeenCalledWith(null)
@@ -592,18 +602,13 @@ describe('buildBrowserReset', () => {
   it('resets default-on tiers to true (absent means true, never a stored `true`)', () => {
     for (const action of buildBrowserReset(fake as unknown as PreferencesState))
       action.reset()
-    expect(fake.setExpandAgentThoughts).toHaveBeenCalledWith(true)
     expect(fake.setRevealAfterDownload).toHaveBeenCalledWith(true)
-    expect(fake.setShowComposerStatusBar).toHaveBeenCalledWith(true)
-    expect(fake.setSteerOnSend).toHaveBeenCalledWith(true)
-    expect(fake.setDirectoryPickerShowHidden).toHaveBeenCalledWith(true)
   })
 
   it('resets default-off tiers to false (delete the opt-in key)', () => {
     for (const action of buildBrowserReset(fake as unknown as PreferencesState))
       action.reset()
     expect(fake.setDesktopNotifications).toHaveBeenCalledWith(false)
-    expect(fake.setShowHiddenMessages).toHaveBeenCalledWith(false)
   })
 
   it('leaves trust state (key pins) out of the reset list', () => {
@@ -638,7 +643,8 @@ describe('buildBrowserReset', () => {
     decl!.bind(fake as unknown as PreferencesState).set(null)
     expect(fake.batchBrowserPrefWrites).toHaveBeenCalledTimes(1)
     expect(fake.dual.theme.setBrowser).toHaveBeenCalledWith(null)
-    expect(fake.setExpandAgentThoughts).toHaveBeenCalledWith(true)
+    expect(fake.dual.expandAgentThoughts.setBrowser).toHaveBeenCalledWith(null)
+    expect(fake.setRevealAfterDownload).toHaveBeenCalledWith(true)
   })
 
   it('marks Reset overrides as a danger action (ConfirmButton chrome)', () => {

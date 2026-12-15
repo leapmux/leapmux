@@ -1,26 +1,23 @@
 import type { AgentSettledEventDetail } from '~/lib/agentSettledEvent'
-import { clone } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { handleActivityChanged } from '~/hooks/agentEvents'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
-import { getCRDTBridge } from '~/lib/crdt'
-import { canNotifyOnTabCompletion } from '~/lib/crdt/tabHierarchy'
+import { canNotifyOnTabCompletion, getLayoutBridge } from '~/lib/layout'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { useClearChildCompletionNotifications } from '~/stores/tabMetadata.store'
 import { inRoot } from '~/test-support/async'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 
 const WORKSPACE_ID = 'settled-receipt-workspace'
 
 function receiptStores(onAgentSettled: (agentId: string, toolUses?: number) => void) {
-  const bridge = installTestBridge({ workspaceId: WORKSPACE_ID })
+  const bridge = installTestLayoutBridge({ workspaceId: WORKSPACE_ID })
   const publisher = createCanonicalTabPublisher(bridge)
   const tabs = createTestTabStores(WORKSPACE_ID)
   for (const [index, id] of ['agent-1', 'agent-2'].entries()) {
@@ -136,28 +133,40 @@ describe('handleActivityChanged', () => {
       try {
         const onSettled = vi.fn()
         const stores = receiptStores(onSettled)
-        const confirmed = clone(UserCrdtStateSchema, stores.bridge.pending.state.confirmedState)
+        const confirmed = structuredClone(stores.bridge.confirmedState)
         const background = confirmed.tabs['agent-2']!
         const tile = background.tileId
-        delete background.tileId
-        expect(canNotifyOnTabCompletion(confirmed, 'agent-2')).toBe(false)
+        const unplaced = {
+          ...confirmed,
+          tabs: {
+            ...confirmed.tabs,
+            'agent-2': { ...background, tileId: '' },
+          },
+        }
+        expect(canNotifyOnTabCompletion(unplaced, 'agent-2')).toBe(false)
         const gate = {
           ...stores,
-          canNotifyOnCompletion: (agentId: string) => canNotifyOnTabCompletion(confirmed, agentId),
+          canNotifyOnCompletion: (agentId: string) => canNotifyOnTabCompletion(unplaced, agentId),
         }
         handleActivityChanged('agent-2', { state: AgentActivityState.WORKING }, gate)
         handleActivityChanged('agent-2', { state: AgentActivityState.IDLE, settleCause: AgentSettleCause.TURN_ENDED }, gate)
         expect(onSettled).not.toHaveBeenCalled()
         expect(stores.view.getAgentTab('agent-2')?.hasNotification).toBeFalsy()
 
-        background.tileId = tile
-        expect(canNotifyOnTabCompletion(confirmed, 'agent-2')).toBe(true)
+        const placed = {
+          ...confirmed,
+          tabs: {
+            ...confirmed.tabs,
+            'agent-2': { ...background, tileId: tile },
+          },
+        }
+        expect(canNotifyOnTabCompletion(placed, 'agent-2')).toBe(true)
         expect(stores.view.getAgentTab('agent-2')?.hasNotification).toBeFalsy()
 
         stores.publisher.publish(TabType.AGENT, 'native', { nativeRootAgentId: 'agent-1' })
         const live = {
           ...stores,
-          canNotifyOnCompletion: (agentId: string) => canNotifyOnTabCompletion(stores.bridge.pending.state.confirmedState, agentId),
+          canNotifyOnCompletion: (agentId: string) => canNotifyOnTabCompletion(stores.bridge.confirmedState, agentId),
         }
         handleActivityChanged('native', { state: AgentActivityState.WORKING }, live)
         handleActivityChanged('native', { state: AgentActivityState.IDLE, settleCause: AgentSettleCause.TURN_ENDED }, live)
@@ -177,11 +186,11 @@ describe('handleActivityChanged', () => {
         const stores = receiptStores(onSettled)
         const live = {
           ...stores,
-          canNotifyOnCompletion: (agentId: string) => canNotifyOnTabCompletion(stores.bridge.pending.state.confirmedState, agentId),
+          canNotifyOnCompletion: (agentId: string) => canNotifyOnTabCompletion(stores.bridge.confirmedState, agentId),
         }
         const childId = 'agent-2'
         handleActivityChanged(childId, { state: AgentActivityState.WORKING }, live)
-        stores.publisher.presentation(TabType.AGENT, childId, { case: 'parentTabId', value: 'agent-1' })
+        stores.publisher.presentation(TabType.AGENT, childId, { parentTabId: 'agent-1' })
         handleActivityChanged(childId, { state: AgentActivityState.IDLE, settleCause: AgentSettleCause.TURN_ENDED }, live)
         expect(stores.view.getAgentTab(childId)?.hasNotification).toBeFalsy()
 
@@ -191,7 +200,7 @@ describe('handleActivityChanged', () => {
         expect(stores.view.getAgentTab(childId)?.hasNotification).toBe(true)
         expect(onSettled).not.toHaveBeenCalled()
 
-        stores.publisher.presentation(TabType.AGENT, childId, { case: 'parentTabId', value: '' })
+        stores.publisher.presentation(TabType.AGENT, childId, { parentTabId: '' })
         expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('input')
         expect(onSettled).not.toHaveBeenCalled()
         handleActivityChanged(childId, { state: AgentActivityState.WORKING }, live)
@@ -211,15 +220,15 @@ describe('handleActivityChanged', () => {
     await inRoot(async () => {
       const stores = receiptStores(vi.fn())
       useClearChildCompletionNotifications(() => {
-        getCRDTBridge()?.speculativeState()
-        return stores.bridge.pending.state.confirmedState
+        getLayoutBridge()?.speculativeState()
+        return stores.bridge.confirmedState
       }, stores.metadata)
       // Solid runs the initial effect after the root callback returns.
       await Promise.resolve()
       const childId = 'agent-2'
       const live = {
         ...stores,
-        canNotifyOnCompletion: (agentId: string) => canNotifyOnTabCompletion(stores.bridge.pending.state.confirmedState, agentId),
+        canNotifyOnCompletion: (agentId: string) => canNotifyOnTabCompletion(stores.bridge.confirmedState, agentId),
       }
       handleActivityChanged(childId, { state: AgentActivityState.WORKING }, live)
       handleActivityChanged(childId, { state: AgentActivityState.IDLE, settleCause: AgentSettleCause.TURN_ENDED }, live)
@@ -228,9 +237,9 @@ describe('handleActivityChanged', () => {
       handleActivityChanged(childId, { state: AgentActivityState.IDLE, settleCause: AgentSettleCause.PROCESS_EXIT }, live)
       expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('exit')
 
-      stores.publisher.presentation(TabType.AGENT, childId, { case: 'parentTabId', value: 'agent-1' })
+      stores.publisher.presentation(TabType.AGENT, childId, { parentTabId: 'agent-1' })
       expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('exit')
-      stores.publisher.presentation(TabType.AGENT, childId, { case: 'parentTabId', value: '' })
+      stores.publisher.presentation(TabType.AGENT, childId, { parentTabId: '' })
       expect(stores.metadata.get(childId)?.attentionEvent?.kind).toBe('exit')
       expect(stores.view.getAgentTab(childId)?.hasNotification).toBe(true)
     })

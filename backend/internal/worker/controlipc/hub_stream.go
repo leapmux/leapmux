@@ -49,7 +49,7 @@ func NewHubEventStreamer(endpoint *hubtransport.Endpoint, delegation crossworker
 
 // StreamHub satisfies HubStreamer. hubrpc.WatchUserStream is the only
 // supported address: spawned-agent CLI invocations consume the user-scoped
-// CRDT stream by tunneling `/ws/userevents` through the same delegation-
+// sync event stream by tunneling `/ws/userevents` through the same delegation-
 // token channel as unary calls.
 func (s *HubEventStreamer) StreamHub(ctx context.Context, userID userid.UserID, procedure string, payload []byte, onPayload func([]byte) error) error {
 	if s.Delegation == nil {
@@ -83,6 +83,7 @@ func (s *HubEventStreamer) watchUser(ctx context.Context, userID userid.UserID, 
 			Topics:            req.GetTopics(),
 			LayoutWorkspaceID: req.GetLayoutWorkspaceId(),
 			LayoutAfterCursor: req.GetLayoutAfterCursor(),
+			ClientID:          req.GetClientId(),
 		})
 		if err != nil {
 			if mapped, ok := channelwire.ConnectErrorFromWebSocket(err); ok {

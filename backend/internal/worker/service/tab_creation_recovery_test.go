@@ -240,7 +240,7 @@ func TestCreationRecovery_InventoryResolvesLaterPublicationWhileRejectedCleanupW
 	svc.PublishTab = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 		if publication.GetCreation().GetTabId() == rejectedID {
 			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{
-				Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID},
+				Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID},
 			}}, nil
 		}
 		published.Add(1)

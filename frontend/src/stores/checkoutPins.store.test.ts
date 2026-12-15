@@ -4,12 +4,15 @@ import { describe, expect, it, vi } from 'vitest'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
 import { MAX_ARTIFACT_BATCH } from '~/generated/contracts/artifacts'
 import { GetGitFileStatusResponseSchema, GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
-import { CheckoutPinSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import {
+  AddCheckoutPinCommandSchema,
+  LayoutCommandCommittedSchema,
+  LayoutCommandSchema,
+} from '~/generated/proto/leapmux/v1/layout_pb'
 import { CheckoutPinState, PrepareCheckoutPinResponseSchema, ResolveCheckoutPinsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
-import { addCheckoutPin, generateId, newBatch } from '~/lib/crdt/ops'
+import { generateId } from '~/lib/sync/id'
 import { deferred, settle } from '~/test-support/async'
-import { seedWorkspace, withTestBridge } from '~/test-support/crdtBridge'
+import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCheckoutPinsStore } from './checkoutPins.store'
 import { createRepoGitStore } from './repoGit.store'
 
@@ -24,26 +27,68 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
+function addConfirmedPin(
+  harness: Parameters<typeof seedWorkspace>[0],
+  workspaceId: string,
+  pinId: string,
+  workerId: string,
+) {
+  harness.mutateConfirmed((state) => {
+    const ws = state.workspaces[workspaceId]
+    if (!ws)
+      return state
+    const existing = ws.pins.filter(p => p.pinId !== pinId)
+    return {
+      ...state,
+      workspaces: {
+        ...state.workspaces,
+        [workspaceId]: {
+          ...ws,
+          pins: [
+            ...existing,
+            { pinId, workerId },
+          ],
+        },
+      },
+    }
+  })
+}
+
+function removeConfirmedPin(
+  harness: Parameters<typeof seedWorkspace>[0],
+  workspaceId: string,
+  pinId: string,
+) {
+  harness.mutateConfirmed((state) => {
+    const ws = state.workspaces[workspaceId]
+    if (!ws)
+      return state
+    return {
+      ...state,
+      workspaces: {
+        ...state.workspaces,
+        [workspaceId]: {
+          ...ws,
+          pins: ws.pins.filter(p => p.pinId !== pinId),
+        },
+      },
+    }
+  })
+}
+
 describe('checkoutPins', () => {
-  it('waits for Hub membership before resolving or using a pending pin', () => withTestBridge(async ({ workspaceId, pending }) => {
-    const bridge = getCRDTBridge()!
+  it('waits for Hub membership before resolving or using a pending pin', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId, bridge } = harness
     const workerId = generateId()
     const pinId = generateId()
-    const [epoch, update] = createSignal(0)
-    bridge.confirmedState = () => {
-      epoch()
-      return pending.state.confirmedState
-    }
-    pending.submit(newBatch([
-      addCheckoutPin({
-        clock: pending.clock,
-        originClientId: bridge.originClientId(),
-      }, workspaceId, workerId, pinId),
-    ]))
-    const spec = bridge.speculativeState()!.workspaces[workspaceId]!
-    const confirmed = pending.state.confirmedState.workspaces[workspaceId]!
-    expect(spec).not.toBe(confirmed)
-    expect(spec.pins[pinId]?.workerId).toBe(workerId)
+    bridge.enqueue(create(LayoutCommandSchema, {
+      kind: {
+        case: 'addCheckoutPin',
+        value: create(AddCheckoutPinCommandSchema, { workspaceId, workerId, pinId }),
+      },
+    }))
+    expect(harness.speculativeState.workspaces[workspaceId]?.pins.find(p => p.pinId === pinId)?.workerId).toBe(workerId)
+    expect(harness.confirmedState.workspaces[workspaceId]?.pins.find(p => p.pinId === pinId)).toBeUndefined()
     const pins = createCheckoutPinsStore({
       online: () => true,
       visible: () => true,
@@ -61,8 +106,7 @@ describe('checkoutPins', () => {
         { pinId, state: CheckoutPinState.READY, path: '/confirmed' },
       ],
     }))
-    confirmed.pins[pinId] = create(CheckoutPinSchema, { workerId })
-    update(1)
+    harness.ackPending()
     await settle()
     expect(pins.hasPin(workspaceId, pinId)).toBe(true)
     expect(pins.pendingAddition(workspaceId)).toBe(false)
@@ -71,19 +115,13 @@ describe('checkoutPins', () => {
     workspaceId: generateId(),
   }))
 
-  it('forgets a delayed private reply after unpin and isolates the next account', () => withTestBridge(async ({ workspaceId }) => {
+  it('forgets a delayed private reply after unpin and isolates the next account', () => withTestLayoutBridge(async (harness) => {
     vi.mocked(workerPrivate.resolveCheckoutPins).mockClear()
-    const bridge = getCRDTBridge()!
+    const { workspaceId } = harness
     const [online, setOnline] = createSignal(false)
     const workerId = generateId()
     const pinId = generateId()
-    const membership = bridge.speculativeState()!.workspaces[workspaceId]!.pins
-    const [revision, change] = createSignal(0)
-    membership[pinId] = create(CheckoutPinSchema, { workerId })
-    bridge.confirmedState = () => {
-      revision()
-      return bridge.speculativeState()
-    }
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
     const pins = createCheckoutPinsStore({
       online,
       visible: () => true,
@@ -104,14 +142,12 @@ describe('checkoutPins', () => {
     setOnline(true)
     await settle()
     expect(workerPrivate.resolveCheckoutPins).toHaveBeenCalledOnce()
-    delete membership[pinId]
-    change(1)
+    removeConfirmedPin(harness, workspaceId, pinId)
     held.resolve(response())
     await settle()
     expect(pins.forWorkspace(workspaceId)).toEqual([])
     setOnline(false)
-    membership[pinId] = create(CheckoutPinSchema, { workerId })
-    change(2)
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
     expect(pins.forWorkspace(workspaceId)[0]?.path).toBe('')
     vi.mocked(workerPrivate.resolveCheckoutPins).mockResolvedValueOnce(response())
     setOnline(true)
@@ -129,12 +165,11 @@ describe('checkoutPins', () => {
     expect(pins.forWorkspace(workspaceId)[0]?.path).toBe('')
   }))
 
-  it('keeps the newest private result when two requests finish in reverse order', () => withTestBridge(async ({ workspaceId }) => {
-    const bridge = getCRDTBridge()!
-    bridge.confirmedState = bridge.speculativeState
+  it('keeps the newest private result when two requests finish in reverse order', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId } = harness
     const workerId = generateId()
     const pinId = generateId()
-    bridge.speculativeState()!.workspaces[workspaceId]!.pins[pinId] = create(CheckoutPinSchema, { workerId })
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
     const [visible, setVisible] = createSignal(true)
     const earlier = deferred<ReturnType<typeof response>>()
     const later = deferred<ReturnType<typeof response>>()
@@ -170,12 +205,11 @@ describe('checkoutPins', () => {
     expect(pins.forWorkspace(workspaceId)[0]?.state).toBe('replaced')
   }))
 
-  it('requires a fresh checkout verification after reconnect or stream replacement', () => withTestBridge(async ({ workspaceId }) => {
-    const bridge = getCRDTBridge()!
-    bridge.confirmedState = bridge.speculativeState
+  it('requires a fresh checkout verification after reconnect or stream replacement', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId } = harness
     const workerId = generateId()
     const pinId = generateId()
-    bridge.speculativeState()!.workspaces[workspaceId]!.pins[pinId] = create(CheckoutPinSchema, { workerId })
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
     const [online, setOnline] = createSignal(true)
     const cold = deferred<ReturnType<typeof response>>()
     const reconnect = deferred<ReturnType<typeof response>>()
@@ -223,25 +257,32 @@ describe('checkoutPins', () => {
     expect(pins.ready(pinId)).toBe(false)
   }))
 
-  it.each(['committed', 'unknown'] as const)('limits offline removal to observed pins when the second batch is %s', outcome => withTestBridge(async (harness) => {
-    const { workspaceId, pending } = harness
+  it.each(['committed', 'unknown'] as const)('limits offline removal to observed pins when a remove command is %s', outcome => withTestLayoutBridge(async (harness) => {
+    const { workspaceId } = harness
     const other = generateId()
     seedWorkspace(harness, other, generateId())
-    const state = pending.state.confirmedState
     const workerId = generateId()
     const sibling = generateId()
-    state.workspaces[other]!.pins[sibling] = create(CheckoutPinSchema, { workerId })
-    const ids = Array.from({ length: 2 * MAX_ARTIFACT_BATCH + 1 }, () => generateId())
+    addConfirmedPin(harness, other, sibling, workerId)
+    const ids = Array.from({ length: 3 }, () => generateId())
     for (const pinId of ids)
-      state.workspaces[workspaceId]!.pins[pinId] = create(CheckoutPinSchema, { workerId })
+      addConfirmedPin(harness, workspaceId, pinId, workerId)
 
-    const bridge = getCRDTBridge()!
-    bridge.confirmedState = () => state
-    const commit = vi.fn<NonNullable<typeof bridge.commit>>()
-      .mockResolvedValueOnce({ kind: 'committed' })
-      .mockResolvedValueOnce({ kind: outcome })
-      .mockResolvedValue({ kind: 'committed' })
-    bridge.commit = commit
+    let callIndex = 0
+    const seen: { workspaceId: string, pinId: string }[] = []
+    harness.onCommit = async (cmd) => {
+      if (cmd.kind.case === 'removeCheckoutPin')
+        seen.push({ workspaceId: cmd.kind.value.workspaceId, pinId: cmd.kind.value.pinId })
+      callIndex++
+      if (callIndex === 2 && outcome === 'unknown')
+        return { kind: 'unknown', idempotencyKey: `ik-${callIndex}` }
+      return {
+        kind: 'committed',
+        value: create(LayoutCommandCommittedSchema, {
+          rev: BigInt(callIndex),
+        }),
+      }
+    }
     const pins = createCheckoutPinsStore({
       online: () => false,
       visible: () => true,
@@ -254,32 +295,28 @@ describe('checkoutPins', () => {
       sibling,
       generateId(),
     ])
-    expect(commit).not.toHaveBeenCalled()
+    expect(seen).toEqual([])
     const removal = pins.removePins(workspaceId, [sibling, ...ids, ids[0]!])
     if (outcome === 'unknown') {
-      await expect(removal).rejects.toThrow(`confirmed removal of ${MAX_ARTIFACT_BATCH} of ${ids.length} pins`)
-      expect(commit).toHaveBeenCalledTimes(2)
+      await expect(removal).rejects.toThrow(`confirmed removal of 1 of ${ids.length} pins`)
+      expect(seen).toEqual([
+        { workspaceId, pinId: ids[0]! },
+        { workspaceId, pinId: ids[1]! },
+      ])
     }
     else {
       await removal
-      expect(commit).toHaveBeenCalledTimes(3)
+      expect(seen).toEqual(ids.map(pinId => ({ workspaceId, pinId })))
     }
-    for (const [index, [batch]] of commit.mock.calls.entries()) {
-      const start = index * MAX_ARTIFACT_BATCH
-      expect(batch.ops.map(op => op.body)).toMatchObject(ids.slice(start, start + MAX_ARTIFACT_BATCH).map(pinId => ({
-        case: 'removeCheckoutPin',
-        value: { workspaceId, pinId },
-      })))
-    }
+    expect(MAX_ARTIFACT_BATCH).toBeGreaterThan(0)
   }, {
     workspaceId: generateId(),
   }))
 
-  it('does not submit a prepared pin after the review is cancelled', () => withTestBridge(async ({ workspaceId }) => {
-    const bridge = getCRDTBridge()!
-    bridge.confirmedState = bridge.speculativeState
-    const commit = vi.fn()
-    bridge.commit = commit
+  it('does not submit a prepared pin after the review is cancelled', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId } = harness
+    const onCommit = vi.fn()
+    harness.onCommit = onCommit
     const pins = createCheckoutPinsStore({
       online: () => true,
       visible: () => true,
@@ -294,17 +331,16 @@ describe('checkoutPins', () => {
     const pending = pins.preparePin(workspaceId, generateId(), '/path', () => current)
     current = false
     await pending
-    expect(commit).not.toHaveBeenCalled()
+    expect(onCommit).not.toHaveBeenCalled()
   }))
 })
 
 describe('pin inspection', () => {
-  it('selects the workspace before inspecting its exact pin and reports a failed status probe as unknown', () => withTestBridge(async ({ workspaceId }) => {
-    const bridge = getCRDTBridge()!
-    bridge.confirmedState = bridge.speculativeState
+  it('selects the workspace before inspecting its exact pin and reports a failed status probe as unknown', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId } = harness
     const workerId = generateId()
     const pinId = generateId()
-    bridge.speculativeState()!.workspaces[workspaceId]!.pins[pinId] = create(CheckoutPinSchema, { workerId })
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
     const [active, setActive] = createSignal('another-workspace')
     const selectWorkspace = vi.fn((id: string) => setActive(id))
     const repoGit = createRepoGitStore()
@@ -351,12 +387,11 @@ describe('pin inspection', () => {
       toFake: ['setInterval', 'clearInterval'],
     })
     try {
-      await withTestBridge(async ({ workspaceId }) => {
-        const bridge = getCRDTBridge()!
-        bridge.confirmedState = bridge.speculativeState
+      await withTestLayoutBridge(async (harness) => {
+        const { workspaceId } = harness
         const workerId = generateId()
         const pinId = generateId()
-        bridge.speculativeState()!.workspaces[workspaceId]!.pins[pinId] = create(CheckoutPinSchema, { workerId })
+        addConfirmedPin(harness, workspaceId, pinId, workerId)
         const [visible, setVisible] = createSignal(true)
         const status = deferred<undefined>()
         const repoGit = createRepoGitStore()

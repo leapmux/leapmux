@@ -74,7 +74,7 @@ func TestAgentSendWithSchemaOverIPC_RetrySucceedsReusingSingleActivityFeed(t *te
 
 	watchCalls := 0
 	for _, method := range w.called() {
-		if method == leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure {
+		if method == leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure {
 			watchCalls++
 		}
 	}

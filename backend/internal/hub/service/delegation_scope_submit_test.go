@@ -11,10 +11,10 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
-// submitWorkerBound composes the two rules that limit SetTabRegisterOp, and
+// submitWorkerBound composes the two rules that limit layout commands, and
 // this is the matrix that proves neither can be taken without the other.
 //
-// SubmitOps writes the whole layout document, so workspace:write is its method
+// ExecuteLayoutCommands writes layout state, so workspace:write is its method
 // scope. Binding a tab to a WORKER is the one thing inside that write which
 // reaches a machine, and it answers to two rules at once: the delegation bound
 // (a bearer minted by worker A must not point a tab at worker B) and worker:read
@@ -44,7 +44,7 @@ func TestSubmitWorkerBound_ComposesTheScopeAndTheDelegationBound(t *testing.T) {
 		// scope is one of the two poles: unbounded, or deny-all.
 		scope auth.DelegationWorkerScope
 		// wantNil says the caller carries NO worker narrowing. nil is how the
-		// crdt package reads that; a non-nil always-true predicate would
+		// layout package reads that; a non-nil always-true predicate would
 		// install a decorator that constrains nothing, which is a different
 		// thing and a wasted allocation on the hottest bearer RPC.
 		wantNil     bool

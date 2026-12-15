@@ -64,10 +64,23 @@ func newRefreshTestFixture(t *testing.T, seed settingsSeed) refreshTestFixture {
 	}))
 
 	mock := newTestWatcher("ch-1")
-	registerAgentWatch(svc, "ch-1", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, mock)
+	registerAgentWatch(svc, "ch-1", "agent-1", mock)
 
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	return refreshTestFixture{svc: svc, sink: sink, mock: mock}
+}
+
+func agentOptionGroupChanges(w *testResponseWriter, agentID string) []*leapmuxv1.AgentOptionGroupsChanged {
+	var out []*leapmuxv1.AgentOptionGroupsChanged
+	for _, event := range decodeAgentEvents(w) {
+		if event.GetAgentId() != agentID {
+			continue
+		}
+		if og := event.GetOptionGroupsChanged(); og != nil {
+			out = append(out, og)
+		}
+	}
+	return out
 }
 
 func TestUpdatePermissionModeBroadcastsConcurrentConfirmation(t *testing.T) {
@@ -83,7 +96,7 @@ func TestUpdatePermissionModeBroadcastsConcurrentConfirmation(t *testing.T) {
 		}))
 	}
 	store("default")
-	before := len(agentStatusChanges(t, writer, id))
+	before := len(agentOptionGroupChanges(writer, id))
 	// The RPC confirms the same mode between the stream's read and its first comparison.
 	var comparisons int
 	svc.Output.queries = db.New(rewritingDBTX{inner: svc.DB, rewrite: func(query string) string {
@@ -98,7 +111,7 @@ func TestUpdatePermissionModeBroadcastsConcurrentConfirmation(t *testing.T) {
 	sink.UpdatePermissionMode("plan")
 	require.Equal(t, 1, comparisons)
 	require.Equal(t, "plan", parseOptions(mustGetAgent(t, svc).Options)[agent.OptionIDPermissionMode])
-	changes := agentStatusChanges(t, writer, id)[before:]
+	changes := agentOptionGroupChanges(writer, id)[before:]
 	require.Len(t, changes, 1)
 	assert.Equal(t, "plan", optionids.CurrentValue(changes[0].GetOptionGroups(), agent.OptionIDPermissionMode))
 }
@@ -750,7 +763,7 @@ func liveSwitchFixture(t *testing.T, storedModel string, wrap ...func(agent.Agen
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent("agent-1") })
-	registerAgentWatch(svc, w.channelID, "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	registerAgentWatch(svc, w.channelID, "agent-1", w)
 	return svc, w, sink
 }
 
@@ -784,24 +797,21 @@ func TestPersistSettingsRefresh_BroadcastsTheCatalogOfALiveModelSwitch(t *testin
 	}))
 	require.NotContains(t, effortLevels(parseOptionGroups(mustGetAgent(t, svc).OptionGroups)), "max",
 		"precondition: the stored catalog is the one of the previous model")
-	before := len(agentStatusChanges(t, w, "agent-1"))
+	before := len(agentOptionGroupChanges(w, "agent-1"))
 	samples := process.samples.Load()
 
 	sink.PersistSettingsRefresh(map[string]string{agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: "low"})
 
-	changes := agentStatusChanges(t, w, "agent-1")[before:]
+	changes := agentOptionGroupChanges(w, "agent-1")[before:]
 	require.Len(t, changes, 1, "the refresh broadcasts the new catalog once")
 	assert.Equal(t, int64(1), process.samples.Load()-samples, "one sample supplies the comparison and the published catalog")
-	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED, changes[0].GetStatus(),
-		"a catalog confirmation changes no process status")
-	assert.Empty(t, changes[0].GetAgentSessionId(), "a catalog confirmation changes no session")
-	assert.Nil(t, changes[0].GetGitStatus(), "a catalog confirmation reads no git status")
-	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, changes[0].GetAgentProvider())
 	assert.Equal(t, fixtureModelB, optionids.CurrentValue(changes[0].GetOptionGroups(), agent.OptionIDModel))
 	assert.Equal(t, []string{"max", "high", "low"}, effortLevels(changes[0].GetOptionGroups()), "the broadcast carries the ladder of the new model")
 	assert.Equal(t, "low", optionids.CurrentValue(changes[0].GetOptionGroups(), agent.OptionIDEffort))
 
 	row := mustGetAgent(t, svc)
+	assert.Equal(t, "unchanged-session", row.AgentSessionID, "a catalog confirmation changes no session")
+	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, row.AgentProvider)
 	assert.Equal(t, []string{"max", "high", "low"}, effortLevels(parseOptionGroups(row.OptionGroups)), "the row keeps the broadcast catalog")
 	assert.Equal(t, OptionMap{agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: "low"}, parseOptions(row.Options),
 		"the refresh changes no option value")
@@ -834,7 +844,7 @@ func TestPersistSettingsRefresh_RejectsACatalogSampleAfterTheProcessExits(t *tes
 		return process
 	})
 	stored := mustGetAgent(t, svc).OptionGroups
-	before := len(agentStatusChanges(t, w, "agent-1"))
+	before := len(agentOptionGroupChanges(w, "agent-1"))
 	var releaseOnce sync.Once
 	resume := func() { releaseOnce.Do(func() { close(process.release) }) }
 	defer resume()
@@ -858,7 +868,7 @@ func TestPersistSettingsRefresh_RejectsACatalogSampleAfterTheProcessExits(t *tes
 		t.Fatal("The refresh did not finish after the sample resumed.")
 	}
 
-	assert.Len(t, agentStatusChanges(t, w, "agent-1"), before, "an ended process cannot publish a catalog confirmation")
+	assert.Len(t, agentOptionGroupChanges(w, "agent-1"), before, "an ended process cannot publish a catalog confirmation")
 	assert.Equal(t, stored, mustGetAgent(t, svc).OptionGroups, "an offline projection cannot replace the last persisted live catalog")
 }
 
@@ -909,17 +919,17 @@ func TestPersistSettingsRefresh_RejectsAReplacedSource(t *testing.T) {
 			t.Parallel()
 			svc, w, old := liveSwitchFixture(t, fixtureModelA)
 			current := replaceSettingsSource(t, svc)
-			before := len(agentStatusChanges(t, w, "agent-1"))
+			before := len(agentOptionGroupChanges(w, "agent-1"))
 			stored := mustGetAgent(t, svc)
 
 			old.PersistSettingsRefresh(map[string]string{agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: effort})
 
-			assert.Len(t, agentStatusChanges(t, w, "agent-1"), before, "an old source cannot publish a catalog or changed values")
+			assert.Len(t, agentOptionGroupChanges(w, "agent-1"), before, "an old source cannot publish a catalog or changed values")
 			assert.Equal(t, stored.Options, mustGetAgent(t, svc).Options, "an old source cannot change the replacement's options")
 			assert.Equal(t, stored.OptionGroups, mustGetAgent(t, svc).OptionGroups, "an old source cannot sample the replacement's catalog")
-			beforeCurrent := len(agentStatusChanges(t, w, "agent-1"))
+			beforeCurrent := len(agentOptionGroupChanges(w, "agent-1"))
 			current.PersistSettingsRefresh(map[string]string{agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: "low"})
-			assert.Len(t, agentStatusChanges(t, w, "agent-1"), beforeCurrent+1, "the current source still publishes its changed catalog")
+			assert.Len(t, agentOptionGroupChanges(w, "agent-1"), beforeCurrent+1, "the current source still publishes its changed catalog")
 		})
 	}
 }
@@ -976,14 +986,13 @@ func TestPersistSettingsRefresh_AcceptsTheCurrentStartupSource(t *testing.T) {
 	svc, w, sink := liveSwitchFixture(t, fixtureModelA)
 	svc.Output.SetAgentStartingFunc(func(string) bool { return true })
 	stored := mustGetAgent(t, svc).Options
-	before := len(agentStatusChanges(t, w, "agent-1"))
+	before := len(agentOptionGroupChanges(w, "agent-1"))
 
 	sink.PersistSettingsRefresh(map[string]string{agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: "high"})
 
 	assert.Equal(t, stored, mustGetAgent(t, svc).Options, "startup preserves the requested options in the row")
-	changes := agentStatusChanges(t, w, "agent-1")[before:]
+	changes := agentOptionGroupChanges(w, "agent-1")[before:]
 	require.Len(t, changes, 1, "the current startup source still confirms its launch settings")
-	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, changes[0].GetStatus())
 	assert.Equal(t, "high", optionids.CurrentValue(changes[0].GetOptionGroups(), agent.OptionIDEffort))
 }
 
@@ -993,11 +1002,11 @@ func TestPersistSettingsRefresh_StaysQuietWhenTheLiveCatalogMatchesTheRow(t *tes
 
 	svc, w, sink := liveSwitchFixture(t, fixtureModelB)
 	storedBefore := mustGetAgent(t, svc).OptionGroups
-	before := len(agentStatusChanges(t, w, "agent-1"))
+	before := len(agentOptionGroupChanges(w, "agent-1"))
 
 	sink.PersistSettingsRefresh(map[string]string{agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: "low"})
 
-	assert.Len(t, agentStatusChanges(t, w, "agent-1"), before, "a refresh that confirms the row and its catalog broadcasts nothing")
+	assert.Len(t, agentOptionGroupChanges(w, "agent-1"), before, "a refresh that confirms the row and its catalog broadcasts nothing")
 	assert.Equal(t, storedBefore, mustGetAgent(t, svc).OptionGroups, "the stored catalog stays as it was")
 }
 
@@ -1005,7 +1014,7 @@ func TestPersistSettingsRefresh_AnnouncesOneCatalogForConcurrentConfirmations(t 
 	t.Parallel()
 
 	svc, w, sink := liveSwitchFixture(t, fixtureModelA)
-	before := len(agentStatusChanges(t, w, "agent-1"))
+	before := len(agentOptionGroupChanges(w, "agent-1"))
 	var callers sync.WaitGroup
 	for range 2 {
 		callers.Go(func() {
@@ -1014,7 +1023,7 @@ func TestPersistSettingsRefresh_AnnouncesOneCatalogForConcurrentConfirmations(t 
 	}
 	callers.Wait()
 
-	assert.Len(t, agentStatusChanges(t, w, "agent-1")[before:], 1)
+	assert.Len(t, agentOptionGroupChanges(w, "agent-1")[before:], 1)
 	assert.Contains(t, effortLevels(parseOptionGroups(mustGetAgent(t, svc).OptionGroups)), "max")
 }
 
@@ -1032,11 +1041,11 @@ func TestPersistSettingsRefresh_KeepsTheCatalogOfAClosedOrStoppedAgent(t *testin
 				svc.Agents.StopAndWaitAgent("agent-1")
 			}
 			stored := mustGetAgent(t, svc).OptionGroups
-			before := len(agentStatusChanges(t, w, "agent-1"))
+			before := len(agentOptionGroupChanges(w, "agent-1"))
 
 			sink.PersistSettingsRefresh(map[string]string{agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: "low"})
 
-			assert.Len(t, agentStatusChanges(t, w, "agent-1"), before)
+			assert.Len(t, agentOptionGroupChanges(w, "agent-1"), before)
 			assert.Equal(t, stored, mustGetAgent(t, svc).OptionGroups)
 		})
 	}

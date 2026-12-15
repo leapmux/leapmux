@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/coder/quartz"
@@ -16,20 +18,188 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
 )
 
-// requestWatcher owns its state in the event loop. Discovery, pending reads,
-// and alert sends report their results to the loop without holding it open.
+const (
+	controlsReconnectTimerTag = "request-watch-reconnect"
+	controlsBootstrapTimerTag = "request-watch-bootstrap"
+)
+
+var (
+	errControlsStreamEnded      = cli.Newf(cli.CodeUnavailable, "the worker ended the control request stream")
+	errControlsBootstrapTimeout = cli.Newf(cli.CodeUnavailable, "the worker did not finish the control request bootstrap within %s", activityBootstrapTimeout)
+)
+
+type controlsStreamOutputKind int
+
+const (
+	controlsStreamState controlsStreamOutputKind = iota + 1
+	controlsStreamDown
+	controlsStreamRefused
+)
+
+type controlsStreamOutput struct {
+	workerID string
+	stream   *controlsStream
+	kind     controlsStreamOutputKind
+	state    *leapmuxv1.AgentControlsState
+	err      error
+}
+
+// controlsStream keeps one filtered WatchWorkerPrivateEvents stream open for
+// WORKER_STATE_DOMAIN_CONTROLS over a fixed set of agent IDs on one Worker.
+type controlsStream struct {
+	workerID      string
+	agentIDs      []string
+	openTransport func(ctx context.Context) (streamevents.PrivateTransport, func(), error)
+	clock         quartz.Clock
+	out           chan<- controlsStreamOutput
+}
+
+func (s *controlsStream) send(ctx context.Context, out controlsStreamOutput) bool {
+	out.workerID = s.workerID
+	out.stream = s
+	select {
+	case s.out <- out:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (s *controlsStream) run(ctx context.Context) {
+	backoff := newReconnectBackoff(activityReconnectInitial, activityReconnectMax)
+	clock := s.clock
+	if clock == nil {
+		clock = quartz.NewReal()
+	}
+	for {
+		var delivered atomic.Bool
+		err := s.subscribeOnce(ctx, clock, &delivered)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			err = errControlsStreamEnded
+		}
+		if refusedForGood(err) {
+			s.send(ctx, controlsStreamOutput{kind: controlsStreamRefused, err: err})
+			return
+		}
+		if !s.send(ctx, controlsStreamOutput{kind: controlsStreamDown, err: err}) {
+			return
+		}
+		timer := clock.NewTimer(backoff.afterSession(delivered.Load()), controlsReconnectTimerTag)
+		select {
+		case <-ctx.Done():
+			timer.Stop(controlsReconnectTimerTag)
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (s *controlsStream) subscribeOnce(ctx context.Context, clock quartz.Clock, delivered *atomic.Bool) error {
+	tr, release, err := s.openTransport(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	sessionCtx, sessionCancel := context.WithCancel(ctx)
+	defer sessionCancel()
+
+	booted := make(chan struct{})
+	var bootOnce sync.Once
+	filter := streamevents.PrivateStreamFilter{
+		Domains:  []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS},
+		AgentIDs: s.agentIDs,
+	}
+	stream, err := streamevents.OpenWorkerPrivateStream(sessionCtx, tr, filter, streamevents.PrivateStreamHandlers{
+		OnStateUpdate: func(_ uint64, _ uint64, update *leapmuxv1.WorkerStateUpdate) {
+			if update == nil {
+				return
+			}
+			switch u := update.GetUpdate().(type) {
+			case *leapmuxv1.WorkerStateUpdate_AgentControls:
+				if u.AgentControls == nil {
+					return
+				}
+				delivered.Store(true)
+				s.send(sessionCtx, controlsStreamOutput{
+					kind:  controlsStreamState,
+					state: u.AgentControls,
+				})
+			case *leapmuxv1.WorkerStateUpdate_BootstrapComplete:
+				delivered.Store(true)
+				bootOnce.Do(func() { close(booted) })
+			}
+		},
+	})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		sessionCancel()
+		stream.Cancel()
+		<-stream.Done()
+	}()
+
+	var bootTimer *quartz.Timer
+	var bootC <-chan time.Time
+	select {
+	case <-booted:
+		booted = nil
+	default:
+		bootTimer = clock.NewTimer(activityBootstrapTimeout, controlsBootstrapTimerTag)
+		defer func() {
+			if bootTimer != nil {
+				bootTimer.Stop(controlsBootstrapTimerTag)
+			}
+		}()
+		bootC = bootTimer.C
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-stream.Done():
+			return inBandError(stream.EndErr())
+		case <-booted:
+			if bootTimer != nil {
+				bootTimer.Stop(controlsBootstrapTimerTag)
+				bootTimer = nil
+				bootC = nil
+			}
+			booted = nil
+		case <-bootC:
+			select {
+			case <-booted:
+				bootTimer = nil
+				bootC = nil
+				booted = nil
+			default:
+				return errControlsBootstrapTimeout
+			}
+		}
+	}
+}
+
+// requestWatcher owns its state in the event loop. Discovery, truncated
+// payload hydration reads, and alert sends report their results to the loop
+// without holding it open.
 type requestWatcher struct {
-	peer        control.Peer
-	coordinator resolve.SelfInfo
-	printer     *cli.Printer
-	clock       quartz.Clock
-	notify      bool
+	peer          control.Peer
+	coordinator   resolve.SelfInfo
+	printer       *cli.Printer
+	clock         quartz.Clock
+	notify        bool
+	openTransport func(ctx context.Context, workerID string) (streamevents.PrivateTransport, func(), error)
 
 	ctx        context.Context
 	wg         sync.WaitGroup
-	feeds      chan feedOutput
+	controls   chan controlsStreamOutput
 	results    chan func() error
 	rpcSlots   chan struct{}
 	alertSlots chan struct{}
@@ -45,26 +215,30 @@ type requestWatchWorker struct {
 	discovery     context.Context
 	stopDiscovery context.CancelFunc
 	children      map[string]*requestWatchChild
-	feed          *workerFeed
-	stopFeed      context.CancelFunc
-	ackGeneration uint64
+	watchedIDs    []string
+	stream        *controlsStream
+	stopStream    context.CancelFunc
 }
 
 type requestWatchChild struct {
-	id           string
-	acknowledged bool
-	revision     uint64
-	read         context.Context
-	stopRead     context.CancelFunc
+	id       string
+	revision uint64
+	read     context.Context
+	stopRead context.CancelFunc
 }
 
 func newRequestWatcher(peer control.Peer, coordinator resolve.SelfInfo, printer *cli.Printer, clock quartz.Clock, notify bool) *requestWatcher {
+	if clock == nil {
+		clock = quartz.NewReal()
+	}
 	return &requestWatcher{
 		peer: peer, coordinator: coordinator, printer: printer, clock: clock, notify: notify,
-		feeds: make(chan feedOutput, 64), results: make(chan func() error),
+		controls:   make(chan controlsStreamOutput, 64),
+		results:    make(chan func() error),
 		rpcSlots:   make(chan struct{}, detailFanoutLimit),
 		alertSlots: make(chan struct{}, 1),
-		workers:    make(map[string]*requestWatchWorker), seen: make(map[string]map[string]bool),
+		workers:    make(map[string]*requestWatchWorker),
+		seen:       make(map[string]map[string]bool),
 	}
 }
 
@@ -97,8 +271,8 @@ func (w *requestWatcher) run(ctx context.Context) error {
 			return err
 		case tabs := <-layouts:
 			err = w.applyLayout(tabs)
-		case frame := <-w.feeds:
-			err = w.onFeed(frame)
+		case out := <-w.controls:
+			err = w.onControls(out)
 		case apply := <-w.results:
 			err = w.applyResult(layouts, apply)
 		}
@@ -133,7 +307,7 @@ func (w *requestWatcher) watchLayout() hubSessionFunc {
 }
 
 // Apply already queued changes first. The result may describe a request
-// that ended, or an interest that the layout or feed replaced.
+// that ended, or an interest that the layout or stream replaced.
 func (w *requestWatcher) applyResult(layouts <-chan map[string]scopedTab, apply func() error) error {
 	select {
 	case tabs := <-layouts:
@@ -142,8 +316,8 @@ func (w *requestWatcher) applyResult(layouts <-chan map[string]scopedTab, apply 
 		}
 	default:
 	}
-	for n := len(w.feeds); n > 0; n-- {
-		if err := w.onFeed(<-w.feeds); err != nil {
+	for n := len(w.controls); n > 0; n-- {
+		if err := w.onControls(<-w.controls); err != nil {
 			return err
 		}
 	}
@@ -256,76 +430,90 @@ func (w *requestWatcher) applyChildren(worker *requestWatchWorker, agents []*lea
 	w.updateInterest(worker)
 }
 
-func (w *requestWatcher) updateInterest(worker *requestWatchWorker) {
-	if len(worker.children) == 0 {
-		if worker.stopFeed != nil {
-			worker.stopFeed()
-			worker.feed, worker.stopFeed = nil, nil
+func (w *requestWatcher) transportOpener(workerID string) func(context.Context) (streamevents.PrivateTransport, func(), error) {
+	if w.openTransport != nil {
+		return func(ctx context.Context) (streamevents.PrivateTransport, func(), error) {
+			return w.openTransport(ctx, workerID)
 		}
-		return
 	}
-	interest := watchInterest{agents: slices.Sorted(maps.Keys(worker.children))}
-	if worker.feed != nil {
-		if !worker.feed.currentInterest().equal(interest) {
-			worker.feed.setInterest(interest)
-		}
-		return
+	return func(ctx context.Context) (streamevents.PrivateTransport, func(), error) {
+		return openFilteredPrivateTransport(ctx, w.peer, workerID)
 	}
-	source := workerFeedSourceOf(w.peer, worker.id)
-	source.clock = w.clock
-	source.acknowledgementsOnly = true
-	ctx, cancel := context.WithCancel(w.ctx)
-	worker.feed = newWorkerFeed(worker.id, source, w.feeds)
-	worker.stopFeed = cancel
-	worker.feed.setInterest(interest)
-	worker.feed.start(ctx, &w.wg)
 }
 
-func (w *requestWatcher) onFeed(frame feedOutput) error {
-	worker := w.workers[frame.feed.workerID]
-	if worker == nil || worker.feed != frame.feed {
+func (w *requestWatcher) stopWorkerStream(worker *requestWatchWorker) {
+	if worker.stopStream != nil {
+		worker.stopStream()
+		worker.stopStream = nil
+	}
+	worker.stream = nil
+	worker.watchedIDs = nil
+}
+
+func (w *requestWatcher) updateInterest(worker *requestWatchWorker) {
+	if len(worker.children) == 0 {
+		w.stopWorkerStream(worker)
+		return
+	}
+	watchedIDs := slices.Sorted(maps.Keys(worker.children))
+	if worker.stream != nil && slices.Equal(worker.watchedIDs, watchedIDs) {
+		return
+	}
+	w.stopWorkerStream(worker)
+	worker.watchedIDs = watchedIDs
+	ctx, cancel := context.WithCancel(w.ctx)
+	stream := &controlsStream{
+		workerID:      worker.id,
+		agentIDs:      watchedIDs,
+		openTransport: w.transportOpener(worker.id),
+		clock:         w.clock,
+		out:           w.controls,
+	}
+	worker.stream = stream
+	worker.stopStream = cancel
+	w.wg.Go(func() { stream.run(ctx) })
+}
+
+func needsControlHydration(requests []*leapmuxv1.AgentControlRequest, seen map[string]bool) bool {
+	for _, req := range requests {
+		if !req.GetPayloadTruncated() {
+			continue
+		}
+		handle := req.GetClaimToken()
+		if handle == "" || (!seen[handle] && req.GetResponseState() == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *requestWatcher) onControls(out controlsStreamOutput) error {
+	worker := w.workers[out.workerID]
+	if worker == nil || worker.stream != out.stream {
 		return nil
 	}
-	switch frame.kind {
-	case feedAcknowledged:
-		generationChanged := worker.ackGeneration != frame.ackGeneration
-		worker.ackGeneration = frame.ackGeneration
-		accepted := make(map[string]bool)
-		for _, agent := range frame.ack.GetAgentStates() {
-			accepted[agent.GetAgentId()] = true
-		}
-		for id, child := range worker.children {
-			wasAcknowledged := child.acknowledged && !generationChanged
-			child.acknowledged = accepted[id]
-			if !child.acknowledged || generationChanged {
-				child.cancelRead()
-			}
-			if child.acknowledged && !wasAcknowledged {
-				w.refreshRequests(worker, child)
-			}
-		}
-	case feedAgentEvent:
-		child := worker.children[frame.agent.GetAgentId()]
-		if child == nil || !child.acknowledged {
+	switch out.kind {
+	case controlsStreamState:
+		state := out.state
+		if state == nil {
 			return nil
 		}
-		switch frame.agent.GetEvent().(type) {
-		case *leapmuxv1.AgentEvent_ControlRequest, *leapmuxv1.AgentEvent_ControlResponseChanged, *leapmuxv1.AgentEvent_ControlCancel:
-			w.refreshRequests(worker, child)
+		child := worker.children[state.GetAgentId()]
+		if child == nil {
+			return nil
 		}
-	case feedDown, feedRefused:
+		if needsControlHydration(state.GetRequests(), w.seen[child.id]) {
+			w.hydrateRequests(worker, child)
+			return nil
+		}
+		child.revision++
+		child.cancelRead()
+		return w.reportRequests(child.id, state.GetRequests())
+	case controlsStreamDown, controlsStreamRefused:
 		for _, child := range worker.children {
-			child.acknowledged = false
 			child.cancelRead()
 		}
-		return w.printer.Notice("request watch on Worker %s: %v", worker.id, frame.err)
-	case feedRejected:
-		_, err := classifyWatchRejection("agent", frame.rejection.GetEntityId(), frame.rejection.GetReason())
-		if err != nil {
-			return w.printer.Notice("%v", err)
-		}
-	case feedTerminalEvent, feedLevels:
-		return nil
+		return w.printer.Notice("request watch on Worker %s: %v", worker.id, out.err)
 	}
 	return nil
 }
@@ -337,7 +525,10 @@ func (child *requestWatchChild) cancelRead() {
 	}
 }
 
-func (w *requestWatcher) refreshRequests(worker *requestWatchWorker, child *requestWatchChild) {
+// hydrateRequests falls back to unary ListControlRequests when an inline
+// AgentControlsState carries a request whose raw payload exceeded the inline
+// size cap (PayloadTruncated == true).
+func (w *requestWatcher) hydrateRequests(worker *requestWatchWorker, child *requestWatchChild) {
 	child.revision++
 	if child.read != nil {
 		return
@@ -359,7 +550,7 @@ func (w *requestWatcher) refreshRequests(worker *requestWatchWorker, child *requ
 			}
 			child.read, child.stopRead = nil, nil
 			if revision != child.revision {
-				w.refreshRequests(worker, child)
+				w.hydrateRequests(worker, child)
 				return nil
 			}
 			if err != nil {

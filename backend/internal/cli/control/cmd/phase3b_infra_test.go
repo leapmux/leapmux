@@ -37,8 +37,8 @@ func (h *phase3bHub) CallInner(_ context.Context, _ userid.UserID, procedure str
 	if err != nil {
 		return nil, err
 	}
-	if response, ok := msg.(*leapmuxv1.SubmitOpsResponse); ok {
-		return marshalBatchFixture(payload, response)
+	if response, ok := msg.(*leapmuxv1.ExecuteLayoutCommandsResponse); ok {
+		return marshalCommandFixture(payload, response)
 	}
 	return proto.Marshal(msg)
 }
@@ -252,38 +252,14 @@ func TestSectionAndWorkspaceArchiveMove(t *testing.T) {
 }
 
 func TestWindowLifecycleAndFileSet(t *testing.T) {
-	var submitted []*leapmuxv1.CrdtOp
-	mat := &leapmuxv1.UserMaterialized{
-		UserId:       "u-1",
-		CurrentEpoch: 1,
-		Workspaces: map[string]*leapmuxv1.WorkspaceContentsRecord{
-			"ws-11111111": {WorkspaceId: "ws-11111111", RootNodeId: "node-root"},
-		},
-		Nodes: map[string]*leapmuxv1.NodeRecord{
-			"node-root":   {NodeId: "node-root", Kind: &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF}},
-			"node-fwroot": {NodeId: "node-fwroot", Kind: &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF}},
-		},
-		FloatingWindows: map[string]*leapmuxv1.FloatingWindowRecord{
-			"fw-11111111": {
-				WindowId:    "fw-11111111",
-				WorkspaceId: &leapmuxv1.LWWString{Value: "ws-11111111"},
-				RootNodeId:  "node-fwroot",
-				X:           &leapmuxv1.LWWDouble{Value: 10},
-				Y:           &leapmuxv1.LWWDouble{Value: 20},
-				Width:       &leapmuxv1.LWWDouble{Value: 500},
-				Height:      &leapmuxv1.LWWDouble{Value: 400},
-				Opacity:     &leapmuxv1.LWWDouble{Value: 1},
-			},
-		},
-		Tabs: map[string]*leapmuxv1.TabRecord{
-			"file-tab-1111": {
-				TabType:  leapmuxv1.TabType_TAB_TYPE_FILE,
-				TabId:    "file-tab-1111",
-				TileId:   &leapmuxv1.LWWString{Value: "node-root"},
-				WorkerId: &leapmuxv1.LWWString{Value: "worker-A"},
-			},
-		},
-	}
+	var submitted []*leapmuxv1.LayoutCommand
+	snap := newStateBuilder().
+		workspace("ws-11111111", "node-root").
+		leafNode("node-root", "", "").
+		leafNode("node-fwroot", "", "").
+		floatingWindow("fw-11111111", "ws-11111111", "node-fwroot", 10, 20, 500, 400, 1).
+		tabOnWorker("file-tab-1111", "node-root", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
+		st
 
 	startPhase3BIPC(t, func(method string, body []byte) (proto.Message, error) {
 		switch method {
@@ -309,18 +285,24 @@ func TestWindowLifecycleAndFileSet(t *testing.T) {
 					WorkerId:    "worker-A",
 				},
 			}, nil
-		case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
-			return &leapmuxv1.GetMaterializedResponse{State: mat}, nil
-		case leapmuxv1connect.UserCRDTSubmitOpsProcedure:
-			var req leapmuxv1.SubmitOpsRequest
+		case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
+			return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: snap}, nil
+		case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
+			var req leapmuxv1.ExecuteLayoutCommandsRequest
 			if err := proto.Unmarshal(body, &req); !assert.NoError(t, err) {
 				return nil, err
 			}
 			submitted = nil
-			for _, b := range req.GetBatches() {
-				submitted = append(submitted, b.GetOps()...)
+			results := make([]*leapmuxv1.LayoutCommandResult, 0, len(req.GetCommands()))
+			for _, env := range req.GetCommands() {
+				submitted = append(submitted, env.GetCommand())
+				results = append(results, &leapmuxv1.LayoutCommandResult{
+					ClientSeq:      env.GetClientSeq(),
+					IdempotencyKey: env.GetIdempotencyKey(),
+					Outcome:        &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}},
+				})
 			}
-			return &leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}}, nil
+			return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: results, Rev: 1}, nil
 		default:
 			t.Errorf("unexpected hub method: %s", method)
 			return nil, fmt.Errorf("unexpected hub method: %s", method)
@@ -332,26 +314,46 @@ func TestWindowLifecycleAndFileSet(t *testing.T) {
 
 	created := runControl(t, "window", "create", "ws-11111111", "--x", "50", "--y", "60", "--width", "700", "--height", "500", "--opacity", "0.9").Data(t)
 	assert.NotEmpty(t, created["id"])
-	assert.Len(t, submitted, 8)
+	require.Len(t, submitted, 1)
+	require.NotNil(t, submitted[0].GetAddFloatingWindow())
+	assert.Equal(t, 50.0, submitted[0].GetAddFloatingWindow().GetX())
+	assert.Equal(t, 60.0, submitted[0].GetAddFloatingWindow().GetY())
+	assert.Equal(t, 700.0, submitted[0].GetAddFloatingWindow().GetWidth())
+	assert.Equal(t, 500.0, submitted[0].GetAddFloatingWindow().GetHeight())
+	assert.Equal(t, 0.9, submitted[0].GetAddFloatingWindow().GetOpacity())
 
 	runControl(t, "window", "move", "fw-11111111", "--x", "120", "--y", "140")
-	assert.Len(t, submitted, 2)
+	require.Len(t, submitted, 1)
+	require.NotNil(t, submitted[0].GetUpdateFloatingWindow())
+	assert.Equal(t, 120.0, submitted[0].GetUpdateFloatingWindow().GetX())
+	assert.Equal(t, 140.0, submitted[0].GetUpdateFloatingWindow().GetY())
 
 	runControl(t, "window", "resize", "fw-11111111", "--width", "800", "--height", "600")
-	assert.Len(t, submitted, 2)
+	require.Len(t, submitted, 1)
+	require.NotNil(t, submitted[0].GetUpdateFloatingWindow())
+	assert.Equal(t, 800.0, submitted[0].GetUpdateFloatingWindow().GetWidth())
+	assert.Equal(t, 600.0, submitted[0].GetUpdateFloatingWindow().GetHeight())
 
 	runControl(t, "window", "set-opacity", "fw-11111111", "0.75")
-	assert.Len(t, submitted, 1)
+	require.Len(t, submitted, 1)
+	require.NotNil(t, submitted[0].GetUpdateFloatingWindow())
+	assert.Equal(t, 0.75, submitted[0].GetUpdateFloatingWindow().GetOpacity())
 
 	closed := runControl(t, "window", "close", "fw-11111111").Data(t)
 	assert.Equal(t, true, closed["closed"])
-	assert.GreaterOrEqual(t, len(submitted), 2)
+	require.Len(t, submitted, 1)
+	require.NotNil(t, submitted[0].GetCloseFloatingWindow())
+	assert.Equal(t, "fw-11111111", submitted[0].GetCloseFloatingWindow().GetWindowId())
 
 	fset := runControl(t, "file", "set", "file-tab-1111", "--display-mode", "split", "--view-mode", "unified_diff", "--diff-base", "HEAD~1").Data(t)
 	assert.Equal(t, "split", fset["display_mode"])
 	assert.Equal(t, "unified_diff", fset["view_mode"])
 	assert.Equal(t, "HEAD~1", fset["diff_base"])
-	assert.Len(t, submitted, 3)
+	require.Len(t, submitted, 1)
+	require.NotNil(t, submitted[0].GetSetTabPresentation())
+	assert.Equal(t, leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SPLIT, submitted[0].GetSetTabPresentation().GetDisplayMode())
+	assert.Equal(t, leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF, submitted[0].GetSetTabPresentation().GetFileViewMode())
+	assert.Equal(t, "HEAD~1", submitted[0].GetSetTabPresentation().GetFileDiffBase())
 }
 
 func TestSettingsWorkerPingQuakePSAndGitStatus(t *testing.T) {
@@ -408,14 +410,9 @@ func TestSettingsWorkerPingQuakePSAndGitStatus(t *testing.T) {
 						WorkerId:    "worker-A",
 					},
 				}, nil
-			case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
-				return &leapmuxv1.GetMaterializedResponse{
-					State: &leapmuxv1.UserMaterialized{
-						UserId:       "u-1",
-						CurrentEpoch: 1,
-						Workspaces:   map[string]*leapmuxv1.WorkspaceContentsRecord{"ws-11111111": {WorkspaceId: "ws-11111111", RootNodeId: "tile-1"}},
-						Nodes:        map[string]*leapmuxv1.NodeRecord{"tile-1": {NodeId: "tile-1", Kind: &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF}}},
-					},
+			case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
+				return &leapmuxv1.GetLayoutSnapshotResponse{
+					Snapshot: newStateBuilder().workspace("ws-11111111", "tile-1").leafNode("tile-1", "", "").st,
 				}, nil
 			default:
 				t.Errorf("unexpected hub method: %s", method)
@@ -546,53 +543,31 @@ func TestEventsStream_ExpandedKindsAndPrivateEvents(t *testing.T) {
 		clock:   clk,
 	})
 	s.tabs["agent-1"] = scopedTab{ID: "agent-1", Type: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkspaceID: "ws-1", WorkerID: "w-1"}
-	fs := &feedState{feed: &workerFeed{workerID: "w-1"}}
+	fs := &feedState{workerID: "w-1", feed: &workerFeed{workerID: "w-1"}}
+	s.feeds["w-1"] = fs
 
-	require.NoError(t, s.onAgentEvent(fs, &leapmuxv1.AgentEvent{
+	require.NoError(t, s.onWorkerPrivateEvent(fs, agentStateLevelEvent(&leapmuxv1.AgentStateLevel{
 		AgentId: "agent-1",
-		Event: &leapmuxv1.AgentEvent_GoalChanged{
-			GoalChanged: &leapmuxv1.AgentGoalSnapshot{Goal: &leapmuxv1.AgentGoal{Objective: "Ship v2"}},
-		},
-	}))
-	require.NoError(t, s.onAgentEvent(fs, &leapmuxv1.AgentEvent{
+		Title:   "Initial",
+		Goal:    &leapmuxv1.AgentGoalSnapshot{Goal: &leapmuxv1.AgentGoal{Objective: "Ship v2", Status: leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_ACTIVE}},
+	})))
+	require.NoError(t, s.onWorkerPrivateEvent(fs, agentStateLevelEvent(&leapmuxv1.AgentStateLevel{
 		AgentId: "agent-1",
-		Event:   &leapmuxv1.AgentEvent_InputQueueRevision{InputQueueRevision: 7},
-	}))
-	require.NoError(t, s.onPrivateEvent(workerPrivateOutput{
-		workerID: "w-1",
-		event: &leapmuxv1.WorkerPrivateEvent{
-			Event: &leapmuxv1.WorkerPrivateEvent_TabRenamed{
-				TabRenamed: &leapmuxv1.TabRenamed{TabId: "agent-1", Title: "Renamed"},
-			},
+		Title:   "Renamed",
+		Goal:    &leapmuxv1.AgentGoalSnapshot{Goal: &leapmuxv1.AgentGoal{Objective: "Ship v2", Status: leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_ACTIVE}},
+	})))
+	require.NoError(t, s.onWorkerPrivateEvent(fs, privateStateEvent(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision{
+			AgentInputQueueRevision: &leapmuxv1.AgentInputQueueRevisionLevel{AgentId: "agent-1", Revision: 7},
 		},
-	}))
-	require.NoError(t, s.onPrivateEvent(workerPrivateOutput{
-		workerID: "w-1",
-		event: &leapmuxv1.WorkerPrivateEvent{
-			Event: &leapmuxv1.WorkerPrivateEvent_TabStatusChanged{
-				TabStatusChanged: &leapmuxv1.TabStatusChanged{
-					TabId:  "agent-1",
-					Status: &leapmuxv1.TabStatus{Text: "Building"},
-				},
-			},
-		},
-	}))
-	require.NoError(t, s.onPrivateEvent(workerPrivateOutput{
-		workerID: "w-1",
-		event: &leapmuxv1.WorkerPrivateEvent{
-			Event: &leapmuxv1.WorkerPrivateEvent_UserNotification{
-				UserNotification: &leapmuxv1.UserNotification{Id: "notif-1", Title: "Done", Body: "All tests pass"},
-			},
-		},
-	}))
-	require.NoError(t, s.onPrivateEvent(workerPrivateOutput{
-		workerID: "w-1",
-		event: &leapmuxv1.WorkerPrivateEvent{
-			Event: &leapmuxv1.WorkerPrivateEvent_UserNotificationCleared{
-				UserNotificationCleared: &leapmuxv1.UserNotificationCleared{Id: "notif-1"},
-			},
-		},
-	}))
+	})))
+	require.NoError(t, s.onWorkerPrivateEvent(fs, tabStatusPrivateEvent("agent-1", &leapmuxv1.TabStatus{Text: "Building"})))
+	require.NoError(t, s.onWorkerPrivateEvent(fs, userNotificationPrivateEvent(&leapmuxv1.UserNotification{
+		Id: "notif-1", Title: "Done", Body: "All tests pass",
+	})))
+	require.NoError(t, s.onWorkerPrivateEvent(fs, userNotificationClearedPrivateEvent(&leapmuxv1.UserNotificationCleared{
+		Id: "notif-1",
+	})))
 
 	text := out.String()
 	assert.Contains(t, text, `"kind":"agent.goal"`)

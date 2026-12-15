@@ -12,10 +12,15 @@ import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { hasStorageAccount } from '~/lib/browserStorage'
 import { appendPosition, mid } from '~/lib/lexorank'
+import { laneClientId } from '~/lib/sync/clientId'
 import { cleanName } from '~/lib/validate'
 import { filterWorkspaces, sortWorkspaces } from '~/lib/workspaceSort'
 import { isWorkspaceSection } from './sectionUtils'
 import { removeWorkspaceFromMru } from './workspaceSwitcher'
+
+// Strictly monotonic per tab lifetime so workspace write RPCs never reuse a
+// lower client_seq against persisted Hub user_client_acks for `<tabInstanceId>:workspaces`.
+let workspaceClientSeq = 0
 
 export interface SectionGroup {
   section: Section
@@ -242,7 +247,12 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     }
     const done = startWorkspaceLoading(id)
     try {
-      await workspaceClient.renameWorkspace({ workspaceId: id, title })
+      await workspaceClient.renameWorkspace({
+        workspaceId: id,
+        title,
+        clientId: laneClientId('workspaces'),
+        clientSeq: BigInt(++workspaceClientSeq),
+      })
       props.onRefreshWorkspaces()
     }
     catch (err) {
@@ -278,6 +288,8 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       expectedArchiveState: isWorkspaceArchived(workspaceId)
         ? WorkspaceArchiveState.ARCHIVED
         : WorkspaceArchiveState.ACTIVE,
+      clientId: laneClientId('workspaces'),
+      clientSeq: BigInt(++workspaceClientSeq),
     })
 
   // An authoritative read may race a move. Refresh after the commit if
@@ -409,7 +421,11 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       //    so a caller that omitted it silently asked every worker to close
       //    nothing, and the projection it read is a strict SUBSET of the owned
       //    tabs -- so a projection-hidden tab was unreachable rather than late.
-      const resp = await workspaceClient.deleteWorkspace({ workspaceId })
+      const resp = await workspaceClient.deleteWorkspace({
+        workspaceId,
+        clientId: laneClientId('workspaces'),
+        clientSeq: BigInt(++workspaceClientSeq),
+      })
 
       // 2. Clean up resources on each worker via E2EE. Each worker gets exactly
       //    its own tabs; tab ids are unique per USER, not per worker, so a tab

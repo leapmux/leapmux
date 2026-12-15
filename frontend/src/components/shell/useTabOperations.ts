@@ -26,7 +26,7 @@ import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { equals } from '@bufbuild/protobuf'
 import { batch, createSignal } from 'solid-js'
-import { userCRDTClient } from '~/api/clients'
+import { layoutClient } from '~/api/clients'
 import { isWorkerUnreachable } from '~/api/workerErrors'
 import { workerAgent, workerGit } from '~/api/workerRpc'
 import { browserUrlFromInput } from '~/components/browser/browserUrl'
@@ -37,9 +37,8 @@ import { getTerminalInstance } from '~/components/terminal/TerminalView'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { InspectLastTabCloseResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
-import { planTabClose } from '~/lib/crdt/tabHierarchy'
 import { formatErrorMessage } from '~/lib/errors'
+import { getLayoutBridge, planTabClose } from '~/lib/layout'
 import { createLogger } from '~/lib/logger'
 import { claimSoftKeyboardTransfer, isCoarsePointerDevice, isSoftKeyboardVisible, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { browserTabPayload } from '~/lib/tabPayload'
@@ -485,7 +484,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   }
 
   const closeArtifactViewerById = async (workerId: string, tabId: string): Promise<void> => {
-    await userCRDTClient.closeArtifactViewer({ workerId, tabId })
+    await layoutClient.closeArtifactViewer({ workerId, tabId })
   }
 
   const closeArtifactTab = async (tab: Tab, layoutCommitted = false): Promise<void> => {
@@ -649,15 +648,13 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    * remove` pipeline as an AGENT- or TERMINAL-only one.
    */
   const handleTabClose = async (tab: Tab, closeOpts?: { skipBusyConfirm?: boolean }): Promise<boolean> => {
-    const bridge = getCRDTBridge()
+    const bridge = getLayoutBridge()
     const initialAccount = closeState()?.userId
-    const isStillCurrentAccount = () => getCRDTBridge() === bridge && (!bridge || closeState()?.userId === initialAccount)
+    const isStillCurrentAccount = () => getLayoutBridge() === bridge && (!bridge || closeState()?.userId === initialAccount)
     const closedItem = closedTabItemFromTab(tab, opts.metadata.get(tab.id))
     let hadDialog = false
     let workerWasUnreachable = false
-    const state = bridge?.commit
-      ? bridge.speculativeState()
-      : undefined
+    const state = bridge?.speculativeState() ?? undefined
     const topology = state
       ? planTabClose(state, [tab.id], true)
       : undefined
@@ -685,7 +682,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       }
     }
     const record = state?.tabs[tab.id]
-    if (state && record?.nativeRootAgentId?.value)
+    if (state && record?.nativeRootAgentId)
       return treeClose.closeNativeView(tab, record, state)
     if (!topology && isSubagentTab(tab)) {
       addClosingTabKey(key)
@@ -826,7 +823,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     }
 
     function reportRemoval(result: TabCloseOutcome | undefined) {
-      if (getCRDTBridge() !== bridge)
+      if (getLayoutBridge() !== bridge)
         return
       reportWorktreeRemoval(result, trackedAtInspect)
       if (result?.worktreeRemoval === WorktreeRemovalOutcome.REMOVED && removalPath)
@@ -834,12 +831,17 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     }
 
     if (topology) {
+      const deepestOrder = new Map(
+        tab.type === TabType.AGENT
+          ? descendantAgentTabs(view.all(), tab.id).map((child, idx) => [child.id, idx])
+          : [],
+      )
       const accompanying = topology.native.flatMap((record) => {
         const viewTab = view.getById(record.tabType, record.tabId)
         return viewTab
           ? [viewTab]
           : []
-      })
+      }).sort((a, b) => (deepestOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (deepestOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER))
       addClosingTabKey(key)
       let outcome: Awaited<ReturnType<typeof commitTabTopology>>
       let retryFresh: Awaited<ReturnType<typeof refreshCloseState>>

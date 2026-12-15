@@ -3,7 +3,7 @@ import type { StatusMessage } from '~/components/common/StatusLine'
 import type { App } from '~/generated/proto/leapmux/v1/app_pb'
 import type { Scope } from '~/generated/proto/leapmux/v1/scope_pb'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import { createMemo, createSignal, For, onMount, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { appClient } from '~/api/clients'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -16,8 +16,11 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { useAuth } from '~/context/AuthContext'
 import { isGrantableScope } from '~/generated/contracts/scopes'
 import { AppClientType, AppVisibility } from '~/generated/proto/leapmux/v1/app_pb'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountId } from '~/lib/browserStorage'
 import { formatErrorMessage } from '~/lib/errors'
 import { fetchAllPages } from '~/lib/fetchAllPages'
+import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
 import * as styles from './credentialList.css'
 import { closeScopes, impliedScopes, SCOPE_CATEGORIES } from './scopeCatalogue'
 import { scopeToken } from './scopeToken'
@@ -383,6 +386,28 @@ const EditAppForm: Component<{
  * everybody -- so an administrator reads one catalogue, not their private
  * apps twice.
  */
+function appRowUnchanged(prev: App, next: App): boolean {
+  const prevRedirects = prev.redirectUris ?? []
+  const nextRedirects = next.redirectUris ?? []
+  const prevScopes = prev.scopes ?? []
+  const nextScopes = next.scopes ?? []
+  return prev.clientName === next.clientName
+    && prev.clientUri === next.clientUri
+    && prev.verified === next.verified
+    && prev.verifiedByUsername === next.verifiedByUsername
+    && prev.elevationAllowed === next.elevationAllowed
+    && prev.liveCredentialCount === next.liveCredentialCount
+    && prev.revokedAt?.seconds === next.revokedAt?.seconds
+    && prev.revokedAt?.nanos === next.revokedAt?.nanos
+    && prev.visibility === next.visibility
+    && prev.clientType === next.clientType
+    && prev.registrationSource === next.registrationSource
+    && prevRedirects.length === nextRedirects.length
+    && prevRedirects.every((u, i) => u === nextRedirects[i])
+    && prevScopes.length === nextScopes.length
+    && prevScopes.every((s, i) => s === nextScopes[i])
+}
+
 export interface AppRegistrationsProps {
   /** `'hub-wide'` lists and registers the hub's own registrations. */
   variant?: 'user' | 'hub-wide'
@@ -478,7 +503,12 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
         // user just watched appear.
         setApps((prev) => {
           const prevById = new Map(prev.map(a => [a.clientId, a]))
-          const merged = collected.map(a => prevById.get(a.clientId) ?? a)
+          const merged = collected.map((a) => {
+            const existing = prevById.get(a.clientId)
+            return existing && appRowUnchanged(existing, a)
+              ? existing
+              : a
+          })
           const mergedIDs = new Set(merged.map(a => a.clientId))
           for (const row of pendingRows.values()) {
             if (!mergedIDs.has(row.clientId))
@@ -506,6 +536,12 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
 
   onMount(() => {
     void refresh()
+    onCleanup(subscribeAccountStateChanged([AccountStateDomain.APPS], (event) => {
+      const accountKey = auth.storageAccount?.() ?? storageAccountId()
+      if (!accountKey || event.accountKey !== accountKey)
+        return
+      void refresh()
+    }))
   })
 
   /**

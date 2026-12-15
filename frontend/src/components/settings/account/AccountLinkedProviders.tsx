@@ -1,11 +1,14 @@
 import type { Component } from 'solid-js'
-import { For, Show } from 'solid-js'
+import { For, onCleanup, Show } from 'solid-js'
 import { userClient } from '~/api/clients'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { StatusLine } from '~/components/common/StatusLine'
 import { useAuth } from '~/context/AuthContext'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountId } from '~/lib/browserStorage'
 import { elevationPrompting } from '~/lib/elevationPrompt'
+import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
 import * as styles from './accountFields.css'
 import { createAccountAction } from './createAccountAction'
 import * as listStyles from './credentialList.css'
@@ -26,6 +29,13 @@ export const AccountLinkedProviders: Component = () => {
   const action = createAccountAction<string>()
 
   const providers = () => auth.user()?.oauthProviders ?? []
+
+  onCleanup(subscribeAccountStateChanged([AccountStateDomain.CREDENTIALS], (event) => {
+    const accountKey = auth.storageAccount?.() ?? storageAccountId()
+    if (!accountKey || event.accountKey !== accountKey)
+      return
+    void (auth.refreshProfile ?? auth.refreshUser)?.()
+  }))
 
   const detach = async (providerId: string) => {
     await action.run({

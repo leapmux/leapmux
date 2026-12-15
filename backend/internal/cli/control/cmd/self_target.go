@@ -12,7 +12,6 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
@@ -118,7 +117,7 @@ func guardTabClose(targetTabID string, allowSelf bool) error {
 
 // guardLayoutClose protects the caller when a tile or grid close removes its
 // tab. The layout operation passes the set of tabs that it removes.
-func guardLayoutClose(target string, tabs []crdt.TabRef, allowSelf bool) error {
+func guardLayoutClose(target string, tabs []layoutTabRef, allowSelf bool) error {
 	if allowSelf {
 		return nil
 	}

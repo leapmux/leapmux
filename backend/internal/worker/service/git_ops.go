@@ -277,6 +277,9 @@ func (svc *Service) handleGitCommit(_ context.Context, _ channel.Caller, r *leap
 		sendInternalError(sender, err.Error())
 		return
 	}
+	if svc.GitRepos != nil {
+		svc.GitRepos.TriggerRefresh(dirPath)
+	}
 	sendProtoResponse(sender, &resp)
 }
 
@@ -370,6 +373,9 @@ func (svc *Service) handleCreateGitWorktree(_ context.Context, _ channel.Caller,
 		}
 		sendInternalError(sender, err.Error())
 		return
+	}
+	if svc.GitRepos != nil {
+		svc.GitRepos.TriggerDirs([]string{dirPath, res.WorkingDir})
 	}
 	sendProtoResponse(sender, &leapmuxv1.CreateGitWorktreeResponse{
 		WorktreePath: res.WorkingDir,
@@ -557,6 +563,9 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		return
 	}
 
+	if svc.GitRepos != nil {
+		svc.GitRepos.TriggerRefresh(dirPath)
+	}
 	sendProtoResponse(sender, &leapmuxv1.RemoveGitWorktreeResponse{BranchCleanup: branchCleanup})
 }
 

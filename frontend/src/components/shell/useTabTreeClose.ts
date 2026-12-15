@@ -1,23 +1,30 @@
 import type { CloseCheckout, CloseTabTreeReview } from './CloseTabTreeDialog'
 import type { TabBusyProbe } from './tabBusyProbe'
 import type { ActiveCloseTree, CommitTabTopologyDeps, StructuralClose } from './tabCloseTopology'
-import type { TabRecord, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import type { LayoutState, LayoutTab } from '~/lib/layout'
 import type { Tab } from '~/stores/tab.types'
-import { toJsonString } from '@bufbuild/protobuf'
+import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createSignal } from 'solid-js'
 import { workerClient } from '~/api/clients'
 import { workerAgent, workerGit } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
 import { worktreeRemovalForceReasons } from '~/components/workspace/WorktreeForceWarning'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReviewedPushOutcome } from '~/generated/proto/leapmux/v1/git_pb'
-import { HLCSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { ctxFromBridge, getCRDTBridge } from '~/lib/crdt/bridge'
-import { hlcIsZero } from '~/lib/crdt/hlc'
-import { newBatch, setTabParent, tombstoneTab } from '~/lib/crdt/ops'
-import { directOrdinaryChildren, ordinaryTabRecord, planTabClose, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
+import {
+  CloseTabsCommandSchema,
+  LayoutCommandSchema,
+  SetTabParentCommandSchema,
+} from '~/generated/proto/leapmux/v1/layout_pb'
 import { formatErrorMessage } from '~/lib/errors'
+import {
+  directOrdinaryChildren,
+  getLayoutBridge,
+  ordinaryTabRecord,
+  planTabClose,
+  tabWorkspaces,
+} from '~/lib/layout'
 import { agentDescendants, descendantAgentTabs, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { closeCheckoutKey } from './CloseTabTreeDialog'
 import {
@@ -34,7 +41,7 @@ import {
   unplacedGroupMemberMessage,
 } from './tabCloseTopology'
 import { removeEmptyFloatingWindow } from './tileLifecycle'
-import { rejectionLabel } from './useOpsSubmitter'
+import { rejectionLabel } from './useLayoutRuntime'
 
 interface UseTabTreeCloseDeps extends CommitTabTopologyDeps {
   busyProbe: Pick<TabBusyProbe, 'checkMany'>
@@ -59,8 +66,8 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
     }
   }
 
-  async function reviewTabTreeClose(seeds: readonly Tab[], structure: StructuralClose | undefined, forceReview: boolean, state: UserCrdtState | null | undefined): Promise<boolean> {
-    const bridge = getCRDTBridge()
+  async function reviewTabTreeClose(seeds: readonly Tab[], structure: StructuralClose | undefined, forceReview: boolean, state: LayoutState | null | undefined): Promise<boolean> {
+    const bridge = getLayoutBridge()
     if (!state || !bridge) {
       if (structure)
         showWarnToast('The layout is unavailable. Reopen the close action to try again.')
@@ -71,18 +78,16 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         ? [structure.workspaceId]
         : seeds.map(tab => tab.workspaceId)),
     ]
-    const isCurrent = () => getCRDTBridge() === bridge && closeState()?.userId === state.userId
-    // Every ordinary member needs a review before the batch tombstones it.
+    const isCurrent = () => getLayoutBridge() === bridge && closeState()?.userId === state.userId
+    // Every ordinary member needs a review before the close command commits.
     let unreviewableMember = false
-    const capture = (snapshot: UserCrdtState) => {
+    const capture = (snapshot: LayoutState) => {
       unreviewableMember = false
-      const plan = structure?.build(ctxFromBridge(bridge), snapshot)
+      const plan = structure?.build(snapshot)
       if (structure && !plan)
         return undefined
       const selectedIds = plan
-        ? plan.ops.flatMap(op => op.body.case === 'tombstoneTab' && op.body.value.tab
-            ? [op.body.value.tab.tabId]
-            : [])
+        ? plan.physicalTabs.map(tab => tab.tabId)
         : seeds.map(tab => tab.id)
       const topology = planTabClose(snapshot, selectedIds, !structure)
       const tabs = topologyTabs(view, topology, snapshot)
@@ -92,11 +97,12 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
       }
       if (!structure && !tabs.length)
         return undefined
+      const ordinaryIds = new Set(topology.ordinary.map(tab => tab.tabId))
       return {
         plan,
         topology,
         tabs,
-        ordinary: tabs.filter(tab => tab.parentTabId !== undefined),
+        ordinary: tabs.filter(tab => ordinaryIds.has(tab.id)),
       }
     }
     const buildReview = async ({ tabs, ordinary }: NonNullable<ReturnType<typeof capture>>, prepareCheckoutActions: boolean) => {
@@ -324,10 +330,10 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
     }
   }
 
-  function staleTabRecovery(state: UserCrdtState, tab: Tab) {
+  function staleTabRecovery(state: LayoutState, tab: Tab) {
     const record = state.tabs[tab.id]
-    if (!ordinaryTabRecord(record) || record.workerId?.value !== tab.workerId
-      || tabWorkspaces(state)(record.tileId?.value ?? '') !== tab.workspaceId) {
+    if (!ordinaryTabRecord(record) || record.workerId !== (tab.workerId ?? '')
+      || tabWorkspaces(state)(record.tileId) !== tab.workspaceId) {
       return undefined
     }
     return {
@@ -346,15 +352,15 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
       if (!first || !initial)
         return false
       let reviewed = first
-      const edgeSignature = (records: TabRecord[]) => records.map(record => JSON.stringify([
+      const edgeSignature = (records: LayoutTab[]) => records.map(record => JSON.stringify([
         record.tabId,
         record.tabType,
-        record.parentTabId?.value,
-        record.parentTabId?.hlc && toJsonString(HLCSchema, record.parentTabId.hlc),
+        record.parentTabId,
+        record.parentRev.toString(),
       ])).sort().join('\n')
-      const hintsOf = (state: UserCrdtState, recovery: typeof first): string[] => [
+      const hintsOf = (state: LayoutState, recovery: typeof first): string[] => [
         'The tab’s Worker is unavailable. Remove this tab from the workspace layout.',
-        ...topologyTabs(view, { ordinary: recovery.children, native: [], plans: [] }, state)
+        ...topologyTabs(view, { ordinary: recovery.children, native: [], guards: [] }, state)
           .map(child => `${tabDisplayLabel(child)} will move to the top level.`),
       ]
       return await new Promise<boolean>((resolve) => {
@@ -368,10 +374,10 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           hints: hintsOf(initial, reviewed),
           cancel: () => finish(false),
           confirm: async () => {
-            const bridge = getCRDTBridge()
+            const bridge = getLayoutBridge()
             const state = await refreshCloseState([tab.workspaceId])
             const current = state && staleTabRecovery(state, tab)
-            if (!bridge?.commit || !state || !current || getCRDTBridge() !== bridge)
+            if (!bridge || !state || !current || getLayoutBridge() !== bridge)
               return 'The Hub could not confirm the stale tab and its direct children.'
             if (edgeSignature([reviewed.record, ...reviewed.children]) !== edgeSignature([current.record, ...current.children])) {
               reviewed = current
@@ -383,19 +389,28 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
                 : previous)
               return 'The tab or its direct children changed. Confirm the new review.'
             }
-            const ctx = ctxFromBridge(bridge)
-            const batch = newBatch([
-              ...current.children.map(child => setTabParent(ctx, child.tabType, child.tabId, '')),
-              tombstoneTab(ctx, current.record.tabType, current.record.tabId),
-            ])
-            const result = await bridge.commit(batch)
-            if (getCRDTBridge() !== bridge || closeState()?.userId !== state.userId) {
+            const cmd = create(LayoutCommandSchema, {
+              kind: {
+                case: 'closeTabs',
+                value: create(CloseTabsCommandSchema, {
+                  tabs: [
+                    create(TabIdentSchema, { tabType: current.record.tabType, tabId: current.record.tabId }),
+                  ],
+                  reparents: current.children.map(child => create(SetTabParentCommandSchema, {
+                    tab: create(TabIdentSchema, { tabType: child.tabType, tabId: child.tabId }),
+                    parentTabId: '',
+                  })),
+                }),
+              },
+            })
+            const result = await bridge.submitConfirmed(cmd)
+            if (getLayoutBridge() !== bridge || closeState()?.userId !== state.userId) {
               finish(false)
               return undefined
             }
             if (result.kind !== 'committed') {
               return result.kind === 'rejected'
-                ? `The Hub refused this layout recovery. ${rejectionLabel(result.rejection.reason)}`
+                ? `The Hub refused this layout recovery. ${rejectionLabel(result.reason)}`
                 : 'The Hub could not confirm the layout recovery. Check the current workspace tabs.'
             }
             if (tab.type === TabType.AGENT)
@@ -413,15 +428,15 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
     }
   }
 
-  async function closeNativeView(tab: Tab, record: TabRecord, state: UserCrdtState): Promise<boolean> {
-    const bridge = getCRDTBridge()
+  async function closeNativeView(tab: Tab, record: LayoutTab, state: LayoutState): Promise<boolean> {
+    const bridge = getLayoutBridge()
     const account = state.userId
     const key = tabKey(tab)
-    const rootId = record.nativeRootAgentId?.value
-    const workerId = record.workerId?.value
-    const inSameLineage = (candidate: TabRecord | undefined) => candidate !== undefined
-      && candidate.tabType === TabType.AGENT && hlcIsZero(candidate.tombstoneAt)
-      && candidate.nativeRootAgentId?.value === rootId && candidate.workerId?.value === workerId
+    const rootId = record.nativeRootAgentId
+    const workerId = record.workerId
+    const inSameLineage = (candidate: LayoutTab | undefined) => candidate !== undefined
+      && candidate.tabType === TabType.AGENT
+      && candidate.nativeRootAgentId === rootId && candidate.workerId === workerId
     deps.addClosingTabKey(key)
     try {
       let descendants = descendantAgentTabs(view.all(), tab.id).map(child => child.id)
@@ -439,7 +454,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         }
       }
       const current = closeState()
-      if (getCRDTBridge() !== bridge || !current || current.userId !== account || !inSameLineage(current.tabs[tab.id]))
+      if (getLayoutBridge() !== bridge || !current || current.userId !== account || !inSameLineage(current.tabs[tab.id]))
         return false
       const seeds = [
         tab.id,

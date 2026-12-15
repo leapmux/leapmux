@@ -209,14 +209,19 @@ func TestLayoutTree_BoxDrawingAndWatchTextLine(t *testing.T) {
 	assert.Contains(t, text, "[agent tab-abcd]")
 
 	ev := layoutWatchEvent{data: eventToJSON(&leapmuxv1.WatchUserEvent{
-		Event: &leapmuxv1.WatchUserEvent_Renamed{
-			Renamed: &leapmuxv1.WorkspaceRenamed{WorkspaceId: "ws-1234567890", Title: "Renamed"},
+		Event: &leapmuxv1.WatchUserEvent_Delta{
+			Delta: &leapmuxv1.UserSyncDelta{
+				Rev: 5,
+				Workspaces: &leapmuxv1.WorkspacesDelta{
+					Workspaces: []*leapmuxv1.Workspace{{Id: "ws-1234567890", Title: "Renamed"}},
+				},
+			},
 		},
 	})}
-	assert.Contains(t, ev.TextLine(), `workspace_renamed ws-12345 "Renamed"`)
+	assert.Contains(t, ev.TextLine(), `delta rev=5 (workspaces)`)
 	raw, err := json.Marshal(ev)
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), `"kind":"workspace_renamed"`)
+	assert.Contains(t, string(raw), `"kind":"delta"`)
 }
 
 func TestWithHubHint_SubstitutesRealHubURL(t *testing.T) {

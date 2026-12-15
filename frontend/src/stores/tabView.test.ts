@@ -1,7 +1,6 @@
 import type { TabMetadataStore } from './tabMetadata.store'
-import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import type { Projection } from '~/lib/crdt'
+import type { LayoutState, Projection } from '~/lib/layout'
+import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import type { createTestLayoutStore } from '~/test-support/tabStores'
 
 /// <reference types="vitest/globals" />
@@ -10,18 +9,95 @@ import { createEffect, createRoot, createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { CrdtOpSchema, EntityRemovedSchema, SetTabRegisterOpSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabAttentionKind, TabAttentionStateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { KEY_TAB_TITLES, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
-import { ctxFromBridge, getCRDTBridge, hlcIsZero, newBatch, setNodeKind, setNodeParentId, setNodePosition, setTabParent, setTabTileId, setTabWorkerId, tombstoneNode, tombstoneTab } from '~/lib/crdt'
-import { installTestBridge, seedWorkspace, withTestBridge } from '~/test-support/crdtBridge'
+import { getLayoutBridge } from '~/lib/layout'
+import { addTestTab, installTestLayoutBridge, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores, projectionMemo } from '~/test-support/tabStores'
 import { tabKey } from './tab.helpers'
 import { createTabMetadataStore, liveTabIds } from './tabMetadata.store'
-import { emitAddTab } from './tabOps'
 import { createTabStatusStore } from './tabStatus.store'
 import { createTabView } from './tabView'
-import { buildCloseSubtreeOps } from './tileOps'
+import { buildCloseTileCommand } from './tileOps'
+
+function patchTab(
+  harness: TestLayoutBridgeHandle,
+  tabId: string,
+  patch: Partial<LayoutState['tabs'][string]>,
+) {
+  harness.mutateConfirmed((state) => {
+    const existing = state.tabs[tabId]
+    if (!existing)
+      return state
+    return {
+      ...state,
+      tabs: {
+        ...state.tabs,
+        [tabId]: {
+          ...existing,
+          ...patch,
+        },
+      },
+    }
+  })
+}
+
+function removeTab(harness: TestLayoutBridgeHandle, tabId: string) {
+  harness.mutateConfirmed((state) => {
+    const tabs = { ...state.tabs }
+    delete tabs[tabId]
+    return { ...state, tabs }
+  })
+}
+
+function removeNode(harness: TestLayoutBridgeHandle, nodeId: string) {
+  harness.mutateConfirmed((state) => {
+    const nodes = { ...state.nodes }
+    delete nodes[nodeId]
+    return { ...state, nodes }
+  })
+}
+
+function splitTwoLeaves(harness: TestLayoutBridgeHandle, parentId: string, leftId: string, rightId: string) {
+  harness.mutateConfirmed(state => ({
+    ...state,
+    nodes: {
+      ...state.nodes,
+      [parentId]: {
+        ...state.nodes[parentId]!,
+        kind: NodeKind.SPLIT,
+        ratios: [0.5, 0.5],
+      },
+      [leftId]: {
+        nodeId: leftId,
+        workspaceId: state.nodes[parentId]?.workspaceId ?? harness.workspaceId,
+        parentId,
+        kind: NodeKind.LEAF,
+        direction: 0,
+        ratios: [],
+        gridRows: 0,
+        gridCols: 0,
+        rowRatios: [],
+        colRatios: [],
+        position: 'N',
+      },
+      [rightId]: {
+        nodeId: rightId,
+        workspaceId: state.nodes[parentId]?.workspaceId ?? harness.workspaceId,
+        parentId,
+        kind: NodeKind.LEAF,
+        direction: 0,
+        ratios: [],
+        gridRows: 0,
+        gridCols: 0,
+        rowRatios: [],
+        colRatios: [],
+        position: 'V',
+      },
+    },
+  }))
+}
 
 /**
  * What the join buys, stated as behaviour.
@@ -70,7 +146,7 @@ describe('tabView detached terminals', () => {
   }
 
   it('resolves a detached terminal through the narrowed terminal lookup', () => {
-    withTestBridge(() => {
+    withTestLayoutBridge(() => {
       createRoot((dispose) => {
         const { view, metadata } = mountWithDetached()
         metadata.patch('q1', { title: 'Quake' })
@@ -86,7 +162,7 @@ describe('tabView detached terminals', () => {
   })
 
   it('keeps a detached terminal out of every placement-shaped lookup', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view } = mountWithDetached()
 
@@ -109,7 +185,7 @@ describe('tabView detached terminals', () => {
   // Pinned as a property of the view rather than left to the call site to
   // remember: the next thing to feed this input has to be constructed first.
   it('asks for its detached terminals while it is being created', () => {
-    withTestBridge(() => {
+    withTestLayoutBridge(() => {
       createRoot((dispose) => {
         let askedDuringConstruction = false
         let constructed = false
@@ -135,10 +211,10 @@ describe('tabView detached terminals', () => {
   // precedence: with two different ids the assertion holds however the two
   // branches are ordered.
   it('finds a placed terminal before a detached one', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view } = mountWithDetached('t1')
-        emitAddTab({
+        addTestTab({
           type: TabType.TERMINAL,
           id: 't1',
           tileId: harness.rootTileId,
@@ -154,7 +230,7 @@ describe('tabView detached terminals', () => {
   })
 
   it('exposes every companion as a list, for the sweeps that need one', () => {
-    withTestBridge(() => {
+    withTestLayoutBridge(() => {
       createRoot((dispose) => {
         const { view, metadata } = mountWithDetached()
         metadata.patch('q1', { title: 'Quake' })
@@ -170,18 +246,18 @@ describe('tabView detached terminals', () => {
 
 describe('tabView', () => {
   it('renders tabs for a workspace that is not the active one', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         seedWorkspace(harness, 'ws-other', 'other-root')
         const { view } = mountView()
 
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a-here',
           tileId: harness.rootTileId,
           position: 'M',
         })
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a-there',
           tileId: 'other-root',
@@ -197,11 +273,11 @@ describe('tabView', () => {
   })
 
   it('reflects a change to a workspace nobody is looking at', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         seedWorkspace(harness, 'ws-other', 'other-root')
         const { view } = mountView()
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a-there',
           tileId: 'other-root',
@@ -212,10 +288,7 @@ describe('tabView', () => {
         // A remote client moves that tab into the OTHER workspace. Under the
         // old split this reached a frozen snapshot and changed nothing until
         // the user switched in.
-        const bridge = getCRDTBridge()!
-        bridge.enqueue(newBatch([
-          setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'a-there', harness.rootTileId),
-        ]))
+        patchTab(harness, 'a-there', { tileId: harness.rootTileId, workspaceId: harness.workspaceId })
 
         expect(view.forWorkspace('ws-other')).toHaveLength(0)
         expect(view.forWorkspace(harness.workspaceId).map(t => t.id)).toEqual(['a-there'])
@@ -234,7 +307,7 @@ describe('tabView', () => {
   // archiving a workspace rooted at a checkout makes its tab the MRU winner
   // straight away, so this is the state the archive action itself produces.
   it('prefers a tab in a reachable workspace over a more recent archived one', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         seedWorkspace(harness, 'ws-archived', 'archived-root')
         const metadata = createTabMetadataStore()
@@ -246,14 +319,14 @@ describe('tabView', () => {
           statuses: createTabStatusStore(),
           isWorkspaceMutatable: workspaceId => workspaceId !== 'ws-archived',
         })
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a-live',
           tileId: harness.rootTileId,
           position: 'M',
           workerId: 'wkr-1',
         })
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a-archived',
           tileId: 'archived-root',
@@ -276,7 +349,7 @@ describe('tabView', () => {
   // refused in the workspace the user is actually in rather than silently
   // doing nothing.
   it('still answers with an archived tab when it is the only one', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const metadata = createTabMetadataStore()
         const { state, projection } = projectionMemo()
@@ -287,7 +360,7 @@ describe('tabView', () => {
           statuses: createTabStatusStore(),
           isWorkspaceMutatable: () => false,
         })
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a-archived',
           tileId: harness.rootTileId,
@@ -303,10 +376,10 @@ describe('tabView', () => {
   })
 
   it('carries worker metadata that the CRDT does not have', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view, metadata } = mountView()
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,
@@ -339,10 +412,10 @@ describe('tabView', () => {
   // makes a forgotten field a compile error. This test states the same contract at
   // run time: it patches every field the AGENT arm reads and asserts each arrives.
   it('copies every agent metadata field onto the assembled tab', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view, metadata } = mountView()
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,
@@ -401,10 +474,10 @@ describe('tabView', () => {
   })
 
   it('copies every browser metadata field onto the assembled tab', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view, metadata } = mountView()
-        emitAddTab({
+        addTestTab({
           type: TabType.BROWSER,
           id: 'b1',
           tileId: harness.rootTileId,
@@ -446,10 +519,10 @@ describe('tabView', () => {
   // the routine case, but a tile tombstoned by another client mid-flight, or
   // frames crossing different sockets, still produce it.
   it('holds a tab in place while its new tile has not materialized', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view, metadata } = mountView()
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,
@@ -459,10 +532,7 @@ describe('tabView', () => {
         expect(view.forWorkspace(harness.workspaceId)).toHaveLength(1)
 
         // The Batch frame lands; the cell node's EntityMaterialized frame has not.
-        const bridge = getCRDTBridge()!
-        bridge.enqueue(newBatch([
-          setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'a1', 'cell-not-yet-materialized'),
-        ]))
+        patchTab(harness, 'a1', { tileId: 'cell-not-yet-materialized' })
 
         const tabs = view.forWorkspace(harness.workspaceId)
         expect(tabs).toHaveLength(1)
@@ -477,10 +547,10 @@ describe('tabView', () => {
   // Control for the case above: a tab that genuinely leaves must not be held
   // forever by the placement memory.
   it('drops a tombstoned tab rather than holding it', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view } = mountView()
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,
@@ -488,15 +558,8 @@ describe('tabView', () => {
         })
         expect(view.forWorkspace(harness.workspaceId)).toHaveLength(1)
 
-        const bridge = getCRDTBridge()!
-        bridge.enqueue(newBatch([
-          // Point it at a dead node AND tombstone it: the placement memory must
-          // not resurrect it.
-          setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'a1', 'gone'),
-        ]))
-        bridge.enqueue(newBatch([
-          tombstoneTab(ctxFromBridge(bridge), TabType.AGENT, 'a1'),
-        ]))
+        patchTab(harness, 'a1', { tileId: 'gone' })
+        removeTab(harness, 'a1')
 
         expect(view.forWorkspace(harness.workspaceId)).toHaveLength(0)
         dispose()
@@ -519,10 +582,10 @@ describe('tabView', () => {
     const flush = () => new Promise<void>(queueMicrotask)
 
     it('does not re-run consumers on a tick that leaves every placement unchanged', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         const dispose = createRoot((d) => {
           const { view } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
@@ -548,9 +611,8 @@ describe('tabView', () => {
         // bridge version signal, exactly as a geometry-only drag frame does;
         // `recomputeSpeculative` alone would not notify and the test would
         // pass without proving anything.
-        const bridge = getCRDTBridge()!
         for (let i = 0; i < 20; i++)
-          bridge.enqueue(newBatch([]))
+          harness.mutateConfirmed(state => ({ ...state }))
         await flush()
 
         expect(dispose.runs()).toBe(baseline)
@@ -559,10 +621,10 @@ describe('tabView', () => {
     })
 
     it('still propagates a real placement change', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         const h = createRoot((d) => {
           const { view } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
@@ -583,7 +645,7 @@ describe('tabView', () => {
         await flush()
         const baseline = h.runs()
 
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a2',
           tileId: harness.rootTileId,
@@ -605,16 +667,16 @@ describe('tabView', () => {
      * reference — a drag in flight, a `boundingBox()` read, a focused input.
      */
     it('hands back the same object for a tab that did not change', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         const h = createRoot((d) => {
           const { view, metadata } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
             position: 'a',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a2',
             tileId: harness.rootTileId,
@@ -638,10 +700,10 @@ describe('tabView', () => {
     })
 
     it('keeps identity across a tick that changes nothing at all', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         const h = createRoot((d) => {
           const { view } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
@@ -652,9 +714,8 @@ describe('tabView', () => {
         await flush()
         const before = h.view.forWorkspace(harness.workspaceId)[0]
 
-        const bridge = getCRDTBridge()!
         for (let i = 0; i < 5; i++)
-          bridge.enqueue(newBatch([]))
+          harness.mutateConfirmed(state => ({ ...state }))
         await flush()
 
         expect(h.view.forWorkspace(harness.workspaceId)[0]).toBe(before)
@@ -675,17 +736,17 @@ describe('tabView', () => {
      * tear down the tab strip and the sidebar tree.
      */
     it('does not re-key a tab when a same-value register rewrite lands', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         const h = createRoot((d) => {
           const { view } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
             position: 'a',
             workerId: 'wkr-1',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a2',
             tileId: harness.rootTileId,
@@ -699,12 +760,8 @@ describe('tabView', () => {
 
         // Re-write `worker_id` with the value it already holds. The register
         // object is replaced, so the projection rebuilds a1's row byte-identical.
-        const bridge = getCRDTBridge()!
-        for (let i = 0; i < 5; i++) {
-          bridge.enqueue(newBatch([
-            setTabWorkerId(ctxFromBridge(bridge), TabType.AGENT, 'a1', 'wkr-1'),
-          ]))
-        }
+        for (let i = 0; i < 5; i++)
+          patchTab(harness, 'a1', { workerId: 'wkr-1' })
         await flush()
 
         const after = h.view.forWorkspace(harness.workspaceId)
@@ -730,26 +787,17 @@ describe('tabView', () => {
      * whole `placedTabs` array and so re-keys every item in it.
      */
     it('hands back the same object for a held tab when an unrelated tab moves', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         const h = createRoot((d) => {
           const { view } = mountView()
-          const bridge = getCRDTBridge()!
-          bridge.enqueue(newBatch([
-            setNodeKind(ctxFromBridge(bridge), harness.rootTileId, NodeKind.SPLIT),
-            setNodeKind(ctxFromBridge(bridge), 'tile-b', NodeKind.LEAF),
-            setNodeParentId(ctxFromBridge(bridge), 'tile-b', harness.rootTileId),
-            setNodePosition(ctxFromBridge(bridge), 'tile-b', 'N'),
-            setNodeKind(ctxFromBridge(bridge), 'tile-c', NodeKind.LEAF),
-            setNodeParentId(ctxFromBridge(bridge), 'tile-c', harness.rootTileId),
-            setNodePosition(ctxFromBridge(bridge), 'tile-c', 'V'),
-          ]))
-          emitAddTab({
+          splitTwoLeaves(harness, harness.rootTileId, 'tile-b', 'tile-c')
+          addTestTab({
             type: TabType.AGENT,
             id: 'held',
             tileId: 'tile-b',
             position: 'a',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'mover',
             tileId: 'tile-b',
@@ -761,24 +809,19 @@ describe('tabView', () => {
 
         // Point `held` at a tile nobody has a record of: the genuinely
         // unorderable case, so the join holds it at its last placement.
-        const bridge = getCRDTBridge()!
-        bridge.enqueue(newBatch([
-          setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'held', 'not-yet'),
-        ]))
+        patchTab(harness, 'held', { tileId: 'not-yet' })
         await flush()
         const before = h.view.getById(TabType.AGENT, 'held')
         expect(before, 'the tab is held, not dropped').toBeDefined()
         expect(before?.tileId).toBe('tile-b')
 
         // An idle tick must not disturb it either.
-        bridge.enqueue(newBatch([]))
+        harness.mutateConfirmed(state => ({ ...state }))
         await flush()
         expect(h.view.getById(TabType.AGENT, 'held'), 'idle tick').toBe(before)
 
         // Now move the OTHER tab, which swaps the whole placement array.
-        bridge.enqueue(newBatch([
-          setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'mover', 'tile-c'),
-        ]))
+        patchTab(harness, 'mover', { tileId: 'tile-c' })
         await flush()
         expect(h.view.getById(TabType.AGENT, 'mover')?.tileId, 'the move really landed').toBe('tile-c')
         expect(h.view.getById(TabType.AGENT, 'held'), 'the held tab is the same object').toBe(before)
@@ -790,10 +833,10 @@ describe('tabView', () => {
     // consumers subscribe to it through `assemble`, not through `placedTabs`.
     // The equality guard must not swallow a title arriving from a worker.
     it('propagates a metadata-only change', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         const h = createRoot((d) => {
           const { view, metadata } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
@@ -838,10 +881,10 @@ describe('tabView', () => {
 
     it('keeps a tab rendered when its sibling GRID is removed', () => {
       createRoot((dispose) => {
-        installTestBridge({ workspaceId: 'ws', rootTileId: 'root' })
+        installTestLayoutBridge({ workspaceId: 'ws', rootTileId: 'root' })
         const { view, layoutStore } = createTestTabStores('ws')
         const { left, right } = twoTiles(layoutStore)
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: left,
@@ -851,8 +894,8 @@ describe('tabView', () => {
 
         const { gridId } = layoutStore.makeGrid(right, 2, 2)
         // The structural close of a grid submits the ops that tombstone the grid and its cells.
-        const bridge = getCRDTBridge()!
-        bridge.enqueue(newBatch(buildCloseSubtreeOps(ctxFromBridge(bridge), bridge.speculativeState()!, gridId, { tombstoneRoot: true })))
+        const bridge = getLayoutBridge()!
+        bridge.enqueue(buildCloseTileCommand(bridge.speculativeState()!, gridId, { recursive: true }))
 
         expect(view.getById(TabType.AGENT, 'a1'), 'the tab is still alive').toBeDefined()
         const rendered = layoutStore.getAllTileIds().flatMap(id => view.forTile(id).map(t => t.id))
@@ -863,10 +906,10 @@ describe('tabView', () => {
 
     it('keeps a tab rendered when its sibling tile is closed', () => {
       createRoot((dispose) => {
-        installTestBridge({ workspaceId: 'ws', rootTileId: 'root' })
+        installTestLayoutBridge({ workspaceId: 'ws', rootTileId: 'root' })
         const { view, layoutStore } = createTestTabStores('ws')
         const { left, right } = twoTiles(layoutStore)
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: left,
@@ -888,13 +931,13 @@ describe('tabView', () => {
       // Two levels of single-child SPLIT: the alias chain has to resolve
       // transitively or the tab lands on an intermediate id nothing renders.
       createRoot((dispose) => {
-        installTestBridge({ workspaceId: 'ws', rootTileId: 'root' })
+        installTestLayoutBridge({ workspaceId: 'ws', rootTileId: 'root' })
         const { view, layoutStore } = createTestTabStores('ws')
         const outerRight = layoutStore.splitTile('root', 'horizontal')!
         const outerLeft = layoutStore.getAllTileIds().find(id => id !== outerRight)!
         const innerRight = layoutStore.splitTile(outerLeft, 'vertical')!
         const innerLeft = layoutStore.getAllTileIds().find(id => id !== outerRight && id !== innerRight)!
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: innerLeft,
@@ -934,10 +977,10 @@ describe('tabView', () => {
    */
   describe('deliberate projection drops are not held', () => {
     it('does not re-render a tab whose tile a peer tombstoned', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
@@ -945,14 +988,17 @@ describe('tabView', () => {
           })
           expect(view.all().map(t => t.id), 'resolves first, so it has a held placement').toEqual(['a1'])
 
-          // Tombstoning the tile leaves its node RECORD in place (a tombstone
-          // replaces the record rather than removing the key), so this client
-          // knows exactly what happened -- the chain is dead. The projection
-          // drops the tab deliberately, and the hold must not override it.
-          const bridge = getCRDTBridge()!
-          bridge.enqueue(newBatch([
-            tombstoneNode(ctxFromBridge(bridge), harness.rootTileId),
-          ]))
+          // Turning the root into a non-leaf drops the tab deliberately.
+          harness.mutateConfirmed(state => ({
+            ...state,
+            nodes: {
+              ...state.nodes,
+              [harness.rootTileId]: {
+                ...state.nodes[harness.rootTileId]!,
+                kind: NodeKind.SPLIT,
+              },
+            },
+          }))
 
           expect(view.all().map(t => t.id), 'the projection dropped it on purpose')
             .toEqual([])
@@ -990,7 +1036,7 @@ describe('tabView', () => {
     }
 
     it('re-assembles only the patched tab', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         const counting = countingMetadata()
         const h = createRoot((d) => {
           const { state, projection } = projectionMemo()
@@ -1001,7 +1047,7 @@ describe('tabView', () => {
             statuses: createTabStatusStore(),
           })
           for (const id of ['a1', 'a2', 'a3']) {
-            emitAddTab({
+            addTestTab({
               type: TabType.AGENT,
               id,
               tileId: harness.rootTileId,
@@ -1028,7 +1074,7 @@ describe('tabView', () => {
     })
 
     it('re-assembles nothing on a CRDT tick that moves no tab', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         const counting = countingMetadata()
         const h = createRoot((d) => {
           const { state, projection } = projectionMemo()
@@ -1039,7 +1085,7 @@ describe('tabView', () => {
             statuses: createTabStatusStore(),
           })
           for (const id of ['a1', 'a2', 'a3']) {
-            emitAddTab({
+            addTestTab({
               type: TabType.AGENT,
               id,
               tileId: harness.rootTileId,
@@ -1056,9 +1102,8 @@ describe('tabView', () => {
 
         // What a geometry-only drag frame plus its commit echo look like from
         // here: the version signal bumps, the projection does not move.
-        const bridge = getCRDTBridge()!
         for (let i = 0; i < 20; i++)
-          bridge.enqueue(newBatch([]))
+          harness.mutateConfirmed(state => ({ ...state }))
         await flush()
 
         expect(counting.reads, 'the join must not even look at metadata').toEqual([])
@@ -1067,7 +1112,7 @@ describe('tabView', () => {
     })
 
     it('re-assembles only the moved tab when one tab moves', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         seedWorkspace(harness, 'ws-other', 'other-root')
         const counting = countingMetadata()
         const h = createRoot((d) => {
@@ -1079,7 +1124,7 @@ describe('tabView', () => {
             statuses: createTabStatusStore(),
           })
           for (const id of ['a1', 'a2', 'a3']) {
-            emitAddTab({
+            addTestTab({
               type: TabType.AGENT,
               id,
               tileId: harness.rootTileId,
@@ -1095,10 +1140,7 @@ describe('tabView', () => {
         const before = h.view.getById(TabType.AGENT, 'a1')
         counting.reads.length = 0
 
-        const bridge = getCRDTBridge()!
-        bridge.enqueue(newBatch([
-          setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'a3', 'other-root'),
-        ]))
+        patchTab(harness, 'a3', { workspaceId: 'ws-other', tileId: 'other-root' })
         await flush()
 
         expect(h.view.getById(TabType.AGENT, 'a3')?.workspaceId).toBe('ws-other')
@@ -1111,7 +1153,7 @@ describe('tabView', () => {
     })
 
     it('releases a departed tab instead of leaking its assembled object', async () => {
-      await withTestBridge(async (harness) => {
+      await withTestLayoutBridge(async (harness) => {
         const counting = countingMetadata()
         const h = createRoot((d) => {
           const { state, projection } = projectionMemo()
@@ -1121,13 +1163,13 @@ describe('tabView', () => {
             metadata: counting.store,
             statuses: createTabStatusStore(),
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
             position: 'a',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a2',
             tileId: harness.rootTileId,
@@ -1140,10 +1182,7 @@ describe('tabView', () => {
         })
         await flush()
 
-        const bridge = getCRDTBridge()!
-        bridge.enqueue(newBatch([
-          tombstoneTab(ctxFromBridge(bridge), TabType.AGENT, 'a1'),
-        ]))
+        removeTab(harness, 'a1')
         await flush()
         expect(h.view.all().map(t => t.id)).toEqual(['a2'])
         counting.reads.length = 0
@@ -1192,7 +1231,7 @@ describe('tabView', () => {
         const tabs = {
           a1: {
             tabId: 'a1',
-            tileId: { value: 'tile' },
+            tileId: 'tile',
           },
         }
         const state = {
@@ -1202,7 +1241,7 @@ describe('tabView', () => {
             tabsReads++
             return tabs
           },
-        } as unknown as UserCrdtState
+        } as unknown as LayoutState
         const [version, bump] = createSignal(0)
         const view = createTabView({
           projection: () => proj,
@@ -1239,24 +1278,12 @@ describe('tabView', () => {
      * the tab from the UI until something unrelated moved.
      */
     it('starts holding a tab when its tile record is deleted, though the rows did not move', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view } = mountView()
-          const bridge = getCRDTBridge()!
           const tile = 'child-tile'
-          // Split the root by hand so the tab sits on a NON-root leaf: a
-          // workspace root cannot be tombstoned by an ordinary batch.
-          const ctx = ctxFromBridge(bridge)
-          bridge.enqueue(newBatch([
-            setNodeKind(ctx, harness.rootTileId, NodeKind.SPLIT),
-            setNodeKind(ctx, tile, NodeKind.LEAF),
-            setNodeParentId(ctx, tile, harness.rootTileId),
-            setNodePosition(ctx, tile, 'N'),
-            setNodeKind(ctx, 'sibling-tile', NodeKind.LEAF),
-            setNodeParentId(ctx, 'sibling-tile', harness.rootTileId),
-            setNodePosition(ctx, 'sibling-tile', 'V'),
-          ]))
-          emitAddTab({
+          splitTwoLeaves(harness, harness.rootTileId, tile, 'sibling-tile')
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: tile,
@@ -1264,22 +1291,20 @@ describe('tabView', () => {
           })
           expect(view.getById(TabType.AGENT, 'a1')?.tileId).toBe(tile)
 
-          // A peer tombstones the tile: the chain is dead, so the projection drops
-          // the tab on purpose and it must NOT be held.
-          bridge.enqueue(newBatch([
-            tombstoneNode(ctxFromBridge(bridge), tile),
-          ]))
+          // Detach `tile` from the live tree while keeping its node record so the
+          // projection drops the tab on purpose and it must NOT be held.
+          harness.mutateConfirmed(state => ({
+            ...state,
+            nodes: {
+              ...state.nodes,
+              [tile]: { ...state.nodes[tile]!, parentId: 'missing-parent' },
+            },
+          }))
           expect(view.getById(TabType.AGENT, 'a1'), 'dropped on purpose').toBeUndefined()
 
-          // Now the hub redacts the node out of this subscriber's set entirely.
-          // Driven through the real `consumeEntityRemoved` rather than by deleting
-          // the map slot: it also drops the pending ops naming that node, and
-          // without that the queued tombstone simply re-creates the record on the
-          // next `recomputeSpeculative`. `renderedTabs` does not change either
-          // way -- the tab was already gone from it.
-          harness.pending.consumeEntityRemoved(create(EntityRemovedSchema, {
-            entity: { case: 'nodeId', value: tile },
-          }))
+          // Now the hub removes the node out of this subscriber's set entirely.
+          // `renderedTabs` does not change either way -- the tab was already gone from it.
+          removeNode(harness, tile)
 
           const held = view.getById(TabType.AGENT, 'a1')
           expect(held, 'an unknown tile is the case the hold exists for').toBeDefined()
@@ -1301,22 +1326,13 @@ describe('tabView', () => {
      * several ticks stale, and in the general case a different workspace.
      */
     it('forgets the remembered placement once the tab moves to a tile it can see', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view } = mountView()
-          const bridge = getCRDTBridge()!
           const home = 'home-tile'
           const moved = 'moved-tile'
-          bridge.enqueue(newBatch([
-            setNodeKind(ctxFromBridge(bridge), harness.rootTileId, NodeKind.SPLIT),
-            setNodeKind(ctxFromBridge(bridge), home, NodeKind.LEAF),
-            setNodeParentId(ctxFromBridge(bridge), home, harness.rootTileId),
-            setNodePosition(ctxFromBridge(bridge), home, 'N'),
-            setNodeKind(ctxFromBridge(bridge), moved, NodeKind.LEAF),
-            setNodeParentId(ctxFromBridge(bridge), moved, harness.rootTileId),
-            setNodePosition(ctxFromBridge(bridge), moved, 'V'),
-          ]))
-          emitAddTab({
+          splitTwoLeaves(harness, harness.rootTileId, home, moved)
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: home,
@@ -1325,22 +1341,37 @@ describe('tabView', () => {
           expect(view.getById(TabType.AGENT, 'a1')?.tileId, 'resolved on its home tile').toBe(home)
 
           // The tab moves to `moved`, and `moved` becomes a SPLIT in the same
-          // batch -- a live node that does not own tabs, so the projection drops
+          // update -- a live node that does not own tabs, so the projection drops
           // the tab deliberately.
-          bridge.enqueue(newBatch([
-            setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'a1', moved),
-            setNodeKind(ctxFromBridge(bridge), moved, NodeKind.SPLIT),
-            setNodeKind(ctxFromBridge(bridge), 'grandchild', NodeKind.LEAF),
-            setNodeParentId(ctxFromBridge(bridge), 'grandchild', moved),
-            setNodePosition(ctxFromBridge(bridge), 'grandchild', 'N'),
-          ]))
+          harness.mutateConfirmed(state => ({
+            ...state,
+            tabs: {
+              ...state.tabs,
+              a1: { ...state.tabs.a1!, tileId: moved },
+            },
+            nodes: {
+              ...state.nodes,
+              [moved]: { ...state.nodes[moved]!, kind: NodeKind.SPLIT },
+              grandchild: {
+                nodeId: 'grandchild',
+                workspaceId: harness.workspaceId,
+                parentId: moved,
+                kind: NodeKind.LEAF,
+                direction: 0,
+                ratios: [],
+                gridRows: 0,
+                gridCols: 0,
+                rowRatios: [],
+                colRatios: [],
+                position: 'N',
+              },
+            },
+          }))
           expect(view.getById(TabType.AGENT, 'a1'), 'a live non-leaf owns no tabs').toBeUndefined()
 
-          // Now the hub redacts `moved` entirely. Its tile id names nothing this
+          // Now the hub removes `moved` entirely. Its tile id names nothing this
           // client knows -- the shape that normally triggers the hold.
-          harness.pending.consumeEntityRemoved(create(EntityRemovedSchema, {
-            entity: { case: 'nodeId', value: moved },
-          }))
+          removeNode(harness, moved)
 
           expect(
             view.getById(TabType.AGENT, 'a1'),
@@ -1352,27 +1383,22 @@ describe('tabView', () => {
     })
 
     it('keeps applying register writes to a tab that is still held', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view } = mountView()
-          const bridge = getCRDTBridge()!
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
             position: 'M',
             workerId: 'wkr-1',
           })
-          bridge.enqueue(newBatch([
-            setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'a1', 'not-yet'),
-          ]))
+          patchTab(harness, 'a1', { tileId: 'not-yet' })
           expect(view.getById(TabType.AGENT, 'a1')?.workerId).toBe('wkr-1')
 
           // The short-circuit must stay OFF while a hold is in flight, or this
           // write never reaches the view.
-          bridge.enqueue(newBatch([
-            setTabWorkerId(ctxFromBridge(bridge), TabType.AGENT, 'a1', 'wkr-2'),
-          ]))
+          patchTab(harness, 'a1', { workerId: 'wkr-2' })
           expect(view.getById(TabType.AGENT, 'a1')?.workerId).toBe('wkr-2')
           dispose()
         })
@@ -1380,50 +1406,46 @@ describe('tabView', () => {
     })
 
     it('updates both lineage registers on held rows and preserves their identity on unrelated writes', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view } = mountView()
-          const bridge = getCRDTBridge()!
-          const context = ctxFromBridge(bridge)
-          const consumeCanonical = (ops: CrdtOp[]) => {
-            for (const op of ops)
-              op.canonicalHlc = op.clientHlc
-            harness.pending.consumeRemote(newBatch(ops))
-          }
-          consumeCanonical(['parent', 'child', 'native'].map(id =>
-            setTabTileId(context, TabType.AGENT, id, harness.rootTileId),
-          ))
-          const nativeRoot = (value: string) => create(CrdtOpSchema, {
-            ...setTabParent(context, TabType.AGENT, 'native', value),
-            body: {
-              case: 'setTabRegister',
-              value: create(SetTabRegisterOpSchema, {
-                tab: { tabType: TabType.AGENT, tabId: 'native' },
-                field: { case: 'nativeRootAgentId', value },
-              }),
-            },
+          addTestTab({
+            type: TabType.AGENT,
+            id: 'parent',
+            tileId: harness.rootTileId,
+            position: 'a',
           })
-          consumeCanonical([
-            setTabParent(context, TabType.AGENT, 'child', 'parent'),
-            nativeRoot('parent'),
-          ])
+          addTestTab({
+            type: TabType.AGENT,
+            id: 'child',
+            tileId: harness.rootTileId,
+            position: 'b',
+            parentTabId: 'parent',
+          })
+          addTestTab({
+            type: TabType.AGENT,
+            id: 'native',
+            tileId: harness.rootTileId,
+            position: 'c',
+            nativeRootAgentId: 'parent',
+          })
           expect(view.getAgentTab('child')?.parentTabId).toBe('parent')
           expect(view.getAgentTab('native')?.nativeRootAgentId).toBe('parent')
 
-          // The Hub can supply the tab's registers before this view has its destination tile.
-          consumeCanonical([
-            setTabTileId(context, TabType.AGENT, 'child', 'not-yet'),
-            setTabTileId(context, TabType.AGENT, 'native', 'not-yet'),
-            setTabParent(context, TabType.AGENT, 'child', ''),
-            nativeRoot('next-native-root'),
-          ])
+          // The Hub can supply the tab's fields before this view has its destination tile.
+          harness.mutateConfirmed(state => ({
+            ...state,
+            tabs: {
+              ...state.tabs,
+              child: { ...state.tabs.child!, tileId: 'not-yet', parentTabId: '' },
+              native: { ...state.tabs.native!, tileId: 'not-yet', nativeRootAgentId: 'next-native-root' },
+            },
+          }))
           const heldChild = view.getAgentTab('child')
           const heldNative = view.getAgentTab('native')
           expect(heldChild).toMatchObject({ parentTabId: '', tileId: harness.rootTileId })
-          expect(heldNative).toMatchObject({ nativeRootAgentId: 'next-native-root', tileId: harness.rootTileId })
-          consumeCanonical([
-            setTabWorkerId(context, TabType.AGENT, 'parent', 'wkr-2'),
-          ])
+          expect(heldNative).toMatchObject({ parentTabId: undefined, nativeRootAgentId: 'next-native-root', tileId: harness.rootTileId })
+          patchTab(harness, 'parent', { workerId: 'wkr-2' })
           expect(view.getAgentTab('child')).toBe(heldChild)
           expect(view.getAgentTab('native')).toBe(heldNative)
           dispose()
@@ -1432,17 +1454,16 @@ describe('tabView', () => {
     })
 
     it('forgets a held tab whose record is redacted out of the subscriber set', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view } = mountView()
-          const bridge = getCRDTBridge()!
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
             position: 'M',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a2',
             tileId: harness.rootTileId,
@@ -1451,17 +1472,10 @@ describe('tabView', () => {
 
           // a1 stops resolving and is held; `renderedTabs` now holds a2 alone and
           // stays that way, so every later tick runs the scoped candidate walk.
-          bridge.enqueue(newBatch([
-            setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'a1', 'not-yet'),
-          ]))
+          patchTab(harness, 'a1', { tileId: 'not-yet' })
           expect(view.getById(TabType.AGENT, 'a1'), 'held').toBeDefined()
 
-          harness.pending.consumeEntityRemoved(create(EntityRemovedSchema, {
-            entity: {
-              case: 'tab',
-              value: { tabType: TabType.AGENT, tabId: 'a1' },
-            },
-          }))
+          removeTab(harness, 'a1')
           expect(view.getById(TabType.AGENT, 'a1'), 'gone from the CRDT, gone from the view').toBeUndefined()
           expect(view.all().map(t => t.id), 'and the rest are untouched').toEqual(['a2'])
           dispose()
@@ -1485,7 +1499,7 @@ describe('tabView', () => {
      * So an `ownKeys` trap counts exactly the full walks.
      */
     it('re-checks only the held tab on later ticks, not every tab in the account', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const metadata = createTabMetadataStore()
           const { state, projection } = projectionMemo()
@@ -1500,7 +1514,7 @@ describe('tabView', () => {
                 return Reflect.ownKeys(t)
               },
             })
-            return { ...s, tabs } as UserCrdtState
+            return { ...s, tabs } as LayoutState
           }
           const view = createTabView({
             projection,
@@ -1508,9 +1522,8 @@ describe('tabView', () => {
             metadata,
             statuses: createTabStatusStore(),
           })
-          const bridge = getCRDTBridge()!
           for (const id of ['a1', 'a2', 'a3']) {
-            emitAddTab({
+            addTestTab({
               type: TabType.AGENT,
               id,
               tileId: harness.rootTileId,
@@ -1519,24 +1532,20 @@ describe('tabView', () => {
           }
 
           // Enter the hold. This tick legitimately rescans: the rows moved.
-          bridge.enqueue(newBatch([
-            setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'a1', 'not-yet'),
-          ]))
+          patchTab(harness, 'a1', { tileId: 'not-yet' })
           expect(view.getById(TabType.AGENT, 'a1'), 'held').toBeDefined()
           scans.count = 0
 
           // Twenty geometry-only frames with the hold still in flight.
           for (let i = 0; i < 20; i++) {
-            bridge.enqueue(newBatch([]))
+            harness.mutateConfirmed(st => ({ ...st }))
             void view.all()
           }
           expect(scans.count, 'no tick rescans the account').toBe(0)
           expect(view.getById(TabType.AGENT, 'a1')?.tileId, 'and the tab is still held').toBe(harness.rootTileId)
 
           // The scoped walk still has to SEE writes to the held tab.
-          bridge.enqueue(newBatch([
-            setTabWorkerId(ctxFromBridge(bridge), TabType.AGENT, 'a1', 'wkr-9'),
-          ]))
+          patchTab(harness, 'a1', { workerId: 'wkr-9' })
           expect(view.getById(TabType.AGENT, 'a1')?.workerId).toBe('wkr-9')
           dispose()
         })
@@ -1546,10 +1555,10 @@ describe('tabView', () => {
 
   describe('transiently unresolvable tabs', () => {
     it('holds an unresolvable tab at its last known placement, and the sweep spares it', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view, metadata } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
@@ -1563,10 +1572,7 @@ describe('tabView', () => {
 
           // Point the tab at a tile that does not exist: unresolvable, but the
           // TabRecord is untombstoned and the tab is still the user's.
-          const bridge = getCRDTBridge()!
-          bridge.enqueue(newBatch([
-            setTabTileId(ctxFromBridge(bridge), TabType.AGENT, 'a1', 'not-a-real-tile'),
-          ]))
+          patchTab(harness, 'a1', { tileId: 'not-a-real-tile' })
 
           // The JOIN is what is under test: the tab must still be visible, held
           // at the placement it last resolved to, rather than vanishing for the
@@ -1578,8 +1584,8 @@ describe('tabView', () => {
 
           // And the metadata sweep, keyed on the raw record set, spares it: the
           // tab is still LIVE, so nothing retires its row.
-          const state = harness.pending.state.speculativeState
-          expect(hlcIsZero(state.tabs.a1?.tombstoneAt), 'not tombstoned').toBe(true)
+          const state = harness.speculativeState
+          expect(state.tabs.a1, 'still live').toBeDefined()
           expect(liveTabIds(state).has('a1'), 'an unresolvable tab is still live').toBe(true)
           // The sweep's real question, transcribed: retire every row the CRDT
           // has no live record for. Passing an EMPTY set instead would assert
@@ -1607,10 +1613,10 @@ describe('tabView', () => {
    */
   it('does not re-run the join when only lastOffset changes', async () => {
     const flush = () => new Promise<void>(queueMicrotask)
-    await withTestBridge(async (harness) => {
+    await withTestLayoutBridge(async (harness) => {
       const ctx = createRoot((d) => {
         const { view, metadata } = mountView()
-        emitAddTab({
+        addTestTab({
           type: TabType.TERMINAL,
           id: 't1',
           tileId: harness.rootTileId,
@@ -1644,22 +1650,22 @@ describe('tabView', () => {
   })
 
   it('orders tabs within a tile by position', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view } = mountView()
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'c',
           tileId: harness.rootTileId,
           position: 'z',
         })
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a',
           tileId: harness.rootTileId,
           position: 'a',
         })
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'b',
           tileId: harness.rootTileId,
@@ -1687,17 +1693,17 @@ describe('tabView', () => {
       expect('Zx7QpLm'.localeCompare('ax7QpLm'), 'precondition: collation disagrees').toBe(1)
       expect('Zx7QpLm' < 'ax7QpLm', 'precondition: code point disagrees').toBe(true)
 
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view } = mountView()
           // Identical positions force the id tie-break to decide the order.
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'ax7QpLm',
             tileId: harness.rootTileId,
             position: 'n',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'Zx7QpLm',
             tileId: harness.rootTileId,
@@ -1728,28 +1734,28 @@ describe('tabView', () => {
    */
   describe('narrowed lookups', () => {
     it('resolves each kind and rejects an id of another kind', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view, metadata } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'a1',
             tileId: harness.rootTileId,
             position: 'a',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.TERMINAL,
             id: 't1',
             tileId: harness.rootTileId,
             position: 'b',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.FILE,
             id: 'f1',
             tileId: harness.rootTileId,
             position: 'c',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.ARTIFACTS,
             id: 'lib1',
             tileId: harness.rootTileId,
@@ -1758,13 +1764,13 @@ describe('tabView', () => {
           // Even when git metadata is patched onto an ARTIFACTS tab id, the
           // assembled ArtifactsTab must never expose gitToplevel.
           metadata.patch('lib1', { gitToplevel: '/repo' })
-          emitAddTab({
+          addTestTab({
             type: TabType.IMAGE,
             id: 'i1',
             tileId: harness.rootTileId,
             position: 'e',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.BROWSER,
             id: 'b1',
             tileId: harness.rootTileId,
@@ -1794,10 +1800,10 @@ describe('tabView', () => {
     })
 
     it('projects checkoutRoot onto BrowserTab gitToplevel with fallback to gitToplevel', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view, metadata } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.BROWSER,
             id: 'b-checkout',
             tileId: harness.rootTileId,
@@ -1810,7 +1816,7 @@ describe('tabView', () => {
           })
           expect(view.getBrowserTab('b-checkout')?.gitToplevel).toBe('/repo')
 
-          emitAddTab({
+          addTestTab({
             type: TabType.BROWSER,
             id: 'b-base',
             tileId: harness.rootTileId,
@@ -1827,7 +1833,7 @@ describe('tabView', () => {
     })
 
     it('returns undefined for an id nothing has ever used', () => {
-      withTestBridge(() => {
+      withTestLayoutBridge(() => {
         createRoot((dispose) => {
           const { view } = mountView()
           expect(view.getFileTab('ghost')).toBeUndefined()
@@ -1839,17 +1845,17 @@ describe('tabView', () => {
 
   describe('viewer metadata and attention projection', () => {
     it('strips workingDir and gitToplevel from IMAGE tabs and projects artifactOriginAgentId on ARTIFACT tabs', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view, metadata } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.IMAGE,
             id: 'img-1',
             tileId: harness.rootTileId,
             position: 'a',
             workerId: 'wkr-1',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.ARTIFACT,
             id: 'art-1',
             tileId: harness.rootTileId,
@@ -1878,52 +1884,48 @@ describe('tabView', () => {
     })
 
     it('suppresses Tier-3 completed and activity attentionEvents and dots on child tabs while preserving error and exit events', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
           const { view, metadata } = mountView()
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'root-a',
             tileId: harness.rootTileId,
             position: 'a',
             workerId: 'wkr-1',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'child-done',
             tileId: harness.rootTileId,
             position: 'b',
             workerId: 'wkr-1',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'child-err',
             tileId: harness.rootTileId,
             position: 'c',
             workerId: 'wkr-1',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.TERMINAL,
             id: 'child-term-bell',
             tileId: harness.rootTileId,
             position: 'd',
             workerId: 'wkr-1',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.TERMINAL,
             id: 'child-term-exit',
             tileId: harness.rootTileId,
             position: 'e',
             workerId: 'wkr-1',
           })
-          const bridge = getCRDTBridge()!
-          const ctx = ctxFromBridge(bridge)
-          bridge.enqueue(newBatch([
-            setTabParent(ctx, TabType.AGENT, 'child-done', 'root-a'),
-            setTabParent(ctx, TabType.AGENT, 'child-err', 'root-a'),
-            setTabParent(ctx, TabType.TERMINAL, 'child-term-bell', 'root-a'),
-            setTabParent(ctx, TabType.TERMINAL, 'child-term-exit', 'root-a'),
-          ]))
+          patchTab(harness, 'child-done', { parentTabId: 'root-a' })
+          patchTab(harness, 'child-err', { parentTabId: 'root-a' })
+          patchTab(harness, 'child-term-bell', { parentTabId: 'root-a' })
+          patchTab(harness, 'child-term-exit', { parentTabId: 'root-a' })
           metadata.patch('root-a', {
             attentionEvent: { kind: 'completed', at: 10 },
           })
@@ -1959,10 +1961,10 @@ describe('tabView', () => {
   it('exposes cachedTitle on unhydrated and empty-hydrated tabs while tabDisplayLabel prefers live titles', () => {
     setStorageAccountForTests('user-tabview-cache')
     localStorageSet(KEY_TAB_TITLES, { 't-cached': 'Cached Shell' })
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view, metadata } = mountView()
-        emitAddTab({
+        addTestTab({
           type: TabType.TERMINAL,
           id: 't-cached',
           tileId: harness.rootTileId,
@@ -1984,10 +1986,10 @@ describe('tabView', () => {
   })
 
   it('projects shell onto assembled terminal tabs', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { view, metadata } = mountView()
-        emitAddTab({
+        addTestTab({
           type: TabType.TERMINAL,
           id: 't-shell',
           tileId: harness.rootTileId,
@@ -1996,6 +1998,71 @@ describe('tabView', () => {
         })
         metadata.patch('t-shell', { shell: '/bin/zsh' })
         expect(view.getTerminalTab('t-shell')?.shell).toBe('/bin/zsh')
+        dispose()
+      })
+    })
+  })
+
+  it('projects synced Worker tab_attention fields, hides hasNotification at 0 ms via pendingAckSeq, and suppresses child Tier-3 dots', () => {
+    withTestLayoutBridge((harness) => {
+      createRoot((dispose) => {
+        const metadata = createTabMetadataStore()
+        const { state, projection } = projectionMemo()
+        const [pendingAck, setPendingAck] = createSignal(0)
+        const view = createTabView({
+          projection,
+          state,
+          metadata,
+          statuses: createTabStatusStore(),
+          pendingAckSeq: (_workerId, _tabType, tabId) => (tabId === 'root-att'
+            ? pendingAck()
+            : 0),
+        })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'root-att',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'wkr-1',
+        })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'child-att',
+          tileId: harness.rootTileId,
+          position: 'b',
+          workerId: 'wkr-1',
+        })
+        patchTab(harness, 'child-att', { parentTabId: 'root-att' })
+
+        metadata.applyTabAttentionState('wkr-1', create(TabAttentionStateSchema, {
+          tab: { tabType: TabType.AGENT, tabId: 'root-att' },
+          attentionSeq: 3n,
+          ackSeq: 1n,
+          kind: TabAttentionKind.COMPLETED,
+          occurredAtMs: 5000n,
+        }))
+        metadata.applyTabAttentionState('wkr-1', create(TabAttentionStateSchema, {
+          tab: { tabType: TabType.AGENT, tabId: 'child-att' },
+          attentionSeq: 2n,
+          ackSeq: 0n,
+          kind: TabAttentionKind.COMPLETED,
+          occurredAtMs: 5000n,
+        }))
+
+        const root = view.getAgentTab('root-att')!
+        expect(root.attentionSeq).toBe(3n)
+        expect(root.ackSeq).toBe(1n)
+        expect(root.attentionKind).toBe(TabAttentionKind.COMPLETED)
+        expect(root.attentionOccurredAtMs).toBe(5000n)
+        expect(root.hasNotification).toBe(true)
+
+        // Child Tier-3 COMPLETED stays suppressed for dot badges.
+        expect(view.getAgentTab('child-att')?.hasNotification).toBe(false)
+
+        // Optimistic pendingAckSeq hides notification at 0 ms before ackSeq catches up.
+        setPendingAck(3)
+        expect(view.getAgentTab('root-att')?.hasNotification).toBe(false)
+
         dispose()
       })
     })

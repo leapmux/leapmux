@@ -158,10 +158,10 @@ func (s *replaySink) alive() bool {
 	return dead == nil && (s.current == nil || s.current())
 }
 
-// WatchEvents opens a long-lived bidirectional subscription. The opening
-// InnerRpcRequest carries the first WatchEventsRequest; every revision after
-// that rides an InnerStreamRequest on the SAME stream. Catch-up replay runs
-// only for entities that transition into WATCH_MODE_FULL.
+// WatchEvents opens a long-lived bidirectional FULL content subscription. The
+// opening InnerRpcRequest carries the first WatchEventsRequest; every revision
+// after that rides an InnerStreamRequest on the SAME stream. Catch-up replay
+// runs when an entity enters the subscription or starts a new replay_id.
 //
 // The session derives from the dispatcher context and runs inside its handler.
 // Dispatcher shutdown therefore joins replay, final frames, and stream release.

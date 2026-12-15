@@ -65,7 +65,7 @@ type Client struct {
 	// WorkerTabInventory. The reply is deliberately empty: it only signals that
 	// the Hub finished its side. Wired by bootstrap.Wire to trigger an immediate
 	// orphan-reconciler pass so reconnects converge worker state with the Hub's
-	// CRDT-derived `workspace_tab_owned` view without waiting for the periodic
+	// authoritative `layout_tabs` table without waiting for the periodic
 	// interval.
 	OnTabSyncResponse func(*leapmuxv1.WorkerTabInventoryResponse)
 

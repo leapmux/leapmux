@@ -772,6 +772,51 @@ var (
 			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
 		})
 
+	KeyExpandAgentThoughts = settings.NewKey[bool](contracts.SettingKeyExpandAgentThoughts).
+				WithDefault(contracts.SettingExpandAgentThoughtsDefault).
+				WithUI(settings.UIMeta{
+			Category: "chat",
+			Title:    "Expand agent thoughts",
+			Summary:  "start thinking and reasoning bubbles expanded",
+			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
+		})
+
+	KeyShowHiddenMessages = settings.NewKey[bool](contracts.SettingKeyShowHiddenMessages).
+				WithDefault(contracts.SettingShowHiddenMessagesDefault).
+				WithUI(settings.UIMeta{
+			Category: "chat",
+			Title:    "Show hidden messages",
+			Summary:  "render messages the UI normally folds away",
+			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
+		})
+
+	KeySteerOnSend = settings.NewKey[bool](contracts.SettingKeySteerOnSend).
+			WithDefault(contracts.SettingSteerOnSendDefault).
+			WithUI(settings.UIMeta{
+			Category: "chat",
+			Title:    "Send and steer",
+			Summary:  "steer the message into a running turn when sending",
+			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
+		})
+
+	KeyShowComposerStatusBar = settings.NewKey[bool](contracts.SettingKeyShowComposerStatusBar).
+					WithDefault(contracts.SettingShowComposerStatusBarDefault).
+					WithUI(settings.UIMeta{
+			Category: "chat",
+			Title:    "Composer status bar",
+			Summary:  "show branch, model, and effort chips beneath the message input",
+			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
+		})
+
+	KeyDirectoryPickerShowHidden = settings.NewKey[bool](contracts.SettingKeyDirectoryPickerShowHidden).
+					WithDefault(contracts.SettingDirectoryPickerShowHiddenDefault).
+					WithUI(settings.UIMeta{
+			Category: "files",
+			Title:    "Hidden files in directory picker",
+			Summary:  "show dotfiles in the working-directory picker",
+			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
+		})
+
 	KeyKeybindings = settings.NewKey[[]KeybindingOverride](contracts.SettingKeyKeybindings).
 			WithDefault([]KeybindingOverride{}).
 			WithValidate(validateKeybindings).
@@ -808,6 +853,11 @@ func descriptors() []settings.Descriptor {
 		KeyStartOnLogin,
 		KeyStartMinimized,
 		KeyDebugLogging,
+		KeyExpandAgentThoughts,
+		KeyShowHiddenMessages,
+		KeySteerOnSend,
+		KeyShowComposerStatusBar,
+		KeyDirectoryPickerShowHidden,
 		KeyKeybindings,
 	}
 }

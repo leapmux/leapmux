@@ -32,11 +32,12 @@ import (
 // worker's owner, dispatched the way a frontend opens it, so the events pass
 // the visibility filter and the bootstrap that production runs.
 type privateEventLog struct {
-	writer *testResponseWriter
+	writer    *testResponseWriter
+	liveStart int
 }
 
-// watchPrivateEvents subscribes as user-1 and returns once the bus holds the
-// subscriber, so an event published after it returns is never lost.
+// watchPrivateEvents subscribes as user-1 and waits until BootstrapComplete
+// arrives, so bootstrap frames do not mix with live events returned by events().
 func watchPrivateEvents(t *testing.T, svc *Service, d testRPCDispatcher) *privateEventLog {
 	t.Helper()
 	w := newTestWriter()
@@ -51,30 +52,41 @@ func watchPrivateEvents(t *testing.T, svc *Service, d testRPCDispatcher) *privat
 		svc.PrivateEvents.Stop()
 		<-done
 	})
+	liveStart := -1
 	require.Eventually(t, func() bool {
-		svc.PrivateEvents.mu.RLock()
-		defer svc.PrivateEvents.mu.RUnlock()
-		return len(svc.PrivateEvents.subscribers["user-1"]) == 1
-	}, 30*time.Second, 5*time.Millisecond, "the subscription must register")
-	return &privateEventLog{writer: w}
+		frames := decodePrivateFrames(t, w)
+		for i, evt := range frames {
+			if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+				liveStart = i + 1
+				return true
+			}
+		}
+		return false
+	}, 30*time.Second, 5*time.Millisecond, "the subscription must finish bootstrap")
+	return &privateEventLog{writer: w, liveStart: liveStart}
 }
 
-// events decodes every event that the subscription received so far.
+// bootstrapEvents returns every bootstrap event received before BootstrapComplete.
+func (l *privateEventLog) bootstrapEvents(t *testing.T) []*leapmuxv1.WorkerPrivateEvent {
+	t.Helper()
+	all := decodePrivateFrames(t, l.writer)
+	if l.liveStart <= 1 || len(all) < l.liveStart-1 {
+		return nil
+	}
+	return all[:l.liveStart-1]
+}
+
+// events decodes every live event that the subscription received after BootstrapComplete.
 func (l *privateEventLog) events(t *testing.T) []*leapmuxv1.WorkerPrivateEvent {
 	t.Helper()
-	var out []*leapmuxv1.WorkerPrivateEvent
-	for _, frame := range l.writer.streamsSnapshot() {
-		if len(frame.GetPayload()) == 0 {
-			continue
-		}
-		var evt leapmuxv1.WorkerPrivateEvent
-		require.NoError(t, proto.Unmarshal(frame.GetPayload(), &evt))
-		out = append(out, &evt)
+	all := decodePrivateFrames(t, l.writer)
+	if len(all) <= l.liveStart {
+		return nil
 	}
-	return out
+	return all[l.liveStart:]
 }
 
-// waitFor returns the events once the subscription received n of them.
+// waitFor returns the live events once the subscription received n of them.
 func (l *privateEventLog) waitFor(t *testing.T, n int) []*leapmuxv1.WorkerPrivateEvent {
 	t.Helper()
 	require.Eventually(t, func() bool { return len(l.events(t)) >= n }, 30*time.Second, 5*time.Millisecond,
@@ -82,7 +94,7 @@ func (l *privateEventLog) waitFor(t *testing.T, n int) []*leapmuxv1.WorkerPrivat
 	return l.events(t)
 }
 
-// waitForSentinel publishes a reveal of sentinelTabID and returns every event
+// waitForSentinel publishes a reveal of sentinelTabID and returns every live event
 // before it, once it arrived. The bus keeps the order of one subscriber, so
 // this proves that nothing else was published before the sentinel.
 func (l *privateEventLog) waitForSentinel(t *testing.T, svc *Service) []*leapmuxv1.WorkerPrivateEvent {
@@ -92,7 +104,7 @@ func (l *privateEventLog) waitForSentinel(t *testing.T, svc *Service) []*leapmux
 	var events []*leapmuxv1.WorkerPrivateEvent
 	require.Eventually(t, func() bool {
 		events = l.events(t)
-		return len(events) > 0 && events[len(events)-1].GetTabRevealCommand().GetTabId() == sentinelTabID
+		return len(events) > 0 && events[len(events)-1].GetCommand().GetTabRevealCommand().GetTabId() == sentinelTabID
 	}, 30*time.Second, 5*time.Millisecond, "the sentinel must arrive")
 	return events[:len(events)-1]
 }
@@ -167,7 +179,7 @@ func TestNotify_ShowsTheNotificationWithTheCallersTab(t *testing.T) {
 
 	events := log.waitFor(t, 1)
 	require.Len(t, events, 1)
-	got := events[0].GetUserNotification()
+	got := events[0].GetCommand().GetUserNotification()
 	require.NotNil(t, got)
 	assert.Equal(t, "Build finished", got.GetTitle())
 	assert.Equal(t, "All 42 tests passed", got.GetBody())
@@ -202,6 +214,7 @@ func TestNotify_TargetedRecordsFollowTheTabReadScope(t *testing.T) {
 	agentNotice := decodeResponse(t, notify("agent-1", leapmuxv1.TabType_TAB_TYPE_AGENT), &leapmuxv1.NotifyResponse{})
 	terminalNotice := decodeResponse(t, notify("term-1", leapmuxv1.TabType_TAB_TYPE_TERMINAL), &leapmuxv1.NotifyResponse{})
 	require.NotEqual(t, agentNotice.GetId(), terminalNotice.GetId())
+	log.waitFor(t, 2)
 
 	list := func() []*leapmuxv1.UserNotification {
 		w := newTestWriter()
@@ -227,7 +240,7 @@ func TestNotify_TargetedRecordsFollowTheTabReadScope(t *testing.T) {
 	assert.Empty(t, list())
 	events := log.waitForSentinel(t, svc)
 	require.Len(t, events, 3)
-	clear := events[2].GetUserNotificationCleared()
+	clear := events[2].GetStateUpdate().GetUserNotificationCleared()
 	require.NotNil(t, clear)
 	assert.Equal(t, agentNotice.GetId(), clear.GetId())
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, clear.GetDestination().GetTab().GetTabType())
@@ -269,7 +282,7 @@ func TestNotify_StampsNoTabForACallerInNoTab(t *testing.T) {
 	dispatch(d, leapmuxv1connect.WorkerPrivateServiceNotifyProcedure, &leapmuxv1.NotifyRequest{Title: "Deploy started"}, w)
 	requireOK(t, w)
 
-	got := log.waitFor(t, 1)[0].GetUserNotification()
+	got := log.waitFor(t, 1)[0].GetCommand().GetUserNotification()
 	assert.Equal(t, "Deploy started", got.GetTitle())
 	assert.Empty(t, got.GetBody())
 	assert.Empty(t, got.GetSourceTabId())
@@ -313,7 +326,7 @@ func TestNotify_AcceptsATitleAndABodyOfExactlyTheLimit(t *testing.T) {
 	dispatch(d, leapmuxv1connect.WorkerPrivateServiceNotifyProcedure, &leapmuxv1.NotifyRequest{Title: title, Body: body}, w)
 	requireOK(t, w)
 
-	got := log.waitFor(t, 1)[0].GetUserNotification()
+	got := log.waitFor(t, 1)[0].GetCommand().GetUserNotification()
 	assert.Equal(t, title, got.GetTitle())
 	assert.Equal(t, body, got.GetBody())
 }
@@ -331,7 +344,7 @@ func TestNotify_MeasuresTheLimitsAfterTheTrim(t *testing.T) {
 	dispatch(d, leapmuxv1connect.WorkerPrivateServiceNotifyProcedure, &leapmuxv1.NotifyRequest{Title: "  " + title + "\n", Body: "\n" + body + " \n"}, w)
 	requireOK(t, w)
 
-	got := log.waitFor(t, 1)[0].GetUserNotification()
+	got := log.waitFor(t, 1)[0].GetCommand().GetUserNotification()
 	assert.Equal(t, title, got.GetTitle())
 	assert.Equal(t, body, got.GetBody())
 }
@@ -345,17 +358,21 @@ func TestNotify_ReachesOnlyTheCallersSubscribers(t *testing.T) {
 	mine := watchPrivateEvents(t, svc, d)
 
 	others := make(chan *leapmuxv1.WorkerPrivateEvent, 4)
-	registered := make(chan struct{})
+	bootstrapped := make(chan struct{})
+	var bootOnce sync.Once
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-2"), nil,
-			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-				close(registered)
-				return nil
+		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-2"), PrivateSubscribeOptions{},
+			func(context.Context, userid.UserID) PrivateSnapshotResult {
+				return PrivateSnapshotResult{}
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					bootOnce.Do(func() { close(bootstrapped) })
+					return nil
+				}
 				others <- evt
 				return nil
 			})
@@ -364,16 +381,16 @@ func TestNotify_ReachesOnlyTheCallersSubscribers(t *testing.T) {
 		cancel()
 		<-done
 	})
-	<-registered
+	<-bootstrapped
 
 	dispatch(d, leapmuxv1connect.WorkerPrivateServiceNotifyProcedure, &leapmuxv1.NotifyRequest{Title: "Mine"}, w)
 	requireOK(t, w)
-	assert.Equal(t, "Mine", mine.waitFor(t, 1)[0].GetUserNotification().GetTitle())
+	assert.Equal(t, "Mine", mine.waitFor(t, 1)[0].GetCommand().GetUserNotification().GetTitle())
 
 	svc.PrivateEvents.PublishTabRevealCommand(userid.MustNew("user-2"), leapmuxv1.TabType_TAB_TYPE_AGENT, "sentinel")
 	select {
 	case evt := <-others:
-		assert.Equal(t, "sentinel", evt.GetTabRevealCommand().GetTabId(),
+		assert.Equal(t, "sentinel", evt.GetCommand().GetTabRevealCommand().GetTabId(),
 			"the other user's first event is the sentinel, so the notification never reached them")
 	case <-time.After(30 * time.Second):
 		t.Fatal("the other user's sentinel never arrived")
@@ -402,7 +419,7 @@ func TestRevealTab_RevealsEachKindOfHostedTab(t *testing.T) {
 	}
 	var revealed []reveal
 	for _, evt := range log.waitForSentinel(t, svc) {
-		if got := evt.GetTabRevealCommand(); got != nil {
+		if got := evt.GetCommand().GetTabRevealCommand(); got != nil {
 			revealed = append(revealed, reveal{got.GetTabId(), got.GetTabType()})
 		}
 	}
@@ -464,17 +481,21 @@ func TestSetTabStatus_SetsAndClearsTheStatus(t *testing.T) {
 	assert.Equal(t, leapmuxv1.TabStatusTone_TAB_STATUS_TONE_WARNING, stored.GetTone())
 	assert.True(t, proto.Equal(stored, setAnswer.GetStatus()), "the response states the stored status")
 
+	// Wait for the set update before clearing so coalescing does not fold them together.
+	setEvents := log.waitFor(t, 1)
+	require.Len(t, setEvents, 1)
+	set := setEvents[0].GetStateUpdate().GetTabStatusChanged()
+	assert.Equal(t, "agent-1", set.GetTabId())
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, set.GetTabType(), "the event states the kind of the tab")
+	assert.True(t, proto.Equal(stored, set.GetStatus()), "the event carries the stored status")
+
 	clearAnswer := decodeResponse(t, setTabStatus(d, "agent-1", nil), &leapmuxv1.SetTabStatusResponse{})
 	assert.Nil(t, svc.TabStatuses.get(key))
 	assert.Nil(t, clearAnswer.GetStatus(), "the response of a clear states no status")
 
 	events := log.waitFor(t, 2)
 	require.Len(t, events, 2)
-	set := events[0].GetTabStatusChanged()
-	assert.Equal(t, "agent-1", set.GetTabId())
-	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, set.GetTabType(), "the event states the kind of the tab")
-	assert.True(t, proto.Equal(stored, set.GetStatus()), "the event carries the stored status")
-	cleared := events[1].GetTabStatusChanged()
+	cleared := events[1].GetStateUpdate().GetTabStatusChanged()
 	assert.Equal(t, "agent-1", cleared.GetTabId())
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, cleared.GetTabType())
 	assert.Nil(t, cleared.GetStatus(), "a cleared status is unset")
@@ -639,7 +660,7 @@ func TestSetTabStatus_DropsTheFieldsThatTheWorkerDoesNotKnow(t *testing.T) {
 	assert.Equal(t, "Running", stored.GetText())
 	assert.Equal(t, uint32(10), stored.GetProgressPercent())
 	assert.Empty(t, answer.GetStatus().ProtoReflect().GetUnknown(), "the response holds no unknown field")
-	published := log.waitFor(t, 1)[0].GetTabStatusChanged().GetStatus()
+	published := log.waitFor(t, 1)[0].GetStateUpdate().GetTabStatusChanged().GetStatus()
 	require.NotNil(t, published)
 	assert.Empty(t, published.ProtoReflect().GetUnknown(), "the event holds no unknown field")
 }
@@ -709,7 +730,7 @@ func TestSetTabStatus_KeepsTheStatusWhenTheSecondReadFails(t *testing.T) {
 	assert.Equal(t, "Running", stored.GetText())
 	events := log.waitForSentinel(t, svc)
 	require.Len(t, events, 1, "the frontends hear the set and no clear")
-	assert.Equal(t, "Running", events[0].GetTabStatusChanged().GetStatus().GetText())
+	assert.Equal(t, "Running", events[0].GetStateUpdate().GetTabStatusChanged().GetStatus().GetText())
 }
 
 // When no tab closes between hostedTabKey and TabStatuses.set, the closeEpoch
@@ -768,7 +789,7 @@ func TestSetTabStatus_PublishesAClearOfAnUnsetStatus(t *testing.T) {
 
 	requireOK(t, setTabStatus(d, "agent-1", nil))
 
-	got := log.waitFor(t, 1)[0].GetTabStatusChanged()
+	got := log.waitFor(t, 1)[0].GetStateUpdate().GetTabStatusChanged()
 	assert.Equal(t, "agent-1", got.GetTabId())
 	assert.Nil(t, got.GetStatus())
 }
@@ -793,14 +814,21 @@ func TestWatchWorkerPrivateEvents_ReplaysEachSetStatus(t *testing.T) {
 
 	log := watchPrivateEvents(t, svc, d)
 
-	events := log.waitForSentinel(t, svc)
-	require.Len(t, events, 2, "the bootstrap holds the two set statuses and nothing else")
-	first := events[0].GetTabStatusChanged()
+	assert.Empty(t, log.waitForSentinel(t, svc), "the reconnect replays no live commands after bootstrap")
+	var statuses []*leapmuxv1.TabStatusChanged
+	for _, evt := range log.bootstrapEvents(t) {
+		assert.Nil(t, evt.GetCommand(), "bootstrap must not replay live commands like notifications or reveals")
+		if st := evt.GetStateUpdate().GetTabStatusChanged(); st != nil {
+			statuses = append(statuses, st)
+		}
+	}
+	require.Len(t, statuses, 2, "the bootstrap holds the two set statuses and no cleared status")
+	first := statuses[0]
 	assert.Equal(t, "agent-b", first.GetTabId())
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, first.GetTabType(), "a replayed status states the kind of its tab")
 	assert.Equal(t, "Reviewing", first.GetStatus().GetText())
 	assert.Equal(t, leapmuxv1.TabStatusTone_TAB_STATUS_TONE_SUCCESS, first.GetStatus().GetTone())
-	second := events[1].GetTabStatusChanged()
+	second := statuses[1]
 	assert.Equal(t, "term-a", second.GetTabId())
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, second.GetTabType())
 	assert.Equal(t, uint32(75), second.GetStatus().GetProgressPercent())
@@ -816,10 +844,16 @@ func TestPrivateEventsSnapshot_KeepsTheStatusesWhenThePayloadReadFails(t *testin
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	events := svc.privateEventsSnapshot(ctx, userid.MustNew("user-1"))
+	opts := PrivateSubscribeOptions{
+		Domains: map[leapmuxv1.WorkerStateDomain]bool{
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS: true,
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_STATUSES: true,
+		},
+	}
+	updates := svc.buildPrivateEventsSnapshot(ctx, channel.LocalAgentCaller(userid.MustNew("user-1")), opts).Updates
 
-	require.Len(t, events, 1)
-	assert.Equal(t, "agent-1", events[0].GetTabStatusChanged().GetTabId())
+	require.Len(t, updates, 1)
+	assert.Equal(t, "agent-1", updates[0].GetTabStatusChanged().GetTabId())
 }
 
 // Each kind of tab close clears the tab's status and tells the frontends.
@@ -871,7 +905,7 @@ func TestCloseTab_ClearsTheTabStatus(t *testing.T) {
 			assert.Nil(t, svc.TabStatuses.get(tc.key), "the status goes with the tab")
 			var cleared bool
 			for _, evt := range log.waitForSentinel(t, svc) {
-				if changed := evt.GetTabStatusChanged(); changed != nil && changed.GetTabId() == tc.tabID && changed.GetStatus() == nil {
+				if changed := evt.GetStateUpdate().GetTabStatusChanged(); changed != nil && changed.GetTabId() == tc.tabID && changed.GetStatus() == nil {
 					cleared = true
 				}
 			}
@@ -934,9 +968,18 @@ func TestSetTabStatus_ForgetsTheStatusOfATabThatClosedDuringTheSet(t *testing.T)
 
 	assert.Contains(t, requireRefused(t, w, codes.NotFound), "tab not found")
 	assert.Nil(t, svc.TabStatuses.get(newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1", "")))
-	events := log.waitFor(t, 2)
-	assert.Equal(t, "Running", events[0].GetTabStatusChanged().GetStatus().GetText())
-	assert.Nil(t, events[1].GetTabStatusChanged().GetStatus(), "the frontends hear the status go")
+	var statuses []*leapmuxv1.TabStatusChanged
+	for _, evt := range log.waitForSentinel(t, svc) {
+		if st := evt.GetStateUpdate().GetTabStatusChanged(); st != nil {
+			statuses = append(statuses, st)
+		}
+	}
+	require.NotEmpty(t, statuses)
+	require.LessOrEqual(t, len(statuses), 2)
+	if len(statuses) == 2 {
+		assert.Equal(t, "Running", statuses[0].GetStatus().GetText())
+	}
+	assert.Nil(t, statuses[len(statuses)-1].GetStatus(), "the frontends hear the status go")
 }
 
 // A notification, a reveal and a tab status act on the user's view of the
@@ -949,9 +992,11 @@ func TestPrivateEventVisible_WorkspaceReadGovernsTheViewEvents(t *testing.T) {
 	// A file tab's kind needs no scope beyond the stream's file:read floor, so
 	// workspace:read alone decides here.
 	events := map[string]*leapmuxv1.WorkerPrivateEvent{
-		"notification": {Event: &leapmuxv1.WorkerPrivateEvent_UserNotification{UserNotification: &leapmuxv1.UserNotification{Title: "t"}}},
-		"reveal":       revealEvent("f1", leapmuxv1.TabType_TAB_TYPE_FILE),
-		"status":       statusEvent("f1", leapmuxv1.TabType_TAB_TYPE_FILE),
+		"notification": {Payload: &leapmuxv1.WorkerPrivateEvent_Command{Command: &leapmuxv1.WorkerLiveCommand{
+			Command: &leapmuxv1.WorkerLiveCommand_UserNotification{UserNotification: &leapmuxv1.UserNotification{Title: "t"}},
+		}}},
+		"reveal": revealEvent("f1", leapmuxv1.TabType_TAB_TYPE_FILE),
+		"status": statusEvent("f1", leapmuxv1.TabType_TAB_TYPE_FILE),
 	}
 	for name, evt := range events {
 		assert.Falsef(t, privateEventVisible(fileOnly, evt), "a caller without workspace:read must not see the %s", name)
@@ -1000,14 +1045,22 @@ func TestPrivateEventVisible_RefusesAViewEventWithNoTabKind(t *testing.T) {
 }
 
 func revealEvent(tabID string, tabType leapmuxv1.TabType) *leapmuxv1.WorkerPrivateEvent {
-	return &leapmuxv1.WorkerPrivateEvent{Event: &leapmuxv1.WorkerPrivateEvent_TabRevealCommand{
-		TabRevealCommand: &leapmuxv1.TabRevealCommand{TabId: tabID, TabType: tabType},
+	return &leapmuxv1.WorkerPrivateEvent{Payload: &leapmuxv1.WorkerPrivateEvent_Command{
+		Command: &leapmuxv1.WorkerLiveCommand{
+			Command: &leapmuxv1.WorkerLiveCommand_TabRevealCommand{
+				TabRevealCommand: &leapmuxv1.TabRevealCommand{TabId: tabID, TabType: tabType},
+			},
+		},
 	}}
 }
 
 func statusEvent(tabID string, tabType leapmuxv1.TabType) *leapmuxv1.WorkerPrivateEvent {
-	return &leapmuxv1.WorkerPrivateEvent{Event: &leapmuxv1.WorkerPrivateEvent_TabStatusChanged{
-		TabStatusChanged: &leapmuxv1.TabStatusChanged{TabId: tabID, TabType: tabType, Status: &leapmuxv1.TabStatus{Text: "x"}},
+	return &leapmuxv1.WorkerPrivateEvent{Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{
+		StateUpdate: &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_TabStatusChanged{
+				TabStatusChanged: &leapmuxv1.TabStatusChanged{TabId: tabID, TabType: tabType, Status: &leapmuxv1.TabStatus{Text: "x"}},
+			},
+		},
 	}}
 }
 
@@ -1052,8 +1105,8 @@ func TestCloseTab_PublishesNoStatusChangeForATabWithoutAStatus(t *testing.T) {
 	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")})
 
 	var changed []string
-	for _, evt := range log.waitForSentinel(t, svc) {
-		if got := evt.GetTabStatusChanged(); got != nil {
+	for _, evt := range append(log.bootstrapEvents(t), log.waitForSentinel(t, svc)...) {
+		if got := evt.GetStateUpdate().GetTabStatusChanged(); got != nil {
 			changed = append(changed, got.GetTabId())
 		}
 	}
@@ -1071,11 +1124,18 @@ func TestWatchWorkerPrivateEvents_ReplaysAPayloadBeforeItsStatus(t *testing.T) {
 	requireOK(t, setTabStatus(d, "file-1", &leapmuxv1.TabStatus{Text: "Reviewing"}))
 
 	log := watchPrivateEvents(t, svc, d)
+	assert.Empty(t, log.waitForSentinel(t, svc))
 
-	events := log.waitForSentinel(t, svc)
-	require.Len(t, events, 2)
-	assert.Equal(t, "file-1", events[0].GetTabPayloadRegistered().GetTabId(), "the payload comes first")
-	status := events[1].GetTabStatusChanged()
+	var relevant []*leapmuxv1.WorkerStateUpdate
+	for _, evt := range log.bootstrapEvents(t) {
+		u := evt.GetStateUpdate()
+		if u.GetTabPayloadRegistered() != nil || u.GetTabStatusChanged() != nil {
+			relevant = append(relevant, u)
+		}
+	}
+	require.Len(t, relevant, 2)
+	assert.Equal(t, "file-1", relevant[0].GetTabPayloadRegistered().GetTabId(), "the payload comes first")
+	status := relevant[1].GetTabStatusChanged()
 	assert.Equal(t, "file-1", status.GetTabId(), "the status comes after it")
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_FILE, status.GetTabType())
 	assert.Equal(t, "Reviewing", status.GetStatus().GetText())
@@ -1172,23 +1232,27 @@ func TestTabStatusStore_PublishesTheChangesOfOneTabInTheOrderThatItStoresThem(t 
 	const writers, rounds = 8, 500
 	bus := NewPrivateEventsBus()
 	// Room for one round and its sentinel, so the bus drops no event.
-	bus.bufSize = 2 * (writers + 1)
+	bus.cmdBufSize = 2 * (writers + 1)
 	store := NewTabStatusStore(bus)
 	owner := userid.MustNew("user-1")
 	key := newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1", "user-1")
 
-	received := make(chan *leapmuxv1.WorkerPrivateEvent, bus.bufSize)
-	registered := make(chan struct{})
+	received := make(chan *leapmuxv1.WorkerPrivateEvent, bus.cmdBufSize)
+	bootstrapped := make(chan struct{})
+	var bootOnce sync.Once
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = bus.SnapshotAndSubscribe(ctx, owner, nil,
-			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-				close(registered)
-				return nil
+		_ = bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{},
+			func(context.Context, userid.UserID) PrivateSnapshotResult {
+				return PrivateSnapshotResult{}
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					bootOnce.Do(func() { close(bootstrapped) })
+					return nil
+				}
 				received <- evt
 				return nil
 			})
@@ -1197,7 +1261,7 @@ func TestTabStatusStore_PublishesTheChangesOfOneTabInTheOrderThatItStoresThem(t 
 		cancel()
 		<-done
 	})
-	<-registered
+	<-bootstrapped
 	deadline := testutil.DeadlineContext(t)
 
 	for round := range rounds {
@@ -1228,16 +1292,17 @@ func TestTabStatusStore_PublishesTheChangesOfOneTabInTheOrderThatItStoresThem(t 
 		for sentinel := false; !sentinel; {
 			select {
 			case evt := <-received:
-				if evt.GetTabRevealCommand() != nil {
+				if evt.GetCommand().GetTabRevealCommand() != nil {
 					sentinel = true
-				} else {
-					changes = append(changes, evt.GetTabStatusChanged())
+				} else if changed := evt.GetStateUpdate().GetTabStatusChanged(); changed != nil {
+					changes = append(changes, changed)
 				}
 			case <-deadline.Done():
 				require.FailNow(t, "the sentinel never arrived", "round %d", round)
 			}
 		}
-		require.Len(t, changes, writers, "round %d: the bus dropped no event", round)
+		require.NotEmpty(t, changes, "round %d: at least the final state update must arrive", round)
+		require.LessOrEqual(t, len(changes), writers, "round %d: coalesced updates cannot exceed writer count", round)
 		last := changes[len(changes)-1]
 		if stored := store.get(key); stored == nil {
 			require.Nil(t, last.GetStatus(), "round %d: the last event clears the status that the store cleared last", round)
@@ -1245,14 +1310,6 @@ func TestTabStatusStore_PublishesTheChangesOfOneTabInTheOrderThatItStoresThem(t 
 			require.Same(t, stored, last.GetStatus(), "round %d: the last event states the status that the store holds", round)
 		}
 	}
-}
-
-// privateSubscriberCount reports how many private event subscriptions owner
-// holds.
-func privateSubscriberCount(svc *Service, owner userid.UserID) int {
-	svc.PrivateEvents.mu.RLock()
-	defer svc.PrivateEvents.mu.RUnlock()
-	return len(svc.PrivateEvents.subscribers[owner.String()])
 }
 
 // decodePrivateFrames decodes every event frame that w received.
@@ -1279,7 +1336,6 @@ func privateBootstrap(t *testing.T, svc *Service, d testRPCDispatcher, caller ch
 	ctx, cancel := context.WithCancel(t.Context())
 	w := newTestWriter()
 	done := make(chan struct{})
-	before := privateSubscriberCount(svc, caller.UserID)
 	go func() {
 		defer close(done)
 		dispatchTestRequest(d, ctx, caller, &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure}, w)
@@ -1288,23 +1344,17 @@ func privateBootstrap(t *testing.T, svc *Service, d testRPCDispatcher, caller ch
 		cancel()
 		<-done
 	}()
-	require.Eventually(t, func() bool { return privateSubscriberCount(svc, caller.UserID) > before },
-		30*time.Second, 5*time.Millisecond, "the subscription must register")
-	const sentinel = "bootstrap-sentinel"
-	svc.PrivateEvents.PublishSshHostsChanged(caller.UserID, []*leapmuxv1.SshHost{{Id: sentinel}})
 	var events []*leapmuxv1.WorkerPrivateEvent
 	require.Eventually(t, func() bool {
 		events = decodePrivateFrames(t, w)
 		for i, event := range events {
-			for _, host := range event.GetSshHostsChanged().GetHosts() {
-				if host.GetId() == sentinel {
-					events = events[:i]
-					return true
-				}
+			if event.GetStateUpdate().GetBootstrapComplete() != nil {
+				events = events[:i]
+				return true
 			}
 		}
 		return false
-	}, 30*time.Second, 5*time.Millisecond, "the sentinel must arrive")
+	}, 30*time.Second, 5*time.Millisecond, "the bootstrap must complete")
 	return events
 }
 
@@ -1315,7 +1365,6 @@ func subscribePrivate(t *testing.T, svc *Service, d testRPCDispatcher, caller ch
 	ctx, cancel := context.WithCancel(t.Context())
 	w := newTestWriter()
 	done := make(chan struct{})
-	before := privateSubscriberCount(svc, caller.UserID)
 	go func() {
 		defer close(done)
 		dispatchTestRequest(d, ctx, caller, &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure}, w)
@@ -1324,7 +1373,14 @@ func subscribePrivate(t *testing.T, svc *Service, d testRPCDispatcher, caller ch
 		cancel()
 		<-done
 	})
-	require.Eventually(t, func() bool { return privateSubscriberCount(svc, caller.UserID) > before }, 30*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool {
+		for _, event := range decodePrivateFrames(t, w) {
+			if event.GetStateUpdate().GetBootstrapComplete() != nil {
+				return true
+			}
+		}
+		return false
+	}, 30*time.Second, 5*time.Millisecond, "the subscription must finish bootstrap")
 	return w
 }
 
@@ -1336,7 +1392,7 @@ func awaitPrivateSentinel(t *testing.T, svc *Service, owner userid.UserID, w *te
 	svc.PrivateEvents.PublishSshHostsChanged(owner, []*leapmuxv1.SshHost{{Id: sentinel}})
 	require.Eventually(t, func() bool {
 		for _, event := range decodePrivateFrames(t, w) {
-			if hosts := event.GetSshHostsChanged().GetHosts(); len(hosts) == 1 && hosts[0].GetId() == sentinel {
+			if hosts := event.GetStateUpdate().GetSshHostsChanged().GetHosts(); len(hosts) == 1 && hosts[0].GetId() == sentinel {
 				return true
 			}
 		}
@@ -1348,7 +1404,7 @@ func awaitPrivateSentinel(t *testing.T, svc *Service, owner userid.UserID, w *te
 func closeOutcomeIDs(events []*leapmuxv1.WorkerPrivateEvent) []string {
 	var ids []string
 	for _, event := range events {
-		if finished := event.GetTabCloseFinished(); finished != nil {
+		if finished := event.GetStateUpdate().GetTabCloseFinished(); finished != nil {
 			ids = append(ids, finished.GetCloseId())
 		}
 	}
@@ -1398,7 +1454,11 @@ func TestTabCloseFinishedOverflowEndsTheStream(t *testing.T) {
 	gate := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
 	t.Cleanup(release)
-	writer := &syncBroadcastInspectWriter{testResponseWriter: written, onStream: func(*leapmuxv1.InnerStreamMessage) {
+	writer := &syncBroadcastInspectWriter{testResponseWriter: written, onStream: func(msg *leapmuxv1.InnerStreamMessage) {
+		var evt leapmuxv1.WorkerPrivateEvent
+		if err := proto.Unmarshal(msg.GetPayload(), &evt); err != nil || evt.GetCommand().GetTabRevealCommand().GetTabId() != "held" {
+			return
+		}
 		block()
 		select {
 		case <-gate:
@@ -1410,16 +1470,25 @@ func TestTabCloseFinishedOverflowEndsTheStream(t *testing.T) {
 		defer close(done)
 		dispatchTestRequest(d, ctx, channel.LocalAgentCaller(owner), &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure}, writer)
 	}()
-	require.Eventually(t, func() bool { return privateSubscriberCount(svc, owner) == 1 }, 30*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool {
+		for _, evt := range decodePrivateFrames(t, written) {
+			if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+				return true
+			}
+		}
+		return false
+	}, 30*time.Second, 5*time.Millisecond, "the subscription must finish bootstrap")
 
-	// The first event holds the subscriber in its send, the next ones fill
-	// its queue, and the outcome of the close is the event that it drops.
+	// The first live command holds the subscriber in its send, the next ones
+	// fill its command ring, the close outcome is queued in state while blocked,
+	// and one more critical command overflows the ring and ends the stream.
 	svc.PrivateEvents.PublishTabRevealCommand(owner, leapmuxv1.TabType_TAB_TYPE_AGENT, "held")
-	awaitSignal(t, blocked, "the subscriber did not start its first send")
-	for i := range svc.PrivateEvents.bufSize {
+	awaitSignal(t, blocked, "the subscriber did not start its first live send")
+	for i := range svc.PrivateEvents.cmdBufSize {
 		svc.PrivateEvents.PublishTabRevealCommand(owner, leapmuxv1.TabType_TAB_TYPE_AGENT, fmt.Sprintf("queued-%d", i))
 	}
 	svc.closeOutcomes.report(owner, agentTabIdent("dropped"), "dropped-close", teardownResult(teardownConfirmed, ""))
+	svc.PrivateEvents.PublishTabRevealCommand(owner, leapmuxv1.TabType_TAB_TYPE_AGENT, "overflow")
 	release()
 	awaitSignal(t, done, "the overflow did not end the stream")
 

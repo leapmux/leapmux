@@ -18,9 +18,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/semanticevents"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/eventjournal"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -178,13 +181,34 @@ func TestControlPublicationWatcherCanPublishAnotherRequestSynchronously(t *testi
 			nestedDone := make(chan struct{})
 			observerResult := make(chan error, 1)
 			var nestedErr error
+			var kindsMu sync.Mutex
+			var kinds []string
+			rec := newControlPublicationRecorder(t, svc, agentID)
 			writer := &turnAdmissionWatchingWriter{testResponseWriter: &testResponseWriter{channelID: "control-publication-reentry-wire"}}
 			writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-				matches := event.GetControlCancel().GetRequestId() == request.RequestID
-				if operation == "publish" {
-					matches = event.GetControlRequest().GetRequestId() == request.RequestID
+				if event.GetAgentMessage() != nil {
+					kindsMu.Lock()
+					kinds = append(kinds, "message")
+					kindsMu.Unlock()
 				}
-				if !matches {
+			}
+			prevFact := svc.Watchers.recordAgentFact
+			svc.Watchers.recordAgentFact = func(id string, fact semanticevents.AgentFactInput) {
+				if prevFact != nil {
+					prevFact(id, fact)
+				}
+				if id == agentID && fact.ControlCancel != nil && fact.ControlCancel.RequestID == request.RequestID {
+					kindsMu.Lock()
+					kinds = append(kinds, "cancel")
+					kindsMu.Unlock()
+				}
+			}
+			prevControlsChanged := svc.Output.onControlsChanged
+			svc.Output.onControlsChanged = func(id string) {
+				if prevControlsChanged != nil {
+					prevControlsChanged(id)
+				}
+				if id != agentID {
 					return
 				}
 				invoke := false
@@ -207,7 +231,7 @@ func TestControlPublicationWatcherCanPublishAnotherRequestSynchronously(t *testi
 					observerResult <- errors.New("the control watcher retained the mutation mutex during request reentry")
 				}
 			}
-			registerAgentWatch(svc, writer.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+			registerAgentWatch(svc, writer.channelID, agentID, writer)
 			completed := make(chan error, 1)
 			go func() {
 				var err error
@@ -250,25 +274,30 @@ func TestControlPublicationWatcherCanPublishAnotherRequestSynchronously(t *testi
 			retained := activity.pendingControl["reentrant"]
 			activity.mu.Unlock()
 			assert.Equal(t, stored.ClaimToken, retained.claimToken)
-			var kinds []string
 			var replacementDelivered bool
-			for _, event := range decodeAgentEvents(writer.testResponseWriter) {
-				if control := event.GetControlRequest(); control != nil && control.RequestId == "reentrant" {
+			for _, req := range rec.latestControls() {
+				if req.GetRequestId() == "reentrant" {
 					replacementDelivered = true
-					assert.Equal(t, stored.ClaimToken, control.ClaimToken)
-				}
-				if control := event.GetControlCancel(); control != nil && control.RequestId == request.RequestID {
-					kinds = append(kinds, "cancel")
-					assert.Equal(t, original.ClaimToken, control.ClaimToken)
-				}
-				if event.GetAgentMessage() != nil {
-					kinds = append(kinds, "message")
+					assert.Equal(t, stored.ClaimToken, req.GetClaimToken())
 				}
 			}
 			assert.True(t, replacementDelivered)
+			if operation != "publish" {
+				var canceledOriginal bool
+				for _, cancelFact := range rec.cancellationSnapshot() {
+					if cancelFact.RequestID == request.RequestID {
+						canceledOriginal = true
+						assert.Equal(t, original.ClaimToken, cancelFact.ClaimToken)
+					}
+				}
+				assert.True(t, canceledOriginal, "expected ControlCancel fact for %q", request.RequestID)
+			}
 			if operation == "finalize" {
-				require.GreaterOrEqual(t, len(kinds), 2)
-				assert.Equal(t, []string{"cancel", "message"}, kinds[:2])
+				kindsMu.Lock()
+				gotKinds := append([]string(nil), kinds...)
+				kindsMu.Unlock()
+				require.GreaterOrEqual(t, len(gotKinds), 2)
+				assert.Equal(t, []string{"cancel", "message"}, gotKinds[:2])
 			}
 		})
 	}
@@ -283,26 +312,6 @@ type observedControlStore struct {
 	db.DBTX
 	store func(context.Context, string, ...any) *sql.Row
 	get   func(context.Context, string, ...any) *sql.Row
-}
-
-type heldRetirementWriter struct {
-	mockResponseWriter
-	entered chan struct{}
-	release chan struct{}
-	held    atomic.Bool
-}
-
-func (w *heldRetirementWriter) SendStream(message *leapmuxv1.InnerStreamMessage) error {
-	var response leapmuxv1.WatchEventsResponse
-	if err := proto.Unmarshal(message.GetPayload(), &response); err != nil {
-		return err
-	}
-	if activity := response.GetAgentEvent().GetActivityChanged(); activity != nil &&
-		activity.GetState() == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE && w.held.CompareAndSwap(false, true) {
-		close(w.entered)
-		<-w.release
-	}
-	return nil
 }
 
 func (q observedControlStore) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
@@ -322,39 +331,104 @@ func (q observedControlRead) QueryRowContext(ctx context.Context, query string, 
 	return q.DBTX.QueryRowContext(ctx, query, args...)
 }
 
-type controlPublicationWriter struct {
-	mockResponseWriter
+// controlPublicationRecorder captures Option 1b AgentControlsState publications
+// from PrivateEvents in exact publication order alongside ControlCancel facts
+// emitted through WatcherManager.
+type controlPublicationRecorder struct {
 	mu            sync.Mutex
-	requests      []*leapmuxv1.AgentControlRequest
-	cancellations []*leapmuxv1.AgentControlCancelRequest
+	states        [][]*leapmuxv1.AgentControlRequest
+	cancellations []semanticevents.AgentControlCancelFact
 }
 
-func (w *controlPublicationWriter) SendStream(message *leapmuxv1.InnerStreamMessage) error {
-	var response leapmuxv1.WatchEventsResponse
-	if err := proto.Unmarshal(message.GetPayload(), &response); err != nil {
-		return err
+func newControlPublicationRecorder(t *testing.T, svc *Service, agentID string) *controlPublicationRecorder {
+	t.Helper()
+	svc.Output.WaitActivityRefreshes()
+	rec := &controlPublicationRecorder{}
+	var live atomic.Bool
+	subCtx, subCancel := context.WithCancel(context.Background())
+	subDone := make(chan error, 1)
+	bootstrapped := make(chan struct{})
+	var bootOnce sync.Once
+	caller := channel.LocalAgentCaller(svc.RegisteredBy())
+	opts := PrivateSubscribeOptions{
+		Domains: map[leapmuxv1.WorkerStateDomain]bool{
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS: true,
+		},
+		Visible: func(evt *leapmuxv1.WorkerPrivateEvent) bool {
+			if !privateEventVisible(caller, evt) {
+				return false
+			}
+			if live.Load() {
+				if ctrl := evt.GetStateUpdate().GetAgentControls(); ctrl != nil && ctrl.GetAgentId() == agentID {
+					cloned := make([]*leapmuxv1.AgentControlRequest, len(ctrl.GetRequests()))
+					for i, req := range ctrl.GetRequests() {
+						cloned[i] = proto.CloneOf(req)
+					}
+					rec.mu.Lock()
+					rec.states = append(rec.states, cloned)
+					rec.mu.Unlock()
+				}
+			}
+			return true
+		},
 	}
-	request := response.GetAgentEvent().GetControlRequest()
-	if request == nil {
-		request = response.GetAgentEvent().GetControlResponseChanged()
+	go func() {
+		subDone <- svc.PrivateEvents.SnapshotAndSubscribe(
+			subCtx,
+			svc.RegisteredBy(),
+			opts,
+			func(ctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+				return svc.buildPrivateEventsSnapshot(ctx, caller, opts)
+			},
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					bootOnce.Do(func() { close(bootstrapped) })
+				}
+				return nil
+			},
+		)
+	}()
+	t.Cleanup(func() {
+		subCancel()
+		err := <-subDone
+		_ = err
+	})
+	<-bootstrapped
+	live.Store(true)
+
+	prevFact := svc.Watchers.recordAgentFact
+	svc.Watchers.recordAgentFact = func(id string, fact semanticevents.AgentFactInput) {
+		if prevFact != nil {
+			prevFact(id, fact)
+		}
+		if id == agentID && fact.ControlCancel != nil {
+			rec.mu.Lock()
+			rec.cancellations = append(rec.cancellations, *fact.ControlCancel)
+			rec.mu.Unlock()
+		}
 	}
-	if request != nil {
-		w.mu.Lock()
-		w.requests = append(w.requests, request)
-		w.mu.Unlock()
-	}
-	if cancellation := response.GetAgentEvent().GetControlCancel(); cancellation != nil {
-		w.mu.Lock()
-		w.cancellations = append(w.cancellations, cancellation)
-		w.mu.Unlock()
-	}
-	return nil
+	return rec
 }
 
-func (w *controlPublicationWriter) cancellationSnapshot() []*leapmuxv1.AgentControlCancelRequest {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return append([]*leapmuxv1.AgentControlCancelRequest(nil), w.cancellations...)
+func (r *controlPublicationRecorder) publishedStates() [][]*leapmuxv1.AgentControlRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([][]*leapmuxv1.AgentControlRequest(nil), r.states...)
+}
+
+func (r *controlPublicationRecorder) latestControls() []*leapmuxv1.AgentControlRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.states) == 0 {
+		return nil
+	}
+	return append([]*leapmuxv1.AgentControlRequest(nil), r.states[len(r.states)-1]...)
+}
+
+func (r *controlPublicationRecorder) cancellationSnapshot() []semanticevents.AgentControlCancelFact {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]semanticevents.AgentControlCancelFact(nil), r.cancellations...)
 }
 
 func TestControlCancellationBroadcastsTheRemovedInstanceToken(t *testing.T) {
@@ -362,26 +436,23 @@ func TestControlCancellationBroadcastsTheRemovedInstanceToken(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "cancel-test"}}
-	registerAgentWatch(svc, "cancel-test", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	payload := []byte(`{"id":7,"method":"item/commandExecution/requestApproval"}`)
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "request", Payload: payload}))
-	first := writer.snapshot()[0]
+	require.Len(t, rec.latestControls(), 1)
+	first := rec.latestControls()[0]
 	sink.CancelControlRequest("request")
-	require.Len(t, writer.cancellationSnapshot(), 1)
-	require.Equal(t, first.ClaimToken, writer.cancellationSnapshot()[0].ClaimToken)
+	assert.Empty(t, rec.latestControls())
+	require.Len(t, rec.cancellationSnapshot(), 1)
+	require.Equal(t, first.ClaimToken, rec.cancellationSnapshot()[0].ClaimToken)
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "request", Payload: payload}))
-	second := writer.snapshot()[1]
+	require.Len(t, rec.latestControls(), 1)
+	second := rec.latestControls()[0]
 	require.NotEqual(t, first.ClaimToken, second.ClaimToken)
 	svc.Output.ClearPendingControlRequests("agent-1")
-	require.Len(t, writer.cancellationSnapshot(), 2)
-	require.Equal(t, second.ClaimToken, writer.cancellationSnapshot()[1].ClaimToken)
-}
-
-func (w *controlPublicationWriter) snapshot() []*leapmuxv1.AgentControlRequest {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return append([]*leapmuxv1.AgentControlRequest(nil), w.requests...)
+	assert.Empty(t, rec.latestControls())
+	require.Len(t, rec.cancellationSnapshot(), 2)
+	require.Equal(t, second.ClaimToken, rec.cancellationSnapshot()[1].ClaimToken)
 }
 
 func TestControlPublicationStoresTheBroadcastPayloadAndClaim(t *testing.T) {
@@ -389,8 +460,7 @@ func TestControlPublicationStoresTheBroadcastPayloadAndClaim(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "control-test"}}
-	registerAgentWatch(svc, "control-test", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	payload := []byte(` {"jsonrpc":"2.0", "id":7,"wide":9007199254740993} `)
 	var previousToken string
 	for i := 0; i < 2; i++ {
@@ -399,9 +469,9 @@ func TestControlPublicationStoresTheBroadcastPayloadAndClaim(t *testing.T) {
 		}
 		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "7", Payload: payload}))
 		stored := requireLookupControlRequest(t, context.Background(), svc.Output, "agent-1", "7")
-		requests := writer.snapshot()
-		require.Len(t, requests, i+1)
-		request := requests[i]
+		requests := rec.latestControls()
+		require.Len(t, requests, 1)
+		request := requests[0]
 		assert.Equal(t, payload, stored.Payload)
 		assert.Equal(t, stored.Payload, request.Payload)
 		assert.NotEmpty(t, stored.ClaimToken)
@@ -418,18 +488,19 @@ func TestControlPublicationPersistsAndBroadcastsSourceSequence(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "control-source"}}
-	registerAgentWatch(svc, "control-source", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	request := agent.ControlRequest{RequestID: "dialog", Payload: []byte(` {"id":"dialog","method":"select"} `), SourceSeq: 23}
 	require.NoError(t, sink.PublishControlRequest(request))
 	stored := requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "dialog")
 	assert.Equal(t, request.SourceSeq, stored.SourceSeq)
 	assert.Equal(t, request.Payload, stored.Payload)
-	require.Len(t, writer.snapshot(), 1)
-	assert.Equal(t, request.SourceSeq, writer.snapshot()[0].SourceSeq)
+	require.Len(t, rec.latestControls(), 1)
+	assert.Equal(t, request.SourceSeq, rec.latestControls()[0].SourceSeq)
 	request.SourceSeq = 0
 	require.NoError(t, sink.PublishControlRequest(request))
-	assert.Equal(t, int64(23), writer.snapshot()[1].SourceSeq)
+	require.Len(t, rec.publishedStates(), 2)
+	require.Len(t, rec.latestControls(), 1)
+	assert.Equal(t, int64(23), rec.latestControls()[0].SourceSeq)
 }
 
 func TestControlPublicationDoesNotPublishAfterStorageFailure(t *testing.T) {
@@ -437,14 +508,18 @@ func TestControlPublicationDoesNotPublishAfterStorageFailure(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	writer := newTestWatcher("control-test")
-	registerAgentWatch(svc, "control-test", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, "control-test", "agent-1", writer)
 	_, err := svc.DB.ExecContext(context.Background(), `CREATE TRIGGER reject_control_request
 		BEFORE INSERT ON control_requests BEGIN SELECT RAISE(ABORT, 'control storage unavailable'); END`)
 	require.NoError(t, err)
 	payload := []byte(`{"jsonrpc":"2.0","id":7,"method":"item/tool/requestUserInput","params":{}}`)
 	require.ErrorContains(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "7", NonBlocking: true, Payload: payload}), "control storage unavailable")
-	assert.Zero(t, writer.streamCount.Load(), "a failed insert must not publish a request or change activity")
+	assert.Zero(t, writer.streamCount.Load(), "a failed insert must not publish a WatchEvents frame")
+	for _, state := range rec.publishedStates() {
+		assert.Empty(t, state, "a failed insert must not publish a control request")
+	}
 	state := svc.Output.activityFor("agent-1", "agent-1")
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -546,10 +621,9 @@ func TestControlPublicationReannouncementAfterRetentionPruneRecordsNoDuplicateOp
 				leapmuxv1.TabType_TAB_TYPE_AGENT, agentID)
 			require.NoError(t, err)
 
-			// Register a live watcher to verify claim reuse still delivers to
-			// live watchers (EnqueueAgentEventLiveOnly) while skipping the journal.
-			live := newTestWriter()
-			registerAgentWatch(svc, live.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, live)
+			// Subscribe on PrivateEvents controls to verify claim reuse still
+			// publishes to live subscribers while skipping the semantic journal.
+			rec := newControlPublicationRecorder(t, svc, agentID)
 
 			// Re-announcing the same request reuses the claim and must not append
 			// a duplicate AgentRequest fact even though the original row was pruned.
@@ -562,14 +636,14 @@ func TestControlPublicationReannouncementAfterRetentionPruneRecordsNoDuplicateOp
 			require.NoError(t, sink.PublishControlRequest(explicitReuse))
 
 			var liveDelivered int
-			for _, msg := range live.streamsSnapshot() {
-				var resp leapmuxv1.WatchEventsResponse
-				require.NoError(t, proto.Unmarshal(msg.GetPayload(), &resp))
-				if cr := resp.GetAgentEvent().GetControlRequest(); cr != nil && cr.GetRequestId() == "permission-1" {
-					liveDelivered++
+			for _, state := range rec.publishedStates() {
+				for _, cr := range state {
+					if cr.GetRequestId() == "permission-1" {
+						liveDelivered++
+					}
 				}
 			}
-			assert.Equal(t, 2, liveDelivered, "live watchers must still receive re-announced control requests")
+			assert.Equal(t, 2, liveDelivered, "live subscribers must still receive re-announced control requests")
 
 			// Publish a distinct request to prove the journal is still recording
 			// new openings and to flush the barrier.
@@ -633,8 +707,7 @@ func TestControlPublicationConcurrentAnnouncementsShareOneClaim(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "control-test"}}
-	registerAgentWatch(svc, "control-test", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	const count = 8
 	errors := make(chan error, count)
 	for i := 0; i < count; i++ {
@@ -646,10 +719,11 @@ func TestControlPublicationConcurrentAnnouncementsShareOneClaim(t *testing.T) {
 		require.NoError(t, <-errors)
 	}
 	stored := requireLookupControlRequest(t, context.Background(), svc.Output, "agent-1", "same")
-	requests := writer.snapshot()
-	require.Len(t, requests, count)
-	for _, request := range requests {
-		assert.Equal(t, stored.ClaimToken, request.ClaimToken)
+	states := rec.publishedStates()
+	require.Len(t, states, count)
+	for _, state := range states {
+		require.Len(t, state, 1)
+		assert.Equal(t, stored.ClaimToken, state[0].ClaimToken)
 	}
 }
 
@@ -714,9 +788,7 @@ func TestControlPublicationReadFailureKeepsTheCurrentInstance(t *testing.T) {
 		RequestID: "request", NonBlocking: true, Payload: []byte(`{"question":"Choose one"}`),
 	}))
 	before := requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "request")
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "failed-read"}}
-	registerAgentWatch(svc, "failed-read", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
-	svc.Output.WaitActivityRefreshes()
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	svc.Output.queries = db.New(observedControlRead{DBTX: svc.DB, read: func(ctx context.Context, _ string, _ ...any) *sql.Row {
 		return svc.DB.QueryRowContext(ctx, "SELECT missing_control_column")
 	}})
@@ -725,7 +797,12 @@ func TestControlPublicationReadFailureKeepsTheCurrentInstance(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before.ClaimToken, after.ClaimToken)
 	assert.Equal(t, before.Payload, after.Payload)
-	assert.Empty(t, writer.snapshot())
+	for _, state := range rec.publishedStates() {
+		for _, req := range state {
+			assert.Equal(t, before.ClaimToken, req.GetClaimToken())
+			assert.Equal(t, before.Payload, req.GetPayload())
+		}
+	}
 }
 
 func TestControlPublicationStoreFailureKeepsTheCurrentInstance(t *testing.T) {
@@ -735,15 +812,19 @@ func TestControlPublicationStoreFailureKeepsTheCurrentInstance(t *testing.T) {
 		RequestID: "request", NonBlocking: true, Payload: []byte(`{"question":"Choose one"}`),
 	}))
 	before := requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "request")
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "failed-store"}}
-	registerAgentWatch(svc, "failed-store", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	_, err := svc.DB.ExecContext(t.Context(), `CREATE TRIGGER reject_control_replacement
 		BEFORE INSERT ON control_requests BEGIN SELECT RAISE(ABORT, 'control replacement unavailable'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "request", NonBlocking: true, Payload: []byte(`{"changed":true}`)}), "control replacement unavailable")
 	after := requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "request")
 	assert.Equal(t, before, after)
-	assert.Empty(t, writer.snapshot())
+	for _, state := range rec.publishedStates() {
+		for _, req := range state {
+			assert.Equal(t, before.ClaimToken, req.GetClaimToken())
+			assert.Equal(t, before.Payload, req.GetPayload())
+		}
+	}
 }
 
 func TestControlPublicationRenewsAnUnknownLiveAssociation(t *testing.T) {
@@ -896,17 +977,24 @@ func TestActivityRetirementKeepsATurnThatStartsDuringTheBroadcast(t *testing.T) 
 	svc, root, rootID, childID := setupActivityRegistryTest(t)
 	svc.Output.refreshActivityTree(rootID, settleImmediate)
 	st := svc.Output.activityFor(childID, rootID)
-	writer := &heldRetirementWriter{
-		mockResponseWriter: mockResponseWriter{channelID: "retirement-test"},
-		entered:            make(chan struct{}), release: make(chan struct{}),
-	}
-	registerAgentWatch(svc, "retirement-test", childID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	prevActivityPublished := svc.Output.onActivityPublished
+	svc.Output.SetActivityPublishedFunc(func(agentID string, decision activityPublishDecision) {
+		if prevActivityPublished != nil {
+			prevActivityPublished(agentID, decision)
+		}
+		if agentID == childID && decision.state == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE && held.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+	})
 	require.NoError(t, root.CloseBackgroundTask("row-key-1", bgtask.StatusSucceeded))
 	done := make(chan struct{})
 	go func() { defer close(done); holdSettles(t, svc.Output).close() }()
-	<-writer.entered
+	<-entered
 	root.ChildSink(childID).SetTurnState(agent.TurnState{Active: true}, 1)
-	close(writer.release)
+	close(release)
 	<-done
 	current, retained := svc.Output.activity.Load(childID)
 	assert.True(t, retained, "the old idle broadcast cannot retire the new native turn")
@@ -932,10 +1020,8 @@ func TestRetiredSinkCancellationKeepsTheReplacementInstance(t *testing.T) {
 func TestRetiredStoreCompletionPublishesNoControl(t *testing.T) {
 	t.Parallel()
 	svc, _, oldSink, _ := stopOwnershipFixture(t)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "retired-store"}}
-	registerAgentWatch(svc, "retired-store", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	entered, release := make(chan struct{}), make(chan struct{})
-	svc.Output.WaitActivityRefreshes()
 	svc.Output.queries = db.New(observedControlStore{DBTX: svc.DB, store: func(ctx context.Context, query string, args ...any) *sql.Row {
 		close(entered)
 		<-release
@@ -953,7 +1039,9 @@ func TestRetiredStoreCompletionPublishesNoControl(t *testing.T) {
 	requests, err := svc.Output.ListControlRequests(t.Context(), "agent-1")
 	require.NoError(t, err)
 	assert.Empty(t, requests, "the retired store must retire its exact token before any replacement publication")
-	assert.Empty(t, writer.snapshot(), "the retired question must never reach the replacement process's UI")
+	for _, state := range rec.publishedStates() {
+		assert.Empty(t, state, "the retired question must never reach the replacement process's UI")
+	}
 }
 
 type observedControlCancellation struct {
@@ -1015,14 +1103,10 @@ func TestNonBlockingControlPublicationLeavesAWorkingTurnRunning(t *testing.T) {
 func TestDeliveredStopSuppressesOnlyBlockingPublications(t *testing.T) {
 	t.Parallel()
 	svc, _, sink, _ := stopOwnershipFixture(t)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "stop-suppression"}}
-	registerAgentWatch(svc, "stop-suppression", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	target, err := svc.Agents.CaptureStopTarget("agent-1")
 	require.NoError(t, err)
 	svc.Output.NoteAgentStopRequested("agent-1", "agent-1").Delivered(target)
-	// The stop mark broadcasts from its own goroutine. A drain that starts
-	// while that goroutine drains returns at once and leaves the goroutine to
-	// deliver the queued events, so join it before reading the writer.
 	svc.Output.WaitActivityRefreshes()
 
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
@@ -1030,7 +1114,7 @@ func TestDeliveredStopSuppressesOnlyBlockingPublications(t *testing.T) {
 	}))
 	_, err = svc.Queries.GetControlRequest(t.Context(), db.GetControlRequestParams{AgentID: "agent-1", RequestID: "question"})
 	require.NoError(t, err, "a stop does not withdraw a question")
-	requests := writer.snapshot()
+	requests := rec.latestControls()
 	require.Len(t, requests, 1)
 	assert.Equal(t, "question", requests[0].RequestId)
 
@@ -1038,14 +1122,15 @@ func TestDeliveredStopSuppressesOnlyBlockingPublications(t *testing.T) {
 		RequestID: "approval", Payload: []byte(`{"id":7,"method":"approve"}`),
 	}))
 	requireNoControlRequest(t, t.Context(), svc.Output, "agent-1", "approval")
-	assert.Len(t, writer.snapshot(), 1, "the suppressed request is not broadcast")
+	requests = rec.latestControls()
+	require.Len(t, requests, 1, "the suppressed request is not broadcast")
+	assert.Equal(t, "question", requests[0].RequestId)
 }
 
 func TestDeliveredStopWithdrawsOnlyTheBlockingControl(t *testing.T) {
 	t.Parallel()
 	svc, _, sink, _ := stopOwnershipFixture(t)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "stop-withdrawal"}}
-	registerAgentWatch(svc, "stop-withdrawal", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
 		RequestID: "question", NonBlocking: true, Payload: []byte(`{"question":"Choose one"}`),
 	}))
@@ -1053,15 +1138,16 @@ func TestDeliveredStopWithdrawsOnlyTheBlockingControl(t *testing.T) {
 	target, err := svc.Agents.CaptureStopTarget("agent-1")
 	require.NoError(t, err)
 	svc.Output.NoteAgentStopRequested("agent-1", "agent-1").Delivered(target)
-	// See TestDeliveredStopSuppressesOnlyBlockingPublications: the stop mark's
-	// goroutine can deliver the cancellation after Delivered returns.
 	svc.Output.WaitActivityRefreshes()
 
 	requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "question")
 	requireNoControlRequest(t, t.Context(), svc.Output, "agent-1", "approval")
-	cancellations := writer.cancellationSnapshot()
+	latest := rec.latestControls()
+	require.Len(t, latest, 1)
+	assert.Equal(t, "question", latest[0].RequestId)
+	cancellations := rec.cancellationSnapshot()
 	require.Len(t, cancellations, 1)
-	assert.Equal(t, "approval", cancellations[0].RequestId)
+	assert.Equal(t, "approval", cancellations[0].RequestID)
 }
 
 func TestNonBlockingControlPublicationKeepsOneClaimAcrossScopes(t *testing.T) {
@@ -1098,8 +1184,7 @@ func TestProcessExitKeepsTheNonBlockingControl(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "process-exit"}}
-	registerAgentWatch(svc, "process-exit", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
 		RequestID: "question", NonBlocking: true, Payload: []byte(`{"question":"Choose one"}`),
 	}))
@@ -1109,9 +1194,12 @@ func TestProcessExitKeepsTheNonBlockingControl(t *testing.T) {
 
 	requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "question")
 	requireNoControlRequest(t, t.Context(), svc.Output, "agent-1", "approval")
-	cancellations := writer.cancellationSnapshot()
+	latest := rec.latestControls()
+	require.Len(t, latest, 1)
+	assert.Equal(t, "question", latest[0].RequestId)
+	cancellations := rec.cancellationSnapshot()
 	require.Len(t, cancellations, 1)
-	assert.Equal(t, "approval", cancellations[0].RequestId)
+	assert.Equal(t, "approval", cancellations[0].RequestID)
 }
 
 func TestAgentTeardownDeletesEveryControlRequest(t *testing.T) {
@@ -1119,8 +1207,7 @@ func TestAgentTeardownDeletesEveryControlRequest(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "teardown"}}
-	registerAgentWatch(svc, "teardown", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
 		RequestID: "question", NonBlocking: true, Payload: []byte(`{"question":"Choose one"}`),
 	}))
@@ -1130,9 +1217,10 @@ func TestAgentTeardownDeletesEveryControlRequest(t *testing.T) {
 
 	requireNoControlRequest(t, t.Context(), svc.Output, "agent-1", "question")
 	requireNoControlRequest(t, t.Context(), svc.Output, "agent-1", "approval")
+	assert.Empty(t, rec.latestControls())
 	var canceled []string
-	for _, cancellation := range writer.cancellationSnapshot() {
-		canceled = append(canceled, cancellation.RequestId)
+	for _, cancellation := range rec.cancellationSnapshot() {
+		canceled = append(canceled, cancellation.RequestID)
 	}
 	assert.ElementsMatch(t, []string{"question", "approval"}, canceled,
 		"every deleted row withdraws its card")
@@ -1143,8 +1231,7 @@ func TestSessionChangeRetiresOnlyTheOtherSessionsQuestions(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "session-change"}}
-	registerAgentWatch(svc, "session-change", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	sink.UpdateSessionID("session-a")
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
 		RequestID: "question-a", AgentSessionID: "session-a", NonBlocking: true, Payload: []byte(`{"question":"A"}`),
@@ -1162,16 +1249,20 @@ func TestSessionChangeRetiresOnlyTheOtherSessionsQuestions(t *testing.T) {
 	requireNoControlRequest(t, t.Context(), svc.Output, "agent-1", "question-a")
 	requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "question-b")
 	requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "approval-a")
-	cancellations := writer.cancellationSnapshot()
+	var remainingIDs []string
+	for _, req := range rec.latestControls() {
+		remainingIDs = append(remainingIDs, req.GetRequestId())
+	}
+	assert.ElementsMatch(t, []string{"question-b", "approval-a"}, remainingIDs)
+	cancellations := rec.cancellationSnapshot()
 	require.Len(t, cancellations, 1)
-	assert.Equal(t, "question-a", cancellations[0].RequestId)
+	assert.Equal(t, "question-a", cancellations[0].RequestID)
 }
 
 func TestSessionChangeKeepsTheBlockingPromptInMemory(t *testing.T) {
 	t.Parallel()
 	svc, _, sink, _ := stopOwnershipFixture(t)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "session-change-blocking"}}
-	registerAgentWatch(svc, "session-change-blocking", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	sink.UpdateSessionID("session-a")
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
 		RequestID: "question", AgentSessionID: "session-a", NonBlocking: true, Payload: []byte(`{"question":"Choose one"}`),
@@ -1190,14 +1281,13 @@ func TestSessionChangeKeepsTheBlockingPromptInMemory(t *testing.T) {
 	target, err := svc.Agents.CaptureStopTarget("agent-1")
 	require.NoError(t, err)
 	svc.Output.NoteAgentStopRequested("agent-1", "agent-1").Delivered(target)
-	// See TestDeliveredStopSuppressesOnlyBlockingPublications: the stop mark's
-	// goroutine can deliver the cancellation after Delivered returns.
 	svc.Output.WaitActivityRefreshes()
 
 	requireNoControlRequest(t, t.Context(), svc.Output, "agent-1", "approval")
+	assert.Empty(t, rec.latestControls())
 	var canceled []string
-	for _, cancellation := range writer.cancellationSnapshot() {
-		canceled = append(canceled, cancellation.RequestId)
+	for _, cancellation := range rec.cancellationSnapshot() {
+		canceled = append(canceled, cancellation.RequestID)
 	}
 	assert.Equal(t, []string{"question", "approval"}, canceled,
 		"the session change withdraws the question, and the interrupt withdraws the approval once")
@@ -1236,8 +1326,7 @@ func TestClearAgentSessionIDRetiresTheClearedSessionsQuestions(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "cleared-session"}}
-	registerAgentWatch(svc, "cleared-session", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	sink.UpdateSessionID("session-a")
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
 		RequestID: "question", AgentSessionID: "session-a", NonBlocking: true, Payload: []byte(`{"question":"Choose one"}`),
@@ -1247,9 +1336,10 @@ func TestClearAgentSessionIDRetiresTheClearedSessionsQuestions(t *testing.T) {
 
 	_, err := svc.Queries.GetControlRequest(t.Context(), db.GetControlRequestParams{AgentID: "agent-1", RequestID: "question"})
 	assert.ErrorIs(t, err, sql.ErrNoRows, "the next start opens a new thread, so the old question dies with the session")
-	cancellations := writer.cancellationSnapshot()
+	assert.Empty(t, rec.latestControls())
+	cancellations := rec.cancellationSnapshot()
 	require.Len(t, cancellations, 1)
-	assert.Equal(t, "question", cancellations[0].RequestId)
+	assert.Equal(t, "question", cancellations[0].RequestID)
 }
 
 func TestNonBlockingPublicationRejectsAnObsoleteSession(t *testing.T) {
@@ -1422,11 +1512,9 @@ func (q observedControlQuery) QueryRowContext(ctx context.Context, query string,
 func TestCleanupWaitsForInFlightBlockingControlPublishAndClearsIt(t *testing.T) {
 	t.Parallel()
 	svc, _, sink, _ := stopOwnershipFixture(t)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "cleanup-race"}}
-	registerAgentWatch(svc, "cleanup-race", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	entered, release := make(chan struct{}), make(chan struct{})
 	var enteredOnce sync.Once
-	svc.Output.WaitActivityRefreshes()
 	svc.Output.queries = db.New(observedControlQuery{
 		DBTX: svc.DB,
 		onQuery: func(query string) {
@@ -1458,7 +1546,9 @@ func TestCleanupWaitsForInFlightBlockingControlPublishAndClearsIt(t *testing.T) 
 	require.NoError(t, <-publishDone)
 	<-cleanupDone
 	requireNoControlRequest(t, t.Context(), svc.Output, "agent-1", "req-race")
-	assert.Empty(t, writer.snapshot(), "a retired sink's in-flight publish must not strand an approval prompt")
+	for _, state := range rec.publishedStates() {
+		assert.Empty(t, state, "a retired sink's in-flight publish must not strand an approval prompt")
+	}
 	_, leakedActivity := svc.Output.activity.Load("agent-1")
 	assert.False(t, leakedActivity, "cleanup must not leak an activity entry after waiting for control mutation")
 }
@@ -1663,8 +1753,7 @@ func TestCleanupDrainsAlreadyPendingBlockingControl(t *testing.T) {
 	t.Run("CleanupAgent", func(t *testing.T) {
 		t.Parallel()
 		svc, _, sink, _ := stopOwnershipFixture(t)
-		writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "cleanup-root"}}
-		registerAgentWatch(svc, "cleanup-root", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+		rec := newControlPublicationRecorder(t, svc, "agent-1")
 		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
 			RequestID: "req-root", Payload: []byte(`{"id":"req-root","method":"approve"}`),
 		}))
@@ -1675,9 +1764,10 @@ func TestCleanupDrainsAlreadyPendingBlockingControl(t *testing.T) {
 		svc.Output.CleanupAgent("agent-1")
 
 		requireNoControlRequest(t, t.Context(), svc.Output, "agent-1", "req-root")
-		cancellations := writer.cancellationSnapshot()
+		assert.Empty(t, rec.latestControls())
+		cancellations := rec.cancellationSnapshot()
 		require.Len(t, cancellations, 1)
-		assert.Equal(t, pending.RequestID, cancellations[0].RequestId)
+		assert.Equal(t, pending.RequestID, cancellations[0].RequestID)
 		assert.Equal(t, pending.ClaimToken, cancellations[0].ClaimToken)
 		_, loaded := svc.Output.activity.Load("agent-1")
 		assert.False(t, loaded, "CleanupAgent must clear the activity entry")
@@ -1693,8 +1783,7 @@ func TestCleanupDrainsAlreadyPendingBlockingControl(t *testing.T) {
 		svc.Output.WaitActivityRefreshes()
 		childSink := rootSink.ChildSink(childID)
 		childSink.SetTurnState(agent.TurnState{Active: true}, 1)
-		writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "cleanup-child"}}
-		registerAgentWatch(svc, "cleanup-child", childID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+		rec := newControlPublicationRecorder(t, svc, childID)
 		require.NoError(t, childSink.PublishControlRequest(agent.ControlRequest{
 			RequestID: "req-child", Payload: []byte(`{"id":"req-child","method":"approve"}`),
 		}))
@@ -1705,9 +1794,10 @@ func TestCleanupDrainsAlreadyPendingBlockingControl(t *testing.T) {
 		rootSink.CleanupChildAgent(childID)
 
 		requireNoControlRequest(t, t.Context(), svc.Output, childID, "req-child")
-		cancellations := writer.cancellationSnapshot()
+		assert.Empty(t, rec.latestControls())
+		cancellations := rec.cancellationSnapshot()
 		require.Len(t, cancellations, 1)
-		assert.Equal(t, pending.RequestID, cancellations[0].RequestId)
+		assert.Equal(t, pending.RequestID, cancellations[0].RequestID)
 		assert.Equal(t, pending.ClaimToken, cancellations[0].ClaimToken)
 		_, loaded := svc.Output.activity.Load(childID)
 		assert.False(t, loaded, "CleanupChildAgent must clear the child activity entry")
@@ -1734,8 +1824,7 @@ func TestClearBlockingControlsForCleanup_ReplacementSinkIsolation(t *testing.T) 
 	require.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER,
 		svc.Output.AgentActivitySnapshot("agent-1", "agent-1").State)
 
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "replacement-cleanup"}}
-	registerAgentWatch(svc, "replacement-cleanup", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := newControlPublicationRecorder(t, svc, "agent-1")
 
 	// Cleanup for the retired sink drains only oldSink's control and keeps activity.
 	svc.Output.clearBlockingControlsForCleanup("agent-1", "agent-1", oldSinkImpl)
@@ -1743,9 +1832,13 @@ func TestClearBlockingControlsForCleanup_ReplacementSinkIsolation(t *testing.T) 
 	requireNoControlRequest(t, t.Context(), svc.Output, "agent-1", "req-old")
 	kept := requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "req-new")
 	assert.Equal(t, newReq.ClaimToken, kept.ClaimToken)
-	cancellations := writer.cancellationSnapshot()
+	latest := rec.latestControls()
+	require.Len(t, latest, 1)
+	assert.Equal(t, newReq.RequestID, latest[0].RequestId)
+	assert.Equal(t, newReq.ClaimToken, latest[0].ClaimToken)
+	cancellations := rec.cancellationSnapshot()
 	require.Len(t, cancellations, 1)
-	assert.Equal(t, oldReq.RequestID, cancellations[0].RequestId)
+	assert.Equal(t, oldReq.RequestID, cancellations[0].RequestID)
 	assert.Equal(t, oldReq.ClaimToken, cancellations[0].ClaimToken)
 	_, activityLoaded := svc.Output.activity.Load("agent-1")
 	assert.True(t, activityLoaded, "replacement sink must retain its activity entry")
@@ -1757,7 +1850,7 @@ func TestClearBlockingControlsForCleanup_ReplacementSinkIsolation(t *testing.T) 
 
 	stillKept := requireLookupControlRequest(t, t.Context(), svc.Output, "agent-1", "req-new")
 	assert.Equal(t, newReq.ClaimToken, stillKept.ClaimToken)
-	assert.Len(t, writer.cancellationSnapshot(), 1, "nil retiredSink must not cancel the live sink's control")
+	assert.Len(t, rec.cancellationSnapshot(), 1, "nil retiredSink must not cancel the live sink's control")
 	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER,
 		svc.Output.AgentActivitySnapshot("agent-1", "agent-1").State)
 }

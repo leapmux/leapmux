@@ -3,9 +3,7 @@ import type { Tab } from '~/stores/tab.types'
 import { workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
-import { placedTileChecker } from '~/lib/crdt/project'
-import { ordinaryTabRecord } from '~/lib/crdt/tabHierarchy'
+import { getLayoutBridge, ordinaryTabRecord, placedTileChecker } from '~/lib/layout'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import {
   buildWorktreeTabReview,
@@ -39,7 +37,7 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
   }
 
   async function readWorktreeReview(workerId: string, path: string): Promise<WorktreeTabReview | undefined> {
-    const bridge = getCRDTBridge()
+    const bridge = getLayoutBridge()
     const account = closeState()?.userId
     let liveTabs
     let blockedReason
@@ -52,10 +50,10 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
       showWarnToast('The Worker could not check the tabs for this checkout.')
       return undefined
     }
-    if (!bridge || getCRDTBridge() !== bridge || closeState()?.userId !== account)
+    if (!bridge || getLayoutBridge() !== bridge || closeState()?.userId !== account)
       return undefined
     const fresh = await refreshCloseState([])
-    if (!fresh || getCRDTBridge() !== bridge || closeState()?.userId !== account) {
+    if (!fresh || getLayoutBridge() !== bridge || closeState()?.userId !== account) {
       showWarnToast('The Hub could not check the tabs for this checkout.')
       return undefined
     }
@@ -63,8 +61,8 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     const directTabIds: string[] = []
     for (const tab of liveTabs) {
       const record = fresh.tabs[tab.tabId]
-      if (!ordinaryTabRecord(record) || record.tabType !== tab.tabType || record.workerId?.value !== workerId
-        || !isPlaced(record.tileId?.value ?? '')) {
+      if (!ordinaryTabRecord(record) || record.tabType !== tab.tabType || record.workerId !== workerId
+        || !isPlaced(record.tileId)) {
         showWarnToast('The Hub could not match all Worker tabs for this checkout.')
         return undefined
       }
@@ -114,7 +112,7 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
   }
 
   const closeReviewedWorktree = async ({ workerId, path, selectionId, force = false, reviewed, onRefresh }: CloseReviewedWorktreeOptions): Promise<boolean> => {
-    const bridge = getCRDTBridge()
+    const bridge = getLayoutBridge()
     const account = closeState()?.userId
     const plan = await checkedWorktreeReview(workerId, path, reviewed, onRefresh)
     if (!plan)
@@ -151,7 +149,7 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
       showWarnToast(blockedReason)
       return false
     }
-    if (getCRDTBridge() !== bridge || closeState()?.userId !== account)
+    if (getLayoutBridge() !== bridge || closeState()?.userId !== account)
       return false
     const removedTabIds = new Set((checkout?.review.tabs ?? []).map(t => t.tabId))
     const outcome = await commitTabTopology(deps, plan.topology, plan.tabs, undefined, undefined, {

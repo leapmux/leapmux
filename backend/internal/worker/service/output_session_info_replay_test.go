@@ -526,7 +526,7 @@ func TestWatchEvents_CatchUpReplaysTheSessionCounters(t *testing.T) {
 	sink.BroadcastSessionInfo(permissionCheckInfo("native", "s-a", true))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	}, w)
 	require.Eventually(t, func() bool {
 		return countCatchUpCompletes(w) == 1

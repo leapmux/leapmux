@@ -139,12 +139,11 @@ func TestTabMove_SkipsRedundantLocateTileOnSameTile(t *testing.T) {
 			TileId:      "root-1",
 			WorkerId:    "worker-A",
 		},
-		materialized: state,
-		onSubmitOps: func(context.Context) ([]byte, error) {
-			return proto.Marshal(&leapmuxv1.SubmitOpsResponse{
-				Results: []*leapmuxv1.BatchResult{{
-					Outcome: &leapmuxv1.BatchResult_Committed{Committed: &leapmuxv1.BatchCommitted{Epoch: 1}},
-				}},
+		layout: state,
+		onExecuteCommands: func(context.Context) ([]byte, error) {
+			return proto.Marshal(&leapmuxv1.ExecuteLayoutCommandsResponse{
+				Results: []*leapmuxv1.LayoutCommandResult{{}},
+				Rev:     1,
 			})
 		},
 	}

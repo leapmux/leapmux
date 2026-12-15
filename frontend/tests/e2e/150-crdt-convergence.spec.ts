@@ -4,21 +4,20 @@ import { withExtraClients } from './helpers/multiClient'
 import { gotoWorkspace, tiles } from './helpers/ui'
 
 /**
- * Multi-client CRDT convergence end-to-end test.
+ * Multi-client layout convergence end-to-end test.
  *
  * Two browser contexts authenticate as the same admin user, navigate
  * to the same workspace, and exercise interleaved layout mutations.
  * Both contexts must converge to the same projected tree because
- * every mutation flows through `/ws/userevents` as a CRDT op stream.
+ * every mutation commits through `LayoutService` and broadcasts over
+ * `/ws/userevents`.
  *
  * Spec: split-tile in client A → client B sees the new tile shape.
  * Then split-tile in client B → client A sees that, too. Both clients
- * end up with the same set of tile ids (modulo nanoid generation in
- * each client). Convergence guarantee: the projection in both
- * speculative states is byte-equal once both echoes have landed.
+ * end up with the same set of tile ids.
  */
 
-test.describe('CRDT convergence', () => {
+test.describe('layout convergence', () => {
   test('two contexts split-tile interleaved → both converge', async ({ browser, emptyWorkspace, leapmuxServer }) => {
     const { adminToken } = leapmuxServer
     const wsId = emptyWorkspace.workspaceId
@@ -47,12 +46,9 @@ test.describe('CRDT convergence', () => {
       await expect(tiles(pageB)).toHaveCount(3)
       await expect(tiles(pageA)).toHaveCount(3)
 
-      // Reload checkpoint: the projection lives in the CRDT, not in
-      // sessionStorage, so a refresh must replay it from `UserMaterialized`
-      // and re-derive the same three-tile tree. A future regression that
-      // keeps the layout alive only in the local layoutStore (without
-      // round-tripping through the hub) would survive in-session
-      // assertions but fail here.
+      // Reload checkpoint: the projection lives in Hub SQL, not in
+      // sessionStorage, so a refresh must bootstrap from `UserSyncBootstrap`
+      // and re-derive the same three-tile tree.
       await pageA.reload()
       await tiles(pageA).first().waitFor()
       await expect(tiles(pageA)).toHaveCount(3)
@@ -62,7 +58,7 @@ test.describe('CRDT convergence', () => {
     })
   })
 
-  test('close-tile from one client tombstones in the other', async ({ browser, emptyWorkspace, leapmuxServer }) => {
+  test('close-tile from one client collapses in the other', async ({ browser, emptyWorkspace, leapmuxServer }) => {
     const { adminToken } = leapmuxServer
     const wsId = emptyWorkspace.workspaceId
 
@@ -86,14 +82,9 @@ test.describe('CRDT convergence', () => {
       await expect(tiles(pageA)).toHaveCount(1)
 
       // Reload checkpoint: the close-tile undo-split path emits a
-      // batch that (a) tombstones the closing tile + sibling and
-      // (b) flips the parent's NodeKind back to LEAF. Pre-fix this
-      // collapsed locally via the single-child SPLIT projection rule
-      // but the projection's "rendered leaf id" was the parent SPLIT
-      // node id; if the kind-flip op was dropped on the wire the
-      // collapse would un-stick on refresh. Reload re-derives the
-      // tree from the hub's confirmed state and proves the LEAF flip
-      // committed.
+      // `CloseTileCommand` that collapses the parent SPLIT back to a LEAF
+      // on the Hub. Reload re-derives the tree from the hub's confirmed state
+      // and proves the LEAF collapse committed.
       await pageA.reload()
       await tiles(pageA).first().waitFor()
       await expect(tiles(pageA)).toHaveCount(1)

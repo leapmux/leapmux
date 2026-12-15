@@ -200,8 +200,8 @@ func TestGoalUnknownProcessExitAndReplayDeriveDormantWithoutAWrite(t *testing.T)
 	require.EventuallyWithT(t, func(check *assert.CollectT) {
 		var projected *leapmuxv1.AgentGoalSnapshot
 		for _, event := range decodeAgentEvents(writer.testResponseWriter) {
-			if event.GetGoalChanged() != nil {
-				projected = event.GetGoalChanged()
+			if goal := extractTestGoalState(event); goal != nil {
+				projected = goal
 			}
 		}
 		require.NotNil(check, projected)
@@ -211,14 +211,7 @@ func TestGoalUnknownProcessExitAndReplayDeriveDormantWithoutAWrite(t *testing.T)
 	replayed := &replayIdentityWriter{testResponseWriter: &testResponseWriter{channelID: "unknown-goal-replay"}}
 	openReplayIdentityWatch(t, dispatcher, &leapmuxv1.WatchEventsRequest{UpdateId: 71, Agents: []*leapmuxv1.WatchAgentEntry{replayOriginEntry(before.ID, 71)}}, replayed)
 	require.Eventually(t, func() bool { return countCatchUpCompletes(replayed.testResponseWriter) == 1 }, 30*time.Second, time.Millisecond)
-	var replayGoal *leapmuxv1.AgentGoalSnapshot
-	for _, event := range decodeAgentEvents(replayed.testResponseWriter) {
-		if event.GetGoalChanged() != nil {
-			assert.Equal(t, before.ID, event.GetReplay().GetAgentId())
-			replayGoal = event.GetGoalChanged()
-		}
-	}
-	require.NotNil(t, replayGoal)
+	replayGoal := bootstrapAgentGoal(t, svc, before.ID)
 	assert.True(t, proto.Equal(snapshot.Goal, replayGoal.GetGoal()))
 	assert.Equal(t, snapshot.UpdatedAt, replayGoal.GetGoalUpdatedAt())
 	assert.Equal(t, before, mustGoalRow(t, svc))
@@ -493,10 +486,8 @@ func TestGoal_ChangedEventCarriesTheGoalAndItsStamp(t *testing.T) {
 	stored, err := svc.Output.LoadGoal(ctx, agentID)
 	require.NoError(t, err)
 
-	event := GoalChangedEvent(agentID, stored, svc.Output.SupportedGoalActions(agentID))
-	changed := event.GetGoalChanged()
+	changed := stored.Proto(svc.Output.SupportedGoalActions(agentID))
 	require.NotNil(t, changed)
-	assert.Equal(t, agentID, event.GetAgentId())
 	assert.Equal(t, "Ship it", changed.GetGoal().GetObjective())
 	assert.Equal(t, stored.UpdatedAt, changed.GetGoalUpdatedAt())
 	assert.NotEmpty(t, changed.GetGoalUpdatedAt())
@@ -515,7 +506,7 @@ func TestGoal_ChangedEventStampsAnAbsentGoalToo(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, stored.Goal)
 
-	changed := GoalChangedEvent(agentID, stored, svc.Output.SupportedGoalActions(agentID)).GetGoalChanged()
+	changed := stored.Proto(svc.Output.SupportedGoalActions(agentID))
 	require.NotNil(t, changed)
 	assert.Nil(t, changed.GetGoal())
 	assert.NotEmpty(t, changed.GetGoalUpdatedAt(),

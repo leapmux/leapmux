@@ -25,8 +25,8 @@ import {
   TEST_ADMIN_USERNAME,
 } from './helpers/api'
 import { cleanupOnFailure, finishCleanup, withCleanup } from './helpers/cleanup'
-import { closeAllUserEventsSubscriptions } from './helpers/crdt'
 import { E2E_HUB_HOST } from './helpers/hubTransport'
+import { closeAllUserEventsSubscriptions } from './helpers/layoutSync'
 import { modelScriptFixtures } from './helpers/modelScriptFixture'
 import { spawnRegisteredWorker, spawnWorkerProcess } from './helpers/nativeWorker'
 import { stopProcess, stopProcesses } from './helpers/process'

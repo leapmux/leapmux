@@ -13,20 +13,21 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
-func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
+func TestArtifactViewerCloseProofSurvivesInventoryAndRace(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{
-		"live", "omitted raw viewer", "inventory omitted", "compacted",
+		"live", "inventory omitted",
 		"move before source deletion", "source deletion before move",
 		"move before target deletion", "target deletion before move",
 		"publish before deletion", "deletion before publish",
@@ -40,7 +41,6 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 			racing := publishing || deletingTarget || mode == "move before source deletion" || mode == "source deletion before move"
 			var st store.Store
 			if racing {
-				// Use the real write transaction and independent read connections.
 				database, err := sqlite.OpenTestable(filepath.Join(t.TempDir(), "hub.db"))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, database.Close()) })
@@ -52,32 +52,27 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 			owner := userid.MustNew(user.ID)
 			worker, workerToken := hubtestutil.CreateTestWorker(t, st, user.ID)
 			otherWorker, otherWorkerToken := hubtestutil.CreateTestWorker(t, st, user.ID)
-			workspaces := []string{
-				storetest.SeedWorkspace(t, st, user.ID, "Original"),
-				storetest.SeedWorkspace(t, st, user.ID, "Moved"),
-			}
-			journalStore := &artifactViewerTransactionBarrier{Store: st}
-			journal := service.NewCRDTJournal(journalStore)
-			registry := crdt.NewRegistry(func(ctx context.Context, owner userid.UserID) (*crdt.Manager, error) {
-				manager := crdt.NewManager(owner, journal, service.NewCRDTAuthChecker(st), nil, time.Now)
-				return manager, manager.Bootstrap(ctx)
-			}, nil, crdt.WithManagerIdleTTL(0))
-			t.Cleanup(func() { registry.Shutdown(30 * time.Second) })
-			manager, err := registry.Get(ctx, owner.String())
-			require.NoError(t, err)
+			wsSvc := service.NewWorkspaceService(st, nil)
+			direct := auth.WithUser(ctx, sessionCaller(user.ID))
 
-			const original, moved, viewerID, fileID = "original", "moved", "viewer", "file"
-			const missingTile = "missing-tile"
-			for i, tileID := range []string{original, moved} {
-				result, err := manager.SubmitInternal(ctx, crdt.SubmitInput{Batches: []*leapmuxv1.OpBatch{{
-					BatchId: "seed-" + tileID, Ops: []*leapmuxv1.CrdtOp{
-						{OpId: "node-" + tileID, Body: &leapmuxv1.CrdtOp_SetNodeRegister{SetNodeRegister: &leapmuxv1.SetNodeRegisterOp{NodeId: tileID, Field: &leapmuxv1.SetNodeRegisterOp_Kind{Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF}}}},
-						{OpId: "workspace-" + tileID, Body: &leapmuxv1.CrdtOp_CreateWorkspace{CreateWorkspace: &leapmuxv1.CreateWorkspaceOp{WorkspaceId: workspaces[i], RootNodeId: tileID}}},
-					},
-				}}})
+			createWS := func(title string) (string, string) {
+				resp, err := wsSvc.CreateWorkspace(direct, &leapmuxv1.CreateWorkspaceRequest{Title: title})
 				require.NoError(t, err)
-				require.NotNil(t, result[0].GetCommitted())
+				wsRow, err := st.Workspaces().GetByID(ctx, resp.GetWorkspaceId())
+				require.NoError(t, err)
+				return wsRow.ID, wsRow.RootNodeID
 			}
+			ws0, original := createWS("Original")
+			ws1, moved := createWS("Moved")
+			workspaces := []string{ws0, ws1}
+
+			engineStore := &artifactViewerTransactionBarrier{Store: st}
+			broadcaster := syncbus.NewMemoryBroadcaster()
+			t.Cleanup(broadcaster.Close)
+			engine := layout.NewEngine(engineStore, broadcaster, service.NewLayoutAuthChecker(st))
+			t.Cleanup(engine.Close)
+
+			const viewerID, fileID = "viewer", "file"
 			publishRequest := func(tabID string, kind leapmuxv1.TabType) *leapmuxv1.TabPublication {
 				return &leapmuxv1.TabPublication{TabType: kind, Creation: &leapmuxv1.TabCreation{
 					TabId: tabID, Placement: &leapmuxv1.TabPlacement{
@@ -88,7 +83,7 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 			}
 			publish := func(workerID, tabID string, kind leapmuxv1.TabType) *leapmuxv1.PublishTabResponse {
 				t.Helper()
-				result, err := manager.PublishTab(ctx, workerID, publishRequest(tabID, kind), nil)
+				result, err := engine.PublishTab(ctx, owner, workerID, publishRequest(tabID, kind), nil)
 				require.NoError(t, err)
 				return result
 			}
@@ -100,8 +95,8 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 			require.NotNil(t, publish(worker.ID, fileID, fileKind).GetPublished())
 			viewer := &leapmuxv1.TabIdent{TabType: artifactKind, TabId: viewerID}
 			file := &leapmuxv1.TabIdent{TabType: fileKind, TabId: fileID}
-			svc := service.NewCRDTService(st, registry, nil, nil)
-			direct := auth.WithUser(ctx, sessionCaller(user.ID))
+			svc := service.NewLayoutService(st, engine, nil, nil)
+
 			workspaceOnly, ok := authscope.ScopesFromWire([]leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE})
 			require.True(t, ok)
 			restricted := auth.WithUser(ctx, &auth.UserInfo{ID: owner, Scopes: workspaceOnly})
@@ -111,7 +106,7 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 			closeRequest := &leapmuxv1.CloseArtifactViewerRequest{WorkerId: worker.ID, TabId: viewerID}
 			delegated := sessionCaller(user.ID)
 			delegated.Credential = auth.DelegationCredential("delegated-token", worker.ID)
-			_, err = svc.CloseArtifactViewer(auth.WithUser(ctx, delegated), closeRequest)
+			_, err := svc.CloseArtifactViewer(auth.WithUser(ctx, delegated), closeRequest)
 			require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 			_, err = svc.CloseArtifactViewer(restricted, closeRequest)
 			require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
@@ -122,33 +117,37 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 			_, err = svc.CloseArtifactViewer(direct, &leapmuxv1.CloseArtifactViewerRequest{WorkerId: worker.ID, TabId: fileID})
 			require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 
-			submit := func(caller context.Context, batchID string, ops ...*leapmuxv1.CrdtOp) *leapmuxv1.BatchResult {
+			execCmd := func(caller context.Context, key string, cmd *leapmuxv1.LayoutCommand) *leapmuxv1.LayoutCommandResult {
 				t.Helper()
-				result, err := svc.SubmitOps(caller, &leapmuxv1.SubmitOpsRequest{Batches: []*leapmuxv1.OpBatch{
-					{BatchId: batchID, Epoch: manager.State().GetCurrentEpoch(), Ops: ops},
-				}})
+				result, err := svc.ExecuteLayoutCommands(caller, &leapmuxv1.ExecuteLayoutCommandsRequest{
+					ClientId: "test-client:layout",
+					Commands: []*leapmuxv1.LayoutCommandEnvelope{{IdempotencyKey: key, Command: cmd}},
+				})
 				require.NoError(t, err)
 				require.Len(t, result.GetResults(), 1)
 				return result.GetResults()[0]
 			}
-			tombstone := func(op string, tab *leapmuxv1.TabIdent) *leapmuxv1.CrdtOp {
-				return &leapmuxv1.CrdtOp{OpId: op, Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: tab}}}
+			moveCmd := func(tab *leapmuxv1.TabIdent, tileID string) *leapmuxv1.LayoutCommand {
+				return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{
+					MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab, TargetTileId: tileID, Position: "m"},
+				}}
 			}
-			setTile := func(op string, tab *leapmuxv1.TabIdent, tile string) *leapmuxv1.CrdtOp {
-				return &leapmuxv1.CrdtOp{OpId: op, Body: &leapmuxv1.CrdtOp_SetTabRegister{SetTabRegister: &leapmuxv1.SetTabRegisterOp{
-					Tab: tab, Field: &leapmuxv1.SetTabRegisterOp_TileId{TileId: tile},
-				}}}
+			closeCmd := func(tabs ...*leapmuxv1.TabIdent) *leapmuxv1.LayoutCommand {
+				return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseTabs{
+					CloseTabs: &leapmuxv1.CloseTabsCommand{Tabs: tabs},
+				}}
 			}
+
 			if racing {
 				workspaceStore := &artifactViewerTransactionBarrier{Store: st}
-				workspace := service.NewWorkspaceService(workspaceStore, nil, nil)
+				workspace := service.NewWorkspaceService(workspaceStore, nil)
 				first := &artifactViewerTransaction{started: make(chan struct{}), wrote: make(chan struct{}), release: make(chan struct{})}
 				second := &artifactViewerTransaction{started: make(chan struct{})}
 				placementBarrier, deleteBarrier := first, second
 				if deletionFirst {
 					placementBarrier, deleteBarrier = second, first
 				}
-				journalStore.next.Store(placementBarrier)
+				engineStore.next.Store(placementBarrier)
 				workspaceStore.next.Store(deleteBarrier)
 				deleted := workspaces[0]
 				if deletingTarget {
@@ -161,14 +160,17 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 				placed, deletedWorkspace := make(chan placementResult, 1), make(chan error, 1)
 				placeViewer := func() {
 					if publishing {
-						response, err := manager.PublishTab(ctx, worker.ID, publishRequest(viewerID, artifactKind), nil)
+						response, err := engine.PublishTab(ctx, owner, worker.ID, publishRequest(viewerID, artifactKind), nil)
 						placed <- placementResult{accepted: response.GetPublished() != nil, err: err}
 						return
 					}
-					response, err := svc.SubmitOps(direct, &leapmuxv1.SubmitOpsRequest{Batches: []*leapmuxv1.OpBatch{{
-						BatchId: "racing-move", Epoch: manager.State().GetCurrentEpoch(),
-						Ops: []*leapmuxv1.CrdtOp{setTile("racing-move-op", viewer, moved)},
-					}}})
+					response, err := svc.ExecuteLayoutCommands(direct, &leapmuxv1.ExecuteLayoutCommandsRequest{
+						ClientId: "test-client:layout",
+						Commands: []*leapmuxv1.LayoutCommandEnvelope{{
+							IdempotencyKey: "racing-move",
+							Command:        moveCmd(viewer, moved),
+						}},
+					})
 					placed <- placementResult{accepted: len(response.GetResults()) == 1 && response.GetResults()[0].GetCommitted() != nil, err: err}
 				}
 				deleteWorkspace := func() {
@@ -200,10 +202,10 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 				lifetime, err := st.ArtifactViewerLifetimes().Get(ctx, owner, viewerID)
 				proofs, proofErr := st.ArtifactViewerLifetimes().ListRevoked(ctx, owner, worker.ID, []string{viewerID})
 				require.NoError(t, proofErr)
-				tab := manager.State().GetTabs()[viewerID]
+				tab, tabErr := st.Layout().GetTab(ctx, owner, viewerID)
 				if publishing && deletionFirst {
 					require.ErrorIs(t, err, store.ErrNotFound)
-					require.Nil(t, tab)
+					require.ErrorIs(t, tabErr, store.ErrNotFound)
 					require.Empty(t, proofs)
 					return
 				}
@@ -213,116 +215,77 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 					wantWorkspace, wantTile = workspaces[1], moved
 				}
 				require.Equal(t, wantWorkspace, lifetime.WorkspaceID)
-				require.Equal(t, wantTile, tab.GetTileId().GetValue())
 				require.Equal(t, wantWorkspace == deleted, lifetime.Revoked)
 				if wantWorkspace == deleted {
 					require.Equal(t, []string{viewerID}, proofs)
+					require.ErrorIs(t, tabErr, store.ErrNotFound, "deleting the workspace removes its layout_tabs row")
 				} else {
 					require.Empty(t, proofs)
+					require.NoError(t, tabErr)
+					require.Equal(t, wantTile, tab.TileID)
 				}
 				return
 			}
-			refused := submit(restricted, "mixed-denied", tombstone("file-denied", file), tombstone("viewer-denied", viewer))
+
+			// Mixed close under restricted scope must reject and leave both tabs alive.
+			refused := execCmd(restricted, "mixed-denied", closeCmd(file, viewer))
 			require.NotNil(t, refused.GetRejected())
-			require.True(t, crdt.HLCIsZero(manager.State().GetTabs()[fileID].GetTombstoneAt()))
-			require.True(t, crdt.HLCIsZero(manager.State().GetTabs()[viewerID].GetTombstoneAt()))
+			_, err = st.Layout().GetTab(ctx, owner, fileID)
+			require.NoError(t, err)
+			_, err = st.Layout().GetTab(ctx, owner, viewerID)
+			require.NoError(t, err)
 			lifetime, err := st.ArtifactViewerLifetimes().Get(ctx, owner, viewerID)
 			require.NoError(t, err)
 			require.False(t, lifetime.Revoked)
-			for _, replacement := range []string{"", otherWorker.ID} {
-				require.NotNil(t, submit(direct, "replace-"+replacement, &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_SetTabRegister{
-					SetTabRegister: &leapmuxv1.SetTabRegisterOp{Tab: viewer, Field: &leapmuxv1.SetTabRegisterOp_WorkerId{WorkerId: replacement}},
-				}}).GetRejected())
-			}
-			require.NotNil(t, submit(direct, "fake", setTile("fake-tab", &leapmuxv1.TabIdent{TabId: "fake", TabType: artifactKind}, original)).GetRejected())
-			require.NotNil(t, submit(direct, "move", setTile("move-op", viewer, moved)).GetCommitted())
+
+			// Moving nonexistent artifact tab is rejected.
+			require.NotNil(t, execCmd(direct, "fake", moveCmd(&leapmuxv1.TabIdent{TabId: "fake", TabType: artifactKind}, original)).GetRejected())
+
+			// Cross-workspace move updates artifact_viewer_lifetimes.workspace_id.
+			require.NotNil(t, execCmd(direct, "move", moveCmd(viewer, moved)).GetCommitted())
 			lifetime, err = st.ArtifactViewerLifetimes().Get(ctx, owner, viewerID)
 			require.NoError(t, err)
 			require.Equal(t, workspaces[1], lifetime.WorkspaceID)
 
 			switch mode {
 			case "live":
-				batch := submit(direct, "close-and-revive", tombstone("tombstone-for-revive", viewer),
-					&leapmuxv1.CrdtOp{OpId: "restore-in-closed-batch", Body: &leapmuxv1.CrdtOp_ReviveTab{
-						ReviveTab: &leapmuxv1.ReviveTabOp{Tab: viewer},
-					}},
-					setTile("restored-tile", viewer, moved),
-					&leapmuxv1.CrdtOp{OpId: "restored-worker", Body: &leapmuxv1.CrdtOp_SetTabRegister{
-						SetTabRegister: &leapmuxv1.SetTabRegisterOp{Tab: viewer, Field: &leapmuxv1.SetTabRegisterOp_WorkerId{WorkerId: worker.ID}},
-					}},
-					&leapmuxv1.CrdtOp{OpId: "restored-position", Body: &leapmuxv1.CrdtOp_SetTabRegister{
-						SetTabRegister: &leapmuxv1.SetTabRegisterOp{Tab: viewer, Field: &leapmuxv1.SetTabRegisterOp_Position{Position: "m"}},
-					}})
-				require.Equal(t, leapmuxv1.BatchRejectionReason_BATCH_REJECTION_FORBIDDEN_WORKSPACE, batch.GetRejected().GetReason())
-				require.Equal(t, "restore-in-closed-batch", batch.GetRejected().GetOffendingOpId())
-				proofs, err := st.ArtifactViewerLifetimes().ListRevoked(ctx, owner, worker.ID, []string{viewerID})
-				require.NoError(t, err)
-				require.Empty(t, proofs)
-				require.Equal(t, moved, manager.Materialized(crdt.SubscriberFilter{}).GetTabs()[viewerID].GetTileId().GetValue())
-				closed := submit(direct, "confirmed", tombstone("file-closed", file), tombstone("viewer-closed", viewer))
+				closed := execCmd(direct, "confirmed", closeCmd(file, viewer))
 				placement := closed.GetCommitted().GetClosedArtifactPlacements()[viewerID]
 				require.Equal(t, moved, placement.GetTileId())
 				require.Equal(t, workspaces[1], placement.GetWorkspaceId())
+				require.Equal(t, worker.ID, placement.GetWorkerId())
+
 				// Retry the same request after the original acknowledgement was lost.
-				manager.TickHousekeeping(ctx)
-				require.NotContains(t, manager.State().GetTabs(), viewerID)
-				replay := submit(direct, "confirmed", tombstone("file-closed", file), tombstone("viewer-closed", viewer))
+				replay := execCmd(direct, "confirmed", closeCmd(file, viewer))
 				replayed := replay.GetCommitted().GetClosedArtifactPlacements()[viewerID]
 				require.Equal(t, moved, replayed.GetTileId())
 				require.Equal(t, workspaces[1], replayed.GetWorkspaceId())
 				require.Equal(t, worker.ID, replayed.GetWorkerId())
-				require.Equal(t, closed.GetCommitted().GetCommitted(), replay.GetCommitted().GetCommitted())
+				require.Equal(t, closed.GetCommitted().GetRev(), replay.GetCommitted().GetRev())
 
 				// The same principal can replay using a narrower scope, but
 				// that scope cannot read the placement of an artifact close.
-				narrow := submit(restricted, "confirmed", tombstone("file-closed", file), tombstone("viewer-closed", viewer))
+				narrow := execCmd(restricted, "confirmed", closeCmd(file, viewer))
 				require.NotNil(t, narrow.GetCommitted())
 				require.Empty(t, narrow.GetCommitted().GetClosedArtifactPlacements())
-			case "omitted raw viewer":
-				// Simulate a live raw record whose tile no longer resolves.
-				manager.SeedStateForTest(func(state *leapmuxv1.UserCrdtState) {
-					state.Tabs[viewerID].TileId.Value = missingTile
-				})
-				require.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), viewerID)
-				require.True(t, crdt.HLCIsZero(manager.State().GetTabs()[viewerID].GetTombstoneAt()))
 			default:
-				inventory, err := manager.BeginWorkerTabInventory(ctx, worker.ID)
+				inventory, err := engine.BeginWorkerTabInventory(ctx, owner, worker.ID)
 				require.NoError(t, err)
 				inventory.RecordHostedTabs([]*leapmuxv1.TabIdent{file})
-				require.NoError(t, manager.FinishWorkerTabInventory(ctx, inventory))
+				require.NoError(t, engine.FinishWorkerTabInventory(ctx, inventory))
 				lifetime, err := st.ArtifactViewerLifetimes().Get(ctx, owner, viewerID)
 				require.NoError(t, err)
 				require.False(t, lifetime.Revoked, "inventory absence cannot retire a viewer")
-				if mode == "compacted" {
-					manager.TickHousekeeping(ctx)
-					require.NotContains(t, manager.State().GetTabs(), viewerID)
-				}
 			}
+
 			for range 2 {
 				_, err = svc.CloseArtifactViewer(direct, closeRequest)
 				require.NoError(t, err)
 			}
-			if mode == "omitted raw viewer" {
-				require.False(t, crdt.HLCIsZero(manager.State().GetTabs()[viewerID].GetTombstoneAt()))
-				setNode := func(opID string, register *leapmuxv1.SetNodeRegisterOp) *leapmuxv1.CrdtOp {
-					return &leapmuxv1.CrdtOp{OpId: opID, Body: &leapmuxv1.CrdtOp_SetNodeRegister{SetNodeRegister: register}}
-				}
-				repair := submit(direct, "repair",
-					setNode("root-kind", &leapmuxv1.SetNodeRegisterOp{NodeId: moved, Field: &leapmuxv1.SetNodeRegisterOp_Kind{Kind: leapmuxv1.NodeKind_NODE_KIND_SPLIT}}),
-					setNode("root-direction", &leapmuxv1.SetNodeRegisterOp{NodeId: moved, Field: &leapmuxv1.SetNodeRegisterOp_Direction{Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_VERTICAL}}),
-					setNode("root-ratios", &leapmuxv1.SetNodeRegisterOp{NodeId: moved, Field: &leapmuxv1.SetNodeRegisterOp_Ratios{Ratios: &leapmuxv1.DoubleList{Values: []float64{1}}}}),
-					setNode("tile-kind", &leapmuxv1.SetNodeRegisterOp{NodeId: missingTile, Field: &leapmuxv1.SetNodeRegisterOp_Kind{Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF}}),
-					setNode("tile-parent", &leapmuxv1.SetNodeRegisterOp{NodeId: missingTile, Field: &leapmuxv1.SetNodeRegisterOp_ParentId{ParentId: moved}}),
-					setNode("tile-position", &leapmuxv1.SetNodeRegisterOp{NodeId: missingTile, Field: &leapmuxv1.SetNodeRegisterOp_Position{Position: "m"}}))
-				require.NotNil(t, repair.GetCommitted(), "%v", repair.GetRejected())
-				materialized := manager.Materialized(crdt.SubscriberFilter{})
-				require.Contains(t, materialized.GetNodes(), missingTile)
-				require.NotContains(t, materialized.GetTabs(), viewerID)
-				require.False(t, crdt.HLCIsZero(manager.State().GetTabs()[viewerID].GetTombstoneAt()))
-			}
 			proven, err := st.ArtifactViewerLifetimes().ListRevoked(ctx, owner, worker.ID, []string{fileID, viewerID})
 			require.NoError(t, err)
 			require.Equal(t, []string{viewerID}, proven)
+
 			foreignUser := storetest.SeedUser(t, st, "other-viewer-owner")
 			foreignOwner := userid.MustNew(foreignUser.ID)
 			foreignWorker, foreignToken := hubtestutil.CreateTestWorker(t, st, foreignUser.ID)
@@ -358,8 +321,7 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			manager.TickHousekeeping(ctx)
-			require.NotContains(t, manager.State().GetTabs(), viewerID)
+
 			require.NoError(t, st.Workers().MarkDeleted(ctx, worker.ID))
 			removed, err := st.Cleanup().HardDeleteWorkersBefore(ctx, time.Now().Add(time.Hour))
 			require.NoError(t, err)
@@ -367,9 +329,6 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 			_, err = st.Workers().GetByID(ctx, worker.ID)
 			require.ErrorIs(t, err, store.ErrNotFound)
 			require.NotNil(t, publish(otherWorker.ID, viewerID, fileKind).GetRejected())
-			require.NotNil(t, submit(direct, "revive", &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_ReviveTab{
-				ReviveTab: &leapmuxv1.ReviveTabOp{Tab: viewer},
-			}}).GetRejected())
 		})
 	}
 }
@@ -406,36 +365,7 @@ func (s *artifactViewerTransactionBarrier) RunInTransaction(ctx context.Context,
 	})
 }
 
-type artifactViewerHintBarrier struct {
-	store.Store
-	arrived chan struct{}
-	release chan struct{}
-	reads   atomic.Int32
-}
-
-type artifactViewerHintReader struct {
-	store.ArtifactViewerLifetimeStore
-	barrier *artifactViewerHintBarrier
-}
-
-func (s *artifactViewerHintBarrier) ArtifactViewerLifetimes() store.ArtifactViewerLifetimeStore {
-	return artifactViewerHintReader{ArtifactViewerLifetimeStore: s.Store.ArtifactViewerLifetimes(), barrier: s}
-}
-
-func (r artifactViewerHintReader) Get(ctx context.Context, owner userid.UserID, tabID string) (store.ArtifactViewerLifetime, error) {
-	value, err := r.ArtifactViewerLifetimeStore.Get(ctx, owner, tabID)
-	if r.barrier.reads.Add(1) == 1 {
-		close(r.barrier.arrived)
-		select {
-		case <-r.barrier.release:
-		case <-ctx.Done():
-			return store.ArtifactViewerLifetime{}, ctx.Err()
-		}
-	}
-	return value, err
-}
-
-func TestArtifactViewerReceiptCloseRetriesAfterACommittedPlacementChange(t *testing.T) {
+func TestArtifactViewerReceiptCloseIsIdempotentAfterWorkspaceMoveAndDelete(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.WallClockContext(t)
 	st := hubtestutil.OpenTestStore(t)
@@ -444,50 +374,40 @@ func TestArtifactViewerReceiptCloseRetriesAfterACommittedPlacementChange(t *test
 	worker := storetest.SeedWorker(t, st, user.ID)
 	source := storetest.SeedWorkspace(t, st, user.ID, "Source")
 	target := storetest.SeedWorkspace(t, st, user.ID, "Target")
-	const id = "viewer"
+	const tabID = "viewer"
 	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
 		if _, err := store.LockArtifactViewerWorkspaces(ctx, tx, owner, []string{source}); err != nil {
 			return err
 		}
 		return tx.ArtifactViewerLifetimes().Create(ctx, owner, store.ArtifactViewerLifetime{
-			TabID: id, WorkerID: worker.ID, WorkspaceID: source,
+			TabID: tabID, WorkerID: worker.ID, WorkspaceID: source,
 		})
 	}))
-	barrier := &artifactViewerHintBarrier{Store: st, arrived: make(chan struct{}), release: make(chan struct{})}
-	journal := service.NewCRDTJournal(barrier)
-	closed := make(chan error, 1)
-	go func() { closed <- journal.ConfirmArtifactViewerClose(ctx, owner.String(), worker.ID, id) }()
-	select {
-	case <-barrier.arrived:
-	case <-ctx.Done():
-		t.Fatal("the receipt-only close did not read its hint")
-	}
 	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
 		if _, err := store.LockArtifactViewerWorkspaces(ctx, tx, owner, []string{target, source}); err != nil {
 			return err
 		}
-		if _, err := tx.ArtifactViewerLifetimes().Lock(ctx, owner, id); err != nil {
+		if _, err := tx.ArtifactViewerLifetimes().Lock(ctx, owner, tabID); err != nil {
 			return err
 		}
-		return tx.ArtifactViewerLifetimes().Move(ctx, owner, id, target)
+		return tx.ArtifactViewerLifetimes().Move(ctx, owner, tabID, target)
 	}))
-	workspace := service.NewWorkspaceService(st, nil, nil)
+
+	workspace := service.NewWorkspaceService(st, nil)
 	caller := auth.WithUser(ctx, sessionCaller(user.ID))
 	_, err := workspace.DeleteWorkspace(caller, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: source})
 	require.NoError(t, err)
-	close(barrier.release)
-	select {
-	case err := <-closed:
-		require.NoError(t, err)
-	case <-ctx.Done():
-		t.Fatal("the receipt-only close did not retry")
-	}
-	require.EqualValues(t, 2, barrier.reads.Load())
-	viewer, err := st.ArtifactViewerLifetimes().Get(ctx, owner, id)
+
+	engine := layout.NewEngine(st, nil, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.CloseArtifactViewer(ctx, owner, worker.ID, tabID))
+
+	viewer, err := st.ArtifactViewerLifetimes().Get(ctx, owner, tabID)
 	require.NoError(t, err)
 	require.True(t, viewer.Revoked)
 	require.Equal(t, target, viewer.WorkspaceID)
+
 	_, err = workspace.DeleteWorkspace(caller, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: target})
 	require.NoError(t, err)
-	require.NoError(t, journal.ConfirmArtifactViewerClose(ctx, owner.String(), worker.ID, id))
+	require.NoError(t, engine.CloseArtifactViewer(ctx, owner, worker.ID, tabID))
 }

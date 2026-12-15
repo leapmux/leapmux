@@ -33,14 +33,11 @@ describe('RULES', () => {
       expect(f.endsWith('.schema.json')).toBe(false)
   })
 
-  it('orders specific rules before the generic testdata glob', () => {
-    // The two CRDT corpora use one explicit shared schema.
-    // Their specific rule must precede the generic sibling rule.
-    // Otherwise validation requires absent sibling schemas for both corpora.
-    const sharedIdx = RULES.findIndex(r => r.schema === 'testdata/crdt_projection.schema.json')
+  it('registers shared-schema rules alongside sibling-schema rules', () => {
+    const sharedIdx = RULES.findIndex(r => r.schema === 'frontend/src/lib/syntaxThemes/syntax-theme.schema.json')
     const genericIdx = RULES.findIndex(r => r.include === 'testdata/*.json')
     expect(sharedIdx).toBeGreaterThanOrEqual(0)
-    expect(genericIdx).toBeGreaterThan(sharedIdx)
+    expect(genericIdx).toBeGreaterThanOrEqual(0)
   })
 })
 
@@ -48,9 +45,8 @@ describe('discoverJsonFiles', () => {
   it('covers the shipped fixtures and nothing from node_modules or generated trees', () => {
     const files = discoverJsonFiles(ROOT).map(e => e.file)
     for (const must of [
-      'testdata/crdt_projection_conformance.json',
-      'testdata/crdt_projection_corpus.json',
       'testdata/noise_rekey_vectors.json',
+      'testdata/saved_decision_corpus.json',
       'backend/internal/hub/usersettings/testdata/account_schema.json',
       'frontend/src/lib/syntaxThemes/nord-light.json',
       'frontend/tests/e2e/feature-matrix/features.json',
@@ -69,12 +65,12 @@ describe('discoverJsonFiles', () => {
     }
   })
 
-  it('deduplicates a file matched by two rules and keeps the first rule', () => {
+  it('deduplicates discovered files and attaches shared schemas to matching rules', () => {
     const files = discoverJsonFiles(ROOT)
     const names = files.map(e => e.file)
     expect(new Set(names).size).toBe(names.length)
-    const corpus = files.find(e => e.file === 'testdata/crdt_projection_corpus.json')
-    expect(corpus?.rule.schema).toBe('testdata/crdt_projection.schema.json')
+    const theme = files.find(e => e.file === 'frontend/src/lib/syntaxThemes/nord-light.json')
+    expect(theme?.rule.schema).toBe('frontend/src/lib/syntaxThemes/syntax-theme.schema.json')
   })
 
   it('normalizes the native separator scanSync emits on Windows', () => {
@@ -90,15 +86,15 @@ describe('discoverJsonFiles', () => {
 describe('resolveSchemaPath', () => {
   it('prefers the rule schema, falling back to the sibling convention', () => {
     const shared = resolveSchemaPath({
-      file: 'testdata/hlc_wire_corpus.json',
+      file: 'testdata/noise_rekey_vectors.json',
       rule: { include: 'testdata/*.json' },
     })
-    expect(shared).toBe('testdata/hlc_wire_corpus.schema.json')
+    expect(shared).toBe('testdata/noise_rekey_vectors.schema.json')
     const explicit = resolveSchemaPath({
-      file: 'testdata/crdt_projection_corpus.json',
-      rule: { include: 'x', schema: 'testdata/crdt_projection.schema.json' },
+      file: 'frontend/src/lib/syntaxThemes/nord-light.json',
+      rule: { include: 'x', schema: 'frontend/src/lib/syntaxThemes/syntax-theme.schema.json' },
     })
-    expect(explicit).toBe('testdata/crdt_projection.schema.json')
+    expect(explicit).toBe('frontend/src/lib/syntaxThemes/syntax-theme.schema.json')
   })
 
   it('returns null when no sibling exists', () => {

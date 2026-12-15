@@ -179,7 +179,7 @@ test('removes one selected checkout and keeps the linked checkout used by a late
   await dialog.getByRole('button', { name: 'Close 2 tabs and delete 2 worktrees' }).click()
 
   const releaseReceipt = deferred<void>()
-  const routePattern = '**/leapmux.v1.UserCRDT/SubmitOps'
+  const routePattern = '**/leapmux.v1.LayoutService/ExecuteLayoutCommands'
   let hubAcceptedClose = false
   await page.route(routePattern, async (route) => {
     const response = await route.fetch()

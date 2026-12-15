@@ -769,18 +769,65 @@ describe('SettingRow scope chip', () => {
     await vi.waitFor(() => expect(clearOverride).toHaveBeenCalledOnce())
   })
 
-  it('dual rows show the override state on the chip', () => {
+  it('dual rows show the override state on the chip and an Overridden on this device status note with Reset', () => {
+    const clearOverride = vi.fn()
     render(() => (
       <SettingRow
         descriptor={descriptor({ scope: 'dual' })}
         binding={binding({
           overridden: () => true,
+          clearOverride,
         })}
       />
     ))
     const chip = screen.getByTestId('scope-chip-test.row')
     expect(chip.textContent).toContain('This device')
     expect(chip.querySelector('svg')).toBeTruthy()
+    expect(screen.getByText('Overridden on this device')).toBeVisible()
+
+    const resetBtn = screen.getByTestId('setting-override-reset-test.row')
+    expect(resetBtn).toHaveTextContent('Reset')
+    fireEvent.click(resetBtn)
+    expect(clearOverride).toHaveBeenCalledOnce()
+  })
+
+  it('hides the Overridden on this device note once the override is cleared', () => {
+    const [overridden, setOverridden] = createSignal(true)
+    const [value, setValue] = createSignal(false)
+    render(() => (
+      <SettingRow
+        descriptor={descriptor({ id: 'chat.expandAgentThoughts', scope: 'dual' })}
+        binding={binding({
+          value,
+          overridden,
+          clearOverride: () => {
+            setOverridden(false)
+            setValue(true)
+          },
+        })}
+      />
+    ))
+    expect(screen.getByText('Overridden on this device')).toBeVisible()
+    expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Test row' }).checked).toBe(false)
+
+    fireEvent.click(screen.getByTestId('setting-override-reset-chat.expandAgentThoughts'))
+    expect(screen.queryByText('Overridden on this device')).toBeNull()
+    expect(screen.queryByTestId('setting-override-reset-chat.expandAgentThoughts')).toBeNull()
+    expect(screen.getByTestId('scope-chip-chat.expandAgentThoughts')).toHaveTextContent('Account default')
+    expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Test row' }).checked).toBe(true)
+  })
+
+  it('does not render Overridden on this device on non-dual rows even if overridden returns true', () => {
+    render(() => (
+      <SettingRow
+        descriptor={descriptor({ scope: 'browser' })}
+        binding={binding({
+          overridden: () => true,
+        })}
+      />
+    ))
+    expect(screen.queryByText('Overridden on this device')).toBeNull()
+    expect(screen.queryByTestId('setting-override-reset-test.row')).toBeNull()
   })
 
   it('single-tier rows render the plain tier note instead of a menu', () => {

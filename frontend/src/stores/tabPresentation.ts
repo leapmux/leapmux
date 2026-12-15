@@ -1,8 +1,8 @@
-import type { FileDiffBase, FileDisplayMode, FileOpenSource, FileTab, FileViewMode } from './tab.types'
-import { TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import type { ArtifactViewMode, FileDiffBase, FileDisplayMode, FileOpenSource, FileTab, FileViewMode } from './tab.types'
+import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 
-// The browser interprets initial presentation. The Hub stores these values as
-// opaque registers. Wire value zero supplies no initial preference.
+// The browser interprets presentation enums. Wire value zero (UNSPECIFIED)
+// supplies no preference.
 const DISPLAY_MODES = createModeCodec<FileDisplayMode, TabDisplayMode>({
   render: TabDisplayMode.RENDER,
   source: TabDisplayMode.SOURCE,
@@ -14,6 +14,12 @@ const FILE_VIEW_MODES = createModeCodec<FileViewMode, TabFileViewMode>({
   'staged': TabFileViewMode.STAGED,
   'unified-diff': TabFileViewMode.UNIFIED_DIFF,
   'split-diff': TabFileViewMode.SPLIT_DIFF,
+})
+const ARTIFACT_VIEW_MODES = createModeCodec<ArtifactViewMode, TabArtifactViewMode>({
+  preview: TabArtifactViewMode.PREVIEW,
+  data: TabArtifactViewMode.DATA,
+  source: TabArtifactViewMode.SOURCE,
+  compare: TabArtifactViewMode.COMPARE,
 })
 
 function createModeCodec<Mode extends string, ProtocolMode extends number>(values: Record<Mode, ProtocolMode>) {
@@ -32,6 +38,8 @@ export const encodeDisplayMode = DISPLAY_MODES.encode
 export const decodeDisplayMode = DISPLAY_MODES.decode
 export const encodeFileViewMode = FILE_VIEW_MODES.encode
 export const decodeFileViewMode = FILE_VIEW_MODES.decode
+export const encodeArtifactViewMode = ARTIFACT_VIEW_MODES.encode
+export const decodeArtifactViewMode = ARTIFACT_VIEW_MODES.decode
 
 export function decodeFileDiffBase(value: string | undefined): FileDiffBase | undefined {
   return value === 'head-vs-working' || value === 'head-vs-staged'

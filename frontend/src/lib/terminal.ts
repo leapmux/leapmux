@@ -55,7 +55,7 @@ export function refreshTerminalFontMetrics(terminal: Terminal): void {
 }
 
 // TextEncoder construction is not free, so one stateless instance serves
-// every call site in this module. (Same pattern as ~/lib/crdt/hlc.)
+// every call site in this module.
 const utf8Encoder = new TextEncoder()
 
 // Default PTY dimensions used by OpenTerminal / RestartTerminal callers

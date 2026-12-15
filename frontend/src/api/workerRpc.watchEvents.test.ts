@@ -2,7 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { FakeStreamChannel } from '~/test-support/channelStreamFake'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentEventSchema, WatchEventsRequestSchema, WatchEventsResponseSchema, WatchMode, WatchReplayMode, WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
+import { AgentEventSchema, WatchEventsRequestSchema, WatchEventsResponseSchema, WatchReplayMode, WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
 import { fakeStreamChannel } from '~/test-support/channelStreamFake'
 
 type WatchEventsChannel = FakeStreamChannel<typeof WatchEventsRequestSchema, typeof WatchEventsResponseSchema>
@@ -54,7 +54,6 @@ describe('watchEventsViaChannel', () => {
       agents: [
         {
           agentId: 'agent-1',
-          mode: WatchMode.FULL,
           replay: WatchReplayMode.AFTER_CURSOR,
           replayId,
           cursorSeq,
@@ -80,7 +79,6 @@ describe('watchEventsViaChannel', () => {
       agents: [
         {
           agentId: 'agent-1',
-          mode: WatchMode.FULL,
           replayId: 11n,
           cursorSeq: 7n,
           windowTailSeq: 6n,
@@ -92,18 +90,17 @@ describe('watchEventsViaChannel', () => {
       agents: [
         {
           agentId: 'agent-1',
-          mode: WatchMode.FULL,
           replayId: 11n,
           cursorSeq: 7n,
           windowTailSeq: 6n,
         },
-        { agentId: 'agent-2', mode: WatchMode.NOTIFY, replayId: 0n },
+        { agentId: 'agent-2', replayId: 0n },
       ],
     })
     const encoded = onTheWire(channel.at(0).send.mock.calls[0]?.[0])
     expect(encoded.updateId).toBe(12n)
     expect(encoded.agents[0]).toMatchObject({ replayId: 11n, cursorSeq: 7n, windowTailSeq: 6n })
-    expect(encoded.agents[1]).toMatchObject({ agentId: 'agent-2', mode: WatchMode.NOTIFY, replayId: 0n })
+    expect(encoded.agents[1]).toMatchObject({ agentId: 'agent-2', replayId: 0n })
     expect(channel.channel.stream).toHaveBeenCalledOnce()
     handle.close()
   })
@@ -112,7 +109,7 @@ describe('watchEventsViaChannel', () => {
     const handle = await watchEventsViaChannel('worker-1', {
       updateId: 12n,
       agents: [
-        { agentId: 'agent-1', mode: WatchMode.FULL, replayId: 11n },
+        { agentId: 'agent-1', replayId: 11n },
       ],
     })
     const stream = await fixture.current!.opened()
@@ -124,7 +121,7 @@ describe('watchEventsViaChannel', () => {
         value: {
           updateId: 12n,
           agentStates: [
-            { agentId: 'agent-1', mode: WatchMode.FULL, replayId: 11n },
+            { agentId: 'agent-1', replayId: 11n },
           ],
         },
       },
@@ -143,7 +140,7 @@ describe('watchEventsViaChannel', () => {
       },
     }))
     expect(received.mock.calls[0]?.[0].event.value.agentStates).toEqual([
-      expect.objectContaining({ agentId: 'agent-1', mode: WatchMode.FULL, replayId: 11n }),
+      expect.objectContaining({ agentId: 'agent-1', replayId: 11n }),
     ])
     expect(received.mock.calls[1]?.[0].event.value.replay?.replayId).toBe(11n)
     expect(received.mock.calls[1]?.[0].event.value.replay?.agentId).toBe('agent-1')
@@ -154,7 +151,7 @@ describe('watchEventsViaChannel', () => {
     const handle = await watchEventsViaChannel('worker-1', {
       updateId: replayId,
       agents: [
-        { agentId: 'child-1', mode: WatchMode.FULL, replayId },
+        { agentId: 'child-1', replayId },
       ],
     })
     const stream = await fixture.current!.opened()

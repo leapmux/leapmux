@@ -952,5 +952,43 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
         dispose()
       })
     })
+
+    it('adopts WorkerIdentityState via applyIdentity and blocks stale in-flight GetWorkerSystemInfo even when cached name matches', async () => {
+      await createRoot(async (dispose) => {
+        const id = uniqueWorkerId()
+        setStorageAccountForTests('user-identity-epoch')
+        mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, { name: 'Canonical Box', os: 'linux' }))
+
+        const store = createWorkerInfoStore()
+        await store.fetchWorkerInfo(id, { force: true })
+        expect(store.getName(id)).toBe('Canonical Box')
+
+        let resolveStale!: (v: ReturnType<typeof makeRespFor>) => void
+        mockGetWorkerSystemInfo.mockImplementationOnce(() => new Promise((r) => {
+          resolveStale = r
+        }))
+        const staleFetch = store.fetchWorkerInfo(id, { force: true })
+        await vi.waitFor(() => {
+          expect(resolveStale).toBeTypeOf('function')
+        })
+
+        // WorkerIdentityState arrives with the same name already in cache;
+        // bumping the mutation epoch still protects against the stale RPC.
+        store.applyIdentity(id, 'Canonical Box')
+        resolveStale(makeRespFor(id, { name: 'Stale Pre-Rename Name', os: 'linux' }))
+        const fetched = await staleFetch
+
+        expect(fetched?.name).toBe('Canonical Box')
+        expect(store.getName(id)).toBe('Canonical Box')
+        expect(store.workerInfo(id)?.name).toBe('Canonical Box')
+
+        // Live WorkerIdentityState rename updates both namesByWorker and infoByWorker.
+        store.applyIdentity(id, 'Live Identity Name')
+        expect(store.getName(id)).toBe('Live Identity Name')
+        expect(store.workerInfo(id)?.name).toBe('Live Identity Name')
+        expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)?.[id]).toBe('Live Identity Name')
+        dispose()
+      })
+    })
   })
 })

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"connectrpc.com/connect/v2"
 
@@ -91,7 +92,14 @@ func (s *WorkerConnectorService) DeregisterSelf(
 		return nil, err
 	}
 
-	return s.completeSelfDeregistration(ctx, worker)
+	var rev uint64
+	if nextRev, revErr := s.store.UserSync().EnsureAndBumpRev(ctx, owner); revErr != nil {
+		slog.Warn("bump user sync rev after worker self-deregister", "user_id", worker.RegisteredBy, "error", revErr)
+	} else {
+		rev = nextRev
+	}
+	s.deregisterEffects.ApplyWithRev(ctx, worker.ID, worker.RegisteredBy, rev)
+	return &leapmuxv1.DeregisterSelfResponse{}, nil
 }
 
 // completeSelfDeregistration runs effects after the commit, including retries

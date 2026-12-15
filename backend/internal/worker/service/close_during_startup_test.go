@@ -16,6 +16,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
@@ -68,11 +69,12 @@ func TestAgentResumeCloseBeforeRegistrationStopsLateProcess(t *testing.T) {
 	const agentID = "agent-late-resume"
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
 	seedOpenAgent(t, svc, agentID, true)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	watcher := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
 		Agents: []*leapmuxv1.WatchAgentEntry{{
 			AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST,
-			Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1,
+			ReplayId: 1,
 		}},
 	}, watcher)
 	waitAgentWatchLive(t, svc, agentID)
@@ -129,9 +131,15 @@ func TestAgentResumeCloseBeforeRegistrationStopsLateProcess(t *testing.T) {
 		}
 		return false
 	}, inputQueueWait, 10*time.Millisecond, "the catch-up never completed")
-	for _, event := range watchedAgentEvents(watcher) {
-		if status := event.GetStatusChange(); status != nil {
-			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, status.GetStatus(),
+	svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), "sync-sentinel")
+	for evt := range rec.ch {
+		if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == "sync-sentinel" {
+			break
+		}
+	}
+	for _, evt := range rec.snapshot() {
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID {
+			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, st.GetStatus(),
 				"a closed tab cannot publish ACTIVE after its late provider start")
 		}
 	}
@@ -185,30 +193,18 @@ func TestCatchUpReplayDoesNotReportALateProcessOfAClosedTab(t *testing.T) {
 	const agentID = "agent-late-replay"
 	seedOpenAgent(t, svc, agentID, true)
 
-	// Gate 1: the catch-up waits in its git-status batch, after it read the
-	// agent row and before its status marker.
-	replayHeld := make(chan struct{})
-	releaseReplay := make(chan struct{})
-	var heldOnce, releaseReplayOnce sync.Once
-	letReplayGo := func() { releaseReplayOnce.Do(func() { close(releaseReplay) }) }
-	defer letReplayGo()
-	svc.batchGitStatusFn = func(_ context.Context, dirs []string) []*leapmuxv1.GitRepoStatus {
-		heldOnce.Do(func() { close(replayHeld) })
-		<-releaseReplay
-		return make([]*leapmuxv1.GitRepoStatus, len(dirs))
-	}
+	// Capture the pre-close agent row before the close lands, and subscribe to
+	// PrivateEvents so any accidental ACTIVE publication is observed.
+	rowBeforeClose := requireAgentRow(t, svc, agentID)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	watcher := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
 		Agents: []*leapmuxv1.WatchAgentEntry{{
 			AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST,
-			Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1,
+			ReplayId: 1,
 		}},
 	}, watcher)
-	select {
-	case <-replayHeld:
-	case <-ctx.Done():
-		require.FailNow(t, "the catch-up never reached its git-status batch")
-	}
+	waitAgentWatchLive(t, svc, agentID)
 
 	// Gate 2: the resume sweep's provider start waits until after the close.
 	// Gate 3: the late process stays registered until the test lets the launch
@@ -261,9 +257,12 @@ func TestCatchUpReplayDoesNotReportALateProcessOfAClosedTab(t *testing.T) {
 	}
 	require.True(t, svc.Agents.HasAgent(agentID), "fixture check: the late process is registered")
 
-	// The catch-up reaches its status marker while the late process of the
-	// closed tab is registered.
-	letReplayGo()
+	// Compute a state snapshot from the pre-close row while the late process of
+	// the closed tab is still registered in the manager.
+	level := svc.agentStateLevel(ctx, &rowBeforeClose, nil)
+	assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE.String(), level.GetStatus().String(),
+		"the state snapshot reported ACTIVE for a closed tab, from the row it read before the close")
+
 	require.Eventually(t, func() bool {
 		for _, event := range watchedAgentEvents(watcher) {
 			if event.GetCatchUpComplete() != nil {
@@ -276,10 +275,16 @@ func TestCatchUpReplayDoesNotReportALateProcessOfAClosedTab(t *testing.T) {
 	resumer.WaitForSweepForTest()
 	assert.Equal(t, teardownConfirmed, closing.wait(t, svc).GetTeardownState(), "the Worker did not join the late process")
 
-	for _, event := range watchedAgentEvents(watcher) {
-		if status := event.GetStatusChange(); status != nil {
-			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE.String(), status.GetStatus().String(),
-				"the catch-up reported ACTIVE for a closed tab, from the row it read before the close")
+	svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), "sync-sentinel")
+	for evt := range rec.ch {
+		if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == "sync-sentinel" {
+			break
+		}
+	}
+	for _, evt := range rec.snapshot() {
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID {
+			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE.String(), st.GetStatus().String(),
+				"PrivateEvents reported ACTIVE for a closed tab")
 		}
 	}
 	assert.True(t, late.IsStopped(), "the late process of a closed tab must not survive")
@@ -396,10 +401,10 @@ func TestSinkStatusOfAClosingAgentOffersNoQueuedInputDispatch(t *testing.T) {
 func TestBroadcastAgentActiveSkipsATabThatMayNotReportActive(t *testing.T) {
 	t.Parallel()
 
-	activeCount := func(w *testResponseWriter) int {
+	activeCount := func(events []*leapmuxv1.WorkerPrivateEvent, agentID string) int {
 		count := 0
-		for _, event := range watchedAgentEvents(w) {
-			if event.GetStatusChange().GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
+		for _, evt := range events {
+			if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
 				count++
 			}
 		}
@@ -426,20 +431,31 @@ func TestBroadcastAgentActiveSkipsATabThatMayNotReportActive(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			svc, _, w := setupTestService(t)
+			svc, _, _ := setupTestService(t)
 			const agentID = "agent-active-guard"
 			seedOpenAgent(t, svc, agentID, true)
-			registerAgentWatch(svc, w.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+			rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 			// The row as a caller read it before the close or the archive.
 			row := requireAgentRow(t, svc, agentID)
+			svc.Agents.PutAgentForTest(agentID, agenttest.NewRunningAgent(agentID))
+			t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
 			tc.end(t, svc, agentID)
+			before := len(rec.snapshot())
 
 			svc.broadcastAgentActive(&row, nil)
 			if tc.broadcast {
-				assert.Equal(t, 1, activeCount(w))
+				require.Eventually(t, func() bool {
+					return activeCount(rec.snapshot()[before:], agentID) == 1
+				}, inputQueueWait, 10*time.Millisecond)
 				return
 			}
-			assert.Zero(t, activeCount(w), "the tab may not report ACTIVE, and the broadcast reported it")
+			svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), "sync-sentinel")
+			for evt := range rec.ch {
+				if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == "sync-sentinel" {
+					break
+				}
+			}
+			assert.Zero(t, activeCount(rec.snapshot()[before:], agentID), "the tab may not report ACTIVE, and the broadcast reported it")
 		})
 	}
 }
@@ -513,6 +529,7 @@ func TestCloseAgent_DuringStartup_SuppressesActiveAndCleansUp(t *testing.T) {
 
 	// Subscribe before OpenAgent so an accidental ACTIVE broadcast would
 	// be captured regardless of where in the sequence it fires.
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	wWatch := newTestWriter()
 
 	var (
@@ -526,7 +543,7 @@ func TestCloseAgent_DuringStartup_SuppressesActiveAndCleansUp(t *testing.T) {
 			// Subscribe here — by this point the DB row exists, so
 			// WatchEvents accepts the subscription.
 			dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-				Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: opts.AgentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+				Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: opts.AgentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, ReplayId: 1}},
 			}, wWatch)
 			// The subscription lands on the session goroutine, after dispatch
 			// returns. Without this wait the CloseTab below could broadcast to
@@ -580,18 +597,20 @@ func TestCloseAgent_DuringStartup_SuppressesActiveAndCleansUp(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond,
 		"agent should be fully closed: registry empty, closed_at set, no subprocess")
 
-	// Assert no ACTIVE broadcast ever arrived on the watcher.
-	for _, s := range wWatch.streamsSnapshot() {
-		var resp leapmuxv1.WatchEventsResponse
-		if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
+	// Assert no ACTIVE broadcast ever arrived on PrivateEvents.
+	svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), "sync-sentinel")
+	for evt := range rec.ch {
+		if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == "sync-sentinel" {
+			break
+		}
+	}
+	for _, evt := range rec.snapshot() {
+		st := evt.GetStateUpdate().GetAgentState()
+		if st == nil || st.GetAgentId() != agentID {
 			continue
 		}
-		sc := resp.GetAgentEvent().GetStatusChange()
-		if sc == nil {
-			continue
-		}
-		assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, sc.GetStatus(),
-			"CloseTab during startup must suppress ACTIVE broadcast (got status=%s)", sc.GetStatus())
+		assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, st.GetStatus(),
+			"CloseTab during startup must suppress ACTIVE broadcast (got status=%s)", st.GetStatus())
 	}
 }
 
@@ -789,6 +808,7 @@ func TestCloseTerminal_DuringStartup_SuppressesReadyAndCleansUp(t *testing.T) {
 	svc, d, w := setupTestService(t)
 	defer drainAllInFlight(svc)
 
+	termRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
 	wWatch := newTestWriter()
 
 	var closeOnce sync.Once
@@ -863,6 +883,20 @@ func TestCloseTerminal_DuringStartup_SuppressesReadyAndCleansUp(t *testing.T) {
 		}
 		assert.NotEqual(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY, sc.GetStatus(),
 			"CloseTab during startup must suppress READY broadcast (got status=%s)", sc.GetStatus())
+	}
+	svc.PrivateEvents.PublishTerminalSignal(svc.RegisteredBy(), &leapmuxv1.TerminalSignalEvent{TerminalId: "sync-sentinel"})
+	for evt := range termRec.ch {
+		if evt.GetCommand().GetTerminalSignal().GetTerminalId() == "sync-sentinel" {
+			break
+		}
+	}
+	for _, evt := range termRec.snapshot() {
+		st := evt.GetStateUpdate().GetTerminalState()
+		if st == nil || st.GetTerminalId() != terminalID {
+			continue
+		}
+		assert.NotEqual(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY, st.GetStatus(),
+			"CloseTab during startup must suppress READY state on PrivateEvents (got status=%s)", st.GetStatus())
 	}
 }
 

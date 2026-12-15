@@ -2,14 +2,18 @@ import type { Component } from 'solid-js'
 import type { StatusMessage } from '~/components/common/StatusLine'
 import type { MyAPIToken } from '~/generated/proto/leapmux/v1/user_pb'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import { createMemo, createSignal, For, onMount, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { userClient } from '~/api/clients'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusLine } from '~/components/common/StatusLine'
+import { useOptionalAuth } from '~/context/AuthContext'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountId } from '~/lib/browserStorage'
 import { formatErrorMessage } from '~/lib/errors'
 import { fetchAllPages } from '~/lib/fetchAllPages'
+import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
 import * as styles from './credentialList.css'
 
 /**
@@ -50,6 +54,7 @@ interface ConnectedApp {
  * STRONGER with third-party apps, not weaker.
  */
 export const AccountConnectedApps: Component = () => {
+  const auth = useOptionalAuth()
   const [tokens, setTokens] = createSignal<MyAPIToken[]>([])
   const [loading, setLoading] = createSignal(true)
   // Distinct from `message`, which `revoke` also writes. Without it a hub
@@ -113,6 +118,13 @@ export const AccountConnectedApps: Component = () => {
   onMount(() => {
     void refresh()
   })
+
+  onCleanup(subscribeAccountStateChanged([AccountStateDomain.APPS], (event) => {
+    const accountKey = auth?.storageAccount?.() ?? storageAccountId()
+    if (!accountKey || event.accountKey !== accountKey)
+      return
+    void refresh()
+  }))
 
   /**
    * End the account's whole authorization of one app.

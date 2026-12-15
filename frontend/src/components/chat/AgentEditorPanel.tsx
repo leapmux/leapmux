@@ -1091,6 +1091,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                   answerState={answerState}
                   optionsDisabled={ctrl.editorTextReplacesOptions() && hasContent()}
                   controlSurface={ctrl.activeControlSurface()}
+                  {...(props.agent?.workerId
+                    ? { workerId: props.agent.workerId }
+                    : {})}
                   {...(request.nonBlocking
                     ? { onAnswerLater: ctrl.closeQuestions }
                     : {})}
@@ -1120,9 +1123,13 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                 preferences.setEnterKeyMode(next)
               }}
               showStatusBar={preferences.showComposerStatusBar}
-              onToggleStatusBar={() => preferences.setShowComposerStatusBar(!preferences.showComposerStatusBar())}
+              onToggleStatusBar={() => {
+                void preferences.setShowComposerStatusBar(!preferences.showComposerStatusBar())
+              }}
               steerOnSend={preferences.steerOnSend}
-              onToggleSteerOnSend={() => preferences.setSteerOnSend(!preferences.steerOnSend())}
+              onToggleSteerOnSend={() => {
+                void preferences.setSteerOnSend(!preferences.steerOnSend())
+              }}
               permissionPresets={providerPresets()}
               {...(props.onSettingChange !== undefined
                 ? { onSettingChange: props.onSettingChange }

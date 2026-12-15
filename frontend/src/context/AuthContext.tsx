@@ -16,6 +16,7 @@ import { advanceAuthSessionEpoch, loadTimeouts, setElevationAdoptionOpener, setO
 import { channelManager } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
 import { LoginRequestSchema } from '~/generated/proto/leapmux/v1/auth_pb'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { KEY_ARTIFACT_CONTINUATION, prepareStorageAccount, sessionStorageRemove, setStorageAccount, storageAccountFor, storageAccountUserId } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
@@ -23,6 +24,7 @@ import { dropElevation as dropElevationRequest, elevateWithPasskey as elevateWit
 import { formatErrorMessage } from '~/lib/errors'
 import { hubOrigin } from '~/lib/hubSite'
 import { createLogger } from '~/lib/logger'
+import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { isAutoAuthenticated, isPasswordSetupGate, loadSystemInfo } from '~/lib/systemInfo'
 import { authenticateForChallenge, passkeyErrorMessage } from '~/lib/webauthn'
 import { sshHostsStore } from '~/stores/sshHosts.store'
@@ -265,6 +267,8 @@ export interface AuthState {
   /** Re-read the account and report whether this response was adopted. */
   reloadUser: () => Promise<boolean>
   refreshUser: () => Promise<void>
+  /** Re-read account profile fields without overwriting session-local elevation. */
+  refreshProfile: () => Promise<void>
   isAuthenticated: () => boolean
   /**
    * The current identity-lifetime scope, from one snapshot: the adopted user
@@ -703,6 +707,46 @@ export const AuthProvider: ParentComponent = (props) => {
       // Ignore — user state unchanged.
     }
   }
+
+  let profileRefreshSeq = 0
+
+  /**
+   * Re-read the authenticated user's profile fields (displayName, email, role,
+   * credential flags, etc.) without overwriting session-local `elevationExpiresAt`.
+   */
+  const refreshProfile = async () => {
+    const scope = untrack(trustScope)
+    if (scope.userId === null || scope.signal.aborted)
+      return
+    const seq = ++profileRefreshSeq
+    try {
+      const resp = await authClient.getCurrentUser({})
+      if (seq !== profileRefreshSeq || scope !== untrack(trustScope) || scope.signal.aborted)
+        return
+      const nextUser = resp.sessionReport?.user
+      if (!nextUser || nextUser.id !== scope.userId)
+        return
+      const adopted = await setUser(nextUser, {
+        isCurrent: () => seq === profileRefreshSeq && scope === untrack(trustScope) && !scope.signal.aborted,
+      })
+      if (!adopted)
+        return
+      if (resp.sessionReport?.emailVerification)
+        setVerificationResendAvailableAt(resp.sessionReport.emailVerification.nextResendAvailableAt)
+    }
+    catch {
+      // Ignore — user state unchanged.
+    }
+  }
+
+  onMount(() => {
+    onCleanup(subscribeAccountStateChanged([AccountStateDomain.PROFILE], (event) => {
+      const currentAccount = untrack(storageAccount)
+      if (!currentAccount || event.accountKey !== currentAccount)
+        return
+      void refreshProfile()
+    }))
+  })
 
   /**
    * Reveal the shell rows of the boot splash's checklist, then jump the
@@ -1269,6 +1313,7 @@ export const AuthProvider: ParentComponent = (props) => {
     openUserAdoption,
     reloadUser,
     refreshUser,
+    refreshProfile,
     bootstrapError,
     retryBootstrap,
     isAuthenticated: () => user() !== null,

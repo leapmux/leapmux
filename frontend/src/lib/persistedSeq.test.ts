@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 import { flushStorageWrites, KEY_CHANNEL_RELAY_SEQ, KEY_USER_EVENTS_RELAY_SEQ, localStorageGet, localStorageSet, resetBrowserStorageForTests, setStorageAccountForTests } from './browserStorage'
 import { readKvRow } from './browserStorageDb'
 import { createPersistedSeq } from './persistedSeq'

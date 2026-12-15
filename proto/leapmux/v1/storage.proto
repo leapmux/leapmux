@@ -96,9 +96,8 @@ enum OAuthResponseMode {
   O_AUTH_RESPONSE_MODE_FORM_POST = 2;
 }
 
-// WorkspaceLifecycleOp is what one row of the transactional lifecycle outbox
-// asks the per-user manager to do after the transaction commits. Numbers
-// lifecycle_outbox.op_type.
+// WorkspaceLifecycleOp identifies the workspace lifecycle transition recorded
+// in `LayoutEventFact` (create, rename, delete).
 enum WorkspaceLifecycleOp {
   WORKSPACE_LIFECYCLE_OP_UNSPECIFIED = 0;
   WORKSPACE_LIFECYCLE_OP_CREATE = 1;

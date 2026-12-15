@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/sections"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/lexorank"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -20,12 +21,19 @@ import (
 
 // SectionService implements the SectionServiceHandler interface.
 type SectionService struct {
-	store store.Store
+	store       store.Store
+	broadcaster syncbus.SyncBroadcaster
 }
 
 // NewSectionService creates a new SectionService.
 func NewSectionService(st store.Store) *SectionService {
 	return &SectionService{store: st}
+}
+
+// WithBroadcaster attaches a post-commit sync broadcaster to the service.
+func (s *SectionService) WithBroadcaster(b syncbus.SyncBroadcaster) *SectionService {
+	s.broadcaster = b
+	return s
 }
 
 func (s *SectionService) ListSections(
@@ -128,24 +136,50 @@ func (s *SectionService) CreateSection(
 	if sidebar != leapmuxv1.Sidebar_SIDEBAR_LEFT && sidebar != leapmuxv1.Sidebar_SIDEBAR_RIGHT {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "sidebar must be LEFT or RIGHT")
 	}
-
-	sections, err := s.store.WorkspaceSections().ListByUserID(ctx, user.ID)
-	if err != nil {
-		return nil, wrappedConnectError(connect.CodeInternal, err)
+	clientID := req.GetClientId()
+	clientSeq := req.GetClientSeq()
+	if err := validateSyncClientMeta(clientID, clientSeq); err != nil {
+		return nil, err
 	}
-	position := nextSectionPosition(sections, sidebar)
 
 	sectionID := id.Generate()
-	if err := s.store.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-		ID:          sectionID,
-		UserID:      user.ID,
-		Name:        name,
-		Position:    position,
-		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-		Sidebar:     sidebar,
+	var position string
+	var rev uint64
+	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		sections, err := tx.WorkspaceSections().ListByUserID(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		pos := nextSectionPosition(sections, sidebar)
+		if err := tx.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
+			ID:          sectionID,
+			UserID:      user.ID,
+			Name:        name,
+			Position:    pos,
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			Sidebar:     sidebar,
+		}); err != nil {
+			return err
+		}
+		if err := upsertSyncClientAck(ctx, tx, user.ID, clientID, clientSeq); err != nil {
+			return err
+		}
+		position = pos
+		rev = nextRev
+		return nil
 	}); err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
+	publishSync(s.broadcaster, user.ID, syncbus.Notification{
+		Rev:             rev,
+		Domains:         syncbus.DomainSections,
+		OriginClientID:  clientID,
+		OriginClientSeq: clientSeq,
+	})
 
 	// The whole row, because the SERVER computed the position. A client that
 	// got only the id would have to re-derive the lexorank rule to place the
@@ -174,29 +208,58 @@ func (s *SectionService) RenameSection(
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInvalidArgument, fmt.Errorf("name: %w", err))
 	}
+	clientID := req.GetClientId()
+	clientSeq := req.GetClientSeq()
+	if err := validateSyncClientMeta(clientID, clientSeq); err != nil {
+		return nil, err
+	}
 
 	// Diagnose the two refusals apart BEFORE the write. The query carries its
 	// own `section_type = custom` filter, so a built-in came back as rows == 0
 	// and the handler could only answer "not found or not a custom section" --
-	// a message that admits it cannot tell the caller which. There is no
-	// transaction here (only DeleteSection has one), so this is a read that
-	// precedes the update rather than one inside it; a section deleted in the
-	// window between them still lands on the rows == 0 branch below.
+	// a message that admits it cannot tell the caller which. A section deleted
+	// in the window between the pre-flight read and the transaction still lands
+	// on the rows == 0 rollback branch below.
 	if err := s.requireCustomSection(ctx, user.ID, req.GetSectionId(), "rename"); err != nil {
 		return nil, err
 	}
 
-	rows, err := s.store.WorkspaceSections().Rename(ctx, store.RenameWorkspaceSectionParams{
-		Name:   name,
-		ID:     req.GetSectionId(),
-		UserID: user.ID,
-	})
-	if err != nil {
+	var notFound bool
+	var rev uint64
+	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.WorkspaceSections().Rename(ctx, store.RenameWorkspaceSectionParams{
+			Name:   name,
+			ID:     req.GetSectionId(),
+			UserID: user.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			notFound = true
+			return errSectionDeleteRollback
+		}
+		if err := upsertSyncClientAck(ctx, tx, user.ID, clientID, clientSeq); err != nil {
+			return err
+		}
+		rev = nextRev
+		return nil
+	}); err != nil {
+		if notFound {
+			return nil, connect.Errorf(connect.CodeNotFound, "section not found")
+		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
-	if rows == 0 {
-		return nil, connect.Errorf(connect.CodeNotFound, "section not found")
-	}
+	publishSync(s.broadcaster, user.ID, syncbus.Notification{
+		Rev:             rev,
+		Domains:         syncbus.DomainSections,
+		OriginClientID:  clientID,
+		OriginClientSeq: clientSeq,
+	})
 
 	return &leapmuxv1.RenameSectionResponse{}, nil
 }
@@ -211,6 +274,11 @@ func (s *SectionService) DeleteSection(
 	}
 
 	sectionID := req.GetSectionId()
+	clientID := req.GetClientId()
+	clientSeq := req.GetClientSeq()
+	if err := validateSyncClientMeta(clientID, clientSeq); err != nil {
+		return nil, err
+	}
 
 	// Same pre-flight as RenameSection: separate "gone" from "built-in" while
 	// the answer is still available. Inside the transaction the delete's own
@@ -229,7 +297,12 @@ func (s *SectionService) DeleteSection(
 	// invariant while keeping the per-item lexorank stamping that
 	// avoids position collisions.
 	var notFound bool
+	var rev uint64
 	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, user.ID)
+		if err != nil {
+			return err
+		}
 		// Find the "In progress" section to move orphaned workspaces there.
 		sections, err := tx.WorkspaceSections().ListByUserID(ctx, user.ID)
 		if err != nil {
@@ -305,6 +378,10 @@ func (s *SectionService) DeleteSection(
 			// CodeNotFound.
 			return errSectionDeleteRollback
 		}
+		if err := upsertSyncClientAck(ctx, tx, user.ID, clientID, clientSeq); err != nil {
+			return err
+		}
+		rev = nextRev
 		return nil
 	}); err != nil {
 		if notFound {
@@ -315,6 +392,12 @@ func (s *SectionService) DeleteSection(
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
+	publishSync(s.broadcaster, user.ID, syncbus.Notification{
+		Rev:             rev,
+		Domains:         syncbus.DomainSections,
+		OriginClientID:  clientID,
+		OriginClientSeq: clientSeq,
+	})
 
 	return &leapmuxv1.DeleteSectionResponse{}, nil
 }
@@ -499,19 +582,44 @@ func (s *SectionService) MoveSection(
 	if sidebar != leapmuxv1.Sidebar_SIDEBAR_LEFT && sidebar != leapmuxv1.Sidebar_SIDEBAR_RIGHT {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "sidebar must be LEFT or RIGHT")
 	}
+	clientID := req.GetClientId()
+	clientSeq := req.GetClientSeq()
+	if err := validateSyncClientMeta(clientID, clientSeq); err != nil {
+		return nil, err
+	}
 
 	if _, err := s.requireOwnedSection(ctx, user.ID, req.GetSectionId()); err != nil {
 		return nil, err
 	}
 
-	if err := s.store.WorkspaceSections().UpdateSidebarPosition(ctx, store.UpdateWorkspaceSectionSidebarPositionParams{
-		Sidebar:  sidebar,
-		Position: req.GetPosition(),
-		ID:       req.GetSectionId(),
-		UserID:   user.ID,
+	var rev uint64
+	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		if err := tx.WorkspaceSections().UpdateSidebarPosition(ctx, store.UpdateWorkspaceSectionSidebarPositionParams{
+			Sidebar:  sidebar,
+			Position: req.GetPosition(),
+			ID:       req.GetSectionId(),
+			UserID:   user.ID,
+		}); err != nil {
+			return err
+		}
+		if err := upsertSyncClientAck(ctx, tx, user.ID, clientID, clientSeq); err != nil {
+			return err
+		}
+		rev = nextRev
+		return nil
 	}); err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
+	publishSync(s.broadcaster, user.ID, syncbus.Notification{
+		Rev:             rev,
+		Domains:         syncbus.DomainSections,
+		OriginClientID:  clientID,
+		OriginClientSeq: clientSeq,
+	})
 
 	return &leapmuxv1.MoveSectionResponse{}, nil
 }

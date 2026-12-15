@@ -1,121 +1,259 @@
 package cmd
 
 import (
-	"time"
+	"fmt"
+	"slices"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
-	"github.com/leapmux/leapmux/internal/util/id"
 )
 
-// op-builder helpers for the layout/tile op set. Mirror the
-// layoutOps.ts shape so frontend + CLI emit the same op shapes for
-// the same intents.
+const maxGridDimension = 20
 
-// envelope returns a fresh CrdtOp with op id, origin client,
-// and client HLC populated. Callers attach `Body` directly because
-// the oneof wrapper interface is package-private to the generated
-// proto package.
-func envelope(bs *CRDTBootstrap) *leapmuxv1.CrdtOp {
-	return &leapmuxv1.CrdtOp{
-		OpId:           id.Generate(),
-		OriginClientId: bs.OriginClient,
-		ClientHlc:      bs.Clock.Tick(time.Now().UnixMilli()),
-	}
-}
-
-// newSetNodeRegisterOp allocates the CrdtOp wrapper + SetNodeRegisterOp
-// inner record and links them. Callers set inner.Field to the desired
-// variant. The proto generator makes the Field interface
-// package-private, so per-register helpers can't share a single
-// "set field" parameter type; this constructor + per-register Field
-// assignment is the shortest form that doesn't require reflection.
-func newSetNodeRegisterOp(bs *CRDTBootstrap, nodeID string) (*leapmuxv1.CrdtOp, *leapmuxv1.SetNodeRegisterOp) {
-	op := envelope(bs)
-	inner := &leapmuxv1.SetNodeRegisterOp{NodeId: nodeID}
-	op.Body = &leapmuxv1.CrdtOp_SetNodeRegister{SetNodeRegister: inner}
-	return op, inner
-}
-
-func opSetNodeKind(bs *CRDTBootstrap, nodeID string, kind leapmuxv1.NodeKind) *leapmuxv1.CrdtOp {
-	op, inner := newSetNodeRegisterOp(bs, nodeID)
-	inner.Field = &leapmuxv1.SetNodeRegisterOp_Kind{Kind: kind}
-	return op
-}
-
-func opSetNodeParentID(bs *CRDTBootstrap, nodeID, parentID string) *leapmuxv1.CrdtOp {
-	op, inner := newSetNodeRegisterOp(bs, nodeID)
-	inner.Field = &leapmuxv1.SetNodeRegisterOp_ParentId{ParentId: parentID}
-	return op
-}
-
-func opSetNodePosition(bs *CRDTBootstrap, nodeID, position string) *leapmuxv1.CrdtOp {
-	op, inner := newSetNodeRegisterOp(bs, nodeID)
-	inner.Field = &leapmuxv1.SetNodeRegisterOp_Position{Position: position}
-	return op
-}
-
-func opSetNodeDirection(bs *CRDTBootstrap, nodeID string, dir leapmuxv1.SplitDirection) *leapmuxv1.CrdtOp {
-	op, inner := newSetNodeRegisterOp(bs, nodeID)
-	inner.Field = &leapmuxv1.SetNodeRegisterOp_Direction{Direction: dir}
-	return op
-}
-
-func opSetNodeRatios(bs *CRDTBootstrap, nodeID string, ratios []float64) *leapmuxv1.CrdtOp {
-	op, inner := newSetNodeRegisterOp(bs, nodeID)
-	inner.Field = &leapmuxv1.SetNodeRegisterOp_Ratios{Ratios: &leapmuxv1.DoubleList{Values: ratios}}
-	return op
-}
-
-func opSetNodeRows(bs *CRDTBootstrap, nodeID string, rows uint32) *leapmuxv1.CrdtOp {
-	op, inner := newSetNodeRegisterOp(bs, nodeID)
-	inner.Field = &leapmuxv1.SetNodeRegisterOp_Rows{Rows: rows}
-	return op
-}
-
-func opSetNodeCols(bs *CRDTBootstrap, nodeID string, cols uint32) *leapmuxv1.CrdtOp {
-	op, inner := newSetNodeRegisterOp(bs, nodeID)
-	inner.Field = &leapmuxv1.SetNodeRegisterOp_Cols{Cols: cols}
-	return op
-}
-
-func opSetNodeRowRatios(bs *CRDTBootstrap, nodeID string, values []float64) *leapmuxv1.CrdtOp {
-	op, inner := newSetNodeRegisterOp(bs, nodeID)
-	inner.Field = &leapmuxv1.SetNodeRegisterOp_RowRatios{RowRatios: &leapmuxv1.DoubleList{Values: values}}
-	return op
-}
-
-func opSetNodeColRatios(bs *CRDTBootstrap, nodeID string, values []float64) *leapmuxv1.CrdtOp {
-	op, inner := newSetNodeRegisterOp(bs, nodeID)
-	inner.Field = &leapmuxv1.SetNodeRegisterOp_ColRatios{ColRatios: &leapmuxv1.DoubleList{Values: values}}
-	return op
-}
-
-// projectLayoutNode reads the live subtree in display order.
-func projectLayoutNode(state *leapmuxv1.UserMaterialized, children map[string][]string, nodeID string) *layoutNode {
-	if nodeID == "" {
+func equalRatios(n int) []float64 {
+	if n <= 0 {
 		return nil
 	}
-	record := state.GetNodes()[nodeID]
-	if record == nil || !crdt.HLCIsZero(record.GetTombstoneAt()) {
+	out := make([]float64, n)
+	share := 1.0 / float64(n)
+	for i := range out {
+		out[i] = share
+	}
+	return out
+}
+
+func gridCellPosition(row, col int) string {
+	return fmt.Sprintf("%d,%d", row, col)
+}
+
+func tabsOnTile(state *layoutSnapshot, tileID string) []layoutTabRef {
+	if state == nil || tileID == "" {
 		return nil
 	}
-	kind := record.GetKind().GetValue()
+	var rows []*leapmuxv1.LayoutTabRecord
+	for _, tab := range state.Tabs {
+		if tab.GetTileId() == tileID {
+			rows = append(rows, tab)
+		}
+	}
+	slices.SortFunc(rows, func(a, b *leapmuxv1.LayoutTabRecord) int {
+		if a.GetPosition() != b.GetPosition() {
+			if a.GetPosition() < b.GetPosition() {
+				return -1
+			}
+			return 1
+		}
+		if a.GetTab().GetTabId() < b.GetTab().GetTabId() {
+			return -1
+		}
+		if a.GetTab().GetTabId() > b.GetTab().GetTabId() {
+			return 1
+		}
+		return 0
+	})
+	out := make([]layoutTabRef, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, refForTab(r))
+	}
+	return out
+}
+
+// findHeirTileID finds the nearest surviving leaf sibling (preferring left/up
+// sibling, else right/down sibling, walking up ancestors within enclosingRootID).
+func findHeirTileID(state *layoutSnapshot, closingTileID, enclosingRootID string) string {
+	if state == nil || closingTileID == "" {
+		return ""
+	}
+	cur := closingTileID
+	seen := make(map[string]bool)
+	for cur != "" && cur != enclosingRootID && !seen[cur] {
+		seen[cur] = true
+		node := state.Nodes[cur]
+		if node == nil || node.GetParentId() == "" {
+			return ""
+		}
+		parentID := node.GetParentId()
+		siblings := state.Children[parentID]
+		idx := slices.Index(siblings, cur)
+		if idx >= 0 {
+			var adj string
+			if idx > 0 {
+				adj = siblings[idx-1]
+			} else if idx+1 < len(siblings) {
+				adj = siblings[idx+1]
+			}
+			if adj != "" {
+				if leaf := firstLiveLeaf(state, adj); leaf != "" {
+					return leaf
+				}
+			}
+		}
+		cur = parentID
+	}
+	return ""
+}
+
+// LayoutCommand builders and LayoutStateSnapshot traversal helpers shared across
+// CLI layout, tile, window, tab, file, and workspace commands.
+
+func cmdSplitTile(tileID string, dir leapmuxv1.SplitDirection, childAID, childBID string, ratios []float64) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_SplitTile{
+			SplitTile: &leapmuxv1.SplitTileCommand{
+				TileId:    tileID,
+				Direction: dir,
+				ChildAId:  childAID,
+				ChildBId:  childBID,
+				Ratios:    slices.Clone(ratios),
+			},
+		},
+	}
+}
+
+func cmdMakeGrid(tileID string, rows, cols uint32, cells []*leapmuxv1.GridCellSeed, rowRatios, colRatios []float64) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_MakeGrid{
+			MakeGrid: &leapmuxv1.MakeGridCommand{
+				TileId:    tileID,
+				Rows:      rows,
+				Cols:      cols,
+				Cells:     cells,
+				RowRatios: slices.Clone(rowRatios),
+				ColRatios: slices.Clone(colRatios),
+			},
+		},
+	}
+}
+
+func cmdCloseTile(cmd *leapmuxv1.CloseTileCommand) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_CloseTile{CloseTile: cmd},
+	}
+}
+
+func cmdUpdateSplitRatios(nodeID string, ratios []float64) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_UpdateSplitRatios{
+			UpdateSplitRatios: &leapmuxv1.UpdateSplitRatiosCommand{
+				NodeId: nodeID,
+				Ratios: slices.Clone(ratios),
+			},
+		},
+	}
+}
+
+func cmdUpdateGridRatios(nodeID string, rowRatios, colRatios []float64) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_UpdateGridRatios{
+			UpdateGridRatios: &leapmuxv1.UpdateGridRatiosCommand{
+				NodeId:    nodeID,
+				RowRatios: slices.Clone(rowRatios),
+				ColRatios: slices.Clone(colRatios),
+			},
+		},
+	}
+}
+
+func cmdReplaceGridWithLeaf(cmd *leapmuxv1.ReplaceGridWithLeafCommand) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_ReplaceGridWithLeaf{ReplaceGridWithLeaf: cmd},
+	}
+}
+
+func cmdSwapTiles(tileAID, tileBID string) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_SwapTiles{
+			SwapTiles: &leapmuxv1.SwapTilesCommand{
+				TileAId: tileAID,
+				TileBId: tileBID,
+			},
+		},
+	}
+}
+
+func cmdRewriteWorkspaceLayout(cmd *leapmuxv1.RewriteWorkspaceLayoutCommand) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_RewriteWorkspaceLayout{RewriteWorkspaceLayout: cmd},
+	}
+}
+
+func cmdAddFloatingWindow(cmd *leapmuxv1.AddFloatingWindowCommand) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_AddFloatingWindow{AddFloatingWindow: cmd},
+	}
+}
+
+func cmdUpdateFloatingWindow(cmd *leapmuxv1.UpdateFloatingWindowCommand) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_UpdateFloatingWindow{UpdateFloatingWindow: cmd},
+	}
+}
+
+func cmdCloseFloatingWindow(cmd *leapmuxv1.CloseFloatingWindowCommand) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: cmd},
+	}
+}
+
+func cmdMoveTab(tab *leapmuxv1.TabIdent, targetTileID, position string, clearSeparatedParents bool) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_MoveTab{
+			MoveTab: &leapmuxv1.MoveTabCommand{
+				Tab:                   tab,
+				TargetTileId:          targetTileID,
+				Position:              position,
+				ClearSeparatedParents: clearSeparatedParents,
+			},
+		},
+	}
+}
+
+func cmdSetTabParent(tab *leapmuxv1.TabIdent, parentTabID string) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_SetTabParent{
+			SetTabParent: &leapmuxv1.SetTabParentCommand{
+				Tab:         tab,
+				ParentTabId: parentTabID,
+			},
+		},
+	}
+}
+
+func cmdSetTabPresentation(cmd *leapmuxv1.SetTabPresentationCommand) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_SetTabPresentation{SetTabPresentation: cmd},
+	}
+}
+
+func cmdCloseTabs(cmd *leapmuxv1.CloseTabsCommand) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_CloseTabs{CloseTabs: cmd},
+	}
+}
+
+// projectLayoutNode reads the live subtree rooted at nodeID in display order.
+func projectLayoutNode(state *layoutSnapshot, nodeID string) *layoutNode {
+	if state == nil || nodeID == "" {
+		return nil
+	}
+	record := state.Nodes[nodeID]
+	if record == nil {
+		return nil
+	}
+	kind := record.GetKind()
 	node := &layoutNode{NodeID: nodeID, Kind: enumToken(kind)}
 	switch kind {
 	case leapmuxv1.NodeKind_NODE_KIND_SPLIT:
-		node.Direction = enumToken(record.GetDirection().GetValue())
-		node.Ratios = record.GetRatios().GetValue().GetValues()
+		node.Direction = enumToken(record.GetDirection())
+		node.Ratios = slices.Clone(record.GetRatios())
 	case leapmuxv1.NodeKind_NODE_KIND_GRID:
-		node.Rows = record.GetRows().GetValue()
-		node.Cols = record.GetCols().GetValue()
-		node.RowRatios = record.GetRowRatios().GetValue().GetValues()
-		node.ColRatios = record.GetColRatios().GetValue().GetValues()
+		node.Rows = record.GetGridRows()
+		node.Cols = record.GetGridCols()
+		node.RowRatios = slices.Clone(record.GetRowRatios())
+		node.ColRatios = slices.Clone(record.GetColRatios())
 	case leapmuxv1.NodeKind_NODE_KIND_LEAF, leapmuxv1.NodeKind_NODE_KIND_UNSPECIFIED:
-		// These nodes carry no container fields.
 	}
-	for _, childID := range crdt.LayoutChildIDs(state.GetNodes(), children, nodeID) {
-		child := projectLayoutNode(state, children, childID)
+	for _, childID := range state.Children[nodeID] {
+		child := projectLayoutNode(state, childID)
 		if child == nil && kind == leapmuxv1.NodeKind_NODE_KIND_GRID {
 			child = &layoutNode{Kind: enumToken(leapmuxv1.NodeKind_NODE_KIND_LEAF)}
 		}
@@ -142,9 +280,170 @@ func projectLayoutNode(state *leapmuxv1.UserMaterialized, children map[string][]
 	return node
 }
 
-// firstLiveLeaf walks the subtree rooted at rootNodeID and returns the
-// id of the first live leaf in depth-first display order. It returns ""
-// when the root is absent, tombstoned, or has no reachable live leaf.
-func firstLiveLeaf(state *leapmuxv1.UserMaterialized, rootNodeID string) string {
-	return crdt.FirstLiveLayoutLeaf(state.GetNodes(), crdt.LiveChildrenByParent(state), rootNodeID)
+// firstLiveLeaf walks the subtree rooted at rootNodeID and returns the ID of
+// the first live leaf in depth-first display order.
+func firstLiveLeaf(state *layoutSnapshot, rootNodeID string) string {
+	if state == nil || rootNodeID == "" {
+		return ""
+	}
+	visited := make(map[string]bool)
+	var walk func(string) string
+	walk = func(id string) string {
+		if id == "" || visited[id] {
+			return ""
+		}
+		visited[id] = true
+		node := state.Nodes[id]
+		if node == nil {
+			return ""
+		}
+		if node.GetKind() == leapmuxv1.NodeKind_NODE_KIND_LEAF {
+			return id
+		}
+		for _, childID := range state.Children[id] {
+			if leaf := walk(childID); leaf != "" {
+				return leaf
+			}
+		}
+		return ""
+	}
+	return walk(rootNodeID)
+}
+
+// findNodeRoot walks node parents until a workspace root or floating-window
+// root matches. Returns ("", "", false) when the chain does not end at a known root.
+func findNodeRoot(state *layoutSnapshot, nodeID string) (workspaceID, rootNodeID string, isFloating bool) {
+	if state == nil || nodeID == "" {
+		return "", "", false
+	}
+	wsByRoot := make(map[string]string, len(state.Workspaces))
+	for wsID, ws := range state.Workspaces {
+		if ws.GetRootNodeId() != "" {
+			wsByRoot[ws.GetRootNodeId()] = wsID
+		}
+	}
+	fwByRoot := make(map[string]string, len(state.FloatingWindows))
+	for _, fw := range state.FloatingWindows {
+		if fw.GetRootNodeId() != "" {
+			fwByRoot[fw.GetRootNodeId()] = fw.GetWorkspaceId()
+		}
+	}
+	seen := make(map[string]bool)
+	cur := nodeID
+	for cur != "" && !seen[cur] {
+		seen[cur] = true
+		if wsID, ok := wsByRoot[cur]; ok {
+			return wsID, cur, false
+		}
+		if wsID, ok := fwByRoot[cur]; ok {
+			return wsID, cur, true
+		}
+		node := state.Nodes[cur]
+		if node == nil {
+			return "", "", false
+		}
+		cur = node.GetParentId()
+	}
+	return "", "", false
+}
+
+// collectSubtreeNodeIDs returns nodeID and all its descendant node IDs.
+func collectSubtreeNodeIDs(state *layoutSnapshot, rootID string) map[string]bool {
+	out := make(map[string]bool)
+	if state == nil || rootID == "" {
+		return out
+	}
+	queue := []string{rootID}
+	for i := 0; i < len(queue); i++ {
+		id := queue[i]
+		if out[id] || state.Nodes[id] == nil {
+			continue
+		}
+		out[id] = true
+		queue = append(queue, state.Children[id]...)
+	}
+	return out
+}
+
+// tabsInSubtree returns all live tabs anchored to nodeID or any of its
+// descendants, sorted by (tileID, position, tabID).
+func tabsInSubtree(state *layoutSnapshot, rootID string) []layoutTabRef {
+	subtree := collectSubtreeNodeIDs(state, rootID)
+	var rows []*leapmuxv1.LayoutTabRecord
+	for _, tab := range state.Tabs {
+		if subtree[tab.GetTileId()] {
+			rows = append(rows, tab)
+		}
+	}
+	slices.SortFunc(rows, func(a, b *leapmuxv1.LayoutTabRecord) int {
+		if a.GetTileId() != b.GetTileId() {
+			if a.GetTileId() < b.GetTileId() {
+				return -1
+			}
+			return 1
+		}
+		if a.GetPosition() != b.GetPosition() {
+			if a.GetPosition() < b.GetPosition() {
+				return -1
+			}
+			return 1
+		}
+		if a.GetTab().GetTabId() < b.GetTab().GetTabId() {
+			return -1
+		}
+		if a.GetTab().GetTabId() > b.GetTab().GetTabId() {
+			return 1
+		}
+		return 0
+	})
+	out := make([]layoutTabRef, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, refForTab(r))
+	}
+	return out
+}
+
+// findInverseSplitCollapse detects when closing tileID collapses its 2-child
+// SPLIT parent whose surviving sibling is a LEAF onto destID (the highest
+// single-child ancestor SPLIT). Matches Hub layout.Engine and tileOps.ts.
+func findInverseSplitCollapse(state *layoutSnapshot, tileID string) (siblingID, destID string, collapses bool) {
+	if state == nil {
+		return "", "", false
+	}
+	node := state.Nodes[tileID]
+	if node == nil || node.GetParentId() == "" {
+		return "", "", false
+	}
+	parent := state.Nodes[node.GetParentId()]
+	if parent == nil || parent.GetKind() != leapmuxv1.NodeKind_NODE_KIND_SPLIT {
+		return "", "", false
+	}
+	siblings := state.Children[parent.GetNodeId()]
+	if len(siblings) != 2 {
+		return "", "", false
+	}
+	sibID := siblings[0]
+	if sibID == tileID {
+		sibID = siblings[1]
+	}
+	sib := state.Nodes[sibID]
+	if sib == nil || sib.GetKind() != leapmuxv1.NodeKind_NODE_KIND_LEAF {
+		return "", "", false
+	}
+	dest := parent.GetNodeId()
+	for {
+		cur := state.Nodes[dest]
+		if cur == nil || cur.GetParentId() == "" {
+			break
+		}
+		anc := state.Nodes[cur.GetParentId()]
+		if anc == nil || anc.GetKind() != leapmuxv1.NodeKind_NODE_KIND_SPLIT {
+			break
+		}
+		if len(state.Children[anc.GetNodeId()]) != 1 {
+			break
+		}
+		dest = anc.GetNodeId()
+	}
+	return sibID, dest, true
 }

@@ -10,7 +10,7 @@ import { parseMessageContent } from '~/lib/messageParser'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import '~/components/chat/providers'
 
@@ -308,7 +308,7 @@ describe('handleAgentSessionInfo running_tool', () => {
   // The handler consumes it without creating a transcript row.
   it('never adds the payload to the message window', () => {
     createRoot((dispose) => {
-      installTestBridge({ workspaceId: 'tool-progress-messages' })
+      installTestLayoutBridge({ workspaceId: 'tool-progress-messages' })
       const s = {
         ...stores(),
         ...createTestTabStores('tool-progress-messages'),
@@ -507,7 +507,7 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
 
   /** Supply the stores that each boundary handler requires, with two spans that run. */
   function boundaryStores() {
-    const harness = installTestBridge({ workspaceId: WS })
+    const harness = installTestLayoutBridge({ workspaceId: WS })
     void harness
     const tabs = createTestTabStores(WS)
     const chatStore = createChatStore()

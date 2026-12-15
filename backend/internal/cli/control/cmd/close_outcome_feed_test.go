@@ -32,9 +32,15 @@ func (f *closeOutcomeFeed) report(req *leapmuxv1.CloseTabRequest, outcome *leapm
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.finished = append(f.finished, &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabCloseFinished{TabCloseFinished: &leapmuxv1.TabCloseFinished{
-			Tab: req.GetTab(), CloseId: req.GetCloseId(), Outcome: outcome,
-		}},
+		Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{
+			StateUpdate: &leapmuxv1.WorkerStateUpdate{
+				Update: &leapmuxv1.WorkerStateUpdate_TabCloseFinished{
+					TabCloseFinished: &leapmuxv1.TabCloseFinished{
+						Tab: req.GetTab(), CloseId: req.GetCloseId(), Outcome: outcome,
+					},
+				},
+			},
+		},
 	})
 	if f.changed != nil {
 		close(f.changed)

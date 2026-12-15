@@ -708,7 +708,7 @@ func TestAgentLaunchOfATemporaryHubGivesNoRecoveryCommand(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
 			worker := &launchRecoveryWorker{}
-			harness := startLocalHubChannelHarness(t, &recordingHub{materialized: state, workers: workerRows("worker-A"), canonicalPlacement: true}, worker)
+			harness := startLocalHubChannelHarness(t, &recordingHub{layout: state, workers: workerRows("worker-A"), canonicalPlacement: true}, worker)
 			t.Setenv(controlenv.AgentProviderVariable, "claude")
 
 			inv := captureInvocationFromRealLeaf(t, findSubcommand(t, newAgentCommand(), "open"),
@@ -1385,7 +1385,7 @@ func TestAgentOpenReceiptFreezesResolvedPlacementAndProvider(t *testing.T) {
 	anchor := fullTestID("anchor")
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
 		tabOnWorker(anchor, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
-	hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+	hub := &recordingHub{workers: workerRows("worker-A"), layout: state}
 	worker := &creationPublicationDispatcher{failOpen: true}
 	startSpawnIPC(t, hub, worker)
 	t.Setenv(controlenv.AgentProviderVariable, "claude")
@@ -1497,17 +1497,16 @@ func TestLaunchReceipt_UsesTheSameAttemptAcrossAmbientAndSourceChanges(t *testin
 		} {
 			t.Run(verb+"/"+test.name, func(t *testing.T) {
 				source, parent := fullTestID("receipt-source"), fullTestID("receipt-parent")
-				state := newStateBuilder().workspace("ws-1", "root-1").splitNode("root-1", "", "m").
+				b := newStateBuilder().workspace("ws-1", "root-1").splitNode("root-1", "", "m").
 					leafNode("source-tile", "root-1", "a").leafNode("parent-tile", "root-1", "b").
 					tabOnWorker(source, "source-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
-					tabOnWorker(parent, "parent-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
-				state.Tabs[source].ParentTabId = &leapmuxv1.LWWString{}
-				state.Tabs[parent].ParentTabId = &leapmuxv1.LWWString{}
+					tabOnWorker(parent, "parent-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
+				state := b.st
 				rows := []*leapmuxv1.WorkspaceTab{
-					{Tab: identForTab(refForTab(state.Tabs[source])), WorkspaceId: "ws-1", TileId: "source-tile", WorkerId: "worker-A"},
-					{Tab: identForTab(refForTab(state.Tabs[parent])), WorkspaceId: "ws-1", TileId: "parent-tile", WorkerId: "worker-A"},
+					{Tab: identForTab(refForTab(b.tabRecord(source))), WorkspaceId: "ws-1", TileId: "source-tile", WorkerId: "worker-A"},
+					{Tab: identForTab(refForTab(b.tabRecord(parent))), WorkspaceId: "ws-1", TileId: "parent-tile", WorkerId: "worker-A"},
 				}
-				hub := &recordingHub{materialized: state, tabs: rows, workers: workerRows("worker-A"), canonicalPlacement: true}
+				hub := &recordingHub{layout: state, tabs: rows, workers: workerRows("worker-A"), canonicalPlacement: true}
 				worker := &launchRecoveryWorker{admit: test.admit, sources: []*leapmuxv1.AgentInfo{
 					{Id: source, Title: "review", WorkerId: "worker-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
 					{Id: parent, Title: "review", WorkerId: "worker-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
@@ -1516,7 +1515,7 @@ func TestLaunchReceipt_UsesTheSameAttemptAcrossAmbientAndSourceChanges(t *testin
 					proto.CloneOf(worker.sources[0]), proto.CloneOf(worker.sources[1]),
 				}}
 				otherHub := startHubChannelHarness(t, &recordingHub{
-					materialized: proto.CloneOf(state), tabs: rows, workers: workerRows("worker-A"), canonicalPlacement: true,
+					layout: proto.CloneOf(state), tabs: rows, workers: workerRows("worker-A"), canonicalPlacement: true,
 				}, otherWorker)
 				harness := startHubChannelHarness(t, hub, worker)
 				require.NoError(t, control.SaveCredentials(otherHub.url, control.CredentialFile{
@@ -1577,8 +1576,10 @@ func TestLaunchReceipt_UsesTheSameAttemptAcrossAmbientAndSourceChanges(t *testin
 					require.Len(t, opens, 2)
 					assert.True(t, proto.Equal(original, opens[1]), "replayed Worker request differs")
 				}
-				state.Tabs[parent].TileId.Value = "source-tile"
-				state.Tabs[source].TombstoneAt = &leapmuxv1.HLC{Physical: 1}
+				b.tabRecord(parent).TileId = "source-tile"
+				state.Tabs = slices.DeleteFunc(state.Tabs, func(rec *leapmuxv1.LayoutTabRecord) bool {
+					return rec.GetTab().GetTabId() == source
+				})
 				status = runControl(t, statusArgs[1:]...).Data(t)
 				require.Equal(t, "ready", status["status"])
 				assert.Equal(t, original.GetCreation().GetTabId(), status["attempt_id"])
@@ -1595,7 +1596,7 @@ func TestLaunchReceipt_UsesTheSameAttemptAcrossAmbientAndSourceChanges(t *testin
 
 func TestLaunchReceipt_RefusesChangedWaitedPromptBeforeOpening(t *testing.T) {
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
-	hub := &recordingHub{materialized: state, workers: workerRows("worker-A"), canonicalPlacement: true}
+	hub := &recordingHub{layout: state, workers: workerRows("worker-A"), canonicalPlacement: true}
 	worker := &launchRecoveryWorker{}
 	harness := startHubChannelHarness(t, hub, worker)
 	failure := runControl(t, "agent", "open", "--workspace", "id:ws-1", "--tile", "id:root-1",
@@ -1612,7 +1613,7 @@ func TestLaunchReceipt_RefusesChangedWaitedPromptBeforeOpening(t *testing.T) {
 
 func TestLaunchReceipt_ReplaysAnEmptyDirectoryFromInsideATab(t *testing.T) {
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
-	hub := &recordingHub{materialized: state, workers: workerRows("worker-A"), canonicalPlacement: true}
+	hub := &recordingHub{layout: state, workers: workerRows("worker-A"), canonicalPlacement: true}
 	worker := &launchRecoveryWorker{}
 	harness := startLocalHubChannelHarness(t, hub, worker)
 	t.Setenv(controlenv.WorkerIDVariable, "")

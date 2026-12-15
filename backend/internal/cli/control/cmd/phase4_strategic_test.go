@@ -194,41 +194,22 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 	newWSID := fullTestID("ws-new")
 	newRootID := fullTestID("nd-newr")
 
-	state := &leapmuxv1.UserMaterialized{
-		Workspaces: map[string]*leapmuxv1.WorkspaceContentsRecord{
-			wsID:    {WorkspaceId: wsID, RootNodeId: rootID},
-			newWSID: {WorkspaceId: newWSID, RootNodeId: newRootID},
-		},
-		Nodes: map[string]*leapmuxv1.NodeRecord{
-			rootID: {
-				NodeId:    rootID,
-				Kind:      &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_SPLIT},
-				Direction: &leapmuxv1.LWWDirection{Value: leapmuxv1.SplitDirection_SPLIT_DIRECTION_VERTICAL},
-				Ratios:    &leapmuxv1.LWWDoubles{Value: &leapmuxv1.DoubleList{Values: []float64{0.6, 0.4}}},
-			},
-			leftID: {
-				NodeId:   leftID,
-				Kind:     &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF},
-				ParentId: rootID,
-				Position: &leapmuxv1.LWWString{Value: "a0"},
-			},
-			rightID: {
-				NodeId:   rightID,
-				Kind:     &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF},
-				ParentId: rootID,
-				Position: &leapmuxv1.LWWString{Value: "a1"},
-			},
-			newRootID: {
-				NodeId: newRootID,
-				Kind:   &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF},
-			},
-		},
-		Tabs: map[string]*leapmuxv1.TabRecord{
-			agID:   {TabId: agID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TileId: &leapmuxv1.LWWString{Value: leftID}, Position: &leapmuxv1.LWWString{Value: "a0"}, WorkerId: &leapmuxv1.LWWString{Value: "worker-A"}},
-			termID: {TabId: termID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TileId: &leapmuxv1.LWWString{Value: rightID}, Position: &leapmuxv1.LWWString{Value: "a0"}, WorkerId: &leapmuxv1.LWWString{Value: "worker-A"}},
-			fileID: {TabId: fileID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TileId: &leapmuxv1.LWWString{Value: rightID}, Position: &leapmuxv1.LWWString{Value: "a1"}, WorkerId: &leapmuxv1.LWWString{Value: "worker-A"}},
-		},
-	}
+	b := newStateBuilder().
+		workspace(wsID, rootID).
+		splitNode(rootID, "", "").
+		leafNode(leftID, rootID, "a0").
+		leafNode(rightID, rootID, "a1").
+		workspace(newWSID, newRootID).
+		leafNode(newRootID, "", "").
+		tabOnWorker(agID, leftID, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(termID, rightID, "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabOnWorker(fileID, rightID, "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE)
+	b.nodeRecord(rootID).Direction = leapmuxv1.SplitDirection_SPLIT_DIRECTION_VERTICAL
+	b.nodeRecord(rootID).Ratios = []float64{0.6, 0.4}
+	b.tabRecord(agID).Position = "a0"
+	b.tabRecord(termID).Position = "a0"
+	b.tabRecord(fileID).Position = "a1"
+	state := b.st
 
 	var openedAgents, openedTerms, openedFiles int
 	startPhase3BIPC(t,
@@ -244,10 +225,15 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 				}, nil
 			case leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure:
 				return &leapmuxv1.CreateWorkspaceResponse{WorkspaceId: newWSID}, nil
-			case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
-				return &leapmuxv1.GetMaterializedResponse{State: state}, nil
-			case leapmuxv1connect.UserCRDTSubmitOpsProcedure:
-				return &leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}}, nil
+			case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
+				return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
+			case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
+				return &leapmuxv1.ExecuteLayoutCommandsResponse{
+					Results: []*leapmuxv1.LayoutCommandResult{{
+						Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}},
+					}},
+					Rev: 1,
+				}, nil
 			case leapmuxv1connect.WorkspaceServiceListTabsProcedure:
 				return &leapmuxv1.ListTabsResponse{
 					Tabs: []*leapmuxv1.WorkspaceTab{

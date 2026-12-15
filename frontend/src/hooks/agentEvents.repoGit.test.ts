@@ -10,8 +10,7 @@ import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { emitAddTab } from '~/stores/tabOps'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 
 const WS = 'ws-agent-repo-git'
@@ -60,9 +59,9 @@ function runStatus(
 describe('handleAgentStatusChange repo git wiring', () => {
   it('upserts git status from a status broadcast into the repo-keyed store', () => {
     createRoot((dispose) => {
-      const harness = installTestBridge({ workspaceId: WS })
+      const harness = installTestLayoutBridge({ workspaceId: WS })
       const { view, metadata, selection } = createTestTabStores(WS)
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: harness.rootTileId,
@@ -105,7 +104,7 @@ describe('handleAgentStatusChange repo git wiring', () => {
     createRoot((dispose) => {
       const repoGitStore = createRepoGitStore()
       const chatStore = createChatStore()
-      installTestBridge({ workspaceId: WS })
+      installTestLayoutBridge({ workspaceId: WS })
       const { view, metadata, selection } = createTestTabStores(WS)
 
       runStatus(
@@ -130,9 +129,9 @@ describe('handleAgentStatusChange repo git wiring', () => {
 
   it('migrates a probe-path orphan when toplevel resolves', () => {
     createRoot((dispose) => {
-      const harness = installTestBridge({ workspaceId: WS })
+      const harness = installTestLayoutBridge({ workspaceId: WS })
       const { view, metadata, selection } = createTestTabStores(WS)
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: harness.rootTileId,
@@ -171,9 +170,9 @@ describe('handleAgentStatusChange repo git wiring', () => {
 
   it('keeps a stamped branch when metadata broadcasts a different branch', () => {
     createRoot((dispose) => {
-      const harness = installTestBridge({ workspaceId: WS })
+      const harness = installTestLayoutBridge({ workspaceId: WS })
       const { view, metadata, selection } = createTestTabStores(WS)
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: harness.rootTileId,

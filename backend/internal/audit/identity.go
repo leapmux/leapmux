@@ -28,8 +28,7 @@ package audit
 // unexported, and taking a bare `userID string`. They are the sites where
 // getting it wrong is worst: see the eviction-polarity block below.
 var identityComparisonSites = map[string]string{
-	"internal/hub/crdt.(*Manager).processBatch":                "TestCheckoutPinLifecycle",
-	"internal/hub/service.(*crdtJournal).acceptPinEdit":        "TestWorkspaceMutationRefusesZeroOwner",
+	"internal/hub/service.(*WorkspaceService).RenameWorkspace": "TestWorkspaceMutationRefusesZeroOwner",
 	"internal/hub/service.(*WorkspaceService).MoveWorkspace":   "TestWorkspaceMutationRefusesZeroOwner",
 	"internal/hub/service.(*WorkspaceService).replayCreation":  "TestWorkspaceMutationRefusesZeroOwner",
 	"internal/worker/service.(*Service).prepareCheckoutPin":    "TestPrivateLocationRefusesZeroOwner",
@@ -89,27 +88,18 @@ var identityComparisonSites = map[string]string{
 	"internal/hub/service.(*MemoryDeviceAuthorizationStore).ConsumeApprovedForUserBeforeGeneration": "TestMemoryDeviceAuthorizationStore_ConsumeApprovedForUserBeforeGeneration",
 	"internal/hub/webauthn.(*SessionStore).DeleteByUserBeforeGeneration":                            "TestSessionStore_DeleteByUserBeforeGeneration",
 
-	// ---- hub/crdt: grant polarity ----
+	// ---- hub/layout: grant polarity ----
 
-	// Completion accepts only snapshots captured for this manager's owner.
-	"internal/hub/crdt.(*Manager).FinishWorkerTabInventory": "TestWorkerInventory_RefusesFailedCommitsAndWrongOwners",
-
-	// Bootstrap's tenancy comparison. A submit is no longer one:
-	// SubmitInput carries no user id, so the manager it lands on IS the tenant
-	// and processSubmit has nothing to compare (Registry.Get validates the user
-	// id and keys the manager by it; the factory builds it from that key).
-	//
-	// Bootstrap is different because the user_state payload carries its OWN
-	// user_id, and adopting it would let the BLOB override the key the row was
-	// fetched by. The reach is outside the CRDT -- CompactBatch keys the next
-	// user_state row by state.GetUserId(), so a foreign payload rewrites another
-	// tenant's row. (The derived workspace_tab_owned rows were the other half of
-	// that reach; they now take their owner from the committing tenant, and a
-	// composite foreign key ties each row to a workspace its own user owns, so
-	// this is the layer that still needs the check.) Matches rather than `!=`
-	// for the usual reason: a blank-tenant manager must not match a
-	// blank-tenant payload.
-	"internal/hub/crdt.(*Manager).requireOwnState": "TestBootstrapRefusesAStatePayloadNamingAnotherTenant",
+	// Layout snapshot, command execution, and Worker tab publication/close
+	// operations refuse zero and foreign owners on every workspace ownership check.
+	"internal/hub/layout.BuildSnapshotFromTx":                        "TestEngine_SecurityChecks",
+	"internal/hub/layout.(*batchExecContext).lockWorkspacesSorted":   "TestEngine_SecurityChecks",
+	"internal/hub/layout.(*batchExecContext).checkWorkspaceWritable": "TestEngine_SecurityChecks",
+	"internal/hub/layout.(*Engine).PublishTab":                       "TestEngine_PublicationAndInventory",
+	"internal/hub/layout.(*Engine).CancelTabPublication":             "TestEngine_PublicationAndInventory",
+	"internal/hub/layout.(*Engine).PlaceNativeAgentTab":              "TestEngine_PublicationAndInventory",
+	"internal/hub/layout.(*Engine).CloseArtifactViewer":              "TestEngine_PublicationAndInventory",
+	"internal/hub/layout.revokeArtifactViewerInTx":                   "TestEngine_PublicationAndInventory",
 
 	// ---- hub/store ----
 

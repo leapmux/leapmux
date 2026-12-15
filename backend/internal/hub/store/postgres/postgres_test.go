@@ -158,7 +158,7 @@ func TestPostgresBinaryCollationLive(t *testing.T) {
 	require.NoError(t, st.Migrator().Migrate(ctx))
 
 	// Beyond the id name shape, enumerate the columns whose byte-wise ORDERING
-	// is behaviorally load-bearing despite falling outside it: the three
+	// is behaviorally load-bearing despite falling outside it: the four
 	// lexorank position columns must order exactly like the Go/TS comparators
 	// for ANY future alphabet -- a dropped COLLATE "C" on these regresses
 	// silently under a linguistic database locale.
@@ -172,7 +172,8 @@ func TestPostgresBinaryCollationLive(t *testing.T) {
 		       OR (table_name, column_name) IN (
 		           ('workspace_sections', 'position'),
 		           ('workspace_section_items', 'position'),
-		           ('workspace_tab_owned', 'position')))
+		           ('layout_nodes', 'position'),
+		           ('layout_tabs', 'position')))
 		ORDER BY table_name, column_name`)
 	require.NoError(t, err)
 	defer rows.Close()
@@ -185,7 +186,7 @@ func TestPostgresBinaryCollationLive(t *testing.T) {
 			"%s.%s must carry an explicit COLLATE \"C\" so the cursor id tiebreak and FK joins compare byte-wise on every deployment", table, column)
 	}
 	require.NoError(t, rows.Err())
-	// The migration declares 73 COLLATE "C" columns; a collapse of this count
+	// The migration declares >80 COLLATE "C" columns; a collapse of this count
 	// means the name heuristic (or the schema) broke, not that fewer pins are
 	// needed.
 	assert.Greater(t, checked, 40, "expected many id/FK TEXT columns; the name heuristic may have broken (got %d)", checked)

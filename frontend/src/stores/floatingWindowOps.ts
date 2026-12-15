@@ -1,145 +1,100 @@
 import type { DraftTabStore } from './draftTabs.store'
-import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import type { CRDTBridge } from '~/lib/crdt'
-import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import type { LayoutBridge } from '~/lib/layout'
+import { create } from '@bufbuild/protobuf'
 import {
-  ctxFromBridge,
-  generateId,
-  hlcIsZero,
-  newBatch,
-  parentOf,
-  setFloatingHeight,
-  setFloatingOpacity,
-  setFloatingRootNodeId,
-  setFloatingWidth,
-  setFloatingWorkspaceId,
-  setFloatingX,
-  setFloatingY,
-  setNodeKind,
-  tombstoneFloatingWindow,
-  withBridgeAndState,
-} from '~/lib/crdt'
-import { emitReplaceGridWithLeaf, remapRemovedLeaves, submitLayout } from './layoutOps'
-import { buildCloseSubtreeOps } from './tileOps'
+  AddFloatingWindowCommandSchema,
+  LayoutCommandSchema,
+  UpdateFloatingWindowCommandSchema,
+} from '~/generated/proto/leapmux/v1/layout_pb'
+import { descendantsLeavesFirst, parentOf, withLayoutBridgeAndState } from '~/lib/layout'
+import { generateId } from '~/lib/sync/id'
+import { emitReplaceGridWithLeaf, remapRemovedNodes, submitLayout } from './layoutOps'
+import { buildCloseFloatingWindowCommand } from './tileOps'
 
-/**
- * floatingWindowOps owns the CRDT op-batch builders for floating-
- * window mutations. Mirrors the layout-store helpers but addresses
- * the FloatingWindowRecord plus its inner tree (rooted at
- * `FloatingWindowRecord.root_node_id`).
- *
- * Plan-aligned design:
- *  - addWindow: a single creation batch — SetNodeRegister(rootId,
- *    kind=LEAF), then SetFloatingWindowRegister(windowId,
- *    root_node_id=rootId), then workspace_id and geometry/opacity
- *    registers. The validator's paired-creation rule allows the new
- *    root node's `parent_id=""` because the same batch creates the
- *    window referencing it.
- *  - removeWindow / closeTile (last tile): recursive tombstones of
- *    every descendant leaves-first, then the root, then the window.
- *  - updatePosition / updateGeometry / updateOpacity: single-op
- *    register writes.
- *  - splitTile / makeGrid / replaceGridWithLeaf inside
- *    a window mirror their main-tree counterparts.
- *
- * The floating-window store treats z-order (state.windows array
- * order) as purely local — z-index isn't a CRDT register. Same for
- * focus inside a window.
- */
-
-/**
- * Open a fresh floating window. Submits one batch creating the root
- * node and every window register. Returns the new ids so the caller
- * can immediately address the freshly-created tile (e.g. open a tab
- * inside it).
- */
 export function emitAddFloatingWindow(
-  bridge: CRDTBridge,
+  bridge: LayoutBridge,
   geometry: { x: number, y: number, width: number, height: number, opacity?: number },
 ): { windowId: string, rootTileId: string } | null {
-  const ctx = ctxFromBridge(bridge)
   const wsId = bridge.workspaceId()
   if (!wsId)
     return null
   const windowId = generateId()
   const rootTileId = generateId()
   const opacity = geometry.opacity ?? 1
-  const ops: CrdtOp[] = [
-    // Root node first (kind=LEAF; parent_id stays "" by default —
-    // the validator's paired-creation rule allows this because the
-    // same batch creates a window referencing it).
-    setNodeKind(ctx, rootTileId, NodeKind.LEAF),
-    // Then the window registers in plan order.
-    setFloatingRootNodeId(ctx, windowId, rootTileId),
-    setFloatingWorkspaceId(ctx, windowId, wsId),
-    setFloatingX(ctx, windowId, geometry.x),
-    setFloatingY(ctx, windowId, geometry.y),
-    setFloatingWidth(ctx, windowId, geometry.width),
-    setFloatingHeight(ctx, windowId, geometry.height),
-    setFloatingOpacity(ctx, windowId, opacity),
-  ]
-  bridge.enqueue(newBatch(ops))
+  bridge.enqueue(create(LayoutCommandSchema, {
+    kind: {
+      case: 'addFloatingWindow',
+      value: create(AddFloatingWindowCommandSchema, {
+        windowId,
+        workspaceId: wsId,
+        rootNodeId: rootTileId,
+        x: geometry.x,
+        y: geometry.y,
+        width: geometry.width,
+        height: geometry.height,
+        opacity,
+      }),
+    },
+  }))
   return { windowId, rootTileId }
 }
 
-/**
- * Close (tombstone) a floating window plus its entire inner subtree.
- * Tombstones every live tab in the subtree, then every non-root
- * descendant leaves-first, then the root, then the window.
- */
-export function emitRemoveFloatingWindow(bridge: CRDTBridge, windowId: string, drafts?: DraftTabStore, destination?: string): void {
-  withBridgeAndState(bridge, (ctx, state) => {
+export function emitRemoveFloatingWindow(
+  bridge: LayoutBridge,
+  windowId: string,
+  drafts?: DraftTabStore,
+  destination?: string,
+): void {
+  withLayoutBridgeAndState(bridge, (state) => {
     const fw = state.floatingWindows[windowId]
-    if (!fw || !hlcIsZero(fw.tombstoneAt))
+    if (!fw)
       return
-    const rootId = fw.rootNodeId
-    const ops: CrdtOp[] = rootId !== ''
-      ? buildCloseSubtreeOps(ctx, state, rootId, { tombstoneRoot: true })
+    const removedNodeIds = fw.rootNodeId
+      ? descendantsLeavesFirst(state, fw.rootNodeId)
       : []
-    ops.push(tombstoneFloatingWindow(ctx, windowId))
-    submitLayout(bridge, ops, drafts, destination
-      ? remapRemovedLeaves(ops, destination)
+    const cmd = buildCloseFloatingWindowCommand(windowId)
+    submitLayout(bridge, cmd, drafts, destination
+      ? remapRemovedNodes(removedNodeIds, destination)
       : new Map())
   }, undefined as void)
 }
 
-/** Single-op write: window x register. */
-export function emitUpdatePosition(bridge: CRDTBridge, windowId: string, x: number, y: number): void {
-  const ctx = ctxFromBridge(bridge)
-  bridge.enqueue(newBatch([
-    setFloatingX(ctx, windowId, x),
-    setFloatingY(ctx, windowId, y),
-  ]))
+export function emitUpdatePosition(bridge: LayoutBridge, windowId: string, x: number, y: number): void {
+  bridge.enqueue(create(LayoutCommandSchema, {
+    kind: {
+      case: 'updateFloatingWindow',
+      value: create(UpdateFloatingWindowCommandSchema, { windowId, x, y }),
+    },
+  }), { coalesceKey: `fw-pos:${windowId}` })
 }
 
-/** Position + size in one batch — used by drag-resize pointermove. */
 export function emitUpdateGeometry(
-  bridge: CRDTBridge,
+  bridge: LayoutBridge,
   windowId: string,
   x: number,
   y: number,
   width: number,
   height: number,
 ): void {
-  const ctx = ctxFromBridge(bridge)
-  bridge.enqueue(newBatch([
-    setFloatingX(ctx, windowId, x),
-    setFloatingY(ctx, windowId, y),
-    setFloatingWidth(ctx, windowId, width),
-    setFloatingHeight(ctx, windowId, height),
-  ]))
+  bridge.enqueue(create(LayoutCommandSchema, {
+    kind: {
+      case: 'updateFloatingWindow',
+      value: create(UpdateFloatingWindowCommandSchema, { windowId, x, y, width, height }),
+    },
+  }), { coalesceKey: `fw-geom:${windowId}` })
 }
 
-/** Single-op write: window opacity register. */
-export function emitUpdateOpacity(bridge: CRDTBridge, windowId: string, opacity: number): void {
-  const ctx = ctxFromBridge(bridge)
-  bridge.enqueue(newBatch([
-    setFloatingOpacity(ctx, windowId, opacity),
-  ]))
+export function emitUpdateOpacity(bridge: LayoutBridge, windowId: string, opacity: number): void {
+  bridge.enqueue(create(LayoutCommandSchema, {
+    kind: {
+      case: 'updateFloatingWindow',
+      value: create(UpdateFloatingWindowCommandSchema, { windowId, opacity }),
+    },
+  }), { coalesceKey: `fw-opacity:${windowId}` })
 }
 
-export function emitFwReplaceGridWithLeaf(bridge: CRDTBridge, gridId: string, drafts?: DraftTabStore): string | null {
-  return withBridgeAndState(bridge, (_, state) => parentOf(state, gridId) === ''
+export function emitFwReplaceGridWithLeaf(bridge: LayoutBridge, gridId: string, drafts?: DraftTabStore): string | null {
+  return withLayoutBridgeAndState(bridge, state => parentOf(state, gridId) === ''
     ? null
     : emitReplaceGridWithLeaf(bridge, gridId, drafts), null)
 }

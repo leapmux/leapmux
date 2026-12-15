@@ -1769,3 +1769,41 @@ func TestRPCSessionLocalWorkerRoundTrip(t *testing.T) {
 	assert.Empty(t, events)
 	assert.EqualValues(t, 1, handle.wakeCount.Load())
 }
+
+func TestRPCSession_OpenUserEventsRelay_ValidatesClientID(t *testing.T) {
+	server := userEventsTestServer(t)
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+	installTestConnection(app, mustNewProxy(t, server.URL), nil, server.URL)
+
+	var out bytes.Buffer
+	session := NewRPCSession(app, bytes.NewReader(nil), &out, nil)
+
+	session.dispatch(t.Context(), &desktoppb.Request{
+		Id: 1,
+		Method: &desktoppb.Request_OpenUserEventsRelay{
+			OpenUserEventsRelay: &desktoppb.OpenUserEventsRelayRequest{
+				RelayId:  1,
+				ClientId: new("bad:colon"),
+			},
+		},
+	}, nil)
+	frame, err := ReadFrame(&out)
+	require.NoError(t, err)
+	assert.NotEmpty(t, frame.GetResponse().GetError(), "malformed client_id must be rejected")
+
+	out.Reset()
+	session.dispatch(t.Context(), &desktoppb.Request{
+		Id: 2,
+		Method: &desktoppb.Request_OpenUserEventsRelay{
+			OpenUserEventsRelay: &desktoppb.OpenUserEventsRelayRequest{
+				RelayId:      2,
+				WorkspaceIds: []string{"ws-1"},
+				ClientId:     new("tab-inst-2"),
+			},
+		},
+	}, nil)
+	frame, err = ReadFrame(&out)
+	require.NoError(t, err)
+	assert.Empty(t, frame.GetResponse().GetError(), "valid client_id must open the relay cleanly")
+}

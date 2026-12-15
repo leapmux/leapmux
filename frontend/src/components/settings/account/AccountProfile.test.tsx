@@ -1,11 +1,15 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
 
 import { AccountProfile } from './AccountProfile'
 
 const mockUpdateProfile = vi.fn()
 const mockUser = vi.fn()
 const mockRefreshUser = vi.fn()
+const mockStorageAccount = vi.fn(() => storageAccountFor(TEST_HUB, 'user-1'))
 // The adoption the page opens before the write leaves. The order records when
 // it opened relative to the RPC.
 const callOrder: string[] = []
@@ -24,6 +28,7 @@ vi.mock('~/api/clients', () => ({
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({
     user: () => mockUser(),
+    storageAccount: () => mockStorageAccount(),
     refreshUser: mockRefreshUser,
     openUserAdoption: mockOpenUserAdoption,
   }),
@@ -174,6 +179,10 @@ describe('AccountProfile', () => {
     expect(mockAdopt).not.toHaveBeenCalled()
   })
 
+  afterEach(() => {
+    clearAccountStateBusForTest()
+  })
+
   // An account that did not load yet renders empty fields rather than
   // throwing; the Save button stays inert because nothing is dirty.
   it('renders with no account loaded', async () => {
@@ -181,5 +190,35 @@ describe('AccountProfile', () => {
     render(() => <AccountProfile />)
     expect(await screen.findByLabelText('Username')).toHaveValue('')
     expect(screen.getByRole('button', { name: 'Save Profile' })).toBeDisabled()
+  })
+
+  it('syncs clean fields on AccountStateDomain.PROFILE, preserves dirty edits, and stops after unmount', async () => {
+    const accountKey = storageAccountFor(TEST_HUB, 'user-1')
+    const { unmount } = render(() => <AccountProfile />)
+    expect(await screen.findByLabelText('Display Name')).toHaveValue('Alice')
+
+    // Remote PROFILE update while form is clean updates fields immediately.
+    mockUser.mockReturnValue({ ...alice, displayName: 'Alice Remote' })
+    emitAccountStateChanged({
+      accountKey: storageAccountFor(TEST_HUB, 'other'),
+      domain: AccountStateDomain.PROFILE,
+    })
+    expect(screen.getByLabelText('Display Name')).toHaveValue('Alice')
+
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.PROFILE })
+    expect(screen.getByLabelText('Display Name')).toHaveValue('Alice Remote')
+
+    // Local dirty edits are preserved across remote PROFILE updates.
+    fireEvent.input(screen.getByLabelText('Display Name'), {
+      target: { value: 'Unsaved Draft' },
+    })
+    mockUser.mockReturnValue({ ...alice, displayName: 'Alice Remote 2' })
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.PROFILE })
+    expect(screen.getByLabelText('Display Name')).toHaveValue('Unsaved Draft')
+
+    unmount()
+    mockUser.mockClear()
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.PROFILE })
+    expect(mockUser).not.toHaveBeenCalled()
   })
 })

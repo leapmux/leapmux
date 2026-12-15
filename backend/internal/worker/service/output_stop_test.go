@@ -3,10 +3,12 @@ package service
 import (
 	"sync/atomic"
 	"testing"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
+	"github.com/leapmux/leapmux/internal/worker/eventjournal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -14,6 +16,11 @@ import (
 func TestDeliveredStopKeepsDistinctClaimsThatReuseOneRequestID(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
+	svc.EnableSemanticEvents()
+	t.Cleanup(func() {
+		svc.Shutdown()
+		svc.FinalizeSemanticEvents(true)
+	})
 	const agentID = "distinct-stop-claims"
 	createClaimTestAgent(t, svc, agentID)
 	sink := newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
@@ -27,16 +34,43 @@ func TestDeliveredStopKeepsDistinctClaimsThatReuseOneRequestID(t *testing.T) {
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "same", Payload: []byte(`{"native":"second request"}`)}))
 	second := requireLookupControlRequest(t, t.Context(), svc.Output, agentID, "same")
 	require.NotEqual(t, first.ClaimToken, second.ClaimToken)
-	writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "distinct-stop-claims-wire"}}
-	registerAgentWatch(svc, writer.ChannelID(), agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	privateRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
+	journal := svc.semanticEvents.journal.Load()
+	require.NotNil(t, journal)
+	reader, ready, err := journal.Open(t.Context(), eventjournal.Tab{Type: leapmuxv1.TabType_TAB_TYPE_AGENT, ID: agentID}, nil)
+	require.NoError(t, err)
 	target, err := svc.Agents.CaptureStopTarget(agentID)
 	require.NoError(t, err)
 	stop.Delivered(target)
 	requireNoControlRequest(t, t.Context(), svc.Output, agentID, "same")
-	cancellations := writer.cancellationSnapshot()
-	require.Len(t, cancellations, 1)
-	assert.Equal(t, "same", cancellations[0].RequestId)
-	assert.Equal(t, second.ClaimToken, cancellations[0].ClaimToken)
+	require.Eventually(t, func() bool {
+		events := privateRec.snapshot()
+		for i := len(events) - 1; i >= 0; i-- {
+			if ac := events[i].GetStateUpdate().GetAgentControls(); ac != nil && ac.GetAgentId() == agentID {
+				return len(ac.GetRequests()) == 0
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond, "stop delivery must publish empty AgentControlsState on PrivateEvents")
+	var ended []*leapmuxv1.SemanticAgentRequestEnded
+	after := ready.GetAfterSequence()
+	require.Eventually(t, func() bool {
+		frames, _, readErr := reader.Read(t.Context(), after)
+		require.NoError(t, readErr)
+		for _, frame := range frames {
+			if rec := frame.GetRecord(); rec != nil {
+				after = rec.GetSequence()
+				if e := rec.GetFact().GetAgentRequestEnded(); e != nil {
+					ended = append(ended, e)
+				}
+			}
+		}
+		return len(ended) > 0
+	}, 5*time.Second, 10*time.Millisecond, "stop delivery must record SemanticAgentRequestEnded for the second claim")
+	require.Len(t, ended, 1)
+	assert.Equal(t, "same", ended[0].GetRequestId())
+	assert.Equal(t, journal.RequestInstance(agentID, second.ClaimToken), ended[0].GetRequestInstance())
+	assert.NotEqual(t, journal.RequestInstance(agentID, first.ClaimToken), ended[0].GetRequestInstance())
 }
 
 func TestSuccessorTurnAcceptsControlsAfterThePriorStop(t *testing.T) {

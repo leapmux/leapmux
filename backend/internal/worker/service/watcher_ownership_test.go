@@ -14,9 +14,9 @@ func TestWatcherOwnershipRejectsAnUninitializedSession(t *testing.T) {
 	manager := NewWatcherManager()
 	require.False(t, manager.isOwner("channel", 0))
 	sender := newTestWatcher("channel")
-	require.NoError(t, manager.SetAgentWatchesForSession("channel", 0, []watchEntry{{id: "agent", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, replay: agentReplayTuple{replayID: 1}}}, sender))
-	manager.SetTerminalWatchesForSession("channel", 0, []watchEntry{{id: "terminal", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, sender)
-	require.Empty(t, manager.AgentModesForChannel("channel"))
+	require.NoError(t, manager.SetAgentWatchesForSession("channel", 0, []watchEntry{{id: "agent", replay: agentReplayTuple{replayID: 1}}}, sender))
+	manager.SetTerminalWatchesForSession("channel", 0, []watchEntry{{id: "terminal"}}, sender)
+	require.Empty(t, manager.AgentWatchesForChannel("channel"))
 	require.Empty(t, manager.TerminalWatchesForChannel("channel"))
 }
 
@@ -45,8 +45,8 @@ func TestWatcherOwnershipSurvivesConcurrentReplacement(t *testing.T) {
 						latestID, latest = id, sender
 					}
 					latestMu.Unlock()
-					assert.NoError(t, manager.SetAgentWatchesForSession("channel", id, []watchEntry{{id: "agent", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, replay: agentReplayTuple{replayID: id}}}, sender))
-					manager.SetTerminalWatchesForSession("channel", id, []watchEntry{{id: "terminal", mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, sender)
+					assert.NoError(t, manager.SetAgentWatchesForSession("channel", id, []watchEntry{{id: "agent", replay: agentReplayTuple{replayID: id}}}, sender))
+					manager.SetTerminalWatchesForSession("channel", id, []watchEntry{{id: "terminal"}}, sender)
 					previous = id
 				}
 			})
@@ -56,7 +56,7 @@ func TestWatcherOwnershipSurvivesConcurrentReplacement(t *testing.T) {
 		require.True(t, manager.isOwner("channel", latestID))
 		manager.BroadcastAgentEvent("agent", &leapmuxv1.AgentEvent{
 			AgentId: "agent",
-			Event:   &leapmuxv1.AgentEvent_ControlRequest{ControlRequest: &leapmuxv1.AgentControlRequest{RequestId: "pending-question"}},
+			Event:   &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{Id: "msg-1", Seq: 1}},
 		})
 		manager.BroadcastTerminalEvent("terminal", testTerminalEvent("terminal", []byte("output")))
 		require.Equal(t, int64(2), latest.streamCount.Load(), "round %d: both events must reach the latest session", round)

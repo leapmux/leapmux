@@ -69,8 +69,7 @@ const instances = new Map<string, TerminalInstance>()
 const log = createLogger('terminalView')
 // TextEncoder construction is not free, and every keystroke passes through
 // one (the shared input gate below and the programmatic write path). The
-// encoder is stateless, so one instance serves every call site in this
-// module. (Same pattern as ~/lib/crdt/hlc.)
+// encoder is stateless, so one instance serves every call site in this module.
 const utf8Encoder = new TextEncoder()
 const utf8Decoder = new TextDecoder()
 // What each terminal's input gate forwarded, most recent input last — the
@@ -94,7 +93,7 @@ let lastActiveTerminalId: string | null = null
  * Where a disposing terminal's scrollback goes.
  *
  * Registered once by `AppShell` (the same module-level sink pattern as
- * `setCRDTBridge` / `setExpectedUserId`), because this module must not depend
+ * `setLayoutBridge`), because this module must not depend
  * on the store graph. Left unset in tests that render a `TerminalView` without
  * a metadata store, where dropping the buffer is the correct behaviour.
  */

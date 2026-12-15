@@ -231,6 +231,9 @@ func (h *OutputHandler) drainPlanPublications(agentID string, state *planState) 
 			slog.Warn("The Worker could not publish the saved plan.", "agent_id", agentID, "error", err)
 			return
 		}
+		if h.onAgentStateChanged != nil {
+			h.onAgentStateChanged(agentID)
+		}
 		state.mu.Lock()
 		state.pending[0] = nil
 		state.pending = state.pending[1:]

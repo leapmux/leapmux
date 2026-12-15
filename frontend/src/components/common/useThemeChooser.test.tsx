@@ -76,10 +76,10 @@ describe('useThemeChooser', () => {
     const { binding } = withProvider()
     void binding().onChange({ name: 'catppuccin', mode: 'light' })
 
-    expect(clients.updateUserSetting).toHaveBeenCalledWith({
+    expect(clients.updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({
       key: 'theme',
       partialJson: JSON.stringify({ name: 'catppuccin', mode: 'light' }),
-    })
+    }))
     expect('theme' in loadBrowserPrefs()).toBe(false)
   })
 
@@ -132,10 +132,10 @@ describe('the terminal and syntax rows bind their own preferences', () => {
     // surface passes any more; asserting on the RPC pins the same failure on
     // the tier the row actually uses.
     expect(clients.updateUserSetting).toHaveBeenCalledTimes(1)
-    expect(clients.updateUserSetting).toHaveBeenCalledWith({
+    expect(clients.updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({
       key: 'terminal_theme',
       partialJson: JSON.stringify({ name: 'nord', mode: 'dark' }),
-    })
+    }))
   })
 
   it('writes the syntax key, and only that key', () => {
@@ -148,10 +148,10 @@ describe('the terminal and syntax rows bind their own preferences', () => {
     void binding.onChange({ name: 'solarized', mode: 'light' })
 
     expect(clients.updateUserSetting).toHaveBeenCalledTimes(1)
-    expect(clients.updateUserSetting).toHaveBeenCalledWith({
+    expect(clients.updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({
       key: 'syntax_theme',
       partialJson: JSON.stringify({ name: 'solarized', mode: 'light' }),
-    })
+    }))
   })
 
   it('reads each row back from its own key', () => {

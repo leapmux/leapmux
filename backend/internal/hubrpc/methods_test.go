@@ -47,10 +47,11 @@ func TestRegistry_KnowsEverySupportedMethod(t *testing.T) {
 		leapmuxv1connect.SectionServiceRenameSectionProcedure,
 		leapmuxv1connect.SectionServiceDeleteSectionProcedure,
 		leapmuxv1connect.SectionServiceMoveSectionProcedure,
-		// UserCRDT surface.
-		leapmuxv1connect.UserCRDTSubmitOpsProcedure,
-		leapmuxv1connect.UserCRDTUpdatePresenceProcedure,
-		leapmuxv1connect.UserCRDTGetMaterializedProcedure,
+		// LayoutService surface.
+		leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
+		leapmuxv1connect.LayoutServiceUpdatePresenceProcedure,
+		leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure,
+		leapmuxv1connect.LayoutServiceCloseArtifactViewerProcedure,
 		// WorkerManagementService surface.
 		leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
 		leapmuxv1connect.WorkerManagementServiceGetWorkerInventoryProcedure,

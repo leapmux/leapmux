@@ -4,6 +4,7 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
+import { withExtraClients } from './helpers/multiClient'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { assistantBubbles, directoryGroupRow, expandWorkspaceRow, loginViaToken, needsAttentionRows, needsAttentionSectionHeader, openWorkspace, selectedTabRow, sidebarSectionHeader, viewersGroupRow, workspaceChildren, workspaceRow } from './helpers/ui'
@@ -116,7 +117,7 @@ test.describe('unified flat places and needs attention section', () => {
 
     // Viewer tabs cannot be parents: UI context menu hides "New child tab…", and CLI refuses set-parent.
     await artifactLeaf.click({ button: 'right' })
-    await expect(artifactLeaf.getByRole('menuitem', { name: 'Close' })).toBeVisible()
+    await expect(artifactLeaf.getByRole('menuitem', { name: 'Close', exact: true })).toBeVisible()
     await expect(artifactLeaf.getByRole('menuitem', { name: 'New child tab…' })).toHaveCount(0)
     await page.keyboard.press('Escape')
 
@@ -134,7 +135,8 @@ test.describe('unified flat places and needs attention section', () => {
     expect(`${parentRefusal.stdout}\n${parentRefusal.stderr}`).toMatch(/parent/i)
   })
 
-  test('shows Needs attention above In progress when a background terminal exits, jumps cross-workspace, and auto-hides', async ({
+  test('shows Needs attention above In progress when a background terminal exits, jumps cross-workspace, and auto-hides across devices', async ({
+    browser,
     page,
     leapmuxServer,
   }) => {
@@ -172,47 +174,67 @@ test.describe('unified flat places and needs attention section', () => {
       'Active shell',
     ])
 
-    await loginViaToken(page, adminToken)
-    await openWorkspace(page, wsB)
+    await withExtraClients(browser, leapmuxServer, 1, async ([peer]) => {
+      await Promise.all([
+        loginViaToken(page, adminToken).then(() => openWorkspace(page, wsB)),
+        loginViaToken(peer, adminToken).then(() => openWorkspace(peer, wsB)),
+      ])
 
-    // Auto-hidden while empty (matching Goals & To-dos).
-    await expect(needsAttentionSectionHeader(page)).toHaveCount(0)
+      // Auto-hidden while empty (matching Goals & To-dos).
+      await expect(needsAttentionSectionHeader(page)).toHaveCount(0)
+      await expect(needsAttentionSectionHeader(peer)).toHaveCount(0)
 
-    // Exit the shell in background workspace A while workspace B is on screen.
-    await runCLI(cli, [
-      'terminal',
-      'send',
-      bgShell.id,
-      'exit',
-      '--key',
-      'enter',
-    ])
+      // Exit the shell in background workspace A while workspace B is on screen.
+      await runCLI(cli, [
+        'terminal',
+        'send',
+        bgShell.id,
+        'exit',
+        '--key',
+        'enter',
+      ])
 
-    // Built-in Needs attention section appears ABOVE In progress.
-    const attentionHeader = needsAttentionSectionHeader(page)
-    await expect(attentionHeader).toBeVisible()
-    const inProgressHeader = sidebarSectionHeader(page, 'workspaces_in_progress')
-    const [attBox, ipBox] = await Promise.all([
-      attentionHeader.boundingBox(),
-      inProgressHeader.boundingBox(),
-    ])
-    expect(attBox).not.toBeNull()
-    expect(ipBox).not.toBeNull()
-    expect(attBox!.y).toBeLessThan(ipBox!.y)
+      // Built-in Needs attention section appears ABOVE In progress on both devices.
+      const attentionHeader = needsAttentionSectionHeader(page)
+      await expect(attentionHeader).toBeVisible()
+      await expect(needsAttentionSectionHeader(peer)).toBeVisible()
+      const inProgressHeader = sidebarSectionHeader(page, 'workspaces_in_progress')
+      const [attBox, ipBox] = await Promise.all([
+        attentionHeader.boundingBox(),
+        inProgressHeader.boundingBox(),
+      ])
+      expect(attBox).not.toBeNull()
+      expect(ipBox).not.toBeNull()
+      expect(attBox!.y).toBeLessThan(ipBox!.y)
 
-    const row = needsAttentionRows(page).filter({ hasText: 'Deploy shell' })
-    await expect(row).toHaveCount(1)
-    await expect(row).toContainText('Background WS')
+      const row = needsAttentionRows(page).filter({ hasText: 'Deploy shell' })
+      await expect(row).toHaveCount(1)
+      await expect(row).toContainText('Background WS')
+      const peerRow = needsAttentionRows(peer).filter({ hasText: 'Deploy shell' })
+      await expect(peerRow).toHaveCount(1)
+      await expect(peerRow).toContainText('Background WS')
 
-    // CLI `--attention` reports the exited tab too.
-    const attentionList = await runCLI(cli, ['tab', 'list', '--attention']) as {
-      tabs: { id: string, attention_reason?: string }[]
-    }
-    expect(attentionList.tabs.some(t => t.id === bgShell.id && t.attention_reason === 'exited')).toBe(true)
+      // CLI `--attention` reports the exited tab too.
+      const attentionList = await runCLI(cli, ['tab', 'list', '--attention']) as {
+        tabs: { id: string, attention_reason?: string }[]
+      }
+      expect(attentionList.tabs.some(t => t.id === bgShell.id && t.attention_reason === 'exited')).toBe(true)
 
-    // Clicking the row switches to workspace A, activates the tab, and auto-hides the section.
-    await row.click()
-    await expect(workspaceRow(page, wsA)).toHaveAttribute('data-active', 'true')
-    await expect(needsAttentionSectionHeader(page)).toHaveCount(0)
+      // Clicking the row switches to workspace A with focus, auto-acking cross-device
+      // and auto-hiding the section on both clients without reloading peer.
+      await page.bringToFront()
+      await row.click()
+      await expect(workspaceRow(page, wsA)).toHaveAttribute('data-active', 'true')
+      await expect(needsAttentionSectionHeader(page)).toHaveCount(0)
+      await expect(needsAttentionSectionHeader(peer)).toHaveCount(0)
+
+      // CLI `--attention` reflects the cross-device ack as well.
+      await expect.poll(async () => {
+        const afterAck = await runCLI(cli, ['tab', 'list', '--attention']) as {
+          tabs: { id: string }[]
+        }
+        return afterAck.tabs.some(t => t.id === bgShell.id)
+      }).toBe(false)
+    })
   })
 })

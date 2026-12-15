@@ -21,8 +21,8 @@ use crate::proto;
 
 // The frame cap, single-sourced in contracts/desktop.json (the Go sidecar's
 // frame.go enforces the same value): it must exceed the 16 MiB userevents
-// read limit plus its Frame/Event envelope so a full-size UserMaterialized
-// bootstrap is not rejected on read.
+// read limit plus its Frame/Event envelope so a full-size UserSyncBootstrap
+// frame is not rejected on read.
 const MAX_FRAME_SIZE: u64 = crate::MAX_FRAME_SIZE_BYTES;
 // A base-128 varint carries 7 bits per byte, so a u64 length prefix needs at
 // most 10 bytes. A reader that has consumed this many without seeing a

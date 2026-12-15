@@ -8,7 +8,7 @@ import type { RenderReadiness } from './renderReadiness'
 import type { StepTarget } from './timeline/chatNavigator'
 import type { ChatTimelineSource } from './timeline/createChatTimeline'
 import type { EpisodeHeaderNavigation } from './timeline/EpisodeHeader'
-import type { ReadPositionDeps } from './timeline/readPosition'
+import type { ReadPositionDeps, StoredReadPosition } from './timeline/readPosition'
 import type { ChatLoadedRows, ChatScrollState, PaginationCallbacks, UseChatScrollResult } from './useChatScroll'
 import type { ChatVirtualizerRange } from './useChatVirtualizer'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
@@ -234,7 +234,10 @@ export interface AgentLifecycleProps {
  * the host wires per agent.
  */
 export interface ChatTimelineProps extends ChatTimelineSource {
-  readPosition: Pick<ReadPositionDeps, 'get' | 'advance' | 'now'> & { enabled: boolean }
+  readPosition: Pick<ReadPositionDeps, 'get' | 'advance' | 'now'> & {
+    enabled: boolean
+    synced?: StoredReadPosition | undefined
+  }
 }
 
 interface ChatViewProps {
@@ -668,6 +671,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     maxSeq: () => props.timeline?.maxSeq ?? 0n,
     enabled: () => Boolean(props.timeline?.readPosition.enabled),
     shown: () => Boolean(props.timeline?.loaded) && !(scrollHook?.paneHidden() ?? false),
+    synced: () => props.timeline?.readPosition.synced,
     now: () => (props.timeline?.readPosition.now ?? Date.now)(),
   })
 

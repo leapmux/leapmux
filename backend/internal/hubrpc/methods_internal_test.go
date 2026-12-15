@@ -13,11 +13,11 @@ import (
 func TestRegistryKeysEachDescriptorByItsProcedure(t *testing.T) {
 	got := registry(
 		entry[leapmuxv1.LocateTabRequest, leapmuxv1.LocateTabResponse](leapmuxv1connect.WorkspaceServiceLocateTabProcedure),
-		entry[leapmuxv1.GetMaterializedRequest, leapmuxv1.GetMaterializedResponse](leapmuxv1connect.UserCRDTGetMaterializedProcedure),
+		entry[leapmuxv1.GetLayoutSnapshotRequest, leapmuxv1.GetLayoutSnapshotResponse](leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure),
 	)
 	require.Len(t, got, 2)
 	assert.Equal(t, leapmuxv1connect.WorkspaceServiceLocateTabProcedure, got[leapmuxv1connect.WorkspaceServiceLocateTabProcedure].Procedure)
-	assert.Equal(t, leapmuxv1connect.UserCRDTGetMaterializedProcedure, got[leapmuxv1connect.UserCRDTGetMaterializedProcedure].Procedure)
+	assert.Equal(t, leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure, got[leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure].Procedure)
 	assert.NotContains(t, got, "LocateTab", "a bare method name is not an address")
 }
 

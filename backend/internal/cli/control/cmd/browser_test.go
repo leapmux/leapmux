@@ -1038,7 +1038,7 @@ type browserCloseEnv struct {
 
 // startBrowserCloseEnv starts a browserCloseEnv whose Worker answers
 // CheckBrowserClose with checkClose. The order records CheckBrowserClose,
-// InspectTabsClose, the hub's SubmitOps, and the Worker's CloseTab.
+// InspectTabsClose, the hub's ExecuteLayoutCommands, and the Worker's CloseTab.
 func startBrowserCloseEnv(t *testing.T, checkClose func([]byte) (proto.Message, error)) browserCloseEnv {
 	t.Helper()
 	row := &leapmuxv1.WorkspaceTab{
@@ -1066,11 +1066,11 @@ func startBrowserCloseEnv(t *testing.T, checkClose func([]byte) (proto.Message, 
 					return nil, connect.NewError(connect.CodeNotFound, "tab not found")
 				}
 				return &leapmuxv1.LocateTabResponse{Tab: row}, nil
-			case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
-				return &leapmuxv1.GetMaterializedResponse{State: state}, nil
-			case leapmuxv1connect.UserCRDTSubmitOpsProcedure:
-				order.add("SubmitOps")
-				return &leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}}, nil
+			case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
+				return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
+			case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
+				order.add("ExecuteLayoutCommands")
+				return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}}}}}, nil
 			default:
 				return &leapmuxv1.ListTabsResponse{Tabs: []*leapmuxv1.WorkspaceTab{row}}, nil
 			}
@@ -1085,7 +1085,7 @@ func (e browserCloseEnv) closeSteps() []string {
 	var out []string
 	for _, name := range e.order.snapshot() {
 		switch name {
-		case "CheckBrowserClose", "InspectTabsClose", "SubmitOps", "CloseTab":
+		case "CheckBrowserClose", "InspectTabsClose", "ExecuteLayoutCommands", "CloseTab":
 			out = append(out, name)
 		}
 	}
@@ -1100,7 +1100,7 @@ func TestBrowserClose_InspectsThenTombstonesThenClosesOnTheWorker(t *testing.T) 
 		data := runControl(t, "browser", "close", "--tab", testBrowserTabID).Data(t)
 		assert.Equal(t, testBrowserTabID, data["id"])
 		assert.Equal(t, "browser", data["type"])
-		assert.Equal(t, []string{"CheckBrowserClose", "InspectTabsClose", "SubmitOps", "CloseTab"}, env.closeSteps())
+		assert.Equal(t, []string{"CheckBrowserClose", "InspectTabsClose", "ExecuteLayoutCommands", "CloseTab"}, env.closeSteps())
 		closes := env.worker.recorded(leapmuxv1connect.WorkerTabServiceCloseTabProcedure)
 		require.Len(t, closes, 1)
 		got := decodeCall(t, closes[0], &leapmuxv1.CloseTabRequest{}).(*leapmuxv1.CloseTabRequest)
@@ -1122,7 +1122,7 @@ func TestBrowserClose_InspectsThenTombstonesThenClosesOnTheWorker(t *testing.T) 
 		})
 		data := runControl(t, "browser", "close").Data(t)
 		assert.Equal(t, testBrowserTabID, data["id"])
-		assert.Equal(t, []string{"CheckBrowserClose", "InspectTabsClose", "SubmitOps", "CloseTab"}, env.closeSteps())
+		assert.Equal(t, []string{"CheckBrowserClose", "InspectTabsClose", "ExecuteLayoutCommands", "CloseTab"}, env.closeSteps())
 	})
 }
 

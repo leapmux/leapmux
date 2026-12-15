@@ -17,9 +17,10 @@ import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { CleanupWorkspaceResponseSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { DeleteWorkspaceResponseSchema, WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { KEY_WORKSPACE_MRU, localStorageClearForTests, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { createSectionStore } from '~/stores/section.store'
 import { deferred, settle } from '~/test-support/async'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 import { readWorkspaceMru } from './workspaceSwitcher'
 
 interface TabRefLike { tabType: TabType, tabId: string }
@@ -29,10 +30,25 @@ interface MoveWorkspaceRequestLike {
   sectionId: string
   position: string
   expectedArchiveState: WorkspaceArchiveState
+  clientId?: string
+  clientSeq?: bigint
 }
 
-const mockDeleteWorkspace = vi.fn<(req: { workspaceId: string }) => Promise<{ workerTabs: WorkerTabsLike[], lifecyclePending?: boolean }>>()
-const mockRenameWorkspace = vi.fn<(req: { workspaceId: string, title: string }) => Promise<unknown>>()
+interface DeleteWorkspaceRequestLike {
+  workspaceId: string
+  clientId?: string
+  clientSeq?: bigint
+}
+
+interface RenameWorkspaceRequestLike {
+  workspaceId: string
+  title: string
+  clientId?: string
+  clientSeq?: bigint
+}
+
+const mockDeleteWorkspace = vi.fn<(req: DeleteWorkspaceRequestLike) => Promise<{ workerTabs: WorkerTabsLike[], lifecyclePending?: boolean }>>()
+const mockRenameWorkspace = vi.fn<(req: RenameWorkspaceRequestLike) => Promise<unknown>>()
 const mockCleanupWorkspace = vi.fn<(workerId: string, req: { tabs: TabRefLike[] }) => Promise<unknown>>()
 const mockMoveWorkspace = vi.fn<(req: MoveWorkspaceRequestLike) => Promise<unknown>>()
 const mockShowWarnToast = vi.fn()
@@ -40,8 +56,8 @@ const mockShowStickyWarnToast = vi.fn()
 
 vi.mock('~/api/clients', () => ({
   workspaceClient: {
-    deleteWorkspace: async (req: { workspaceId: string }) => create(DeleteWorkspaceResponseSchema, await mockDeleteWorkspace(req)),
-    renameWorkspace: (...args: unknown[]) => mockRenameWorkspace(...args as [{ workspaceId: string, title: string }]),
+    deleteWorkspace: async (req: DeleteWorkspaceRequestLike) => create(DeleteWorkspaceResponseSchema, await mockDeleteWorkspace(req)),
+    renameWorkspace: (...args: unknown[]) => mockRenameWorkspace(...args as [RenameWorkspaceRequestLike]),
     // Stubbed, and its ABSENCE used to hide a bug: `moveWorkspace` threw on
     // `undefined.moveWorkspace`, the hook's own catch swallowed it into a
     // toast, and every test that moved a workspace passed for the wrong
@@ -141,7 +157,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
       // Tab ids are unique per user, not per worker, so a leaked id is a live
       // tab on the wrong machine that CleanupWorkspace would close.
       expect(calls.get('w2')).toEqual(['FILE:f-2'])
-      expect(mockDeleteWorkspace).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws-1' })
+      expect(mockDeleteWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workspaceId: 'ws-1' }))
       expect(mockShowWarnToast).not.toHaveBeenCalled()
     }
     finally {
@@ -211,7 +227,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
     try {
       await h.ops.deleteWorkspace('ws-1')
 
-      expect(mockDeleteWorkspace).toHaveBeenCalledWith({ workspaceId: 'ws-1' })
+      expect(mockDeleteWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-1' }))
       expect(mockCleanupWorkspace).not.toHaveBeenCalled()
       expect(mockShowWarnToast).not.toHaveBeenCalled()
     }
@@ -227,7 +243,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
     try {
       await h.ops.deleteWorkspace('ws-1')
 
-      expect(mockDeleteWorkspace).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws-1' })
+      expect(mockDeleteWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workspaceId: 'ws-1' }))
       expect(mockCleanupWorkspace).not.toHaveBeenCalled()
       expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1')
       expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Workspace deleted. Worker cleanup is pending.')
@@ -559,17 +575,17 @@ describe('useWorkspaceOperations commitRename', () => {
     ['a control character', 'Auth\u0000fix', 'Authfix'],
   ])('sends the cleaned title when the input carries %s', async (_label, typed, stored) => {
     await rename(typed)
-    expect(mockRenameWorkspace).toHaveBeenCalledWith({ workspaceId: 'ws-1', title: stored })
+    expect(mockRenameWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-1', title: stored }))
   })
 
   // The punctuation the rule now KEEPS must reach the hub untouched, so the
   // clean does not become a second, stricter character ban on this side.
   it('sends visible punctuation unchanged', async () => {
     await rename('100% of $HOME "quoted"')
-    expect(mockRenameWorkspace).toHaveBeenCalledWith({
+    expect(mockRenameWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'ws-1',
       title: '100% of $HOME "quoted"',
-    })
+    }))
   })
 
   // A title that cleans to nothing is not a rename. It takes the same answer
@@ -726,12 +742,12 @@ describe('useWorkspaceOperations archive lifecycle', () => {
     // The Archived section decides the state, and an empty position lets the
     // Hub append after the section's tail. The request states the state this
     // side holds, so the Hub refuses the move when another device changed it.
-    expect(mockMoveWorkspace).toHaveBeenCalledWith({
+    expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'workspace-1',
       sectionId: 's-archived',
       position: '',
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
-    })
+    }))
     // The mock of ~/api/workerRpc offers cleanupWorkspace alone, so any other
     // Worker call throws, and the archive must not call this one either.
     expect(mockCleanupWorkspace).not.toHaveBeenCalled()
@@ -854,12 +870,12 @@ describe('useWorkspaceOperations archive lifecycle', () => {
 
     await h.ops.unarchiveWorkspace('w1')
 
-    expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith({
+    expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       workspaceId: 'w1',
       sectionId: 's-progress',
       position: '',
       expectedArchiveState: WorkspaceArchiveState.ARCHIVED,
-    })
+    }))
     expect(h.sectionStore.getSectionForWorkspace('w1')).toBe('s-progress')
     h.dispose()
   })
@@ -909,7 +925,7 @@ describe('useWorkspaceOperations moveWorkspace across the archive boundary', () 
     // second move, which left the workspace in the wrong section whenever that
     // second call failed.
     expect(mockMoveWorkspace).toHaveBeenCalledOnce()
-    expect(mockMoveWorkspace).toHaveBeenCalledWith({
+    expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'w1',
       sectionId: 's-custom',
       position: expect.any(String),
@@ -917,7 +933,7 @@ describe('useWorkspaceOperations moveWorkspace across the archive boundary', () 
       // move when another device unarchived it meanwhile, rather than moving
       // it out of whatever section that device placed it in.
       expectedArchiveState: WorkspaceArchiveState.ARCHIVED,
-    })
+    }))
     h.dispose()
   })
 
@@ -962,12 +978,12 @@ describe('useWorkspaceOperations moveWorkspace across the archive boundary', () 
 
     expect(confirms).toEqual(['w1'])
     expect(mockMoveWorkspace).toHaveBeenCalledOnce()
-    expect(mockMoveWorkspace).toHaveBeenCalledWith({
+    expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'w1',
       sectionId: 's-archived',
       position: expect.any(String),
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
-    })
+    }))
     h.dispose()
   })
 
@@ -1018,12 +1034,12 @@ describe('useWorkspaceOperations moveWorkspace across the archive boundary', () 
 
     await h.ops.moveWorkspace('w1', 's-custom', 'm-drop')
 
-    expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith({
+    expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       workspaceId: 'w1',
       sectionId: 's-custom',
       position: 'm-drop',
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
-    })
+    }))
     expect(h.sectionStore.getSectionForWorkspace('w1')).toBe('s-custom')
     expect(h.sectionStore.getItemsForSection('s-custom')[0]?.position).toBe('m-drop')
     h.dispose()
@@ -1071,24 +1087,24 @@ describe('useWorkspaceOperations unarchiveAll', () => {
     const h = bulkHarness(['w1', 'w2', 'w3'])
     await h.ops.unarchiveAll()
     expect(mockMoveWorkspace.mock.calls.map(c => c[0])).toEqual([
-      {
+      expect.objectContaining({
         workspaceId: 'w1',
         sectionId: 's-progress',
         position: '',
         expectedArchiveState: WorkspaceArchiveState.ARCHIVED,
-      },
-      {
+      }),
+      expect.objectContaining({
         workspaceId: 'w2',
         sectionId: 's-progress',
         position: '',
         expectedArchiveState: WorkspaceArchiveState.ARCHIVED,
-      },
-      {
+      }),
+      expect.objectContaining({
         workspaceId: 'w3',
         sectionId: 's-progress',
         position: '',
         expectedArchiveState: WorkspaceArchiveState.ARCHIVED,
-      },
+      }),
     ])
     h.dispose()
   })
@@ -1665,12 +1681,12 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
   it('reorders within a section under the default manual sort', () => {
     const h = dragHarness()
     drop(h, 'a', 's-progress', 'b', 's-progress')
-    expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith({
+    expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       workspaceId: 'a',
       sectionId: 's-progress',
       position: expect.any(String),
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
-    })
+    }))
     h.dispose()
   })
 
@@ -1740,12 +1756,12 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     await Promise.resolve()
     // The drop POSITION rides along, so the row lands where the user dropped
     // it instead of at the destination's end.
-    expect(mockMoveWorkspace).toHaveBeenCalledWith({
+    expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'd',
       sectionId: 's-progress',
       position: expect.any(String),
       expectedArchiveState: WorkspaceArchiveState.ARCHIVED,
-    })
+    }))
     h.dispose()
   })
 
@@ -1753,12 +1769,12 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     const h = dragHarness()
     drop(h, 'a', 's-progress', 'd', 's-archived')
     await Promise.resolve()
-    expect(mockMoveWorkspace).toHaveBeenCalledWith({
+    expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'a',
       sectionId: 's-archived',
       position: expect.any(String),
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
-    })
+    }))
     h.dispose()
   })
 
@@ -1776,5 +1792,49 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
       expectedArchiveState: WorkspaceArchiveState.ARCHIVED,
     })
     h.dispose()
+  })
+})
+
+describe('useWorkspaceOperations sync client identity', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockRenameWorkspace.mockResolvedValue({})
+    mockMoveWorkspace.mockResolvedValue({})
+    mockDeleteWorkspace.mockResolvedValue({ workerTabs: [] })
+    mockCleanupWorkspace.mockResolvedValue(create(CleanupWorkspaceResponseSchema))
+  })
+
+  it('stamps workspaces lane clientId and strictly monotonic clientSeq across write RPCs', async () => {
+    resetTabInstanceIdForTest('tab-ws-ops')
+    const expectedClientId = laneClientId('workspaces')
+    expect(expectedClientId).toBe('tab-ws-ops:workspaces')
+
+    const h = bulkHarness([])
+    try {
+      h.ops.startRename(ws('w1'))
+      h.ops.onRenameInput('Renamed')
+      await h.ops.commitRename()
+
+      await h.ops.archiveWorkspace('w1')
+      await h.ops.deleteWorkspace('w1')
+
+      const renameReq = mockRenameWorkspace.mock.calls[0]?.[0]
+      const moveReq = mockMoveWorkspace.mock.calls[0]?.[0]
+      const deleteReq = mockDeleteWorkspace.mock.calls[0]?.[0]
+
+      expect(renameReq?.clientId).toBe(expectedClientId)
+      expect(moveReq?.clientId).toBe(expectedClientId)
+      expect(deleteReq?.clientId).toBe(expectedClientId)
+
+      expect(typeof renameReq?.clientSeq).toBe('bigint')
+      expect(typeof moveReq?.clientSeq).toBe('bigint')
+      expect(typeof deleteReq?.clientSeq).toBe('bigint')
+      expect(renameReq!.clientSeq!).toBeGreaterThan(0n)
+      expect(moveReq!.clientSeq!).toBeGreaterThan(renameReq!.clientSeq!)
+      expect(deleteReq!.clientSeq!).toBeGreaterThan(moveReq!.clientSeq!)
+    }
+    finally {
+      h.dispose()
+    }
   })
 })

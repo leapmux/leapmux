@@ -19,6 +19,7 @@ import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartP
 import type { BranchRef } from '~/components/workspace/workspaceTabTree.model'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
@@ -64,6 +65,7 @@ import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { createLinkConfirm } from '~/hooks/createLinkConfirm'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
+import { handleTerminalNotification } from '~/hooks/terminalEvents'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { useChatAutoFocus } from '~/hooks/useChatAutoFocus'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
@@ -75,14 +77,12 @@ import { isTabOnScreen } from '~/hooks/watchPlan'
 import { assertNever } from '~/lib/assertNever'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
-import { getCRDTBridge } from '~/lib/crdt'
-import { generateId } from '~/lib/crdt/ops'
-import { canNotifyOnTabCompletion, tabParentEligibility } from '~/lib/crdt/tabHierarchy'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
 import { formatErrorMessage } from '~/lib/errors'
 import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
+import { canNotifyOnTabCompletion, getLayoutBridge, tabParentEligibility } from '~/lib/layout'
 import { createLogger } from '~/lib/logger'
 import { setDashboardTitle, setWorkspaceTitle } from '~/lib/pageTitle'
 import { parentDirectory } from '~/lib/paths'
@@ -90,6 +90,8 @@ import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
 import { sameKeys } from '~/lib/sameKeys'
+import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
+import { generateId } from '~/lib/sync/id'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { tabPayloadView } from '~/lib/tabPayload'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
@@ -118,7 +120,8 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { agentTabToInfo, isTabReadyForGitStatus, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
-import { createTabMetadataStore, tabPayloadMetadata, useClearChildCompletionNotifications, useMetadataSweep } from '~/stores/tabMetadata.store'
+import { attentionTabKindFromProto, createTabAttentionAckStore, useVisibleFocusedAttentionAutoAck } from '~/stores/tabAttentionAck.store'
+import { createTabMetadataStore, tabPayloadMetadata, useMetadataSweep } from '~/stores/tabMetadata.store'
 import { hasLiveTabRecord, setTabParent } from '~/stores/tabOps'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
@@ -160,11 +163,11 @@ import { createTurnEndRefreshGate } from './turnEndRefresh'
 import { useAgentOperations } from './useAgentOperations'
 import { useAgentSettled } from './useAgentSettled'
 import { useClosedTabReopen } from './useClosedTabReopen'
-import { useCrdtRuntime } from './useCrdtRuntime'
 import { useCrossWorkspaceMove } from './useCrossWorkspaceMove'
 import { useFloatingWindowOps } from './useFloatingWindowOps'
 import { useFocusInvariant } from './useFocusInvariant'
 import { useLauncher } from './useLauncher'
+import { useLayoutRuntime } from './useLayoutRuntime'
 import { useTabCreation } from './useTabCreation'
 import { useTabHydrators } from './useTabHydrators'
 import { useTabOperations } from './useTabOperations'
@@ -214,7 +217,14 @@ export const AppShell: Component = () => {
   // + user ID) rather than raw `hubUserId()` so switching between two Hubs
   // with a colliding user ID resets `workspaceStore` and `sectionStore` before
   // `resolveActiveWorkspace` or `pruneWorkspaceMru` runs for the incoming Hub.
-  const { loadWorkspaces, loadSections, handleMoveSection, handleMoveSectionServer } = useWorkspaceLoader({
+  const {
+    loadWorkspaces,
+    loadSections,
+    applyWorkspacesDelta,
+    applySectionsDelta,
+    handleMoveSection,
+    handleMoveSectionServer,
+  } = useWorkspaceLoader({
     userId: () => auth.storageAccount() ?? undefined,
     workspaceStore,
     sectionStore,
@@ -261,29 +271,48 @@ export const AppShell: Component = () => {
   }))
 
   const {
-    crdtState,
+    layoutState,
     projection,
     userEvents,
     effectiveClientId,
     retryablePinEdits,
     retryPinEdit,
     ownClientId,
-  } = useCrdtRuntime({
+  } = useLayoutRuntime({
     storageAccount: auth.storageAccount,
     onAccountEnd: auth.onAccountEnd,
     getWorkspaceId: () => workspace.activeWorkspaceId() ?? null,
     canWriteWorkspace: isWorkspaceMutatableById,
     activeClient,
-    // Created/renamed/deleted events on the user WS stream refresh the sidebar
-    // without requiring a reconnect.
-    onWorkspaceLifecycleChanged: () => {
-      void loadWorkspaces()
-      void loadSections()
-    },
-    onWorkersChanged: () => {
-      void workerSection.refetchWorkers()
-    },
   })
+
+  const applyAccountSync = (msg: UserSyncBootstrap | UserSyncDelta) => {
+    batch(() => {
+      if (msg.workspaces)
+        applyWorkspacesDelta(msg.workspaces.workspaces, Number(msg.ackedClientSeqs.workspaces ?? 0n))
+      if (msg.sections)
+        applySectionsDelta(msg.sections.sections, msg.sections.items, Number(msg.ackedClientSeqs.sections ?? 0n))
+      if (msg.workers)
+        workerSection.applyWorkersDelta(msg.workers.workers)
+      if (msg.userSettings) {
+        emitUserSettingsPush({
+          accountKey: auth.storageAccount() ?? '',
+          values: msg.userSettings.values,
+          ackedClientSeq: Number(msg.ackedClientSeqs.prefs ?? 0n),
+        })
+      }
+    })
+  }
+  onCleanup(userEvents.subscribeAccountEvents({
+    onSyncBootstrap: applyAccountSync,
+    onSyncDelta: applyAccountSync,
+    onAccountStateChanged: (changed) => {
+      emitAccountStateChanged({
+        accountKey: auth.storageAccount() ?? '',
+        domain: changed.domain,
+      })
+    },
+  }))
 
   // Stores for what the CRDT does NOT carry. Tab metadata is keyed by tab id —
   // globally unique across the account — so one flat store holds every
@@ -294,6 +323,8 @@ export const AppShell: Component = () => {
   // arrive before its tab does; `tabView` joins it in.
   const tabStatuses = createTabStatusStore()
   const tabTunnels = createTabTunnelStore()
+  const tabAttentionAck = createTabAttentionAckStore()
+  onCleanup(auth.onAccountEnd(tabAttentionAck.reset))
   // The workers whose watch stream this client lost. `useWorkspaceConnection`
   // writes it, and each surface that shows a terminal status reads it.
   const workerOnline = createWorkerOnlineStore()
@@ -348,13 +379,14 @@ export const AppShell: Component = () => {
   })
   const tabView = createTabView({
     projection,
-    state: crdtState,
+    state: layoutState,
     metadata: tabMetadata,
     statuses: tabStatuses,
     detachedTerminals: () => quakeStore.detachedTerminals(),
     // A hoisted function declaration, which its own definition keeps hoisted
     // for exactly this kind of earlier caller.
     isWorkspaceMutatable: isWorkspaceMutatableById,
+    pendingAckSeq: tabAttentionAck.pendingAckSeq,
   })
   tabViewRef = tabView
   // What the Workers section lists and stops: the tunnels that processes in
@@ -513,23 +545,15 @@ export const AppShell: Component = () => {
   // tab to them, so the routine make-grid race is gone; see `tabView.ts` for
   // what genuinely remains.
 
-  // Hydrate CRDT-projected tabs from their workers. The hook fetches file and
-  // image payloads per tab and batches agent and terminal requests by worker.
-  // It limits retries for failed requests and batches that leave tabs pending.
-  const tabHydrators = useTabHydrators({
+  // Lazy hydrators for checkoutRoot on FILE/BROWSER tabs and optionGroups on
+  // visible agent composers; Option 1b WatchWorkerPrivateEvents owns all other
+  // tab metadata.
+  useTabHydrators({
     hubUserId,
     view: tabView,
     metadata: tabMetadata,
-    repoGitStore,
-    agentActivityStore,
-    // Worker liveness, so a worker coming back re-arms the tabs that gave up on
-    // it. The sidebar already tracks this through the worker list, which it
-    // fetches again on each `workersChanged` user event; hydration had no other
-    // way to learn it, because a worker reconnecting changes nothing about the
-    // candidate set.
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
-    // A worker coming back re-asks for its agent tabs, and that reply must not
-    // land over a settings edit the user is making right now.
+    isAgentOnScreen: tab => isTabOnScreen(tab, workspace.activeWorkspaceId(), tileId => selection.activeKeyForTile(tileId)),
     settingsPendingAxes: agentId => settingsLoading.pendingAxes(agentId),
   })
 
@@ -570,7 +594,7 @@ export const AppShell: Component = () => {
 
   const creation = useTabCreation({
     userId: hubUserId,
-    state: crdtState,
+    state: layoutState,
     activeWorkspaceId: () => workspace.activeWorkspaceId(),
     interactionRevision: () => focusInteractionRevision + drafts.selectionRevision(),
     view: tabView,
@@ -594,31 +618,9 @@ export const AppShell: Component = () => {
     return ids
   }, new Set(), { equals: sameKeys })
 
-  // One WatchWorkerPrivateEvents subscription per worker hosting a tab or
-  // supervising SSH hosts anywhere in the account -- the Worker stores no
-  // workspace id, so there is no narrower key. Drives the file-tab path cache,
-  // gateway SSH host snapshots, and rename / register / revoke events.
-  // See useWorkerPrivateStreams for the per-worker open/close logic.
-  const privateStreams = useWorkerPrivateStreams({
-    pins,
-    acceptsEarlyMetadata: creation.acceptsEarlyMetadata,
-    state: crdtState,
-    view: tabView,
-    metadata: tabMetadata,
-    quakeStore,
-    tabStatuses,
-    tabTunnels,
-    sshGatewayWorkerIds,
-    sshHosts: sshHostsStore,
-    // A hoisted function declaration: the tab operations it calls exist only
-    // further down, and a reveal arrives from an event, after they do.
-    revealTab,
-    revealWorkspace: handleSelectWorkspace,
-  })
-
   // Late-bound ref: set once useTabOperations is initialized (after useWorkspaceConnection).
   let isAgentClosing: (agentId: string) => boolean = () => false
-  const canNotifyOnCompletion = (agentId: string) => canNotifyOnTabCompletion(getCRDTBridge()?.confirmedState?.(), agentId)
+  const canNotifyOnCompletion = (agentId: string) => canNotifyOnTabCompletion(getLayoutBridge()?.confirmedState(), agentId)
   const handleAgentSettled = useAgentSettled({
     preferences: {
       turnEndSound: () => preferences.turnEndSound(),
@@ -632,8 +634,6 @@ export const AppShell: Component = () => {
     isSubagent: agentId => !canNotifyOnCompletion(agentId),
   })
 
-  useClearChildCompletionNotifications(() => getCRDTBridge()?.confirmedState?.(), tabMetadata)
-
   // The turn-end refresh, restricted and coalesced: which turn end can show in
   // the tree this client shows, and how many refreshes a burst costs. See
   // createTurnEndRefreshGate. `getCurrentTabContext` is a hoisted function
@@ -644,11 +644,97 @@ export const AppShell: Component = () => {
     shownWorkerId: () => getCurrentTabContext().workerId,
     workerIdForAgent: agentId => tabView.getAgentTab(agentId)?.workerId ?? '',
     isAgentClosing: agentId => isAgentClosing(agentId),
+    isAgentInActiveWorkspace: (agentId) => {
+      const activeWs = workspace.activeWorkspaceId()
+      if (!activeWs)
+        return false
+      const tab = tabView.getAgentTab(agentId)
+      if (tab)
+        return tab.workspaceId === activeWs
+      const rootId = tabMetadata.get(agentId)?.rootAgentId
+      return Boolean(rootId && tabView.getAgentTab(rootId)?.workspaceId === activeWs)
+    },
     refresh: () => setTurnEndTrigger(v => v + 1),
   })
   onCleanup(() => turnEndRefresh.dispose())
 
-  // Streaming connection management
+  // One WatchWorkerPrivateEvents subscription per online Worker (plus any
+  // Worker with placed tabs, pins, SSH gateways, or pending close waiters).
+  // Drives workerOnline, workerInfoStore, Option 1b tabMetadata levels,
+  // agentActivityStore, controlStore, repoGitStore, tabStatuses, tabTunnels,
+  // sshHosts, and cross-device notifications.
+  const privateStreams = useWorkerPrivateStreams({
+    workers: workerSection.workers,
+    pins,
+    acceptsEarlyMetadata: creation.acceptsEarlyMetadata,
+    state: layoutState,
+    view: tabView,
+    metadata: tabMetadata,
+    quakeStore,
+    tabStatuses,
+    tabTunnels,
+    workerOnline,
+    repoGit: repoGitStore,
+    agentActivityStore,
+    controlStore,
+    sshGatewayWorkerIds,
+    sshHosts: sshHostsStore,
+    hasFullTerminalWatch: (terminalId) => {
+      const quakeEntry = quakeStore.entryForTerminal(terminalId)
+      if (quakeEntry)
+        return quakeEntry.open && activeQuakeKeyIdRef?.() === quakeEntry.keyId
+      const tab = tabView.getTerminalTab(terminalId)
+      if (!tab)
+        return false
+      return isTabOnScreen(tab, workspace.activeWorkspaceId(), tileId => selection.activeKeyForTile(tileId))
+    },
+    onAgentSettled: handleAgentSettled,
+    onAgentTurnEnd: (_workerId, agentId) => turnEndRefresh.notify(agentId),
+    onTerminalSignal: (_workerId, evt) => {
+      const badgeDeps = {
+        metadata: tabMetadata,
+        selection,
+        getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
+        isTileCoveredByDraft: (tileId: string) => drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft',
+        view: tabView,
+        isDetachedOnScreen: (terminalId: string) => {
+          const entry = quakeStore.entryForTerminal(terminalId)
+          return entry !== undefined && entry.open && activeQuakeKeyIdRef?.() === entry.keyId
+        },
+        detachedOwnerOf: quakeStore.badgeTabFor,
+        revealTabById: (tabId: string) => {
+          const tab = tabView.all().find(candidate => candidate.id === tabId)
+          if (tab)
+            revealTab(tab)
+        },
+      }
+      if (evt.signal.case === 'notification')
+        handleTerminalNotification(evt.terminalId, evt.signal.value, badgeDeps)
+    },
+    onWorkerOnlineChange: (workerId, online) => {
+      if (online)
+        resendUnsentSizesRef?.(workerId)
+    },
+    onTabAttention: (workerId, attention) => {
+      tabAttentionAck.observeConfirmedAttention(workerId, attention)
+    },
+    onTabRemoved: (workerId, tabType, tabId) => {
+      tabAttentionAck.pruneTab(workerId, tabType, tabId)
+    },
+    onWorkerBootstrapComplete: (workerId, _workerBootId, attentionSnapshot) => {
+      tabAttentionAck.reconcileWorkerBootstrap(
+        workerId,
+        attentionSnapshot.confirmedAttention,
+        attentionSnapshot.openTabKeys,
+      )
+    },
+    // A hoisted function declaration: the tab operations it calls exist only
+    // further down, and a reveal arrives from an event, after they do.
+    revealTab,
+    revealWorkspace: handleSelectWorkspace,
+  })
+
+  // Streaming connection management (FULL content for visible tabs and active Quake panels)
   const workspaceConnection = useWorkspaceConnection({
     chatStore,
     agentInputQueueStore,
@@ -665,20 +751,6 @@ export const AppShell: Component = () => {
     getActiveQuakeKeyId: () => activeQuakeKeyIdRef?.() ?? null,
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
     isTileCoveredByDraft: tileId => drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))?.kind === 'draft',
-    onAgentSettled: handleAgentSettled,
-    canNotifyOnCompletion,
-    // Per TURN, not per settle: the working tree changed even when a subagent
-    // keeps the agent busy afterwards. The gate decides which turn end can
-    // show in the tree the user sees, and collapses a burst of them.
-    onTurnEndRefresh: turnEndRefresh.notify,
-    // The worker replays a status only for a terminal in FULL mode, so a
-    // background tab learns nothing of the outage from the watch stream. A resize
-    // during the outage also never reached the PTY.
-    onWorkerReconnected: (workerId) => {
-      tabHydrators.reaskWorkerTerminals(workerId)
-      resendUnsentSizesRef?.(workerId)
-    },
-    revealTab,
   })
 
   function wakeWorkerStreams(workerId: string): void {
@@ -710,7 +782,7 @@ export const AppShell: Component = () => {
 
   // Where a disposing terminal's scrollback lands. Registered once, here,
   // because `TerminalView` owns the xterm instances but must not know about the
-  // store graph — the same seam as `setCRDTBridge`. Every teardown path routes
+  // store graph — the same seam as `setLayoutBridge`. Every teardown path routes
   // through `disposeTerminalInstance`, so a workspace switch, a tab close, a
   // cross-workspace move and a floating-window close all preserve the buffer.
   // `patchExisting`, not `patch`: this fires from `disposeTerminalInstance`, and
@@ -1394,7 +1466,7 @@ export const AppShell: Component = () => {
   const isBootstrapped = createMemo(() =>
     storageAligned()
     && userEvents.bootstrapped()
-    && crdtState()?.userId === hubUserId(),
+    && layoutState()?.userId === hubUserId(),
   )
 
   function waitForProjectedTile(workspaceId: string, draftId: string, generation: number): Promise<{ workspaceId: string, tileId: string } | undefined> {
@@ -1497,7 +1569,7 @@ export const AppShell: Component = () => {
     hasFloatingTile: (tileId: string) => floatingWindowStore.getWindowForTile(tileId) !== null,
     selection,
     metadata: tabMetadata,
-    speculativeTabs: () => getCRDTBridge()?.speculativeState()?.tabs ?? {},
+    speculativeTabs: () => getLayoutBridge()?.speculativeState()?.tabs ?? {},
     revealTab,
   }
 
@@ -1809,7 +1881,7 @@ export const AppShell: Component = () => {
     onCleanup(() => clearTimeout(timer))
   })
 
-  useMetadataSweep(() => crdtState(), tabMetadata, {
+  useMetadataSweep(() => layoutState(), tabMetadata, {
     isBootstrapped,
     onRetire: (retired) => {
       for (const tabId of retired)
@@ -1845,8 +1917,8 @@ export const AppShell: Component = () => {
   createEffect(() => {
     if (!isBootstrapped())
       return
-    const confirmed = getCRDTBridge()?.confirmedState?.()
-    const current = crdtState()
+    const confirmed = getLayoutBridge()?.confirmedState()
+    const current = layoutState()
     if (!confirmed || !current || confirmed.userId !== current.userId)
       return
     const workspaces = new Set(drafts.all().map(d => d.workspaceId))
@@ -1865,7 +1937,7 @@ export const AppShell: Component = () => {
         ...main,
         ...floatingWindowStore.getAllTileIdsFor(id),
       ]
-      drafts.reconcileDrafts(id, leaves, tabId => current.tabs[tabId]?.tileId?.value)
+      drafts.reconcileDrafts(id, leaves, tabId => current.tabs[tabId]?.tileId)
     }
   })
   const liveProjectedWorkspaceIds = createMemo<Set<string>>(() => {
@@ -1881,8 +1953,8 @@ export const AppShell: Component = () => {
     const closedWsIds = closedTabs.workspaceIds()
     if (closedWsIds.length === 0)
       return
-    const confirmed = untrack(() => getCRDTBridge()?.confirmedState?.())
-    const current = untrack(crdtState)
+    const confirmed = untrack(() => getLayoutBridge()?.confirmedState())
+    const current = untrack(layoutState)
     if (!confirmed || !current || confirmed.userId !== current.userId)
       return
     for (const id of closedWsIds) {
@@ -2069,8 +2141,24 @@ export const AppShell: Component = () => {
     repoGitStore,
     workerInfoFn: workerSection.workerInfoFn,
     isTabVisible,
+    getPendingAckSeq: tab => tab.workerId
+      ? tabAttentionAck.pendingAckSeq(tab.workerId, tab.type, tab.id)
+      : 0,
   }))
   const showNeedsAttention = createMemo(() => attentionItems().length > 0)
+
+  useVisibleFocusedAttentionAutoAck({
+    attentionAck: tabAttentionAck,
+    activeWorkspaceTabs: () => {
+      const activeWsId = workspace.activeWorkspaceId()
+      return activeWsId
+        ? tabView.forWorkspace(activeWsId)
+        : []
+    },
+    isTabVisible,
+    isWorkspaceArchived,
+    canWriteTab: tab => Boolean(auth.user()) && isWorkspaceMutatableById(tab.workspaceId),
+  })
 
   function handleSelectAttentionItem(item: AttentionItem) {
     const live = tabView.get(item.key) ?? item.tab
@@ -2085,7 +2173,12 @@ export const AppShell: Component = () => {
   }
 
   function handleDismissAttentionItem(item: AttentionItem) {
-    tabMetadata.patch(item.tab.id, { attentionEvent: null })
+    const live = tabView.get(item.key) ?? item.tab
+    const tabType = attentionTabKindFromProto(live.type)
+    const seq = Number(live.attentionSeq ?? item.tab.attentionSeq ?? 0n)
+    if (!live.workerId || !tabType || seq <= 0)
+      return
+    tabAttentionAck.ack({ workerId: live.workerId, tabType, tabId: live.id }, seq)
   }
 
   function handleClearDismissableAttention() {
@@ -2868,7 +2961,11 @@ export const AppShell: Component = () => {
     onDeleteWorkspace: handleDeleteWorkspace,
     onPostArchiveWorkspace: (workspaceId) => {
       for (const tab of tabView.forWorkspace(workspaceId)) {
-        if (tab.type === TabType.AGENT)
+        // Online Workers authoritatively clear and repopulate controlStore via
+        // WatchWorkerPrivateEvents (AgentControlsState). Only clear locally
+        // when the hosting Worker's private stream is offline so a stale
+        // ListSections reply cannot wipe a resumed permission request.
+        if (tab.type === TabType.AGENT && (!tab.workerId || !workerOnline.isOnline(tab.workerId)))
           controlStore.clearAgent(tab.id)
       }
     },
@@ -3155,7 +3252,7 @@ export const AppShell: Component = () => {
             onCrossWorkspaceMove={handleCrossWorkspaceMove}
             createReparentEligibility={(workspaceId, key) => {
               const tab = tabView.get(key)
-              const state = crdtState()
+              const state = layoutState()
               if (!tab || !state || !isWorkspaceMutatableById(workspaceId) || tab.workspaceId !== workspaceId)
                 return undefined
               const check = tabParentEligibility(state, tab.id)

@@ -2,11 +2,11 @@ import type { AsyncLocalKey, StorageAccount, SyncLocalKey } from '~/lib/browserS
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { batchBrowserPrefWrites, loadBrowserPrefs, updateBrowserPref } from '~/lib/browserPreferences'
-import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, installStorageFlushListeners, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_CLIENT_ID, KEY_MRU_AGENT_PROVIDERS, loadCrdtOutboxBatches, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onBeforeStorageFlush, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_CRDT_OUTBOX_BATCH, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, installStorageFlushListeners, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_EMAIL_CHANGE_DRAFT, KEY_MRU_AGENT_PROVIDERS, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onBeforeStorageFlush, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import * as browserStorageDb from '~/lib/browserStorageDb'
 import { readKvRow, updateKvTransaction } from '~/lib/browserStorageDb'
-import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { useTestStorage } from '~/test-support/persistentStorage'
+import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 
 // Restated rather than imported, so an assertion is an INDEPENDENT statement of
 // the number the registry holds.
@@ -279,10 +279,10 @@ describe('browserStorage', () => {
         expect(() => localStorageHas(KEY_BROWSER_PREFS)).toThrow(/No storage account is set/)
         expect(() => localStorageSet(KEY_BROWSER_PREFS, {})).toThrow(/No storage account is set/)
         expect(() => localStorageRemove(KEY_BROWSER_PREFS)).toThrow(/No storage account is set/)
-        expect(() => sessionStorageGet(KEY_CLIENT_ID)).toThrow(/No storage account is set/)
-        expect(() => sessionStorageSet(KEY_CLIENT_ID, {})).toThrow(/No storage account is set/)
-        expect(() => sessionStorageHas(KEY_CLIENT_ID)).toThrow(/No storage account is set/)
-        expect(() => sessionStorageRemove(KEY_CLIENT_ID)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageGet(KEY_EMAIL_CHANGE_DRAFT)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageSet(KEY_EMAIL_CHANGE_DRAFT, {})).toThrow(/No storage account is set/)
+        expect(() => sessionStorageHas(KEY_EMAIL_CHANGE_DRAFT)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageRemove(KEY_EMAIL_CHANGE_DRAFT)).toThrow(/No storage account is set/)
       })
 
       // The relay marks fence a process-wide sidecar, and the desktop allocates
@@ -318,31 +318,25 @@ describe('browserStorage', () => {
       expect(accountStorageKey(ACCOUNT, KEY_BROWSER_PREFS).startsWith(accountStorageKeyPrefix(ACCOUNT))).toBe(true)
     })
 
-    // SESSIONSTORAGE IS SCOPED TOO, and it carries the one key whose registration
-    // states a correctness consequence rather than a preference: `checkpointStore`
-    // keys its records by `[userId, clientId]`, so a second account resuming the
-    // first account's client id claims checkpoints that are not its own -- silent,
-    // permanent CRDT divergence. A tab outlives a sign-out, so a second account
-    // signing in to the SAME tab is the reachable case.
     it('gives each account its own sessionStorage namespace', () => {
-      sessionStorageSet(KEY_CLIENT_ID, 'client-alpha')
+      sessionStorageSet(KEY_EMAIL_CHANGE_DRAFT, 'alpha@example.com')
 
       setStorageAccountForTests(OTHER_USER)
-      expect(sessionStorageGet(KEY_CLIENT_ID)).toBeUndefined()
-      expect(sessionStorageHas(KEY_CLIENT_ID)).toBe(false)
-      sessionStorageSet(KEY_CLIENT_ID, 'client-beta')
+      expect(sessionStorageGet(KEY_EMAIL_CHANGE_DRAFT)).toBeUndefined()
+      expect(sessionStorageHas(KEY_EMAIL_CHANGE_DRAFT)).toBe(false)
+      sessionStorageSet(KEY_EMAIL_CHANGE_DRAFT, 'beta@example.com')
 
       setStorageAccountForTests(TEST_USER_ID)
-      expect(sessionStorageGet(KEY_CLIENT_ID)).toBe('client-alpha')
-      expect(sessionStorage.getItem(accountStorageKey(OTHER, KEY_CLIENT_ID))).not.toBeNull()
+      expect(sessionStorageGet(KEY_EMAIL_CHANGE_DRAFT)).toBe('alpha@example.com')
+      expect(sessionStorage.getItem(accountStorageKey(OTHER, KEY_EMAIL_CHANGE_DRAFT))).not.toBeNull()
     })
 
     // The two tables are consulted independently, so a name registered for one
     // store must not resolve against the other's index.
     it('resolves a sessionStorage name against the session table alone', () => {
-      expect(storedKeyFor(KEY_CLIENT_ID)).toBe(accountStorageKey(ACCOUNT, KEY_CLIENT_ID))
+      expect(storedKeyFor(KEY_EMAIL_CHANGE_DRAFT)).toBe(accountStorageKey(ACCOUNT, KEY_EMAIL_CHANGE_DRAFT))
       expect(() => sessionStorageGet(KEY_BROWSER_PREFS)).toThrow(/Unknown sessionStorage key/)
-      expect(() => localStorageGet(KEY_CLIENT_ID as unknown as SyncLocalKey)).toThrow(/Unknown localStorage key/)
+      expect(() => localStorageGet(KEY_EMAIL_CHANGE_DRAFT as unknown as SyncLocalKey)).toThrow(/Unknown localStorage key/)
     })
 
     // A cache that mirrors an account-scoped key in memory has to move with the
@@ -587,10 +581,10 @@ describe('browserStorage', () => {
         throw new DOMException('quota', 'QuotaExceededError')
       })
       try {
-        expect(() => sessionStorageSet(KEY_CLIENT_ID, {})).not.toThrow()
+        expect(() => sessionStorageSet(KEY_EMAIL_CHANGE_DRAFT, {})).not.toThrow()
 
         expect(warn).toHaveBeenCalledTimes(1)
-        expect(String(warn.mock.calls[0])).toMatch(/sessionStorage write failed for "client-id"/)
+        expect(String(warn.mock.calls[0])).toMatch(/sessionStorage write failed for "email-change-draft"/)
       }
       finally {
         setItem.mockRestore()
@@ -630,10 +624,10 @@ describe('browserStorage', () => {
   // this module for the half it does not offer.
   describe('the test-only clears', () => {
     it('clears sessionStorage through the module', () => {
-      sessionStorageSet(KEY_CLIENT_ID, { a: 1 })
-      expect(sessionStorageHas(KEY_CLIENT_ID)).toBe(true)
+      sessionStorageSet(KEY_EMAIL_CHANGE_DRAFT, { a: 1 })
+      expect(sessionStorageHas(KEY_EMAIL_CHANGE_DRAFT)).toBe(true)
       sessionStorageClearForTests()
-      expect(sessionStorageHas(KEY_CLIENT_ID)).toBe(false)
+      expect(sessionStorageHas(KEY_EMAIL_CHANGE_DRAFT)).toBe(false)
     })
   })
 })
@@ -749,32 +743,6 @@ describe('browser preference patch persistence', () => {
 
     expect((await readKvRow(key))?.v).toEqual({ diffView: 'split', showHiddenMessages: true })
     expect(loadBrowserPrefs()).toEqual({ diffView: 'split', showHiddenMessages: true })
-  })
-})
-
-describe('loadCrdtOutboxBatches', () => {
-  useTestStorage()
-
-  it('isolates original bytes by account and ignores malformed or expired records', async () => {
-    const bytes = new Uint8Array([1, 3, 5])
-    const now = Date.now()
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
-    try {
-      localStorageStore(`${PREFIX_CRDT_OUTBOX_BATCH}a`, bytes)
-      localStorageStore(`${PREFIX_CRDT_OUTBOX_BATCH}b`, 'bad')
-      const read = loadCrdtOutboxBatches()
-      setStorageAccountForTests(OTHER_USER)
-      expect(await read).toEqual([
-        ['a', bytes],
-      ])
-      expect(await loadCrdtOutboxBatches()).toEqual([])
-      setStorageAccountForTests(TEST_USER_ID)
-      clock.mockReturnValue(now + 7 * DAY_MS)
-      expect(await loadCrdtOutboxBatches()).toEqual([])
-    }
-    finally {
-      clock.mockRestore()
-    }
   })
 })
 

@@ -45,7 +45,7 @@ type EncryptedTableSpec struct {
 	Columns    []EncryptedColumnSpec
 }
 
-// PersistentEncryptedTables lists the 16 persistent tables (35 columns) whose
+// PersistentEncryptedTables lists the 15 persistent tables (33 columns) whose
 // rows survive restarts and are covered by CountKeyVersionRefs and ReencryptAll.
 var PersistentEncryptedTables = []EncryptedTableSpec{
 	{
@@ -121,44 +121,20 @@ var PersistentEncryptedTables = []EncryptedTableSpec{
 		},
 	},
 	{
-		Table:      "user_state",
-		Label:      "user state",
-		PrimaryKey: []KeyColumnSpec{{Name: "user_id", Kind: KeyKindString}},
-		AADColumns: []KeyColumnSpec{{Name: "user_id", Kind: KeyKindString}},
-		Columns: []EncryptedColumnSpec{
-			{Name: "state_payload", AADFunc: func(k []any) []byte { return UserStatePayloadAAD(k[0].(string)) }},
-		},
-	},
-	{
-		Table: "user_op_batches",
-		Label: "user op batches",
+		Table: "user_command_receipts",
+		Label: "user command receipts",
 		PrimaryKey: []KeyColumnSpec{
 			{Name: "user_id", Kind: KeyKindString},
-			{Name: "physical_ms", Kind: KeyKindInt64},
-			{Name: "logical", Kind: KeyKindInt64},
+			{Name: "idempotency_key", Kind: KeyKindString},
 		},
 		AADColumns: []KeyColumnSpec{
 			{Name: "user_id", Kind: KeyKindString},
-			{Name: "physical_ms", Kind: KeyKindInt64},
-			{Name: "logical", Kind: KeyKindInt64},
+			{Name: "idempotency_key", Kind: KeyKindString},
 		},
 		Columns: []EncryptedColumnSpec{
-			{Name: "batch_payload", AADFunc: func(k []any) []byte { return UserOpBatchPayloadAAD(k[0].(string), k[1].(int64), k[2].(int64)) }},
-			{Name: "transitions_payload", AADFunc: func(k []any) []byte {
-				return UserOpBatchTransitionsAAD(k[0].(string), k[1].(int64), k[2].(int64))
+			{Name: "response_payload", AADFunc: func(k []any) []byte {
+				return UserCommandReceiptResponseAAD(k[0].(string), k[1].(string))
 			}},
-		},
-	},
-	{
-		Table:      "lifecycle_outbox",
-		Label:      "lifecycle outbox",
-		PrimaryKey: []KeyColumnSpec{{Name: "id", Kind: KeyKindInt64}},
-		AADColumns: []KeyColumnSpec{
-			{Name: "user_id", Kind: KeyKindString},
-			{Name: "op_type", Kind: KeyKindInt32},
-		},
-		Columns: []EncryptedColumnSpec{
-			{Name: "payload", AADFunc: func(k []any) []byte { return LifecycleOutboxPayloadAAD(k[0].(string), k[1].(int32)) }},
 		},
 	},
 	{

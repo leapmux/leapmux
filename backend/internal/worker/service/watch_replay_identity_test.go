@@ -61,7 +61,7 @@ func (writer *replayIdentityWriter) SendStream(message *leapmuxv1.InnerStreamMes
 func replayIdentityRequest(updateID, replayID uint64, agentID string, cursor int64) *leapmuxv1.WatchEventsRequest {
 	tail := cursor
 	return &leapmuxv1.WatchEventsRequest{UpdateId: updateID, Agents: []*leapmuxv1.WatchAgentEntry{{
-		AgentId: agentID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: replayID,
+		AgentId: agentID, ReplayId: replayID,
 		Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR, CursorSeq: cursor, WindowTailSeq: &tail,
 	}}}
 }
@@ -142,7 +142,7 @@ func createReplayOriginTree(t *testing.T, svc *Service, rootID string, childKeys
 }
 
 func replayOriginEntry(agentID string, identity uint64) *leapmuxv1.WatchAgentEntry {
-	return &leapmuxv1.WatchAgentEntry{AgentId: agentID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, ReplayId: identity}
+	return &leapmuxv1.WatchAgentEntry{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, ReplayId: identity}
 }
 
 func assertRootReplayOrigins(t *testing.T, writer *testResponseWriter, rootID string, identities map[string]uint64) {
@@ -169,11 +169,6 @@ func assertRootReplayOrigins(t *testing.T, writer *testResponseWriter, rootID st
 			assert.True(t, found, "the actual root registry row must reach the child replay")
 			projections[origin]++
 		}
-		if goal := event.GetGoalChanged(); goal != nil {
-			assert.Equal(t, rootID, event.GetAgentId())
-			assert.Equal(t, "Keep the root goal", goal.GetGoal().GetObjective())
-			projections[origin]++
-		}
 		if message := event.GetAgentMessage(); message != nil && message.GetSeq() > 0 {
 			assert.Equal(t, origin, event.GetAgentId())
 			messages[origin]++
@@ -185,7 +180,7 @@ func assertRootReplayOrigins(t *testing.T, writer *testResponseWriter, rootID st
 	}
 	assert.Empty(t, origin, "every actual replay burst must complete")
 	for agentID := range identities {
-		assert.Equal(t, 2, projections[agentID], "each watched agent receives both root projections")
+		assert.Equal(t, 1, projections[agentID], "each watched agent receives the root background-tasks projection")
 		if agentID != rootID {
 			assert.Equal(t, 1, messages[agentID], "the real child transcript remains under its own destination")
 		}
@@ -194,23 +189,28 @@ func assertRootReplayOrigins(t *testing.T, writer *testResponseWriter, rootID st
 
 func TestWatchReplayIdentityKeepsChildOriginForRootSnapshots(t *testing.T) {
 	t.Parallel()
-	for _, rootMode := range []leapmuxv1.WatchMode{leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, leapmuxv1.WatchMode_WATCH_MODE_FULL} {
-		t.Run(rootMode.String(), func(t *testing.T) {
+	for _, includeRoot := range []bool{false, true} {
+		name := "child_only"
+		if includeRoot {
+			name = "root_and_child"
+		}
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			svc, dispatcher, base := setupTestService(t)
 			const rootID = "replay-root"
 			_, children := createReplayOriginTree(t, svc, rootID, "child")
 			const childIdentity = uint64(9007199254740993)
-			rootEntry := &leapmuxv1.WatchAgentEntry{AgentId: rootID, Mode: rootMode}
+			agents := []*leapmuxv1.WatchAgentEntry{replayOriginEntry(children[0], childIdentity)}
 			identities := map[string]uint64{children[0]: childIdentity}
-			if rootMode == leapmuxv1.WatchMode_WATCH_MODE_FULL {
-				rootEntry = replayOriginEntry(rootID, ^uint64(0))
+			if includeRoot {
+				rootEntry := replayOriginEntry(rootID, ^uint64(0))
+				agents = append([]*leapmuxv1.WatchAgentEntry{rootEntry}, agents...)
 				identities[rootID] = rootEntry.GetReplayId()
 			}
-			openReplayIdentityWatch(t, dispatcher, &leapmuxv1.WatchEventsRequest{UpdateId: 19, Agents: []*leapmuxv1.WatchAgentEntry{rootEntry, replayOriginEntry(children[0], childIdentity)}}, &replayIdentityWriter{testResponseWriter: base})
+			openReplayIdentityWatch(t, dispatcher, &leapmuxv1.WatchEventsRequest{UpdateId: 19, Agents: agents}, &replayIdentityWriter{testResponseWriter: base})
 			ack := waitReplayIdentityAck(t, base, 19)
 			require.Eventually(t, func() bool { return countCatchUpCompletes(base) == len(identities) }, 30*time.Second, time.Millisecond)
-			require.Len(t, ack.GetAgentStates(), 2)
+			require.Len(t, ack.GetAgentStates(), len(identities))
 			assertRootReplayOrigins(t, base, rootID, identities)
 		})
 	}
@@ -224,32 +224,36 @@ func TestWatchReplayIdentityDistinguishesSiblingOriginsWithOneLifetime(t *testin
 			svc, dispatcher, base := setupTestService(t)
 			const rootID = "sibling-replay-root"
 			root, children := createReplayOriginTree(t, svc, rootID, "first-child", "second-child")
-			request := &leapmuxv1.WatchEventsRequest{UpdateId: 23, Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: rootID, Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}, replayOriginEntry(children[0], identity), replayOriginEntry(children[1], identity)}}
+			request := &leapmuxv1.WatchEventsRequest{UpdateId: 23, Agents: []*leapmuxv1.WatchAgentEntry{replayOriginEntry(children[0], identity), replayOriginEntry(children[1], identity)}}
 			openReplayIdentityWatch(t, dispatcher, request, &replayIdentityWriter{testResponseWriter: base})
 			ack := waitReplayIdentityAck(t, base, 23)
 			require.Eventually(t, func() bool { return countCatchUpCompletes(base) == 2 }, 30*time.Second, time.Millisecond)
-			require.Len(t, ack.GetAgentStates(), 3)
+			require.Len(t, ack.GetAgentStates(), 2)
 			assertRootReplayOrigins(t, base, rootID, map[string]uint64{children[0]: identity, children[1]: identity})
-			// Live goals require FULL interest. Keep both sibling lifetimes unchanged.
-			liveInterest := proto.Clone(request).(*leapmuxv1.WatchEventsRequest)
-			liveInterest.UpdateId = 24
-			liveInterest.Agents[0] = replayOriginEntry(rootID, identity)
+			// Add root FULL interest while keeping both sibling lifetimes unchanged.
+			liveInterest := &leapmuxv1.WatchEventsRequest{
+				UpdateId: 24,
+				Agents: []*leapmuxv1.WatchAgentEntry{
+					replayOriginEntry(rootID, identity),
+					replayOriginEntry(children[0], identity),
+					replayOriginEntry(children[1], identity),
+				},
+			}
 			reviseReplayIdentityWatch(t, base, liveInterest)
 			waitReplayIdentityAck(t, base, 24)
 			require.Eventually(t, func() bool { return countCatchUpCompletes(base) == 3 }, 30*time.Second, time.Millisecond)
 			before := len(decodeAgentEvents(base))
-			root.UpsertGoal(agent.GoalUpdate{NativeID: "later-root-goal", Objective: "A live root goal", Status: agent.GoalStatusActive})
 			require.NoError(t, root.UpsertBackgroundTask(bgtask.Upsert{RowKey: "later-root-shell", Kind: bgtask.KindShell, Title: "Later root shell", Status: bgtask.StatusRunning}))
 			var topics int
 			for _, event := range decodeAgentEvents(base)[before:] {
-				if event.GetGoalChanged() == nil && event.GetBackgroundTasksChanged() == nil {
+				if event.GetBackgroundTasksChanged() == nil {
 					continue
 				}
 				topics++
 				assert.Equal(t, rootID, event.GetAgentId())
 				assert.Nil(t, event.GetReplay())
 			}
-			assert.Equal(t, 2, topics)
+			assert.Equal(t, 1, topics)
 		})
 	}
 }
@@ -259,17 +263,17 @@ func TestWatchReplayIdentitySurvivesSkippedOpeningRequest(t *testing.T) {
 	svc, dispatcher, base := setupTestService(t)
 	const agentID = "skipped-opening-agent"
 	rows := createReplayIdentityRows(t, svc, agentID)
-	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{ID: "other-notify-agent", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}))
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{ID: "other-watched-agent", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}))
 	first := replayIdentityRequest(1, 1, agentID, rows[0].Seq)
 	second := proto.Clone(first).(*leapmuxv1.WatchEventsRequest)
 	second.UpdateId = 2
-	second.Agents = append(second.Agents, &leapmuxv1.WatchAgentEntry{AgentId: "other-notify-agent", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY})
+	second.Agents = append(second.Agents, &leapmuxv1.WatchAgentEntry{AgentId: "other-watched-agent", ReplayId: 2})
 	payload, err := proto.Marshal(second)
 	require.NoError(t, err)
 	writer := &replayIdentityWriter{testResponseWriter: base, onBind: func(controller channel.StreamController) { controller.OnClientFrame(payload) }}
 	openReplayIdentityWatch(t, dispatcher, first, writer)
 	ack := waitReplayIdentityAck(t, base, 2)
-	require.Eventually(t, func() bool { return countCatchUpCompletes(base) == 1 }, 30*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return countCatchUpCompletes(base) == 2 }, 30*time.Second, time.Millisecond)
 	assertReplayIdentityFrames(t, base, agentID, 1, rows[1:])
 	require.Len(t, ack.AgentStates, 2)
 	states := map[string]*leapmuxv1.WatchAgentState{}
@@ -278,9 +282,8 @@ func TestWatchReplayIdentitySurvivesSkippedOpeningRequest(t *testing.T) {
 	}
 	require.Contains(t, states, agentID)
 	assert.Equal(t, uint64(1), states[agentID].ReplayId)
-	assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_FULL, states[agentID].Mode)
-	require.Contains(t, states, "other-notify-agent")
-	assert.Zero(t, states["other-notify-agent"].ReplayId)
+	require.Contains(t, states, "other-watched-agent")
+	assert.Equal(t, uint64(2), states["other-watched-agent"].ReplayId)
 }
 
 func TestWatchReplayIdentityDoesNotRepeatAnActualUnchangedLifetime(t *testing.T) {
@@ -338,7 +341,7 @@ func TestWatchReplayIdentityReportsNoRegistrationForASkippedFailedOpening(t *tes
 	require.Len(t, ack.RejectedAgents, 1)
 	assert.Equal(t, leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_LOOKUP_FAILED, ack.RejectedAgents[0].Reason)
 	assert.Empty(t, ack.AgentStates)
-	assert.Empty(t, svc.Watchers.AgentModesForChannel(base.ChannelID()))
+	assert.Empty(t, svc.Watchers.AgentWatchesForChannel(base.ChannelID()))
 	assert.Zero(t, countCatchUpCompletes(base))
 	store.fail.Store(false)
 	reviseReplayIdentityWatch(t, base, replayIdentityRequest(3, 3, "failed-opening-agent", rows[0].Seq))
@@ -373,7 +376,7 @@ func TestWatchReplayIdentityStartsANewLifetimeAfterSkippedDemotion(t *testing.T)
 	case <-time.After(30 * time.Second):
 		t.Fatal("the second ACK did not reach its held sender")
 	}
-	reviseReplayIdentityWatch(t, base, &leapmuxv1.WatchEventsRequest{UpdateId: 3, Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}})
+	reviseReplayIdentityWatch(t, base, &leapmuxv1.WatchEventsRequest{UpdateId: 3})
 	reviseReplayIdentityWatch(t, base, replayIdentityRequest(4, 4, agentID, rows[1].Seq))
 	releaseAck()
 	ack := waitReplayIdentityAck(t, base, 4)
@@ -422,7 +425,9 @@ func TestWatchReplayIdentityLookupFailureReportsRegisteredLifetime(t *testing.T)
 	assert.Equal(t, leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_LOOKUP_FAILED, ack.RejectedAgents[0].Reason)
 	require.Len(t, ack.AgentStates, 1)
 	assert.Equal(t, uint64(1), ack.AgentStates[0].ReplayId)
-	assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_FULL, svc.Watchers.AgentModesForChannel(base.ChannelID())[agentID])
+	watches := svc.Watchers.AgentWatchesForChannel(base.ChannelID())
+	require.Contains(t, watches, agentID)
+	assert.Equal(t, uint64(1), watches[agentID].replay.replayID)
 	assert.Equal(t, 1, countCatchUpCompletes(base))
 }
 
@@ -441,10 +446,10 @@ func TestWatchReplayIdentityRejectsChangedRegisteredTuple(t *testing.T) {
 			if field == "zero versus absent" {
 				*first.Agents[0].WindowTailSeq = 0
 			}
-			modesAtError := make(chan map[string]leapmuxv1.WatchMode, 1)
+			watchesAtError := make(chan map[string]watchEntry, 1)
 			writer := &replayIdentityWriter{testResponseWriter: base, onSend: func(message *leapmuxv1.InnerStreamMessage) {
 				if message.GetError() != nil {
-					modesAtError <- svc.Watchers.AgentModesForChannel(base.ChannelID())
+					watchesAtError <- svc.Watchers.AgentWatchesForChannel(base.ChannelID())
 				}
 			}}
 			openReplayIdentityWatch(t, dispatcher, first, writer)
@@ -469,8 +474,8 @@ func TestWatchReplayIdentityRejectsChangedRegisteredTuple(t *testing.T) {
 				return streamEndedWithError(base) || (lastWatchUpdateAck(t, base) != nil && lastWatchUpdateAck(t, base).UpdateId == 2)
 			}, 30*time.Second, time.Millisecond)
 			select {
-			case modes := <-modesAtError:
-				assert.Empty(t, modes, "an invalid revision retires before its error is sent")
+			case watches := <-watchesAtError:
+				assert.Empty(t, watches, "an invalid revision retires before its error is sent")
 			case <-time.After(30 * time.Second):
 				t.Fatal("the invalid watch revision did not report an error")
 			}

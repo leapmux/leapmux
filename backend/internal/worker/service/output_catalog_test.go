@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionids"
@@ -89,7 +90,7 @@ func TestCatalogRetryKeepsAnotherPreparedConfirmation(t *testing.T) {
 	t.Parallel()
 	svc, writer, _ := liveSwitchFixture(t, fixtureModelA)
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
-	before := len(agentStatusChanges(t, writer, "agent-1"))
+	before := len(agentOptionGroupChanges(writer, "agent-1"))
 	older := sink.beginCatalogOperation()
 	newer := sink.beginCatalogOperation()
 	require.NotNil(t, older)
@@ -109,7 +110,7 @@ func TestCatalogRetryKeepsAnotherPreparedConfirmation(t *testing.T) {
 	require.NoError(t, failure.err)
 	require.Equal(t, catalogAdmitted, result)
 	svc.Watchers.DrainAgentEvents("agent-1")
-	assert.Len(t, agentStatusChanges(t, writer, "agent-1")[before:], 1, "both confirmations publish the changed catalog only once")
+	assert.Len(t, agentOptionGroupChanges(writer, "agent-1")[before:], 1, "both confirmations publish the changed catalog only once")
 	assert.Contains(t, effortLevels(parseOptionGroups(mustGetAgent(t, svc).OptionGroups)), "max")
 }
 
@@ -124,7 +125,7 @@ func TestCatalogProviderSampleCanPublishTheSameSink(t *testing.T) {
 			})
 			sink := requireRootOutputSink(t, svc.Output, "agent-1")
 			svc.Output.WaitActivityRefreshes()
-			before := len(agentStatusChanges(t, writer, "agent-1"))
+			before := len(agentOptionGroupChanges(writer, "agent-1"))
 			var callbacks int
 			var mutexesFree bool
 			process.observeNext(func() {
@@ -139,6 +140,7 @@ func TestCatalogProviderSampleCanPublishTheSameSink(t *testing.T) {
 					services.BroadcastStatusActive("original-native-session")
 				}
 			})
+			rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 			if operation == "catalog confirmation" {
 				services.PersistSettingsRefresh(map[string]string{agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: "low"})
 			} else {
@@ -146,18 +148,26 @@ func TestCatalogProviderSampleCanPublishTheSameSink(t *testing.T) {
 			}
 			assert.True(t, mutexesFree, "the actual provider sample must release both service mutexes")
 			assert.Equal(t, 1, callbacks, "the provider callback must publish the same sink synchronously")
-			changes := agentStatusChanges(t, writer, "agent-1")[before:]
+			changes := agentOptionGroupChanges(writer, "agent-1")[before:]
 			expected := 1
-			status := leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED
 			if operation == "active status" {
 				expected = 2
-				status = leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE
 			}
 			assert.Len(t, changes, expected)
 			for _, change := range changes {
-				assert.Equal(t, status, change.GetStatus())
 				assert.Equal(t, fixtureModelB, optionids.CurrentValue(change.GetOptionGroups(), agent.OptionIDModel))
 				assert.Contains(t, effortLevels(change.GetOptionGroups()), "max")
+			}
+			if operation == "active status" {
+				require.Eventually(t, func() bool {
+					for _, evt := range rec.snapshot() {
+						if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == "agent-1" &&
+							st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
+							return true
+						}
+					}
+					return false
+				}, 5*time.Second, time.Millisecond)
 			}
 			assert.Contains(t, effortLevels(parseOptionGroups(mustGetAgent(t, svc).OptionGroups)), "max")
 		})
@@ -172,7 +182,7 @@ func TestCatalogQueuedInputDispatchCanPublishTheSameSink(t *testing.T) {
 	original := svc.Output.queuedInputDispatch
 	row := mustGetAgent(t, svc)
 	expected := original(&row, true)
-	before := len(agentStatusChanges(t, writer, "agent-1"))
+	before := len(agentOptionGroupChanges(writer, "agent-1"))
 	var entered bool
 	var callbacks int
 	var mutexesFree bool
@@ -187,14 +197,21 @@ func TestCatalogQueuedInputDispatchCanPublishTheSameSink(t *testing.T) {
 		}
 		return original(row, running)
 	})
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	services.BroadcastStatusActive("original-native-session")
 	assert.True(t, mutexesFree, "the configured dispatch reader must release both service mutexes")
 	assert.Equal(t, 1, callbacks)
-	changes := agentStatusChanges(t, writer, "agent-1")[before:]
+	changes := agentOptionGroupChanges(writer, "agent-1")[before:]
 	assert.Len(t, changes, 2)
-	for _, change := range changes {
-		assert.Equal(t, expected, change.GetQueuedInputDispatch())
-	}
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot() {
+			if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == "agent-1" &&
+				st.GetQueuedInputDispatch() == expected {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, time.Millisecond)
 }
 
 func TestCatalogCloseReaderCanPublishTheSameSink(t *testing.T) {
@@ -204,7 +221,7 @@ func TestCatalogCloseReaderCanPublishTheSameSink(t *testing.T) {
 	finish := holdCloseBeforeTeardown(t, svc, "agent-1")
 	svc.Output.WaitActivityRefreshes()
 	original := svc.Output.agentClosing
-	before := len(agentStatusChanges(t, writer, "agent-1"))
+	before := len(agentOptionGroupChanges(writer, "agent-1"))
 	var entered bool
 	var callbacks int
 	var mutexesFree bool
@@ -219,14 +236,21 @@ func TestCatalogCloseReaderCanPublishTheSameSink(t *testing.T) {
 		}
 		return original(agentID)
 	})
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	services.BroadcastStatusActive("original-native-session")
 	assert.True(t, mutexesFree, "the configured close reader must release both service mutexes")
 	assert.Equal(t, 1, callbacks)
-	changes := agentStatusChanges(t, writer, "agent-1")[before:]
+	changes := agentOptionGroupChanges(writer, "agent-1")[before:]
 	assert.Len(t, changes, 2)
-	for _, change := range changes {
-		assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE, change.GetStatus())
-	}
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot() {
+			if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == "agent-1" &&
+				st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, time.Millisecond)
 	finish()
 	require.True(t, mustGetAgent(t, svc).ClosedAt.Valid)
 }
@@ -237,7 +261,7 @@ func TestSettingsStartupReaderCanReplaceTheRoot(t *testing.T) {
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
 	svc.Output.WaitActivityRefreshes()
 	before := mustGetAgent(t, svc)
-	beforeEvents := len(agentStatusChanges(t, writer, "agent-1"))
+	beforeEvents := len(agentOptionGroupChanges(writer, "agent-1"))
 	original := svc.Output.agentStarting
 	var mutexesFree bool
 	var replacement *agentOutputSink
@@ -256,7 +280,7 @@ func TestSettingsStartupReaderCanReplaceTheRoot(t *testing.T) {
 		assert.Same(t, replacement, svc.Output.sinkForAgent("agent-1"))
 	}
 	assert.Equal(t, before, mustGetAgent(t, svc), "the retired preparation must change no replacement row")
-	assert.Len(t, agentStatusChanges(t, writer, "agent-1"), beforeEvents)
+	assert.Len(t, agentOptionGroupChanges(writer, "agent-1"), beforeEvents)
 }
 
 func TestCatalogNestedNoOpPreservesTheLatestSample(t *testing.T) {
@@ -272,7 +296,7 @@ func TestCatalogNestedNoOpPreservesTheLatestSample(t *testing.T) {
 	}))
 	svc.Output.WaitActivityRefreshes()
 	before := mustGetAgent(t, svc)
-	beforeEvents := len(agentStatusChanges(t, writer, "agent-1"))
+	beforeEvents := len(agentOptionGroupChanges(writer, "agent-1"))
 	var callbacks int
 	var mutexesFree bool
 	process.observeNext(func() {
@@ -289,7 +313,7 @@ func TestCatalogNestedNoOpPreservesTheLatestSample(t *testing.T) {
 	assert.True(t, mutexesFree)
 	assert.Equal(t, 1, callbacks)
 	assert.Equal(t, before, mustGetAgent(t, svc), "the nested native A sample must keep the existing A row")
-	assert.Len(t, agentStatusChanges(t, writer, "agent-1"), beforeEvents, "an older B sample must not create a status event after the nested no-op")
+	assert.Len(t, agentOptionGroupChanges(writer, "agent-1"), beforeEvents, "an older B sample must not create a status event after the nested no-op")
 }
 
 func TestCatalogConcurrentSamplesPreserveAdmissionOrder(t *testing.T) {
@@ -301,7 +325,7 @@ func TestCatalogConcurrentSamplesPreserveAdmissionOrder(t *testing.T) {
 		return process
 	})
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
-	before := len(agentStatusChanges(t, writer, "agent-1"))
+	before := len(agentOptionGroupChanges(writer, "agent-1"))
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	resume := sync.OnceFunc(func() { close(release) })
@@ -350,7 +374,7 @@ func TestCatalogConcurrentSamplesPreserveAdmissionOrder(t *testing.T) {
 	row := mustGetAgent(t, svc)
 	assert.Equal(t, fixtureModelA, parseOptions(row.Options)[agent.OptionIDModel])
 	assert.NotContains(t, effortLevels(parseOptionGroups(row.OptionGroups)), "max")
-	changes := agentStatusChanges(t, writer, "agent-1")[before:]
+	changes := agentOptionGroupChanges(writer, "agent-1")[before:]
 	assert.Len(t, changes, 2)
 	for _, change := range changes {
 		assert.Equal(t, fixtureModelA, optionids.CurrentValue(change.GetOptionGroups(), agent.OptionIDModel))
@@ -379,7 +403,7 @@ func TestCatalogFailureLogsReleaseLocksBeforeCallbacks(t *testing.T) {
 			})
 			sink := requireRootOutputSink(t, svc.Output, "agent-1")
 			before := mustGetAgent(t, svc)
-			beforeEvents := len(agentStatusChanges(t, writer, "agent-1"))
+			beforeEvents := len(agentOptionGroupChanges(writer, "agent-1"))
 			live := svc.Agents.LiveOptionGroups("agent-1", before.AgentProvider)
 			require.NotEmpty(t, live)
 			if strings.HasSuffix(test.name, "read") {
@@ -421,6 +445,7 @@ WHEN NEW.id = 'agent-1' BEGIN SELECT RAISE(ABORT, 'catalog write refused'); END`
 				services.BroadcastStatusActive("original-native-session")
 			}}))
 			defer slog.SetDefault(previousLogger)
+			rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 			beforeSamples := process.samples.Load()
 			switch test.name {
 			case "catalog confirmation read":
@@ -446,12 +471,18 @@ WHEN NEW.id = 'agent-1' BEGIN SELECT RAISE(ABORT, 'catalog write refused'); END`
 			assert.True(t, mutexesFree, "the original failure logger must release both service mutexes")
 			assert.Equal(t, 1, callbacks, "the handler must execute the real nested publication")
 			assert.Contains(t, effortLevels(parseOptionGroups(mustGetAgent(t, svc).OptionGroups)), "max")
-			changes := agentStatusChanges(t, writer, "agent-1")[beforeEvents:]
+			changes := agentOptionGroupChanges(writer, "agent-1")[beforeEvents:]
 			assert.Len(t, changes, 1)
-			if assert.NotEmpty(t, changes) {
-				assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, changes[0].GetStatus())
-				assert.Equal(t, "original-native-session", changes[0].GetAgentSessionId())
-			}
+			require.Eventually(t, func() bool {
+				for _, evt := range rec.snapshot() {
+					if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == "agent-1" &&
+						st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE &&
+						st.GetAgentSessionId() == "original-native-session" {
+						return true
+					}
+				}
+				return false
+			}, 5*time.Second, time.Millisecond)
 		})
 	}
 }
@@ -462,7 +493,7 @@ func TestSettingsFailureLogsReleaseLocksBeforeCallbacks(t *testing.T) {
 			svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA)
 			sink := requireRootOutputSink(t, svc.Output, "agent-1")
 			before := mustGetAgent(t, svc)
-			beforeEvents := len(agentStatusChanges(t, writer, "agent-1"))
+			beforeEvents := len(agentOptionGroupChanges(writer, "agent-1"))
 			message := "failed to fetch agent for settings broadcast"
 			if operation == "settings read" {
 				svc.Output.queries = db.New(&failedSessionComparisonStore{DBTX: svc.DB, agentID: "agent-1"})
@@ -505,7 +536,7 @@ WHEN NEW.id = 'agent-1' BEGIN SELECT RAISE(ABORT, 'settings write refused'); END
 				assert.Equal(t, "original-native-session", replacement.currentMessageSessionID())
 			}
 			assert.Equal(t, before, mustGetAgent(t, svc), "the refused settings write must retain every original row field")
-			assert.Len(t, agentStatusChanges(t, writer, "agent-1"), beforeEvents)
+			assert.Len(t, agentOptionGroupChanges(writer, "agent-1"), beforeEvents)
 		})
 	}
 }
@@ -535,7 +566,7 @@ func (store *contendingCatalogOptionsStore) ExecContext(ctx context.Context, que
 func TestSettingsCASExhaustionLogsAfterAdmission(t *testing.T) {
 	svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA)
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
-	beforeEvents := len(agentStatusChanges(t, writer, "agent-1"))
+	beforeEvents := len(agentOptionGroupChanges(writer, "agent-1"))
 	store := &contendingCatalogOptionsStore{DBTX: svc.DB, agentID: "agent-1"}
 	svc.Output.queries = db.New(store)
 	var logs int
@@ -577,7 +608,7 @@ func TestSettingsCASExhaustionLogsAfterAdmission(t *testing.T) {
 	assert.Equal(t, OptionMap{
 		agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: "high", "concurrent_option": "8",
 	}, parseOptions(mustGetAgent(t, svc).Options))
-	assert.Len(t, agentStatusChanges(t, writer, "agent-1"), beforeEvents, "the retired source must not publish after the actual logger replacement")
+	assert.Len(t, agentOptionGroupChanges(writer, "agent-1"), beforeEvents, "the retired source must not publish after the actual logger replacement")
 }
 
 func TestCatalogSourceReplacementDuringProviderSample(t *testing.T) {
@@ -589,7 +620,7 @@ func TestCatalogSourceReplacementDuringProviderSample(t *testing.T) {
 	})
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
 	before := mustGetAgent(t, svc)
-	beforeEvents := len(agentStatusChanges(t, writer, "agent-1"))
+	beforeEvents := len(agentOptionGroupChanges(writer, "agent-1"))
 	var replacement *agentOutputSink
 	var mutexesFree bool
 	process.observeNext(func() {
@@ -606,7 +637,7 @@ func TestCatalogSourceReplacementDuringProviderSample(t *testing.T) {
 		assert.NotSame(t, sink, replacement)
 	}
 	assert.Equal(t, before, mustGetAgent(t, svc), "an obsolete source must change no stored row field")
-	assert.Len(t, agentStatusChanges(t, writer, "agent-1"), beforeEvents,
+	assert.Len(t, agentOptionGroupChanges(writer, "agent-1"), beforeEvents,
 		"an obsolete sample must publish no status after its actual root replacement")
 }
 
@@ -619,7 +650,7 @@ func TestCatalogPreparationUsesTheChangedRow(t *testing.T) {
 	})
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
 	before := mustGetAgent(t, svc)
-	beforeEvents := len(agentStatusChanges(t, writer, "agent-1"))
+	beforeEvents := len(agentOptionGroupChanges(writer, "agent-1"))
 	var mutexesFree bool
 	process.observeNext(func() {
 		mutexesFree = catalogCallbackLocksFree(sink)
@@ -643,7 +674,7 @@ func TestCatalogPreparationUsesTheChangedRow(t *testing.T) {
 	assert.Equal(t, "low", parseOptions(row.Options)[agent.OptionIDEffort])
 	assert.NotContains(t, effortLevels(parseOptionGroups(row.OptionGroups)), "max",
 		"the retained old model sample must not overwrite the changed row's current native catalog")
-	changes := agentStatusChanges(t, writer, "agent-1")[beforeEvents:]
+	changes := agentOptionGroupChanges(writer, "agent-1")[beforeEvents:]
 	require.Len(t, changes, 1)
 	assert.Equal(t, fixtureModelA, optionids.CurrentValue(changes[0].GetOptionGroups(), agent.OptionIDModel))
 	assert.Equal(t, "low", optionids.CurrentValue(changes[0].GetOptionGroups(), agent.OptionIDEffort))

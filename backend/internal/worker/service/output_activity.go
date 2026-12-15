@@ -10,6 +10,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/util/ctxutil"
@@ -161,6 +162,13 @@ type agentActivity struct {
 	// never reach a client.
 	published    leapmuxv1.AgentActivityState
 	hasPublished bool
+
+	// settleSeq, lastSettleCause, and lastSettleToolUses record the latest
+	// published settle edge so AgentStateLevel snapshots carry monotonic settle
+	// metadata across coalesced bursts and reconnects.
+	settleSeq          uint64
+	lastSettleCause    leapmuxv1.AgentSettleCause
+	lastSettleToolUses *int32
 
 	// publishedSeq is the ticket of the freshest refresh this entry acted on --
 	// one that published, one that agreed with what stands, or one that opened a
@@ -653,30 +661,31 @@ func (h *OutputHandler) prepareActivityRemoval(agentID string) *activityRemoval 
 // The caller holds the root mutation lease.
 // True means that this attempt completed or met a retention guard.
 // False requires fresh external preparation before any timer or map mutation.
-func (h *OutputHandler) removeActivityLocked(removal *activityRemoval) bool {
+func (h *OutputHandler) removeActivityLocked(removal *activityRemoval) (bool, activityPublishDecision) {
 	if removal == nil {
-		return true
+		return true, activityPublishDecision{}
 	}
 	activity := removal.activity
 	activity.mu.Lock()
 	current, exists := h.activity.Load(removal.agentID)
 	if !exists || current != activity || activity.controlMutations > 0 {
 		activity.mu.Unlock()
-		return true
+		return true, activityPublishDecision{}
 	}
 	if activity.settlePending && (!removal.deliver || removal.sequence < activity.publishedSeq) {
 		activity.mu.Unlock()
-		return false
+		return false, activityPublishDecision{}
 	}
 	activity.cancelSettleLocked()
 	activity.mu.Unlock()
+	var decision activityPublishDecision
 	if removal.deliver {
-		h.enqueueActivity(activity, removal.agentID, removal.rootAgentID, removal.inputs, removal.sequence, settleImmediate)
+		decision = h.enqueueActivity(activity, removal.agentID, removal.rootAgentID, removal.inputs, removal.sequence, settleImmediate)
 	}
 	activity.mu.Lock()
 	if activity.controlMutations > 0 {
 		activity.mu.Unlock()
-		return true
+		return true, decision
 	}
 	h.noteChildRetired(removal.agentID, removal.rootAgentID)
 	removed := h.activity.CompareAndDelete(removal.agentID, activity)
@@ -684,7 +693,7 @@ func (h *OutputHandler) removeActivityLocked(removal *activityRemoval) bool {
 	if removed {
 		h.removeActivityIndex(removal.agentID, removal.rootAgentID, activity)
 	}
-	return true
+	return true, decision
 }
 
 // ForgetActivity removes an agent's exact activity entry during per-agent cleanup.
@@ -697,11 +706,12 @@ func (h *OutputHandler) ForgetActivity(agentID string) {
 		}
 		mutation := h.transcriptMutationMutex(removal.rootAgentID)
 		mutation.Lock()
-		completed := h.removeActivityLocked(removal)
+		completed, decision := h.removeActivityLocked(removal)
 		mutation.Unlock()
 		if !completed {
 			continue
 		}
+		h.notifyActivityPublished(agentID, decision)
 		h.watcher.DrainAgentEvents(agentID)
 		return
 	}
@@ -1156,25 +1166,84 @@ func (h *OutputHandler) refreshActivityIn(
 	h.finishActivityRefresh(st, agentID, h.enqueueActivity(st, agentID, rootAgentID, in, seq, mode))
 }
 
-func (h *OutputHandler) finishActivityRefresh(st *agentActivity, agentID string, retire bool) {
+// activityPublishDecision carries the post-unlock effects of one enqueueActivity
+// decision so finishActivityRefresh can record Needs Attention and publish
+// AgentStateLevel without holding agentActivity.mu or transcriptMutationMutex.
+type activityPublishDecision struct {
+	published   bool
+	retire      bool
+	isRoot      bool
+	settling    bool
+	state       leapmuxv1.AgentActivityState
+	settleSeq   uint64
+	settleCause leapmuxv1.AgentSettleCause
+	toolUses    *int32
+}
+
+// AgentPublishedActivityMeta returns the latest published activity state and
+// settle metadata for agentID (used to populate AgentStateLevel).
+func (h *OutputHandler) AgentPublishedActivityMeta(agentID, rootAgentID string) (
+	state leapmuxv1.AgentActivityState,
+	settleSeq uint64,
+	lastCause leapmuxv1.AgentSettleCause,
+	lastToolUses *int32,
+) {
+	if v, ok := h.activity.Load(agentID); ok {
+		st := v.(*agentActivity)
+		st.mu.Lock()
+		has := st.hasPublished
+		state = st.published
+		settleSeq = st.settleSeq
+		lastCause = st.lastSettleCause
+		if st.lastSettleToolUses != nil {
+			n := *st.lastSettleToolUses
+			lastToolUses = &n
+		}
+		st.mu.Unlock()
+		if has {
+			return state, settleSeq, lastCause, lastToolUses
+		}
+	}
+	if v, ok := h.settleSeqs.Load(agentID); ok {
+		settleSeq = v.(*atomic.Uint64).Load()
+	}
+	return h.AgentActivitySnapshot(agentID, rootAgentID).State, settleSeq, lastCause, lastToolUses
+}
+
+func (h *OutputHandler) nextSettleSeq(agentID string) uint64 {
+	v, ok := h.settleSeqs.Load(agentID)
+	if !ok {
+		v, _ = h.settleSeqs.LoadOrStore(agentID, &atomic.Uint64{})
+	}
+	return v.(*atomic.Uint64).Add(1)
+}
+
+func (h *OutputHandler) notifyActivityPublished(agentID string, decision activityPublishDecision) {
+	if decision.published && h.onActivityPublished != nil {
+		h.onActivityPublished(agentID, decision)
+	}
+}
+
+func (h *OutputHandler) finishActivityRefresh(st *agentActivity, agentID string, decision activityPublishDecision) {
 	h.watcher.DrainAgentEvents(agentID)
-	if retire {
+	h.notifyActivityPublished(agentID, decision)
+	if decision.retire {
 		h.retireActivity(agentID, st)
 	}
 }
 
 // enqueueActivity records the activity decision without provider reads or watcher delivery.
-func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID string, in activityInputs, seq uint64, mode settleMode) bool {
+func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID string, in activityInputs, seq uint64, mode settleMode) activityPublishDecision {
 	st.mu.Lock()
 	if current, _ := h.activity.Load(agentID); current != st {
 		st.mu.Unlock()
-		return false
+		return activityPublishDecision{}
 	}
 	if st.hasPublished && seq < st.publishedSeq {
 		// This refresh read its rows before the one that already published. Its
 		// answer is older, so it must not overwrite a fresher one.
 		st.mu.Unlock()
-		return false
+		return activityPublishDecision{}
 	}
 	if mode == settleImmediate {
 		// A process boundary supersedes any window in flight: no wake can follow a
@@ -1198,7 +1267,7 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 		// cannot cancel a window a fresher one opened.
 		st.voidHeldSettleLocked()
 		st.mu.Unlock()
-		return false
+		return activityPublishDecision{}
 	}
 	var toolUses *int32
 	var settleCause leapmuxv1.AgentSettleCause
@@ -1213,7 +1282,7 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 		if h.holdSettleLocked(st, agentID, rootAgentID) {
 			st.publishedSeq = seq
 			st.mu.Unlock()
-			return false
+			return activityPublishDecision{}
 		}
 		// Shutdown refused the window. Fall through and publish: the settle has
 		// nowhere else to come from once this process stops.
@@ -1238,10 +1307,27 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 		st.settledToolUses = nil
 		st.acceptedTurnEnd = false
 		st.exitedBeforeSettle = false
+		st.settleSeq = h.nextSettleSeq(agentID)
+		st.lastSettleCause = settleCause
+		if toolUses != nil {
+			n := *toolUses
+			st.lastSettleToolUses = &n
+		} else {
+			st.lastSettleToolUses = nil
+		}
 	}
 	st.published = state
 	st.hasPublished = true
 	st.publishedSeq = seq
+	decision := activityPublishDecision{
+		published:   true,
+		isRoot:      in.childID == "",
+		settling:    settling,
+		state:       state,
+		settleSeq:   st.settleSeq,
+		settleCause: settleCause,
+		toolUses:    toolUses,
+	}
 	// A finished child can retire after its event enters the FIFO.
 	// Read this decision under the mutex that protects its activity fields.
 	// Retirement runs after the drain call and repeats the retention checks.
@@ -1258,19 +1344,15 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 	st.settlePending = false
 	// An activity publication retires no stop attempt. It does not confirm native delivery.
 	// A changed turn publication retires the previous scope in setTurnActive.
-	retire = retire && st.retirableLocked()
-	h.watcher.EnqueueAgentEvent(agentID, &leapmuxv1.AgentEvent{
-		AgentId: agentID,
-		Event: &leapmuxv1.AgentEvent_ActivityChanged{
-			ActivityChanged: &leapmuxv1.AgentActivityChanged{
-				State:       state,
-				NumToolUses: toolUses,
-				SettleCause: settleCause,
-			},
+	decision.retire = retire && st.retirableLocked()
+	h.watcher.EnqueueAgentFact(agentID, semanticevents.AgentFactInput{
+		Activity: &semanticevents.AgentActivityFact{
+			State:     state,
+			ToolCalls: toolUses,
 		},
 	})
 	st.mu.Unlock()
-	return retire
+	return decision
 }
 
 // retirableLocked reports whether the entry retains no outstanding operation.
@@ -1383,9 +1465,9 @@ func (h *OutputHandler) refreshOwnedActivityTree(owner activityTreeOwner, mode s
 			mutation.RUnlock()
 			return
 		}
-		retire := h.enqueueActivity(target.entry, target.id, rootAgentID, inputs, seq, mode)
+		decision := h.enqueueActivity(target.entry, target.id, rootAgentID, inputs, seq, mode)
 		mutation.RUnlock()
-		h.finishActivityRefresh(target.entry, target.id, retire)
+		h.finishActivityRefresh(target.entry, target.id, decision)
 	}
 }
 

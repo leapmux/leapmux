@@ -160,11 +160,11 @@ func TestTileResizeAndSwapOverIPC(t *testing.T) {
 
 	var submittedCount int
 	hub := &recordingHub{
-		workers:      workerRows("worker-A"),
-		materialized: b.st,
-		onSubmitOps: func(_ context.Context) ([]byte, error) {
+		workers: workerRows("worker-A"),
+		layout:  b.st,
+		onExecuteCommands: func(_ context.Context) ([]byte, error) {
 			submittedCount++
-			return proto.Marshal(&leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}})
+			return proto.Marshal(&leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{}}})
 		},
 	}
 	startSpawnIPC(t, hub, nil)
@@ -193,26 +193,26 @@ func TestTileResizeAndSwapOverIPC(t *testing.T) {
 	assert.Equal(t, cli.CodeUsage, selfErr.Code)
 
 	// EFFICIENCY-15: swapping by tile prefixes resolves both tiles from one
-	// GetMaterialized snapshot with zero LocateTile RPCs.
+	// GetLayoutSnapshot with zero LocateTile RPCs.
 	prefixHub := &recordingHub{
-		workers:      workerRows("worker-A"),
-		materialized: b.st,
-		onSubmitOps: func(_ context.Context) ([]byte, error) {
-			return proto.Marshal(&leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}})
+		workers: workerRows("worker-A"),
+		layout:  b.st,
+		onExecuteCommands: func(_ context.Context) ([]byte, error) {
+			return proto.Marshal(&leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{}}})
 		},
 	}
 	startSpawnIPC(t, prefixHub, nil)
 	swappedPrefix := runControl(t, "tile", "swap", tileA[:8], tileB[:8]).Data(t)
 	assert.Equal(t, tileA, swappedPrefix["tile_a"])
 	assert.Equal(t, tileB, swappedPrefix["tile_b"])
-	getMat := 0
+	getSnap := 0
 	for _, proc := range prefixHub.called() {
-		if proc == leapmuxv1connect.UserCRDTGetMaterializedProcedure {
-			getMat++
+		if proc == leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure {
+			getSnap++
 		}
 		assert.NotEqual(t, leapmuxv1connect.WorkspaceServiceLocateTileProcedure, proc)
 	}
-	assert.Equal(t, 1, getMat, "prefix tile swap should bootstrap GetMaterialized once")
+	assert.Equal(t, 1, getSnap, "prefix tile swap should bootstrap GetLayoutSnapshot once")
 }
 
 type dirtyWorktreeWorker struct {
@@ -256,12 +256,11 @@ func TestWorkspaceDeleteDirtyWorktreeGuard(t *testing.T) {
 	b := newStateBuilder().
 		workspace("ws-1", rootID).
 		leafNode(rootID, "", "a0").
-		tab(tabID, rootID, leapmuxv1.TabType_TAB_TYPE_AGENT)
-	b.st.Tabs[tabID].WorkerId = &leapmuxv1.LWWString{Value: "worker-A"}
+		tabOnWorker(tabID, rootID, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
 
 	hub := &recordingHub{
-		workers:      workerRows("worker-A"),
-		materialized: b.st,
+		workers: workerRows("worker-A"),
+		layout:  b.st,
 	}
 	startSpawnIPC(t, hub, &dirtyWorktreeWorker{tabID: tabID, uncommitted: true})
 

@@ -341,6 +341,9 @@ func TestInspectBusyWork_CancelledContextSkipsColdBackgroundTaskDBLoad(t *testin
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	})
+	// Clear any cache entry seeded by AgentStateLevel publication during setup so
+	// InspectBusyWork exercises a genuinely cold bgTaskCache.
+	svc.Output.bgtasks.Delete("agent-cold-bg")
 
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel()

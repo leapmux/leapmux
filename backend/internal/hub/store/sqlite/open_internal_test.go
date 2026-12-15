@@ -46,7 +46,7 @@ func TestMigrateDB(t *testing.T) {
 	require.NoError(t, m.Migrate(context.Background()))
 
 	// Verify tables exist by querying each one.
-	tables := []string{"users", "user_sessions", "user_state", "user_op_batches", "workers", "worker_registration_keys"}
+	tables := []string{"users", "user_sessions", "user_sync_heads", "layout_nodes", "layout_tabs", "workers", "worker_registration_keys"}
 	for _, table := range tables {
 		var count int64
 		err := sqlDB.QueryRow("SELECT count(*) FROM " + table).Scan(&count)

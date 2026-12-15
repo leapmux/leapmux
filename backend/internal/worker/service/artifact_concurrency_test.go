@@ -51,7 +51,7 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 		&leapmuxv1.PublishArtifactRequest{RequestId: "base", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY,
 			Title: "Base", Source: []byte("initial")}, &initial)
 	watch := newTestWriter()
-	registerAgentWatch(svc, watch.ChannelID(), publisher.SourceTabID, leapmuxv1.WatchMode_WATCH_MODE_FULL, watch)
+	registerAgentWatch(svc, watch.ChannelID(), publisher.SourceTabID, watch)
 
 	prepare := func(id string) (preparedArtifactPublication, *providerTurnAdmission) {
 		t.Helper()

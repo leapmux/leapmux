@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushStorageWrites } from '~/lib/browserStorage'
-import { TEST_ACCOUNT } from '~/test-support/crdtBridge'
 import { useTestStorage } from '~/test-support/persistentStorage'
+import { TEST_ACCOUNT } from '~/test-support/testAccount'
 import { relayClaim } from './relayClaim'
 
 // The reload cases below flush the relay mark to disk and re-import the

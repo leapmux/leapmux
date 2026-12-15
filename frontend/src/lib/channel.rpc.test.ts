@@ -13,7 +13,7 @@ import {
   InnerRpcResponseSchema,
 } from '~/generated/proto/leapmux/v1/channel_pb'
 import { StatFileRequestSchema, StatFileResponseSchema, WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
-import { WatchEventsRequestSchema, WatchEventsResponseSchema, WatchMode, WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
+import { WatchEventsRequestSchema, WatchEventsResponseSchema, WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
 import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
@@ -511,7 +511,7 @@ describe('ChannelManager stream', () => {
     h.mgr.stream(channelId, WorkerWatchService.method.watchEvents, {
       updateId: 17n,
       agents: [
-        { agentId: 'agent-1', mode: WatchMode.FULL, replayId: (1n << 64n) - 1n },
+        { agentId: 'agent-1', replayId: (1n << 64n) - 1n },
       ],
     })
 
@@ -519,7 +519,7 @@ describe('ChannelManager stream', () => {
     expect(request.method).toBe('/leapmux.v1.WorkerWatchService/WatchEvents')
     const decoded = fromBinary(WatchEventsRequestSchema, request.payload)
     expect(decoded.updateId).toBe(17n)
-    expect(decoded.agents[0]).toMatchObject({ agentId: 'agent-1', mode: WatchMode.FULL, replayId: (1n << 64n) - 1n })
+    expect(decoded.agents[0]).toMatchObject({ agentId: 'agent-1', replayId: (1n << 64n) - 1n })
   })
 
   it('encodes an empty request as an empty payload', async () => {

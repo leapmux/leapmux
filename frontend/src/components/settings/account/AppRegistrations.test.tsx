@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppClientType, AppVisibility } from '~/generated/proto/leapmux/v1/app_pb'
 import { Scope } from '~/generated/proto/leapmux/v1/scope_pb'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { AppRegistrations } from './AppRegistrations'
 
 const mockList = vi.fn()
@@ -30,6 +33,7 @@ const authState = vi.hoisted(() => ({ admin: false }))
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({
     user: () => ({ id: 'u1', username: 'tester', isAdmin: authState.admin }),
+    storageAccount: () => storageAccountFor(TEST_HUB, 'u1'),
   }),
 }))
 
@@ -641,6 +645,42 @@ describe('accountAppRegistrations', () => {
       render(() => <AppRegistrations variant="hub-wide" />)
       expect(await screen.findByText(/No hub-wide app registrations/)).toBeInTheDocument()
     })
+  })
+
+  afterEach(() => {
+    clearAccountStateBusForTest()
+  })
+
+  it('refetches app registrations on AccountStateDomain.APPS while mounted and stops after unmount', async () => {
+    const accountKey = storageAccountFor(TEST_HUB, 'u1')
+    const { unmount } = render(() => <AppRegistrations />)
+    expect(await screen.findByText('My integration')).toBeInTheDocument()
+    mockList.mockClear()
+
+    // Unrelated account or domain must not trigger a refetch.
+    emitAccountStateChanged({
+      accountKey: storageAccountFor(TEST_HUB, 'u2'),
+      domain: AccountStateDomain.APPS,
+    })
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.CREDENTIALS })
+    expect(mockList).not.toHaveBeenCalled()
+
+    // Matching APPS event refetches and updates modified rows in place.
+    mockList.mockResolvedValueOnce({
+      apps: [
+        { ...app, clientName: 'Renamed remotely' },
+      ],
+      page: { nextCursor: '' },
+      openRegistrationEnabled: false,
+    })
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.APPS })
+    expect(await screen.findByText('Renamed remotely')).toBeInTheDocument()
+    expect(mockList).toHaveBeenCalledTimes(1)
+
+    // After unmount, further APPS events must not refetch.
+    unmount()
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.APPS })
+    expect(mockList).toHaveBeenCalledTimes(1)
   })
 })
 

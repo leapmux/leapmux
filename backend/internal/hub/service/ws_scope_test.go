@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,7 +12,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/peer"
 	"github.com/leapmux/leapmux/internal/hub/store"
@@ -67,7 +65,7 @@ func newWSScopeEnv(t *testing.T, soloUser *auth.UserInfo) wsScopeEnv {
 	return wsScopeEnv{
 		channel: NewChannelRelayHandler(st, hubtestutil.TestSecretHasher(), newTestRegistry(), nil, wsScopeAuthContexts(t, st, soloUser), soloUser,
 			insecureCookies, sendq.NewMaxBytesPoolForTest()).WithTokenValidator(tv),
-		userEvents: NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), unreachableCRDTRegistry(), wsScopeAuthContexts(t, st, soloUser), soloUser,
+		userEvents: NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), nil, nil, wsScopeAuthContexts(t, st, soloUser), soloUser,
 			insecureCookies, sendq.NewMaxBytesPoolForTest()).WithTokenValidator(tv),
 		store:     st,
 		validator: tv,
@@ -90,18 +88,6 @@ func wsScopeAuthContexts(t *testing.T, st store.Store, soloUser *auth.UserInfo) 
 	_, registry := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{SessionHasher: hubtestutil.TestSecretHasher(), Store: st, SoloUser: soloUser})
 	t.Cleanup(registry.Stop)
 	return registry
-}
-
-// unreachableCRDTRegistry is a registry whose factory always fails.
-//
-// /ws/userevents reaches it one step PAST the scope rung, so a nil one turns
-// an admitted request into a nil dereference rather than a status. Its answer
-// is asserted as 500, which proves the request passed authentication and
-// scope enforcement before the registry refused to build a document.
-func unreachableCRDTRegistry() *crdt.Registry {
-	return crdt.NewRegistry(func(context.Context, userid.UserID) (*crdt.Manager, error) {
-		return nil, errors.New("this test never builds a document")
-	}, nil)
 }
 
 // serveWithBearer runs one request against one handler and reports the status.
@@ -145,12 +131,6 @@ func TestWebSocketEndpointsRefuseACredentialWithoutTheirScope(t *testing.T) {
 	env := newWSScopeEnv(t, nil)
 	workspaceOnly := mintScopedAPIToken(t, env.store, env.validator, "workspace:read")
 	workerOnly := mintScopedAPIToken(t, env.store, env.validator, "worker:read")
-	var registryOwners []userid.UserID
-	env.userEvents.registry = crdt.NewRegistry(func(_ context.Context, owner userid.UserID) (*crdt.Manager, error) {
-		registryOwners = append(registryOwners, owner)
-		return nil, errors.New("this test never builds a document")
-	}, nil)
-	defer env.userEvents.registry.Shutdown(0)
 
 	t.Run("channel refuses a grant without worker:read", func(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden,
@@ -164,16 +144,12 @@ func TestWebSocketEndpointsRefuseACredentialWithoutTheirScope(t *testing.T) {
 	t.Run("user events refuses a grant without workspace:read", func(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden,
 			serveWithBearer(t, env.userEvents, "/ws/userevents", workerOnly),
-			"the stream IS the account's layout document; worker:read is not that permission")
-		assert.Empty(t, registryOwners)
+			"default /ws/userevents requires workspace:read; worker:read alone is not enough")
 	})
 	t.Run("user events admits workspace:read", func(t *testing.T) {
-		user, err := env.validator.ValidateBearer(t.Context(), workspaceOnly)
-		require.NoError(t, err)
-		assert.Equal(t, http.StatusInternalServerError,
-			serveWithBearer(t, env.userEvents, "/ws/userevents", workspaceOnly))
-		assert.Equal(t, []userid.UserID{user.ID}, registryOwners,
-			"admission must reach this user's registry rather than fail during authentication")
+		assert.Equal(t, http.StatusUpgradeRequired,
+			serveWithBearer(t, env.userEvents, "/ws/userevents", workspaceOnly),
+			"admission must pass auth and scope enforcement to reach the WebSocket upgrade")
 	})
 }
 

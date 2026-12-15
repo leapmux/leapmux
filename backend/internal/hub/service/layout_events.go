@@ -9,7 +9,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/seqcursor"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -30,67 +30,21 @@ func (s *WorkspaceService) ReadLayoutEvents(ctx context.Context, req *leapmuxv1.
 	if !ok {
 		return nil, invalidLayoutCursor()
 	}
-	resp, _, err := readLayoutEventPageWithDrain(ctx, s.store.LayoutEvents(), s.registry, user.ID, workspaceID, cursor, after)
-	return resp, err
+	page, err := readLayoutEventPage(ctx, s.store.LayoutEvents(), user.ID, workspaceID, cursor, after)
+	return page.response, err
 }
 
 type layoutEventPageResult struct {
-	response              *leapmuxv1.ReadLayoutEventsResponse
-	ownerLifecyclePending bool
-	workspaceLive         bool
+	response      *leapmuxv1.ReadLayoutEventsResponse
+	workspaceLive bool
 }
 
 func (r layoutEventPageResult) caughtUp(workspaceID string) bool {
 	return r.response != nil &&
 		r.response.GetGap() == nil &&
 		r.response.GetEnd() == nil &&
-		!r.ownerLifecyclePending &&
 		r.response.GetScannedSequence() >= r.response.GetHighWaterSequence() &&
 		(workspaceID == "" || r.workspaceLive)
-}
-
-func readLayoutEventPageWithDrain(
-	ctx context.Context,
-	events store.LayoutEventStore,
-	registry *crdt.Registry,
-	owner userid.UserID,
-	workspaceID string,
-	cursor []byte,
-	after int64,
-) (*leapmuxv1.ReadLayoutEventsResponse, bool, error) {
-	page, err := readLayoutEventPage(ctx, events, owner, workspaceID, cursor, after)
-	if err != nil || page.response.GetEnd() != nil {
-		return page.response, false, err
-	}
-	progress := page.response.GetGap() != nil || page.response.GetScannedSequence() > after
-	if registry == nil || !page.ownerLifecyclePending {
-		return page.response, page.caughtUp(workspaceID), nil
-	}
-	drained := registry.StartLifecycleDrain(owner.String())
-	// Committed pages can return while lifecycle recovery runs. A busy account
-	// must still recover pending lifecycle mutations.
-	if progress {
-		return page.response, false, nil
-	}
-	select {
-	case <-drained.Done():
-	case <-ctx.Done():
-		return nil, false, ctx.Err()
-	}
-	lifecycleErr := drained.Err()
-	// A failed outbox entry cannot hide an already committed page. Read again
-	// because the drain can commit before it reports a fault.
-	page, err = readLayoutEventPage(ctx, events, owner, workspaceID, cursor, after)
-	if err != nil || page.response.GetEnd() != nil {
-		return page.response, false, err
-	}
-	if page.response.GetGap() != nil || page.response.GetScannedSequence() > after {
-		return page.response, page.caughtUp(workspaceID), nil
-	}
-	if lifecycleErr != nil {
-		return nil, false, wrappedConnectError(connect.CodeUnavailable, lifecycleErr)
-	}
-	return page.response, page.caughtUp(workspaceID), nil
 }
 
 func readInitialLayoutCursor(ctx context.Context, st store.Store, user *auth.UserInfo, workspaceID string) (*leapmuxv1.ReadLayoutEventsResponse, error) {
@@ -102,7 +56,7 @@ func readInitialLayoutCursor(ctx context.Context, st store.Store, user *auth.Use
 	events := st.LayoutEvents()
 	state, err := events.ReadHead(ctx, user.ID, workspaceID)
 	if errors.Is(err, store.ErrNotFound) {
-		if err := ensureLayoutEventHead(ctx, events, user.ID); err != nil {
+		if err := layout.EnsureLayoutEventHead(ctx, events, user.ID); err != nil {
 			return nil, wrappedConnectError(connect.CodeUnavailable, err)
 		}
 		state, err = events.ReadHead(ctx, user.ID, workspaceID)
@@ -137,12 +91,11 @@ func readLayoutEventPage(ctx context.Context, events store.LayoutEventStore, own
 	if final := page.WorkspaceFinalSequence; final != nil && after == *final {
 		response.End = &leapmuxv1.LayoutEventEnd{FinalSequence: *final}
 		return layoutEventPageResult{
-			response:              response,
-			ownerLifecyclePending: page.OwnerLifecyclePending,
-			workspaceLive:         page.WorkspaceLive,
+			response:      response,
+			workspaceLive: page.WorkspaceLive,
 		}, nil
 	}
-	if after == head.HighSequence && workspaceID != "" && !page.WorkspaceLive && !page.OwnerLifecyclePending {
+	if after == head.HighSequence && workspaceID != "" && !page.WorkspaceLive {
 		return layoutEventPageResult{}, connect.NewError(connect.CodeFailedPrecondition, "the Hub cannot establish the final layout position for the deleted workspace")
 	}
 	if after < head.FloorSequence {
@@ -151,9 +104,8 @@ func readLayoutEventPage(ctx context.Context, events store.LayoutEventStore, own
 			ResumeAfterSequence: resume, Cursor: signer.Sign(resume),
 		}
 		return layoutEventPageResult{
-			response:              response,
-			ownerLifecyclePending: page.OwnerLifecyclePending,
-			workspaceLive:         page.WorkspaceLive,
+			response:      response,
+			workspaceLive: page.WorkspaceLive,
 		}, nil
 	}
 	for _, row := range page.Rows {
@@ -182,9 +134,8 @@ func readLayoutEventPage(ctx context.Context, events store.LayoutEventStore, own
 		response.ScannedCursor = signer.Sign(response.ScannedSequence)
 	}
 	return layoutEventPageResult{
-		response:              response,
-		ownerLifecyclePending: page.OwnerLifecyclePending,
-		workspaceLive:         page.WorkspaceLive,
+		response:      response,
+		workspaceLive: page.WorkspaceLive,
 	}, nil
 }
 

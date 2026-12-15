@@ -2,7 +2,8 @@
 import type { ComponentProps } from 'solid-js'
 import type { Mock } from 'vitest'
 import type { AppShellDialogStates } from './AppShellDialogs'
-import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutState } from '~/lib/layout'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -14,16 +15,15 @@ import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { useTabOperations } from '~/components/shell/useTabOperations'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCheckoutDiscovery, InspectTabsCloseResponseSchema, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
+import { LayoutCommandCommittedSchema, LayoutStateSnapshotSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
-import { tombstoneTab } from '~/lib/crdt/ops'
+import { getLayoutBridge } from '~/lib/layout'
 import { createChatStore } from '~/stores/chat.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { emitAddTab } from '~/stores/tabOps'
 import { deferred } from '~/test-support/async'
-import { installTestBridge } from '~/test-support/crdtBridge'
 import { makeInspectResp } from '~/test-support/gitBranchFixtures'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { AppShellDialogs } from './AppShellDialogs'
@@ -36,8 +36,67 @@ import { AppShellDialogs } from './AppShellDialogs'
 const CHECKOUT = '/reviewed'
 const TAB_ID = 'agent-a'
 
-const mockGetMaterialized = vi.fn(() => Promise.resolve({
-  state: getCRDTBridge()?.speculativeState(),
+function snapshotFromLayoutState(state: LayoutState | null | undefined) {
+  if (!state)
+    return undefined
+  return create(LayoutStateSnapshotSchema, {
+    userId: state.userId,
+    rev: state.rev,
+    workspaces: Object.values(state.workspaces).map(ws => ({
+      workspaceId: ws.workspaceId,
+      rootNodeId: ws.rootNodeId,
+      pins: (ws.pins ?? []).map(p => ({ pinId: p.pinId, workerId: p.workerId })),
+    })),
+    nodes: Object.values(state.nodes).map(n => ({
+      nodeId: n.nodeId,
+      workspaceId: n.workspaceId,
+      kind: n.kind,
+      parentId: n.parentId,
+      position: n.position,
+      direction: n.direction ?? 0,
+      ratios: [...n.ratios],
+      gridRows: n.gridRows,
+      gridCols: n.gridCols,
+      rowRatios: [...n.rowRatios],
+      colRatios: [...n.colRatios],
+    })),
+    floatingWindows: Object.values(state.floatingWindows).map(fw => ({
+      windowId: fw.windowId,
+      workspaceId: fw.workspaceId,
+      rootNodeId: fw.rootNodeId,
+      x: fw.x,
+      y: fw.y,
+      width: fw.width,
+      height: fw.height,
+      opacity: fw.opacity,
+    })),
+    tabs: Object.values(state.tabs).map(t => ({
+      tab: { tabType: t.tabType, tabId: t.tabId },
+      workspaceId: t.workspaceId,
+      tileId: t.tileId,
+      workerId: t.workerId,
+      position: t.position,
+      parentTabId: t.parentTabId,
+      parentRev: t.parentRev,
+      nativeRootAgentId: t.nativeRootAgentId,
+      ...(t.displayMode !== undefined
+        ? { displayMode: t.displayMode }
+        : {}),
+      ...(t.fileViewMode !== undefined
+        ? { fileViewMode: t.fileViewMode }
+        : {}),
+      ...(t.fileDiffBase !== undefined
+        ? { fileDiffBase: t.fileDiffBase }
+        : {}),
+      ...(t.artifactViewMode !== undefined
+        ? { artifactViewMode: t.artifactViewMode }
+        : {}),
+    })),
+  })
+}
+
+const mockGetLayoutSnapshot = vi.fn(() => Promise.resolve({
+  snapshot: snapshotFromLayoutState(getLayoutBridge()?.speculativeState()),
 }))
 const mockGetWorker = vi.fn()
 const mockInspectTabsClose = vi.fn()
@@ -45,8 +104,8 @@ const mockInspectWorktreeRemoval = vi.fn()
 const mockRemoveReviewedWorktree = vi.fn()
 
 vi.mock('~/api/clients', () => ({
-  userCRDTClient: {
-    getMaterialized: () => mockGetMaterialized(),
+  layoutClient: {
+    getLayoutSnapshot: () => mockGetLayoutSnapshot(),
   },
   workerClient: {
     getWorker: (...args: unknown[]) => mockGetWorker(...args),
@@ -142,23 +201,19 @@ function answerLiveTabs() {
  * return the lever that opens the worktree dialog on a review of that tab.
  */
 function mountReviewedDialog() {
-  const harness = installTestBridge({ rootTileId: 'tile-1' })
+  const harness = installTestLayoutBridge({ rootTileId: 'tile-1' })
   const publisher = createCanonicalTabPublisher(harness)
   const stores = createTestTabStores('ws-test')
   const { view, metadata, selection, layoutStore } = stores
   const chatStore = createChatStore()
   layoutStore.setFocusedTile('tile-1')
-  emitAddTab({
-    type: TabType.AGENT,
-    id: TAB_ID,
-    tileId: 'tile-1',
-    position: 'a',
-    workerId: 'w-1',
-  })
-  publisher.publish(TabType.AGENT, TAB_ID, { workerId: 'w-1' })
+  publisher.publish(TabType.AGENT, TAB_ID, { workerId: 'w-1', tileId: 'tile-1', position: 'a' })
 
-  const commit = vi.fn(async (_batch: OpBatch) => ({ kind: 'committed' as const }))
-  getCRDTBridge()!.commit = commit
+  const commit = vi.fn(async (_cmd: LayoutCommand) => ({
+    kind: 'committed' as const,
+    value: create(LayoutCommandCommittedSchema, {}),
+  }))
+  harness.onCommit = commit
   const handleAgentClose = vi.fn(async () => create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }))
   const context = () => ({
     workerId: 'w-1',
@@ -274,15 +329,18 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
     try {
       const { publisher } = mounted
       publisher.publish(TabType.AGENT, 'unplaced', { workerId: 'w-1', nativeRootAgentId: TAB_ID, tileId: 'absent' })
-      mounted.commit.mockImplementationOnce(async (batch) => {
-        expect(batch.ops.flatMap(({ body }) => body.case === 'tombstoneTab'
-          ? [body.value.tab?.tabId]
-          : [])).toEqual([TAB_ID, 'unplaced'])
-        // A peer can close this native view before the Hub acknowledges the batch.
-        publisher.deliver([
-          tombstoneTab(publisher.context, TabType.AGENT, 'unplaced'),
-        ])
-        return { kind: 'committed' as const }
+      mounted.commit.mockImplementationOnce(async (cmd) => {
+        expect(cmd.kind.case).toBe('closeTabs')
+        const tabIds = cmd.kind.case === 'closeTabs'
+          ? cmd.kind.value.tabs.map(t => t.tabId)
+          : []
+        expect(tabIds).toEqual([TAB_ID, 'unplaced'])
+        // A peer can close this native view before the Hub acknowledges the command.
+        publisher.remove('unplaced')
+        return {
+          kind: 'committed' as const,
+          value: create(LayoutCommandCommittedSchema, {}),
+        }
       })
       mounted.open()
       await confirmDelete()

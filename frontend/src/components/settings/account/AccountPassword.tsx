@@ -1,12 +1,15 @@
 import type { Component } from 'solid-js'
-import { createSignal, Show } from 'solid-js'
+import { createSignal, onCleanup, Show } from 'solid-js'
 import { userClient } from '~/api/clients'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
 import { passwordCanSubmit, PasswordFields } from '~/components/common/PasswordFields'
 import { StatusLine } from '~/components/common/StatusLine'
 import { useAuth } from '~/context/AuthContext'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountId } from '~/lib/browserStorage'
 import { elevationPrompting } from '~/lib/elevationPrompt'
+import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { isSoloMode, loadSystemInfo } from '~/lib/systemInfo'
 import * as styles from './accountFields.css'
 import { createAccountAction } from './createAccountAction'
@@ -40,6 +43,15 @@ export const AccountPassword: Component = () => {
    * never held one reads false -- see User.password_set in auth.proto.
    */
   const passwordSet = () => auth.user()?.passwordSet === true
+
+  onCleanup(subscribeAccountStateChanged([AccountStateDomain.CREDENTIALS], (event) => {
+    const accountKey = auth.storageAccount?.() ?? storageAccountId()
+    if (!accountKey || event.accountKey !== accountKey)
+      return
+    void (auth.refreshProfile ?? auth.refreshUser)?.()
+    if (isSoloMode())
+      void loadSystemInfo(true).catch(() => {})
+  }))
 
   const change = async () => {
     // Silently, and not through `reject`: the button is already disabled for

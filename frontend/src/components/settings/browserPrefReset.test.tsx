@@ -50,10 +50,15 @@ afterEach(() => {
 describe('browserPrefReset', () => {
   it('returns every browser override to its sentinel default through the real context', () => {
     const ctx = captureContext()
-    // One override per sentinel shape, plus a singleton-key override.
+    // One override per sentinel shape, plus dual habit toggles and a singleton-key override.
     ctx.get().dual.theme.setBrowser({ name: 'nord', mode: 'dark' }) // nullable
-    ctx.get().setExpandAgentThoughts(false) // default-on opt-out
-    ctx.get().setShowHiddenMessages(true) // default-off opt-in
+    ctx.get().dual.expandAgentThoughts.setBrowser(false) // nullable dual toggle
+    ctx.get().dual.showHiddenMessages.setBrowser(true) // nullable dual toggle
+    ctx.get().dual.steerOnSend.setBrowser(false) // nullable dual toggle
+    ctx.get().dual.showComposerStatusBar.setBrowser(false) // nullable dual toggle
+    ctx.get().dual.directoryPickerShowHidden.setBrowser(false) // nullable dual toggle
+    ctx.get().setRevealAfterDownload(false) // default-on opt-out (browser-only)
+    ctx.get().setDesktopNotifications(true) // default-off opt-in (browser-only)
     ctx.get().setPreferredExternalAppId('zed') // nullable, own key
     // A Desktop override too. These rows are hidden outside the desktop app,
     // but "Reset overrides" clears them all the same -- the reset walks the
@@ -63,6 +68,9 @@ describe('browserPrefReset', () => {
     ctx.get().dual.trayOnClose.setBrowser('quit')
     expect(loadBrowserPrefs().theme).toEqual({ name: 'nord', mode: 'dark' })
     expect(loadBrowserPrefs().trayOnClose).toBe('quit')
+    expect(loadBrowserPrefs().directoryPickerShowHidden).toBe(false)
+    expect(loadBrowserPrefs().revealAfterDownload).toBe(false)
+    expect(loadBrowserPrefs().desktopNotifications).toBe(true)
 
     for (const action of buildBrowserReset(ctx.get()))
       action.reset()
@@ -72,6 +80,11 @@ describe('browserPrefReset', () => {
     expect('theme' in loadBrowserPrefs()).toBe(false)
     expect('expandAgentThoughts' in loadBrowserPrefs()).toBe(false)
     expect('showHiddenMessages' in loadBrowserPrefs()).toBe(false)
+    expect('steerOnSend' in loadBrowserPrefs()).toBe(false)
+    expect('showComposerStatusBar' in loadBrowserPrefs()).toBe(false)
+    expect('directoryPickerShowHidden' in loadBrowserPrefs()).toBe(false)
+    expect('revealAfterDownload' in loadBrowserPrefs()).toBe(false)
+    expect('desktopNotifications' in loadBrowserPrefs()).toBe(false)
     expect('trayEnabled' in loadBrowserPrefs()).toBe(false)
     expect('trayOnClose' in loadBrowserPrefs()).toBe(false)
     expect(localStorageGet<string>(KEY_PREFERRED_EXTERNAL_APP)).toBeUndefined()
@@ -80,6 +93,11 @@ describe('browserPrefReset', () => {
     expect(ctx.get().theme()).toEqual({ name: 'default', mode: 'system' })
     expect(ctx.get().expandAgentThoughts()).toBe(true)
     expect(ctx.get().showHiddenMessages()).toBe(false)
+    expect(ctx.get().steerOnSend()).toBe(true)
+    expect(ctx.get().showComposerStatusBar()).toBe(true)
+    expect(ctx.get().directoryPickerShowHidden()).toBe(true)
+    expect(ctx.get().revealAfterDownload()).toBe(true)
+    expect(ctx.get().desktopNotifications()).toBe(false)
     expect(ctx.get().preferredExternalAppId()).toBeUndefined()
     expect(ctx.get().trayEnabled()).toBe(false)
     expect(ctx.get().trayOnClose()).toBe('tray')

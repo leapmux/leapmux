@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WS_USER_EVENTS_ROUTE } from '../../../src/generated/contracts/wire'
-import { WatchUserEventSchema } from '../../../src/generated/proto/leapmux/v1/user_ops_pb'
+import { WatchUserEventSchema } from '../../../src/generated/proto/leapmux/v1/user_sync_pb'
 import { frameBytes } from '../../../src/lib/channelFraming'
 import { startWaitLimitForTests } from './testDeadline'
 import { applyUserEvent, decodeUserEventsFrame, waitForActiveClient, waitForSubscriberClientId, watchUserEvents } from './userEventsWatch'
@@ -16,20 +16,23 @@ function frame(event: MessageInitShape<typeof WatchUserEventSchema>): Buffer {
   return Buffer.from(frameBytes(toBinary(WatchUserEventSchema, create(WatchUserEventSchema, event))))
 }
 
-const INITIAL = {
+const BOOTSTRAP = {
   event: {
-    case: 'initial',
+    case: 'bootstrap',
     value: { subscriberClientId: 'session:a' },
   },
 } as const
-const DELTA = {
+const BOOTSTRAP_B = {
   event: {
-    case: 'delta',
+    case: 'bootstrap',
     value: { subscriberClientId: 'session:b' },
   },
 } as const
 const WORKERS_CHANGED = {
-  event: { case: 'workersChanged', value: {} },
+  event: {
+    case: 'delta',
+    value: { rev: 2n, workers: {} },
+  },
 } as const
 
 function presence(workspaceId: string, activeClientId: string) {
@@ -64,12 +67,12 @@ describe('decodeUserEventsFrame', () => {
   })
 
   it('decodes a frame that is a view into a larger buffer', () => {
-    const framed = frame(INITIAL)
+    const framed = frame(BOOTSTRAP)
     const larger = Buffer.concat([
       Buffer.from([9, 9, 9]),
       framed,
     ])
-    expect(decodeUserEventsFrame(larger.subarray(3))?.event.case).toBe('initial')
+    expect(decodeUserEventsFrame(larger.subarray(3))?.event.case).toBe('bootstrap')
   })
 
   it.each([
@@ -92,19 +95,19 @@ describe('decodeUserEventsFrame', () => {
 })
 
 describe('applyUserEvent', () => {
-  it('takes the identity from the first frame of a fresh or a resumed stream', () => {
+  it('takes the identity from the bootstrap frame', () => {
     const state = emptyState()
-    applyUserEvent(state, create(WatchUserEventSchema, INITIAL))
+    applyUserEvent(state, create(WatchUserEventSchema, BOOTSTRAP))
     expect(state.subscriberClientId).toBe('session:a')
-    applyUserEvent(state, create(WatchUserEventSchema, DELTA))
+    applyUserEvent(state, create(WatchUserEventSchema, BOOTSTRAP_B))
     expect(state.subscriberClientId).toBe('session:b')
   })
 
-  it('keeps the identity when a first frame names none', () => {
+  it('keeps the identity when a bootstrap frame names none', () => {
     const state = emptyState()
-    applyUserEvent(state, create(WatchUserEventSchema, INITIAL))
+    applyUserEvent(state, create(WatchUserEventSchema, BOOTSTRAP))
     applyUserEvent(state, create(WatchUserEventSchema, {
-      event: { case: 'initial', value: {} },
+      event: { case: 'bootstrap', value: {} },
     }))
     expect(state.subscriberClientId).toBe('session:a')
   })
@@ -124,7 +127,7 @@ describe('applyUserEvent', () => {
     ]))
   })
 
-  it('counts each workersChanged event', () => {
+  it('counts each workers delta event', () => {
     const state = emptyState()
     applyUserEvent(state, create(WatchUserEventSchema, WORKERS_CHANGED))
     applyUserEvent(state, create(WatchUserEventSchema, WORKERS_CHANGED))
@@ -136,8 +139,8 @@ describe('applyUserEvent', () => {
     const state = emptyState()
     applyUserEvent(state, create(WatchUserEventSchema, {
       event: {
-        case: 'renamed',
-        value: { workspaceId: 'ws-1' },
+        case: 'delta',
+        value: { rev: 2n },
       },
     }))
     expect(state).toEqual(emptyState())
@@ -177,12 +180,12 @@ describe('watchUserEvents', () => {
     const { page, openSocket } = fakePage()
     const watch = watchUserEvents(page)
     const channel = openSocket('/ws/channel')
-    channel(frame(INITIAL))
+    channel(frame(BOOTSTRAP))
     channel(frame(WORKERS_CHANGED))
     expect(watch.subscriberClientId()).toBe('')
     expect(watch.workersChangedCount()).toBe(0)
     const events = openSocket(WS_USER_EVENTS_ROUTE)
-    events(frame(INITIAL))
+    events(frame(BOOTSTRAP))
     events('a text frame')
     events(frame(presence('ws-1', 'session:a')))
     events(frame(WORKERS_CHANGED))
@@ -196,7 +199,7 @@ describe('watchUserEvents', () => {
     const { page, mainFrame, emitter, openSocket, requestDocument } = fakePage()
     const watch = watchUserEvents(page)
     const events = openSocket(WS_USER_EVENTS_ROUTE)
-    events(frame(INITIAL))
+    events(frame(BOOTSTRAP))
     events(frame(presence('ws-1', 'session:a')))
     events(frame(WORKERS_CHANGED))
     const childFrame = {}
@@ -216,7 +219,7 @@ describe('watchUserEvents', () => {
     const { page, mainFrame, emitter, openSocket, requestDocument } = fakePage()
     const watch = watchUserEvents(page)
     const events = openSocket(WS_USER_EVENTS_ROUTE)
-    events(frame(INITIAL))
+    events(frame(BOOTSTRAP))
     events(frame(presence('ws-1', 'session:a')))
     emitter.emit('framenavigated', mainFrame)
     expect(watch.subscriberClientId()).toBe('session:a')

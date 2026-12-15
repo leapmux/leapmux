@@ -1055,7 +1055,7 @@ func newArtifactCloseViewCommand() *cobra.Command {
 			configurePeer(peer, inv)
 			ctx, cancel := rpcDeadline(inv.Context)
 			defer cancel()
-			client := leapmuxv1connect.NewUserCRDTClient(peer.ConnectClient())
+			client := leapmuxv1connect.NewLayoutServiceClient(peer.ConnectClient())
 			_, err = client.CloseArtifactViewer(ctx, &leapmuxv1.CloseArtifactViewerRequest{WorkerId: worker, TabId: tab})
 			return nil, withHubVersion(ctx, peer, err)
 		},

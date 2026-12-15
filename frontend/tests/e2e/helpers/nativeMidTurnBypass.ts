@@ -3,7 +3,8 @@ import type { NativePermissionOperationPlan } from './nativePermission'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { expect } from '@playwright/test'
 import { ControlResponseState } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import { watchAgentEvents } from './agentEventWatch'
+import { WorkerStateDomain } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
+import { watchWorkerPrivateEvents } from './agentEventWatch'
 import { createNativePermissionFileWrite } from './nativePermission'
 import { currentNativeAgent, nativeTextStep } from './nativeScenario'
 import { uniqueMarker } from './shellArguments'
@@ -27,13 +28,25 @@ export async function exerciseMidTurnBypass(
     createWrite(1),
   ])
   const owner = await currentNativeAgent(context)
-  const requests = await watchAgentEvents<MidTurnEvent>(context.leapmuxServer, owner.id, {
+  const requests = await watchWorkerPrivateEvents<MidTurnEvent>(context.leapmuxServer, {
     label: 'mid-turn Bypass requests',
+    domains: [WorkerStateDomain.AGENTS, WorkerStateDomain.CONTROLS],
+    agentIds: [owner.id],
     select: (event) => {
-      if (event.event.case === 'controlRequest' && event.event.value.responseState === ControlResponseState.READY)
-        return { kind: 'request', request: event.event.value }
-      if (event.event.case === 'turnEnd' && !event.replay)
-        return { kind: 'turnEnd' }
+      if (event.payload.case === 'stateUpdate'
+        && event.payload.value.update.case === 'agentControls'
+        && event.payload.value.update.value.agentId === owner.id) {
+        return event.payload.value.update.value.requests
+          .filter(request => request.responseState === ControlResponseState.READY)
+          .map(request => ({ kind: 'request' as const, request }))
+      }
+      if (event.payload.case === 'command'
+        && event.payload.value.command.case === 'agentTurnEnd'
+        && event.payload.value.command.value.agentId === owner.id) {
+        return [
+          { kind: 'turnEnd' as const },
+        ]
+      }
       return undefined
     },
   })

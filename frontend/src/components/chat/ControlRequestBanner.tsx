@@ -7,18 +7,20 @@ import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Square from 'lucide-solid/icons/square'
 import { Match, onCleanup, Show, Switch } from 'solid-js'
+import { workerAgent } from '~/api/workerRpc'
 import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
 import { ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import { uint8ArrayToBase64 } from '~/lib/base64'
 import { prettifyJson } from '~/lib/jsonFormat'
+import { getTabInstanceId } from '~/lib/sync/clientId'
 import * as styles from './ControlRequestBanner.css'
 import { AskUserQuestionActions, AskUserQuestionContent } from './controls/AskUserQuestionControl'
 import { actionButtonClass, ControlActionRow } from './controls/ControlActionRow'
 import { cancelQuestionDecision, questionDecision } from './controls/controlDecision'
 import { invokeControlAction } from './controls/controlResponseError'
-import { canAnswerControlRequest, controlPayloadFaultNotice, controlResponseStateNotice } from './controls/controlResponseState'
+import { canAnswerControlRequest, controlPayloadFaultNotice, controlResponseNotice, isPeerAnsweringControlRequest } from './controls/controlResponseState'
 import { DialogRequestActions, DialogRequestContent } from './controls/DialogRequestControl'
 import { ElicitationActions, ElicitationContent } from './controls/ElicitationControl'
 import { ExitPlanModeActions } from './controls/ExitPlanModeControl'
@@ -46,6 +48,26 @@ function surfaceOf<K extends ControlPrompt['kind']>(
     : undefined
 }
 
+function formatRawControlPayload(
+  bytes: Uint8Array | undefined,
+  fallbackPayload: Record<string, unknown> | undefined,
+): string | undefined {
+  if (bytes === undefined || bytes.length === 0) {
+    return fallbackPayload !== undefined
+      ? prettifyJson(fallbackPayload)
+      : undefined
+  }
+  try {
+    return prettifyJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
+  }
+  catch {
+    return prettifyJson({
+      encoding: 'base64',
+      content: uint8ArrayToBase64(bytes),
+    })
+  }
+}
+
 /** Renders control request content only (title + details), for the banner slot. */
 export const ControlRequestContent: Component<BannerContentProps> = (props) => {
   // Every content surface disables its options for the same three reasons, so
@@ -53,18 +75,22 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
   const optionsDisabledFor = (request: ControlRequest) =>
     props.optionsDisabled || props.answerState.responsePending() || !canAnswerControlRequest(request)
   const { copied, copy } = useCopyButton(() => {
-    const original = props.request?.originalPayload
-    if (original === undefined)
-      return prettifyJson(props.request?.payload)
-    try {
-      return prettifyJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(original))
-    }
-    catch {
-      return prettifyJson({
-        encoding: 'base64',
-        content: uint8ArrayToBase64(original),
+    const req = props.request
+    if (!req)
+      return undefined
+    if (!req.payloadTruncated || !props.workerId || !req.agentId)
+      return formatRawControlPayload(req.originalPayload, req.payload)
+    const workerId = props.workerId
+    return workerAgent.listControlRequests(workerId, { agentId: req.agentId })
+      .then((resp) => {
+        const match = resp.requests.find(
+          item => item.requestId === req.requestId && (item.claimToken || '') === (req.claimToken || ''),
+        )
+        if (match && match.payload.length > 0)
+          return formatRawControlPayload(match.payload, req.payload)
+        return formatRawControlPayload(req.originalPayload, req.payload)
       })
-    }
+      .catch(() => formatRawControlPayload(req.originalPayload, req.payload))
   })
 
   return (
@@ -114,8 +140,17 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
               data-testid="control-copy-json"
             />
           </div>
-          <Show when={controlResponseStateNotice(request().responseState)}>
-            {notice => <p role="status">{notice()}</p>}
+          <Show when={controlResponseNotice(request().responseState, {
+            originClientId: request().originClientId,
+            ownClientId: props.ownClientId ?? getTabInstanceId(),
+            submitting: props.answerState.responsePending(),
+          })}
+          >
+            {notice => (
+              <p role="status" data-testid={notice().testId}>
+                {notice().text}
+              </p>
+            )}
           </Show>
           <Show when={props.answerState.responseError()}>
             <p role="alert">{props.answerState.responseError()}</p>
@@ -212,6 +247,12 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
 
 /** Renders control request action buttons only, for the footer slot. */
 export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
+  const peerAnswering = (request: ControlRequest) => isPeerAnsweringControlRequest(
+    request,
+    props.ownClientId ?? getTabInstanceId(),
+    props.answerState.responsePending(),
+  )
+
   return (
     <Show when={props.request}>
       {request => (
@@ -236,12 +277,22 @@ export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
           {/*
             A decision waits for the round trip to the Worker, and the disabled buttons
             alone do not say why nothing happens. global.css.ts removes Oat's spinner of
-            every busy element, so the footer draws its own here. The question surface
-            draws one in its Submit button, so it gets no second one. The spinner sits
-            before the footer row, whose buttons keep their right edge, so no button moves.
+            every busy element, so the footer draws its own here. An active question
+            surface draws one in its Submit button, so it gets no second one. The status
+            sits before the footer row, whose buttons keep their right edge, so no button
+            moves.
           */}
-          <Show when={props.answerState.responsePending() && !surfaceOf(props.controlSurface, 'question')}>
-            <Spinner data-testid="control-response-pending" />
+          <Show when={props.answerState.responsePending() && !(canAnswerControlRequest(request()) && surfaceOf(props.controlSurface, 'question'))}>
+            <span class={styles.controlActionStatus} data-testid="control-response-pending">
+              <Spinner />
+              Submitting...
+            </span>
+          </Show>
+          <Show when={!props.answerState.responsePending() && !request().payloadFault && peerAnswering(request())}>
+            <span class={styles.controlActionStatus} data-testid="control-peer-waiting">
+              <Spinner />
+              Waiting for peer...
+            </span>
           </Show>
           {/*
             No decision for a request nobody can read -- not even the recovery action,

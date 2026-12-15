@@ -356,7 +356,6 @@ func TestAgentOpenTabOverIPC_FindsSubagentOutsideDestinationWorkspaceAndUsesWork
 	state := newStateBuilder().
 		workspace("ws-dest", "split-1").
 		splitNode("split-1", "", "0|a:").
-		tombstonedNode("tile-dead", "split-1").
 		leafNode("tile-second", "split-1", "0|b:").
 		leafNode("tile-first", "split-1", "0|a:").
 		st
@@ -375,7 +374,7 @@ func TestAgentOpenTabOverIPC_FindsSubagentOutsideDestinationWorkspaceAndUsesWork
 				WorkspaceId: "ws-src",
 			},
 		},
-		materialized: state,
+		layout: state,
 	}
 	disp := &treeAgentDispatcher{
 		agents: []*leapmuxv1.AgentInfo{
@@ -385,9 +384,9 @@ func TestAgentOpenTabOverIPC_FindsSubagentOutsideDestinationWorkspaceAndUsesWork
 	}
 
 	var (
-		mu             sync.Mutex
-		listTabsReqs   []*leapmuxv1.ListTabsRequest
-		submittedBatch *leapmuxv1.OpBatch
+		mu            sync.Mutex
+		listTabsReqs  []*leapmuxv1.ListTabsRequest
+		submittedCmds []*leapmuxv1.LayoutCommandEnvelope
 	)
 	startSpawnIPC(t, hub, disp, func(r *controlipc.Router) {
 		base := r.Hub
@@ -415,16 +414,13 @@ func TestAgentOpenTabOverIPC_FindsSubagentOutsideDestinationWorkspaceAndUsesWork
 						return b, err, true
 					}
 					return nil, nil, false
-				case leapmuxv1connect.UserCRDTSubmitOpsProcedure:
-					var req leapmuxv1.SubmitOpsRequest
+				case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
+					var req leapmuxv1.ExecuteLayoutCommandsRequest
 					require.NoError(t, proto.Unmarshal(payload, &req))
-					require.Len(t, req.GetBatches(), 1)
 					mu.Lock()
-					submittedBatch = req.GetBatches()[0]
+					submittedCmds = append(submittedCmds, req.GetCommands()...)
 					mu.Unlock()
-					b, err := proto.Marshal(&leapmuxv1.SubmitOpsResponse{
-						Results: []*leapmuxv1.BatchResult{{BatchId: req.GetBatches()[0].GetBatchId()}},
-					})
+					b, err := marshalCommandFixture(payload, &leapmuxv1.ExecuteLayoutCommandsResponse{})
 					return b, err, true
 				default:
 					return nil, nil, false
@@ -443,7 +439,7 @@ func TestAgentOpenTabOverIPC_FindsSubagentOutsideDestinationWorkspaceAndUsesWork
 	defer mu.Unlock()
 	require.NotEmpty(t, listTabsReqs)
 	assert.Empty(t, listTabsReqs[0].GetWorkspaceIds(), "subagent discovery must search across all workspaces, not the destination --workspace")
-	require.Nil(t, submittedBatch, "the CLI cannot publish a native identity")
+	require.Empty(t, submittedCmds, "the CLI cannot publish a native identity")
 	disp.mu.Lock()
 	defer disp.mu.Unlock()
 	require.Len(t, disp.nativeOpens, 1)
@@ -475,7 +471,7 @@ func TestAgentOpenTabOverIPC_RejectsMismatchedTileAndWorkspace(t *testing.T) {
 		tabs: []*leapmuxv1.WorkspaceTab{
 			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: parentID}, TileId: "tile-ws1", WorkerId: "worker-A", WorkspaceId: "ws-1"},
 		},
-		materialized: state,
+		layout: state,
 	}
 	disp := &treeAgentDispatcher{
 		agents: []*leapmuxv1.AgentInfo{
@@ -524,10 +520,10 @@ func TestAgentOpenTabOverIPC_RejectsNonAgentExistingTab(t *testing.T) {
 		st
 
 	hub := &recordingHub{
-		workers:      workerRows("worker-A"),
-		workspaces:   []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
-		tabs:         []*leapmuxv1.WorkspaceTab{},
-		materialized: state,
+		workers:    workerRows("worker-A"),
+		workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
+		tabs:       []*leapmuxv1.WorkspaceTab{},
+		layout:     state,
 	}
 	var submitted bool
 	startSpawnIPC(t, hub, &treeAgentDispatcher{}, func(r *controlipc.Router) {
@@ -535,7 +531,7 @@ func TestAgentOpenTabOverIPC_RejectsNonAgentExistingTab(t *testing.T) {
 		r.Hub = &interceptHub{
 			base: base,
 			handler: func(_ context.Context, _ userid.UserID, procedure string, _ []byte) ([]byte, error, bool) {
-				if procedure == leapmuxv1connect.UserCRDTSubmitOpsProcedure {
+				if procedure == leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure {
 					submitted = true
 				}
 				return nil, nil, false
@@ -731,12 +727,11 @@ func TestAgentOpenTabOverIPC_NestedSplitLayoutAndEmptyWorkspace(t *testing.T) {
 	parentID := fullTestID("ag-parent")
 	subagentID := fullTestID("5e9a01bc-sub")
 
-	t.Run("nested split skips dead branch and selects first live leaf in depth-first order", func(t *testing.T) {
+	t.Run("nested split skips empty branch and selects first live leaf in depth-first order", func(t *testing.T) {
 		state := newStateBuilder().
 			workspace("ws-nested", "root-split").
 			splitNode("root-split", "", "0|a:").
 			splitNode("left-split", "root-split", "0|a:").
-			tombstonedNode("dead-left", "left-split").
 			splitNode("right-split", "root-split", "0|b:").
 			splitNode("inner-split", "right-split", "0|a:").
 			leafNode("leaf-far-right", "right-split", "0|b:").
@@ -752,7 +747,7 @@ func TestAgentOpenTabOverIPC_NestedSplitLayoutAndEmptyWorkspace(t *testing.T) {
 			tabs: []*leapmuxv1.WorkspaceTab{
 				{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: parentID}, TileId: "leaf-far-right", WorkerId: "worker-A", WorkspaceId: "ws-nested"},
 			},
-			materialized: state,
+			layout: state,
 		}
 		disp := &treeAgentDispatcher{
 			agents: []*leapmuxv1.AgentInfo{
@@ -765,12 +760,8 @@ func TestAgentOpenTabOverIPC_NestedSplitLayoutAndEmptyWorkspace(t *testing.T) {
 			r.Hub = &interceptHub{
 				base: base,
 				handler: func(_ context.Context, _ userid.UserID, procedure string, payload []byte) ([]byte, error, bool) {
-					if procedure == leapmuxv1connect.UserCRDTSubmitOpsProcedure {
-						var req leapmuxv1.SubmitOpsRequest
-						require.NoError(t, proto.Unmarshal(payload, &req))
-						b, err := proto.Marshal(&leapmuxv1.SubmitOpsResponse{
-							Results: []*leapmuxv1.BatchResult{{BatchId: req.GetBatches()[0].GetBatchId()}},
-						})
+					if procedure == leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure {
+						b, err := marshalCommandFixture(payload, &leapmuxv1.ExecuteLayoutCommandsResponse{})
 						return b, err, true
 					}
 					return nil, nil, false
@@ -780,21 +771,20 @@ func TestAgentOpenTabOverIPC_NestedSplitLayoutAndEmptyWorkspace(t *testing.T) {
 
 		data := runControl(t, "agent", "open-tab", subagentID, "--workspace", "ws-nested").Data(t)
 		assert.Equal(t, subagentID, data["id"])
-		assert.Equal(t, "leaf-inner-a", data["tile_id"], "firstLiveLeaf must descend past dead branches into nested splits")
+		assert.Equal(t, "leaf-inner-a", data["tile_id"], "firstLiveLeaf must descend past empty branches into nested splits")
 	})
 
 	t.Run("workspace with no live leaf fails with not_found", func(t *testing.T) {
 		state := newStateBuilder().
 			workspace("ws-dead", "split-dead").
 			splitNode("split-dead", "", "0|a:").
-			tombstonedNode("leaf-dead", "split-dead").
 			st
 
 		hub := &recordingHub{
-			workers:      workerRows("worker-A"),
-			workspaces:   []*leapmuxv1.Workspace{{Id: "ws-dead", Title: "Dead"}},
-			tabs:         []*leapmuxv1.WorkspaceTab{{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: parentID}, TileId: "t1", WorkerId: "worker-A", WorkspaceId: "ws-src"}},
-			materialized: state,
+			workers:    workerRows("worker-A"),
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-dead", Title: "Dead"}},
+			tabs:       []*leapmuxv1.WorkspaceTab{{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: parentID}, TileId: "t1", WorkerId: "worker-A", WorkspaceId: "ws-src"}},
+			layout:     state,
 		}
 		disp := &treeAgentDispatcher{
 			agents: []*leapmuxv1.AgentInfo{
@@ -817,12 +807,12 @@ func TestAgentOpenTabOverIPC_UnverifiedFullIDChecksWorkerAndValidatesInput(t *te
 		leafNode("tile-1", "", "0|a:").
 		st
 
-	t.Run("absent full id fails verification on worker without submitting ops", func(t *testing.T) {
+	t.Run("absent full id fails verification on worker without submitting commands", func(t *testing.T) {
 		hub := &recordingHub{
-			workers:      workerRows("worker-A"),
-			workspaces:   []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
-			tabs:         []*leapmuxv1.WorkspaceTab{},
-			materialized: state,
+			workers:    workerRows("worker-A"),
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
+			tabs:       []*leapmuxv1.WorkspaceTab{},
+			layout:     state,
 		}
 		var submitted bool
 		startSpawnIPC(t, hub, &treeAgentDispatcher{}, func(r *controlipc.Router) {
@@ -830,7 +820,7 @@ func TestAgentOpenTabOverIPC_UnverifiedFullIDChecksWorkerAndValidatesInput(t *te
 			r.Hub = &interceptHub{
 				base: base,
 				handler: func(_ context.Context, _ userid.UserID, procedure string, _ []byte) ([]byte, error, bool) {
-					if procedure == leapmuxv1connect.UserCRDTSubmitOpsProcedure {
+					if procedure == leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure {
 						submitted = true
 					}
 					return nil, nil, false
@@ -870,7 +860,7 @@ func TestAgentOpenTabOverIPC_UnverifiedFullIDChecksWorkerAndValidatesInput(t *te
 			tabs: []*leapmuxv1.WorkspaceTab{
 				{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: parentID}, TileId: "tile-1", WorkerId: "worker-A", WorkspaceId: "ws-1"},
 			},
-			materialized: state,
+			layout: state,
 		}
 		disp := &treeAgentDispatcher{
 			agents: []*leapmuxv1.AgentInfo{
@@ -883,12 +873,8 @@ func TestAgentOpenTabOverIPC_UnverifiedFullIDChecksWorkerAndValidatesInput(t *te
 			r.Hub = &interceptHub{
 				base: base,
 				handler: func(_ context.Context, _ userid.UserID, procedure string, payload []byte) ([]byte, error, bool) {
-					if procedure == leapmuxv1connect.UserCRDTSubmitOpsProcedure {
-						var req leapmuxv1.SubmitOpsRequest
-						require.NoError(t, proto.Unmarshal(payload, &req))
-						b, err := proto.Marshal(&leapmuxv1.SubmitOpsResponse{
-							Results: []*leapmuxv1.BatchResult{{BatchId: req.GetBatches()[0].GetBatchId()}},
-						})
+					if procedure == leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure {
+						b, err := marshalCommandFixture(payload, &leapmuxv1.ExecuteLayoutCommandsResponse{})
 						return b, err, true
 					}
 					return nil, nil, false

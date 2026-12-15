@@ -92,60 +92,47 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 		}
 		workspaceIDs = append(workspaceIDs, ref.WorkspaceID)
 	}
-	cc, err := s.openCRDT(append([]string{got.WorkspaceID}, workspaceIDs...)...)
+	lc, err := s.openLayout(append([]string{got.WorkspaceID}, workspaceIDs...)...)
 	if err != nil {
 		return nil, err
 	}
-	if err := preflightTab(cc.bs.State, got.WorkspaceID, got.ID, tt); err != nil {
+	if err := preflightTab(lc.bs.State, got.WorkspaceID, got.ID, tt); err != nil {
 		return nil, err
 	}
 	// Derive the destination tile from --workspace when the caller only
 	// specified a workspace and the placement spec doesn't itself carry a
 	// tile (--before / --after).
 	if destTileID == "" && destWorkspaceID != "" && !specUsesRefTab {
-		ws, ok := cc.bs.State.GetWorkspaces()[destWorkspaceID]
+		ws, ok := lc.bs.State.Workspaces[destWorkspaceID]
 		if !ok || ws == nil {
 			return nil, cli.Newf(cli.CodeNotFound, "no such workspace: %s", destWorkspaceID)
 		}
-		leaf := firstLiveLeaf(cc.bs.State, ws.GetRootNodeId())
+		leaf := firstLiveLeaf(lc.bs.State, ws.GetRootNodeId())
 		if leaf == "" {
 			return nil, cli.Newf(cli.CodeConflict, "workspace %s has no live leaf tile", destWorkspaceID)
 		}
 		destTileID = leaf
 	}
-	resolvedTileID, resolvedPos, err := resolvePositionSpec(cc.bs.State, destTileID, got.ID, spec)
+	resolvedTileID, resolvedPos, err := resolvePositionSpec(lc.bs.State, destTileID, got.ID, spec)
 	if err != nil {
 		return nil, err
 	}
-	// Destination tile MAY live in a different workspace (cross-
-	// workspace tab move). We accept any live, non-tombstoned tile;
-	// the CRDT layer's tabPlacementCheck verifies the chain is
-	// well-formed post-batch.
-	if err := preflightTile(cc.bs.State, "", resolvedTileID); err != nil {
+	if err := preflightTile(lc.bs.State, "", resolvedTileID); err != nil {
 		return nil, err
 	}
-	// When the caller supplied --workspace, enforce consistency: the
-	// resolved tile must actually live in that workspace. Catches typos
-	// and stale --before/--after references to tabs that have since moved
-	// away from the intended workspace.
-	if destWorkspaceID != "" {
-		if ws := nodeWorkspaceFromState(cc.bs.State, resolvedTileID); ws != destWorkspaceID {
-			return nil, cli.Usagef("tile %s does not belong to workspace %s", resolvedTileID, destWorkspaceID)
-		}
+	destWS := nodeWorkspaceFromState(lc.bs.State, resolvedTileID)
+	if destWorkspaceID != "" && destWS != destWorkspaceID {
+		return nil, cli.Usagef("tile %s does not belong to workspace %s", resolvedTileID, destWorkspaceID)
 	}
-	ops := []*leapmuxv1.CrdtOp{
-		opSetTabTileID(cc.bs, tt, got.ID, resolvedTileID),
-		opSetTabPosition(cc.bs, tt, got.ID, resolvedPos),
-	}
-	clears := clearMovedTabParents(cc.bs, map[string]string{got.ID: nodeWorkspaceFromState(cc.bs.State, resolvedTileID)})
-	ops = append(ops, clears...)
-	if err := cc.submitOps(ops); err != nil {
+	clearedCount := countSeparatedParentLinks(lc.bs.State, map[string]string{got.ID: destWS})
+	tabIdent := &leapmuxv1.TabIdent{TabType: tt, TabId: got.ID}
+	if err := lc.submitCommands(cmdMoveTab(tabIdent, resolvedTileID, resolvedPos, true)); err != nil {
 		return nil, err
 	}
-	if len(clears) != 0 {
-		_ = inv.Printer.Notice("Cleared %d tab parent link(s) across workspaces", len(clears))
+	if clearedCount != 0 {
+		_ = inv.Printer.Notice("Cleared %d tab parent link(s) across workspaces", clearedCount)
 	}
-	return tabPlacement{ID: got.ID, Type: resolve.TabTypeWireName(tt), TileID: resolvedTileID, Position: resolvedPos, ClearedParentLinks: len(clears)}, nil
+	return tabPlacement{ID: got.ID, Type: resolve.TabTypeWireName(tt), TileID: resolvedTileID, Position: resolvedPos, ClearedParentLinks: clearedCount}, nil
 }
 
 // tabPlacement is where a command put a tab.

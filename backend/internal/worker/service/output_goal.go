@@ -138,10 +138,7 @@ func (h *OutputHandler) applyGoalUpdateFromRow(operation goalOperation, row db.G
 		prepared.next.GoalCreatedAt = createdAt
 		// Storage and publication use this same timestamp.
 		prepared.next.GoalUpdatedAt = sqltime.SQLiteNullTime{Time: now, Valid: true}
-		prepared.publication.goal = GoalChangedEvent(operation.admission.agentID, GoalSnapshot{
-			Goal:      goalProto(goalColumnsOfRow(prepared.next)),
-			UpdatedAt: goalStamp(prepared.next.GoalUpdatedAt),
-		}, actions)
+		prepared.publication.goalChanged = true
 		if transition && !update.Snapshot {
 			notification, err := operation.captureNotification(map[string]interface{}{
 				contracts.NotificationFieldType:           contracts.NotificationTypeGoalUpdated,
@@ -178,9 +175,7 @@ func (h *OutputHandler) clearGoal(operation goalOperation, row db.GetAgentGoalRo
 		return prepared, goalFailure{}
 	}
 	prepared.publication.admission = operation.admission
-	prepared.publication.goal = GoalChangedEvent(operation.admission.agentID, GoalSnapshot{
-		UpdatedAt: goalStamp(prepared.next.GoalUpdatedAt),
-	}, actions)
+	prepared.publication.goalChanged = true
 	if !snapshot {
 		notification, err := operation.captureNotification(map[string]interface{}{
 			contracts.NotificationFieldType:      contracts.NotificationTypeGoalCleared,
@@ -248,17 +243,8 @@ func goalProgressInfo(update agent.GoalUpdate) map[string]interface{} {
 	return progress
 }
 
-// GoalChangedEvent builds one independent snapshot from supplied data.
-// It reads no provider or stored state. A nil goal retains its clear stamp.
-func GoalChangedEvent(agentID string, snapshot GoalSnapshot, supportedActions []leapmuxv1.AgentGoalAction) *leapmuxv1.AgentEvent {
-	return &leapmuxv1.AgentEvent{
-		AgentId: agentID,
-		Event:   &leapmuxv1.AgentEvent_GoalChanged{GoalChanged: snapshot.Proto(supportedActions)},
-	}
-}
-
-// Proto builds the AgentGoalSnapshot that a broadcast, a replay and a latest
-// message page each carry. It copies the goal and the actions, so the result
+// Proto builds the AgentGoalSnapshot that AgentStateLevel and latest
+// message pages carry. It copies the goal and the actions, so the result
 // shares no state with the snapshot. A nil goal keeps its clear stamp.
 func (snapshot GoalSnapshot) Proto(supportedActions []leapmuxv1.AgentGoalAction) *leapmuxv1.AgentGoalSnapshot {
 	var goal *leapmuxv1.AgentGoal

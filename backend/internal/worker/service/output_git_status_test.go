@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -16,14 +15,14 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
-// agentEventCapturingWriter captures the most recent AgentStatusChange so
-// individual fields can be asserted in BroadcastGitStatus tests.
+// agentEventCapturingWriter counts WatchEvents frames and records git-refresh
+// triggers for BroadcastGitStatus and message-enrichment tests.
 type agentEventCapturingWriter struct {
-	channelID string
-	mu        sync.Mutex
-	last      *leapmuxv1.AgentStatusChange
-	lastAgent string // AgentEvent.agent_id of the last status change
-	streamCnt int64
+	channelID    string
+	workingDir   string
+	mu           sync.Mutex
+	gitRefreshes []string
+	streamCnt    int64
 }
 
 func (m *agentEventCapturingWriter) SendResponse(_ *leapmuxv1.InnerRpcResponse) error {
@@ -33,18 +32,10 @@ func (m *agentEventCapturingWriter) SendError(_ int32, _ string) error { return 
 func (m *agentEventCapturingWriter) SendErrorWithDetails(_ int32, _ string, _ leapmuxv1.RpcErrorDomain, _ leapmuxv1.RpcErrorReason) error {
 	return nil
 }
-func (m *agentEventCapturingWriter) SendStream(s *leapmuxv1.InnerStreamMessage) error {
+func (m *agentEventCapturingWriter) SendStream(_ *leapmuxv1.InnerStreamMessage) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.streamCnt++
-	resp := &leapmuxv1.WatchEventsResponse{}
-	if err := proto.Unmarshal(s.GetPayload(), resp); err != nil {
-		return nil
-	}
-	if sc := resp.GetAgentEvent().GetStatusChange(); sc != nil {
-		m.last = sc
-		m.lastAgent = resp.GetAgentEvent().GetAgentId()
-	}
 	return nil
 }
 func (m *agentEventCapturingWriter) ChannelID() string   { return m.channelID }
@@ -53,16 +44,16 @@ func (*agentEventCapturingWriter) BindStream(channel.StreamController) (func(), 
 	return func() {}, false
 }
 
-func (m *agentEventCapturingWriter) lastStatus() *leapmuxv1.AgentStatusChange {
+func (m *agentEventCapturingWriter) recordGitRefresh(dir string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.last
+	m.gitRefreshes = append(m.gitRefreshes, dir)
 }
 
-func (m *agentEventCapturingWriter) lastAgentID() string {
+func (m *agentEventCapturingWriter) refreshes() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.lastAgent
+	return append([]string(nil), m.gitRefreshes...)
 }
 
 func (m *agentEventCapturingWriter) count() int64 {
@@ -72,20 +63,18 @@ func (m *agentEventCapturingWriter) count() int64 {
 }
 
 // newGitStatusFixture mints a minimal service + sink against a tempdir agent.
-// The tempdir is *not* a git repo, so gitutil.GetGitStatus returns an empty
-// GitRepoStatus — sufficient to assert event shape without dragging git
-// state into the test. Returns the concrete *agentOutputSink so tests can
-// reach BroadcastGitStatus directly (it's not on the agent.ProviderServices
-// interface — providers don't call it; the sink fires it automatically
-// at turn-end).
+// Returns the concrete *agentOutputSink so tests can reach BroadcastGitStatus
+// directly (it's not on the agent.ProviderServices interface — providers don't
+// call it; the sink fires it automatically at turn-end).
 func newGitStatusFixture(t *testing.T) (*agentOutputSink, *agentEventCapturingWriter) {
 	t.Helper()
 	ctx := context.Background()
 	svc, _, _ := setupTestService(t)
+	workingDir := t.TempDir()
 
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID:            "agent-1",
-		WorkingDir:    t.TempDir(),
+		WorkingDir:    workingDir,
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		Options: marshalOptions(map[string]string{
 			agent.OptionIDModel:  "opus",
@@ -93,8 +82,16 @@ func newGitStatusFixture(t *testing.T) (*agentOutputSink, *agentEventCapturingWr
 		}),
 	}))
 
-	mock := &agentEventCapturingWriter{channelID: "ch-1"}
-	registerAgentWatch(svc, "ch-1", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, mock)
+	mock := &agentEventCapturingWriter{channelID: "ch-1", workingDir: workingDir}
+	registerAgentWatch(svc, "ch-1", "agent-1", mock)
+
+	prevGitRefresh := svc.Output.onGitRefresh
+	svc.Output.onGitRefresh = func(dir string) {
+		mock.recordGitRefresh(dir)
+		if prevGitRefresh != nil {
+			prevGitRefresh(dir)
+		}
+	}
 
 	newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
@@ -102,11 +99,9 @@ func newGitStatusFixture(t *testing.T) (*agentOutputSink, *agentEventCapturingWr
 }
 
 // TestBroadcastGitStatus_EmitsPartialStatusChange verifies that
-// BroadcastGitStatus produces exactly one AgentStatusChange with
-// Status=UNSPECIFIED (so the frontend treats status/settings as
-// "no change") and GitStatus populated, inside an event envelope that
-// identifies the agent. This is the contract that lets per-turn callers
-// refresh git state without re-shipping the full settings/catalog payload.
+// BroadcastGitStatus triggers a git-repo refresh for the agent's working
+// directory via Option 1b PrivateEvents/GitRepos without emitting any
+// WatchEvents frame.
 func TestBroadcastGitStatus_EmitsPartialStatusChange(t *testing.T) {
 	t.Parallel()
 
@@ -114,25 +109,15 @@ func TestBroadcastGitStatus_EmitsPartialStatusChange(t *testing.T) {
 
 	sink.BroadcastGitStatus()
 
-	assert.Equal(t, int64(1), mock.count(), "BroadcastGitStatus should fan out exactly one event")
-	sc := mock.lastStatus()
-	require.NotNil(t, sc, "captured event must be a StatusChange")
-
-	assert.Equal(t, "agent-1", mock.lastAgentID(), "the event envelope identifies the agent")
-	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED, sc.GetStatus(),
-		"BroadcastGitStatus must NOT set Status — UNSPECIFIED tells the frontend to leave other fields as-is")
-	// Catalog/settings fields must remain unset so the frontend doesn't
-	// overwrite its last-known catalog with empties.
-	assert.Empty(t, sc.GetAgentSessionId(), "AgentSessionId must not be repopulated on a git-status refresh")
-	assert.Equal(t, leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_UNSPECIFIED, sc.GetQueuedInputDispatch(),
-		"a partial update leaves the queue-head dispatch UNSPECIFIED, which the frontend reads as no update")
-	assert.Empty(t, sc.GetOptionGroups(), "OptionGroups must not be re-shipped on a git-status refresh")
+	assert.Equal(t, []string{mock.workingDir}, mock.refreshes(),
+		"BroadcastGitStatus should trigger a git refresh for the agent's working directory")
+	assert.Zero(t, mock.count(),
+		"BroadcastGitStatus must not emit WatchEvents frames in Option 1b")
 }
 
 // TestBroadcastGitStatus_RepeatedCallsBroadcastEachTime confirms the call
 // is not throttled or memoized at the sink layer — every per-turn
-// invocation produces an event so the frontend always sees the latest
-// gitStatus snapshot.
+// invocation triggers a git refresh; debouncing belongs in GitRepos.
 func TestBroadcastGitStatus_RepeatedCallsBroadcastEachTime(t *testing.T) {
 	t.Parallel()
 
@@ -142,8 +127,8 @@ func TestBroadcastGitStatus_RepeatedCallsBroadcastEachTime(t *testing.T) {
 		sink.BroadcastGitStatus()
 	}
 
-	assert.Equal(t, int64(3), mock.count(),
-		"BroadcastGitStatus must broadcast each call; debouncing belongs higher in the stack if needed")
+	assert.Equal(t, []string{mock.workingDir, mock.workingDir, mock.workingDir}, mock.refreshes(),
+		"BroadcastGitStatus must trigger each call; debouncing belongs higher in the stack if needed")
 }
 
 // TestPersistTurnEnd_AutoBroadcastsGitStatus locks in the turn-end
@@ -161,12 +146,10 @@ func TestPersistTurnEnd_AutoBroadcastsGitStatus(t *testing.T) {
 	require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"result","subtype":"success"}`)}, agent.SpanInfo{}))
 
 	require.Eventually(t, func() bool {
-		return mock.lastStatus() != nil
+		return len(mock.refreshes()) == 1
 	}, time.Second, 10*time.Millisecond,
 		"PersistTurnEnd should auto-fire BroadcastGitStatus on a goroutine")
-	sc := mock.lastStatus()
-	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED, sc.GetStatus(),
-		"auto-fired git-status broadcast must use the partial-update shape")
+	assert.Equal(t, []string{mock.workingDir}, mock.refreshes())
 }
 
 // TestPersistMessage_DoesNotBroadcastGitStatus confirms the
@@ -189,8 +172,7 @@ func TestPersistMessage_DoesNotBroadcastGitStatus(t *testing.T) {
 	// Give any spurious goroutine fire enough time to land. With the
 	// gate working correctly, no goroutine ever starts.
 	time.Sleep(50 * time.Millisecond)
-	sc := mock.lastStatus()
-	assert.Nil(t, sc, "PersistMessage must not auto-broadcast git status")
+	assert.Empty(t, mock.refreshes(), "PersistMessage must not auto-broadcast git status")
 }
 
 // The turn-end broadcast runs on a counted goroutine: WaitActivityRefreshes
@@ -205,12 +187,12 @@ func TestTurnEndGitBroadcastIsJoinedByWaitActivityRefreshes(t *testing.T) {
 	sink.h.SetShuttingDown()
 	sink.h.WaitActivityRefreshes()
 
-	require.NotNil(t, mock.lastStatus(),
-		"the joined broadcast must have published before WaitActivityRefreshes returned")
+	assert.Equal(t, []string{mock.workingDir}, mock.refreshes(),
+		"the joined refresh must have run before WaitActivityRefreshes returned")
 }
 
 // A shutdown that already began admits no broadcast: the refused turn end
-// starts no goroutine, so no status event exists after the drain.
+// starts no goroutine, so no refresh runs after the drain.
 func TestTurnEndStartsNoGitBroadcastAfterShutdownBegins(t *testing.T) {
 	t.Parallel()
 
@@ -220,6 +202,6 @@ func TestTurnEndStartsNoGitBroadcastAfterShutdownBegins(t *testing.T) {
 	require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"result","subtype":"success"}`)}, agent.SpanInfo{}))
 	sink.h.WaitActivityRefreshes()
 
-	assert.Nil(t, mock.lastStatus(),
-		"a refused broadcast must not reach the watcher, in flight or otherwise")
+	assert.Empty(t, mock.refreshes(),
+		"a refused refresh must not run, in flight or otherwise")
 }

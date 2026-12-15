@@ -79,7 +79,7 @@ func TestCreationOutcome_RejectsDefinitivelyAndPermitsAFreshAttempt(t *testing.T
 				if writable.Load() {
 					return fixturePublishTab(ctx, request)
 				}
-				return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, Message: "The workspace is archived."}}}, nil
+				return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, Message: "The workspace is archived."}}}, nil
 			}
 			directory := t.TempDir()
 			method, request := creationRequestForTest(t, kind, "rejected", directory)
@@ -472,7 +472,7 @@ func watchFailedQueuedInput(svc *Service, agentID string) <-chan *leapmuxv1.Queu
 			}
 		},
 	}
-	registerAgentWatch(svc, watcher.ChannelID(), agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, watcher)
+	registerAgentWatch(svc, watcher.ChannelID(), agentID, watcher)
 	return failed
 }
 
@@ -485,10 +485,9 @@ func TestCreationOutcome_PublishesRegistrationThroughTheConfiguredPayloadBus(t *
 				svc, dispatcher, _ := setupTestService(t)
 				bus := NewPrivateEventsBus()
 				t.Cleanup(bus.Stop)
-				registered := make(chan *leapmuxv1.WorkerPrivateEvent, 2)
-				other := make(chan *leapmuxv1.WorkerPrivateEvent, 2)
-				bus.subscribers["user-1"] = map[string]privateEventSubscriber{"test": testPrivateEventSubscriber(t, registered)}
-				svc.PrivateEvents.subscribers["user-1"] = map[string]privateEventSubscriber{"test": testPrivateEventSubscriber(t, other)}
+				owner := userid.MustNew("user-1")
+				registered := subscribeTestPrivateEvents(t, bus, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
+				other := subscribeTestPrivateEvents(t, svc.PrivateEvents, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
 				if enabled {
 					svc.TabPayloads.events = bus
 				} else {
@@ -499,13 +498,16 @@ func TestCreationOutcome_PublishesRegistrationThroughTheConfiguredPayloadBus(t *
 				dispatch(dispatcher, method, request, writer)
 				require.Empty(t, writer.rejections())
 				require.Len(t, writer.responsesSnapshot(), 1)
-				assert.Empty(t, other, "the Service bus must not replace the payload store's dependency")
+				svc.PrivateEvents.PublishTabPayloadRevoked(owner, "sentinel", kind)
+				otherSentinel := testutil.Receive(t, other, "sentinel on the Service bus")
+				assert.Equal(t, "sentinel", otherSentinel.GetStateUpdate().GetTabPayloadRevoked().GetTabId(), "the Service bus must not replace the payload store's dependency")
 				if !enabled {
-					assert.Empty(t, registered)
+					bus.PublishTabPayloadRevoked(owner, "sentinel", kind)
+					regSentinel := testutil.Receive(t, registered, "sentinel on the unconfigured bus")
+					assert.Equal(t, "sentinel", regSentinel.GetStateUpdate().GetTabPayloadRevoked().GetTabId())
 					return
 				}
-				require.Len(t, registered, 1)
-				event := (<-registered).GetTabPayloadRegistered()
+				event := testutil.Receive(t, registered, "registration on the configured payload bus").GetStateUpdate().GetTabPayloadRegistered()
 				require.NotNil(t, event)
 				assert.Equal(t, "configured-registration", event.GetTabId())
 				stored, err := svc.TabPayloads.Get(t.Context(), "user-1", event.GetTabId())
@@ -531,7 +533,7 @@ func TestCreationOutcome_LateRejectionPreservesAnAdmittedRemove(t *testing.T) {
 		enteredPublish.Do(func() { close(publicationEntered) })
 		select {
 		case <-publicationRelease:
-			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, Message: "Tab creation was canceled."}}}, nil
+			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, Message: "Tab creation was canceled."}}}, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -594,7 +596,7 @@ func TestCreationOutcome_ResolvedRejectionEndsTheOwnedFlight(t *testing.T) {
 			var once sync.Once
 			svc.ResolveTabPublication = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
 				once.Do(func() { close(entered) })
-				return &leapmuxv1.ResolveTabPublicationResponse{Receipt: &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, Message: "The tab was canceled."}}}}, nil
+				return &leapmuxv1.ResolveTabPublicationResponse{Receipt: &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, Message: "The tab was canceled."}}}}, nil
 			}
 			method, request := creationRequestForTest(t, kind, "resolver-rejected", t.TempDir())
 			writer, done := newTestWriter(), make(chan struct{})
@@ -671,9 +673,37 @@ func TestCreationOutcome_RequiresWorkspaceWriteBeforeAnyMutation(t *testing.T) {
 	}
 }
 
-func testPrivateEventSubscriber(t *testing.T, events chan *leapmuxv1.WorkerPrivateEvent) privateEventSubscriber {
+func subscribeTestPrivateEvents(t *testing.T, bus *PrivateEventsBus, owner userid.UserID, domains ...leapmuxv1.WorkerStateDomain) <-chan *leapmuxv1.WorkerPrivateEvent {
 	t.Helper()
-	ctx, cancel := context.WithCancelCause(t.Context())
-	t.Cleanup(func() { cancel(nil) })
-	return privateEventSubscriber{ctx: ctx, cancel: cancel, events: events}
+	events := make(chan *leapmuxv1.WorkerPrivateEvent, 64)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	bootstrapped := make(chan struct{})
+	var once sync.Once
+	var domMap map[leapmuxv1.WorkerStateDomain]bool
+	if len(domains) > 0 {
+		domMap = make(map[leapmuxv1.WorkerStateDomain]bool, len(domains))
+		for _, d := range domains {
+			domMap[d] = true
+		}
+	}
+	go func() {
+		defer close(done)
+		_ = bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{Domains: domMap},
+			nil,
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					once.Do(func() { close(bootstrapped) })
+					return nil
+				}
+				events <- evt
+				return nil
+			})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	testutil.Receive(t, bootstrapped, "private events subscriber to bootstrap")
+	return events
 }

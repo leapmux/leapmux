@@ -12,7 +12,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 )
 
 // Preflight helpers validate that user-supplied entity IDs refer to
@@ -22,7 +21,7 @@ import (
 // produce orphan rows.
 //
 // Defense in depth: the hub also validates `worker_id` references in
-// `crdt.ValidateBatch` (`BATCH_REJECTION_INVALID_WORKER_REF`), so a
+// `layout.Engine` (`LAYOUT_COMMAND_REJECTION_REASON_INVALID_WORKER_REF`), so a
 // trustless client that bypasses the CLI still can't write a tab
 // pointing at a non-existent worker. The CLI preflight exists for UX
 // — a friendlier error message and one fewer round-trip.
@@ -38,8 +37,8 @@ import (
 // NodeKind (set-ratios on SPLIT, set-grid-ratios on GRID, remove-grid
 // on GRID, …) so each call site avoids the per-verb `fmt.Sprintf`
 // boilerplate.
-func preflightTileKind(state *leapmuxv1.UserMaterialized, tileID string, want leapmuxv1.NodeKind, verb, wantLabel, extra string) error {
-	kind := state.GetNodes()[tileID].GetKind().GetValue()
+func preflightTileKind(state *layoutSnapshot, tileID string, want leapmuxv1.NodeKind, verb, wantLabel, extra string) error {
+	kind := state.Nodes[tileID].GetKind()
 	if kind == want {
 		return nil
 	}
@@ -126,18 +125,15 @@ func isPreflightDenied(err error) bool {
 }
 
 // preflightTile returns nil when tileID names a live node belonging
-// to workspaceID. Uses the materialized state already in hand from
-// the CRDT bootstrap — no extra round-trip.
-func preflightTile(state *leapmuxv1.UserMaterialized, workspaceID, tileID string) error {
+// to workspaceID. Uses the snapshot already in hand from
+// the layout bootstrap — no extra round-trip.
+func preflightTile(state *layoutSnapshot, workspaceID, tileID string) error {
 	if tileID == "" {
 		return cli.Usagef("no tile given")
 	}
-	rec, ok := state.GetNodes()[tileID]
+	rec, ok := state.Nodes[tileID]
 	if !ok || rec == nil {
 		return cli.Newf(cli.CodeNotFound, "no such tile: %s", tileID)
-	}
-	if !crdt.HLCIsZero(rec.GetTombstoneAt()) {
-		return cli.Newf(cli.CodeNotFound, "tile is tombstoned: %s", tileID)
 	}
 	if workspaceID != "" {
 		if ws := nodeWorkspaceFromState(state, tileID); ws != workspaceID {
@@ -150,24 +146,24 @@ func preflightTile(state *leapmuxv1.UserMaterialized, workspaceID, tileID string
 // preflightTab returns nil when tabID names a live tab of the given
 // tabType placed under workspaceID. workspaceID == "" skips the
 // placement check (callers that don't know the workspace pass "").
-func preflightTab(state *leapmuxv1.UserMaterialized, workspaceID, tabID string, tabType leapmuxv1.TabType) error {
+func preflightTab(state *layoutSnapshot, workspaceID, tabID string, tabType leapmuxv1.TabType) error {
 	if tabID == "" {
 		return cli.Usagef("no tab given")
 	}
-	rec, ok := state.GetTabs()[tabID]
+	rec, ok := state.Tabs[tabID]
 	if !ok || rec == nil {
 		return cli.Newf(cli.CodeNotFound, "no such tab: %s", tabID)
 	}
-	if !crdt.HLCIsZero(rec.GetTombstoneAt()) {
-		return cli.Newf(cli.CodeNotFound, "tab is tombstoned: %s", tabID)
-	}
-	if tabType != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED && rec.GetTabType() != tabType {
+	if tabType != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED && rec.GetTab().GetTabType() != tabType {
 		return cli.Usagef("tab %s has type %s; expected %s",
-			tabID, resolve.TabTypeWireName(rec.GetTabType()), resolve.TabTypeWireName(tabType))
+			tabID, resolve.TabTypeWireName(rec.GetTab().GetTabType()), resolve.TabTypeWireName(tabType))
 	}
 	if workspaceID != "" {
-		tileID := rec.GetTileId().GetValue()
-		if ws := nodeWorkspaceFromState(state, tileID); ws != workspaceID {
+		ws := rec.GetWorkspaceId()
+		if ws == "" {
+			ws = nodeWorkspaceFromState(state, rec.GetTileId())
+		}
+		if ws != workspaceID {
 			return cli.Newf(cli.CodeNotFound, "tab %s does not belong to workspace %s", tabID, workspaceID)
 		}
 	}
@@ -177,15 +173,15 @@ func preflightTab(state *leapmuxv1.UserMaterialized, workspaceID, tabID string, 
 // nodeRootFromState walks node parents until a workspace root or live
 // floating-window root matches. Returns ("", "", false) when the chain does
 // not end at a known root.
-func nodeRootFromState(state *leapmuxv1.UserMaterialized, nodeID string) (workspaceID, rootNodeID string, isFloating bool) {
-	return crdt.FindNodeRoot(state.GetNodes(), state.GetWorkspaces(), state.GetFloatingWindows(), nodeID)
+func nodeRootFromState(state *layoutSnapshot, nodeID string) (workspaceID, rootNodeID string, isFloating bool) {
+	return findNodeRoot(state, nodeID)
 }
 
 // nodeWorkspaceFromState walks node parents until a workspace root or live
 // floating-window root matches. Returns "" when the chain does not end at a
 // known workspace — usually means the node is orphaned or belongs to a
 // workspace the caller cannot see.
-func nodeWorkspaceFromState(state *leapmuxv1.UserMaterialized, nodeID string) string {
+func nodeWorkspaceFromState(state *layoutSnapshot, nodeID string) string {
 	wsID, _, _ := nodeRootFromState(state, nodeID)
 	return wsID
 }

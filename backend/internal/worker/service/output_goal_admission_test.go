@@ -129,7 +129,7 @@ func TestGoalAdmissionRejectsExpiredQueuedEvents(t *testing.T) {
 			sink := requireRootOutputSink(t, svc.Output, "goal-publication-owner")
 			var entered, free bool
 			writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-				if event.GetGoalChanged() == nil || entered {
+				if extractTestGoalState(event) == nil || entered {
 					return
 				}
 				entered = true

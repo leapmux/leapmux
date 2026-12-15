@@ -11,7 +11,7 @@ import (
 )
 
 // maxFrameSize bounds a single desktop RPC frame. It must exceed the largest
-// payload the sidecar relays -- a userevents UserMaterialized bootstrap up to
+// payload the sidecar relays -- a userevents UserSyncBootstrap frame up to
 // channelwire.UserEventsReadLimit -- PLUS its Frame/Event proto envelope, so a
 // full-size bootstrap is forwarded rather than silently dropped by
 // validateFrameSize. The value is single-sourced in contracts/desktop.json;

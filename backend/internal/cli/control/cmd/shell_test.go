@@ -143,7 +143,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 				{Id: "ws-other", Title: "Other"},
 				{Id: "ws-ctx-1", Title: "Context"},
 			},
-			materialized:       newStateBuilder().workspace("ws-ctx-1", "root-ctx").leafNode("root-ctx", "", "m").st,
+			layout:             newStateBuilder().workspace("ws-ctx-1", "root-ctx").leafNode("root-ctx", "", "m").st,
 			canonicalPlacement: true,
 		}
 		startSpawnIPC(t, hub, funcDispatcher(func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, _ channel.ResponseWriter) {}))
@@ -165,7 +165,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 				{Id: "ws-1", Title: "One"},
 				{Id: "ws-2", Title: "Two"},
 			},
-			materialized: newStateBuilder().
+			layout: newStateBuilder().
 				workspace("ws-1", "root-1").leafNode("root-1", "", "m").
 				workspace("ws-2", "root-2").leafNode("root-2", "", "m").st,
 			canonicalPlacement: true,
@@ -196,7 +196,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 	t.Run("inside an ordinary tab uses calling tab workspace and tile", func(t *testing.T) {
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{{Id: "ws-tab", Title: "Tab WS"}},
-			materialized: newStateBuilder().
+			layout: newStateBuilder().
 				workspace("ws-tab", "root-tab").leafNode("root-tab", "", "m").
 				tabOnWorker("tab-self", "root-tab", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st,
 			canonicalPlacement: true,
@@ -264,7 +264,7 @@ func TestShell_OpensHomeDirSingleChannelAndClosesOnExit(t *testing.T) {
 			)
 			hub := &recordingHub{
 				workers: workerRows("worker-A"),
-				onGetMaterialized: func(_ context.Context) ([]byte, error) {
+				onGetLayoutSnapshot: func(_ context.Context) ([]byte, error) {
 					mu.Lock()
 					tid := openedTabID
 					mu.Unlock()
@@ -272,15 +272,16 @@ func TestShell_OpensHomeDirSingleChannelAndClosesOnExit(t *testing.T) {
 						workspace("ws-1", "root-1").
 						leafNode("root-1", "", "m").
 						tabOnWorker(tid, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st
-					return proto.Marshal(&leapmuxv1.GetMaterializedResponse{State: st})
+					return proto.Marshal(&leapmuxv1.GetLayoutSnapshotResponse{Snapshot: st})
 				},
-				onSubmitBatch: func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+				onExecuteCommand: func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
 					mu.Lock()
 					submitCalled = true
 					mu.Unlock()
-					return &leapmuxv1.BatchResult{
-						BatchId: batch.GetBatchId(),
-						Outcome: &leapmuxv1.BatchResult_Committed{Committed: &leapmuxv1.BatchCommitted{}},
+					return &leapmuxv1.LayoutCommandResult{
+						ClientSeq:      env.GetClientSeq(),
+						IdempotencyKey: env.GetIdempotencyKey(),
+						Outcome:        &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}},
 					}, nil
 				},
 			}
@@ -413,7 +414,7 @@ func TestShell_OpensHomeDirSingleChannelAndClosesOnExit(t *testing.T) {
 			assert.Equal(t, "My Shell", openReq.GetTitle())
 			assert.Equal(t, "echo hi", openReq.GetInitialCommand())
 			assert.False(t, revealCalled, "focus defaults to false")
-			assert.True(t, submitCalled, "CRDT tombstone batch must be submitted on exit")
+			assert.True(t, submitCalled, "layout close command must be submitted on exit")
 			require.NotNil(t, closeTabReq)
 			assert.Equal(t, tid, closeTabReq.GetTab().GetTabId())
 			assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, closeTabReq.GetWorktreeAction())
@@ -608,12 +609,15 @@ func TestShell_AlreadyClosedTabAndStartupFailure(t *testing.T) {
 		hub := &recordingHub{
 			workers: workerRows("worker-A"),
 			// State contains workspace + root tile, but NO live tab (already closed in UI).
-			materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
-			onSubmitBatch: func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+			layout: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
+			onExecuteCommand: func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
 				mu.Lock()
 				submitCalled = true
 				mu.Unlock()
-				return &leapmuxv1.BatchResult{BatchId: batch.GetBatchId()}, nil
+				return &leapmuxv1.LayoutCommandResult{
+					ClientSeq:      env.GetClientSeq(),
+					IdempotencyKey: env.GetIdempotencyKey(),
+				}, nil
 			},
 		}
 		dispatcher := funcDispatcher(func(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -698,7 +702,7 @@ func TestShell_AlreadyClosedTabAndStartupFailure(t *testing.T) {
 		)
 		hub := &recordingHub{
 			workers: workerRows("worker-A"),
-			onGetMaterialized: func(_ context.Context) ([]byte, error) {
+			onGetLayoutSnapshot: func(_ context.Context) ([]byte, error) {
 				mu.Lock()
 				tid := openedTabID
 				mu.Unlock()
@@ -706,12 +710,13 @@ func TestShell_AlreadyClosedTabAndStartupFailure(t *testing.T) {
 					workspace("ws-1", "root-1").
 					leafNode("root-1", "", "m").
 					tabOnWorker(tid, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st
-				return proto.Marshal(&leapmuxv1.GetMaterializedResponse{State: st})
+				return proto.Marshal(&leapmuxv1.GetLayoutSnapshotResponse{Snapshot: st})
 			},
-			onSubmitBatch: func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
-				return &leapmuxv1.BatchResult{
-					BatchId: batch.GetBatchId(),
-					Outcome: &leapmuxv1.BatchResult_Committed{Committed: &leapmuxv1.BatchCommitted{}},
+			onExecuteCommand: func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+				return &leapmuxv1.LayoutCommandResult{
+					ClientSeq:      env.GetClientSeq(),
+					IdempotencyKey: env.GetIdempotencyKey(),
+					Outcome:        &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}},
 				}, nil
 			},
 		}
@@ -856,7 +861,7 @@ func TestShell_FocusEphemeralAndCloseFailureWarning(t *testing.T) {
 		)
 		hub := &recordingHub{
 			workers: workerRows("worker-A"),
-			onGetMaterialized: func(_ context.Context) ([]byte, error) {
+			onGetLayoutSnapshot: func(_ context.Context) ([]byte, error) {
 				mu.Lock()
 				tid := openedTabID
 				mu.Unlock()
@@ -864,12 +869,13 @@ func TestShell_FocusEphemeralAndCloseFailureWarning(t *testing.T) {
 					workspace("ws-1", "root-1").
 					leafNode("root-1", "", "m").
 					tabOnWorker(tid, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st
-				return proto.Marshal(&leapmuxv1.GetMaterializedResponse{State: st})
+				return proto.Marshal(&leapmuxv1.GetLayoutSnapshotResponse{Snapshot: st})
 			},
-			onSubmitBatch: func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
-				return &leapmuxv1.BatchResult{
-					BatchId: batch.GetBatchId(),
-					Outcome: &leapmuxv1.BatchResult_Committed{Committed: &leapmuxv1.BatchCommitted{}},
+			onExecuteCommand: func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+				return &leapmuxv1.LayoutCommandResult{
+					ClientSeq:      env.GetClientSeq(),
+					IdempotencyKey: env.GetIdempotencyKey(),
+					Outcome:        &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}},
 				}, nil
 			},
 		}

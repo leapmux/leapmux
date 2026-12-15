@@ -367,8 +367,8 @@ func TestPhase1A_SymmetricTypedVerbsAndVariadicTargets(t *testing.T) {
 		tabOnWorker("tm-cccc3333", "tile-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
 		st
 	hub := &recordingHub{
-		materialized: state,
-		onSubmitOps:  tabCloseHub().onSubmitOps,
+		layout:            state,
+		onExecuteCommands: tabCloseHub().onExecuteCommands,
 	}
 	w := &phase1aWorker{
 		queuedItems: []*leapmuxv1.QueuedAgentInput{

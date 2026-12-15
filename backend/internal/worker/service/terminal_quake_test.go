@@ -544,7 +544,7 @@ func TestQuakeTerminal_ShellExitPaintsNoRestartNotice(t *testing.T) {
 
 	watchWriter := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID}},
 	}, watchWriter)
 	ack := waitWatchUpdateAck(t, watchWriter)
 	require.Empty(t, ack.GetRejectedTerminals(), "WatchEvents must attach cleanly to the quake terminal")
@@ -1163,7 +1163,7 @@ func TestQuakeTerminal_ZeroSQLiteRowsAndCleanRestart(t *testing.T) {
 	wWatch := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
 		UpdateId:  1,
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID}},
 	}, wWatch)
 	ack := waitWatchUpdateAck(t, wWatch)
 	require.Empty(t, ack.GetRejectedTerminals(), "WatchEvents must attach cleanly to the in-memory quake terminal")

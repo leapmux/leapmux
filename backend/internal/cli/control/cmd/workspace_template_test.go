@@ -19,7 +19,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -311,17 +310,15 @@ func TestWorkspaceApplyPartialError_PreservesCauseMetadata(t *testing.T) {
 	assert.True(t, errors.Is(wrapped, cause))
 }
 
-func TestPostOrderLiveSubtree_LeavesFirstAndSkipsTombstones(t *testing.T) {
+func TestCollectSubtreeNodeIDs_IncludesAllLiveNodes(t *testing.T) {
 	t.Parallel()
 	b := newStateBuilder().
 		splitNode("fw-root", "", "a0").
 		leafNode("leaf-b", "fw-root", "a1").
-		leafNode("leaf-a", "fw-root", "a0").
-		tombstonedNode("leaf-dead", "fw-root")
-	children := crdt.LiveChildrenByParent(b.st)
+		leafNode("leaf-a", "fw-root", "a0")
 
-	got := postOrderLiveSubtree(b.st, children, "fw-root")
-	assert.Equal(t, []string{"leaf-a", "leaf-b", "fw-root"}, got)
+	got := collectSubtreeNodeIDs(b.indexed(), "fw-root")
+	assert.Equal(t, map[string]bool{"fw-root": true, "leaf-a": true, "leaf-b": true}, got)
 }
 
 type exportPayloadDispatcher struct {
@@ -349,7 +346,7 @@ func (d *exportPayloadDispatcher) DispatchWith(_ context.Context, _ channel.Call
 func TestWorkspaceExportScratchOmitsLocalDetails(t *testing.T) {
 	root, agentID := fullTestID("root"), fullTestID("scratch")
 	state := newStateBuilder().workspace("ws-1", root).leafNode(root, "", "a0").tabOnWorker(agentID, root, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
-	hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+	hub := &recordingHub{workers: workerRows("worker-A"), layout: state}
 	startSpawnIPC(t, hub, &codedWorkerDispatcher{fn: func(method string, _ []byte) (proto.Message, error) {
 		if method != leapmuxv1connect.WorkerAgentServiceListAgentsProcedure {
 			return nil, assert.AnError
@@ -365,7 +362,7 @@ func TestWorkspaceExportScratchOmitsLocalDetails(t *testing.T) {
 	require.NotContains(t, tab, "scratch_id")
 }
 
-func TestWorkspaceExport_UsesCRDTSnapshotAndSingleWorkerPass(t *testing.T) {
+func TestWorkspaceExport_UsesLayoutSnapshotAndSingleWorkerPass(t *testing.T) {
 	rootID := fullTestID("root-exp")
 	fwRootID := fullTestID("fw-exp")
 	fileTabID := fullTestID("file-exp")
@@ -373,28 +370,16 @@ func TestWorkspaceExport_UsesCRDTSnapshotAndSingleWorkerPass(t *testing.T) {
 		workspace("ws-1", rootID).
 		leafNode(rootID, "", "a0").
 		leafNode(fwRootID, "", "a0").
-		tab(fileTabID, rootID, leapmuxv1.TabType_TAB_TYPE_FILE)
-	b.st.Tabs[fileTabID].WorkerId = &leapmuxv1.LWWString{Value: "worker-A"}
-	b.st.FloatingWindows = map[string]*leapmuxv1.FloatingWindowRecord{
-		"fw-1": {
-			WindowId:    "fw-1",
-			WorkspaceId: &leapmuxv1.LWWString{Value: "ws-1"},
-			RootNodeId:  fwRootID,
-			X:           &leapmuxv1.LWWDouble{Value: 10},
-			Y:           &leapmuxv1.LWWDouble{Value: 20},
-			Width:       &leapmuxv1.LWWDouble{Value: 500},
-			Height:      &leapmuxv1.LWWDouble{Value: 400},
-			Opacity:     &leapmuxv1.LWWDouble{Value: 0.0},
-		},
-	}
+		tabOnWorker(fileTabID, rootID, "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
+		floatingWindow("fw-1", "ws-1", fwRootID, 10, 20, 500, 400, 0.0)
 
 	disp := &exportPayloadDispatcher{
 		filePath:   "/repo/README.md",
 		workingDir: "/repo",
 	}
 	hub := &recordingHub{
-		workers:      workerRows("worker-A"),
-		materialized: b.st,
+		workers: workerRows("worker-A"),
+		layout:  b.st,
 	}
 	startSpawnIPC(t, hub, disp)
 
@@ -436,8 +421,8 @@ func TestWorkspaceExport_RejectsBlankOutputAndAutoExcludesLeapMuxTmp(t *testing.
 			workspace("ws-1", rootID).
 			leafNode(rootID, "", "a0")
 		hub := &recordingHub{
-			workers:      workerRows("worker-A"),
-			materialized: b.st,
+			workers: workerRows("worker-A"),
+			layout:  b.st,
 		}
 		startSpawnIPC(t, hub, nil)
 
@@ -489,13 +474,13 @@ func TestWorkspaceApplyRejectsDirectoryAliasesOnWorkerOverride(t *testing.T) {
 					return &leapmuxv1.ListWorkersResponse{Workers: workerRows("worker-A", "worker-B")}, nil
 				case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 					return &leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{{Id: "ws-1"}}}, nil
-				case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
-					return &leapmuxv1.GetMaterializedResponse{State: state}, nil
+				case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
+					return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
 				case leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure:
 					return &leapmuxv1.GetWorkerResponse{Worker: &leapmuxv1.Worker{Id: "worker-A"}}, nil
 				case leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure,
 					leapmuxv1connect.WorkspaceServiceRenameWorkspaceProcedure,
-					leapmuxv1connect.UserCRDTSubmitOpsProcedure:
+					leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
 					mutations = append(mutations, method)
 					return nil, errors.New("unexpected workspace mutation")
 				default:
@@ -581,11 +566,14 @@ func TestWorkspaceApplyUsesTheOverrideWorkersDirectoryCatalog(t *testing.T) {
 				return &leapmuxv1.GetWorkerResponse{}, nil
 			case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 				return &leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{{Id: workspaceID}}}, nil
-			case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
-				return &leapmuxv1.GetMaterializedResponse{State: state}, nil
-			case leapmuxv1connect.UserCRDTSubmitOpsProcedure:
+			case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
+				return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
+			case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
 				layoutWrites++
-				return &leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}}, nil
+				return &leapmuxv1.ExecuteLayoutCommandsResponse{
+					Rev:     2,
+					Results: []*leapmuxv1.LayoutCommandResult{{Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 2}}}},
+				}, nil
 			default:
 				return nil, fmt.Errorf("unexpected Hub method %s", method)
 			}
@@ -624,10 +612,10 @@ func TestWorkspaceApplyReportsDirectoryStartupRefusalAfterPublication(t *testing
 	const initialMessage = "Read both directories"
 	state := newStateBuilder().workspace(workspaceID, "root-1").leafNode("root-1", "", "m").st
 	hub := &recordingHub{
-		workers:      workerRows("worker-A"),
-		materialized: state,
-		onSubmitBatch: func(*leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
-			return &leapmuxv1.BatchResult{}, nil
+		workers: workerRows("worker-A"),
+		layout:  state,
+		onExecuteCommand: func(*leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+			return &leapmuxv1.LayoutCommandResult{}, nil
 		},
 	}
 	var mu sync.Mutex

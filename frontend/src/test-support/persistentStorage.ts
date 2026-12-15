@@ -10,7 +10,7 @@ import {
   storageAccountFor,
   TEST_HUB,
 } from '~/lib/browserStorage'
-import { TEST_USER_ID } from './crdtBridge'
+import { TEST_USER_ID } from './testAccount'
 
 /**
  * Give this test file a working IndexedDB, so the ASYNCHRONOUS storage tier can

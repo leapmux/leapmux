@@ -32,7 +32,23 @@ WHEN NEW.agent_id = 'message-log-owner' BEGIN SELECT RAISE(ABORT, 'to-do insert 
 			receipt := agent.NewTranscriptWriteReceipt()
 			content := services.CaptureMessage(agent.MessageContent{Original: original, IdempotencyKey: "original-key", WriteReceipt: receipt}, span)
 			writer := &testResponseWriter{channelID: "message-log-wire"}
-			registerAgentWatch(svc, writer.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+			registerAgentWatch(svc, writer.channelID, agentID, writer)
+			var completions int
+			var completionSawMessage bool
+			prevTurnEnd := svc.Output.onAgentTurnEnd
+			svc.Output.onAgentTurnEnd = func(id string) {
+				if id == agentID {
+					completions++
+					for _, event := range decodeAgentEvents(writer) {
+						if event.GetAgentMessage() != nil {
+							completionSawMessage = true
+						}
+					}
+				}
+				if prevTurnEnd != nil {
+					prevTurnEnd(id)
+				}
+			}
 			svc.Output.WaitActivityRefreshes()
 			mutation := svc.Output.transcriptMutationMutex(agentID)
 			var logs int
@@ -87,23 +103,17 @@ WHEN NEW.agent_id = 'message-log-owner' BEGIN SELECT RAISE(ABORT, 'to-do insert 
 			todos, err := svc.Queries.ListAgentTodosNewestFirst(t.Context(), db.ListAgentTodosNewestFirstParams{AgentID: agentID, Limit: 100})
 			require.NoError(t, err)
 			assert.Empty(t, todos)
-			var messages, completions int
-			var order []string
+			var messages int
 			for _, event := range decodeAgentEvents(writer) {
 				if message := event.GetAgentMessage(); message != nil && message.Id == row.ID {
 					messages++
-					order = append(order, "message")
 					assert.Equal(t, sequence, message.Seq)
-				}
-				if event.GetTurnEnd() != nil {
-					completions++
-					order = append(order, "completion")
 				}
 			}
 			assert.Equal(t, 1, messages)
 			if operation == "divider" {
 				assert.Equal(t, 1, completions)
-				assert.Equal(t, []string{"message", "completion"}, order)
+				assert.True(t, completionSawMessage, "the message must be delivered before the turn-end completion")
 			} else {
 				assert.Zero(t, completions)
 			}

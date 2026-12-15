@@ -25,8 +25,8 @@ import { deferred } from '~/test-support/async'
 import { stubBranchMenuActions } from '~/test-support/branchMenu'
 import { hoverForTooltip } from '~/test-support/clipStub'
 import { ALLOW_DENY_OPTIONS, testControlRequest } from '~/test-support/controlRequests'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
 import { useTestStorage } from '~/test-support/persistentStorage'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 import { createAgentComposerActionStateStore } from './agentComposerActionState'
 import { AgentEditorPanel } from './AgentEditorPanel'
 import { clearAttachments, getAttachments, setAttachments } from './attachments'
@@ -42,6 +42,27 @@ useTestStorage()
 
 const HOME = '/home/dev'
 const WORKTREE_DIR = '/home/dev/Workspaces/r-worktrees/feature'
+
+vi.mock('~/api/clients', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/clients')>()
+  return {
+    ...actual,
+    userClient: {
+      ...actual.userClient,
+      listUserSettings: vi.fn().mockResolvedValue({ descriptors: [], values: [] }),
+      updateUserSetting: vi.fn(async ({ key, partialJson }: { key: string, partialJson: string }) => ({
+        value: {
+          key,
+          effectiveJson: partialJson,
+          valueJson: partialJson,
+          customized: true,
+          secretSet: {},
+        },
+      })),
+      resetUserSetting: vi.fn().mockResolvedValue({}),
+    },
+  }
+})
 
 // The panel reads the home directory and the worker name from the WORKER
 // STORE, because AgentInfo carries neither.

@@ -13,7 +13,9 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 )
 
@@ -189,17 +191,42 @@ func TestFailStartup_ListAgentsReportsTheFailureThatTheClientReceived(t *testing
 	agentID := ids[0]
 
 	listed := make(chan *testResponseWriter, 1)
-	registerAgentWatch(svc, testChannelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, &finalStatusReader{
-		testResponseWriter: newTestWriter(),
-		isFinal: func(resp *leapmuxv1.WatchEventsResponse) bool {
-			return resp.GetAgentEvent().GetStatusChange().GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED
-		},
-		read: func() {
-			lw := newTestWriter()
-			dispatch(d, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{agentID}}, lw)
-			listed <- lw
-		},
+	subCtx, cancelSub := context.WithCancel(context.Background())
+	subDone := make(chan struct{})
+	bootstrapped := make(chan struct{})
+	var bootOnce, readOnce sync.Once
+	caller := channel.LocalAgentCaller(svc.RegisteredBy())
+	opts := PrivateSubscribeOptions{
+		Domains: map[leapmuxv1.WorkerStateDomain]bool{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS: true},
+		Visible: func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
+	}
+	go func() {
+		defer close(subDone)
+		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, svc.RegisteredBy(), opts,
+			func(sctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+				return svc.buildPrivateEventsSnapshot(sctx, caller, opts)
+			},
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					bootOnce.Do(func() { close(bootstrapped) })
+					return nil
+				}
+				if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED {
+					readOnce.Do(func() {
+						lw := newTestWriter()
+						dispatch(d, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{agentID}}, lw)
+						listed <- lw
+					})
+				}
+				return nil
+			},
+		)
+	}()
+	t.Cleanup(func() {
+		cancelSub()
+		<-subDone
 	})
+	<-bootstrapped
 	close(release)
 
 	lw := awaitListed(t, ctx, listed)
@@ -237,7 +264,7 @@ func TestFailStartup_ListTerminalsReportsTheFailureThatTheClientReceived(t *test
 	terminalID := ids[0]
 
 	listed := make(chan *testResponseWriter, 1)
-	registerTerminalWatch(svc, testChannelID, terminalID, leapmuxv1.WatchMode_WATCH_MODE_FULL, &finalStatusReader{
+	registerTerminalWatch(svc, testChannelID, terminalID, &finalStatusReader{
 		testResponseWriter: newTestWriter(),
 		isFinal: func(resp *leapmuxv1.WatchEventsResponse) bool {
 			return resp.GetTerminalEvent().GetStatusChange().GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED

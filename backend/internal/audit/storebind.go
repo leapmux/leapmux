@@ -65,15 +65,6 @@ var unguardedOwnerFilterQueries = map[string]string{
 	"DeleteWorktreeTabsByTabID": "worktree_tabs.user_id is '' by design for AGENT/TERMINAL links; see the block comment above",
 	// Cleanup binds no caller ID. The owner comparison matches each stored link to its own liveness row.
 	"DeleteDeadWorktreeTabs": "This maintenance query binds a worktree ID. Its user_id comparison joins stored keys and accepts no caller ID.",
-	// The owner column here is JOIN plumbing, not a caller filter. The sweep
-	// takes no caller id at all (see its entry in unscopedOwnerKeyedQueries);
-	// the only user_id comparison is user_state.user_id = user_op_batches.user_id,
-	// correlating each batch to ITS OWN owner's compaction watermark so the sweep
-	// cannot delete a tail that user's state_payload has not absorbed yet. There
-	// is no caller id to route through userid.OwnerFilter, and a blank owner
-	// cannot widen anything: the correlation is column-to-column, so a row can
-	// only ever match its own user_state row.
-	"DeleteUserOpBatchesBeforePhysical": "cross-user retention sweep; its only user_id comparison correlates each batch to its own owner's compaction watermark, and it accepts no caller id to guard",
 	// The per-user disconnect statements. Their user_id is not a CALLER id at
 	// all: it names WHOSE credentials to retire. The split from the whole-set
 	// cascade (RevokeAPITokensForOAuthClient, which carries no user_id and its
@@ -98,9 +89,9 @@ var unguardedOwnerFilterQueries = map[string]string{
 // query binds an owner column, THEN its caller must refuse an unminted id". A
 // query that simply omits the owner column is outside that domain, so it is
 // never classified and nothing reports it -- green by construction. That is how
-// a cross-tenant read of workspace_tab_owned, filtered on workspace_id alone
-// while the row identity is (user_id, tab_id), shipped past both SQL-derived
-// rules.
+// a cross-tenant read of an owner-keyed table (such as layout_tabs), filtered on
+// workspace_id alone while the row identity is (user_id, tab_id), shipped past
+// both SQL-derived rules.
 //
 // An entry here is a claim that the query is owner-blind ON PURPOSE and that
 // matching another user's row is the intended behaviour -- a whole-table sweep,
@@ -123,12 +114,8 @@ var unscopedOwnerKeyedQueries = map[string]string{
 	// Provider teardown: deleting an oauth_providers row must take every
 	// user's link with it, which is what the FK cascade would do anyway.
 	"DeleteOAuthUserLinksByProvider": "deleting a provider must drop every owner's link to it; the users(id) FK cascades the other axis identically",
-	// (DeleteUserOpBatchesBeforePhysical, the CRDT op-batch retention sweep, used
-	// to sit here. It now NAMES user_id -- correlating each batch to its own
-	// owner's compaction watermark so it cannot delete a tail that user's
-	// state_payload has not absorbed -- so it is owner-scoped by this check's
-	// definition and belongs only in unguardedOwnerFilterQueries, where its
-	// caller-side reason lives.)
+	"PruneClientAcksBefore":          "cross-user TTL sweep removing stale user_client_acks rows older than cutoff; accepts no caller ID",
+	"DeleteExpiredCommandReceipts":   "cross-user TTL sweep removing expired user_command_receipts rows older than cutoff; accepts no caller ID",
 
 	// ---- the non-owner half IS a key ----
 

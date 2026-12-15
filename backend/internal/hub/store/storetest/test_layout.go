@@ -1,0 +1,302 @@
+package storetest
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/userid"
+)
+
+func (s *Suite) testLayout(t *testing.T) {
+	t.Run("rejects invalid enum ordinals on layout_nodes and layout_tabs", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "layout-enum-user")
+		uid := userid.MustNew(user.ID)
+		wsID := SeedWorkspace(t, st, user.ID, "Enum WS")
+		worker := SeedWorker(t, st, user.ID)
+
+		// Invalid NodeKind (0 and 99).
+		for _, badKind := range []leapmuxv1.NodeKind{0, 99} {
+			require.Error(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+				UserID: uid, NodeID: id.Generate(), WorkspaceID: wsID, Kind: badKind,
+			}), "layout_nodes.kind must reject %d", badKind)
+		}
+
+		// Invalid SplitDirection (0 and 99).
+		for _, badDir := range []leapmuxv1.SplitDirection{0, 99} {
+			d := badDir
+			require.Error(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+				UserID: uid, NodeID: id.Generate(), WorkspaceID: wsID,
+				Kind: leapmuxv1.NodeKind_NODE_KIND_SPLIT, Direction: &d,
+			}), "layout_nodes.direction must reject %d", badDir)
+		}
+
+		// Seed a valid leaf tile for layout_tabs FK.
+		tileID := id.Generate()
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: tileID, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+
+		// Invalid TabType (0 and 99).
+		for _, badType := range []leapmuxv1.TabType{0, 99} {
+			require.Error(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+				UserID: uid, TabID: id.Generate(), WorkspaceID: wsID, TileID: tileID,
+				TabType: badType, WorkerID: worker.ID, Position: "a0", UpdatedRev: 1,
+			}), "layout_tabs.tab_type must reject %d", badType)
+		}
+
+		// Invalid DisplayMode, FileViewMode, ArtifactViewMode.
+		for _, bad := range []int32{0, 99} {
+			dm := leapmuxv1.TabDisplayMode(bad)
+			require.Error(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+				UserID: uid, TabID: id.Generate(), WorkspaceID: wsID, TileID: tileID,
+				TabType: leapmuxv1.TabType_TAB_TYPE_FILE, WorkerID: worker.ID, Position: "a0",
+				DisplayMode: &dm, UpdatedRev: 1,
+			}))
+			fvm := leapmuxv1.TabFileViewMode(bad)
+			require.Error(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+				UserID: uid, TabID: id.Generate(), WorkspaceID: wsID, TileID: tileID,
+				TabType: leapmuxv1.TabType_TAB_TYPE_FILE, WorkerID: worker.ID, Position: "a0",
+				FileViewMode: &fvm, UpdatedRev: 1,
+			}))
+			avm := leapmuxv1.TabArtifactViewMode(bad)
+			require.Error(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+				UserID: uid, TabID: id.Generate(), WorkspaceID: wsID, TileID: tileID,
+				TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, WorkerID: worker.ID, Position: "a0",
+				ArtifactViewMode: &avm, UpdatedRev: 1,
+			}))
+		}
+	})
+
+	t.Run("floating window geometry, pixel dimensions, opacity 0, and cross-workspace move", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "layout-fw-user")
+		uid := userid.MustNew(user.ID)
+		wsA := SeedWorkspace(t, st, user.ID, "WS A")
+		wsB := SeedWorkspace(t, st, user.ID, "WS B")
+
+		fwRoot := id.Generate()
+		winID := id.Generate()
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: fwRoot, WorkspaceID: wsA, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+
+		// Pixel dimensions (width = 640, height = 420) and opacity = 0.0 must be accepted.
+		require.NoError(t, st.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+			UserID: uid, WindowID: winID, WorkspaceID: wsA, RootNodeID: fwRoot,
+			X: 100, Y: 200, Width: 640, Height: 420, Opacity: 0.0,
+		}))
+
+		got, err := st.Layout().GetFloatingWindow(ctx, uid, winID)
+		require.NoError(t, err)
+		assert.Equal(t, wsA, got.WorkspaceID)
+		assert.Equal(t, 640.0, got.Width)
+		assert.Equal(t, 420.0, got.Height)
+		assert.Equal(t, 0.0, got.Opacity)
+
+		// Invalid width/height/opacity must be rejected by CHECK constraints.
+		require.Error(t, st.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+			UserID: uid, WindowID: id.Generate(), WorkspaceID: wsA, RootNodeID: fwRoot,
+			X: 0, Y: 0, Width: 0, Height: 100, Opacity: 1.0,
+		}))
+		require.Error(t, st.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+			UserID: uid, WindowID: id.Generate(), WorkspaceID: wsA, RootNodeID: fwRoot,
+			X: 0, Y: 0, Width: 100, Height: 100, Opacity: 1.5,
+		}))
+
+		// Cross-workspace move succeeds in SQL because FK targets layout_nodes(user_id, node_id).
+		require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
+			if err := tx.Layout().UpdateNodesWorkspace(ctx, uid, []string{fwRoot}, wsB); err != nil {
+				return err
+			}
+			return tx.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+				UserID: uid, WindowID: winID, WorkspaceID: wsB, RootNodeID: fwRoot,
+				X: 120, Y: 240, Width: 640, Height: 420, Opacity: 0.85,
+			})
+		}))
+
+		movedWin, err := st.Layout().GetFloatingWindow(ctx, uid, winID)
+		require.NoError(t, err)
+		assert.Equal(t, wsB, movedWin.WorkspaceID)
+		assert.Equal(t, 0.85, movedWin.Opacity)
+
+		movedNode, err := st.Layout().GetNode(ctx, uid, fwRoot)
+		require.NoError(t, err)
+		assert.Equal(t, wsB, movedNode.WorkspaceID)
+	})
+
+	t.Run("updated_rev, presentation, parent detach, native lineage LEFT JOIN, and archive state", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "layout-tab-user")
+		uid := userid.MustNew(user.ID)
+		wsActive := SeedWorkspace(t, st, user.ID, "Active WS")
+		wsArchived := SeedWorkspace(t, st, user.ID, "Archived WS")
+		workerA := SeedWorker(t, st, user.ID)
+		workerB := SeedWorker(t, st, user.ID)
+
+		// Put wsArchived in an ARCHIVED section.
+		archSecID := id.Generate()
+		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
+			ID: archSecID, UserID: uid, Name: "Archived", Position: "z",
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
+			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
+		}))
+		require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
+			UserID: uid, WorkspaceID: wsArchived, SectionID: archSecID, Position: "a",
+		}))
+
+		tile1 := id.Generate()
+		tile2 := id.Generate()
+		tileArch := id.Generate()
+		for _, n := range []store.UpsertLayoutNodeParams{
+			{UserID: uid, NodeID: tile1, WorkspaceID: wsActive, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF},
+			{UserID: uid, NodeID: tile2, WorkspaceID: wsActive, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF},
+			{UserID: uid, NodeID: tileArch, WorkspaceID: wsArchived, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF},
+		} {
+			require.NoError(t, st.Layout().UpsertNode(ctx, n))
+		}
+
+		parentTab := id.Generate()
+		childCrossWorker := id.Generate()
+		nativeSubTab := id.Generate()
+		archTab := id.Generate()
+
+		dm := leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_RENDER
+		fvm := leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF
+		diffBase := "HEAD~1"
+		avm := leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_DATA
+
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: parentTab, WorkspaceID: wsActive, TileID: tile1,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: workerA.ID,
+			Position: "a0", UpdatedRev: 10,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: childCrossWorker, WorkspaceID: wsActive, TileID: tile1,
+			TabType: leapmuxv1.TabType_TAB_TYPE_FILE, WorkerID: workerB.ID,
+			Position: "a1", ParentTabID: parentTab, ParentRev: 1, UpdatedRev: 11,
+			DisplayMode: &dm, FileViewMode: &fvm, FileDiffBase: &diffBase,
+		}))
+		require.NoError(t, st.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
+			UserID: uid, TabID: nativeSubTab, WorkerID: workerA.ID, RootAgentID: parentTab,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: nativeSubTab, WorkspaceID: wsActive, TileID: tile1,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: workerA.ID,
+			Position: "a2", UpdatedRev: 12,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: archTab, WorkspaceID: wsArchived, TileID: tileArch,
+			TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, WorkerID: workerA.ID,
+			Position: "a0", UpdatedRev: 13, ArtifactViewMode: &avm,
+		}))
+
+		// Verify LEFT JOIN native_agent_tab_lineages and UpdatedRev.
+		gotNative, err := st.Layout().GetTab(ctx, uid, nativeSubTab)
+		require.NoError(t, err)
+		assert.Equal(t, parentTab, gotNative.NativeRootAgentID)
+		assert.Equal(t, uint64(12), gotNative.UpdatedRev)
+
+		gotPlain, err := st.Layout().GetTab(ctx, uid, parentTab)
+		require.NoError(t, err)
+		assert.Empty(t, gotPlain.NativeRootAgentID)
+		assert.Equal(t, uint64(10), gotPlain.UpdatedRev)
+
+		// Verify presentation update and arbitrary git-ref diff base.
+		newBase := "origin/main"
+		newFvm := leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF
+		require.NoError(t, st.Layout().UpdateTabPresentation(ctx, store.UpdateTabPresentationParams{
+			UserID: uid, TabID: childCrossWorker, DisplayMode: &dm,
+			FileViewMode: &newFvm, FileDiffBase: &newBase, UpdatedRev: 20,
+		}))
+		gotChild, err := st.Layout().GetTab(ctx, uid, childCrossWorker)
+		require.NoError(t, err)
+		require.NotNil(t, gotChild.FileDiffBase)
+		assert.Equal(t, "origin/main", *gotChild.FileDiffBase)
+		assert.Equal(t, uint64(20), gotChild.UpdatedRev)
+
+		// DetachTabsByParentIDs clears parent_tab_id across ALL workers and bumps parent_rev + updated_rev.
+		detached, err := st.Layout().DetachTabsByParentIDs(ctx, store.DetachTabsByParentIDsParams{
+			UserID: uid, ParentTabIDs: []string{parentTab}, UpdatedRev: 25,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), detached)
+		gotChild, err = st.Layout().GetTab(ctx, uid, childCrossWorker)
+		require.NoError(t, err)
+		assert.Empty(t, gotChild.ParentTabID)
+		assert.Equal(t, uint64(2), gotChild.ParentRev)
+		assert.Equal(t, uint64(25), gotChild.UpdatedRev)
+
+		// RepointTabsTileBulk moves tabs and bumps updated_rev.
+		require.NoError(t, st.Layout().RepointTabsTileBulk(ctx, store.RepointTabsTileBulkParams{
+			UserID: uid, FromTileIDs: []string{tile1}, ToWorkspaceID: wsActive, ToTileID: tile2, UpdatedRev: 30,
+		}))
+		gotParentMoved, err := st.Layout().GetTab(ctx, uid, parentTab)
+		require.NoError(t, err)
+		assert.Equal(t, tile2, gotParentMoved.TileID)
+		assert.Equal(t, uint64(30), gotParentMoved.UpdatedRev)
+
+		// ListOwnedTabsByWorker derives ArchiveState accurately.
+		ownedA, err := st.Layout().ListOwnedTabsByWorker(ctx, uid, workerA.ID)
+		require.NoError(t, err)
+		archiveByTab := map[string]leapmuxv1.WorkspaceArchiveState{}
+		for _, o := range ownedA {
+			archiveByTab[o.TabID] = o.ArchiveState
+		}
+		assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE, archiveByTab[parentTab])
+		assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, archiveByTab[archTab])
+
+		// Deleting nativeSubTab from layout_tabs keeps native_agent_tab_lineages permanently.
+		require.NoError(t, st.Layout().DeleteTabsByIDs(ctx, uid, []string{nativeSubTab}))
+		_, err = st.Layout().GetTab(ctx, uid, nativeSubTab)
+		assert.ErrorIs(t, err, store.ErrNotFound)
+		lin, err := st.Layout().GetNativeAgentLineage(ctx, uid, nativeSubTab)
+		require.NoError(t, err)
+		assert.Equal(t, parentTab, lin.RootAgentID)
+	})
+
+	t.Run("checkout pins and cascade on hard workspace delete", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "layout-pin-user")
+		uid := userid.MustNew(user.ID)
+		wsID := SeedWorkspace(t, st, user.ID, "Pin WS")
+		worker := SeedWorker(t, st, user.ID)
+		now := time.Now().UTC().Truncate(time.Millisecond)
+
+		pin1 := id.Generate()
+		pin2 := id.Generate()
+		require.NoError(t, st.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{
+			UserID: uid, WorkspaceID: wsID, PinID: pin1, WorkerID: worker.ID, CreatedAt: now,
+		}))
+		require.NoError(t, st.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{
+			UserID: uid, WorkspaceID: wsID, PinID: pin2, WorkerID: worker.ID, CreatedAt: now,
+		}))
+
+		matched, err := st.Layout().ListCheckoutPinsByWorkerAndIDs(ctx, uid, worker.ID, []string{pin1, "absent"})
+		require.NoError(t, err)
+		require.Len(t, matched, 1)
+		assert.Equal(t, pin1, matched[0].PinID)
+
+		delCount, err := st.Layout().DeleteCheckoutPin(ctx, uid, wsID, pin1)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), delCount)
+
+		// Soft-delete + hard-delete workspace cascades remaining checkout pin.
+		_, err = st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{ID: wsID, OwnerUserID: uid})
+		require.NoError(t, err)
+		require.NoError(t, st.TestHelper().SetDeletedAt(ctx, store.EntityWorkspaces, wsID, now.Add(-48*time.Hour)))
+		n, err := st.Cleanup().HardDeleteWorkspacesBefore(ctx, now.Add(-24*time.Hour))
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n)
+
+		remaining, err := st.Layout().ListCheckoutPinsByWorkspace(ctx, uid, wsID)
+		require.NoError(t, err)
+		assert.Empty(t, remaining)
+	})
+}

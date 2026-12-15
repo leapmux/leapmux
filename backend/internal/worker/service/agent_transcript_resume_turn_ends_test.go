@@ -46,13 +46,17 @@ func TestResumeKeepsNativeCompletionReceiptsForTheRootAndSuppressedChildDivider(
 		require.NoError(t, err)
 		assert.True(t, stored, "the reopened transcript must retain its native completion identity")
 	}
-	writer := &testResponseWriter{channelID: "resumed-native-completion"}
-	registerAgentWatch(svc, writer.channelID, newRootID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
-	registerAgentWatch(svc, writer.channelID, newChild.ID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	newRoot := newTestRootOutputSink(t, svc.Output, newRootID, provider)
 	require.NoError(t, newRoot.PersistTurnEnd(rootContent, agent.SpanInfo{}))
 	require.NoError(t, newRoot.ChildSink(newChild.ID).PersistTurnEnd(childContent, agent.SpanInfo{}))
-	for _, stream := range writer.streamsSnapshot() {
-		assert.Nil(t, decodeWatchAgentEvent(t, stream).GetTurnEnd(), "historical completion replay must not notify the reopened tab again")
+	// Synchronize with the live command FIFO so any turn-end command emitted above
+	// would arrive before the sentinel.
+	svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), "sync-sentinel")
+	for evt := range rec.ch {
+		if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == "sync-sentinel" {
+			break
+		}
+		assert.Nil(t, evt.GetCommand().GetAgentTurnEnd(), "historical completion replay must not notify the reopened tab again")
 	}
 }

@@ -2,7 +2,7 @@ import type { Component } from 'solid-js'
 import type { StatusMessage } from '~/components/common/StatusLine'
 import type { PasskeyInfo } from '~/generated/proto/leapmux/v1/user_pb'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import { createSignal, For, onMount, Show } from 'solid-js'
+import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { userClient } from '~/api/clients'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
@@ -13,6 +13,8 @@ import { Spinner } from '~/components/common/Spinner'
 import { StatusLine } from '~/components/common/StatusLine'
 import { Tooltip } from '~/components/common/Tooltip'
 import { useAuth } from '~/context/AuthContext'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountId } from '~/lib/browserStorage'
 import { elevationPrompting } from '~/lib/elevationPrompt'
 import { formatErrorMessage } from '~/lib/errors'
 import { openHubPage } from '~/lib/hubSite'
@@ -20,6 +22,7 @@ import {
   credentialIdFromRegistrationJson,
   loadPasskeys,
 } from '~/lib/passkeyManagement'
+import { subscribeAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { passkeyBlocker } from '~/lib/systemInfo'
 import { passkeyBlockerMessage, passkeyErrorMessage, registerForChallenge, signalAcceptedPasskeys, signalPasskeyRemoved } from '~/lib/webauthn'
 import { warningText } from '~/styles/shared.css'
@@ -139,6 +142,13 @@ export const AccountPasskeys: Component = () => {
 
   onMount(() => {
     void refresh()
+    onCleanup(subscribeAccountStateChanged([AccountStateDomain.CREDENTIALS], (event) => {
+      const accountKey = auth.storageAccount?.() ?? storageAccountId()
+      if (!accountKey || event.accountKey !== accountKey)
+        return
+      void refresh({ preserveSuccess: true })
+      void auth.refreshProfile?.()
+    }))
   })
 
   // A busy dialog is not dismissible; everything else is forceCloseModal.

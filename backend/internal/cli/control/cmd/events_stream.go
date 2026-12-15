@@ -14,7 +14,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 )
 
 // errStreamDone ends the stream without a failure: --limit printed its last
@@ -51,21 +50,21 @@ type eventStreamConfig struct {
 	noReconnect bool
 	// hubSession runs one subscription to the hub's user events.
 	hubSession hubSessionFunc
-	// workerSource returns what the notify watch of a Worker reads.
+	// workerSource returns how to open the WatchWorkerPrivateEvents stream
+	// of a Worker.
 	workerSource func(workerID string) workerFeedSource
-	// privateSource optionally returns a WatchWorkerPrivateEvents source for
-	// each watched Worker (tab.renamed, tab.status, notification.*).
-	privateSource func(workerID string) workerPrivateSource
 }
 
-// eventStream merges the hub's user events with the notify watch of each
-// Worker that hosts a tab in scope, and prints each event.
+// eventStream merges the hub's user events with the single
+// WatchWorkerPrivateEvents stream of each Worker that hosts a tab in scope,
+// and prints each event.
 //
 // One goroutine owns every field: run reads the input of each source from a
-// channel, so no lock guards the state. The hub's frames keep the CRDT state
-// of the scope, and its projection gives the tabs. A tab that joins the scope
-// joins the interest of its Worker's watch, which starts when the Worker
-// hosts its first tab in scope and stops when it hosts none.
+// channel, so no lock guards the state. The hub's bootstrap and delta frames
+// carry the normalized layout and workspace snapshots of the scope, and their
+// diff gives the workspace and tab events. A Worker stream starts when the
+// Worker hosts a tab that selected event kinds need, and stops when it no
+// longer needs one.
 type eventStream struct {
 	eventStreamConfig
 
@@ -73,30 +72,24 @@ type eventStream struct {
 	ctx context.Context
 	// wg counts the goroutines of the run: the hub source and every feed.
 	wg *sync.WaitGroup
-	// feedOut carries the output of every feed.
+	// feedOut carries the output of every Worker feed.
 	feedOut chan feedOutput
-	// privateOut carries WatchWorkerPrivateEvents frames from watched Workers.
-	privateOut chan workerPrivateOutput
 
-	// state is the CRDT state of the scope, nil until the first snapshot.
-	state *leapmuxv1.UserCrdtState
-	// projectionDirty reports whether an op or entity transition since the
-	// last BatchEnd could change projected tabs.
-	projectionDirty bool
-	// tabs is the projection of state: each live tab of the scope.
+	// layout is the indexed layout snapshot of the scope, nil until the first
+	// UserSyncBootstrap frame.
+	layout *layoutSnapshot
+	// tabs is the projection of layout: each live tab of the scope.
 	tabs map[string]scopedTab
-	// workspaces holds each workspace of the scope that the stream knows.
-	// Only the lifecycle frames and a snapshot change it, so a workspace
-	// that a batch creates is announced once, by its frame with the title.
-	workspaces  map[string]bool
+	// workspaces holds each workspace of the scope that the stream knows,
+	// mapped to its last seen title so deltas can emit workspace.created,
+	// workspace.renamed, and workspace.deleted.
+	workspaces  map[string]string
 	hub         sourceHealth
 	feeds       map[string]*feedState
 	agents      map[string]*agentTrack
 	terminals   map[string]*terminalTrack
 	tabStatuses map[string]tabStatusState
-	// rejected holds the reason that a Worker gave for each tab that it
-	// refused to watch, so a repeated refusal prints once.
-	rejected map[string]leapmuxv1.WatchRejectionReason
+	tabTitles   map[string]string
 	// ready reports that stream.ready printed.
 	ready bool
 }
@@ -121,76 +114,125 @@ type sourceHealth struct {
 	since time.Time
 }
 
-// feedState holds the active watch and private-event subscriptions of one
-// Worker.
+// feedState holds the active WatchWorkerPrivateEvents subscription of one
+// Worker and its bootstrap/unscoped state caches.
 type feedState struct {
 	workerID string
 
 	feed        *workerFeed
 	watchCancel context.CancelFunc
-	// interest is the agents and terminals of the scope on the Worker.
-	interest watchInterest
-	health   sourceHealth
+	health      sourceHealth
 	// started is when the watch started.
 	started time.Time
-	// settled reports that the watch delivered once or printed
+	// settled reports that the watch completed bootstrap or printed
 	// stream.unavailable, so stream.ready need not wait for it.
 	settled bool
-	// refused reports that the Worker refused the watch for good, or stopped
-	// without reconnecting.
+	// refused reports that the Worker refused the stream permanently, or
+	// stopped without reconnecting.
 	refused bool
 
-	private        *privateFeed
-	privateCancel  context.CancelFunc
-	privateHealth  sourceHealth
-	privateStarted time.Time
-	privateRefused bool
+	// session is the current WatchWorkerPrivateEvents session number (from 1).
+	session int
+	// bootstrapping is true between feedSessionStarted and feedBootstrapComplete.
+	bootstrapping bool
+	// everBootstrapped reports that at least one session finished bootstrap.
+	everBootstrapped bool
+	// bootstrapUpdates buffers WorkerStateUpdate frames until BootstrapComplete
+	// arrives so stream.gap always precedes reconciled state transitions.
+	bootstrapUpdates []*leapmuxv1.WorkerStateUpdate
+
+	// unscoped* caches the latest state level for entities on this Worker that
+	// are not currently in s.tabs (for example, when a Worker state frame races
+	// slightly ahead of Hub layout tab creation or a tab moves into scope later).
+	unscopedAgents      map[string]*leapmuxv1.AgentStateLevel
+	unscopedControls    map[string]*leapmuxv1.AgentControlsState
+	unscopedTerminals   map[string]*leapmuxv1.TerminalStateLevel
+	unscopedTabStatuses map[string]*leapmuxv1.TabStatusChanged
+	unscopedPayloads    map[string]*leapmuxv1.TabPayloadRegistered
 }
 
 func (fs *feedState) isLive() bool {
-	if fs.feed != nil {
-		return fs.health.live
-	}
-	return fs.private != nil && !fs.privateHealth.down && !fs.privateRefused
+	return fs.feed != nil && fs.health.live
 }
 
-// agentTrack is what the stream last printed, or read, for one agent.
+// trackedControlRequest records the last seen state of one control request
+// instance (keyed by claim token) for diffing AgentControlsState snapshots.
+type trackedControlRequest struct {
+	requestID     string
+	responseState leapmuxv1.ControlResponseState
+	announced     bool
+}
+
+type agentGoalState struct {
+	objective string
+	status    leapmuxv1.AgentGoalStatus
+}
+
+type todoCountsState struct {
+	total     int32
+	completed int32
+}
+
+type bgTaskCountsState struct {
+	total  int32
+	active int32
+}
+
+// agentTrack holds the last seen state level of one agent for diffing.
 type agentTrack struct {
 	// activity and status are unspecified while the stream knows neither.
-	activity leapmuxv1.AgentActivityState
-	status   leapmuxv1.AgentStatus
-	// requests holds the handle of each request that agent.request printed
-	// and that did not end.
-	requests map[string]bool
-	// todos and tasks are the keys of the last to-do list and the last
-	// background tasks, so an unchanged snapshot prints nothing.
-	todos, tasks string
+	activity  leapmuxv1.AgentActivityState
+	settleSeq uint64
+	status    leapmuxv1.AgentStatus
+	title     string
+	titled    bool
+	// requests holds every active control request handle seen in the latest
+	// AgentControlsState for this agent.
+	requests           map[string]trackedControlRequest
+	goal               agentGoalState
+	goalKnown          bool
+	todos              todoCountsState
+	todosKnown         bool
+	tasks              bgTaskCountsState
+	tasksKnown         bool
+	queueRevision      uint64
+	queueRevisionKnown bool
 	// announceStatus and announceActivity mark an agent whose tab joined the
 	// scope after stream.ready: the stream prints each field's first state,
-	// which no reader of the state saw. They are tracked separately so a live
-	// update for one field before the level read does not suppress the other.
+	// which no reader of the state saw. They are tracked separately so a
+	// partial update for one field does not suppress the other.
 	announceStatus   bool
 	announceActivity bool
 }
 
-// terminalTrack is what the stream last printed for one terminal.
+type terminalProgressState struct {
+	state   leapmuxv1.TerminalProgress_State
+	percent int32
+}
+
+// terminalTrack holds the last seen state level of one terminal for diffing.
 type terminalTrack struct {
-	status leapmuxv1.TerminalStatus
-	title  string
-	// titled reports that title holds a title that the stream printed.
-	titled bool
+	status          leapmuxv1.TerminalStatus
+	statusKnown     bool
+	shellInstanceID string
+	tabTitle        string
+	tabTitleKnown   bool
+	ptyTitle        string
+	ptyTitleKnown   bool
+	progress        terminalProgressState
+	progressKnown   bool
 }
 
 func newEventStream(cfg eventStreamConfig) *eventStream {
 	return &eventStream{
 		eventStreamConfig: cfg,
 		tabs:              map[string]scopedTab{},
-		workspaces:        map[string]bool{},
+		workspaces:        map[string]string{},
 		feeds:             map[string]*feedState{},
 		agents:            map[string]*agentTrack{},
 		terminals:         map[string]*terminalTrack{},
 		tabStatuses:       map[string]tabStatusState{},
-		rejected:          map[string]leapmuxv1.WatchRejectionReason{},
+		tabTitles:         map[string]string{},
 	}
 }
 
@@ -206,7 +248,6 @@ func (s *eventStream) run(ctx context.Context) error {
 	defer cancel()
 	s.ctx, s.wg = ctx, &wg
 	s.feedOut = make(chan feedOutput, 64)
-	s.privateOut = make(chan workerPrivateOutput, 64)
 	hubIn := make(chan hubInput)
 	wg.Go(func() { runHubSource(ctx, s.hubSession, s.clock, !s.noReconnect, hubIn) })
 
@@ -233,8 +274,6 @@ func (s *eventStream) run(ctx context.Context) error {
 			err = s.onHub(in)
 		case out := <-s.feedOut:
 			err = s.onFeed(out)
-		case priv := <-s.privateOut:
-			err = s.onPrivateEvent(priv)
 		case <-beat:
 			if s.ready {
 				err = s.emit(streamEvent{Kind: kindStreamHeartbeat, Summary: s.heartbeatSummary(), Scope: s.scopeCounts()})
@@ -313,71 +352,27 @@ var errHubStreamEnded = cli.Newf(cli.CodeUnavailable, "the hub ended the stream"
 
 func (s *eventStream) onHubEvent(evt *leapmuxv1.WatchUserEvent) error {
 	switch e := evt.GetEvent().(type) {
-	case *leapmuxv1.WatchUserEvent_Initial:
-		return s.onSnapshot(e.Initial)
+	case *leapmuxv1.WatchUserEvent_Bootstrap:
+		return s.onBootstrap(e.Bootstrap)
 	case *leapmuxv1.WatchUserEvent_Delta:
-		// The stream sends no resume cursor, so the hub sends no delta. A
-		// delta still states the frames since a point that the stream holds,
-		// so it applies as a live sequence would.
-		if err := s.hubLiveAgain(); err != nil {
-			return err
-		}
-		for _, frame := range e.Delta.GetFrames() {
-			if err := s.onHubEvent(frame); err != nil {
-				return err
-			}
-		}
-		return nil
-	case *leapmuxv1.WatchUserEvent_Batch:
-		if s.state != nil {
-			for _, op := range e.Batch.GetOps() {
-				crdt.Apply(s.state, op)
-				if crdt.OpAffectsTabProjection(op) {
-					s.projectionDirty = true
-				}
-			}
-		}
-		return nil
-	case *leapmuxv1.WatchUserEvent_EntityMaterialized:
-		if s.state != nil {
-			crdt.ApplyEntityMaterialized(s.state, e.EntityMaterialized)
-			s.projectionDirty = true
-		}
-		return nil
-	case *leapmuxv1.WatchUserEvent_EntityRemoved:
-		if s.state != nil {
-			crdt.ApplyEntityRemoved(s.state, e.EntityRemoved)
-			s.projectionDirty = true
-		}
-		return nil
-	case *leapmuxv1.WatchUserEvent_BatchEnd:
-		if !s.projectionDirty {
-			return nil
-		}
-		s.projectionDirty = false
-		return s.reproject()
-	case *leapmuxv1.WatchUserEvent_Created:
-		return s.workspaceCreated(e.Created)
-	case *leapmuxv1.WatchUserEvent_Renamed:
-		return s.workspaceRenamed(e.Renamed)
-	case *leapmuxv1.WatchUserEvent_Deleted:
-		return s.workspaceDeleted(e.Deleted.GetWorkspaceId(), false)
-	case *leapmuxv1.WatchUserEvent_WorkersChanged:
-		// A Worker registered, connected, disconnected or deregistered. A
-		// Worker that the stream cannot reach may be online now.
-		for _, fs := range s.feeds {
-			if fs.feed != nil && fs.health.down && !fs.refused {
-				fs.feed.wakeUp()
-			}
-			if fs.private != nil && fs.privateHealth.down && !fs.privateRefused {
-				fs.private.wakeUp()
-			}
-		}
-		return nil
-	case *leapmuxv1.WatchUserEvent_Presence:
+		return s.onDelta(e.Delta)
+	case *leapmuxv1.WatchUserEvent_Presence,
+		*leapmuxv1.WatchUserEvent_AccountStateChanged,
+		*leapmuxv1.WatchUserEvent_LayoutEvents:
 		return nil
 	default:
 		return nil
+	}
+}
+
+// wakeDisconnectedFeeds nudges every disconnected non-refused Worker feed
+// after a Worker inventory delta arrives, because a Worker that the stream
+// could not reach may be online now.
+func (s *eventStream) wakeDisconnectedFeeds() {
+	for _, fs := range s.feeds {
+		if fs.feed != nil && fs.health.down && !fs.refused {
+			fs.feed.wakeUp()
+		}
 	}
 }
 
@@ -392,22 +387,41 @@ func (s *eventStream) hubLiveAgain() error {
 	return s.emit(gapEvent(streamEvent{Source: "hub"}, s.now(), since, lostKinds(sourceHub, false), nil))
 }
 
-// onSnapshot takes the state of the scope. The first snapshot is the start
-// of the stream and prints nothing. A later one follows a reconnect, so the
-// stream prints what changed during the gap.
-func (s *eventStream) onSnapshot(m *leapmuxv1.UserMaterialized) error {
-	first := s.state == nil
-	s.state = crdt.StateFromMaterialized(m)
-	s.projectionDirty = false
-	snapshotWorkspaces := map[string]bool{}
-	for id := range m.GetWorkspaces() {
-		if s.inScope(id) {
-			snapshotWorkspaces[id] = true
+// scopedWorkspaces extracts the in-scope workspace ID -> title map from a
+// WorkspacesDelta, falling back to the layout snapshot's workspace keys when
+// the delta is omitted.
+func (s *eventStream) scopedWorkspaces(ws *leapmuxv1.WorkspacesDelta, layout *layoutSnapshot) map[string]string {
+	out := map[string]string{}
+	if ws != nil {
+		for _, w := range ws.GetWorkspaces() {
+			if id := w.GetId(); id != "" && s.inScope(id) {
+				out[id] = w.GetTitle()
+			}
+		}
+		return out
+	}
+	if layout != nil {
+		for id := range layout.Workspaces {
+			if s.inScope(id) {
+				out[id] = ""
+			}
 		}
 	}
+	return out
+}
+
+// onBootstrap takes the state of the scope. The first bootstrap is the start
+// of the stream and prints nothing. A later one follows a reconnect, so the
+// stream prints what changed during the gap.
+func (s *eventStream) onBootstrap(b *leapmuxv1.UserSyncBootstrap) error {
+	first := s.layout == nil
+	s.layout = indexLayoutSnapshot(b.GetLayout())
+	snapshotWorkspaces := s.scopedWorkspaces(b.GetWorkspaces(), s.layout)
 	if first {
-		if s.workspace != "" && !snapshotWorkspaces[s.workspace] {
-			return cli.Newf(cli.CodeNotFound, "no such workspace: %s", s.workspace)
+		if s.workspace != "" {
+			if _, ok := snapshotWorkspaces[s.workspace]; !ok {
+				return cli.Newf(cli.CodeNotFound, "no such workspace: %s", s.workspace)
+			}
 		}
 		s.hub = sourceHealth{live: true, everLive: true}
 		s.workspaces = snapshotWorkspaces
@@ -426,20 +440,31 @@ func (s *eventStream) onSnapshot(m *leapmuxv1.UserMaterialized) error {
 	if err := s.hubLiveAgain(); err != nil {
 		return err
 	}
+	if b.GetWorkers() != nil {
+		s.wakeDisconnectedFeeds()
+	}
 	for _, id := range slices.Sorted(maps.Keys(snapshotWorkspaces)) {
-		if s.workspaces[id] {
+		title := snapshotWorkspaces[id]
+		prevTitle, existed := s.workspaces[id]
+		if !existed {
+			s.workspaces[id] = title
+			if err := s.emit(streamEvent{Kind: kindWorkspaceCreated, WorkspaceID: id, Title: title, Summary: "created", Reconciled: true}); err != nil {
+				return err
+			}
 			continue
 		}
-		s.workspaces[id] = true
-		if err := s.emit(streamEvent{Kind: kindWorkspaceCreated, WorkspaceID: id, Summary: "created", Reconciled: true}); err != nil {
-			return err
+		if b.GetWorkspaces() != nil && prevTitle != title {
+			s.workspaces[id] = title
+			if err := s.emit(streamEvent{Kind: kindWorkspaceRenamed, WorkspaceID: id, Title: title, Summary: fmt.Sprintf("to %q", title), Reconciled: true}); err != nil {
+				return err
+			}
 		}
 	}
 	if err := s.applyProjection(true); err != nil {
 		return err
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.workspaces)) {
-		if snapshotWorkspaces[id] {
+		if _, kept := snapshotWorkspaces[id]; kept {
 			continue
 		}
 		if err := s.workspaceDeleted(id, true); err != nil {
@@ -449,17 +474,66 @@ func (s *eventStream) onSnapshot(m *leapmuxv1.UserMaterialized) error {
 	return nil
 }
 
-// reproject compares the projection after a batch with the one before it.
-func (s *eventStream) reproject() error {
-	if s.state == nil {
-		return nil
+// onDelta applies a live UserSyncDelta from the Hub, emitting workspace and
+// tab transitions and waking disconnected Worker feeds when workers changed.
+func (s *eventStream) onDelta(d *leapmuxv1.UserSyncDelta) error {
+	if err := s.hubLiveAgain(); err != nil {
+		return err
 	}
-	return s.applyProjection(false)
+	if d.GetWorkers() != nil {
+		s.wakeDisconnectedFeeds()
+	}
+	var deletedWorkspaces []string
+	if d.GetWorkspaces() != nil {
+		nextWorkspaces := s.scopedWorkspaces(d.GetWorkspaces(), nil)
+		for _, id := range slices.Sorted(maps.Keys(nextWorkspaces)) {
+			title := nextWorkspaces[id]
+			prevTitle, existed := s.workspaces[id]
+			if !existed {
+				s.workspaces[id] = title
+				if err := s.emit(streamEvent{Kind: kindWorkspaceCreated, WorkspaceID: id, Title: title, Summary: fmt.Sprintf("%q", title)}); err != nil {
+					return err
+				}
+				continue
+			}
+			if prevTitle != title {
+				s.workspaces[id] = title
+				if err := s.emit(streamEvent{Kind: kindWorkspaceRenamed, WorkspaceID: id, Title: title, Summary: fmt.Sprintf("to %q", title)}); err != nil {
+					return err
+				}
+			}
+		}
+		for _, id := range slices.Sorted(maps.Keys(s.workspaces)) {
+			if _, kept := nextWorkspaces[id]; !kept {
+				deletedWorkspaces = append(deletedWorkspaces, id)
+			}
+		}
+	}
+	// If the stream tracks a single tab whose workspace is being deleted in
+	// this delta, emit workspace.deleted + tab.closed ("its workspace was
+	// deleted") before layout projection would exit early with a generic close.
+	if s.tabID != "" && len(deletedWorkspaces) > 0 {
+		if tab, ok := s.tabs[s.tabID]; ok && slices.Contains(deletedWorkspaces, tab.WorkspaceID) {
+			return s.workspaceDeleted(tab.WorkspaceID, false)
+		}
+	}
+	if d.GetLayout() != nil {
+		s.layout = indexLayoutSnapshot(d.GetLayout())
+		if err := s.applyProjection(false); err != nil {
+			return err
+		}
+	}
+	for _, id := range deletedWorkspaces {
+		if err := s.workspaceDeleted(id, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // applyProjection takes the projection of the state, prints how its tabs
-// differ from the ones that the stream held, and revises the watch of each
-// Worker. A watch that it stops may be the last one that stream.ready waits
+// differ from the ones that the stream held, and revises the feeds of each
+// Worker. A feed that it stops may be the last one that stream.ready waits
 // for.
 func (s *eventStream) applyProjection(reconciled bool) error {
 	next := s.project()
@@ -471,13 +545,18 @@ func (s *eventStream) applyProjection(reconciled bool) error {
 			s.forgetTab(id)
 		}
 	}
+	var addedTabs []string
 	for id, tab := range next {
-		if _, held := s.tabs[id]; !held && s.ready && tab.Type == leapmuxv1.TabType_TAB_TYPE_AGENT {
-			track := s.agentTrack(id)
-			track.announceStatus = true
-			track.announceActivity = true
+		if _, held := s.tabs[id]; !held {
+			addedTabs = append(addedTabs, id)
+			if s.ready && tab.Type == leapmuxv1.TabType_TAB_TYPE_AGENT {
+				track := s.agentTrack(id)
+				track.announceStatus = true
+				track.announceActivity = true
+			}
 		}
 	}
+	slices.Sort(addedTabs)
 	s.tabs = next
 	if s.observeTabs != nil && (tabsChanged || reconciled) {
 		if err := s.observeTabs(s.ctx, next); err != nil {
@@ -490,20 +569,32 @@ func (s *eventStream) applyProjection(reconciled bool) error {
 	if err := s.emitAll(events); err != nil {
 		return err
 	}
+	if err := s.announceCachedTabStates(addedTabs); err != nil {
+		return err
+	}
 	if leftScope {
 		return errStreamDone
 	}
 	return s.maybeReady()
 }
 
-// project lists the live tabs of the state that are in scope.
+// project lists the live tabs of the snapshot that are in scope.
 func (s *eventStream) project() map[string]scopedTab {
 	out := map[string]scopedTab{}
-	for _, t := range crdt.Project(s.state).OwnedTabs {
-		if !s.inScope(t.WorkspaceID) || (s.tabID != "" && t.TabID != s.tabID) {
+	if s.layout == nil {
+		return out
+	}
+	for tabID, rec := range s.layout.Tabs {
+		wsID := rec.GetWorkspaceId()
+		if wsID == "" || !s.inScope(wsID) || (s.tabID != "" && tabID != s.tabID) {
 			continue
 		}
-		out[t.TabID] = scopedTab{ID: t.TabID, Type: t.TabType, WorkspaceID: t.WorkspaceID, WorkerID: t.WorkerID}
+		out[tabID] = scopedTab{
+			ID:          tabID,
+			Type:        rec.GetTab().GetTabType(),
+			WorkspaceID: wsID,
+			WorkerID:    rec.GetWorkerId(),
+		}
 	}
 	return out
 }
@@ -513,48 +604,51 @@ func (s *eventStream) inScope(workspaceID string) bool {
 	return s.workspace == "" || workspaceID == s.workspace
 }
 
-func ownedTabsOf(tabs map[string]scopedTab) map[string]crdt.OwnedTab {
-	if len(tabs) == 0 {
-		return nil
-	}
-	out := make(map[string]crdt.OwnedTab, len(tabs))
-	for id, t := range tabs {
-		out[id] = crdt.OwnedTab{TabID: t.ID, TabType: t.Type, WorkspaceID: t.WorkspaceID, WorkerID: t.WorkerID}
-	}
-	return out
-}
-
-func scopedTabFromOwned(t crdt.OwnedTab) scopedTab {
-	return scopedTab{ID: t.TabID, Type: t.TabType, WorkspaceID: t.WorkspaceID, WorkerID: t.WorkerID}
-}
-
 // tabEvents states how the tabs of next differ from the ones of prev, in the
 // order of the tab ids.
 func (s *eventStream) tabEvents(prev, next map[string]scopedTab, reconciled bool) []streamEvent {
-	transitions := crdt.DiffOwnedTabs(s.state, ownedTabsOf(prev), ownedTabsOf(next), reconciled)
-	if len(transitions) == 0 {
-		return nil
+	ids := make([]string, 0, len(prev)+len(next))
+	seen := make(map[string]struct{}, len(prev)+len(next))
+	for id := range prev {
+		seen[id] = struct{}{}
+		ids = append(ids, id)
 	}
-	out := make([]streamEvent, 0, len(transitions))
-	for _, tr := range transitions {
-		switch tr.Kind {
-		case crdt.TabTransitionOpened:
-			ev := tabStreamEvent(kindTabOpened, scopedTabFromOwned(tr.Current))
-			ev.Summary, ev.Reconciled = resolve.TabTypeWireName(tr.Current.TabType)+" tab", tr.Reconciled
+	for id := range next {
+		if _, ok := seen[id]; !ok {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	var out []streamEvent
+	for _, id := range ids {
+		oldTab, wasIn := prev[id]
+		newTab, isIn := next[id]
+		switch {
+		case !wasIn && isIn:
+			ev := tabStreamEvent(kindTabOpened, newTab)
+			ev.Summary, ev.Reconciled = resolve.TabTypeWireName(newTab.Type)+" tab", reconciled
 			out = append(out, ev)
-		case crdt.TabTransitionClosed:
-			ev := tabStreamEvent(kindTabClosed, scopedTabFromOwned(tr.Previous))
-			ev.Summary, ev.Reconciled = resolve.TabTypeWireName(tr.Previous.TabType)+" tab", tr.Reconciled
-			out = append(out, ev)
-		case crdt.TabTransitionMoved:
-			ev := tabStreamEvent(kindTabMoved, scopedTabFromOwned(tr.Current))
-			ev.FromWorkspaceID, ev.Reconciled = tr.Previous.WorkspaceID, tr.Reconciled
-			ev.Summary = fmt.Sprintf("%s tab from workspace %s", resolve.TabTypeWireName(tr.Current.TabType), cli.ShortID(tr.Previous.WorkspaceID))
-			out = append(out, ev)
-		case crdt.TabTransitionLeftScope:
-			ev := tabStreamEvent(kindTabMoved, scopedTabFromOwned(tr.Previous))
-			ev.WorkspaceID, ev.FromWorkspaceID = "", tr.Previous.WorkspaceID
-			ev.Summary = resolve.TabTypeWireName(tr.Previous.TabType) + " tab left the watched workspace"
+		case wasIn && isIn:
+			if oldTab.WorkspaceID != newTab.WorkspaceID {
+				ev := tabStreamEvent(kindTabMoved, newTab)
+				ev.FromWorkspaceID, ev.Reconciled = oldTab.WorkspaceID, reconciled
+				ev.Summary = fmt.Sprintf("%s tab from workspace %s", resolve.TabTypeWireName(newTab.Type), cli.ShortID(oldTab.WorkspaceID))
+				out = append(out, ev)
+			}
+		case wasIn && !isIn:
+			if s.layout != nil {
+				if live := s.layout.Tabs[id]; live != nil {
+					if movedWS := live.GetWorkspaceId(); movedWS != "" && !s.inScope(movedWS) {
+						ev := tabStreamEvent(kindTabMoved, oldTab)
+						ev.WorkspaceID, ev.FromWorkspaceID = "", oldTab.WorkspaceID
+						ev.Summary = resolve.TabTypeWireName(oldTab.Type) + " tab left the watched workspace"
+						out = append(out, ev)
+						continue
+					}
+				}
+			}
+			ev := tabStreamEvent(kindTabClosed, oldTab)
+			ev.Summary, ev.Reconciled = resolve.TabTypeWireName(oldTab.Type)+" tab", reconciled
 			out = append(out, ev)
 		}
 	}
@@ -577,30 +671,13 @@ func (s *eventStream) forgetTab(id string) {
 	delete(s.agents, id)
 	delete(s.terminals, id)
 	delete(s.tabStatuses, id)
-	delete(s.rejected, id)
-}
-
-func (s *eventStream) workspaceCreated(c *leapmuxv1.WorkspaceCreated) error {
-	id := c.GetWorkspaceId()
-	if id == "" || !s.inScope(id) || s.workspaces[id] {
-		return nil
-	}
-	s.workspaces[id] = true
-	return s.emit(streamEvent{Kind: kindWorkspaceCreated, WorkspaceID: id, Title: c.GetTitle(), Summary: fmt.Sprintf("%q", c.GetTitle())})
-}
-
-func (s *eventStream) workspaceRenamed(r *leapmuxv1.WorkspaceRenamed) error {
-	id := r.GetWorkspaceId()
-	if id == "" || !s.inScope(id) {
-		return nil
-	}
-	return s.emit(streamEvent{Kind: kindWorkspaceRenamed, WorkspaceID: id, Title: r.GetTitle(), Summary: fmt.Sprintf("to %q", r.GetTitle())})
+	delete(s.tabTitles, id)
 }
 
 // workspaceDeleted reports the deletion and ends the stream if it removes
 // the selected workspace or the tab that the stream follows.
 func (s *eventStream) workspaceDeleted(id string, reconciled bool) error {
-	if !s.workspaces[id] {
+	if _, ok := s.workspaces[id]; !ok {
 		return nil
 	}
 	delete(s.workspaces, id)

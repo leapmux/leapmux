@@ -13,7 +13,7 @@ import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createSignal } from 'solid-js'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { assertNever } from '~/lib/assertNever'
-import { generateId } from '~/lib/crdt/ops'
+import { generateId } from '~/lib/sync/id'
 import { isSubagentTab, tabDisplayLabel } from './tab.helpers'
 import { isFileDisplayMode, isValidAgentProvider } from './tab.types'
 
@@ -360,7 +360,7 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
       const revisionId = tab.artifactAddress?.ref?.revisionId
       if (!tab.workerId || !artifactId || !revisionId)
         return undefined
-      const artifactViewMode = meta?.artifactViewMode
+      const artifactViewMode = tab.artifactViewMode ?? meta?.artifactViewMode
       return {
         kind: 'artifact',
         originalTabId: tab.id,

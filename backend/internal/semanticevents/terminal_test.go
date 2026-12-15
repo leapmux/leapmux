@@ -12,15 +12,11 @@ import (
 
 func TestTerminalFactCopiesOnlySemanticFields(t *testing.T) {
 	t.Parallel()
-	status := &leapmuxv1.TerminalStatusChange{
+	status := &TerminalStatusFact{
 		Status:       leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED,
 		StartupError: "could not start",
 	}
-	status.ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
-	fact := TerminalFact(&leapmuxv1.TerminalEvent{
-		TerminalId: "private terminal ID",
-		Event:      &leapmuxv1.TerminalEvent_StatusChange{StatusChange: status},
-	})
+	fact := TerminalFact(TerminalFactInput{Status: status})
 	require.NotNil(t, fact)
 	assert.True(t, proto.Equal(&leapmuxv1.SemanticTerminalStatus{
 		Status:       leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED,
@@ -31,8 +27,8 @@ func TestTerminalFactCopiesOnlySemanticFields(t *testing.T) {
 	assert.Equal(t, "could not start", fact.GetTerminalStatus().GetStartupError())
 
 	closed := func(code *int32) *leapmuxv1.TerminalClosed {
-		return TerminalFact(&leapmuxv1.TerminalEvent{
-			Event: &leapmuxv1.TerminalEvent_Closed{Closed: &leapmuxv1.TerminalClosed{ExitCode: code}},
+		return TerminalFact(TerminalFactInput{
+			Exit: &leapmuxv1.TerminalClosed{ExitCode: code},
 		}).GetTerminalExit()
 	}
 	assert.Nil(t, closed(nil).ExitCode)
@@ -41,21 +37,24 @@ func TestTerminalFactCopiesOnlySemanticFields(t *testing.T) {
 	success = 9
 	require.NotNil(t, recorded.ExitCode)
 	assert.Zero(t, *recorded.ExitCode)
-	assert.NotNil(t, TerminalFact(&leapmuxv1.TerminalEvent{
-		Event: &leapmuxv1.TerminalEvent_TitleChanged{TitleChanged: &leapmuxv1.TerminalTitleChanged{}},
+	assert.NotNil(t, TerminalFact(TerminalFactInput{
+		Title: &leapmuxv1.TerminalTitleChanged{},
 	}).GetTerminalTitle())
+	assert.NotNil(t, TerminalFact(TerminalFactInput{Bell: true}).GetTerminalBell())
+	assert.Equal(t, "hi", TerminalFact(TerminalFactInput{
+		Notification: &leapmuxv1.TerminalNotification{Title: "hi", Body: "there"},
+	}).GetTerminalNotification().GetTitle())
+	assert.Equal(t, int32(50), TerminalFact(TerminalFactInput{
+		Progress: &leapmuxv1.TerminalProgress{State: leapmuxv1.TerminalProgress_STATE_NORMAL, Percent: 50},
+	}).GetTerminalProgress().GetPercent())
 }
 
-func TestTerminalFactIgnoresScreenDataAndMissingEvents(t *testing.T) {
+func TestTerminalFactIgnoresEmptyInputs(t *testing.T) {
 	t.Parallel()
-	for _, event := range []*leapmuxv1.TerminalEvent{
-		nil,
+	for _, input := range []TerminalFactInput{
 		{},
-		{Event: &leapmuxv1.TerminalEvent_StatusChange{StatusChange: &leapmuxv1.TerminalStatusChange{}}},
-		{Event: &leapmuxv1.TerminalEvent_Closed{}},
-		{Event: &leapmuxv1.TerminalEvent_Data{Data: &leapmuxv1.TerminalData{Data: []byte("screen bytes")}}},
-		{Event: &leapmuxv1.TerminalEvent_ScreenGeometry{ScreenGeometry: &leapmuxv1.TerminalScreenGeometry{Cols: 240, Rows: 25}}},
+		{Status: &TerminalStatusFact{}},
 	} {
-		assert.Nil(t, TerminalFact(event))
+		assert.Nil(t, TerminalFact(input))
 	}
 }

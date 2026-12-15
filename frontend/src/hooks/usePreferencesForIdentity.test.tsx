@@ -19,9 +19,9 @@ import {
   storageAccountFor,
 } from '~/lib/browserStorage'
 import { untilTrue } from '~/test-support/async'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { resetSystemInfoMock } from '~/test-support/systemInfoMock'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 import { usePreferencesForIdentity } from './usePreferencesForIdentity'
 
 // These cases drive the real sign-in path, which re-reads the account's stored

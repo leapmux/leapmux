@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/mail"
@@ -136,6 +137,14 @@ func sessionFromCookie(t *testing.T, setCookie string) string {
 // insecureCookies answers the secure-cookie policy these plain-HTTP test
 // servers run under.
 func insecureCookies(context.Context) bool { return false }
+
+func sessionCaller(userID string) *auth.UserInfo {
+	return &auth.UserInfo{
+		ID:         userid.MustNew(userID),
+		Credential: auth.SessionCredential("test-session"),
+		Scopes:     authscope.UnscopedGrant(),
+	}
+}
 
 func testConfig() *config.Config {
 	return &config.Config{}

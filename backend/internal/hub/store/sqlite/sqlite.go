@@ -101,21 +101,13 @@ func (s *sqliteStore) RegistrationKeys() store.RegistrationKeyStore {
 	return &registrationKeyStore{conn: s.conn}
 }
 func (s *sqliteStore) Workspaces() store.WorkspaceStore { return &workspaceStore{conn: s.conn} }
-func (s *sqliteStore) WorkspaceTabIndex() store.WorkspaceTabIndexStore {
-	return &workspaceTabIndexStore{conn: s.conn}
+func (s *sqliteStore) UserSync() store.UserSyncStore    { return &userSyncStore{conn: s.conn} }
+func (s *sqliteStore) Layout() store.LayoutStore        { return &layoutStore{conn: s.conn} }
+func (s *sqliteStore) CommandReceipts() store.CommandReceiptStore {
+	return &commandReceiptStore{conn: s.conn}
 }
-func (s *sqliteStore) UserOpBatches() store.UserOpBatchesStore {
-	return &userOpBatchesStore{conn: s.conn}
-}
-func (s *sqliteStore) UserState() store.UserStateStore { return &userStateStore{conn: s.conn} }
 func (s *sqliteStore) WorkerTabPublications() store.WorkerTabPublicationStore {
 	return &workerTabPublicationStore{conn: s.conn}
-}
-func (s *sqliteStore) UserRecentBatchIDs() store.UserRecentBatchIDStore {
-	return &userRecentBatchIDStore{conn: s.conn}
-}
-func (s *sqliteStore) LifecycleOutbox() store.LifecycleOutboxStore {
-	return &lifecycleOutboxStore{conn: s.conn}
 }
 func (s *sqliteStore) WorkspaceSections() store.WorkspaceSectionStore {
 	return &workspaceSectionStore{conn: s.conn}

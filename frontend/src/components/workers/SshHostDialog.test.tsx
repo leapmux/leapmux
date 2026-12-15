@@ -949,7 +949,14 @@ describe('SshHostDialog', () => {
     fireEvent.click(screen.getByTestId('ssh-host-save'))
 
     await waitFor(() => {
-      expect(mockRenameWorker).toHaveBeenCalledWith('w-gpu', { name: 'New GPU' })
+      expect(mockRenameWorker).toHaveBeenCalledWith(
+        'w-gpu',
+        expect.objectContaining({
+          name: 'New GPU',
+          clientId: expect.stringMatching(/:worker-meta$/),
+          clientSeq: expect.any(BigInt),
+        }),
+      )
       expect(onClose).toHaveBeenCalledOnce()
     })
   })

@@ -182,6 +182,7 @@ func seedPrefixedWorkspace(t *testing.T, st store.Store, wsID, ownerID, title st
 		ID:          wsID,
 		OwnerUserID: userid.MustNew(ownerID),
 		Title:       title,
+		RootNodeID:  id.Generate(),
 	}))
 }
 
@@ -1136,7 +1137,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 	})
 
-	t.Run("workspace_tab_index ListRenderedByIDPrefix", func(t *testing.T) {
+	t.Run("layout_tabs ListTabsByIDPrefix", func(t *testing.T) {
 		st := s.NewStore(t)
 		alice := SeedUser(t, st, "tab-alice")
 		bob := SeedUser(t, st, "tab-bob")
@@ -1150,32 +1151,43 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		wAlice := SeedWorker(t, st, alice.ID)
 		wBob := SeedWorker(t, st, bob.ID)
 
+		seedTile := func(uid userid.UserID, wsID, tileID string) {
+			require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+				UserID: uid, NodeID: tileID, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+			}))
+		}
+		seedTile(aliceUID, wsA1, "t1")
+		seedTile(aliceUID, wsA1, "t2")
+		seedTile(aliceUID, wsA2, "t3")
+		seedTile(aliceUID, wsADel, "td")
+		seedTile(aliceUID, wsA1, "tl")
+		seedTile(aliceUID, wsA1, "tn")
+		seedTile(bobUID, wsB1, "tb")
+
 		tab1 := makePrefixedID(t, "pfxA", "1")
 		tab2 := makePrefixedID(t, "pfxA", "2")
-		tabHidden := makePrefixedID(t, "pfxA", "3")
 		tab3 := makePrefixedID(t, "pfxA", "4")
 		tabDeletedWS := makePrefixedID(t, "pfxA", "5")
 		tabLower := makePrefixedID(t, "pfxa", "1")
 		tabNeighbor := makePrefixedID(t, "pfxB", "1")
 
-		for _, row := range []store.UpsertTabParams{
-			{UserID: aliceUID, WorkspaceID: wsA2, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab3, WorkerID: wAlice.ID, TileID: "t3", Position: "a0", Rendered: true},
-			{UserID: aliceUID, WorkspaceID: wsA1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab1, WorkerID: wAlice.ID, TileID: "t1", Position: "a1", Rendered: true},
-			{UserID: aliceUID, WorkspaceID: wsA1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabHidden, WorkerID: wAlice.ID, TileID: "th", Position: "a2", Rendered: false},
-			{UserID: aliceUID, WorkspaceID: wsA1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab2, WorkerID: wAlice.ID, TileID: "t2", Position: "a3", Rendered: true},
-			{UserID: aliceUID, WorkspaceID: wsADel, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabDeletedWS, WorkerID: wAlice.ID, TileID: "td", Position: "a4", Rendered: true},
-			{UserID: aliceUID, WorkspaceID: wsA1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabLower, WorkerID: wAlice.ID, TileID: "tl", Position: "a5", Rendered: true},
-			{UserID: aliceUID, WorkspaceID: wsA1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabNeighbor, WorkerID: wAlice.ID, TileID: "tn", Position: "a6", Rendered: true},
+		for _, row := range []store.UpsertLayoutTabParams{
+			{UserID: aliceUID, WorkspaceID: wsA2, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab3, WorkerID: wAlice.ID, TileID: "t3", Position: "a0", UpdatedRev: 1},
+			{UserID: aliceUID, WorkspaceID: wsA1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab1, WorkerID: wAlice.ID, TileID: "t1", Position: "a1", UpdatedRev: 1},
+			{UserID: aliceUID, WorkspaceID: wsA1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab2, WorkerID: wAlice.ID, TileID: "t2", Position: "a3", UpdatedRev: 1},
+			{UserID: aliceUID, WorkspaceID: wsADel, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabDeletedWS, WorkerID: wAlice.ID, TileID: "td", Position: "a4", UpdatedRev: 1},
+			{UserID: aliceUID, WorkspaceID: wsA1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabLower, WorkerID: wAlice.ID, TileID: "tl", Position: "a5", UpdatedRev: 1},
+			{UserID: aliceUID, WorkspaceID: wsA1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabNeighbor, WorkerID: wAlice.ID, TileID: "tn", Position: "a6", UpdatedRev: 1},
 			// Bob owns a tab with the exact same tab_id as alice's tab1.
-			{UserID: bobUID, WorkspaceID: wsB1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab1, WorkerID: wBob.ID, TileID: "tb", Position: "a0", Rendered: true},
+			{UserID: bobUID, WorkspaceID: wsB1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab1, WorkerID: wBob.ID, TileID: "tb", Position: "a0", UpdatedRev: 1},
 		} {
-			require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, row))
+			require.NoError(t, st.Layout().UpsertTab(ctx, row))
 		}
 		_, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{ID: wsADel, OwnerUserID: aliceUID})
 		require.NoError(t, err)
 
 		// Exact match across all non-deleted workspaces: owner tenancy enforced.
-		exact, err := st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		exact, err := st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:   aliceUID,
 			IDPrefix: tab1,
 		})
@@ -1185,18 +1197,16 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		assert.Equal(t, wsA1, exact[0].WorkspaceID)
 		assert.Equal(t, "t1", exact[0].TileID)
 
-		// Unrendered and deleted-workspace tabs are excluded.
-		for _, excluded := range []string{tabHidden, tabDeletedWS} {
-			res, err := st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
-				UserID:   aliceUID,
-				IDPrefix: excluded,
-			})
-			require.NoError(t, err)
-			assert.Empty(t, res, "ListRenderedByIDPrefix must exclude %s", excluded)
-		}
+		// Deleted-workspace tabs are excluded.
+		res, err := st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
+			UserID:   aliceUID,
+			IDPrefix: tabDeletedWS,
+		})
+		require.NoError(t, err)
+		assert.Empty(t, res, "ListTabsByIDPrefix must exclude deleted-workspace tabs")
 
 		// Range scan across all non-deleted workspaces, ordered by tab_id ASC.
-		allAlice, err := st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		allAlice, err := st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:   aliceUID,
 			IDPrefix: "pfxA",
 		})
@@ -1205,7 +1215,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		assert.Equal(t, []string{tab1, tab2, tab3}, []string{allAlice[0].TabID, allAlice[1].TabID, allAlice[2].TabID})
 
 		// WorkspaceIDs filter narrows both range scan and exact match.
-		ws1Only, err := st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		ws1Only, err := st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:       aliceUID,
 			WorkspaceIDs: []string{wsA1},
 			IDPrefix:     "pfxA",
@@ -1214,7 +1224,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		require.Len(t, ws1Only, 2)
 		assert.Equal(t, []string{tab1, tab2}, []string{ws1Only[0].TabID, ws1Only[1].TabID})
 
-		ws1ExactMiss, err := st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		ws1ExactMiss, err := st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:       aliceUID,
 			WorkspaceIDs: []string{wsA1},
 			IDPrefix:     tab3,
@@ -1222,7 +1232,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, ws1ExactMiss)
 
-		ws1ExactHit, err := st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		ws1ExactHit, err := st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:       aliceUID,
 			WorkspaceIDs: []string{wsA1},
 			IDPrefix:     tab1,
@@ -1232,7 +1242,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		assert.Equal(t, tab1, ws1ExactHit[0].TabID)
 
 		// Passing another user's workspace returns nothing.
-		foreignWS, err := st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		foreignWS, err := st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:       aliceUID,
 			WorkspaceIDs: []string{wsB1},
 			IDPrefix:     "pfxA",
@@ -1241,7 +1251,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		assert.Empty(t, foreignWS)
 
 		// Case-sensitivity and invalid UTF-8.
-		lower, err := st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		lower, err := st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:   aliceUID,
 			IDPrefix: "pfxa",
 		})
@@ -1249,14 +1259,14 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		require.Len(t, lower, 1)
 		assert.Equal(t, tabLower, lower[0].TabID)
 
-		wrongCase, err := st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		wrongCase, err := st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:   aliceUID,
 			IDPrefix: "PfxA",
 		})
 		require.NoError(t, err)
 		assert.Empty(t, wrongCase)
 
-		_, err = st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		_, err = st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:   aliceUID,
 			IDPrefix: invalidUTF8,
 		})
@@ -1378,13 +1388,13 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		assert.Empty(t, delPage.Rows)
 
 		// Zero owner UserID returns nil on tab & section prefix lookups; blank tab prefix returns ErrInvalidArgument.
-		tabs, err := st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		tabs, err := st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			IDPrefix: "edgA",
 		})
 		require.NoError(t, err)
 		assert.Empty(t, tabs)
 
-		_, err = st.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		_, err = st.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:   aliceUID,
 			IDPrefix: "   ",
 		})

@@ -13,12 +13,14 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	hubservice "github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/tabcreation"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -36,9 +38,8 @@ import (
 
 type recoveryPublicationHub struct {
 	store       store.Store
-	journal     crdt.Journal
-	manager     *crdt.Manager
-	registry    *crdt.Registry
+	broadcaster *syncbus.MemoryBroadcaster
+	engine      *layout.Engine
 	owner       userid.UserID
 	workerID    string
 	workspaceID string
@@ -48,27 +49,44 @@ func newRecoveryPublicationHub(t *testing.T) *recoveryPublicationHub {
 	t.Helper()
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "recovery-owner")
+	ownerUID := userid.MustNew(owner.ID)
 	worker := storetest.SeedWorker(t, st, owner.ID)
-	workspace := storetest.SeedWorkspace(t, st, owner.ID, "Recovery")
-	journal := hubservice.NewCRDTJournal(st)
-	registry := crdt.NewRegistry(func(ctx context.Context, owner userid.UserID) (*crdt.Manager, error) {
-		manager := crdt.NewManager(owner, journal, hubservice.NewCRDTAuthChecker(st), nil, time.Now)
-		if err := manager.Bootstrap(ctx); err != nil {
-			return nil, err
-		}
-		return manager, nil
-	}, nil, crdt.WithManagerIdleTTL(0), crdt.WithLifecycleOutbox(hubservice.NewLifecycleOutboxReader(st)))
-	t.Cleanup(func() { registry.Shutdown(30 * time.Second) })
-	manager, err := registry.Get(t.Context(), owner.ID)
+	workspace := id.Generate()
+	require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
+		ID:          workspace,
+		OwnerUserID: ownerUID,
+		Title:       "Recovery",
+		RootNodeID:  "root",
+	}))
+	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
+		UserID:      ownerUID,
+		NodeID:      "root",
+		WorkspaceID: workspace,
+		Kind:        leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, hubservice.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+	return &recoveryPublicationHub{
+		store:       st,
+		broadcaster: broadcaster,
+		engine:      engine,
+		owner:       ownerUID,
+		workerID:    worker.ID,
+		workspaceID: workspace,
+	}
+}
+
+func (h *recoveryPublicationHub) tabs(t *testing.T) map[string]*leapmuxv1.LayoutTabRecord {
+	t.Helper()
+	snap, err := h.engine.GetSnapshot(t.Context(), h.owner, []string{h.workspaceID})
 	require.NoError(t, err)
-	results, err := manager.SubmitInternal(t.Context(), crdt.SubmitInput{Batches: []*leapmuxv1.OpBatch{{BatchId: "seed-recovery", Ops: []*leapmuxv1.CrdtOp{
-		{OpId: "recovery-root", Body: &leapmuxv1.CrdtOp_SetNodeRegister{SetNodeRegister: &leapmuxv1.SetNodeRegisterOp{NodeId: "root", Field: &leapmuxv1.SetNodeRegisterOp_Kind{Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF}}}},
-		{OpId: "recovery-workspace", Body: &leapmuxv1.CrdtOp_CreateWorkspace{CreateWorkspace: &leapmuxv1.CreateWorkspaceOp{WorkspaceId: workspace, RootNodeId: "root"}}},
-	}}}})
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	require.NotNil(t, results[0].GetCommitted())
-	return &recoveryPublicationHub{store: st, journal: journal, manager: manager, registry: registry, owner: userid.MustNew(owner.ID), workerID: worker.ID, workspaceID: workspace}
+	out := make(map[string]*leapmuxv1.LayoutTabRecord, len(snap.GetTabs()))
+	for _, tab := range snap.GetTabs() {
+		out[tab.GetTab().GetTabId()] = tab
+	}
+	return out
 }
 
 func (h *recoveryPublicationHub) intent(id string) *leapmuxv1.TabCreation {
@@ -79,16 +97,16 @@ func (h *recoveryPublicationHub) config(database *sql.DB, directory string) Conf
 	return Config{DB: database, WorkerID: h.workerID, SeedRegisteredBy: h.owner.String(), HomeDir: directory, DataDir: directory,
 		APITimeout: 30 * time.Second, AgentStartupTimeout: 30 * time.Second,
 		PublishTab: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
-			return h.manager.PublishTab(ctx, h.workerID, request, nil)
+			return h.engine.PublishTab(ctx, h.owner, h.workerID, request, nil)
 		},
 		ResolveTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
-			return h.manager.ResolveTabPublication(ctx, h.workerID, request)
+			return h.engine.ResolveTabPublication(ctx, h.owner, h.workerID, request)
 		},
 		CheckTabRetirement: func(ctx context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
-			return h.manager.CheckTabRetirement(ctx, h.workerID, tabs)
+			return h.engine.CheckTabRetirement(ctx, h.owner, h.workerID, tabs)
 		},
 		CancelTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
-			return h.manager.CancelTabPublication(ctx, h.workerID, request, mode)
+			return h.engine.CancelTabPublication(ctx, h.owner, h.workerID, request, mode)
 		},
 	}
 }
@@ -162,7 +180,7 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 			committed := make(chan struct{})
 			var once sync.Once
 			cfg.PublishTab = func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
-				response, err := hub.manager.PublishTab(ctx, hub.workerID, request, nil)
+				response, err := hub.engine.PublishTab(ctx, hub.owner, hub.workerID, request, nil)
 				if err != nil || response.GetPublished() == nil {
 					return response, err
 				}
@@ -196,7 +214,7 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("Hub publication did not commit")
 			}
-			_, before, err := hub.journal.LoadState(ctx, hub.owner.String())
+			beforeTab, err := hub.store.Layout().GetTab(ctx, hub.owner, id)
 			require.NoError(t, err)
 			var initialID string
 			if kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
@@ -230,13 +248,13 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 			assert.Equal(t, creationCommitted, row.State)
 			assert.Zero(t, len(row.RequestPayload))
 			assert.Zero(t, len(row.RuntimePayload))
-			assert.Len(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), 1)
+			assert.Len(t, hub.tabs(t), 1)
 			receipt, err := hub.store.WorkerTabPublications().Get(ctx, store.WorkerTabPublicationKey{UserID: hub.owner, WorkerID: hub.workerID, TabID: id})
 			require.NoError(t, err)
 			assert.NotEmpty(t, receipt.ResponsePayload)
-			_, after, err := hub.journal.LoadState(ctx, hub.owner.String())
+			afterTab, err := hub.store.Layout().GetTab(ctx, hub.owner, id)
 			require.NoError(t, err)
-			assert.Len(t, after, len(before), "recovery reuses the receipt without a second canonical creation")
+			assert.Equal(t, beforeTab.UpdatedRev, afterTab.UpdatedRev, "recovery reuses the receipt without a second canonical creation")
 			if kind == leapmuxv1.TabType_TAB_TYPE_AGENT || kind == leapmuxv1.TabType_TAB_TYPE_TERMINAL {
 				assert.Equal(t, int32(1), starts.Load())
 			} else {
@@ -504,7 +522,7 @@ func TestCreationRestartDoesNotReleaseAClaimedTerminalCommandAgain(t *testing.T)
 
 func publishRecoveryParent(t *testing.T, h *recoveryPublicationHub, id string) {
 	t.Helper()
-	receipt, err := h.manager.PublishTab(t.Context(), h.workerID, &leapmuxv1.TabPublication{
+	receipt, err := h.engine.PublishTab(t.Context(), h.owner, h.workerID, &leapmuxv1.TabPublication{
 		Creation: h.intent(id), TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL,
 	}, nil)
 	require.NoError(t, err)
@@ -520,7 +538,7 @@ func TestCreationRestart_ReusesChildPlacementAndCapturedAuthority(t *testing.T) 
 	directory := t.TempDir()
 	path := filepath.Join(directory, "child-replay.db")
 	ctx := creationOutcomeContext(t)
-	allowed := func(_ context.Context, workers ...string) (bool, error) {
+	allowed := func(_ context.Context, _ store.Store, workers ...string) (bool, error) {
 		return len(workers) == 2 && workers[0] == hub.workerID && workers[1] == hub.workerID, nil
 	}
 	intent := hub.intent("recover-child")
@@ -536,7 +554,7 @@ func TestCreationRestart_ReusesChildPlacementAndCapturedAuthority(t *testing.T) 
 		if descriptor.GetInitiatingWorkerId() != origin {
 			return nil, errors.New("publication lost the requesting Worker's authority")
 		}
-		response, err := hub.manager.PublishTab(ctx, hub.workerID, descriptor, allowed)
+		response, err := hub.engine.PublishTab(ctx, hub.owner, hub.workerID, descriptor, allowed)
 		if err != nil || response.GetPublished() == nil {
 			return response, err
 		}
@@ -583,7 +601,7 @@ func TestCreationRestart_ReusesChildPlacementAndCapturedAuthority(t *testing.T) 
 		publishing <- proto.CloneOf(descriptor)
 		select {
 		case <-captured:
-			return hub.manager.PublishTab(ctx, hub.workerID, descriptor, allowed)
+			return hub.engine.PublishTab(ctx, hub.owner, hub.workerID, descriptor, allowed)
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -627,7 +645,7 @@ func TestCreationRestart_ReusesChildPlacementAndCapturedAuthority(t *testing.T) 
 	assert.Equal(t, originalBytes, row.PublicationPayload)
 	assert.Equal(t, creationCommitted, row.State)
 	assert.EqualValues(t, 1, publications.Load())
-	assert.Len(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), 3, "the replay must leave exactly one new child")
+	assert.Len(t, hub.tabs(t), 3, "the replay must leave exactly one new child")
 }
 
 func TestCreationRestart_FencesPayloadLostBeforeFirstPublish(t *testing.T) {
@@ -658,7 +676,7 @@ func TestCreationRestart_FencesPayloadLostBeforeFirstPublish(t *testing.T) {
 	assert.Equal(t, creationCanceled, row.State)
 	assert.Equal(t, int64(cancelLost), row.CancelMode.Int64)
 	assert.Zero(t, publications.Load())
-	assert.Empty(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs())
+	assert.Empty(t, hub.tabs(t))
 	retry := newTestWriter()
 	dispatchRecoveryRequest(ctx, svc, dispatcher, method, request, retry)
 	require.Len(t, retry.rejections(), 1)

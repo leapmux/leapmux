@@ -2108,7 +2108,7 @@ func TestBgTask_ActiveFormOnlyTickSkipsSQLiteWrite(t *testing.T) {
 					}
 				},
 			}
-			registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+			registerAgentWatch(svc, writer.channelID, ownerID, writer)
 
 			_, err := svc.DB.ExecContext(t.Context(), `
 				CREATE TRIGGER forbid_bgtask_update

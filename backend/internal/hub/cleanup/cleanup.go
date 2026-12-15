@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/periodic"
 )
@@ -15,9 +14,6 @@ const (
 	cleanupRetention               = 7 * 24 * time.Hour
 	cleanupJitter                  = 5 * time.Minute
 	maxRevocationCompactionBatches = 100
-	// Limited like maxRevocationCompactionBatches so one pass cannot monopolize
-	// the cleanup goroutine; the next tick picks up whatever is left.
-	maxOpBatchSweepBatches = 100
 )
 
 // StartLoop starts a background goroutine that periodically hard-deletes
@@ -81,22 +77,8 @@ func run(ctx context.Context, st store.Store) {
 	// verify anything, so the rows only add to table growth until this
 	// sweep drops them.
 	step("expired altcha salts", func() (int64, error) { return cs.DeleteExpiredAltchaSalts(ctx) })
-	// CRDT op-batch retention. Manager.maybeCompact deletes by HLC on the commit
-	// path, but its tick short-circuits once compaction_watermark reaches
-	// max_hlc -- so an account that nobody uses any more keeps its final
-	// OpRetentionTTL of batches (and their transitions_payload record
-	// snapshots) forever. Drain that tail here on the shared schedule.
-	//
-	// The cutoff is expressed as an HLC physical, the SAME quantity
-	// decideResume tests the resume cursor against, so this deletes exactly the set
-	// a resume would refuse. Passing a wall clock instead would split one
-	// invariant across two time domains; see the query's doc for what that
-	// costs.
-	opBatchCutoff := crdt.OpRetentionCutoffPhysicalMs(now, crdt.OpRetentionTTL)
-	step("crdt op batches", func() (int64, error) {
-		return DrainUntilEmpty(ctx, maxOpBatchSweepBatches, func() (int64, error) {
-			return cs.DeleteUserOpBatchesBeforePhysical(ctx, opBatchCutoff)
-		})
+	step("expired command receipts", func() (int64, error) {
+		return cs.DeleteExpiredCommandReceipts(ctx, now)
 	})
 	step("published revocation events", func() (int64, error) {
 		return DrainUntilEmpty(ctx, maxRevocationCompactionBatches, func() (int64, error) {
@@ -104,6 +86,9 @@ func run(ctx context.Context, st store.Store) {
 				Cutoff: cutoff,
 			})
 		})
+	})
+	step("stale user client acks", func() (int64, error) {
+		return st.UserSync().PruneClientAcksBefore(ctx, cutoff)
 	})
 }
 

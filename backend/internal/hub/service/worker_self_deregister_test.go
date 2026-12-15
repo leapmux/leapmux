@@ -12,10 +12,10 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr/workermgrtest"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -50,7 +50,7 @@ func registerSelfDeregisterableWorker(t *testing.T, env *regKeyEnv, ctx context.
 func TestSelfDeregisterRepairsEffectsAfterCommittedDeletion(t *testing.T) {
 	t.Parallel()
 	notifications := make(chan string, 2)
-	env := newRegKeyEnv(t, testConfig(), seedSMTP, regKeyEnvOptions{deregisterEffects: func(*notifier.Notifier, *crdt.Registry) *service.WorkerDeregisterEffects {
+	env := newRegKeyEnv(t, testConfig(), seedSMTP, regKeyEnvOptions{deregisterEffects: func(*notifier.Notifier, syncbus.SyncBroadcaster) *service.WorkerDeregisterEffects {
 		return service.NewWorkerDeregisterEffects(nil, nil, func(userID string) { notifications <- userID })
 	}})
 	ctx := context.Background()

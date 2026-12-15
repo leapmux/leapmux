@@ -793,4 +793,46 @@ describe('createReadPosition', () => {
       dispose()
     })
   })
+
+  it('advances and clears the unread divider reactively from synced remote readSeq without moving backward', async () => {
+    const initialAt = t0
+    const visitNow = t0 + READ_AWAY_MS
+    const [synced, setSynced] = createSignal<StoredReadPosition | undefined>({ seq: 5n, readAtMs: initialAt })
+    const get = vi.fn(async () => synced() ?? { seq: 0n, readAtMs: undefined })
+    const advance = vi.fn().mockResolvedValue(undefined)
+
+    await createRoot(async (dispose) => {
+      const [enabled] = createSignal(true)
+      const [shown] = createSignal(true)
+      const rp = createReadPosition({
+        get,
+        advance,
+        seenSeq: () => 5n,
+        maxSeq: () => 20n,
+        enabled,
+        shown,
+        synced,
+        now: () => visitNow,
+      })
+      await flushMicrotasks()
+      expect(rp.returnPoint()).toEqual({ seq: 5n, atMs: initialAt })
+
+      // Remote device advances readSeq from 5 to 12.
+      const remoteAt = visitNow + 1000
+      setSynced({ seq: 12n, readAtMs: remoteAt })
+      await flushMicrotasks()
+      expect(rp.returnPoint()).toEqual({ seq: 12n, atMs: remoteAt })
+
+      // Stale remote readSeq=8 must not move the divider backward.
+      setSynced({ seq: 8n, readAtMs: initialAt })
+      await flushMicrotasks()
+      expect(rp.returnPoint()).toEqual({ seq: 12n, atMs: remoteAt })
+
+      // Remote device catches up past maxSeq -> divider clears completely.
+      setSynced({ seq: 20n, readAtMs: remoteAt + 1000 })
+      await flushMicrotasks()
+      expect(rp.returnPoint()).toBeUndefined()
+      dispose()
+    })
+  })
 })

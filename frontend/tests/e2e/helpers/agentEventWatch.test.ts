@@ -3,8 +3,9 @@ import type { FakeStream } from '~/test-support/channelStreamFake'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fakeStreamChannel } from '~/test-support/channelStreamFake'
-import { AgentEventSchema, WatchAgentStateSchema, WatchEventsRequestSchema, WatchEventsResponseSchema, WatchMode, WatchReplayMode, WorkerWatchService } from '../../../src/generated/proto/leapmux/v1/watch_pb'
-import { AGENT_WATCH_UPDATE_ID, AgentEventCollector, agentWatchRequest, readAgentWatchFrame, watchAgentEvents } from './agentEventWatch'
+import { AgentEventSchema, WatchAgentStateSchema, WatchEventsRequestSchema, WatchEventsResponseSchema, WatchReplayMode, WorkerWatchService } from '../../../src/generated/proto/leapmux/v1/watch_pb'
+import { WorkerPrivateEventSchema, WorkerPrivateService, WorkerStateDomain } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
+import { AGENT_WATCH_UPDATE_ID, AgentEventCollector, agentWatchRequest, readAgentWatchFrame, watchAgentEvents, watchWorkerPrivateEvents } from './agentEventWatch'
 
 type WatchEventsStream = FakeStream<typeof WatchEventsRequestSchema, typeof WatchEventsResponseSchema>
 
@@ -25,7 +26,6 @@ const server = { hubUrl: 'http://mock.invalid', adminToken: 'mock-admin', worker
 function acknowledgement(updateId = AGENT_WATCH_UPDATE_ID, rejectedAgent?: string, states: WatchAgentState[] = [
   create(WatchAgentStateSchema, {
     agentId: 'agent-1',
-    mode: WatchMode.FULL,
     replayId: AGENT_WATCH_UPDATE_ID,
   }),
 ]): WatchEventsResponse {
@@ -92,7 +92,6 @@ describe('agentWatchRequest', () => {
       agents: [
         {
           agentId: 'agent-1',
-          mode: WatchMode.FULL,
           replay: WatchReplayMode.LATEST,
           cursorSeq: 0n,
           replayId: AGENT_WATCH_UPDATE_ID,
@@ -108,7 +107,7 @@ describe('agentWatchRequest', () => {
 })
 
 describe('readAgentWatchFrame', () => {
-  const fullState = () => create(WatchAgentStateSchema, { agentId: 'agent-1', mode: WatchMode.FULL, replayId: AGENT_WATCH_UPDATE_ID })
+  const fullState = () => create(WatchAgentStateSchema, { agentId: 'agent-1', replayId: AGENT_WATCH_UPDATE_ID })
 
   it.each([
     {
@@ -118,43 +117,31 @@ describe('readAgentWatchFrame', () => {
     {
       label: 'another agent',
       states: () => [
-        create(WatchAgentStateSchema, { agentId: 'agent-2', mode: WatchMode.FULL, replayId: AGENT_WATCH_UPDATE_ID }),
+        create(WatchAgentStateSchema, { agentId: 'agent-2', replayId: AGENT_WATCH_UPDATE_ID }),
       ],
     },
     {
       label: 'an empty agent ID',
       states: () => [
-        create(WatchAgentStateSchema, { mode: WatchMode.FULL, replayId: AGENT_WATCH_UPDATE_ID }),
-      ],
-    },
-    {
-      label: 'an unspecified mode',
-      states: () => [
-        create(WatchAgentStateSchema, { agentId: 'agent-1', replayId: AGENT_WATCH_UPDATE_ID }),
-      ],
-    },
-    {
-      label: 'NOTIFY mode',
-      states: () => [
-        create(WatchAgentStateSchema, { agentId: 'agent-1', mode: WatchMode.NOTIFY }),
+        create(WatchAgentStateSchema, { replayId: AGENT_WATCH_UPDATE_ID }),
       ],
     },
     {
       label: 'zero replay identity',
       states: () => [
-        create(WatchAgentStateSchema, { agentId: 'agent-1', mode: WatchMode.FULL }),
+        create(WatchAgentStateSchema, { agentId: 'agent-1' }),
       ],
     },
     {
       label: 'a different replay identity',
       states: () => [
-        create(WatchAgentStateSchema, { agentId: 'agent-1', mode: WatchMode.FULL, replayId: 2n }),
+        create(WatchAgentStateSchema, { agentId: 'agent-1', replayId: 2n }),
       ],
     },
     {
       label: 'a large replay identity',
       states: () => [
-        create(WatchAgentStateSchema, { agentId: 'agent-1', mode: WatchMode.FULL, replayId: 18446744073709551615n }),
+        create(WatchAgentStateSchema, { agentId: 'agent-1', replayId: 18446744073709551615n }),
       ],
     },
     {
@@ -171,7 +158,7 @@ describe('readAgentWatchFrame', () => {
 
   it('accepts the exact registered identity beside another registered agent', () => {
     const states = [
-      create(WatchAgentStateSchema, { agentId: 'agent-2', mode: WatchMode.NOTIFY }),
+      create(WatchAgentStateSchema, { agentId: 'agent-2', replayId: 2n }),
       fullState(),
     ]
     expect(readAgentWatchFrame(acknowledgement(AGENT_WATCH_UPDATE_ID, undefined, states), 'agent-1', 'test watch')).toEqual({ kind: 'acknowledged' })
@@ -376,5 +363,67 @@ describe('watchAgentEvents', () => {
   it('refuses an empty agent ID before it opens a channel', async () => {
     await expect(watchAgentEvents(server, '', { label: 'test watch', select: queueRevision })).rejects.toThrow('requires an agent ID')
     expect(getTestChannel).not.toHaveBeenCalled()
+  })
+})
+
+describe('watchWorkerPrivateEvents', () => {
+  it('subscribes with domains and entity filters, resolves on bootstrapComplete, and keeps selected items', async () => {
+    const channel = fakeStreamChannel(WorkerPrivateService.method.watchWorkerPrivateEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
+    const watching = watchWorkerPrivateEvents(server, {
+      label: 'private watch',
+      domains: [WorkerStateDomain.AGENTS],
+      agentIds: ['agent-1'],
+      select: (event) => {
+        if (event.payload.case === 'command' && event.payload.value.command.case === 'agentTurnEnd')
+          return [event.payload.value.command.value.agentId]
+        return undefined
+      },
+    })
+    const stream = await channel.opened()
+    expect(channel.channel.stream).toHaveBeenCalledExactlyOnceWith('native-channel', WorkerPrivateService.method.watchWorkerPrivateEvents, {
+      domains: [WorkerStateDomain.AGENTS],
+      agentIds: ['agent-1'],
+      terminalIds: [],
+    })
+    stream.message(create(WorkerPrivateEventSchema, {
+      payload: {
+        case: 'stateUpdate',
+        value: {
+          update: {
+            case: 'bootstrapComplete',
+            value: { workerBootId: 'boot-1' },
+          },
+        },
+      },
+    }))
+    const watch = await watching
+    stream.message(create(WorkerPrivateEventSchema, {
+      payload: {
+        case: 'command',
+        value: {
+          command: {
+            case: 'agentTurnEnd',
+            value: { agentId: 'agent-1' },
+          },
+        },
+      },
+    }))
+    expect(watch.items()).toEqual(['agent-1'])
+    watch.cancel()
+    expect(stream.cancel).toHaveBeenCalledOnce()
+  })
+
+  it('rejects and cancels when the private stream ends before bootstrapComplete', async () => {
+    const channel = fakeStreamChannel(WorkerPrivateService.method.watchWorkerPrivateEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
+    const watching = watchWorkerPrivateEvents(server, {
+      label: 'private watch',
+      select: () => undefined,
+    })
+    const stream = await channel.opened()
+    stream.end()
+    await expect(watching).rejects.toThrow('The private watch ended before its assertion.')
+    expect(stream.cancel).toHaveBeenCalledOnce()
   })
 })

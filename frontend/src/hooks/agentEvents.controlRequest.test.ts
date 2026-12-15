@@ -8,14 +8,13 @@ import { handleControlRequest } from '~/hooks/agentEvents'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
-import { emitAddTab } from '~/stores/tabOps'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 
 const WS = 'control-request-ws'
 
 function controlStores() {
-  const harness = installTestBridge({ workspaceId: WS })
+  const harness = installTestLayoutBridge({ workspaceId: WS })
   const tabs = createTestTabStores(WS)
   let nextPosition = 0
   return {
@@ -29,7 +28,7 @@ function controlStores() {
     /** Place an agent tab and write the worker-reported status beside it. */
     addAgent(id: string, agentStatus: AgentStatus) {
       nextPosition += 1
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id,
         tileId: harness.rootTileId,

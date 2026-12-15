@@ -7,9 +7,11 @@
  */
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AgentEvent, WatchEventsRequestSchema, WatchEventsResponse } from '../../../src/generated/proto/leapmux/v1/watch_pb'
+import type { WorkerPrivateEvent, WorkerStateDomain } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
 import type { ServerInfo } from '../fixtures'
 import { expect } from '@playwright/test'
-import { WatchMode, WatchReplayMode, WorkerWatchService } from '../../../src/generated/proto/leapmux/v1/watch_pb'
+import { WatchReplayMode, WorkerWatchService } from '../../../src/generated/proto/leapmux/v1/watch_pb'
+import { WorkerPrivateService } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { getTestChannel } from './api'
 
 /** The Worker that a watch subscribes on. */
@@ -26,7 +28,6 @@ export function agentWatchRequest(agentId: string): MessageInitShape<typeof Watc
     agents: [
       {
         agentId,
-        mode: WatchMode.FULL,
         replay: WatchReplayMode.LATEST,
         cursorSeq: 0n,
         replayId: AGENT_WATCH_UPDATE_ID,
@@ -66,7 +67,7 @@ export function readAgentWatchFrame(response: WatchEventsResponse, agentId: stri
     if (acknowledgement.rejectedAgents.length > 0)
       throw new Error(`The Worker refused the ${label}: ${JSON.stringify(acknowledgement.rejectedAgents)}`)
     const registered = acknowledgement.agentStates.filter(state => state.agentId === agentId)
-    if (registered.length !== 1 || registered[0]?.mode !== WatchMode.FULL || registered[0]?.replayId !== AGENT_WATCH_UPDATE_ID)
+    if (registered.length !== 1 || registered[0]?.replayId !== AGENT_WATCH_UPDATE_ID)
       throw new Error(`The Worker did not register the ${label} with its requested FULL replay identity.`)
     return { kind: 'acknowledged' }
   }
@@ -176,6 +177,83 @@ export async function watchAgentEvents<T>(
     items: () => {
       collector.assertHealthy()
       return collector.items
+    },
+    cancel: () => watch.cancel(),
+  }
+}
+
+export type WorkerPrivateEventSelector<T> = (event: WorkerPrivateEvent) => readonly T[] | undefined
+
+/**
+ * Subscribe to the Worker's private event stream for one or more domains and optional entity filters.
+ * Resolve after the Worker sends its bootstrap completion sentinel.
+ * Cancel the stream if subscription fails before bootstrap completes.
+ */
+export async function watchWorkerPrivateEvents<T>(
+  server: AgentWatchServer,
+  options: {
+    label: string
+    domains?: readonly WorkerStateDomain[]
+    agentIds?: readonly string[]
+    terminalIds?: readonly string[]
+    select: WorkerPrivateEventSelector<T>
+  },
+): Promise<AgentEventWatch<T>> {
+  const items: T[] = []
+  let ready = false
+  let failure: Error | undefined
+  const fail = (error: unknown) => {
+    failure ??= error instanceof Error
+      ? error
+      : new Error(String(error))
+  }
+  const assertHealthy = () => {
+    if (failure)
+      throw failure
+  }
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  const channelId = await channel.getOrOpenChannel(server.workerId)
+  const watch = channel.stream(channelId, WorkerPrivateService.method.watchWorkerPrivateEvents, {
+    domains: options.domains
+      ? [...options.domains]
+      : [],
+    agentIds: options.agentIds
+      ? [...options.agentIds]
+      : [],
+    terminalIds: options.terminalIds
+      ? [...options.terminalIds]
+      : [],
+  })
+  watch.onMessage((event) => {
+    if (failure)
+      return
+    try {
+      if (event.payload.case === 'stateUpdate' && event.payload.value.update.case === 'bootstrapComplete')
+        ready = true
+      const selected = options.select(event)
+      if (selected && selected.length > 0)
+        items.push(...selected)
+    }
+    catch (error) {
+      fail(error)
+    }
+  })
+  watch.onError(error => fail(error))
+  watch.onEnd(() => fail(new Error(`The ${options.label} ended before its assertion.`)))
+  try {
+    await expect.poll(() => {
+      assertHealthy()
+      return ready
+    }).toBe(true)
+  }
+  catch (error) {
+    watch.cancel()
+    throw error
+  }
+  return {
+    items: () => {
+      assertHealthy()
+      return items
     },
     cancel: () => watch.cancel(),
   }

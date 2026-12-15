@@ -20,9 +20,10 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/metrics"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
@@ -32,25 +33,6 @@ import (
 	"github.com/leapmux/leapmux/internal/workerkeys"
 )
 
-// CRDTRegistry is the subset of *crdt.Registry that
-// WorkerConnectorService consumes — used by the worker tab-sync path
-// to fetch a manager and submit hub-internal tombstones for tabs the
-// worker no longer hosts, and by Register to tell the registrant's
-// /ws/userevents subscribers that its worker list changed. Modeled as an
-// interface so tests can pass a nil-equivalent stub and so the wiring in
-// hub/server.go doesn't require constructing the full registry before this
-// service is reachable.
-type CRDTRegistry interface {
-	Get(ctx context.Context, userID string) (*crdt.Manager, error)
-	// BroadcastWorkersChanged reaches the user's live subscribers whose
-	// credential holds worker:read, through an already-loaded manager, and
-	// never bootstraps one.
-	BroadcastWorkersChanged(userID string)
-	// DrainLifecycle drains pending workspace lifecycle outbox rows for userID,
-	// coalescing concurrent callers onto one flight.
-	DrainLifecycle(ctx context.Context, userID string) error
-}
-
 type WorkerConnectorService struct {
 	hubAuthorityID string
 	hasher         auth.SecretHasher
@@ -59,7 +41,8 @@ type WorkerConnectorService struct {
 	channelMgr     *channelmgr.Manager
 	pending        *workermgr.PendingRequests
 	notifier       *notifier.Notifier
-	crdtRegistry   CRDTRegistry
+	layoutEngine   *layout.Engine
+	broadcaster    syncbus.SyncBroadcaster
 	// clock drives each stream's hello deadline so a test can advance it.
 	clock quartz.Clock
 	// identityDeliveries serializes, per owner, every identity delivery as one
@@ -118,7 +101,7 @@ type WorkerConnectorService struct {
 }
 
 // WorkerConnectorServiceDeps holds the connector's construction dependencies.
-// Registry can be nil for store-only tests. DeregisterEffects is always explicit.
+// LayoutEngine can be nil for store-only tests. DeregisterEffects is always explicit.
 type WorkerConnectorServiceDeps struct {
 	HubAuthorityID    string
 	Hasher            auth.SecretHasher
@@ -127,7 +110,8 @@ type WorkerConnectorServiceDeps struct {
 	ChannelManager    *channelmgr.Manager
 	PendingRequests   *workermgr.PendingRequests
 	Notifier          *notifier.Notifier
-	Registry          CRDTRegistry
+	LayoutEngine      *layout.Engine
+	Broadcaster       syncbus.SyncBroadcaster
 	QueuePool         *sendq.Pool
 	Clock             quartz.Clock
 	DeregisterEffects *WorkerDeregisterEffects
@@ -151,7 +135,7 @@ func NewWorkerConnectorService(d WorkerConnectorServiceDeps) *WorkerConnectorSer
 		hubAuthorityID: d.HubAuthorityID,
 		hasher:         d.Hasher,
 		store:          d.Store, workerMgr: d.WorkerManager, channelMgr: d.ChannelManager,
-		pending: d.PendingRequests, notifier: d.Notifier, crdtRegistry: d.Registry,
+		pending: d.PendingRequests, notifier: d.Notifier, layoutEngine: d.LayoutEngine, broadcaster: d.Broadcaster,
 		queuePool: d.QueuePool, clock: d.Clock, challenges: newRegistrationChallengeStore(d.Clock),
 		deregisterEffects: d.DeregisterEffects,
 	}
@@ -366,9 +350,15 @@ func (s *WorkerConnectorService) Register(
 		"worker_id", workerID,
 		"registered_by", registeredBy,
 	)
+	var rev uint64
+	if nextRev, revErr := s.store.UserSync().EnsureAndBumpRev(ctx, registrantUID); revErr != nil {
+		slog.Warn("bump user sync rev after worker registration", "user_id", registeredBy, "error", revErr)
+	} else {
+		rev = nextRev
+	}
 	// After the commit, never inside the transaction: a subscriber that
-	// re-fetches the list at once must see the new worker.
-	s.announceWorkersChanged(registeredBy)
+	// reads the worker list at once must see the new worker.
+	s.announceWorkersChanged(registeredBy, rev)
 
 	// registered_by is deliberately NOT returned here. The worker learns its owner
 	// from WorkerIdentity on every connection instead: handing it over once at
@@ -597,14 +587,17 @@ func (s *WorkerConnectorService) registerGreetedConn(
 }
 
 // announceWorkersChanged tells ownerID's live /ws/userevents subscribers whose
-// credential holds worker:read that the owner's worker list reads differently:
-// a worker registered, came online or went offline. A client then re-fetches
-// the list. The online bit matters as much as membership, because the client
-// loads a worker's name only while the list reads it online, and a worker
-// registers before it connects.
-func (s *WorkerConnectorService) announceWorkersChanged(ownerID string) {
-	if s.crdtRegistry != nil {
-		s.crdtRegistry.BroadcastWorkersChanged(ownerID)
+// credential holds worker:read that the owner's worker list or online state
+// changed: a worker registered, came online, replaced its socket, or went
+// offline.
+func (s *WorkerConnectorService) announceWorkersChanged(ownerID string, rev uint64) {
+	if s.broadcaster != nil {
+		if ownerUID, ok := userid.New(ownerID); ok {
+			s.broadcaster.Publish(ownerUID, syncbus.Notification{
+				Rev:     rev,
+				Domains: syncbus.DomainWorkers,
+			})
+		}
 	}
 }
 
@@ -697,7 +690,7 @@ func (s *WorkerConnectorService) serveWorkerStream(reqCtx context.Context, worke
 		conn.Fence()
 		if removed {
 			s.closeWorkerChannels(worker.ID)
-			s.announceWorkersChanged(worker.RegisteredBy)
+			s.announceWorkersChanged(worker.RegisteredBy, 0)
 		}
 	}()
 	if replaced {
@@ -707,11 +700,11 @@ func (s *WorkerConnectorService) serveWorkerStream(reqCtx context.Context, worke
 		// We must close old channels now so the Frontend detects the
 		// disconnect and opens fresh channels to the new worker.
 		s.closeWorkerChannels(worker.ID)
-	} else {
-		// The worker came online. A replacement leaves it online, so only
-		// this case changes what the owner's worker list reads.
-		s.announceWorkersChanged(worker.RegisteredBy)
 	}
+	// Always announce on both initial connect and socket replacement so
+	// connected clients receive a fresh WorkersDelta wake when a replacement
+	// socket supersedes a dead or stale connection.
+	s.announceWorkersChanged(worker.RegisteredBy, 0)
 	recordSeen, stopSeen := s.startWorkerSeenRecorder(connCtx, worker.ID)
 	defer stopSeen()
 	stream.startLiveness(connCtx, func() { cancelConnCause(errWorkerStoppedAnsweringPings) }, recordSeen)
@@ -1068,24 +1061,21 @@ func (s *WorkerConnectorService) closeWorkerChannel(conn *workermgr.Conn, worker
 // workerInventory belongs to one admitted connection. An incomplete upload
 // cannot delete tabs or trigger the Worker's orphan reconciler.
 type workerInventory struct {
-	owner    string
-	snapshot *crdt.WorkerTabInventorySnapshot
+	owner    userid.UserID
+	snapshot *layout.WorkerTabInventorySnapshot
 	complete bool
 }
 
 func (s *WorkerConnectorService) beginWorkerInventory(ctx context.Context, workerID, registeredBy string) (*workerInventory, error) {
-	if _, ok := userid.New(registeredBy); !ok {
+	ownerUID, ok := userid.New(registeredBy)
+	if !ok {
 		return nil, errors.New("worker has a blank registrant")
 	}
-	inventory := &workerInventory{owner: registeredBy}
-	if s.crdtRegistry == nil {
+	inventory := &workerInventory{owner: ownerUID}
+	if s.layoutEngine == nil {
 		return inventory, nil
 	}
-	manager, err := s.crdtRegistry.Get(ctx, registeredBy)
-	if err != nil {
-		return nil, err
-	}
-	snapshot, err := manager.BeginWorkerTabInventory(ctx, workerID)
+	snapshot, err := s.layoutEngine.BeginWorkerTabInventory(ctx, ownerUID, workerID)
 	if err != nil {
 		return nil, err
 	}
@@ -1113,11 +1103,7 @@ func (s *WorkerConnectorService) handleWorkspaceTabsSync(ctx context.Context, co
 	}
 	inventory.complete = true
 	if inventory.snapshot != nil {
-		manager, err := s.crdtRegistry.Get(ctx, inventory.owner)
-		if err != nil {
-			return refuseWorkerStream(websocket.StatusInternalError, channelwire.WorkerCloseReasonHubInternalError, fmt.Errorf("resolve worker inventory owner: %w", err))
-		}
-		if err := manager.FinishWorkerTabInventory(ctx, inventory.snapshot); err != nil {
+		if err := s.layoutEngine.FinishWorkerTabInventory(ctx, inventory.snapshot); err != nil {
 			return refuseWorkerStream(websocket.StatusInternalError, channelwire.WorkerCloseReasonHubInternalError, fmt.Errorf("finish worker inventory: %w", err))
 		}
 	}

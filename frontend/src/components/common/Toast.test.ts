@@ -273,6 +273,49 @@ describe('showWarningNotificationToast', () => {
     expect(shown).toHaveLength(2)
     expect(shown[1]!.duration).toBe(0)
   })
+
+  it('calls onDismiss once when clicking [data-close], and skips it on action or programmatic dismiss', () => {
+    const onDismiss = vi.fn()
+    const run = vi.fn()
+    showWarningNotificationToast({
+      id: 'warn-1',
+      title: 'Worker disconnected',
+      body: '',
+      sourceTabTitle: undefined,
+      destination: { label: 'Retry', run },
+      onDismiss,
+    })
+
+    const closeBtn = shown[0]!.el.querySelector<HTMLButtonElement>('[data-close]')!
+    closeBtn.click()
+    closeBtn.click()
+    expect(onDismiss).toHaveBeenCalledOnce()
+    expect(run).not.toHaveBeenCalled()
+
+    const onDismissAction = vi.fn()
+    showWarningNotificationToast({
+      id: 'warn-2',
+      title: 'Worker disconnected',
+      body: '',
+      sourceTabTitle: undefined,
+      destination: { label: 'Retry', run },
+      onDismiss: onDismissAction,
+    })
+    shown[1]!.el.querySelector<HTMLButtonElement>('[data-toast-action]')!.click()
+    expect(run).toHaveBeenCalledOnce()
+    expect(onDismissAction).not.toHaveBeenCalled()
+
+    const onDismissProgrammatic = vi.fn()
+    showWarningNotificationToast({
+      id: 'warn-3',
+      title: 'Worker disconnected',
+      body: '',
+      sourceTabTitle: undefined,
+      onDismiss: onDismissProgrammatic,
+    })
+    dismissNotificationToast('warn-3')
+    expect(onDismissProgrammatic).not.toHaveBeenCalled()
+  })
 })
 
 describe('showNotificationToast', () => {
@@ -347,6 +390,49 @@ describe('showNotificationToast', () => {
     finally {
       vi.useRealTimers()
     }
+  })
+
+  it('calls onDismiss once when clicking [data-close], and skips it on action or programmatic dismiss', () => {
+    const onDismiss = vi.fn()
+    const run = vi.fn()
+    showNotificationToast({
+      id: 'notice-1',
+      title: 'Build ready',
+      body: '',
+      sourceTabTitle: undefined,
+      destination: { label: 'Open Build', run },
+      onDismiss,
+    })
+
+    const closeBtn = shown[0]!.el.querySelector<HTMLButtonElement>('[data-close]')!
+    closeBtn.click()
+    closeBtn.click()
+    expect(onDismiss).toHaveBeenCalledOnce()
+    expect(run).not.toHaveBeenCalled()
+
+    const onDismissAction = vi.fn()
+    showNotificationToast({
+      id: 'notice-2',
+      title: 'Build ready',
+      body: '',
+      sourceTabTitle: undefined,
+      destination: { label: 'Open Build', run },
+      onDismiss: onDismissAction,
+    })
+    shown[1]!.el.querySelector<HTMLButtonElement>('[data-toast-action]')!.click()
+    expect(run).toHaveBeenCalledOnce()
+    expect(onDismissAction).not.toHaveBeenCalled()
+
+    const onDismissProgrammatic = vi.fn()
+    showNotificationToast({
+      id: 'notice-3',
+      title: 'Build ready',
+      body: '',
+      sourceTabTitle: undefined,
+      onDismiss: onDismissProgrammatic,
+    })
+    dismissNotificationToast('notice-3')
+    expect(onDismissProgrammatic).not.toHaveBeenCalled()
   })
 })
 

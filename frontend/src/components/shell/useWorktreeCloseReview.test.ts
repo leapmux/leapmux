@@ -1,20 +1,81 @@
+import type { LayoutState } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { InspectTabsCloseResponseSchema, InspectWorktreeRemovalResponseSchema, RemoveReviewedWorktreeResponseSchema, ReviewedWorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/git_pb'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { LayoutCommandCommittedSchema, LayoutStateSnapshotSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { getLayoutBridge } from '~/lib/layout'
 import { deferred, settle } from '~/test-support/async'
-import { withTestBridge } from '~/test-support/crdtBridge'
+import { withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { useWorktreeCloseReview } from './useWorktreeCloseReview'
 
+function snapshotFromLayoutState(state: LayoutState | null | undefined) {
+  if (!state)
+    return undefined
+  return create(LayoutStateSnapshotSchema, {
+    userId: state.userId,
+    rev: state.rev,
+    workspaces: Object.values(state.workspaces).map(ws => ({
+      workspaceId: ws.workspaceId,
+      rootNodeId: ws.rootNodeId,
+      pins: (ws.pins ?? []).map(p => ({ pinId: p.pinId, workerId: p.workerId })),
+    })),
+    nodes: Object.values(state.nodes).map(n => ({
+      nodeId: n.nodeId,
+      workspaceId: n.workspaceId,
+      kind: n.kind,
+      parentId: n.parentId,
+      position: n.position,
+      direction: n.direction ?? 0,
+      ratios: [...n.ratios],
+      gridRows: n.gridRows,
+      gridCols: n.gridCols,
+      rowRatios: [...n.rowRatios],
+      colRatios: [...n.colRatios],
+    })),
+    floatingWindows: Object.values(state.floatingWindows).map(fw => ({
+      windowId: fw.windowId,
+      workspaceId: fw.workspaceId,
+      rootNodeId: fw.rootNodeId,
+      x: fw.x,
+      y: fw.y,
+      width: fw.width,
+      height: fw.height,
+      opacity: fw.opacity,
+    })),
+    tabs: Object.values(state.tabs).map(t => ({
+      tab: { tabType: t.tabType, tabId: t.tabId },
+      workspaceId: t.workspaceId,
+      tileId: t.tileId,
+      workerId: t.workerId,
+      position: t.position,
+      parentTabId: t.parentTabId,
+      parentRev: t.parentRev,
+      nativeRootAgentId: t.nativeRootAgentId,
+      ...(t.displayMode !== undefined
+        ? { displayMode: t.displayMode }
+        : {}),
+      ...(t.fileViewMode !== undefined
+        ? { fileViewMode: t.fileViewMode }
+        : {}),
+      ...(t.fileDiffBase !== undefined
+        ? { fileDiffBase: t.fileDiffBase }
+        : {}),
+      ...(t.artifactViewMode !== undefined
+        ? { artifactViewMode: t.artifactViewMode }
+        : {}),
+    })),
+  })
+}
+
 vi.mock('~/api/clients', () => ({
-  userCRDTClient: {
-    getMaterialized: async () => ({
-      state: getCRDTBridge()?.speculativeState(),
+  layoutClient: {
+    getLayoutSnapshot: async () => ({
+      snapshot: snapshotFromLayoutState(getLayoutBridge()?.speculativeState()),
     }),
   },
 }))
@@ -31,7 +92,7 @@ vi.mock('~/api/workerRpc', () => ({
 }))
 
 describe('reviewed worktree removal', () => {
-  it('keeps a secondary reference out of a direct close', () => withTestBridge(async (harness) => {
+  it('keeps a secondary reference out of a direct close', () => withTestLayoutBridge(async (harness) => {
     const publisher = createCanonicalTabPublisher(harness)
     publisher.publish(TabType.AGENT, 'primary', { workerId: 'worker' })
     publisher.publish(TabType.AGENT, 'extra', { workerId: 'worker' })
@@ -47,7 +108,10 @@ describe('reviewed worktree removal', () => {
     const reviewed = actions.captureWorktreeTabReview([
       stores.view.getAgentTab('primary')!,
     ])
-    getCRDTBridge()!.commit = async () => ({ kind: 'committed' })
+    harness.onCommit = async () => ({
+      kind: 'committed',
+      value: create(LayoutCommandCommittedSchema, {}),
+    })
     vi.mocked(workerGit.inspectWorktreeRemoval).mockResolvedValue(create(InspectWorktreeRemovalResponseSchema, {
       liveTabs: [
         { tabId: 'primary', tabType: TabType.AGENT },
@@ -58,9 +122,8 @@ describe('reviewed worktree removal', () => {
     expect(closeTabWithAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'primary' }), expect.anything(), true)
   }))
 
-  it.each([false, true])('reports all Hub targets when another agent uses the checkout after proof, force=%s', force => withTestBridge(async (harness) => {
+  it.each([false, true])('reports all Hub targets when another agent uses the checkout after proof, force=%s', force => withTestLayoutBridge(async (harness) => {
     vi.clearAllMocks()
-    const bridge = getCRDTBridge()!
     const publisher = createCanonicalTabPublisher(harness)
     publisher.publish(TabType.AGENT, 'primary', { workerId: 'worker' })
     publisher.publish(TabType.TERMINAL, 'child', { workerId: 'other', parentTabId: 'primary' })
@@ -77,10 +140,13 @@ describe('reviewed worktree removal', () => {
     ])
     const held = deferred<void>()
     const entered = deferred<void>()
-    bridge.commit = async () => {
+    harness.onCommit = async () => {
       entered.resolve()
       await held.promise
-      return { kind: 'committed' }
+      return {
+        kind: 'committed',
+        value: create(LayoutCommandCommittedSchema, {}),
+      }
     }
     const direct = [
       { tabId: 'primary', tabType: TabType.AGENT },

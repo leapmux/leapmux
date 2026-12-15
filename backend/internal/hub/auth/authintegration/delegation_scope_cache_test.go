@@ -109,7 +109,7 @@ func TestDelegationScopeCache_EvictionDuringResolveIsNotCached(t *testing.T) {
 
 // The cache serves the memoized scope until evicted: a status change the
 // eviction path missed is deliberately invisible inside the TTL (that is what
-// makes SubmitOps stop paying a store round trip per batch), and EvictWorker
+// makes ExecuteLayoutCommands stop paying a store round trip per batch), and EvictWorker
 // is what makes deregistration -- the operator's containment action --
 // immediate rather than TTL-lagged.
 func TestDelegationScopeCache_ServesMemoUntilEvicted(t *testing.T) {

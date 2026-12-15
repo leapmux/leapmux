@@ -1,12 +1,17 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
 
 import { deferred } from '~/test-support/async'
 import { AccountLinkedProviders } from './AccountLinkedProviders'
 
 const mockUnlink = vi.fn()
 const mockUser = vi.fn()
+const mockRefreshProfile = vi.fn().mockResolvedValue(undefined)
+const mockStorageAccount = vi.fn(() => storageAccountFor(TEST_HUB, 'user-1'))
 // The adoption the surface opens before the write leaves. The order records when
 // it opened relative to the RPC.
 const callOrder: string[] = []
@@ -25,6 +30,8 @@ vi.mock('~/api/clients', () => ({
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({
     user: () => mockUser(),
+    storageAccount: () => mockStorageAccount(),
+    refreshProfile: mockRefreshProfile,
     openUserAdoption: mockOpenUserAdoption,
   }),
 }))
@@ -193,6 +200,10 @@ describe('AccountLinkedProviders', () => {
     expect(mockUnlink).toHaveBeenCalledTimes(1)
   })
 
+  afterEach(() => {
+    clearAccountStateBusForTest()
+  })
+
   it('lists every link', async () => {
     mockUser.mockReturnValue({
       ...base,
@@ -205,5 +216,24 @@ describe('AccountLinkedProviders', () => {
     expect(await screen.findByText('GitHub')).toBeInTheDocument()
     expect(screen.getByText('Corp SSO')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Unlink' })).toHaveLength(2)
+  })
+
+  it('refreshes linked providers on AccountStateDomain.CREDENTIALS while mounted and stops after unmount', () => {
+    const accountKey = storageAccountFor(TEST_HUB, 'user-1')
+    const { unmount } = render(() => <AccountLinkedProviders />)
+
+    emitAccountStateChanged({
+      accountKey: storageAccountFor(TEST_HUB, 'other'),
+      domain: AccountStateDomain.CREDENTIALS,
+    })
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.APPS })
+    expect(mockRefreshProfile).not.toHaveBeenCalled()
+
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.CREDENTIALS })
+    expect(mockRefreshProfile).toHaveBeenCalledTimes(1)
+
+    unmount()
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.CREDENTIALS })
+    expect(mockRefreshProfile).toHaveBeenCalledTimes(1)
   })
 })

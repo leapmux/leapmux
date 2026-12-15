@@ -306,7 +306,7 @@ func TestProviderTurnAdmissionWatcherCanPublishTheNextTurnSynchronously(t *testi
 			}
 		}
 	}
-	registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, ownerID, writer)
 	completed := make(chan struct{})
 	go func() {
 		sink.SetTurnState(agent.TurnState{Active: true}, 1)

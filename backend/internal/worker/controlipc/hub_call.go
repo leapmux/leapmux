@@ -17,7 +17,7 @@ import (
 )
 
 // HubUnaryBridge implements HubBridge by talking to the hub's
-// WorkspaceService, WorkerManagementService, and UserCRDT services over
+// WorkspaceService, WorkerManagementService, and LayoutService services over
 // ConnectRPC, authenticated with a per-user delegation-token
 // bearer.
 //

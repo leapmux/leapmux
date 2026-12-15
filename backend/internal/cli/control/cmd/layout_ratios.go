@@ -9,7 +9,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 )
 
 type splitRatiosResult struct {
@@ -45,17 +44,17 @@ func runTileSetRatios(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	cc, _, splitID, err := s.openTile(inv.Arg("tile"))
+	lc, _, splitID, err := s.openTile(inv.Arg("tile"))
 	if err != nil {
 		return nil, err
 	}
-	if err := preflightTileKind(cc.bs.State, splitID, leapmuxv1.NodeKind_NODE_KIND_SPLIT, "set-ratios", "SPLIT", "(use set-grid-ratios for grids)"); err != nil {
+	if err := preflightTileKind(lc.bs.State, splitID, leapmuxv1.NodeKind_NODE_KIND_SPLIT, "set-ratios", "SPLIT", "(use set-grid-ratios for grids)"); err != nil {
 		return nil, err
 	}
-	if err := validateSplitRatiosLength(cc.bs.State, splitID, ratios); err != nil {
+	if err := validateSplitRatiosLength(lc.bs.State, splitID, ratios); err != nil {
 		return nil, err
 	}
-	if err := cc.submitOps([]*leapmuxv1.CrdtOp{opSetNodeRatios(cc.bs, splitID, ratios)}); err != nil {
+	if err := lc.submitCommands(cmdUpdateSplitRatios(splitID, ratios)); err != nil {
 		return nil, err
 	}
 	return splitRatiosResult{SplitTileID: splitID, Ratios: ratios}, nil
@@ -92,24 +91,17 @@ func runTileSetGridRatios(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	cc, _, gridID, err := s.openTile(inv.Arg("tile"))
+	lc, _, gridID, err := s.openTile(inv.Arg("tile"))
 	if err != nil {
 		return nil, err
 	}
-	if err := preflightTileKind(cc.bs.State, gridID, leapmuxv1.NodeKind_NODE_KIND_GRID, "set-grid-ratios", "GRID", ""); err != nil {
+	if err := preflightTileKind(lc.bs.State, gridID, leapmuxv1.NodeKind_NODE_KIND_GRID, "set-grid-ratios", "GRID", ""); err != nil {
 		return nil, err
 	}
-	if err := validateGridRatiosShape(cc.bs.State, gridID, rowRatios, colRatios); err != nil {
+	if err := validateGridRatiosShape(lc.bs.State, gridID, rowRatios, colRatios); err != nil {
 		return nil, err
 	}
-	ops := []*leapmuxv1.CrdtOp{}
-	if rowRatios != nil {
-		ops = append(ops, opSetNodeRowRatios(cc.bs, gridID, rowRatios))
-	}
-	if colRatios != nil {
-		ops = append(ops, opSetNodeColRatios(cc.bs, gridID, colRatios))
-	}
-	if err := cc.submitOps(ops); err != nil {
+	if err := lc.submitCommands(cmdUpdateGridRatios(gridID, rowRatios, colRatios)); err != nil {
 		return nil, err
 	}
 	return gridRatiosResult{GridTileID: gridID, RowRatios: rowRatios, ColRatios: colRatios}, nil
@@ -131,28 +123,27 @@ func runTileResize(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	cc, _, tileID, err := s.openTile(inv.Arg("tile"))
+	lc, _, tileID, err := s.openTile(inv.Arg("tile"))
 	if err != nil {
 		return nil, err
 	}
-	node := cc.bs.State.GetNodes()[tileID]
+	node := lc.bs.State.Nodes[tileID]
 	parentID := node.GetParentId()
 	if parentID == "" {
 		return nil, cli.Newf(cli.CodeConflict, "tile %s is the workspace root and has no parent split to resize", tileID)
 	}
-	parent := cc.bs.State.GetNodes()[parentID]
-	if parent == nil || !crdt.HLCIsZero(parent.GetTombstoneAt()) || parent.GetKind().GetValue() != leapmuxv1.NodeKind_NODE_KIND_SPLIT {
+	parent := lc.bs.State.Nodes[parentID]
+	if parent == nil || parent.GetKind() != leapmuxv1.NodeKind_NODE_KIND_SPLIT {
 		return nil, cli.Newf(cli.CodeConflict, "tile %s is not a child of a split container", tileID).
 			WithHint(`for grid cells, use "leapmux tile set-grid-ratios <grid> --row-ratios ... --col-ratios ..."`)
 	}
-	childrenByParent := crdt.LiveChildrenByParent(cc.bs.State)
-	children := crdt.LayoutChildIDs(cc.bs.State.GetNodes(), childrenByParent, parentID)
+	children := lc.bs.State.Children[parentID]
 	idx := slices.Index(children, tileID)
 	if idx < 0 || len(children) < 2 {
 		return nil, cli.Newf(cli.CodeConflict, "parent split %s has fewer than 2 live children", parentID)
 	}
-	ratios := computeResizedRatios(parent.GetRatios().GetValue().GetValues(), len(children), idx, ratio)
-	if err := cc.submitOps([]*leapmuxv1.CrdtOp{opSetNodeRatios(cc.bs, parentID, ratios)}); err != nil {
+	ratios := computeResizedRatios(parent.GetRatios(), len(children), idx, ratio)
+	if err := lc.submitCommands(cmdUpdateSplitRatios(parentID, ratios)); err != nil {
 		return nil, err
 	}
 	return splitRatiosResult{SplitTileID: parentID, Ratios: ratios}, nil
@@ -168,7 +159,7 @@ func computeResizedRatios(cur []float64, childCount, idx int, target float64) []
 	if len(cur) == childCount {
 		ratios = slices.Clone(cur)
 	} else {
-		ratios = crdt.EqualRatios(childCount)
+		ratios = equalRatios(childCount)
 	}
 	otherSum := 0.0
 	for i, v := range ratios {
@@ -285,23 +276,17 @@ func ratiosForLayoutSize(values []float64, count int) []float64 {
 	if len(values) == count {
 		return values
 	}
-	resized := crdt.EqualRatios(count)
+	resized := equalRatios(count)
 	copy(resized, values)
 	normalized, err := normalizeRatios(resized)
 	if err != nil {
-		return crdt.EqualRatios(count)
+		return equalRatios(count)
 	}
 	return normalized
 }
 
-// validateSplitRatiosLength rejects --ratios whose length doesn't
-// match the SPLIT's live child count. Catches the mistake on the
-// client so the user gets a "ratios length N must match SPLIT child
-// count M" error instead of an opaque BATCH_REJECTION_* from the
-// server (or worse: a successful write with a ratios slice the
-// renderer doesn't know how to consume).
-func validateSplitRatiosLength(state *leapmuxv1.UserMaterialized, splitID string, ratios []float64) error {
-	live := crdt.LiveChildrenByParent(state)[splitID]
+func validateSplitRatiosLength(state *layoutSnapshot, splitID string, ratios []float64) error {
+	live := state.Children[splitID]
 	if len(ratios) != len(live) {
 		return cli.Usagef("--ratios length %d does not match SPLIT %s live child count %d",
 			len(ratios), splitID, len(live))
@@ -309,15 +294,10 @@ func validateSplitRatiosLength(state *leapmuxv1.UserMaterialized, splitID string
 	return nil
 }
 
-// validateGridRatiosShape rejects --row-ratios / --col-ratios whose
-// length doesn't match the GRID's `rows` / `cols` register. Either
-// slice may be nil (the caller skips that side of the update); only
-// non-nil slices are checked. Same catch-it-early rationale as
-// validateSplitRatiosLength.
-func validateGridRatiosShape(state *leapmuxv1.UserMaterialized, gridID string, rowRatios, colRatios []float64) error {
-	rec := state.GetNodes()[gridID]
-	rows := int(rec.GetRows().GetValue())
-	cols := int(rec.GetCols().GetValue())
+func validateGridRatiosShape(state *layoutSnapshot, gridID string, rowRatios, colRatios []float64) error {
+	rec := state.Nodes[gridID]
+	rows := int(rec.GetGridRows())
+	cols := int(rec.GetGridCols())
 	if len(rowRatios) > 0 && len(rowRatios) != rows {
 		return cli.Usagef("--row-ratios length %d does not match GRID %s rows %d",
 			len(rowRatios), gridID, rows)

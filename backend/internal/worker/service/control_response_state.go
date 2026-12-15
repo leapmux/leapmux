@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -120,39 +119,9 @@ func (svc *Service) reportControlResponseState(currentAgent db.Agent, requestID,
 	return state, errText
 }
 
-// Publish current evidence only for the matching pending request instance.
-func (svc *Service) broadcastControlResponseState(currentAgent db.Agent, requestID, claimToken string) {
-	request, found, err := svc.Output.LookupControlRequest(bgCtx(), currentAgent.ID, requestID)
-	if err != nil {
-		slog.Error("could not load the control request for its state update", "agent_id", currentAgent.ID, "request_id", requestID, "error", err)
-		return
-	}
-	provider := currentAgent.AgentProvider
-	if !found || request.ClaimToken != claimToken {
-		answer, answerErr := svc.Queries.GetControlResponseAnswer(bgCtx(), db.GetControlResponseAnswerParams{
-			AgentID: currentAgent.ID, RequestID: requestID, ClaimToken: claimToken,
-		})
-		if errors.Is(answerErr, sql.ErrNoRows) {
-			return
-		}
-		if answerErr != nil {
-			slog.Error("could not load a response for its state update", "agent_id", currentAgent.ID, "request_id", requestID, "error", answerErr)
-			return
-		}
-		if answer.State != storedStateDelivered {
-			return
-		}
-		request = storedControlFromAnswer(answer)
-		provider = answer.AgentProvider
-	}
-	event, stateErr := buildAgentControlRequest(svc.Output, svc.Agents.Registry().Plugin(provider), currentAgent.ID, provider, request.controlRequest(), claimToken)
-	if stateErr != nil {
-		slog.Error("could not read the control response state", "agent_id", currentAgent.ID, "request_id", requestID, "error", stateErr)
-	}
-	svc.Watchers.BroadcastAgentEvent(currentAgent.ID, &leapmuxv1.AgentEvent{
-		AgentId: currentAgent.ID,
-		Event:   &leapmuxv1.AgentEvent_ControlResponseChanged{ControlResponseChanged: event},
-	})
+// Publish updated AgentControlsState to PrivateEvents.
+func (svc *Service) broadcastControlResponseState(currentAgent db.Agent, _ string, _ string) {
+	svc.publishAgentControls(bgCtx(), currentAgent.ID)
 }
 
 func controlDeliveryResponseState(state leapmuxv1.ControlDeliveryState) (leapmuxv1.ControlResponseState, error) {

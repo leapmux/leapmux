@@ -1,15 +1,23 @@
 import type { Page } from '@playwright/test'
-import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import type { LayoutCommand, LayoutCommandEnvelope } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import type { LayoutBridge } from '~/lib/layout'
 import { create, fromJson, toJson } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { expect } from '@playwright/test'
 import { WS_USER_EVENTS_ROUTE } from '~/generated/contracts/wire'
 import { ArtifactRepresentation, WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { GetMaterializedResponseSchema, SubmitOpsRequestSchema, SubmitOpsResponseSchema, UserCRDT } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import {
+  ExecuteLayoutCommandsRequestSchema,
+  ExecuteLayoutCommandsResponseSchema,
+  GetLayoutSnapshotResponseSchema,
+  LayoutCommandEnvelopeSchema,
+  LayoutService,
+} from '~/generated/proto/leapmux/v1/layout_pb'
 import { WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
-import { generateId, HLCClock } from '~/lib/crdt'
+import { layoutStateFromSnapshot } from '~/lib/layout'
 import { procedureOf } from '~/lib/rpcProcedure'
+import { generateId } from '~/lib/sync/id'
 import { emitRemoveFloatingWindow } from '~/stores/floatingWindowOps'
 import { getTestChannel } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
@@ -24,9 +32,22 @@ import { ensureWorkerOnline, restartWorker, stopWorker, processTest as test, wai
 
 const VIEWER_TITLE = 'CSV table'
 const SOURCE = 'Task,Wait\nBuild,042'
-const SUBMIT_OPS = procedureOf(UserCRDT.method.submitOps)
-function closesViewer(batch: OpBatch, tabId: string) {
-  return batch.ops.some(op => op.body.case === 'tombstoneTab' && op.body.value.tab?.tabId === tabId)
+const EXECUTE_LAYOUT_COMMANDS = procedureOf(LayoutService.method.executeLayoutCommands)
+function closesViewer(env: LayoutCommandEnvelope, tabId: string) {
+  const kind = env.command?.kind
+  if (!kind)
+    return false
+  switch (kind.case) {
+    case 'closeTabs':
+      return kind.value.tabs.some(t => t.tabId === tabId)
+    case 'closeTile':
+    case 'replaceGridWithLeaf':
+    case 'closeFloatingWindow':
+      return kind.value.expectedPhysicalTabs.some(t => t.tabId === tabId)
+        || kind.value.additionalCloseTabs.some(t => t.tabId === tabId)
+    default:
+      return false
+  }
 }
 
 function viewer(page: Page) {
@@ -116,12 +137,12 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
 
     let refusingCleanup = false
     let refused = 0
-    const refusingViewer = (url: URL) => url.pathname === SUBMIT_OPS
+    const refusingViewer = (url: URL) => url.pathname === EXECUTE_LAYOUT_COMMANDS
     await page.route(refusingViewer, async (route) => {
-      const request = fromJson(SubmitOpsRequestSchema, route.request().postDataJSON())
+      const request = fromJson(ExecuteLayoutCommandsRequestSchema, route.request().postDataJSON())
       const shouldRefuse = refusingCleanup
-        ? request.batches.some(batch => batch.ops.some(op => op.body.case === 'tombstoneFloatingWindow' && op.body.value.windowId === windowId))
-        : request.batches.some(batch => closesViewer(batch, viewerTabId))
+        ? request.commands.some(env => env.command?.kind.case === 'closeFloatingWindow' && env.command.kind.value.windowId === windowId)
+        : request.commands.some(env => closesViewer(env, viewerTabId))
       if (!shouldRefuse) {
         await route.fallback()
         return
@@ -211,17 +232,17 @@ test('recovers a lost close reply and cleans up the window that held the moved v
   let moved: { id: string, root_node_id: string } | undefined
   const artifact = tabById(page, viewerTabId)
   const close = artifact.getByTestId('tab-close')
-  const endpoint = (url: URL) => url.pathname === SUBMIT_OPS
-  const submitted: OpBatch[] = []
+  const endpoint = (url: URL) => url.pathname === EXECUTE_LAYOUT_COMMANDS
+  const submitted: LayoutCommandEnvelope[] = []
   let recoveredTile: string | undefined
   await page.route(endpoint, async (route) => {
-    const request = fromJson(SubmitOpsRequestSchema, route.request().postDataJSON())
-    const batch = request.batches.find(batch => closesViewer(batch, viewerTabId))
-    if (!batch) {
+    const request = fromJson(ExecuteLayoutCommandsRequestSchema, route.request().postDataJSON())
+    const env = request.commands.find(item => closesViewer(item, viewerTabId))
+    if (!env) {
       await route.fallback()
       return
     }
-    submitted.push(batch)
+    submitted.push(env)
     if (submitted.length === 1) {
       await expect(artifact).toBeVisible()
       moved = await runCLI(cli, [
@@ -245,7 +266,7 @@ test('recovers a lost close reply and cleans up the window that held the moved v
       throw new Error('The move must commit before submitting the close.')
     const response = await route.fetch()
     await expect(response).toBeOK()
-    const result = fromJson(SubmitOpsResponseSchema, await response.json()).results[0]
+    const result = fromJson(ExecuteLayoutCommandsResponseSchema, await response.json()).results[0]
     expect(result?.outcome.case).toBe('committed')
     if (submitted.length === 1) {
       // Receive the confirmed close over UserEvents before losing the HTTP reply.
@@ -276,40 +297,47 @@ test('recovers a lost close reply and cleans up the window that held the moved v
 
 async function submitWindowCloseFromStore(page: Page, workspaceId: string, workerId: string, windowId: string, tileId: string, viewerTabId: string) {
   const headers = { 'Connect-Protocol-Version': '1' }
-  const snapshot = await page.request.post(procedureOf(UserCRDT.method.getMaterialized), { headers, data: {} })
-  await expect(snapshot).toBeOK()
-  const { state: materialized } = fromJson(GetMaterializedResponseSchema, await snapshot.json())
-  if (!materialized)
+  const snapshotRes = await page.request.post(procedureOf(LayoutService.method.getLayoutSnapshot), { headers, data: {} })
+  await expect(snapshotRes).toBeOK()
+  const { snapshot } = fromJson(GetLayoutSnapshotResponseSchema, await snapshotRes.json())
+  if (!snapshot)
     throw new Error('The offline window close requires a Hub layout snapshot.')
-  const state = create(UserCrdtStateSchema, {
-    userId: materialized.userId,
-    nodes: materialized.nodes,
-    tabs: materialized.tabs,
-    floatingWindows: materialized.floatingWindows,
-    workspaces: materialized.workspaces,
-    maxHlc: materialized.maxHlc,
-  })
-  const clock = new HLCClock(generateId())
-  clock.observe(materialized.maxHlc)
-  const batches: OpBatch[] = []
-  emitRemoveFloatingWindow({
+  const state = layoutStateFromSnapshot(snapshot)
+  const commands: LayoutCommand[] = []
+  const stubBridge: LayoutBridge = {
     workspaceId: () => workspaceId,
-    enqueue: (batch) => {
-      batches.push({ ...batch, epoch: materialized.currentEpoch })
-      return batch.batchId
-    },
-    flushNow: () => {},
-    clock: () => clock,
-    originClientId: () => clock.clientId,
+    confirmedState: () => state,
     speculativeState: () => state,
-  }, windowId)
-  expect(batches).toHaveLength(1)
-  const response = await page.request.post(SUBMIT_OPS, {
+    enqueue: (cmd) => {
+      commands.push(cmd)
+      return commands.length
+    },
+    commit: async () => ({
+      kind: 'unknown',
+      idempotencyKey: generateId(),
+    }),
+    submitConfirmed: async () => ({
+      kind: 'unknown',
+      idempotencyKey: generateId(),
+    }),
+    flushThrough: async () => {},
+    flushNow: () => {},
+    latestSeqForTile: () => 0,
+  }
+  emitRemoveFloatingWindow(stubBridge, windowId)
+  expect(commands).toHaveLength(1)
+  const response = await page.request.post(EXECUTE_LAYOUT_COMMANDS, {
     headers,
-    data: toJson(SubmitOpsRequestSchema, create(SubmitOpsRequestSchema, { batches })),
+    data: toJson(ExecuteLayoutCommandsRequestSchema, create(ExecuteLayoutCommandsRequestSchema, {
+      commands: commands.map((command, idx) => create(LayoutCommandEnvelopeSchema, {
+        clientSeq: BigInt(idx + 1),
+        idempotencyKey: generateId(),
+        command,
+      })),
+    })),
   })
   await expect(response).toBeOK()
-  const { results } = fromJson(SubmitOpsResponseSchema, await response.json())
+  const { results } = fromJson(ExecuteLayoutCommandsResponseSchema, await response.json())
   expect(results).toHaveLength(1)
   const outcome = results[0]?.outcome
   expect(outcome?.case).toBe('committed')
@@ -358,17 +386,17 @@ for (const source of ['CLI', 'browser store'] as const) {
     }
     expect(new TextDecoder().decode((await readExactSource()).chunk)).toBe(SOURCE)
 
-    const batches: OpBatch[] = []
+    const layoutDeltas: UserSyncDelta[] = []
     let hasInitialLayout = false
     page.on('websocket', (socket) => {
       if (new URL(socket.url()).pathname !== WS_USER_EVENTS_ROUTE)
         return
       socket.on('framereceived', ({ payload }) => {
         const event = decodeUserEventsFrame(payload)?.event
-        if (event?.case === 'initial' || event?.case === 'delta')
+        if (event?.case === 'bootstrap')
           hasInitialLayout = true
-        else if (event?.case === 'batch')
-          batches.push(event.value)
+        else if (event?.case === 'delta' && event.value.layout)
+          layoutDeltas.push(event.value)
       })
     })
     await page.reload()
@@ -389,7 +417,9 @@ for (const source of ['CLI', 'browser store'] as const) {
       await expect(frame).toBeVisible()
       await expect(tabById(page, agentId)).toBeVisible()
       await expect(tabById(page, viewerTabId)).toBeVisible()
-      expect(batches.filter(batch => closesViewer(batch, viewerTabId))).toHaveLength(0)
+      const deltaClosesViewer = (d: UserSyncDelta) =>
+        d.layout !== undefined && !d.layout.tabs.some(t => t.tab?.tabId === viewerTabId)
+      expect(layoutDeltas.filter(deltaClosesViewer)).toHaveLength(0)
 
       if (source === 'CLI')
         await runCLI(cli, argv)
@@ -398,10 +428,10 @@ for (const source of ['CLI', 'browser store'] as const) {
       await expect(frame).toHaveCount(0)
       await expect(tabById(page, agentId)).toHaveCount(0)
       await expect(tabById(page, viewerTabId)).toHaveCount(0)
-      const commits = batches.filter(batch => closesViewer(batch, viewerTabId))
+      const commits = layoutDeltas.filter(deltaClosesViewer)
       expect(commits).toHaveLength(1)
-      expect(commits[0]?.ops.some(op => op.body.case === 'tombstoneTab' && op.body.value.tab?.tabId === agentId)).toBe(true)
-      expect(commits[0]?.ops.some(op => op.body.case === 'tombstoneFloatingWindow' && op.body.value.windowId === window.id)).toBe(true)
+      expect(commits[0]?.layout?.tabs.some(t => t.tab?.tabId === agentId)).toBe(false)
+      expect(commits[0]?.layout?.floatingWindows.some(fw => fw.windowId === window.id)).toBe(false)
       await restartWorker(separateHubWorker)
       await retryUntilPass(async () => {
         const session = await getTestChannel(hubUrl, adminToken)

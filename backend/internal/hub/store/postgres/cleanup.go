@@ -73,10 +73,6 @@ func (s *cleanupStore) CompactPublishedRevocationEvents(
 	return newRevocationEventStore(s.conn).CompactPublished(ctx, p.Cutoff)
 }
 
-// DeleteUserOpBatchesBeforePhysical is the retention backstop for CRDT
-// op batches -- see the query's own doc for why the HLC-based compaction tick
-// cannot drain a dormant account, and why the cutoff is an HLC physical rather
-// than a wall-clock time.
-func (s *cleanupStore) DeleteUserOpBatchesBeforePhysical(ctx context.Context, cutoffPhysicalMs int64) (int64, error) {
-	return rowsAffected(s.conn.q.DeleteUserOpBatchesBeforePhysical(ctx, cutoffPhysicalMs))
+func (s *cleanupStore) DeleteExpiredCommandReceipts(ctx context.Context, before time.Time) (int64, error) {
+	return rowsAffected(s.conn.q.DeleteExpiredCommandReceipts(ctx, pgtime.New(before)))
 }

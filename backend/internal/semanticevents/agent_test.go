@@ -12,20 +12,23 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
-func TestAgentFactKeepsZeroToolCallsAndSkipsCatchUp(t *testing.T) {
+func TestAgentFactKeepsZeroToolCallsAndRejectsEmptyInput(t *testing.T) {
 	t.Parallel()
 	var calls int32
-	event := &leapmuxv1.AgentEvent{Event: &leapmuxv1.AgentEvent_ActivityChanged{
-		ActivityChanged: &leapmuxv1.AgentActivityChanged{State: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, NumToolUses: &calls},
-	}}
-	activity := AgentFact(event, nil).GetAgentActivity()
+	input := AgentFactInput{
+		Activity: &AgentActivityFact{
+			State:     leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE,
+			ToolCalls: &calls,
+		},
+	}
+	activity := AgentFact(input, nil).GetAgentActivity()
 	require.NotNil(t, activity)
 	require.NotNil(t, activity.ToolCalls)
 	assert.Zero(t, activity.GetToolCalls())
 	calls = 5
 	assert.Zero(t, activity.GetToolCalls())
-	event.Replay = &leapmuxv1.ReplayOrigin{ReplayId: 1}
-	assert.Nil(t, AgentFact(event, nil))
+	assert.Nil(t, AgentFact(AgentFactInput{}, nil))
+	assert.Nil(t, AgentFact(AgentFactInput{Activity: &AgentActivityFact{}}, nil))
 }
 
 func TestAgentFactProjectsRequestDetailsWithoutStoringTheClaimOrPayload(t *testing.T) {
@@ -37,12 +40,12 @@ func TestAgentFactProjectsRequestDetailsWithoutStoringTheClaimOrPayload(t *testi
 			Unreadable: leapmuxv1.ControlPayloadFault_CONTROL_PAYLOAD_FAULT_MALFORMED,
 		}},
 	}
-	event := &leapmuxv1.AgentEvent{Event: &leapmuxv1.AgentEvent_ControlRequest{ControlRequest: request}}
+	input := AgentFactInput{ControlRequest: request}
 	derive := func(claim string) []byte {
 		assert.Equal(t, request.ClaimToken, claim)
 		return []byte("derived identity")
 	}
-	fact := AgentFact(event, derive)
+	fact := AgentFact(input, derive)
 	record := fact.GetAgentRequest()
 	require.NotNil(t, record)
 	assert.Equal(t, request.RequestId, record.GetRequestId())
@@ -56,13 +59,14 @@ func TestAgentFactProjectsRequestDetailsWithoutStoringTheClaimOrPayload(t *testi
 	assert.Contains(t, string(raw), "derived identity")
 
 	request.ResponseState = leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING
-	assert.Nil(t, AgentFact(event, derive))
-	ended := AgentFact(&leapmuxv1.AgentEvent{Event: &leapmuxv1.AgentEvent_ControlCancel{
-		ControlCancel: &leapmuxv1.AgentControlCancelRequest{
-			RequestId: request.RequestId, ClaimToken: request.ClaimToken,
+	assert.Nil(t, AgentFact(input, derive))
+	ended := AgentFact(AgentFactInput{
+		ControlCancel: &AgentControlCancelFact{
+			RequestID:     request.RequestId,
+			ClaimToken:    request.ClaimToken,
 			ResponseState: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
 		},
-	}}, derive).GetAgentRequestEnded()
+	}, derive).GetAgentRequestEnded()
 	require.NotNil(t, ended)
 	assert.Equal(t, record.GetRequestInstance(), ended.GetRequestInstance())
 	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, ended.GetState())

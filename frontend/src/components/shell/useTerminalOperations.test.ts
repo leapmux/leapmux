@@ -1,4 +1,5 @@
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { create } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,11 +9,11 @@ import { useTerminalOperations } from '~/components/shell/useTerminalOperations'
 import { disposeTerminalInstance } from '~/components/terminal/TerminalView'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { TabAttentionKind, TabAttentionStateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { handleTerminalBell } from '~/hooks/terminalEvents'
-import { emitAddTab } from '~/stores/tabOps'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred, flush, settle } from '~/test-support/async'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { answerCloseTab } from '~/test-support/tabCloseOutcomes'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
@@ -150,7 +151,7 @@ function addTerminal(
 ) {
   const { id, ...meta } = fields
   nextPosition += 1
-  emitAddTab({
+  addTestTab({
     type: TabType.TERMINAL,
     id,
     tileId,
@@ -161,7 +162,7 @@ function addTerminal(
 }
 
 function setup(status: TerminalStatus | undefined = undefined, tabOverrides: TabOverrides = {}, isMutatable = true, isQuakeTerminal: (id: string) => boolean = () => false) {
-  const harness = installTestBridge({ workspaceId: 'ws-1' })
+  const harness = installTestLayoutBridge({ workspaceId: 'ws-1' })
   publisher = createCanonicalTabPublisher(harness)
   let stores!: ReturnType<typeof createTestTabStores>
   const [activeWorkspace] = createSignal<Workspace | null>({ id: 'ws-1' } as Workspace)
@@ -230,7 +231,7 @@ interface OpenSetupOpts {
 // and loading-flag spies. Returns `ops` + the store bundle so assertions
 // can verify the tab seed.
 function setupForOpen(opts: OpenSetupOpts = {}) {
-  const harness = installTestBridge({ workspaceId: 'ws-1' })
+  const harness = installTestLayoutBridge({ workspaceId: 'ws-1' })
   publisher = createCanonicalTabPublisher(harness)
   let stores!: ReturnType<typeof createTestTabStores>
   const [activeWorkspace] = createSignal<Workspace | null>(
@@ -1163,19 +1164,7 @@ describe('useTerminalOperations.availableshells', () => {
 })
 
 describe('terminal bell via watch events', () => {
-  it('does not notify the active terminal tab on bell', () => {
-    const { view, selection, metadata, add } = setup()
-    add('term-1')
-    selection.setActiveById(TabType.TERMINAL, 'term-1')
-    handleTerminalBell('term-1', {
-      metadata,
-      selection,
-      getActiveWorkspaceId: () => 'ws-1',
-    })
-    expect(view.getTerminalTab('term-1')?.hasNotification).not.toBe(true)
-  })
-
-  it('notifies a terminal tab that is not the active one', () => {
+  it('leaves local notification unset on handleTerminalBell because Worker tab_attention owns terminal badges', () => {
     const { view, selection, metadata, add } = setup()
     add('term-1')
     add('term-2')
@@ -1185,8 +1174,33 @@ describe('terminal bell via watch events', () => {
       selection,
       getActiveWorkspaceId: () => 'ws-1',
     })
+    expect(view.getTerminalTab('term-1')?.hasNotification).not.toBe(true)
+    expect(view.getTerminalTab('term-2')?.hasNotification).not.toBe(true)
+  })
+
+  it('derives terminal notification dot from synced Worker TabAttentionState and clears on ack', () => {
+    const { view, metadata, add } = setup()
+    add('term-1', { workerId: 'w-1' })
+    add('term-2', { workerId: 'w-1' })
+
+    metadata.applyTabAttentionState('w-1', create(TabAttentionStateSchema, {
+      tab: { tabType: TabType.TERMINAL, tabId: 'term-1' },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      kind: TabAttentionKind.ACTIVITY,
+      occurredAtMs: 1000n,
+    }))
     expect(view.getTerminalTab('term-1')?.hasNotification).toBe(true)
     expect(view.getTerminalTab('term-2')?.hasNotification).not.toBe(true)
+
+    metadata.applyTabAttentionState('w-1', create(TabAttentionStateSchema, {
+      tab: { tabType: TabType.TERMINAL, tabId: 'term-1' },
+      attentionSeq: 1n,
+      ackSeq: 1n,
+      kind: TabAttentionKind.ACTIVITY,
+      occurredAtMs: 1000n,
+    }))
+    expect(view.getTerminalTab('term-1')?.hasNotification).toBe(false)
   })
 })
 

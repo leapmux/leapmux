@@ -103,14 +103,14 @@ func resolveTabCreation(ctx context.Context, c control.Peer, tabID, workspaceID,
 			placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_AFTER
 		}
 		if tileID == "" {
-			bootstrap, err := crdtBootstrap(ctx, c, []string{workspaceID})
+			bootstrap, err := layoutBootstrap(ctx, c, []string{workspaceID})
 			if err != nil {
 				return nil, err
 			}
 			if err := preflightTab(bootstrap.State, workspaceID, spec.refID, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED); err != nil {
 				return nil, err
 			}
-			tileID = bootstrap.State.GetTabs()[spec.refID].GetTileId().GetValue()
+			tileID = bootstrap.State.Tabs[spec.refID].GetTileId()
 		}
 	default:
 		return nil, cli.Usagef("unknown position kind")

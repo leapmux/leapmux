@@ -15,6 +15,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -121,7 +122,7 @@ func (w *stallingWriter) SendStream(frame *leapmuxv1.InnerStreamMessage) error {
 func openTerminalWatch(t *testing.T, d testRPCDispatcher, terminalID string, writer channel.ResponseWriter, base *testResponseWriter) {
 	t.Helper()
 	payload, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID}},
 	})
 	require.NoError(t, err)
 	dispatchTestRequest(d, t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{
@@ -133,7 +134,7 @@ func openTerminalWatch(t *testing.T, d testRPCDispatcher, terminalID string, wri
 // watchTerminal registers writer for a terminal's live events, with no replay.
 func watchTerminal(svc *Service, terminalID string, writer channel.ResponseWriter) {
 	svc.Watchers.terminals.setWatches(writer.ChannelID(),
-		[]watchEntry{{id: terminalID, mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, writer)
+		[]watchEntry{{id: terminalID}}, writer)
 }
 
 // terminalStatusEvent builds a status change that states status alone.
@@ -152,10 +153,24 @@ func terminalExitedEvent(id string) *leapmuxv1.TerminalEvent {
 	return terminalStatusEvent(id, leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED)
 }
 
-// publishTerminalReady sends READY for a terminal that has no shell. The tests that
-// use it exercise the queue's order, not the derive that runs after a startup.
-func publishTerminalReady(svc *Service, id string) {
-	svc.Watchers.PublishTerminalStatus(id, terminalReadyEvent(id))
+// publishTerminalExited sends EXITED for a terminal that has no shell. The tests
+// that use it exercise the status queue's FIFO order on WatchEvents (where only
+// EXITED, STARTUP_FAILED, and Closed are broadcast in-band).
+func publishTerminalExited(svc *Service, id string) {
+	svc.Watchers.PublishTerminalStatus(id, terminalExitedEvent(id))
+}
+
+func waitPrivateTerminalStatus(t *testing.T, rec *privateEventRecorder, terminalID string, want leapmuxv1.TerminalStatus) {
+	t.Helper()
+	testutil.AssertEventually(t, func() bool {
+		all := rec.snapshot()
+		for i := len(all) - 1; i >= 0; i-- {
+			if st := all[i].GetStateUpdate().GetTerminalState(); st != nil && st.GetTerminalId() == terminalID {
+				return st.GetStatus() == want
+			}
+		}
+		return false
+	}, fmt.Sprintf("expected terminal %s to reach %s on PrivateEvents", terminalID, want))
 }
 
 // runOnAnotherGoroutine runs fn on its own goroutine and returns when fn returned.
@@ -166,9 +181,9 @@ func runOnAnotherGoroutine(fn func()) {
 	wg.Wait()
 }
 
-// A restart that lands between the replay's derive and its send must not be
-// overtaken by the older status. The client would hold EXITED, drop the READY
-// that follows, and show a dead tab over a live shell.
+// A restart failure that lands between the replay's derive and its send must not
+// be overtaken by the older EXITED status. The client must observe EXITED before
+// STARTUP_FAILED on WatchEvents, while PrivateEvents reflects the restart state.
 func TestTerminalReplayStatusReachesTheWireBeforeARestartThatFollowsIt(t *testing.T) {
 	t.Parallel()
 
@@ -185,6 +200,8 @@ func TestTerminalReplayStatusReachesTheWireBeforeARestartThatFollowsIt(t *testin
 			trackStartupForTest(t, &svc.TerminalStartup.startupCore, handle)
 			assert.NotNil(t, handle)
 			svc.announceTerminalStarting(id, shell)
+			svc.TerminalStartup.fail(handle, "restart failed")
+			svc.broadcastTerminalFailed(id, "restart failed")
 		})
 	}
 
@@ -192,12 +209,13 @@ func TestTerminalReplayStatusReachesTheWireBeforeARestartThatFollowsIt(t *testin
 
 	assert.Equal(t, []leapmuxv1.TerminalStatus{
 		leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED,
-		leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING,
+		leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED,
 	}, waitForWireTerminalStatuses(t, w.testResponseWriter, 2))
 }
 
-// The variant: the replay derives STARTING, and the startup then fails. A stale
-// STARTING after STARTUP_FAILED leaves the spinner up until a reload.
+// The variant: the replay derives STARTING (which WatchEvents suppresses under
+// Option 1b), and the startup then fails. Only STARTUP_FAILED reaches WatchEvents,
+// and PrivateEvents converges on STARTUP_FAILED.
 func TestTerminalReplayStatusSendsNoStaleStartingAfterAFailedStartup(t *testing.T) {
 	t.Parallel()
 
@@ -207,20 +225,18 @@ func TestTerminalReplayStatusSendsNoStaleStartingAfterAFailedStartup(t *testing.
 	handle := beginForTest(t, &svc.TerminalStartup.startupCore, id)
 	require.NotNil(t, handle)
 	svc.TerminalStartup.setMessage(id, "Starting sh…")
-	w := &statusHookWriter{testResponseWriter: newTestWriter()}
-	w.before = func() {
-		runOnAnotherGoroutine(func() {
-			svc.TerminalStartup.fail(handle, "spawn failed")
-			svc.broadcastTerminalFailed(id, "spawn failed")
-		})
-	}
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
+	w := newTestWriter()
+	openTerminalWatch(t, d, id, w, w)
+	waitWatchUpdateAck(t, w)
 
-	openTerminalWatch(t, d, id, w, w.testResponseWriter)
+	svc.TerminalStartup.fail(handle, "spawn failed")
+	svc.broadcastTerminalFailed(id, "spawn failed")
 
 	assert.Equal(t, []leapmuxv1.TerminalStatus{
-		leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING,
 		leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED,
-	}, waitForWireTerminalStatuses(t, w.testResponseWriter, 2))
+	}, waitForWireTerminalStatuses(t, w, 1))
+	waitPrivateTerminalStatus(t, rec, id, leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED)
 }
 
 // A send that parks on one terminal must not hold another terminal's status.
@@ -235,7 +251,7 @@ func TestTerminalStatusOfOneTerminalPassesAStalledSenderOfAnother(t *testing.T) 
 	healthy.channelID = "healthy-channel"
 	watchTerminal(svc, "term-healthy", healthy)
 
-	emitter := runStalledTestWork(t, stalled, func() { publishTerminalReady(svc, "term-stalled") })
+	emitter := runStalledTestWork(t, stalled, func() { publishTerminalExited(svc, "term-stalled") })
 	t.Cleanup(func() { <-emitter })
 	t.Cleanup(func() { stalled.releaseSend() })
 	select {
@@ -244,9 +260,9 @@ func TestTerminalStatusOfOneTerminalPassesAStalledSenderOfAnother(t *testing.T) 
 		require.FailNow(t, "the first status never reached the stalled sender")
 	}
 
-	publishTerminalReady(svc, "term-healthy")
+	publishTerminalExited(svc, "term-healthy")
 
-	assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY},
+	assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
 		wireTerminalStatuses(healthy), "the other terminal's status must reach the wire during the stall")
 }
 
@@ -262,7 +278,7 @@ func TestTerminalStatusEmitterDoesNotWaitForAnotherDrainer(t *testing.T) {
 	stalled := newStallingWriter(t, svc, "stalled-channel")
 	watchTerminal(svc, id, stalled)
 
-	first := runStalledTestWork(t, stalled, func() { svc.broadcastTerminalStarting(id, "Starting sh…", nil) })
+	first := runStalledTestWork(t, stalled, func() { publishTerminalExited(svc, id) })
 	select {
 	case <-stalled.parked:
 	case <-testCtx.Done():
@@ -270,8 +286,8 @@ func TestTerminalStatusEmitterDoesNotWaitForAnotherDrainer(t *testing.T) {
 	}
 
 	emitted := runStalledTestWork(t, stalled, func() {
-		publishTerminalReady(svc, id)
 		svc.broadcastTerminalFailed(id, "spawn failed")
+		publishTerminalExited(svc, id)
 	})
 	select {
 	case <-emitted:
@@ -285,9 +301,9 @@ func TestTerminalStatusEmitterDoesNotWaitForAnotherDrainer(t *testing.T) {
 	<-first
 
 	assert.Equal(t, []leapmuxv1.TerminalStatus{
-		leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING,
-		leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY,
+		leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED,
 		leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED,
+		leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED,
 	}, wireTerminalStatuses(stalled.testResponseWriter))
 }
 
@@ -307,7 +323,7 @@ func TestTerminalReplayNeverBlocksOnAStalledSender(t *testing.T) {
 	stalled := newStallingWriter(t, svc, "stalled-channel")
 	watchTerminal(svc, id, stalled)
 
-	first := runStalledTestWork(t, stalled, func() { publishTerminalReady(svc, id) })
+	first := runStalledTestWork(t, stalled, func() { publishTerminalExited(svc, id) })
 	select {
 	case <-stalled.parked:
 	case <-testCtx.Done():
@@ -357,7 +373,7 @@ func replayIntoStalledDrain(t *testing.T, svc *Service, id string, stalled *stal
 	// The replay's own status is on its way out, so the live status finds a
 	// drainer at work and leaves itself to that drainer.
 	replaying := &statusHookWriter{testResponseWriter: newTestWriter()}
-	replaying.before = func() { runOnAnotherGoroutine(func() { publishTerminalReady(svc, id) }) }
+	replaying.before = func() { runOnAnotherGoroutine(func() { publishTerminalExited(svc, id) }) }
 
 	replayed := runStalledTestWork(t, stalled, func() {
 		svc.replayTerminalCatchUp(newReplaySink(replaying, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id}, row)
@@ -436,8 +452,8 @@ func TestTerminalStatusKeepsItsOrderUnderConcurrentEmittersAndReplays(t *testing
 		watchTerminal(svc, id, writers[i])
 		emitters.Go(func() {
 			for range rounds {
-				svc.broadcastTerminalStarting(id, "Starting sh…", nil)
-				publishTerminalReady(svc, id)
+				svc.broadcastTerminalFailed(id, "spawn failed")
+				publishTerminalExited(svc, id)
 			}
 		})
 		emitters.Go(func() {
@@ -453,9 +469,9 @@ func TestTerminalStatusKeepsItsOrderUnderConcurrentEmittersAndReplays(t *testing
 		statuses := waitForWireTerminalStatuses(t, w, 2*rounds)
 		require.Len(t, statuses, 2*rounds)
 		for i, status := range statuses {
-			want := leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING
+			want := leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED
 			if i%2 == 1 {
-				want = leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY
+				want = leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED
 			}
 			require.Equal(t, want.String(), status.String(), "status %d", i)
 		}
@@ -496,7 +512,7 @@ func TestTerminalStatusQueueIsReleasedWhenTheTerminalEnds(t *testing.T) {
 	stalled := newStallingWriter(t, svc, "stalled-channel")
 	watchTerminal(svc, id, stalled)
 
-	first := runStalledTestWork(t, stalled, func() { publishTerminalReady(svc, id) })
+	first := runStalledTestWork(t, stalled, func() { publishTerminalExited(svc, id) })
 	select {
 	case <-stalled.parked:
 	case <-testCtx.Done():
@@ -517,7 +533,7 @@ func TestTerminalStatusQueueIsReleasedWhenTheTerminalEnds(t *testing.T) {
 	stalled.releaseSend()
 	<-first
 
-	assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY},
+	assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
 		wireTerminalStatuses(stalled.testResponseWriter))
 	assert.Equal(t, 1, wireTerminalClosedEvents(t, stalled.testResponseWriter))
 	assert.Zero(t, terminalStatusQueues(svc), "the terminal's queue must be gone once its last event is delivered")
@@ -532,7 +548,7 @@ func TestTerminalStatusQueuesDoNotGrowWithTheTerminalsServed(t *testing.T) {
 	for i := range 1000 {
 		id := fmt.Sprintf("term-%d", i)
 		svc.broadcastTerminalStarting(id, "Starting sh…", nil)
-		publishTerminalReady(svc, id)
+		publishTerminalExited(svc, id)
 		svc.Watchers.PublishTerminalStatus(id, &leapmuxv1.TerminalEvent{
 			TerminalId: id,
 			Event:      &leapmuxv1.TerminalEvent_Closed{Closed: &leapmuxv1.TerminalClosed{}},
@@ -590,7 +606,7 @@ func TestTerminalReplayStatusOfARetiredSinkIsDropped(t *testing.T) {
 	stalled := newStallingWriter(t, svc, "stalled-channel")
 	watchTerminal(svc, id, stalled)
 
-	first := runStalledTestWork(t, stalled, func() { publishTerminalReady(svc, id) })
+	first := runStalledTestWork(t, stalled, func() { publishTerminalExited(svc, id) })
 	select {
 	case <-stalled.parked:
 	case <-testCtx.Done():
@@ -600,7 +616,7 @@ func TestTerminalReplayStatusOfARetiredSinkIsDropped(t *testing.T) {
 	subscriber := newTestWriter()
 	sink := newReplaySink(subscriber, 0, nil, nil)
 	svc.Watchers.ReplayTerminalStatus(id, sink, func() *leapmuxv1.TerminalEvent {
-		return &leapmuxv1.TerminalEvent{TerminalId: id}
+		return terminalExitedEvent(id)
 	})
 	sink.retire(channel.ErrTransportGone)
 
@@ -749,18 +765,20 @@ func TestTerminalReplayedStartingEndsInExitedWhenTheShellExitedFirst(t *testing.
 	svc.Terminals.StopTerminal(id)
 	svc.Terminals.WaitForExit(id)
 
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
+	waitPrivateTerminalStatus(t, rec, id, leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING)
+
 	w := newTestWriter()
 	openTerminalWatch(t, d, id, w, w)
-	require.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING},
-		waitForWireTerminalStatuses(t, w, 1), "the replay reads the registry, which still says STARTING")
+	waitWatchUpdateAck(t, w)
 
 	svc.succeedTerminalStartup(id, handle)
 
 	assert.Equal(t, []leapmuxv1.TerminalStatus{
-		leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING,
 		leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED,
-	}, waitForWireTerminalStatuses(t, w, 2))
+	}, waitForWireTerminalStatuses(t, w, 1))
 	assert.Zero(t, wireTerminalClosedEvents(t, w), "this session registered after closed")
+	waitPrivateTerminalStatus(t, rec, id, leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED)
 }
 
 // A restart can claim the terminal between the registry step of the success and
@@ -774,6 +792,7 @@ func TestBroadcastTerminalStatusAfterStartupStatesTheRestartThatClaimedTheTermin
 	svc, _, _ := setupTestService(t)
 	const id = "terminal-restarted-before-ready"
 	w := startWatchedShell(ctx, t, svc, id)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
 	svc.Terminals.StopTerminal(id)
 	svc.Terminals.WaitForExit(id)
 	_, handle := svc.beginTerminalStartup(id, testutil.TestShell())
@@ -782,8 +801,8 @@ func TestBroadcastTerminalStatusAfterStartupStatesTheRestartThatClaimedTheTermin
 
 	svc.broadcastTerminalStatusAfterStartup(id)
 
-	assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING},
-		wireTerminalStatuses(w))
+	assert.Empty(t, wireTerminalStatuses(w), "STARTING is not sent on WatchEvents and EXITED must not be emitted over a restart")
+	waitPrivateTerminalStatus(t, rec, id, leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING)
 }
 
 func TestBroadcastTerminalStatusAfterStartupStatesReadyWhileTheShellRuns(t *testing.T) {
@@ -793,11 +812,12 @@ func TestBroadcastTerminalStatusAfterStartupStatesReadyWhileTheShellRuns(t *test
 	svc, _, _ := setupTestService(t)
 	const id = "terminal-running"
 	w := startWatchedShell(ctx, t, svc, id)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
 
 	svc.broadcastTerminalStatusAfterStartup(id)
 
-	assert.Equal(t, []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY},
-		wireTerminalStatuses(w))
+	assert.Empty(t, wireTerminalStatuses(w), "READY rides PrivateEvents rather than WatchEvents")
+	waitPrivateTerminalStatus(t, rec, id, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY)
 }
 
 // The derive must run inside the queue's lock, or the shell's closed event could
@@ -826,25 +846,19 @@ func TestPublishDerivedTerminalStatusReachesEveryWatcher(t *testing.T) {
 	second.channelID = "second-channel"
 	for _, w := range []*testResponseWriter{first, second} {
 		manager.terminals.setWatches(w.ChannelID(),
-			[]watchEntry{{id: id, mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, w)
+			[]watchEntry{{id: id}}, w)
 	}
 
-	manager.PublishDerivedTerminalStatus(id, func() *leapmuxv1.TerminalEvent { return terminalReadyEvent(id) })
+	manager.PublishDerivedTerminalStatus(id, func() *leapmuxv1.TerminalEvent { return terminalExitedEvent(id) })
 
-	ready := []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY}
-	assert.Equal(t, ready, wireTerminalStatuses(first))
-	assert.Equal(t, ready, wireTerminalStatuses(second))
-}
-
-// frameStatesReady reports whether one frame states READY.
-func frameStatesReady(frame *leapmuxv1.InnerStreamMessage) bool {
-	status, isStatus := terminalStatusOf(frame)
-	return isStatus && status == leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY
+	exited := []leapmuxv1.TerminalStatus{leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED}
+	assert.Equal(t, exited, wireTerminalStatuses(first))
+	assert.Equal(t, exited, wireTerminalStatuses(second))
 }
 
 // The shell's exit races the status of a finished startup on two goroutines. As in
 // production, the exit changes the state that the derive reads before it publishes
-// closed. Whichever goroutine wins, READY never reaches the wire behind closed.
+// closed. Whichever goroutine wins, READY never reaches the journal or wire behind closed.
 func TestPublishDerivedTerminalStatusKeepsReadyAheadOfARacingExit(t *testing.T) {
 	t.Parallel()
 
@@ -855,9 +869,16 @@ func TestPublishDerivedTerminalStatusKeepsReadyAheadOfARacingExit(t *testing.T) 
 	}
 	for range 500 {
 		manager := NewWatcherManager()
+		var factsMu sync.Mutex
+		var facts []semanticevents.TerminalFactInput
+		manager.recordTerminalFact = func(_ string, fact semanticevents.TerminalFactInput) {
+			factsMu.Lock()
+			facts = append(facts, fact)
+			factsMu.Unlock()
+		}
 		w := newTestWriter()
 		manager.terminals.setWatches(w.ChannelID(),
-			[]watchEntry{{id: id, mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, w)
+			[]watchEntry{{id: id}}, w)
 		var running atomic.Bool
 		running.Store(true)
 
@@ -876,11 +897,13 @@ func TestPublishDerivedTerminalStatusKeepsReadyAheadOfARacingExit(t *testing.T) 
 		})
 		emitters.Wait()
 
-		frames := w.streamsSnapshot()
-		require.Len(t, frames, 2, "the wire holds closed and the derived status")
-		_, firstIsStatus := terminalStatusOf(frames[0])
-		closedCameFirst := !firstIsStatus
-		require.False(t, closedCameFirst && frameStatesReady(frames[1]), "READY must never follow closed")
+		require.Len(t, facts, 2, "the journal records closed and the derived status")
+		closedCameFirst := facts[0].Exit != nil
+		secondIsReady := facts[1].Status != nil && facts[1].Status.Status == leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY
+		require.False(t, closedCameFirst && secondIsReady, "READY must never follow closed")
+		for _, status := range wireTerminalStatuses(w) {
+			require.NotEqual(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY, status, "READY must never reach WatchEvents")
+		}
 	}
 }
 
@@ -908,7 +931,7 @@ func TestStalledPublicationIsJoinedWhenItsSubtestEnds(t *testing.T) {
 		seedTerminal(t, svc, id)
 		stalled = newStallingWriter(t, svc, "owned-stalled-channel")
 		watchTerminal(svc, id, stalled)
-		finished = runStalledTestWork(t, stalled, func() { publishTerminalReady(svc, id) })
+		finished = runStalledTestWork(t, stalled, func() { publishTerminalExited(svc, id) })
 		<-stalled.parked
 	})
 	select {

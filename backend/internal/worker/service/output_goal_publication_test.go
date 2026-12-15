@@ -19,12 +19,45 @@ import (
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
+
+const testGoalStateEventID = "__test_goal_state__"
+
+func extractTestGoalState(event *leapmuxv1.AgentEvent) *leapmuxv1.AgentGoalSnapshot {
+	msg := event.GetAgentMessage()
+	if msg == nil || msg.GetId() != testGoalStateEventID {
+		return nil
+	}
+	var snap leapmuxv1.AgentGoalSnapshot
+	if err := proto.Unmarshal(msg.GetContent(), &snap); err != nil {
+		return nil
+	}
+	return &snap
+}
+
+func bootstrapAgentGoal(t *testing.T, svc *Service, agentID string) *leapmuxv1.AgentGoalSnapshot {
+	t.Helper()
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	var goal *leapmuxv1.AgentGoalSnapshot
+	for _, evt := range rec.snapshot() {
+		if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+			break
+		}
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID {
+			goal = st.GetGoal()
+		}
+	}
+	require.NotNil(t, goal, "PrivateEvents bootstrap must project the stored goal for %s", agentID)
+	return goal
+}
 
 type goalCapabilityObserver struct {
 	agent.Agent
@@ -71,7 +104,94 @@ func goalPublicationFixture(t *testing.T) (*Service, testRPCDispatcher, *turnAdm
 	services.UpdateSessionID("original-goal-session")
 	svc.Output.WaitActivityRefreshes()
 	writer := &turnAdmissionWatchingWriter{testResponseWriter: base, onEvent: func(*leapmuxv1.AgentEvent) {}}
-	registerAgentWatch(svc, base.ChannelID(), agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, base.ChannelID(), agentID, writer)
+
+	// Observe the real Option 1b AgentStateLevel publications from PrivateEvents
+	// and project each published Goal snapshot into writer as an ordered marker
+	// frame outside PrivateEventsBus.mu so stage-order, reentrancy, and panic
+	// tests see all three goal publication stages in exact execution order.
+	var lastPublishedMu sync.Mutex
+	var lastPublished *leapmuxv1.AgentStateLevel
+	subCtx, subCancel := context.WithCancel(context.Background())
+	subDone := make(chan error, 1)
+	bootstrapped := make(chan struct{})
+	var bootOnce sync.Once
+	caller := channel.LocalAgentCaller(svc.RegisteredBy())
+	subOpts := PrivateSubscribeOptions{
+		Domains: map[leapmuxv1.WorkerStateDomain]bool{
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS: true,
+		},
+		Visible: func(evt *leapmuxv1.WorkerPrivateEvent) bool {
+			if !privateEventVisible(caller, evt) {
+				return false
+			}
+			if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID {
+				lastPublishedMu.Lock()
+				lastPublished = proto.CloneOf(st)
+				lastPublishedMu.Unlock()
+			}
+			return true
+		},
+	}
+	go func() {
+		subDone <- svc.PrivateEvents.SnapshotAndSubscribe(
+			subCtx,
+			svc.RegisteredBy(),
+			subOpts,
+			func(ctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+				return svc.buildPrivateEventsSnapshot(ctx, caller, subOpts)
+			},
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					bootOnce.Do(func() { close(bootstrapped) })
+				}
+				return nil
+			},
+		)
+	}()
+	t.Cleanup(func() {
+		subCancel()
+		err := <-subDone
+		_ = err
+	})
+	<-bootstrapped
+
+	prevStateChanged := svc.Output.onAgentStateChanged
+	svc.Output.onAgentStateChanged = func(id string) {
+		if prevStateChanged != nil {
+			prevStateChanged(id)
+		}
+		if id != agentID {
+			return
+		}
+		lastPublishedMu.Lock()
+		st := lastPublished
+		lastPublishedMu.Unlock()
+		if st == nil || st.GetGoal() == nil {
+			return
+		}
+		rawGoal, err := proto.Marshal(st.GetGoal())
+		if err != nil {
+			return
+		}
+		payload, err := proto.Marshal(&leapmuxv1.WatchEventsResponse{
+			Event: &leapmuxv1.WatchEventsResponse_AgentEvent{
+				AgentEvent: &leapmuxv1.AgentEvent{
+					AgentId: id,
+					Event: &leapmuxv1.AgentEvent_AgentMessage{
+						AgentMessage: &leapmuxv1.AgentChatMessage{
+							Id:      testGoalStateEventID,
+							Content: rawGoal,
+						},
+					},
+				},
+			},
+		})
+		if err != nil {
+			return
+		}
+		_ = writer.SendStream(&leapmuxv1.InnerStreamMessage{Payload: payload})
+	}
 	return svc, dispatcher, writer, services, process
 }
 
@@ -112,7 +232,7 @@ func goalPublicationStages(t *testing.T, events []*leapmuxv1.AgentEvent) []strin
 	t.Helper()
 	var stages []string
 	for _, event := range events {
-		if goal := event.GetGoalChanged(); goal != nil {
+		if goal := extractTestGoalState(event); goal != nil {
 			objective := "none"
 			if goal.GetGoal() != nil {
 				objective = goal.GetGoal().GetObjective()
@@ -164,7 +284,7 @@ func TestGoalPublicationCallbacksCanReenterOperations(t *testing.T) {
 			var callbacks int
 			var locksFree bool
 			writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-				if event.GetGoalChanged() == nil || entered {
+				if extractTestGoalState(event) == nil || entered {
 					return
 				}
 				entered = true
@@ -211,7 +331,7 @@ func TestGoalCapabilitiesCanReenterOperations(t *testing.T) {
 			changes := decodeAgentEvents(writer.testResponseWriter)[before:]
 			var goals int
 			for _, event := range changes {
-				if goal := event.GetGoalChanged(); goal != nil {
+				if goal := extractTestGoalState(event); goal != nil {
 					goals++
 					assert.Equal(t, []leapmuxv1.AgentGoalAction{leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_SET, leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_CLEAR, leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_PAUSE, leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_RESUME}, goal.GetSupportedActions())
 				}
@@ -240,7 +360,7 @@ func TestGoalPublicationKeepsCommittedRecordOrder(t *testing.T) {
 			var nestedCompleted bool
 			ctx := testutil.DeadlineContext(t)
 			writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-				if event.GetGoalChanged().GetGoal().GetObjective() != "Goal A" || callbacks != 0 {
+				if extractTestGoalState(event).GetGoal().GetObjective() != "Goal A" || callbacks != 0 {
 					return
 				}
 				free = goalPublicationLocksFree(sink)
@@ -281,7 +401,7 @@ func TestGoalPublicationRetainsImmutableInputs(t *testing.T) {
 	budget, seconds, iterations := int64(24), int64(25), int32(26)
 	update.TokenBudget, update.TimeUsedSeconds, update.Iterations = &budget, &seconds, &iterations
 	writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-		if event.GetGoalChanged().GetGoal().GetObjective() == update.Objective {
+		if extractTestGoalState(event).GetGoal().GetObjective() == update.Objective {
 			*update.TokensUsed = 99
 			budget, seconds, iterations = 100, 101, 102
 			process.mu.Lock()
@@ -306,14 +426,14 @@ func TestGoalPublicationRetainsImmutableInputs(t *testing.T) {
 	}, counters, "every copied counter must retain the value before the actual watcher callback")
 	goal := &leapmuxv1.AgentGoal{Objective: "Original snapshot", NativeId: "original-id"}
 	explicitActions := []leapmuxv1.AgentGoalAction{leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_SET}
-	event := GoalChangedEvent("goal-publication-owner", GoalSnapshot{Goal: goal, UpdatedAt: "original-stamp"}, explicitActions)
+	snapshot := GoalSnapshot{Goal: goal, UpdatedAt: "original-stamp"}.Proto(explicitActions)
 	goal.Objective = "Mutated snapshot"
 	goal.NativeId = "mutated-id"
 	explicitActions[0] = leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_CLEAR
-	assert.Equal(t, "Original snapshot", event.GetGoalChanged().GetGoal().GetObjective())
-	assert.Equal(t, "original-id", event.GetGoalChanged().GetGoal().GetNativeId())
-	assert.Equal(t, "original-stamp", event.GetGoalChanged().GetGoalUpdatedAt())
-	assert.Equal(t, []leapmuxv1.AgentGoalAction{leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_SET}, event.GetGoalChanged().GetSupportedActions())
+	assert.Equal(t, "Original snapshot", snapshot.GetGoal().GetObjective())
+	assert.Equal(t, "original-id", snapshot.GetGoal().GetNativeId())
+	assert.Equal(t, "original-stamp", snapshot.GetGoalUpdatedAt())
+	assert.Equal(t, []leapmuxv1.AgentGoalAction{leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_SET}, snapshot.GetSupportedActions())
 }
 
 func TestGoalPublicationProgressUsesStoredCreationTimePrecision(t *testing.T) {
@@ -394,13 +514,7 @@ func TestGoalPublicationRetriedNotificationDoesNotAttachProgressToReplayedReplac
 	replayWriter := &replayIdentityWriter{testResponseWriter: &testResponseWriter{channelID: "goal-replacement-replay"}}
 	openReplayIdentityWatch(t, dispatcher, &leapmuxv1.WatchEventsRequest{UpdateId: 59, Agents: []*leapmuxv1.WatchAgentEntry{replayOriginEntry("goal-publication-owner", 59)}}, replayWriter)
 	require.Eventually(t, func() bool { return countCatchUpCompletes(replayWriter.testResponseWriter) == 1 }, 30*time.Second, time.Millisecond)
-	var replayedGoal *leapmuxv1.AgentGoalSnapshot
-	for _, event := range decodeAgentEvents(replayWriter.testResponseWriter) {
-		if event.GetGoalChanged() != nil {
-			replayedGoal = event.GetGoalChanged()
-		}
-	}
-	require.NotNil(t, replayedGoal)
+	replayedGoal := bootstrapAgentGoal(t, svc, "goal-publication-owner")
 	assert.Equal(t, "Goal B", replayedGoal.GetGoal().GetObjective())
 	beforeLive := len(decodeAgentEvents(writer.testResponseWriter))
 	beforeReplay := len(decodeAgentEvents(replayWriter.testResponseWriter))
@@ -444,7 +558,7 @@ func TestGoalPublicationProgressReadFailureKeepsDedupUnchanged(t *testing.T) {
 	sink := requireRootOutputSink(t, svc.Output, "goal-publication-owner")
 	var installed bool
 	writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-		if event.GetGoalChanged() != nil && !installed {
+		if extractTestGoalState(event) != nil && !installed {
 			installed = true
 			svc.Output.queries = db.New(&goalReadFailureStore{DBTX: svc.DB})
 		}
@@ -483,7 +597,7 @@ func TestGoalPublicationRejectsExpiredLiveEffects(t *testing.T) {
 			sink := requireRootOutputSink(t, svc.Output, "goal-publication-owner")
 			var entered bool
 			writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-				if event.GetGoalChanged() == nil || entered {
+				if extractTestGoalState(event) == nil || entered {
 					return
 				}
 				entered = true
@@ -522,7 +636,7 @@ func TestGoalPublicationQueueReleasesExactEmptyIdentity(t *testing.T) {
 	svc, _, writer, services, _ := goalPublicationFixture(t)
 	var originalQueue *goalPublicationQueue
 	writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-		if event.GetGoalChanged() != nil && originalQueue == nil {
+		if extractTestGoalState(event) != nil && originalQueue == nil {
 			svc.Output.goalPublicationMu.Lock()
 			originalQueue = svc.Output.goalPublications["goal-publication-owner"]
 			svc.Output.goalPublicationMu.Unlock()
@@ -573,7 +687,7 @@ func TestGoalPublicationReleasesClaimAfterPanic(t *testing.T) {
 	svc, _, writer, services, _ := goalPublicationFixture(t)
 	var panicked bool
 	writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-		if event.GetGoalChanged() != nil && !panicked {
+		if extractTestGoalState(event) != nil && !panicked {
 			panicked = true
 			panic("controlled goal watcher panic")
 		}

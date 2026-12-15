@@ -68,6 +68,19 @@ func (svc *Service) applyObservedTabArchiveState(
 	if err != nil {
 		return nil, err
 	}
+	for _, agentID := range changed.agents {
+		for _, id := range svc.agentSubtreeIDs(agentID) {
+			// On ARCHIVED, stopArchivedTabs already broadcast the root agent's
+			// settled INACTIVE + archived state via broadcastAgentInactive.
+			if state == leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED && id == agentID {
+				continue
+			}
+			svc.publishAgentState(bgCtx(), id, "", 0)
+		}
+	}
+	for _, termID := range changed.terminals {
+		svc.publishTerminalState(bgCtx(), termID, "", 0)
+	}
 
 	// A QUAKE terminal takes no archive flag of its own, and this is where that
 	// decision pays for itself.

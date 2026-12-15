@@ -186,16 +186,86 @@ func newTestWriter() *testResponseWriter {
 	return &testResponseWriter{channelID: testChannelID}
 }
 
-// registerAgentWatch installs sender as a watcher for agentID on channelID in
-// mode, bypassing session ownership. Handler tests use it so broadcasts reach a
-// capture writer. Production uses the atomic ApplyAgentWatchesForSession operation.
-func registerAgentWatch(svc *Service, channelID, agentID string, mode leapmuxv1.WatchMode, sender channel.ResponseWriter) {
-	svc.Watchers.agents.setWatches(channelID, []watchEntry{{id: agentID, mode: mode}}, sender)
+// registerAgentWatch installs sender as a FULL watcher for agentID on channelID,
+// bypassing session ownership. Handler tests use it so FULL content broadcasts
+// reach a capture writer. Production uses the atomic ApplyAgentWatchesForSession operation.
+func registerAgentWatch(svc *Service, channelID, agentID string, sender channel.ResponseWriter) {
+	svc.Watchers.agents.setWatches(channelID, []watchEntry{{id: agentID, replay: agentReplayTuple{replayID: 1}}}, sender)
 }
 
 // registerTerminalWatch is the terminal twin of registerAgentWatch.
-func registerTerminalWatch(svc *Service, channelID, terminalID string, mode leapmuxv1.WatchMode, sender channel.ResponseWriter) {
-	svc.Watchers.terminals.setWatches(channelID, []watchEntry{{id: terminalID, mode: mode}}, sender)
+func registerTerminalWatch(svc *Service, channelID, terminalID string, sender channel.ResponseWriter) {
+	svc.Watchers.terminals.setWatches(channelID, []watchEntry{{id: terminalID}}, sender)
+}
+
+// privateEventRecorder collects Option 1b WorkerPrivateEvents delivered on a
+// live PrivateEventsBus subscription for tests.
+type privateEventRecorder struct {
+	mu     sync.Mutex
+	events []*leapmuxv1.WorkerPrivateEvent
+	ch     chan *leapmuxv1.WorkerPrivateEvent
+	cancel context.CancelFunc
+	done   chan error
+}
+
+func startPrivateEventRecorder(t *testing.T, svc *Service, domains ...leapmuxv1.WorkerStateDomain) *privateEventRecorder {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	rec := &privateEventRecorder{
+		ch:     make(chan *leapmuxv1.WorkerPrivateEvent, 256),
+		cancel: cancel,
+		done:   make(chan error, 1),
+	}
+	var domMap map[leapmuxv1.WorkerStateDomain]bool
+	if len(domains) > 0 {
+		domMap = make(map[leapmuxv1.WorkerStateDomain]bool, len(domains))
+		for _, d := range domains {
+			domMap[d] = true
+		}
+	}
+	caller := channel.LocalAgentCaller(svc.RegisteredBy())
+	opts := PrivateSubscribeOptions{
+		Domains: domMap,
+		Visible: func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
+	}
+	bootstrapped := make(chan struct{})
+	var once sync.Once
+	go func() {
+		rec.done <- svc.PrivateEvents.SnapshotAndSubscribe(
+			ctx,
+			svc.RegisteredBy(),
+			opts,
+			func(ctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+				return svc.buildPrivateEventsSnapshot(ctx, caller, opts)
+			},
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				rec.mu.Lock()
+				rec.events = append(rec.events, evt)
+				rec.mu.Unlock()
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					once.Do(func() { close(bootstrapped) })
+				}
+				select {
+				case rec.ch <- evt:
+				default:
+				}
+				return nil
+			},
+		)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		err := <-rec.done
+		_ = err
+	})
+	<-bootstrapped
+	return rec
+}
+
+func (r *privateEventRecorder) snapshot() []*leapmuxv1.WorkerPrivateEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]*leapmuxv1.WorkerPrivateEvent(nil), r.events...)
 }
 
 // rejections returns every error the handler reported, in whichever
@@ -850,7 +920,6 @@ func TestShutdown_BroadcastsDisconnectNoticeToLiveWatchers(t *testing.T) {
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{
 			TerminalId: terminalID,
-			Mode:       leapmuxv1.WatchMode_WATCH_MODE_FULL,
 		}},
 	}, wWatch)
 	ack := waitWatchUpdateAck(t, wWatch)
@@ -920,7 +989,6 @@ func TestShutdown_BroadcastsDisconnectNoticeBeforeDraining(t *testing.T) {
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{
 			TerminalId: terminalID,
-			Mode:       leapmuxv1.WatchMode_WATCH_MODE_FULL,
 		}},
 	}, wWatch)
 	ack := waitWatchUpdateAck(t, wWatch)
@@ -999,7 +1067,7 @@ func TestShutdown_NotifiesAndStopsInputBeforeSetupDrain(t *testing.T) {
 	terminalID := openTerminalViaRPC(t, svc, d, w, t.TempDir())
 	watch := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID}},
 	}, watch)
 	require.Empty(t, waitWatchUpdateAck(t, watch).GetRejectedTerminals())
 	waitTerminalWatchCount(t, svc, terminalID, 1)
@@ -1197,14 +1265,14 @@ func TestWatchEvents_NarrowedRequest_UnsubscribesTheOmittedAgent(t *testing.T) {
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1"}, {AgentId: "agent-2"}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}, {AgentId: "agent-2", ReplayId: 1}},
 	}, w)
 	waitAgentWatchCount(t, svc, "agent-1", 1)
 	waitAgentWatchCount(t, svc, "agent-2", 1)
 
 	// The agent-2 tab closed; the client revises with only agent-1.
 	payload, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1"}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(payload, false)
@@ -1245,7 +1313,7 @@ func TestWatchEvents_TerminalLookupFailure_KeepsAndRebindsSubscriptions(t *testi
 	}))
 
 	req := &leapmuxv1.WatchEventsRequest{
-		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1"}},
+		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "term-1"}},
 	}
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, req, w)
@@ -1305,7 +1373,7 @@ func TestWatchEvents_TerminalLookupFailure_TellsAFreshChannelToRetry(t *testing.
 	require.NoError(t, err)
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1"}},
+		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "term-1"}},
 	}, w)
 
@@ -1349,7 +1417,7 @@ func TestWatchEvents_EmptyRequestUnsubscribesWithoutAnError(t *testing.T) {
 	}))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1"}},
+		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "term-1"}},
 	}, w)
 	waitAgentWatchCount(t, svc, "agent-1", 1)
@@ -1756,7 +1824,6 @@ func TestShutdownPreservesExitObservedBeforeHangUp(t *testing.T) {
 		UpdateId: 1,
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{
 			TerminalId: terminalID,
-			Mode:       leapmuxv1.WatchMode_WATCH_MODE_FULL,
 		}},
 	}, wWatch)
 	ack := waitWatchUpdateAck(t, wWatch)
@@ -1867,7 +1934,6 @@ func TestShutdown_KeepsTheDisconnectRowOfAHungUpTerminal(t *testing.T) {
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{
 			TerminalId: terminalID,
-			Mode:       leapmuxv1.WatchMode_WATCH_MODE_FULL,
 		}},
 	}, wWatch)
 	ack := waitWatchUpdateAck(t, wWatch)

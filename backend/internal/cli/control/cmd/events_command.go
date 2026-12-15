@@ -275,9 +275,6 @@ func runEvents(inv *cli.Invocation) (any, error) {
 		workerSource: func(workerID string) workerFeedSource {
 			return workerFeedSourceWithChannels(s.c, workerID, channels)
 		},
-		privateSource: func(workerID string) workerPrivateSource {
-			return workerPrivateSourceOf(s.c, workerID, channels)
-		},
 	})
 	return nil, stream.run(s.ctx)
 }

@@ -14,7 +14,7 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -267,22 +267,35 @@ func TestAdditionalRootAdmittedAfterReviewedProof(t *testing.T) {
 			direct := agentTabIdent(primaryID)
 			commitClose := func() {
 				t.Helper()
-				state := hub.manager.Materialized(crdt.SubscriberFilter{})
-				row := state.GetTabs()[primaryID]
+				row := hub.tabs(t)[primaryID]
 				require.NotNil(t, row)
-				batch := &pb.OpBatch{
-					BatchId: "close-reviewed-primary", Epoch: state.GetCurrentEpoch(),
-					Ops: []*pb.CrdtOp{{OpId: "tombstone-reviewed-primary", Body: &pb.CrdtOp_TombstoneTab{TombstoneTab: &pb.TombstoneTabOp{Tab: direct}}}},
-					TabClosePlans: []*pb.TabClosePlan{{Root: &pb.TabCloseTarget{
-						Tab: direct, WorkerId: hub.workerID, WorkspaceId: hub.workspaceID,
-						ParentTabId: row.GetParentTabId().GetValue(), ParentHlc: row.GetParentTabId().GetHlc(),
-					}}},
-				}
-				results, err := hub.manager.Submit(ctx, crdt.SubmitInput{PrincipalID: hub.owner.String(), OriginClient: "reviewed-close", Batches: []*pb.OpBatch{batch}})
+				resp, err := hub.engine.ExecuteCommands(ctx, layout.ExecuteInput{
+					Owner:       hub.owner,
+					PrincipalID: hub.owner.String(),
+					ClientID:    "reviewed-close",
+					Commands: []*pb.LayoutCommandEnvelope{{
+						ClientSeq:      1,
+						IdempotencyKey: "close-reviewed-primary",
+						Command: &pb.LayoutCommand{
+							Kind: &pb.LayoutCommand_CloseTabs{
+								CloseTabs: &pb.CloseTabsCommand{
+									Tabs: []*pb.TabIdent{direct},
+									Guards: []*pb.TabCloseGuard{{
+										Tab:                 direct,
+										ExpectedWorkerId:    hub.workerID,
+										ExpectedWorkspaceId: hub.workspaceID,
+										ExpectedParentTabId: row.GetParentTabId(),
+										ExpectedParentRev:   row.GetParentRev(),
+									}},
+								},
+							},
+						},
+					}},
+				})
 				require.NoError(t, err)
-				require.Len(t, results, 1)
-				require.NotNil(t, results[0].GetCommitted(), results[0])
-				require.NotContains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), primaryID)
+				require.Len(t, resp.GetResults(), 1)
+				require.NotNil(t, resp.GetResults()[0].GetCommitted(), resp.GetResults()[0])
+				require.NotContains(t, hub.tabs(t), primaryID)
 			}
 			closeWorker := func() {
 				t.Helper()
@@ -338,7 +351,7 @@ func TestAdditionalRootAdmittedAfterReviewedProof(t *testing.T) {
 			secondary, err := svc.Queries.GetAgentByID(ctx, secondaryID)
 			require.NoError(t, err)
 			require.False(t, secondary.ClosedAt.Valid)
-			require.Contains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), secondaryID)
+			require.Contains(t, hub.tabs(t), secondaryID)
 		})
 	}
 }

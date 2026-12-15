@@ -95,6 +95,13 @@ export interface WorkerInfoStore {
    * reactive store, the sync Worker-name cache, and persisted WorkerInfo.
    */
   applyRenamed: (workerId: string, name: string) => void
+  /**
+   * Adopt an authoritative `WorkerIdentityState` name from the Worker's
+   * private event stream (bootstrap or live update) into `namesByWorker` and
+   * `infoByWorker`, advancing the mutation epoch so stale `GetWorkerSystemInfo`
+   * responses cannot clobber it.
+   */
+  applyIdentity: (workerId: string, name: string) => void
   /** Forget a deregistered Worker's cached name from the sync name map. */
   removeName: (workerId: string) => void
   /**
@@ -417,19 +424,22 @@ export function createWorkerInfoStore(): WorkerInfoStore {
     return effective
   }
 
-  function applyRenamed(workerId: string, name: string): void {
+  function applyIdentity(workerId: string, name: string): void {
     const trimmed = name.trim()
     if (!workerId || !trimmed)
       return
+    // Always advance the mutation epoch and clear any prior removal mark so an
+    // earlier in-flight `GetWorkerSystemInfo` RPC cannot overwrite an
+    // authoritative `WorkerIdentityState` even when the cached name already matches.
+    const myEpoch = bumpMutationEpoch(workerId)
+    removedEpochByWorker.delete(workerId)
     const existing = untrack(() => snapshot(workerId))
     const currentCached = ownString(unwrap(namesByWorker), workerId)
     if (existing && existing.name === trimmed && currentCached === trimmed)
       return
-    const myEpoch = bumpMutationEpoch(workerId)
-    removedEpochByWorker.delete(workerId)
     if (existing) {
-      // Preserve `existing.updatedAt` and `freshnessByWorker` so renaming does
-      // not mask stale non-name fields (`version`, `os`, `sshHostsEnabled`)
+      // Preserve `existing.updatedAt` and `freshnessByWorker` so identity updates
+      // do not mask stale non-name fields (`version`, `os`, `sshHostsEnabled`)
       // from refreshing on the normal TTL cadence.
       const updated: WorkerInfo = { ...existing, name: trimmed }
       batch(() => {
@@ -461,6 +471,10 @@ export function createWorkerInfoStore(): WorkerInfoStore {
         }
       })
       .catch(() => {})
+  }
+
+  function applyRenamed(workerId: string, name: string): void {
+    applyIdentity(workerId, name)
   }
 
   function removeName(workerId: string): void {
@@ -549,6 +563,7 @@ export function createWorkerInfoStore(): WorkerInfoStore {
       return store.workerInfo(workerId)?.os
     },
     applyRenamed,
+    applyIdentity,
     removeName,
     pruneNames,
   }

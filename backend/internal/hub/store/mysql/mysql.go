@@ -280,21 +280,13 @@ func (s *mysqlStore) RegistrationKeys() store.RegistrationKeyStore {
 	return &registrationKeyStore{conn: s.conn}
 }
 func (s *mysqlStore) Workspaces() store.WorkspaceStore { return &workspaceStore{conn: s.conn} }
-func (s *mysqlStore) WorkspaceTabIndex() store.WorkspaceTabIndexStore {
-	return &workspaceTabIndexStore{conn: s.conn}
+func (s *mysqlStore) UserSync() store.UserSyncStore    { return &userSyncStore{conn: s.conn} }
+func (s *mysqlStore) Layout() store.LayoutStore        { return &layoutStore{conn: s.conn} }
+func (s *mysqlStore) CommandReceipts() store.CommandReceiptStore {
+	return &commandReceiptStore{conn: s.conn}
 }
-func (s *mysqlStore) UserOpBatches() store.UserOpBatchesStore {
-	return &userOpBatchesStore{conn: s.conn}
-}
-func (s *mysqlStore) UserState() store.UserStateStore { return &userStateStore{conn: s.conn} }
 func (s *mysqlStore) WorkerTabPublications() store.WorkerTabPublicationStore {
 	return &workerTabPublicationStore{conn: s.conn}
-}
-func (s *mysqlStore) UserRecentBatchIDs() store.UserRecentBatchIDStore {
-	return &userRecentBatchIDStore{conn: s.conn}
-}
-func (s *mysqlStore) LifecycleOutbox() store.LifecycleOutboxStore {
-	return &lifecycleOutboxStore{conn: s.conn}
 }
 func (s *mysqlStore) WorkspaceSections() store.WorkspaceSectionStore {
 	return &workspaceSectionStore{conn: s.conn}

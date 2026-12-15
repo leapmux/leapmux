@@ -347,7 +347,7 @@ leapmux tab list [flags]
 | `--worker string` | list only the tabs hosted by this worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
 | `--type string` | list only the tabs of this type (one of: agent, terminal, file, image, artifact, artifacts, browser) |
 | `--state string` | list only the tabs in this state (such as idle, working, waiting_for_user, ready, exited) |
-| `--attention` | list only tabs that need user attention (pending requests, errors, exited) |
+| `--attention` | list only tabs that need user attention (pending requests, errors, exited, completed, activity) |
 
 ```sh
 leapmux tab list
@@ -355,7 +355,7 @@ leapmux tab list
 # List the agent tabs of the workspace that this tab lives in.
 leapmux tab list --workspace self --type agent
 
-# List only tabs waiting for user attention (pending requests, errors, exited).
+# List only tabs waiting for user attention (pending requests, errors, exited, completed, activity).
 leapmux tab list --attention
 ```
 
@@ -634,7 +634,7 @@ leapmux tree [flags]
 | `--all` | include finished unopened subagents |
 | `--archived` | include archived workspaces |
 | `--flat` | print a flat table of tabs instead of a hierarchy |
-| `--attention` | show only tabs that need user attention (pending requests, errors, exited) |
+| `--attention` | show only tabs that need user attention (pending requests, errors, exited, completed, activity) |
 
 ```sh
 leapmux tree

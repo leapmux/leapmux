@@ -807,13 +807,13 @@ func recordPayloadEvents(t *testing.T, svc *Service) *payloadEvents {
 	go func() {
 		defer close(done)
 		var once sync.Once
-		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-1"), nil,
-			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-1"), PrivateSubscribeOptions{},
+			func(context.Context, userid.UserID) PrivateSnapshotResult {
 				once.Do(func() { close(ready) })
-				return nil
+				return PrivateSnapshotResult{}
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
-				if registered := evt.GetTabPayloadRegistered(); registered.GetPayload().GetBrowser() != nil {
+				if registered := evt.GetStateUpdate().GetTabPayloadRegistered(); registered.GetPayload().GetBrowser() != nil {
 					r.mu.Lock()
 					r.events = append(r.events, registered)
 					r.mu.Unlock()

@@ -3,13 +3,12 @@ import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useTileMove } from '~/components/shell/useTileMove'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { setCRDTBridge } from '~/lib/crdt'
+import { setLayoutBridge } from '~/lib/layout'
 import { tabKey } from '~/stores/tab.helpers'
-import { emitAddTab } from '~/stores/tabOps'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
 
-afterEach(() => setCRDTBridge(null))
+afterEach(() => setLayoutBridge(null))
 
 /**
  * useTileMove is the shared move+activate+follow+cleanup helper that
@@ -22,7 +21,7 @@ afterEach(() => setCRDTBridge(null))
  */
 describe('useTileMove.moveTabToTile', () => {
   function setup() {
-    installTestBridge({ rootTileId: 'root-leaf' })
+    installTestLayoutBridge({ rootTileId: 'root-leaf' })
     const stores = createTestTabStores('ws-test')
     const floatingWindowStore = createTestFloatingWindowStore()
     const ops = useTileMove({ ...stores, floatingWindowStore })
@@ -39,7 +38,7 @@ describe('useTileMove.moveTabToTile', () => {
 
   /** Place a tab through the op path and read it back off the projection. */
   function place(view: ReturnType<typeof setup>['view'], id: string, tileId: string, position: string): AgentTab {
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id,
       tileId,
@@ -215,10 +214,20 @@ describe('useTileMove.moveTabToTile', () => {
     createRoot((dispose) => {
       const { view, selection, layoutStore, ops } = setup()
       const mainTile = rootTile(layoutStore)
+      // Seed the tab record as unplaced (`tileId: ''`) while passing a tab
+      // literal with `tileId: undefined` so the `&& sourceTileId` guard is
+      // exercised and `moveTab` still places the existing record onto mainTile.
+      addTestTab({
+        type: TabType.AGENT,
+        id: 'orphan',
+        workspaceId: 'ws-test',
+        tileId: '',
+        workerId: 'w-1',
+      })
       const tab: AgentTab = {
         type: TabType.AGENT,
         id: 'orphan',
-        workspaceId: 'ws-1',
+        workspaceId: 'ws-test',
         tileId: undefined,
         workerId: 'w-1',
       }

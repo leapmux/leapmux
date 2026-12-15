@@ -18,7 +18,7 @@ import (
 // tab type owns its creation command: `agent open`, `terminal open` and
 // `file open`.
 //
-// `tab list` and `tab get` read the rendered rows of workspace_tab_owned,
+// `tab list` and `tab get` read the live rows of layout_tabs,
 // served by the WorkspaceService ListTabs and LocateTab RPCs, and join each
 // row with what its Worker reports: the title and the state.
 //
@@ -33,7 +33,7 @@ func newTabCommand() *cobra.Command {
 			Examples: []cli.Example{
 				{Command: "leapmux tab list"},
 				{Comment: "List the agent tabs of the workspace that this tab lives in.", Command: "leapmux tab list --workspace self --type agent"},
-				{Comment: "List only tabs waiting for user attention (pending requests, errors, exited).", Command: "leapmux tab list --attention"},
+				{Comment: "List only tabs waiting for user attention (pending requests, errors, exited, completed, activity).", Command: "leapmux tab list --attention"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("workspace", "", `list only the tabs of this workspace (an id, a prefix, "title:<title>" or "self")`)
@@ -41,7 +41,7 @@ func newTabCommand() *cobra.Command {
 				fs.String("type", "", "list only the tabs of this type")
 				cli.SetEnum(fs, "type", tabTypeTokens()...)
 				fs.String("state", "", "list only the tabs in this state (such as idle, working, waiting_for_user, ready, exited)")
-				fs.Bool("attention", false, "list only tabs that need user attention (pending requests, errors, exited)")
+				fs.Bool("attention", false, "list only tabs that need user attention (pending requests, errors, exited, completed, activity)")
 			},
 			Run: runTabList,
 		}),
@@ -110,11 +110,32 @@ type tabRow struct {
 	PendingRequests []string `json:"pending_requests,omitempty"`
 }
 
-func tabAttentionReason(d tabDetail, pendingReqs []string) string {
+func tabAttentionKindReason(kind leapmuxv1.TabAttentionKind) string {
+	switch kind {
+	case leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR:
+		return "error"
+	case leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT:
+		return "exited"
+	case leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED:
+		return "completed"
+	case leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY:
+		return "activity"
+	default:
+		return ""
+	}
+}
+
+func tabAttentionReason(d tabDetail, pendingReqs []string, attention *leapmuxv1.TabAttentionState) string {
 	if len(pendingReqs) > 0 ||
 		d.Agent.GetPendingControlRequests() > 0 ||
 		d.Agent.GetActivityState() == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER {
 		return "request"
+	}
+	if attention != nil {
+		if attention.GetAttentionSeq() > attention.GetAckSeq() {
+			return tabAttentionKindReason(attention.GetKind())
+		}
+		return ""
 	}
 	if d.Agent.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED ||
 		d.Terminal.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED {
@@ -134,8 +155,12 @@ func attentionTier(reason string) int {
 		return 2
 	case "exited":
 		return 3
-	default:
+	case "completed":
 		return 4
+	case "activity":
+		return 5
+	default:
+		return 6
 	}
 }
 
@@ -210,13 +235,14 @@ func runTabList(inv *cli.Invocation) (any, error) {
 		wdata := fetchWorkerTabData(s.ctx, s.c, tabs, workerTabDataOptions{
 			IncludeWorkerNames:     true,
 			IncludeControlRequests: true,
+			IncludeTabAttention:    true,
 		})
 		rows := make([]tabRow, 0, len(tabs))
 		for _, t := range tabs {
 			tabID := t.GetTab().GetTabId()
 			det := wdata.details[tabID]
 			pending := wdata.pendingReqs[tabID]
-			reason := tabAttentionReason(det, pending)
+			reason := tabAttentionReason(det, pending, wdata.tabAttention[tabID])
 			if reason == "" {
 				continue
 			}

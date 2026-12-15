@@ -15,18 +15,21 @@ import {
   WorkerGitService,
 } from '../../../src/generated/proto/leapmux/v1/git_pb'
 import {
+  ExecuteLayoutCommandsRequestSchema,
+  ExecuteLayoutCommandsResponseSchema,
+  GetLayoutSnapshotResponseSchema,
+  LayoutCommandEnvelopeSchema,
+} from '../../../src/generated/proto/leapmux/v1/layout_pb'
+import {
   TerminalStatus,
   WorkerTerminalService,
 } from '../../../src/generated/proto/leapmux/v1/terminal_pb'
-import { UserCrdtStateSchema } from '../../../src/generated/proto/leapmux/v1/user_crdt_pb'
-import { GetMaterializedResponseSchema, SubmitOpsRequestSchema, SubmitOpsResponseSchema } from '../../../src/generated/proto/leapmux/v1/user_ops_pb'
 import { WorkerPrivateService } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { WorkerTabService } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
 import { ListTabsResponseSchema } from '../../../src/generated/proto/leapmux/v1/workspace_pb'
-import { HLCClock } from '../../../src/lib/crdt/hlc'
-import { generateId } from '../../../src/lib/crdt/ops'
-import { guardedTabCloseBatch, planTabClose } from '../../../src/lib/crdt/tabHierarchy'
 import { isObject, pickString } from '../../../src/lib/jsonPick'
+import { buildCloseTabsCommand, layoutStateFromSnapshot, planTabClose } from '../../../src/lib/layout'
+import { generateId } from '../../../src/lib/sync/id'
 import { API_POLL_INTERVAL_MS, callHub, getTestChannel } from './api'
 import { mintCLITokenForAdmin, runCLI } from './cli'
 import { nativeAgentById } from './nativeScenario'
@@ -100,33 +103,36 @@ export interface CloseTabVerdict {
 // The Worker verifies retirement on the Hub before touching a live process.
 // A direct provider test must submit the same guarded close as the browser.
 async function retireTestTab(hubUrl: string, cookie: string, workerId: string, tabType: TabType, tabId: string) {
-  const { state } = fromJson(GetMaterializedResponseSchema, await callHub<JsonValue>(hubUrl, 'UserCRDT/GetMaterialized', {}, { cookie, operation: 'read the tab before closing it' }))
-  if (!state)
-    throw new Error('The Hub returned no state before tab retirement.')
+  const { snapshot } = fromJson(GetLayoutSnapshotResponseSchema, await callHub<JsonValue>(hubUrl, 'LayoutService/GetLayoutSnapshot', {}, { cookie, operation: 'read the tab before closing it' }))
+  if (!snapshot)
+    throw new Error('The Hub returned no layout snapshot before tab retirement.')
+  const state = layoutStateFromSnapshot(snapshot)
   const tab = state.tabs[tabId]
   if (!tab)
     return
-  if (tab.workerId?.value !== workerId || tab.tabType !== tabType)
+  if (tab.workerId !== workerId || tab.tabType !== tabType)
     throw new Error('The selected tab has another Worker or type.')
-  const topology = planTabClose(create(UserCrdtStateSchema, { ...state, $typeName: 'leapmux.v1.UserCrdtState' }), [tabId], true)
+  const topology = planTabClose(state, [tabId], true)
   if (topology.ordinary.length > 1)
     throw new Error('Use the reviewed tree close for an agent with child tabs.')
-  const originClientId = generateId()
-  const batch = guardedTabCloseBatch({
-    originClientId,
-    clock: new HLCClock(originClientId),
-  }, topology, [])
-  if (!batch.ops.length)
+  if (topology.ordinary.length === 0 && topology.native.length === 0)
     return
-  batch.epoch = state.currentEpoch
-  const request = toJson(SubmitOpsRequestSchema, create(SubmitOpsRequestSchema, {
-    batches: [batch],
+  const cmd = buildCloseTabsCommand(topology)
+  const idempotencyKey = generateId()
+  const request = toJson(ExecuteLayoutCommandsRequestSchema, create(ExecuteLayoutCommandsRequestSchema, {
+    commands: [
+      create(LayoutCommandEnvelopeSchema, {
+        clientSeq: 1n,
+        idempotencyKey,
+        command: cmd,
+      }),
+    ],
   }))
-  const { results } = fromJson(SubmitOpsResponseSchema, await callHub<JsonValue>(hubUrl, 'UserCRDT/SubmitOps', request, { cookie, operation: 'retire the selected test tab' }))
+  const { results } = fromJson(ExecuteLayoutCommandsResponseSchema, await callHub<JsonValue>(hubUrl, 'LayoutService/ExecuteLayoutCommands', request, { cookie, operation: 'retire the selected test tab' }))
   const result = results[0]
-  if (result?.batchId !== batch.batchId || result.outcome.case !== 'committed') {
+  if (result?.idempotencyKey !== idempotencyKey || result.outcome.case !== 'committed') {
     throw new Error(`The Hub did not retire ${tabId}. ${result?.outcome.case === 'rejected'
-      ? result.outcome.value.reason
+      ? result.outcome.value.message || result.outcome.value.reason
       : 'No matching commit receipt.'}`)
   }
 }
@@ -160,8 +166,12 @@ export async function closeTabViaAPI(
   const finished = new Promise<TabCloseOutcome>((resolve, reject) => {
     timer = setTimeout(() => reject(new Error(`The Worker reported no outcome for the close of ${tabId} within ${TAB_CLOSE_CLIENT_WAIT_MS} ms.`)), TAB_CLOSE_CLIENT_WAIT_MS)
     events.onMessage((event) => {
-      if (event.event.case === 'tabCloseFinished' && event.event.value.closeId === closeId && event.event.value.outcome)
-        resolve(event.event.value.outcome)
+      if (event.payload.case === 'stateUpdate'
+        && event.payload.value.update.case === 'tabCloseFinished'
+        && event.payload.value.update.value.closeId === closeId
+        && event.payload.value.update.value.outcome) {
+        resolve(event.payload.value.update.value.outcome)
+      }
     })
     events.onError(reject)
     events.onEnd(() => reject(new Error(`The private event stream ended before the close of ${tabId} reported its outcome.`)))

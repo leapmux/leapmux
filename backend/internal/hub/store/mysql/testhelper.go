@@ -65,9 +65,9 @@ func (h *mysqlTestHelper) SetLastActiveAt(ctx context.Context, id string, lastAc
 	return sqlutil.SetLastActiveAt(ctx, h.exec, sqlutil.DialectMySQL, id, lastActiveAt)
 }
 
-// ListAllOwnedTabs reads workspace_tab_owned without an owner predicate. See
+// ListAllOwnedTabs reads layout_tabs without an owner predicate. See
 // store.TestHelper.ListAllOwnedTabs for why this is test-only.
-func (h *mysqlTestHelper) ListAllOwnedTabs(ctx context.Context) ([]store.WorkspaceTabRow, error) {
+func (h *mysqlTestHelper) ListAllOwnedTabs(ctx context.Context) ([]store.LayoutTab, error) {
 	return sqlutil.ListAllOwnedTabs(ctx, h.shared.db)
 }
 

@@ -10,6 +10,12 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 )
 
+// DBExec is the subset of database/sql.DB / *sql.Tx that the generic
+// bulk helpers need. Both sqlite/mysql's gendb.DBTX interfaces satisfy it.
+type DBExec interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // DBQuery is the read-side counterpart of DBExec: the subset of
 // database/sql.DB the shared test-helper reads need.
 type DBQuery interface {
@@ -152,33 +158,53 @@ func validateEntityColumn(column string) error {
 	return nil
 }
 
-// ListAllOwnedTabsSQL is the owner-blind workspace_tab_owned read behind
+// ListAllOwnedTabsSQL is the owner-blind layout_tabs read behind
 // store.TestHelper.ListAllOwnedTabs, shared by the two database/sql dialects
 // (sqlite, mysql); postgres runs the same statement through pgx. The statement
 // takes no parameters, so it needs no Dialect.
 //
 // Test-only: see the TestHelper.ListAllOwnedTabs doc for why no production read
 // of this table may omit user_id.
-const ListAllOwnedTabsSQL = `SELECT user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, rendered
-FROM workspace_tab_owned ORDER BY user_id, tab_id`
+const ListAllOwnedTabsSQL = `SELECT t.user_id, t.tab_id, t.workspace_id, t.tile_id, t.tab_type, t.worker_id,
+       t.position, t.parent_tab_id, t.parent_rev, t.updated_rev,
+       COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+ORDER BY t.user_id, t.tab_id`
 
 // ListAllOwnedTabs runs ListAllOwnedTabsSQL against a database/sql handle and
-// converts each row to store.WorkspaceTabRow. tab_type is scanned as int64
-// because both sqlite (INTEGER) and mysql (INT) widen into it losslessly.
-func ListAllOwnedTabs(ctx context.Context, db DBQuery) ([]store.WorkspaceTabRow, error) {
+// converts each row to store.LayoutTab. tab_type is scanned as int64 because
+// both sqlite (INTEGER) and mysql (INT) widen into it losslessly.
+func ListAllOwnedTabs(ctx context.Context, db DBQuery) ([]store.LayoutTab, error) {
 	rows, err := db.QueryContext(ctx, ListAllOwnedTabsSQL)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []store.WorkspaceTabRow
+	var out []store.LayoutTab
 	for rows.Next() {
-		var r store.WorkspaceTabRow
+		var r store.LayoutTab
 		var tabType int64
-		if err := rows.Scan(&r.UserID, &r.WorkspaceID, &tabType, &r.TabID, &r.WorkerID, &r.TileID, &r.Position, &r.Rendered); err != nil {
+		var parentRev, updatedRev int64
+		if err := rows.Scan(
+			&r.UserID,
+			&r.TabID,
+			&r.WorkspaceID,
+			&r.TileID,
+			&tabType,
+			&r.WorkerID,
+			&r.Position,
+			&r.ParentTabID,
+			&parentRev,
+			&updatedRev,
+			&r.NativeRootAgentID,
+		); err != nil {
 			return nil, err
 		}
 		r.TabType = leapmuxv1.TabType(tabType)
+		r.ParentRev = uint64(parentRev)
+		r.UpdatedRev = uint64(updatedRev)
 		out = append(out, r)
 	}
 	return out, rows.Err()

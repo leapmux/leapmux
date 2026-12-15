@@ -199,6 +199,7 @@ func SeedWorkspace(t *testing.T, st store.Store, ownerID, title string) string {
 		ID:          wsID,
 		OwnerUserID: userid.MustNew(ownerID),
 		Title:       title,
+		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)
 	return wsID

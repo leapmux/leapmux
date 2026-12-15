@@ -50,6 +50,15 @@ func decodeWatchFrame(logger *slog.Logger, transportName string, payload []byte)
 	return &resp, true
 }
 
+func decodePrivateFrame(logger *slog.Logger, transportName string, payload []byte) (*leapmuxv1.WorkerPrivateEvent, bool) {
+	var evt leapmuxv1.WorkerPrivateEvent
+	if err := proto.Unmarshal(payload, &evt); err != nil {
+		logger.Warn("streamevents: dropping malformed WatchWorkerPrivateEvents frame", "transport", transportName, "error", err)
+		return nil, false
+	}
+	return &evt, true
+}
+
 // logEndingStreamError reports the error envelope that ended a WatchEvents
 // subscription.
 //
@@ -105,6 +114,23 @@ func (r *endReason) EndErr() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.err
+}
+
+// PrivateStreamHandle is a live WatchWorkerPrivateEvents subscription on one
+// transport stream. Unlike WatchEvents, WatchWorkerPrivateEvents is a single
+// server-streaming RPC with upfront domain/entity filters and no in-stream
+// revisions.
+type PrivateStreamHandle interface {
+	Cancel()
+	Done() <-chan struct{}
+	EndErr() error
+}
+
+// PrivateTransport opens a filtered WatchWorkerPrivateEvents stream against a
+// Worker over either an E2EE tunnel channel or the local control IPC socket.
+type PrivateTransport interface {
+	OpenWorkerPrivateEvents(ctx context.Context, req *leapmuxv1.WatchWorkerPrivateEventsRequest,
+		onEvent func(*leapmuxv1.WorkerPrivateEvent)) (PrivateStreamHandle, error)
 }
 
 // Transport abstracts "stream a WatchEvents subscription against
@@ -282,6 +308,75 @@ func (t *ChannelTransport) OpenWatchEvents(parentCtx context.Context, req *leapm
 	return &channelHandle{endReason: reason, ch: t.channel, reqID: reqID, ctx: ctx, cancel: cancel, done: done}, nil
 }
 
+// OpenWorkerPrivateEvents implements PrivateTransport over an E2EE channel.
+func (t *ChannelTransport) OpenWorkerPrivateEvents(parentCtx context.Context, req *leapmuxv1.WatchWorkerPrivateEventsRequest,
+	onEvent func(*leapmuxv1.WorkerPrivateEvent),
+) (PrivateStreamHandle, error) {
+	if t.channel == nil {
+		return nil, errors.New("nil channel")
+	}
+	if req == nil {
+		req = &leapmuxv1.WatchWorkerPrivateEventsRequest{}
+	}
+	payload, err := proto.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(parentCtx)
+	var closed atomic.Bool
+	reason := &endReason{}
+	respCh := make(chan *leapmuxv1.InnerRpcResponse, 1)
+	reqID, err := t.channel.SendRPCNoWait(ctx, leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, payload, tunnel.RPCHandlers{
+		Response: respCh,
+		Stream: func(msg *leapmuxv1.InnerStreamMessage) {
+			if closed.Load() {
+				return
+			}
+			if rpcErr := msg.GetError(); rpcErr != nil {
+				logEndingStreamError(t.logger, "channel", rpcErr)
+				reason.record(channelwire.ErrorOf(rpcErr))
+				cancel()
+				return
+			}
+			if len(msg.GetPayload()) == 0 {
+				if msg.GetEnd() {
+					cancel()
+				}
+				return
+			}
+			if evt, ok := decodePrivateFrame(t.logger, "channel", msg.GetPayload()); ok && onEvent != nil {
+				onEvent(evt)
+			}
+			if msg.GetEnd() {
+				cancel()
+			}
+		},
+	})
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-ctx.Done():
+		case <-t.channel.Context().Done():
+			reason.record(fmt.Errorf("%w: %w", errChannelClosed, context.Cause(t.channel.Context())))
+		case resp := <-respCh:
+			if rpcErr := resp.GetError(); rpcErr != nil {
+				logEndingStreamError(t.logger, "channel", rpcErr)
+				reason.record(channelwire.ErrorOf(rpcErr))
+			}
+		}
+		closed.Store(true)
+		t.channel.UnregisterStream(reqID)
+		t.channel.UnregisterPending(reqID)
+		cancel()
+	}()
+	return &channelHandle{endReason: reason, ch: t.channel, reqID: reqID, ctx: ctx, cancel: cancel, done: done}, nil
+}
+
 // errChannelClosed is the end reason of a subscription whose E2EE channel
 // closed under it: the hub dropped the relay, or the Worker went away.
 var errChannelClosed = errors.New("the channel to the worker closed")
@@ -423,6 +518,78 @@ func (t *LocalIPCTransport) OpenWatchEvents(parentCtx context.Context, req *leap
 			}
 			onFrame(resp)
 			if env.GetEnd() {
+				return
+			}
+		}
+	}()
+	return &localIPCHandle{
+		endReason:   reason,
+		client:      t.client,
+		clientReqID: clientReqID,
+		ctx:         ctx,
+		cancel:      cancel,
+		done:        done,
+	}, nil
+}
+
+// OpenWorkerPrivateEvents implements PrivateTransport over local control IPC.
+func (t *LocalIPCTransport) OpenWorkerPrivateEvents(parentCtx context.Context, req *leapmuxv1.WatchWorkerPrivateEventsRequest,
+	onEvent func(*leapmuxv1.WorkerPrivateEvent),
+) (PrivateStreamHandle, error) {
+	if t.client == nil {
+		return nil, errors.New("nil ControlIPCService client")
+	}
+	if req == nil {
+		req = &leapmuxv1.WatchWorkerPrivateEventsRequest{}
+	}
+	payload, err := proto.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	clientReqID := id.Generate()
+	ctx, cancel := context.WithCancel(parentCtx)
+	stream, err := t.client.StreamInner(ctx, &leapmuxv1.StreamInnerRequest{
+		Method:          "worker." + leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
+		Payload:         payload,
+		TargetWorkerId:  t.targetWorkerID,
+		ClientRequestId: clientReqID,
+	})
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	reason := &endReason{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		defer func() { _ = stream.Close() }()
+		for {
+			msg, err := stream.Receive()
+			if err != nil {
+				if errors.Is(err, io.EOF) || ctx.Err() != nil {
+					break
+				}
+				t.logger.Error("streamevents: private stream ended with a transport error",
+					"transport", "local-ipc", "error", err)
+				reason.record(err)
+				return
+			}
+			if rpcErr := msg.GetError(); rpcErr != nil {
+				logEndingStreamError(t.logger, "local-ipc", rpcErr)
+				reason.record(channelwire.ErrorOf(rpcErr))
+				return
+			}
+			if len(msg.GetPayload()) == 0 {
+				if msg.GetEnd() {
+					return
+				}
+				continue
+			}
+			if evt, ok := decodePrivateFrame(t.logger, "local-ipc", msg.GetPayload()); ok && onEvent != nil {
+				onEvent(evt)
+			}
+			if msg.GetEnd() {
 				return
 			}
 		}

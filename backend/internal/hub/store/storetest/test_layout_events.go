@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/stretchr/testify/assert"
@@ -17,7 +15,6 @@ import (
 func (s *Suite) testLayoutEvents(t *testing.T) {
 	st := s.NewStore(t)
 	owner := userid.MustNew(SeedUser(t, st, "layout-fact-owner").ID)
-	other := userid.MustNew(SeedUser(t, st, "layout-fact-other").ID)
 	workspace := SeedWorkspace(t, st, owner.String(), "Layout replay")
 	ctx := t.Context()
 
@@ -76,7 +73,6 @@ func (s *Suite) testLayoutEvents(t *testing.T) {
 	assert.Equal(t, "layout-journal", headState.Head.JournalID)
 	assert.Equal(t, key, headState.Head.CursorKey)
 	assert.True(t, headState.WorkspaceLive)
-	assert.False(t, headState.OwnerLifecyclePending)
 	assert.Nil(t, headState.WorkspaceFinalSequence)
 
 	empty, err := st.LayoutEvents().ReadPage(ctx, owner, "", 0, 10)
@@ -84,7 +80,6 @@ func (s *Suite) testLayoutEvents(t *testing.T) {
 	assert.Empty(t, empty.Rows)
 	assert.Equal(t, "layout-journal", empty.Head.JournalID)
 	assert.Equal(t, key, empty.Head.CursorKey)
-	assert.False(t, empty.OwnerLifecyclePending)
 
 	write := func(label string, outcome error) error {
 		return st.RunInTransaction(ctx, func(tx store.Store) error {
@@ -186,39 +181,4 @@ func (s *Suite) testLayoutEvents(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, headCalls, "warm appends must not call NewHead")
-
-	// ClaimLifecycle and OwnerLifecyclePending across all dialects.
-	require.NoError(t, st.LifecycleOutbox().Insert(ctx, store.InsertLifecycleOutboxParams{
-		UserID:  owner,
-		OpType:  leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
-		Payload: []byte(`{"workspace_id":"w","title":"Renamed"}`),
-	}))
-	pending, err := st.LifecycleOutbox().ListPending(ctx, store.ListPendingLifecycleOutboxParams{UserID: owner, Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-
-	pendingPage, err := st.LayoutEvents().ReadPage(ctx, owner, "", finalSeq, 10)
-	require.NoError(t, err)
-	assert.True(t, pendingPage.OwnerLifecyclePending)
-
-	// Wrong owner cannot claim the outbox row.
-	claimed, err := st.LayoutEvents().ClaimLifecycle(ctx, other, pending[0].ID)
-	require.NoError(t, err)
-	assert.False(t, claimed)
-
-	// First claim by the owner succeeds; second claim is idempotently false.
-	claimed, err = st.LayoutEvents().ClaimLifecycle(ctx, owner, pending[0].ID)
-	require.NoError(t, err)
-	assert.True(t, claimed)
-	claimed, err = st.LayoutEvents().ClaimLifecycle(ctx, owner, pending[0].ID)
-	require.NoError(t, err)
-	assert.False(t, claimed)
-
-	require.NoError(t, st.LifecycleOutbox().MarkConsumed(ctx, store.MarkLifecycleOutboxConsumedParams{
-		ID:         pending[0].ID,
-		ConsumedAt: time.Now().UTC(),
-	}))
-	drainedPage, err := st.LayoutEvents().ReadPage(ctx, owner, "", finalSeq, 10)
-	require.NoError(t, err)
-	assert.False(t, drainedPage.OwnerLifecyclePending)
 }

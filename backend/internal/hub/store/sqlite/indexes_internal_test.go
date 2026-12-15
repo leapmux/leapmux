@@ -407,12 +407,13 @@ func TestIDPrefixQueriesAreSargable(t *testing.T) {
 		{"worker_registration_keys.sql", "ListRegistrationKeysAdminByIDPrefix", false},
 		{"workspaces.sql", "ListAccessibleWorkspacesByIDExact", false},
 		{"workspaces.sql", "ListAccessibleWorkspacesByIDPrefix", true},
-		{"workspace_tab_owned.sql", "ListRenderedTabsByIDExact", false},
-		{"workspace_tab_owned.sql", "ListRenderedTabsByIDPrefix", false},
+		{"layout.sql", "ListTabsByIDExact", false},
+		{"layout.sql", "ListTabsByIDPrefix", false},
 		{"workspace_sections.sql", "ListWorkspaceSectionsByIDExact", false},
 		{"workspace_sections.sql", "ListWorkspaceSectionsByIDPrefix", true},
 		{"oauth_providers.sql", "ListOAuthProvidersByIDExact", false},
 		{"oauth_providers.sql", "ListOAuthProvidersByIDPrefix", false},
+		{"user_sync.sql", "ListClientAcksByPrefix", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.query, func(t *testing.T) {

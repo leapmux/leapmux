@@ -15,11 +15,6 @@ import (
 // expires, otherwise the forced cancellation leaves the drain no time to observe
 // the handlers returning and close their connections. Pin that ordering so a
 // future constant edit cannot silently invert it.
-//
-// httpDrainTimeout vs crdtShutdownTimeout is deliberately NOT asserted here: the
-// CRDT registry is shut down only after the drain completes (Serve receives
-// shutdownDone before calling crdtRegistry.Shutdown), so no in-flight handler can
-// observe a shut-down registry regardless of the two durations.
 func TestShutdownTimeoutsAreOrdered(t *testing.T) {
 	require.Less(t, handlerGrace, httpDrainTimeout,
 		"handlerGrace must cancel laggards before the drain expires")

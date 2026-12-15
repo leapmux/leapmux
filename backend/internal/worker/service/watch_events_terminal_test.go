@@ -64,7 +64,7 @@ func TestWatchEvents_Terminal_ResubscribeWithCurrentOffset_NoDuplicate(t *testin
 	// the current screen contents and replay_complete=true.
 	w1 := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-resub", AfterOffset: 0, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-resub", AfterOffset: 0}},
 	}, w1)
 
 	var firstCatchUp *leapmuxv1.TerminalData
@@ -91,7 +91,7 @@ func TestWatchEvents_Terminal_ResubscribeWithCurrentOffset_NoDuplicate(t *testin
 
 	w2 := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-resub", AfterOffset: currentOffset, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-resub", AfterOffset: currentOffset}},
 	}, w2)
 
 	var datas []*leapmuxv1.TerminalData
@@ -139,7 +139,7 @@ func TestWatchEvents_Terminal_IncrementalDeltaAfterResubscribe(t *testing.T) {
 	// is_snapshot=false containing only the new bytes.
 	w2 := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-delta", AfterOffset: firstOffset, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-delta", AfterOffset: firstOffset}},
 	}, w2)
 
 	var delta *leapmuxv1.TerminalData
@@ -179,7 +179,7 @@ func TestWatchEvents_Terminal_AltScreenRecoveryAfterRingWrap(t *testing.T) {
 
 	w := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-altrecover", AfterOffset: 0, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-altrecover", AfterOffset: 0}},
 	}, w)
 
 	var snap *leapmuxv1.TerminalData
@@ -271,7 +271,7 @@ func TestWatchEvents_Terminal_ColdSubscribeAfterRingWrap(t *testing.T) {
 	// window.
 	w := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-wrap", AfterOffset: 0, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-wrap", AfterOffset: 0}},
 	}, w)
 
 	var snap *leapmuxv1.TerminalData
@@ -315,7 +315,6 @@ func TestWatchEvents_Terminal_ReplayOfAnExitedTerminalStatesExited(t *testing.T)
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{
 			TerminalId: "exited-term",
-			Mode:       leapmuxv1.WatchMode_WATCH_MODE_FULL,
 		}},
 	}, w)
 	waitWatchUpdateAck(t, w)
@@ -405,9 +404,31 @@ func TestReplayTerminalCatchUpStatesTheDerivedStatus(t *testing.T) {
 
 			svc, _, _ := setupTestService(t)
 			row := tc.setup(t, svc, "term-replay")
+			rec := terminalRecordFromDB(row)
+
+			// Verify derived status and PrivateEvents TerminalStateLevel for all 5 states.
+			derived := svc.derivedTerminalStatusEvent(&rec, false)
+			require.NotNil(t, derived.GetStatusChange())
+			assert.Equal(t, tc.wantStatus.String(), derived.GetStatusChange().GetStatus().String())
+			assert.Equal(t, tc.wantError, derived.GetStatusChange().GetStartupError())
+			assert.Equal(t, tc.wantMessage, derived.GetStatusChange().GetStartupMessage())
+			assert.Nil(t, derived.GetStatusChange().GetGitStatus(), "a replayed status carries no git status")
+
+			level := svc.terminalStateLevel(&rec, 0)
+			assert.Equal(t, tc.wantStatus.String(), level.GetStatus().String())
+			assert.Equal(t, tc.wantError, level.GetStartupError())
+			assert.Equal(t, tc.wantMessage, level.GetStartupMessage())
+
 			w := newTestWriter()
-			svc.replayTerminalCatchUp(newReplaySink(w, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: row.ID}, terminalRecordFromDB(row))
-			waitForWireTerminalStatuses(t, w, 1)
+			svc.replayTerminalCatchUp(newReplaySink(w, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: row.ID}, rec)
+
+			wantOnWatch := tc.wantStatus == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED ||
+				tc.wantStatus == leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED
+			if wantOnWatch {
+				waitForWireTerminalStatuses(t, w, 1)
+			} else {
+				require.Eventually(t, func() bool { return terminalStatusQueues(svc) == 0 }, 30*time.Second, time.Millisecond)
+			}
 
 			var changes []*leapmuxv1.TerminalStatusChange
 			for _, s := range w.streamsSnapshot() {
@@ -417,6 +438,10 @@ func TestReplayTerminalCatchUpStatesTheDerivedStatus(t *testing.T) {
 					assert.Equal(t, row.ID, resp.GetTerminalEvent().GetTerminalId())
 					changes = append(changes, sc)
 				}
+			}
+			if !wantOnWatch {
+				assert.Empty(t, changes, "WatchEvents suppresses %s status under Option 1b", tc.wantStatus)
+				return
 			}
 			require.Len(t, changes, 1, "the replay states the status exactly once")
 			assert.Equal(t, tc.wantStatus.String(), changes[0].GetStatus().String())
@@ -567,7 +592,6 @@ func TestWatchEvents_Terminal_ScreenGeometryCatchUpSetsReplayComplete(t *testing
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{
 			TerminalId:     "t-geom-replay",
 			AfterOffset:    0,
-			Mode:           leapmuxv1.WatchMode_WATCH_MODE_FULL,
 			ScreenGeometry: true,
 		}},
 	}, w1)
@@ -602,7 +626,6 @@ func TestWatchEvents_Terminal_ScreenGeometryCatchUpSetsReplayComplete(t *testing
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{
 			TerminalId:            "t-geom-replay",
 			AfterOffset:           wantOffset,
-			Mode:                  leapmuxv1.WatchMode_WATCH_MODE_FULL,
 			ScreenGeometry:        true,
 			ScreenEpoch:           epoch,
 			AfterGeometryRevision: revision,

@@ -12,12 +12,11 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { batch, createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { AgentEventSchema, WatchAgentEntrySchema, WatchAgentStateSchema, WatchEventsRequestSchema, WatchEventsResponseSchema, WatchMode, WatchRejectionReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
+import { AgentEventSchema, WatchAgentEntrySchema, WatchAgentStateSchema, WatchEventsRequestSchema, WatchEventsResponseSchema, WatchRejectionReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
 import { ChannelError } from '~/lib/channel'
 import { STREAM_HEALTHY_AFTER_MS } from '~/lib/retry'
-import { emitAddTab } from '~/stores/tabOps'
 import { deferred } from '~/test-support/async'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 
 vi.mock('~/components/common/Toast', () => ({
@@ -56,10 +55,9 @@ interface FakeHandle {
   _requestId: () => bigint
 }
 
-function watchAgentState(entry: Pick<WatchAgentEntry, 'agentId' | 'mode' | 'replayId'>) {
+function watchAgentState(entry: Pick<WatchAgentEntry, 'agentId' | 'replayId'>) {
   return create(WatchAgentStateSchema, {
     agentId: entry.agentId,
-    mode: entry.mode,
     replayId: entry.replayId,
   })
 }
@@ -67,7 +65,7 @@ function watchAgentState(entry: Pick<WatchAgentEntry, 'agentId' | 'mode' | 'repl
 function makeHandle(initialId = 0n, opening?: Parameters<typeof watchEventsViaChannel>[1]): FakeHandle {
   let requestId = initialId
   const requests = new Map<bigint, WatchEventsRequest>()
-  let registered = new Map<string, { agentId: string, mode: WatchMode, replayId: bigint }>()
+  let registered = new Map<string, { agentId: string, replayId: bigint }>()
   if (opening)
     requests.set(initialId, create(WatchEventsRequestSchema, opening))
   let onEvent: ((resp: WatchEventsResponse) => void) | undefined
@@ -93,7 +91,6 @@ function makeHandle(initialId = 0n, opening?: Parameters<typeof watchEventsViaCh
             entry.agentId,
             {
               agentId: entry.agentId,
-              mode: entry.mode,
               replayId: entry.replayId,
             },
           ]))
@@ -156,10 +153,10 @@ describe('useWatchEventsStreams', () => {
     await Promise.resolve()
   }
 
-  function mount(plansFn: () => Map<string, WatchPlan>, opts: Partial<Pick<UseWatchEventsStreamsOpts, 'onEvent' | 'onHandleRetired' | 'onWorkerOnline' | 'onPromoted' | 'onReplayRequested' | 'onReplayRetired'>> = {}) {
+  function mount(plansFn: () => Map<string, WatchPlan>, opts: Partial<Pick<UseWatchEventsStreamsOpts, 'onEvent' | 'onHandleRetired' | 'onPromoted' | 'onReplayRequested' | 'onReplayRetired'>> = {}) {
     return createRoot((dispose) => {
       disposeRoot = dispose
-      const harness = installTestBridge({ workspaceId: WS })
+      const harness = installTestLayoutBridge({ workspaceId: WS })
       const stores = createTestTabStores(WS)
       const plans = createMemo(plansFn)
       const hook = useWatchEventsStreams({
@@ -169,7 +166,6 @@ describe('useWatchEventsStreams', () => {
         ...(opts.onHandleRetired
           ? { onHandleRetired: opts.onHandleRetired }
           : {}),
-        onWorkerOnline: opts.onWorkerOnline ?? (() => {}),
         onPromoted: opts.onPromoted ?? (() => {}),
         ...(opts.onReplayRequested
           ? { onReplayRequested: opts.onReplayRequested }
@@ -190,20 +186,17 @@ describe('useWatchEventsStreams', () => {
           agents: [
             create(WatchAgentEntrySchema, {
               agentId: 'child-1',
-              mode: WatchMode.FULL,
               cursorSeq,
               windowTailSeq: cursorSeq - 1n,
               replay: WatchReplayMode.AFTER_CURSOR_OR_NONE,
             }),
-            create(WatchAgentEntrySchema, { agentId: 'sibling-1', mode: WatchMode.FULL }),
-            create(WatchAgentEntrySchema, { agentId: 'root-1', mode: WatchMode.NOTIFY }),
+            create(WatchAgentEntrySchema, { agentId: 'sibling-1' }),
           ],
           terminals: [],
           terminalResync: new Set<string>(),
           agentReplayIdentities: new Map([
             ['child-1', identity],
             ['sibling-1', 'sibling-root'],
-            ['root-1', 'unused-notify-context'],
           ]),
         },
       ],
@@ -283,7 +276,6 @@ describe('useWatchEventsStreams', () => {
     expect(retired).toHaveBeenCalledExactlyOnceWith('w1', opening.updateId, ['child-1'], 'replaced')
     expect(replacement.agents.find(entry => entry.agentId === 'child-1')).toMatchObject({ replayId: replacement.updateId, cursorSeq: 9n, windowTailSeq: 8n })
     expect(replacement.agents.find(entry => entry.agentId === 'sibling-1')?.replayId).toBe(opening.updateId)
-    expect(replacement.agents.find(entry => entry.agentId === 'root-1')).toMatchObject({ mode: WatchMode.NOTIFY, replayId: 0n })
     expect(replacement.updateId).toBeGreaterThan(opening.updateId)
     expect(requested.mock.calls.at(-1)?.[3]).toEqual(new Map([
       ['child-1', 'after'],
@@ -296,16 +288,14 @@ describe('useWatchEventsStreams', () => {
     expect(requested).toHaveBeenCalledTimes(2)
   })
 
-  it('cancels a full replay signal on demotion and replacement without cancelling a sibling', async () => {
+  it('cancels a full replay signal on removal and replacement without cancelling a sibling', async () => {
     const [identity, setIdentity] = createSignal('owner-1')
-    const [mode, setMode] = createSignal(WatchMode.FULL)
+    const [includeChild, setIncludeChild] = createSignal(true)
     const { hook } = mount(() => {
       const plans = identityPlans(identity())
       const plan = plans.get('w1')!
-      plan.agents[0] = {
-        ...plan.agents[0]!,
-        mode: mode(),
-      }
+      if (!includeChild())
+        plan.agents = plan.agents.filter(entry => entry.agentId !== 'child-1')
       return plans
     })
     await flush()
@@ -337,7 +327,7 @@ describe('useWatchEventsStreams', () => {
     expect(replacement).not.toBe(first)
     expect(replacement?.aborted).toBe(false)
     acknowledge()
-    setMode(WatchMode.NOTIFY)
+    setIncludeChild(false)
     await flush()
     expect(replacement?.aborted).toBe(true)
     expect(hook.agentReplaySignal('w1', 'child-1')).toBeUndefined()
@@ -516,7 +506,7 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -526,21 +516,21 @@ describe('useWatchEventsStreams', () => {
         'w2',
         {
           agents: [
-            { agentId: 'a2', mode: WatchMode.FULL } as never,
+            { agentId: 'a2' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
         },
       ],
     ]))
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
       position: '1',
       workerId: 'w1',
     })
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a2',
       tileId: harness.rootTileId,
@@ -567,7 +557,6 @@ describe('useWatchEventsStreams', () => {
           agents: [
             {
               agentId: 'a1',
-              mode: WatchMode.FULL,
               cursorSeq: 17n,
               replay: WatchReplayMode.AFTER_CURSOR_OR_NONE,
             } as never,
@@ -591,17 +580,18 @@ describe('useWatchEventsStreams', () => {
 
   it('requests promotion replay before the update reaches the transport', async () => {
     const order: string[] = []
-    const [mode, setMode] = createSignal(WatchMode.NOTIFY)
+    const [includeAgent, setIncludeAgent] = createSignal(false)
     mount(() => new Map([
       [
         'w1',
         {
-          agents: [
-            {
-              agentId: 'a1',
-              mode: mode(),
-            } as never,
-          ],
+          agents: includeAgent()
+            ? [
+                {
+                  agentId: 'a1',
+                } as never,
+              ]
+            : [],
           terminals: [],
           terminalResync: new Set<string>(),
         },
@@ -612,7 +602,7 @@ describe('useWatchEventsStreams', () => {
     await flush()
     expect(order).toEqual([])
     handles[0]!.update.mockImplementation(() => order.push('transport'))
-    setMode(WatchMode.FULL)
+    setIncludeAgent(true)
     await flush()
     expect(order).toEqual(['requested', 'transport'])
   })
@@ -625,10 +615,10 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
             ...(includeOther()
               ? [
-                  { agentId: 'a2', mode: WatchMode.NOTIFY } as never,
+                  { agentId: 'a2' } as never,
                 ]
               : []),
           ],
@@ -642,7 +632,10 @@ describe('useWatchEventsStreams', () => {
     setIncludeOther(true)
     await flush()
     expect(handles[0]!.update).toHaveBeenCalledTimes(1)
-    expect(requested).toHaveBeenCalledTimes(1)
+    expect(requested).toHaveBeenCalledTimes(2)
+    expect(requested.mock.calls[1]?.[2]).toEqual([
+      expect.objectContaining({ agentId: 'a2' }),
+    ])
   })
 
   it('carries the first replay identity and fixed cursors through a coalesced FULL request', async () => {
@@ -657,14 +650,13 @@ describe('useWatchEventsStreams', () => {
           agents: [
             {
               agentId: 'a1',
-              mode: WatchMode.FULL,
               replay: WatchReplayMode.AFTER_CURSOR_OR_NONE,
               cursorSeq: cursor(),
               windowTailSeq: tail(),
             } as never,
             ...(includeOther()
               ? [
-                  { agentId: 'a2', mode: WatchMode.NOTIFY } as never,
+                  { agentId: 'a2' } as never,
                 ]
               : []),
           ],
@@ -696,23 +688,24 @@ describe('useWatchEventsStreams', () => {
     const latest = fromBinary(WatchEventsRequestSchema, toBinary(WatchEventsRequestSchema, create(WatchEventsRequestSchema, update)))
     expect(latest.updateId).not.toBe(first.updateId)
     expect(latest.agents.find(entry => entry.agentId === 'a1')).toMatchObject({ replayId: first.updateId, cursorSeq: 7n, windowTailSeq: 6n })
-    expect(latest.agents.find(entry => entry.agentId === 'a2')?.replayId).toBe(0n)
-    expect(requested).toHaveBeenCalledTimes(1)
+    expect(latest.agents.find(entry => entry.agentId === 'a2')?.replayId).toBe(latest.updateId)
+    expect(requested).toHaveBeenCalledTimes(2)
   })
 
-  it('gives a later FULL lifetime its own transmitted identity when the demotion is skipped', async () => {
-    const [mode, setMode] = createSignal(WatchMode.FULL)
+  it('gives a later FULL lifetime its own transmitted identity when removal is skipped', async () => {
+    const [present, setPresent] = createSignal(true)
     mount(() => new Map([
       [
         'w1',
         {
-          agents: [
-            {
-              agentId: 'a1',
-              mode: mode(),
-              cursorSeq: 7n,
-            } as never,
-          ],
+          agents: present()
+            ? [
+                {
+                  agentId: 'a1',
+                  cursorSeq: 7n,
+                } as never,
+              ]
+            : [],
           terminals: [],
           terminalResync: new Set<string>(),
         },
@@ -720,14 +713,14 @@ describe('useWatchEventsStreams', () => {
     ]))
     await flush()
     const firstId = vi.mocked(watchEventsViaChannel).mock.calls[0]?.[1].updateId
-    setMode(WatchMode.NOTIFY)
+    setPresent(false)
     await flush()
-    setMode(WatchMode.FULL)
+    setPresent(true)
     await flush()
     expect(handles[0]!.update).toHaveBeenCalledTimes(2)
-    const demoted = fromBinary(WatchEventsRequestSchema, toBinary(WatchEventsRequestSchema, create(WatchEventsRequestSchema, handles[0]!.update.mock.calls[0]?.[0])))
+    const removed = fromBinary(WatchEventsRequestSchema, toBinary(WatchEventsRequestSchema, create(WatchEventsRequestSchema, handles[0]!.update.mock.calls[0]?.[0])))
     const resumed = fromBinary(WatchEventsRequestSchema, toBinary(WatchEventsRequestSchema, create(WatchEventsRequestSchema, handles[0]!.update.mock.calls[1]?.[0])))
-    expect(demoted.agents[0]?.replayId).toBe(0n)
+    expect(removed.agents).toEqual([])
     expect(resumed.agents[0]?.replayId).toBe(resumed.updateId)
     expect(resumed.agents[0]?.replayId).not.toBe(firstId)
   })
@@ -740,10 +733,10 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
             ...(includeOther()
               ? [
-                  { agentId: 'a2', mode: WatchMode.NOTIFY } as never,
+                  { agentId: 'a2' } as never,
                 ]
               : []),
           ],
@@ -752,7 +745,7 @@ describe('useWatchEventsStreams', () => {
         },
       ],
     ]), { onReplayRetired: retired })
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -788,7 +781,7 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -811,10 +804,9 @@ describe('useWatchEventsStreams', () => {
     expect(retired).not.toHaveBeenCalled()
   })
 
-  it.each(['demoted', 'removed'] as const)('retires the exact replay when its agent is %s', async (reason) => {
+  it('retires the exact replay when its agent is removed', async () => {
     const retired = vi.fn()
     const [present, setPresent] = createSignal(true)
-    const [mode, setMode] = createSignal(WatchMode.FULL)
     mount(() => new Map([
       [
         'w1',
@@ -823,7 +815,6 @@ describe('useWatchEventsStreams', () => {
             ? [
                 {
                   agentId: 'a1',
-                  mode: mode(),
                 } as never,
               ]
             : [],
@@ -834,12 +825,9 @@ describe('useWatchEventsStreams', () => {
     ]), { onReplayRetired: retired })
     await flush()
     const requestId = vi.mocked(watchEventsViaChannel).mock.calls[0]?.[1].updateId
-    if (reason === 'demoted')
-      setMode(WatchMode.NOTIFY)
-    else
-      setPresent(false)
+    setPresent(false)
     await flush()
-    expect(retired).toHaveBeenCalledWith('w1', requestId, ['a1'], reason)
+    expect(retired).toHaveBeenCalledWith('w1', requestId, ['a1'], 'removed')
   })
 
   it('retires a rejected replay request without affecting another agent', async () => {
@@ -849,8 +837,8 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
-            { agentId: 'a2', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
+            { agentId: 'a2' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -883,7 +871,7 @@ describe('useWatchEventsStreams', () => {
             'w1',
             {
               agents: [
-                { agentId: 'a1', mode: WatchMode.FULL } as never,
+                { agentId: 'a1' } as never,
               ],
               terminals: [],
               terminalResync: new Set<string>(),
@@ -908,7 +896,7 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -926,7 +914,7 @@ describe('useWatchEventsStreams', () => {
   })
 
   it('copies each requested replay entry before the transport runs', async () => {
-    const entry = { agentId: 'a1', mode: WatchMode.FULL, cursorSeq: 17n } as never
+    const entry = { agentId: 'a1', cursorSeq: 17n } as never
     const requested = vi.fn()
     mount(() => new Map([
       [
@@ -958,7 +946,7 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -978,17 +966,18 @@ describe('useWatchEventsStreams', () => {
   it('retires only the new promotion when an update send fails', async () => {
     const requested = vi.fn()
     const retired = vi.fn()
-    const [mode, setMode] = createSignal(WatchMode.NOTIFY)
+    const [includeSecond, setIncludeSecond] = createSignal(false)
     mount(() => new Map([
       [
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
-            {
-              agentId: 'a2',
-              mode: mode(),
-            } as never,
+            { agentId: 'a1' } as never,
+            ...(includeSecond()
+              ? [
+                  { agentId: 'a2' } as never,
+                ]
+              : []),
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -1000,7 +989,7 @@ describe('useWatchEventsStreams', () => {
     handle.update.mockImplementationOnce(() => {
       throw new Error('The update failed.')
     })
-    setMode(WatchMode.FULL)
+    setIncludeSecond(true)
     await flush()
     expect(retired).toHaveBeenCalledTimes(1)
     const promotionId = requested.mock.calls[1]?.[1]
@@ -1018,20 +1007,19 @@ describe('useWatchEventsStreams', () => {
     const requested = vi.fn()
     const retired = vi.fn()
     const onEvent = vi.fn()
-    const [includeOther, setIncludeOther] = createSignal(false)
+    const [includeTerminal, setIncludeTerminal] = createSignal(false)
     mount(() => new Map([
       [
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
-            ...(includeOther()
-              ? [
-                  { agentId: 'a2', mode: WatchMode.NOTIFY } as never,
-                ]
-              : []),
+            { agentId: 'a1' } as never,
           ],
-          terminals: [],
+          terminals: includeTerminal()
+            ? [
+                { terminalId: 't1', afterOffset: 0n } as never,
+              ]
+            : [],
           terminalResync: new Set<string>(),
         },
       ],
@@ -1053,7 +1041,7 @@ describe('useWatchEventsStreams', () => {
     })
     handles[0]!._emit(completed)
     expect(onEvent).toHaveBeenCalledWith('w1', completed, handles[0])
-    setIncludeOther(true)
+    setIncludeTerminal(true)
     await flush()
     handles[0]!._emit({
       event: {
@@ -1070,7 +1058,7 @@ describe('useWatchEventsStreams', () => {
     expect(requested).toHaveBeenCalledTimes(1)
     expect(retired).not.toHaveBeenCalled()
     // NOT_FOUND removes the worker's registration. A later real revision promotes again.
-    setIncludeOther(false)
+    setIncludeTerminal(false)
     await flush()
     expect(requested).toHaveBeenCalledTimes(2)
     expect(requested).toHaveBeenLastCalledWith('w1', handles[0]!._requestId(), [
@@ -1105,20 +1093,19 @@ describe('useWatchEventsStreams', () => {
     },
   ])('accepts completion only from its current FULL origin: $label', async ({ origin, wrongLifetime, completed }) => {
     const retired = vi.fn()
-    const [includeOther, setIncludeOther] = createSignal(false)
+    const [includeTerminal, setIncludeTerminal] = createSignal(false)
     mount(() => new Map([
       [
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
-            ...(includeOther()
-              ? [
-                  { agentId: 'a2', mode: WatchMode.NOTIFY } as never,
-                ]
-              : []),
+            { agentId: 'a1' } as never,
           ],
-          terminals: [],
+          terminals: includeTerminal()
+            ? [
+                { terminalId: 't1', afterOffset: 0n } as never,
+              ]
+            : [],
           terminalResync: new Set<string>(),
         },
       ],
@@ -1144,7 +1131,7 @@ describe('useWatchEventsStreams', () => {
         }),
       },
     }))
-    setIncludeOther(true)
+    setIncludeTerminal(true)
     await flush()
     handle._emit(create(WatchEventsResponseSchema, {
       event: {
@@ -1167,17 +1154,18 @@ describe('useWatchEventsStreams', () => {
   it('groups teardown by each replay request and ignores late open resolution', async () => {
     const requested = vi.fn()
     const retired = vi.fn()
-    const [mode, setMode] = createSignal(WatchMode.NOTIFY)
+    const [includeSecond, setIncludeSecond] = createSignal(false)
     mount(() => new Map([
       [
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
-            {
-              agentId: 'a2',
-              mode: mode(),
-            } as never,
+            { agentId: 'a1' } as never,
+            ...(includeSecond()
+              ? [
+                  { agentId: 'a2' } as never,
+                ]
+              : []),
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -1185,7 +1173,7 @@ describe('useWatchEventsStreams', () => {
       ],
     ]), { onReplayRequested: requested, onReplayRetired: retired })
     await flush()
-    setMode(WatchMode.FULL)
+    setIncludeSecond(true)
     await flush()
     disposeRoot?.()
     disposeRoot = undefined
@@ -1214,7 +1202,7 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a3', mode: WatchMode.FULL } as never,
+            { agentId: 'a3' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -1241,7 +1229,7 @@ describe('useWatchEventsStreams', () => {
             'w1',
             {
               agents: [
-                { agentId: 'a1', mode: WatchMode.FULL } as never,
+                { agentId: 'a1' } as never,
               ],
               terminals: [],
               terminalResync: new Set<string>(),
@@ -1262,7 +1250,6 @@ describe('useWatchEventsStreams', () => {
     vi.mocked(watchEventsViaChannel).mockImplementationOnce(() => new Promise<Awaited<ReturnType<typeof watchEventsViaChannel>>>((_resolve, reject) => {
       rejectOldOpen = reject
     }))
-    const online = vi.fn()
     const [present, setPresent] = createSignal(true)
     mount(() => present()
       ? new Map([
@@ -1270,25 +1257,22 @@ describe('useWatchEventsStreams', () => {
             'w1',
             {
               agents: [
-                { agentId: 'a1', mode: WatchMode.FULL } as never,
+                { agentId: 'a1' } as never,
               ],
               terminals: [],
               terminalResync: new Set<string>(),
             },
           ],
         ])
-      : new Map(), { onWorkerOnline: online })
+      : new Map())
     await flush()
     setPresent(false)
     await flush()
     setPresent(true)
     await flush()
     expect(handles).toHaveLength(1)
-    expect(online).toHaveBeenCalledWith('w1', true)
-    online.mockClear()
     rejectOldOpen(new ChannelError('transport', 'The old open failed.'))
     await flush()
-    expect(online).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1000)
     await flush()
     expect(watchEventsViaChannel).toHaveBeenCalledTimes(2)
@@ -1301,14 +1285,14 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
         },
       ],
     ]))
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -1344,20 +1328,19 @@ describe('useWatchEventsStreams', () => {
 
   it('ignores events and closure callbacks from a replaced stream', async () => {
     const onEvent = vi.fn()
-    const onWorkerOnline = vi.fn()
     const onHandleRetired = vi.fn()
     mount(() => new Map([
       [
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
         },
       ],
-    ]), { onEvent, onWorkerOnline, onHandleRetired })
+    ]), { onEvent, onHandleRetired })
     await flush()
     const previous = handles[0]
     if (previous === undefined)
@@ -1371,7 +1354,6 @@ describe('useWatchEventsStreams', () => {
     if (current === undefined)
       throw new Error('expected a live stream handle')
     onEvent.mockClear()
-    onWorkerOnline.mockClear()
     const response = {
       event: {
         case: 'agentEvent',
@@ -1382,7 +1364,6 @@ describe('useWatchEventsStreams', () => {
     previous._end()
     previous._error(new ChannelError('transport', 'old stream closed'))
     expect(onEvent).not.toHaveBeenCalled()
-    expect(onWorkerOnline).not.toHaveBeenCalled()
     current._emit(response)
     expect(onEvent).toHaveBeenCalledExactlyOnceWith('w1', response, current)
     expect(onHandleRetired).toHaveBeenCalledExactlyOnceWith(previous)
@@ -1390,17 +1371,17 @@ describe('useWatchEventsStreams', () => {
     expect(handles).toHaveLength(2)
   })
 
-  it('plan mode change sends update without re-opening', async () => {
-    const harness = installTestBridge({ workspaceId: WS })
+  it('plan change sends update without re-opening', async () => {
+    const harness = installTestLayoutBridge({ workspaceId: WS })
     const stores = createTestTabStores(WS)
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
       position: '1',
       workerId: 'w1',
     })
-    const [mode, setMode] = createSignal(WatchMode.NOTIFY)
+    const [includeSecond, setIncludeSecond] = createSignal(false)
     createRoot((dispose) => {
       disposeRoot = dispose
       const plans = createMemo(() => new Map([
@@ -1408,10 +1389,12 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              {
-                agentId: 'a1',
-                mode: mode(),
-              } as never,
+              { agentId: 'a1' } as never,
+              ...(includeSecond()
+                ? [
+                    { agentId: 'a2' } as never,
+                  ]
+                : []),
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -1422,33 +1405,28 @@ describe('useWatchEventsStreams', () => {
         view: stores.view,
         plans,
         onEvent: () => {},
-        onWorkerOnline: () => {},
         onPromoted: () => {},
       })
     })
     await flush()
     expect(watchEventsViaChannel).toHaveBeenCalledTimes(1)
-    setMode(WatchMode.FULL)
+    setIncludeSecond(true)
     await flush()
     expect(handles[0]!.update).toHaveBeenCalled()
     expect(watchEventsViaChannel).toHaveBeenCalledTimes(1)
   })
 
-  it.each([WatchMode.FULL, WatchMode.NOTIFY])('keeps mode %s when an opposite change is cancelled before transmission', async (initial) => {
-    const opposite = initial === WatchMode.FULL
-      ? WatchMode.NOTIFY
-      : WatchMode.FULL
-    const [mode, setMode] = createSignal(initial)
+  it.each([true, false])('keeps membership %s when an opposite change is cancelled before transmission', async (initial) => {
+    const [present, setPresent] = createSignal(initial)
     mount(() => new Map([
       [
         'w1',
         {
-          agents: [
-            {
-              agentId: 'a1',
-              mode: mode(),
-            } as never,
-          ],
+          agents: present()
+            ? [
+                { agentId: 'a1' } as never,
+              ]
+            : [],
           terminals: [],
           terminalResync: new Set<string>(),
         },
@@ -1462,29 +1440,25 @@ describe('useWatchEventsStreams', () => {
         value: { updateId: 1n, rejectedAgents: [], rejectedTerminals: [] },
       },
     } as unknown as WatchEventsResponse)
-    setMode(opposite)
-    setMode(initial)
+    setPresent(!initial)
+    setPresent(initial)
     await flush()
     expect(handle.update).not.toHaveBeenCalled()
     expect(handle.close).not.toHaveBeenCalled()
     expect(watchEventsViaChannel).toHaveBeenCalledOnce()
   })
 
-  it.each([WatchMode.FULL, WatchMode.NOTIFY])('restores mode %s while an opposite revision awaits acknowledgment', async (initial) => {
-    const opposite = initial === WatchMode.FULL
-      ? WatchMode.NOTIFY
-      : WatchMode.FULL
-    const [mode, setMode] = createSignal(initial)
+  it.each([true, false])('restores membership %s while an opposite revision awaits acknowledgment', async (initial) => {
+    const [present, setPresent] = createSignal(initial)
     mount(() => new Map([
       [
         'w1',
         {
-          agents: [
-            {
-              agentId: 'a1',
-              mode: mode(),
-            } as never,
-          ],
+          agents: present()
+            ? [
+                { agentId: 'a1' } as never,
+              ]
+            : [],
           terminals: [],
           terminalResync: new Set<string>(),
         },
@@ -1499,31 +1473,37 @@ describe('useWatchEventsStreams', () => {
       },
     } as unknown as WatchEventsResponse)
     acknowledge(1n)
-    setMode(opposite)
+    setPresent(!initial)
     await flush()
     expect(handle.update).toHaveBeenLastCalledWith(expect.objectContaining({
       updateId: 2n,
-      agents: [
-        expect.objectContaining({ mode: opposite }),
-      ],
+      agents: !initial
+        ? [
+            expect.objectContaining({ agentId: 'a1' }),
+          ]
+        : [],
     }))
-    setMode(initial)
+    setPresent(initial)
     await flush()
     expect(handle.update).toHaveBeenLastCalledWith(expect.objectContaining({
       updateId: 3n,
-      agents: [
-        expect.objectContaining({ mode: initial }),
-      ],
+      agents: initial
+        ? [
+            expect.objectContaining({ agentId: 'a1' }),
+          ]
+        : [],
     }))
     acknowledge(2n)
     acknowledge(3n)
-    setMode(opposite)
+    setPresent(!initial)
     await flush()
     expect(handle.update).toHaveBeenLastCalledWith(expect.objectContaining({
       updateId: 4n,
-      agents: [
-        expect.objectContaining({ mode: opposite }),
-      ],
+      agents: !initial
+        ? [
+            expect.objectContaining({ agentId: 'a1' }),
+          ]
+        : [],
     }))
     expect(watchEventsViaChannel).toHaveBeenCalledOnce()
   })
@@ -1549,7 +1529,6 @@ describe('useWatchEventsStreams', () => {
 
   it('wakes only the selected watch with current interest and resets its delay', async () => {
     const [cursor, setCursor] = createSignal(7n)
-    const onWorkerOnline = vi.fn()
     const { hook } = mount(() => {
       const plans = identityPlans(String(cursor()), cursor())
       plans.set('w2', {
@@ -1558,7 +1537,7 @@ describe('useWatchEventsStreams', () => {
         terminalResync: new Set(),
       })
       return plans
-    }, { onWorkerOnline })
+    })
     await flush()
     handles[0]!._end()
     await vi.advanceTimersByTimeAsync(1000)
@@ -1566,13 +1545,11 @@ describe('useWatchEventsStreams', () => {
     const sibling = hook.abortSignalFor('w2')!
     handles[2]!._error(new ChannelError('transport', 'lost'))
     handles[1]!._end()
-    onWorkerOnline.mockClear()
     setCursor(22n)
     hook.reconnectNow('w1')
     hook.reconnectNow('w1')
     expect(old.aborted).toBe(true)
     expect(sibling.aborted).toBe(false)
-    expect(onWorkerOnline).not.toHaveBeenCalled()
     expect(recordedRequest().agents[0]?.cursorSeq).toBe(22n)
     expect(recordedRequest().updateId).toBeGreaterThan(handles[2]!._requestId())
     await flush()
@@ -1638,26 +1615,22 @@ describe('useWatchEventsStreams', () => {
     expect(hook.isWaiting('w1')).toBe(false)
   })
 
-  it('transport error marks worker offline and reconnects', async () => {
-    const online: boolean[] = []
+  it('transport error reconnects', async () => {
     const { harness } = mount(
       () => new Map([
         [
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
           },
         ],
       ]),
-      {
-        onWorkerOnline: (_w, o) => online.push(o),
-      },
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -1668,33 +1641,27 @@ describe('useWatchEventsStreams', () => {
     handles[0]!._error(new ChannelError('transport', 'lost'))
     await vi.advanceTimersByTimeAsync(1000)
     await flush()
-    expect(online).toContain(false)
     expect(vi.mocked(watchEventsViaChannel).mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
-  // A fatal close still marks the worker offline and clears live indicators. It schedules no
-  // reconnect timer or reconnect toast.
+  // A fatal close schedules no reconnect timer or reconnect toast.
 
-  it('a fatal relay close marks the worker offline without a reconnecting toast', async () => {
-    const online: boolean[] = []
+  it('a fatal relay close schedules no reconnect or reconnecting toast', async () => {
     const { harness } = mount(
       () => new Map([
         [
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
           },
         ],
       ]),
-      {
-        onWorkerOnline: (_w, o) => online.push(o),
-      },
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -1705,7 +1672,7 @@ describe('useWatchEventsStreams', () => {
     handles[0]!._error(new ChannelError('transport', 'too many places', { fatal: true }))
     await vi.advanceTimersByTimeAsync(1000)
     await flush()
-    expect(online).toContain(false)
+    expect(vi.mocked(watchEventsViaChannel)).toHaveBeenCalledTimes(1)
     expect(showWarnToastWithLoggedCause).not.toHaveBeenCalled()
   })
 
@@ -1719,7 +1686,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -1727,7 +1694,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -1756,7 +1723,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -1764,7 +1731,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -1810,7 +1777,7 @@ describe('useWatchEventsStreams', () => {
             'w1',
             {
               agents: [
-                { agentId: 'a1', mode: WatchMode.FULL } as never,
+                { agentId: 'a1' } as never,
               ],
               terminals: [],
               terminalResync: new Set<string>(),
@@ -1818,7 +1785,7 @@ describe('useWatchEventsStreams', () => {
           ],
         ]),
       )
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: harness.rootTileId,
@@ -1861,7 +1828,7 @@ describe('useWatchEventsStreams', () => {
             'w1',
             {
               agents: [
-                { agentId: 'a1', mode: WatchMode.FULL } as never,
+                { agentId: 'a1' } as never,
               ],
               terminals: [],
               terminalResync: new Set<string>(),
@@ -1869,7 +1836,7 @@ describe('useWatchEventsStreams', () => {
           ],
         ]),
       )
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: harness.rootTileId,
@@ -1895,7 +1862,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -1903,7 +1870,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -1929,7 +1896,7 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -1939,21 +1906,21 @@ describe('useWatchEventsStreams', () => {
         'w2',
         {
           agents: [
-            { agentId: 'a2', mode: WatchMode.FULL } as never,
+            { agentId: 'a2' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
         },
       ],
     ]))
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
       position: '1',
       workerId: 'w1',
     })
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a2',
       tileId: harness.rootTileId,
@@ -1979,7 +1946,7 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -1989,21 +1956,21 @@ describe('useWatchEventsStreams', () => {
         'w2',
         {
           agents: [
-            { agentId: 'a2', mode: WatchMode.FULL } as never,
+            { agentId: 'a2' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
         },
       ],
     ]))
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
       position: '1',
       workerId: 'w1',
     })
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a2',
       tileId: harness.rootTileId,
@@ -2042,7 +2009,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -2050,7 +2017,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -2105,7 +2072,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -2113,7 +2080,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -2146,7 +2113,7 @@ describe('useWatchEventsStreams', () => {
             'w1',
             {
               agents: [
-                { agentId: 'a1', mode: WatchMode.FULL } as never,
+                { agentId: 'a1' } as never,
               ],
               terminals: [],
               terminalResync: new Set<string>(),
@@ -2154,7 +2121,7 @@ describe('useWatchEventsStreams', () => {
           ],
         ]),
       )
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: harness.rootTileId,
@@ -2250,14 +2217,14 @@ describe('useWatchEventsStreams', () => {
           [
             'w1',
             {
-              agents: agents().map(agentId => ({ agentId, mode: WatchMode.FULL }) as never),
+              agents: agents().map(agentId => ({ agentId }) as never),
               terminals: [],
               terminalResync: new Set<string>(),
             },
           ],
         ]),
       )
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: harness.rootTileId,
@@ -2287,14 +2254,14 @@ describe('useWatchEventsStreams', () => {
           [
             'w1',
             {
-              agents: agents().map(agentId => ({ agentId, mode: WatchMode.FULL }) as never),
+              agents: agents().map(agentId => ({ agentId }) as never),
               terminals: [],
               terminalResync: new Set<string>(),
             },
           ],
         ]),
       )
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: harness.rootTileId,
@@ -2350,7 +2317,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -2358,7 +2325,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -2386,7 +2353,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -2394,7 +2361,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -2413,28 +2380,27 @@ describe('useWatchEventsStreams', () => {
     vi.mocked(watchEventsViaChannel).mockImplementation(() => new Promise<FakeHandle>((resolve) => {
       resolveOpen = resolve
     }) as never)
-    const harness = installTestBridge({ workspaceId: WS })
+    const harness = installTestLayoutBridge({ workspaceId: WS })
     const stores = createTestTabStores(WS)
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
       position: '1',
       workerId: 'w1',
     })
-    const [mode, setMode] = createSignal(WatchMode.NOTIFY)
+    const [includeAgent, setIncludeAgent] = createSignal(false)
     createRoot((dispose) => {
       disposeRoot = dispose
       const plans = createMemo(() => new Map([
         [
           'w1',
           {
-            agents: [
-              {
-                agentId: 'a1',
-                mode: mode(),
-              } as never,
-            ],
+            agents: includeAgent()
+              ? [
+                  { agentId: 'a1' } as never,
+                ]
+              : [],
             terminals: [],
             terminalResync: new Set<string>(),
           },
@@ -2444,12 +2410,11 @@ describe('useWatchEventsStreams', () => {
         view: stores.view,
         plans,
         onEvent: () => {},
-        onWorkerOnline: () => {},
         onPromoted: () => {},
       })
     })
     await Promise.resolve()
-    setMode(WatchMode.FULL)
+    setIncludeAgent(true)
     expect(watchEventsViaChannel).toHaveBeenCalledTimes(1)
     expect(handles).toHaveLength(0)
     const h = makeHandle()
@@ -2461,28 +2426,27 @@ describe('useWatchEventsStreams', () => {
   })
 
   it('coalesces rapid plan changes into one wire update', async () => {
-    const harness = installTestBridge({ workspaceId: WS })
+    const harness = installTestLayoutBridge({ workspaceId: WS })
     const stores = createTestTabStores(WS)
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
       position: '1',
       workerId: 'w1',
     })
-    const [mode, setMode] = createSignal(WatchMode.NOTIFY)
+    const [includeAgent, setIncludeAgent] = createSignal(false)
     createRoot((dispose) => {
       disposeRoot = dispose
       const plans = createMemo(() => new Map([
         [
           'w1',
           {
-            agents: [
-              {
-                agentId: 'a1',
-                mode: mode(),
-              } as never,
-            ],
+            agents: includeAgent()
+              ? [
+                  { agentId: 'a1' } as never,
+                ]
+              : [],
             terminals: [],
             terminalResync: new Set<string>(),
           },
@@ -2492,33 +2456,32 @@ describe('useWatchEventsStreams', () => {
         view: stores.view,
         plans,
         onEvent: () => {},
-        onWorkerOnline: () => {},
         onPromoted: () => {},
       })
     })
     await flush()
     handles[0]!.update.mockClear()
     batch(() => {
-      setMode(WatchMode.FULL)
-      setMode(WatchMode.NOTIFY)
-      setMode(WatchMode.FULL)
+      setIncludeAgent(true)
+      setIncludeAgent(false)
+      setIncludeAgent(true)
     })
     await flush()
     expect(handles[0]!.update).toHaveBeenCalledTimes(1)
-    expect(recordedRequest(handles[0]).agents[0]?.mode).toBe(WatchMode.FULL)
+    expect(recordedRequest(handles[0]).agents[0]?.agentId).toBe('a1')
   })
 
   it('cancels a worker stream when its last tab leaves the plan', async () => {
-    const harness = installTestBridge({ workspaceId: WS })
+    const harness = installTestLayoutBridge({ workspaceId: WS })
     const stores = createTestTabStores(WS)
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
       position: '1',
       workerId: 'w1',
     })
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a2',
       tileId: harness.rootTileId,
@@ -2530,7 +2493,7 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -2540,7 +2503,7 @@ describe('useWatchEventsStreams', () => {
         'w2',
         {
           agents: [
-            { agentId: 'a2', mode: WatchMode.FULL } as never,
+            { agentId: 'a2' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -2553,7 +2516,6 @@ describe('useWatchEventsStreams', () => {
         view: stores.view,
         plans,
         onEvent: () => {},
-        onWorkerOnline: () => {},
         onPromoted: () => {},
       })
     })
@@ -2564,7 +2526,7 @@ describe('useWatchEventsStreams', () => {
         'w2',
         {
           agents: [
-            { agentId: 'a2', mode: WatchMode.FULL } as never,
+            { agentId: 'a2' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -2583,7 +2545,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -2591,7 +2553,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -2624,7 +2586,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -2632,7 +2594,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -2665,7 +2627,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -2674,7 +2636,7 @@ describe('useWatchEventsStreams', () => {
       ]),
     )
     await flush()
-    // The plan includes a1, but no emitAddTab call places its local tab.
+    // The plan includes a1, but no addTestTab call places its local tab.
     handles[0]!.update.mockClear()
     handles[0]!._emit({
       event: {
@@ -2700,7 +2662,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -2708,7 +2670,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -2752,30 +2714,29 @@ describe('useWatchEventsStreams', () => {
     expect(reopened.update).toHaveBeenCalledTimes(5)
   })
 
-  it('calls onPromoted when an agent transitions into FULL', async () => {
+  it('calls onPromoted when an agent enters the plan', async () => {
     const promoted: Array<{ workerId: string, agentIds: string[] }> = []
-    const harness = installTestBridge({ workspaceId: WS })
+    const harness = installTestLayoutBridge({ workspaceId: WS })
     const stores = createTestTabStores(WS)
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
       position: '1',
       workerId: 'w1',
     })
-    const [mode, setMode] = createSignal(WatchMode.NOTIFY)
+    const [includeAgent, setIncludeAgent] = createSignal(false)
     createRoot((dispose) => {
       disposeRoot = dispose
       const plans = createMemo(() => new Map([
         [
           'w1',
           {
-            agents: [
-              {
-                agentId: 'a1',
-                mode: mode(),
-              } as never,
-            ],
+            agents: includeAgent()
+              ? [
+                  { agentId: 'a1' } as never,
+                ]
+              : [],
             terminals: [],
             terminalResync: new Set<string>(),
           },
@@ -2785,13 +2746,12 @@ describe('useWatchEventsStreams', () => {
         view: stores.view,
         plans,
         onEvent: () => {},
-        onWorkerOnline: () => {},
         onPromoted: (workerId, agentIds) => promoted.push({ workerId, agentIds }),
       })
     })
     await flush()
     expect(promoted).toEqual([])
-    setMode(WatchMode.FULL)
+    setIncludeAgent(true)
     await flush()
     // Promotion requires the exact acknowledgement. Transmission alone must not call onPromoted.
     expect(promoted).toEqual([])
@@ -2808,31 +2768,27 @@ describe('useWatchEventsStreams', () => {
         agentIds: ['a1'],
       },
     ])
-    setMode(WatchMode.FULL)
+    setIncludeAgent(true)
     await flush()
     expect(promoted).toHaveLength(1)
   })
 
-  it('marks the worker offline on a clean stream end, then reconnects', async () => {
-    const online: boolean[] = []
+  it('reconnects on a clean stream end', async () => {
     const { harness } = mount(
       () => new Map([
         [
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
           },
         ],
       ]),
-      {
-        onWorkerOnline: (_w, o) => online.push(o),
-      },
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -2843,9 +2799,7 @@ describe('useWatchEventsStreams', () => {
     handles[0]!._end()
     await vi.advanceTimersByTimeAsync(1000)
     await flush()
-    expect(online).toContain(false)
     expect(vi.mocked(watchEventsViaChannel).mock.calls.length).toBeGreaterThanOrEqual(2)
-    expect(online.at(-1)).toBe(true)
   })
 
   // onEnd supplies no error argument. Read fatalCloseInfo also so an existing relay refusal
@@ -2885,7 +2839,7 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
             ],
             terminals: [],
             terminalResync: new Set<string>(),
@@ -2893,7 +2847,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -2922,10 +2876,10 @@ describe('useWatchEventsStreams', () => {
           'w1',
           {
             agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
+              { agentId: 'a1' } as never,
               ...(includeOther()
                 ? [
-                    { agentId: 'a2', mode: WatchMode.NOTIFY } as never,
+                    { agentId: 'a2' } as never,
                   ]
                 : []),
             ],
@@ -2935,7 +2889,7 @@ describe('useWatchEventsStreams', () => {
         ],
       ]),
     )
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
@@ -3000,16 +2954,16 @@ describe('useWatchEventsStreams', () => {
   })
 
   it('keeps a sibling worker reconnect armed when another worker leaves the plan', async () => {
-    const harness = installTestBridge({ workspaceId: WS })
+    const harness = installTestLayoutBridge({ workspaceId: WS })
     const stores = createTestTabStores(WS)
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a1',
       tileId: harness.rootTileId,
       position: '1',
       workerId: 'w1',
     })
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a2',
       tileId: harness.rootTileId,
@@ -3021,7 +2975,7 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -3031,7 +2985,7 @@ describe('useWatchEventsStreams', () => {
         'w2',
         {
           agents: [
-            { agentId: 'a2', mode: WatchMode.FULL } as never,
+            { agentId: 'a2' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -3044,7 +2998,6 @@ describe('useWatchEventsStreams', () => {
         view: stores.view,
         plans,
         onEvent: () => {},
-        onWorkerOnline: () => {},
         onPromoted: () => {},
       })
     })
@@ -3060,7 +3013,7 @@ describe('useWatchEventsStreams', () => {
         'w1',
         {
           agents: [
-            { agentId: 'a1', mode: WatchMode.FULL } as never,
+            { agentId: 'a1' } as never,
           ],
           terminals: [],
           terminalResync: new Set<string>(),
@@ -3073,65 +3026,5 @@ describe('useWatchEventsStreams', () => {
     await vi.advanceTimersByTimeAsync(1000)
     await flush()
     expect(vi.mocked(watchEventsViaChannel).mock.calls.length).toBeGreaterThan(opensBefore)
-  })
-
-  it('marks only the failing worker offline on a transport error', async () => {
-    const online: Array<{ workerId: string, online: boolean }> = []
-    const harness = installTestBridge({ workspaceId: WS })
-    const stores = createTestTabStores(WS)
-    emitAddTab({
-      type: TabType.AGENT,
-      id: 'a1',
-      tileId: harness.rootTileId,
-      position: '1',
-      workerId: 'w1',
-    })
-    emitAddTab({
-      type: TabType.AGENT,
-      id: 'a2',
-      tileId: harness.rootTileId,
-      position: '2',
-      workerId: 'w2',
-    })
-    createRoot((dispose) => {
-      disposeRoot = dispose
-      const plans = createMemo(() => new Map([
-        [
-          'w1',
-          {
-            agents: [
-              { agentId: 'a1', mode: WatchMode.FULL } as never,
-            ],
-            terminals: [],
-            terminalResync: new Set<string>(),
-          },
-        ],
-        [
-          'w2',
-          {
-            agents: [
-              { agentId: 'a2', mode: WatchMode.FULL } as never,
-            ],
-            terminals: [],
-            terminalResync: new Set<string>(),
-          },
-        ],
-      ]))
-      useWatchEventsStreams({
-        view: stores.view,
-        plans,
-        onEvent: () => {},
-        onWorkerOnline: (workerId, o) => online.push({ workerId, online: o }),
-        onPromoted: () => {},
-      })
-    })
-    await flush()
-    expect(handles).toHaveLength(2)
-    handles[0]!._error(new ChannelError('transport', 'gone'))
-    await flush()
-    expect(online.filter(e => !e.online)).toEqual([
-      { workerId: 'w1', online: false },
-    ])
-    expect(online.some(e => e.workerId === 'w2' && !e.online)).toBe(false)
   })
 })

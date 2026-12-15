@@ -102,8 +102,7 @@ export const WIRE_GO_NAMES = {
   wsRouteUserEvents: 'WSRouteUserEvents',
   wsRouteChannel: 'WSRouteChannel',
   wsParamWorkspaceIds: 'WSParamWorkspaceIDs',
-  wsParamResumeAfterHlc: 'WSParamResumeAfterHLC',
-  wsParamResumeEpoch: 'WSParamResumeEpoch',
+  wsParamClientId: 'WSParamClientID',
   wsSubprotocolUserEventsRelay: 'WSSubprotocolUserEventsRelay',
   wsSubprotocolChannelRelay: 'WSSubprotocolChannelRelay',
   softNonceLimit: 'SoftNonceLimit',
@@ -144,8 +143,7 @@ export const WIRE_TS_NAMES = {
   wsRouteUserEvents: 'WS_USER_EVENTS_ROUTE',
   wsRouteChannel: 'WS_CHANNEL_ROUTE',
   wsParamWorkspaceIds: 'WS_PARAM_WORKSPACE_IDS',
-  wsParamResumeAfterHlc: 'WS_PARAM_RESUME_AFTER_HLC',
-  wsParamResumeEpoch: 'WS_PARAM_RESUME_EPOCH',
+  wsParamClientId: 'WS_PARAM_CLIENT_ID',
   wsSubprotocolUserEventsRelay: 'WS_SUBPROTOCOL_USER_EVENTS_RELAY',
   wsSubprotocolChannelRelay: 'WS_SUBPROTOCOL_CHANNEL_RELAY',
   softNonceLimit: 'SOFT_NONCE_LIMIT',
@@ -187,8 +185,7 @@ function flattenWire(w, d) {
     wsRouteUserEvents: w.ws.routes.userEvents,
     wsRouteChannel: w.ws.routes.channel,
     wsParamWorkspaceIds: w.ws.queryParams.workspaceIds,
-    wsParamResumeAfterHlc: w.ws.queryParams.resumeAfterHlc,
-    wsParamResumeEpoch: w.ws.queryParams.resumeEpoch,
+    wsParamClientId: w.ws.queryParams.clientId,
     wsSubprotocolUserEventsRelay: w.ws.subprotocols.userEventsRelay,
     wsSubprotocolChannelRelay: w.ws.subprotocols.channelRelay,
     softNonceLimit: w.noise.softNonceLimit,
@@ -8211,12 +8208,8 @@ ${goConstBlock([
     value: jsonString(flat.wsParamWorkspaceIds),
   },
   {
-    name: WIRE_GO_NAMES.wsParamResumeAfterHlc,
-    value: jsonString(flat.wsParamResumeAfterHlc),
-  },
-  {
-    name: WIRE_GO_NAMES.wsParamResumeEpoch,
-    value: jsonString(flat.wsParamResumeEpoch),
+    name: WIRE_GO_NAMES.wsParamClientId,
+    value: jsonString(flat.wsParamClientId),
   },
   {
     name: WIRE_GO_NAMES.wsSubprotocolUserEventsRelay,
@@ -8317,8 +8310,7 @@ ${line('closeReasonControlFlood')}
 ${line('wsRouteUserEvents')}
 ${line('wsRouteChannel')}
 ${line('wsParamWorkspaceIds')}
-${line('wsParamResumeAfterHlc')}
-${line('wsParamResumeEpoch')}
+${line('wsParamClientId')}
 ${line('wsSubprotocolUserEventsRelay')}
 ${line('wsSubprotocolChannelRelay')}
 

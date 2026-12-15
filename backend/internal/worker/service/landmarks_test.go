@@ -326,6 +326,7 @@ func TestPersistTurnEndUnpublished_StoresTurnEndLandmarkWithoutTurnEndEvent(t *t
 	ctx := context.Background()
 	svc, _, w := setupTestService(t)
 	sink := setupAgentWithWatcher(t, svc, w, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 
 	require.NoError(t, sink.PersistTurnEndUnpublished(agent.TurnEndWithoutFrame(agent.MessageCompletionError), agent.SpanInfo{}))
 
@@ -339,20 +340,27 @@ func TestPersistTurnEndUnpublished_StoresTurnEndLandmarkWithoutTurnEndEvent(t *t
 
 	var broadcastKind leapmuxv1.LandmarkKind
 	found := false
-	sawTurnEndEvent := false
 	for _, s := range w.streamsSnapshot() {
 		ev := decodeWatchAgentEvent(t, s)
 		if msg := ev.GetAgentMessage(); msg != nil && msg.GetId() == rows[0].ID {
 			broadcastKind = msg.GetLandmarkKind()
 			found = true
 		}
-		if ev.GetTurnEnd() != nil {
-			sawTurnEndEvent = true
-		}
 	}
 	require.True(t, found)
 	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END, broadcastKind)
-	assert.False(t, sawTurnEndEvent, "PersistTurnEndUnpublished must not emit AgentEvent_TurnEnd")
+
+	svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), "sync-sentinel")
+	sawTurnEndEvent := false
+	for evt := range rec.ch {
+		if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == "sync-sentinel" {
+			break
+		}
+		if evt.GetCommand().GetAgentTurnEnd() != nil {
+			sawTurnEndEvent = true
+		}
+	}
+	assert.False(t, sawTurnEndEvent, "PersistTurnEndUnpublished must not emit AgentTurnEndEvent")
 }
 
 func TestPersistMessage_BroadcastsAFailedRowAsAFailedRowLandmark(t *testing.T) {
@@ -553,7 +561,7 @@ func TestReplayAgentCatchUp_ReplaysControlRequestAgentProvider(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	svc, _, w := setupTestService(t)
+	svc, _, _ := setupTestService(t)
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID:            "agent-1",
 		WorkingDir:    t.TempDir(),
@@ -565,20 +573,23 @@ func TestReplayAgentCatchUp_ReplaysControlRequestAgentProvider(t *testing.T) {
 		Payload:    []byte(`{"type":"permission","id":"request-1"}`),
 		ClaimToken: "instance-token-1",
 	})
-	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
-	require.NoError(t, err)
 
-	svc.replayAgentCatchUp(newReplaySink(w, 0, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: "agent-1"}, dbAgent, nil)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
 
 	var replayed *leapmuxv1.AgentControlRequest
-	for _, stream := range w.streamsSnapshot() {
-		ev := decodeWatchAgentEvent(t, stream)
-		if cr := ev.GetControlRequest(); cr != nil {
-			replayed = cr
-			break
+	for _, evt := range rec.snapshot() {
+		ctrl := evt.GetStateUpdate().GetAgentControls()
+		if ctrl == nil || ctrl.GetAgentId() != "agent-1" {
+			continue
+		}
+		for _, cr := range ctrl.GetRequests() {
+			if cr.GetRequestId() == "request-1" {
+				replayed = cr
+				break
+			}
 		}
 	}
-	require.NotNil(t, replayed, "catch-up replay must include pending control requests")
+	require.NotNil(t, replayed, "PrivateEvents bootstrap must include pending control requests")
 	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, replayed.GetAgentProvider(),
 		"replayed control requests must preserve the provider-specific UI/response policy")
 	// The replay must carry the stored per-instance claim_token so a reconnecting window echoes it back

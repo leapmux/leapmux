@@ -36,7 +36,7 @@ func TestInputRecoveryProcessStatePublishesRootMetadataWithoutChangingItsTurn(t 
 					events <- changed.GetSnapshot()
 				}
 			}}
-			registerAgentWatch(svc, writer.channelID, id, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+			registerAgentWatch(svc, writer.channelID, id, writer)
 			stale := starts.fake(0)
 			stale.mu.Lock()
 			stale.recoveryRequired = true
@@ -96,7 +96,7 @@ func TestInputRecoveryPublishesHealthObservedBeforeProcessRegistration(t *testin
 			events <- changed.GetSnapshot()
 		}
 	}}
-	registerAgentWatch(svc, writer.channelID, id, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, id, writer)
 	svc.startAgentFn = func(ctx context.Context, options agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 		return svc.Agents.StartAgentWith(ctx, options, sink, func(ctx context.Context, options agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
 			running, err := starts.start(ctx, options, sink)

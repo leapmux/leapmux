@@ -10,7 +10,7 @@ import { WorkerPrivateService } from '../../src/generated/proto/leapmux/v1/worke
 import { fileTabPayload } from '../../src/lib/tabPayload'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, getTestChannel, openAgentViaAPI } from './helpers/api'
-import { getUserEventsSubscription } from './helpers/crdt'
+import { getUserEventsSubscription } from './helpers/layoutSync'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { branchGroupRow, clickBranchMenuItem, deleteWorkspaceViaUI, expectPrimaryDirectory, loginViaToken, openWorkspace, setWorkingDir, tabById, visibleLauncher } from './helpers/ui'
 import { inspectLastTabCloseViaAPI, listTerminalsViaAPI, waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'

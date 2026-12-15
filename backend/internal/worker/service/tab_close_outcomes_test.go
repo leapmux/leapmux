@@ -21,10 +21,10 @@ func newTestTabCloseOutcomes(t *testing.T) (*tabCloseOutcomes, func(time.Duratio
 	return newTabCloseOutcomes(clock, NewPrivateEventsBus()), func(d time.Duration) { advanceMockClock(t, clock, d) }
 }
 
-func replayedCloseIDs(events []*leapmuxv1.WorkerPrivateEvent) []string {
-	ids := make([]string, 0, len(events))
-	for _, event := range events {
-		ids = append(ids, event.GetTabCloseFinished().GetCloseId())
+func replayedCloseIDs(updates []*leapmuxv1.WorkerStateUpdate) []string {
+	ids := make([]string, 0, len(updates))
+	for _, update := range updates {
+		ids = append(ids, update.GetTabCloseFinished().GetCloseId())
 	}
 	return ids
 }

@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -363,7 +362,7 @@ func (h *warnCountingHandler) Handle(_ context.Context, r slog.Record) error {
 func (h *warnCountingHandler) WithAttrs(attrs []slog.Attr) slog.Handler { return h }
 func (h *warnCountingHandler) WithGroup(name string) slog.Handler       { return h }
 
-// The Hub must keep the watcher's context alive until the CRDT drain finishes.
+// The Hub must keep the watcher's context alive until shutdown drains finish.
 // The watcher and store suites cover renewal and expiry; this test checks the
 // context and close ordering without depending on a database clock.
 func TestServeKeepsTheLeaseWatcherAliveDuringTheDrain(t *testing.T) {
@@ -373,14 +372,15 @@ func TestServeKeepsTheLeaseWatcherAliveDuringTheDrain(t *testing.T) {
 		watcher := &drainWatcherProbe{started: make(chan context.Context, 1), closed: make(chan struct{})}
 		srv.revocationWatcher = watcher
 
-		manager, err := srv.crdtRegistry.Get(t.Context(), "drain-holder-user")
-		require.NoError(t, err)
 		release := make(chan struct{})
 		releaseDrain := sync.OnceFunc(func() { close(release) })
 		t.Cleanup(releaseDrain)
-		seedEntered := make(chan struct{})
-		go manager.SeedStateForTest(func(*leapmuxv1.UserCrdtState) { close(seedEntered); <-release })
-		<-seedEntered
+		loopDone := make(chan struct{})
+		go func() {
+			defer close(loopDone)
+			<-release
+		}()
+		srv.backgroundLoops = append(srv.backgroundLoops, loopDone)
 
 		cancelServe, served := serveForShutdownTest(t, srv)
 		loopCtx := <-watcher.started
@@ -388,10 +388,10 @@ func TestServeKeepsTheLeaseWatcherAliveDuringTheDrain(t *testing.T) {
 		synctest.Wait()
 
 		require.NoError(t, loopCtx.Err(), "serving cancellation must not stop lease renewal during the drain")
-		assertChannelOpen(t, watcher.closed, "the watcher must stay open while the CRDT drain is blocked")
+		assertChannelOpen(t, watcher.closed, "the watcher must stay open while the drain is blocked")
 		select {
 		case err := <-served:
-			t.Fatalf("Serve returned before the CRDT drain finished: %v", err)
+			t.Fatalf("Serve returned before the drain finished: %v", err)
 		default:
 		}
 

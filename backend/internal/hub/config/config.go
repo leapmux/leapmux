@@ -16,7 +16,6 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/internal/cli"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/listenset"
 	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
@@ -65,7 +64,7 @@ const (
 	// are small AND shared -- one buffer charged once however many subscribers
 	// hold it -- but its worst case is the frame that OPENS a connection: an
 	// account's whole visible state, unique per subscriber, up to
-	// channelwire.UserEventsReadLimit and charged crdt.ResidentFactor times that
+	// channelwire.UserEventsReadLimit and charged UserEventsResidentFactor times that
 	// because the proto tree stays alive beside the marshaled buffer. At a
 	// thirty-second of an 8 GiB basis that was eight such frames in flight, and
 	// the moment they all arrive at once is a Hub restart -- the reconnect storm
@@ -84,6 +83,10 @@ const (
 	RelayQueueMemoryShare       = 4
 	WorkerQueueMemoryShare      = 2
 	UserEventsQueueMemoryShare  = 2
+
+	// UserEventsResidentFactor scales a /ws/userevents frame's marshaled byte
+	// length into the resident memory charged against the user-events sendq pool.
+	UserEventsResidentFactor = 2
 
 	// MinQueueMembersAtFloor is how many connections a budget must be able to
 	// hold at their full guaranteed working set for the admission rule to mean
@@ -456,13 +459,11 @@ func userEventsQueueClass(configured int64) queueClass {
 		reclaim:    sendq.ReclaimRefuseAsker,
 		share:      UserEventsQueueMemoryShare,
 		configured: configured,
-		// A bootstrap frame -- a whole filtered account snapshot, or a resume
-		// delta -- is bounded only by what the socket will carry, and a
-		// user-event frame costs crdt.ResidentFactor times its wire size because
-		// the queue holds the proto tree alongside the marshaled buffer. Derived
-		// from crdt's own constant rather than restated, so the budget cannot
-		// drift from what the queue actually charges.
-		maxFrame: (channelwire.UserEventsReadLimit + queueFrameEnvelopeHeadroom) * crdt.ResidentFactor,
+		// A bootstrap frame -- a whole filtered account snapshot -- is bounded
+		// only by what the socket will carry, and a user-event frame costs
+		// UserEventsResidentFactor times its wire size because the queue holds
+		// the proto tree alongside the marshaled buffer.
+		maxFrame: (channelwire.UserEventsReadLimit + queueFrameEnvelopeHeadroom) * UserEventsResidentFactor,
 	}
 }
 

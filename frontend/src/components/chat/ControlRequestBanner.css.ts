@@ -248,3 +248,13 @@ export const bannerHint = style({
   fontFamily: 'var(--font-mono)',
   fontVariantLigatures: 'none',
 })
+
+export const controlActionStatus = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
+})

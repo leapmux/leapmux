@@ -1,7 +1,8 @@
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
+import { create } from '@bufbuild/protobuf'
 import { createMemo, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitFileStatusCode, GitRepoStatusSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 
@@ -1079,6 +1080,55 @@ describe('createRepoGitStore', () => {
 
       expect(peek(store, pinned)?.branch).toBe('feature/x')
       expect(peek(store, repoKey('w1', '/r1')), 'the coldest unpinned entry went instead').toBeUndefined()
+    })
+  })
+
+  describe('applyWorkerGitRepo', () => {
+    it('adopts pushed GitRepoStateLevel frames, falls back to toplevel, and preserves branch pins and files', () => {
+      const store = createRepoGitStore()
+      const key = repoKey('w1', '/repo')
+
+      // Fallback to outer `toplevel` when `status.toplevel` is empty.
+      store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, {
+        branch: 'main',
+        ahead: 2,
+        modified: true,
+      }))
+      expect(store.get(key)).toMatchObject({
+        workerId: 'w1',
+        toplevel: '/repo',
+        branch: 'main',
+        ahead: 2,
+        modified: true,
+        gitStatusSeen: true,
+      })
+
+      // Optimistic branch pin and hydrated file list survive subsequent pushes.
+      store.upsert(key, {
+        branch: 'feat/optimistic',
+        branchPinnedUntilRefresh: true,
+        files: [
+          makeEntry({
+            path: 'README.md',
+            unstagedStatus: GitFileStatusCode.MODIFIED,
+            linesAdded: 3,
+            linesDeleted: 1,
+          }),
+        ],
+      })
+      store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, {
+        toplevel: '/repo',
+        branch: 'main',
+        behind: 1,
+      }))
+      expect(store.get(key)?.branch).toBe('feat/optimistic')
+      expect(store.get(key)?.behind).toBe(1)
+      expect(store.get(key)?.files).toHaveLength(1)
+
+      // Undefined status or empty workerId is a safe no-op that retains entries.
+      store.applyWorkerGitRepo('w1', '/repo', undefined)
+      store.applyWorkerGitRepo('', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'other' }))
+      expect(store.get(key)?.branch).toBe('feat/optimistic')
     })
   })
 })

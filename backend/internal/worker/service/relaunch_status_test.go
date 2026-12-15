@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,8 +36,8 @@ type processChangeRig struct {
 	duringLaunch []leapmuxv1.AgentStatus
 	// processAtLaunch is whether the Manager held a process when a launch began.
 	processAtLaunch []bool
-	// watcher receives every status change that the change broadcasts.
-	watcher *testResponseWriter
+	// privateRec receives every AgentStateLevel published on PrivateEvents.
+	privateRec *privateEventRecorder
 }
 
 func newProcessChangeRig(t *testing.T) *processChangeRig {
@@ -45,23 +46,40 @@ func newProcessChangeRig(t *testing.T) *processChangeRig {
 	rig := &processChangeRig{t: t, svc: svc, d: d, id: "agent-changing", provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
 	svc.startAgentFn = rig.launch
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(rig.id) })
-	rig.watcher = newTestWriter()
-	registerAgentWatch(svc, "relaunch-watch", rig.id, leapmuxv1.WatchMode_WATCH_MODE_FULL, rig.watcher)
+	rig.privateRec = startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	return rig
 }
 
-// lastAnnounced is the last status that the change broadcast to the watcher, or
-// UNSPECIFIED when it broadcast none. A settings-only change carries no status
-// and does not count.
+// lastAnnounced is the last live status that the change published for rig.id on
+// PrivateEvents after bootstrap, or UNSPECIFIED when it published none.
 func (r *processChangeRig) lastAnnounced() leapmuxv1.AgentStatus {
 	r.t.Helper()
 	last := leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED
-	for _, stream := range r.watcher.streamsSnapshot() {
-		if change := decodeWatchAgentEvent(r.t, stream).GetStatusChange(); change != nil && change.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
-			last = change.GetStatus()
+	afterBootstrap := false
+	for _, evt := range r.privateRec.snapshot() {
+		if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+			afterBootstrap = true
+			continue
+		}
+		if !afterBootstrap {
+			continue
+		}
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == r.id && st.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
+			last = st.GetStatus()
 		}
 	}
 	return last
+}
+
+func (r *processChangeRig) assertAnnounced(want leapmuxv1.AgentStatus) {
+	r.t.Helper()
+	if want == leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
+		assert.Equal(r.t, want, r.lastAnnounced(), "a watcher that replayed STARTING during the change needs the end of it")
+		return
+	}
+	require.Eventually(r.t, func() bool {
+		return r.lastAnnounced() == want
+	}, 5*time.Second, 10*time.Millisecond, "a watcher that replayed STARTING during the change needs the end of it (want %v, got %v)", want, r.lastAnnounced())
 }
 
 // seedRunning creates the row of an agent that has run before, and registers its
@@ -157,7 +175,7 @@ func TestListAgents_ReportsStartingWhileAProcessIsReplaced(t *testing.T) {
 			opts.Options = OptionMap{agent.OptionIDModel: "opus"}
 			_, running := rig.svc.relaunchForStartupSettingsChange(rig.id, row.AgentProvider, opts, row)
 			require.True(t, running)
-		}, leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED},
+		}, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -173,7 +191,7 @@ func TestListAgents_ReportsStartingWhileAProcessIsReplaced(t *testing.T) {
 			assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, rig.duringLaunch[0],
 				"ListAgents must report STARTING, never INACTIVE, between the stop and the new process")
 			assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, rig.listedStatus(), "the new process runs after the change")
-			assert.Equal(t, tc.announced, rig.lastAnnounced(), "a watcher that replayed STARTING during the change needs the end of it")
+			rig.assertAnnounced(tc.announced)
 			requireStartupsReleased(t, &rig.svc.AgentStartup.startupCore)
 		})
 	}
@@ -207,7 +225,7 @@ func TestListAgents_ReportsNoStartingAfterAProcessChangeFails(t *testing.T) {
 			opts.Options = OptionMap{agent.OptionIDModel: "opus"}
 			_, running := rig.svc.relaunchForStartupSettingsChange(rig.id, row.AgentProvider, opts, row)
 			require.False(t, running)
-		}, leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED},
+		}, leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -225,7 +243,7 @@ func TestListAgents_ReportsNoStartingAfterAProcessChangeFails(t *testing.T) {
 			after := rig.listedStatus()
 			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, after, "a failed change must not read STARTING for ever")
 			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, after, "no process runs after a failed launch")
-			assert.Equal(t, tc.announced, rig.lastAnnounced(), "a watcher that replayed STARTING during the change needs the end of it")
+			rig.assertAnnounced(tc.announced)
 			requireStartupsReleased(t, &rig.svc.AgentStartup.startupCore)
 		})
 	}

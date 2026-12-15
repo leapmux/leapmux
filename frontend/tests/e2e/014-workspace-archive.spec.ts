@@ -189,10 +189,15 @@ test.describe('workspace archive', () => {
         const hub = client.connectToServer()
         hub.onMessage((message) => {
           const event = decodeUserEventsFrame(message)?.event
-          if (holding && event?.case === 'workspaceArchiveChanged' && event.value.workspaceId === workspaceId)
+          if (holding && event?.case === 'delta' && (
+            event.value.workspaces?.workspaces.some(ws => ws.id === workspaceId)
+            || event.value.sections?.items.some(item => item.workspaceId === workspaceId)
+          )) {
             heldHints.push(() => client.send(message))
-          else
+          }
+          else {
             client.send(message)
+          }
         })
       })
       await loginViaToken(archiver, leapmuxServer.adminToken)

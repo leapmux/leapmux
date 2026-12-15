@@ -2,6 +2,7 @@ import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import type { createSectionStore } from '~/stores/section.store'
 import { sectionClient } from '~/api/clients'
 import { showWarnToast } from '~/components/common/Toast'
+import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 import { cleanName } from '~/lib/validate'
 
 export interface UseSectionOperationsProps {
@@ -59,7 +60,12 @@ export function useSectionOperations(props: UseSectionOperationsProps) {
     // unreachable today -- and that is exactly why it must fail loudly if that
     // guard ever loosens.
     const cleaned = requireName(name)
-    const resp = await sectionClient.createSection({ name: cleaned, sidebar })
+    const resp = await sectionClient.createSection({
+      name: cleaned,
+      sidebar,
+      clientId: laneClientId('sections'),
+      clientSeq: nextLaneClientSeq('sections'),
+    })
     const section = resp.section
     if (!section)
       throw new Error('No section in response')
@@ -68,7 +74,12 @@ export function useSectionOperations(props: UseSectionOperationsProps) {
 
   const renameSection = async (sectionId: string, name: string): Promise<void> => {
     const cleaned = requireName(name)
-    await sectionClient.renameSection({ sectionId, name: cleaned })
+    await sectionClient.renameSection({
+      sectionId,
+      name: cleaned,
+      clientId: laneClientId('sections'),
+      clientSeq: nextLaneClientSeq('sections'),
+    })
     store.updateSection(sectionId, { name: cleaned })
   }
 
@@ -84,7 +95,11 @@ export function useSectionOperations(props: UseSectionOperationsProps) {
    * under its own message instead.
    */
   const deleteSection = async (sectionId: string): Promise<void> => {
-    await sectionClient.deleteSection({ sectionId })
+    await sectionClient.deleteSection({
+      sectionId,
+      clientId: laneClientId('sections'),
+      clientSeq: nextLaneClientSeq('sections'),
+    })
     store.removeSection(sectionId)
     try {
       await props.loadSections()

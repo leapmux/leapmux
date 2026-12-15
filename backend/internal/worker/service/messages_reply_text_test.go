@@ -336,7 +336,6 @@ func TestWatchEventsIncludesReplyTextOnReplayAndLiveBroadcast(t *testing.T) {
 		UpdateId: 1,
 		Agents: []*leapmuxv1.WatchAgentEntry{{
 			AgentId:          agentID,
-			Mode:             leapmuxv1.WatchMode_WATCH_MODE_FULL,
 			ReplayId:         1,
 			Replay:           leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST,
 			IncludeReplyText: true,
@@ -346,7 +345,6 @@ func TestWatchEventsIncludesReplyTextOnReplayAndLiveBroadcast(t *testing.T) {
 		UpdateId: 1,
 		Agents: []*leapmuxv1.WatchAgentEntry{{
 			AgentId:          agentID,
-			Mode:             leapmuxv1.WatchMode_WATCH_MODE_FULL,
 			ReplayId:         1,
 			Replay:           leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST,
 			IncludeReplyText: false,

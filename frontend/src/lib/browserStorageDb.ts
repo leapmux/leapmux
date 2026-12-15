@@ -1030,10 +1030,9 @@ export interface StorageBroadcast {
 /**
  * This tab's identity on the channel.
  *
- * `~/lib/idGenerator`'s `randomUUID`, which is what `~/lib/crdt/clientIdentity`
- * already uses to mint its own per-tab channel id. It falls back to
- * `crypto.getRandomValues` rather than to `Math.random`, so the id stays
- * RFC 4122 shaped wherever `crypto.randomUUID` is absent.
+ * `~/lib/idGenerator`'s `randomUUID` falls back to `crypto.getRandomValues`
+ * rather than to `Math.random`, so the id stays RFC 4122 shaped wherever
+ * `crypto.randomUUID` is absent.
  */
 const instanceId = randomUUID()
 
@@ -1045,10 +1044,9 @@ const broadcastListeners = new Set<BroadcastListener>()
  * The channel, or null where there is none.
  *
  * `tryCreateBroadcastChannel` owns the two ways it can be absent, including the
- * embedded webviews that expose the constructor and then refuse to construct one
- * -- the same hazard `~/lib/crdt/clientIdentity` meets. Without a channel there
- * is no cross-tab sync and nothing else changes, which is a strict subset of
- * what the `storage` event gave and affects exactly one consumer.
+ * embedded webviews that expose the constructor and then refuse to construct one.
+ * Without a channel there is no cross-tab sync and nothing else changes, which
+ * is a strict subset of what the `storage` event gave and affects exactly one consumer.
  */
 const channel: BroadcastChannel | null = tryCreateBroadcastChannel(
   CHANNEL_NAME,

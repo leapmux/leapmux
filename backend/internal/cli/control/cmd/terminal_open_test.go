@@ -32,7 +32,7 @@ func localIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatcher) 
 // the Worker.
 func openTerminalOnFakeWorker(t *testing.T, start func(*testing.T, *recordingHub, controlipc.LocalDispatcher) string, stdin string, args ...string) (cliOutcome, *recordingHub, []recordedWorkerCall) {
 	t.Helper()
-	hub := &recordingHub{workers: workerRows("worker-A"), materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
+	hub := &recordingHub{workers: workerRows("worker-A"), layout: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
 	dispatcher := &creationPublicationDispatcher{}
 	hubFlag := start(t, hub, dispatcher)
 	base := []string{"terminal", "open", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--dir", "/src/app", "--json"}
@@ -408,10 +408,9 @@ func TestTerminalOpenOverIPC_WaitForTextHappyPath(t *testing.T) {
 	parentID := fullTestID("wait-parent")
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
 		tabOnWorker(parentID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
-	state.Tabs[parentID].ParentTabId = &leapmuxv1.LWWString{}
 	hub := &recordingHub{
-		workers:      workerRows("worker-A"),
-		materialized: state,
+		workers: workerRows("worker-A"),
+		layout:  state,
 	}
 	disp := &openWaitDispatcher{}
 	startSpawnIPC(t, hub, disp)

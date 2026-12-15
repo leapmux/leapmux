@@ -3,15 +3,15 @@ import type {
   WatchRejection,
   WatchTerminalEntry,
 } from '~/generated/proto/leapmux/v1/watch_pb'
-import type { AgentTab, Tab } from '~/stores/tab.types'
+import type { Tab } from '~/stores/tab.types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { WatchMode, WatchRejectionReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
-import { isSubagentTab, rootAgentIdFor } from '~/stores/tab.helpers'
+import { WatchRejectionReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
 import { isPayloadBackedTabType } from '~/stores/tab.types'
 
 /**
- * State the channel's complete current interest for one worker.
- * FULL includes content. NOTIFY keeps notifications for a background tab without chat deltas or terminal bytes.
+ * State the channel's complete current FULL interest for one worker.
+ * Only on-screen tabs and active detached terminals enter the plan; Option 1b
+ * (`WatchWorkerPrivateEvents`) carries background status, titles, git, and attention.
  */
 export interface WatchPlan {
   agents: WatchAgentEntry[]
@@ -27,25 +27,10 @@ export interface WatchPlan {
 }
 
 /**
- * Use FULL when the tab belongs to the active workspace and is its tile's active tab.
- * Each visible tile receives content in a split layout. A background tab receives notifications only.
- * Document visibility does not demote a tab. Returning to the window therefore requires no new catch-up or git batch.
- * A tab in another workspace or behind another tile key still uses NOTIFY.
- */
-export function tabWatchMode(
-  tab: Tab,
-  activeWorkspaceId: string | null,
-  activeKeyForTile: (tileId: string) => string | null,
-): WatchMode {
-  return isTabOnScreen(tab, activeWorkspaceId, activeKeyForTile)
-    ? WatchMode.FULL
-    : WatchMode.NOTIFY
-}
-
-/**
  * Require the active workspace and the active tab in its placed tile.
- * tabWatchMode and isAgentTabOnScreen share this rule with the terminal notification handlers.
- * A separate activeKeyForWorkspace fallback would let the terminal and agent decisions differ.
+ * Each visible tile receives FULL content in a split layout.
+ * Document visibility does not demote a tab. Returning to the window therefore requires no new catch-up.
+ * Shared with the terminal notification handlers so visibility decisions never diverge.
  */
 // Tab rows carry explicit undefined fields. Accept a complete Tab without rebuilding it at each caller.
 export function isTabOnScreen(
@@ -61,7 +46,7 @@ export function isTabOnScreen(
 }
 
 /**
- * Build a WatchEvents agent entry from its resume cursor and mode.
+ * Build a FULL WatchEvents agent entry from its resume cursor.
  * A zero cursor requests LATEST.
  * The worker uses cursor and replay for each new FULL lifetime.
  * windowTailSeq gives the loaded window tail, which can precede the cursor.
@@ -71,7 +56,6 @@ export function agentWatchEntry(
   agentId: string,
   resumeSeq: bigint,
   windowTailSeq: bigint,
-  mode: WatchMode,
 ): WatchAgentEntry {
   const base = resumeSeq > 0n
     ? {
@@ -79,33 +63,27 @@ export function agentWatchEntry(
         replay: WatchReplayMode.AFTER_CURSOR_OR_NONE,
         cursorSeq: resumeSeq,
         windowTailSeq,
-        mode,
       }
     : {
         agentId,
         replay: WatchReplayMode.LATEST,
         cursorSeq: BigInt(0),
-        mode,
       }
   return base as WatchAgentEntry
 }
 
 /**
- * Describe a terminal with no tab placement, such as a quake shell in a working directory's panel.
- * The caller selects its mode from the panel's open state and the focused tab's working directory.
- * buildWatchPlans therefore needs only the supplied tabs and cursors.
+ * Describe an active terminal with no tab placement, such as an open quake shell in the focused tab's directory.
+ * The caller includes only terminals that are currently visible on screen.
  */
 export interface DetachedTerminalWatch {
   terminalId: string
   workerId: string
-  mode: WatchMode
 }
 
 /**
- * Build one plan per worker with a placed tab or a detached terminal. Exclude payload-backed tabs.
- * A child transcript also needs its root owner's BackgroundTasksChanged and TodosChanged notifications.
- * Add a NOTIFY root entry when no actual root tab supplies an entry.
- * An actual root tab supplies its own mode and cursors in either tab order.
+ * Build one FULL watch plan per worker that currently hosts an on-screen tab or active detached terminal.
+ * Exclude payload-backed tabs and all off-screen tabs.
  * Keep one entry per agent because the worker accepts the first entry for each agent ID.
  * Supply optional inputs through opts so callers cannot transpose positional cursor handlers that share one type.
  */
@@ -117,11 +95,7 @@ export interface BuildWatchPlansOpts {
   terminalAfterOffset?: (terminalId: string) => bigint | number
   terminalNeedsResync?: (terminalId: string) => boolean
   /**
-   * Resolve a child agent to its root. An absent lookup disables the extra root entry.
-   */
-  getAgentTab?: (agentId: string) => AgentTab | undefined
-  /**
-   * Include terminals with no tab placement, such as quake shells in panels.
+   * Include active terminals with no tab placement, such as an open quake shell in the focused panel.
    * Without these entries, the worker sends no output and the panel stays blank while the shell runs.
    */
   detachedTerminals?: readonly DetachedTerminalWatch[]
@@ -139,11 +113,9 @@ export function buildWatchPlans(
     agentReplayIdentity,
     terminalAfterOffset = () => 0,
     terminalNeedsResync = () => false,
-    getAgentTab,
     detachedTerminals = [],
   } = opts
   const plans = new Map<string, WatchPlan>()
-  // Index each worker's agent entries so an actual tab can replace an earlier child-derived root entry.
   const agentIndices = new Map<string, Map<string, number>>()
   for (const tab of tabs) {
     // A tab that holds a payload runs no agent and needs no watch.
@@ -151,7 +123,8 @@ export function buildWatchPlans(
       continue
     if (!tab.workerId || !tab.tileId)
       continue
-    const mode = tabWatchMode(tab, activeWorkspaceId, activeKeyForTile)
+    if (!isTabOnScreen(tab, activeWorkspaceId, activeKeyForTile))
+      continue
     const workerId = tab.workerId
     let plan = plans.get(workerId)
     if (!plan) {
@@ -168,7 +141,7 @@ export function buildWatchPlans(
         indices = new Map()
         agentIndices.set(workerId, indices)
       }
-      const entry = agentWatchEntry(tab.id, agentResumeSeq(tab.id), agentWindowTailSeq(tab.id), mode)
+      const entry = agentWatchEntry(tab.id, agentResumeSeq(tab.id), agentWindowTailSeq(tab.id))
       const index = indices.get(tab.id)
       if (index === undefined) {
         indices.set(tab.id, plan.agents.length)
@@ -177,20 +150,12 @@ export function buildWatchPlans(
       else {
         plan.agents[index] = entry
       }
-      // A child needs the root's notifications. Reuse an actual root or an entry that another child supplied.
-      if (getAgentTab && isSubagentTab(tab)) {
-        const rootId = rootAgentIdFor(getAgentTab, tab.id)
-        if (rootId !== tab.id && !indices.has(rootId)) {
-          indices.set(rootId, plan.agents.length)
-          plan.agents.push(agentWatchEntry(rootId, 0n, 0n, WatchMode.NOTIFY))
-        }
-      }
     }
     else if (tab.type === TabType.TERMINAL) {
-      pushTerminal(plan, tab.id, mode)
+      pushTerminal(plan, tab.id)
     }
   }
-  // Add detached terminals after placed tabs. The shared helper applies the same recovery rules to both.
+  // Add active detached terminals after placed tabs. The shared helper applies the same recovery rules to both.
   for (const detached of detachedTerminals) {
     if (!detached.workerId || !detached.terminalId)
       continue
@@ -206,12 +171,11 @@ export function buildWatchPlans(
     // The independent detached list can include a terminal that the tab list already supplied.
     if (plan.terminals.some(t => t.terminalId === detached.terminalId))
       continue
-    pushTerminal(plan, detached.terminalId, detached.mode)
+    pushTerminal(plan, detached.terminalId)
   }
   if (agentReplayIdentity) {
     for (const plan of plans.values()) {
       plan.agentReplayIdentities = new Map(plan.agents
-        .filter(entry => entry.mode === WatchMode.FULL)
         .map(entry => [
           entry.agentId,
           agentReplayIdentity(entry.agentId),
@@ -225,7 +189,7 @@ export function buildWatchPlans(
    * A terminal that needs resync requests afterOffset zero. The worker then sends the full snapshot that restores missing bytes.
    * A separate rule for detached terminals could make a quake shell and a placed terminal recover differently.
    */
-  function pushTerminal(plan: WatchPlan, terminalId: string, mode: WatchMode): void {
+  function pushTerminal(plan: WatchPlan, terminalId: string): void {
     const resync = terminalNeedsResync(terminalId)
     const after = resync
       ? 0
@@ -237,7 +201,6 @@ export function buildWatchPlans(
       afterOffset: typeof after === 'bigint'
         ? after
         : BigInt(after),
-      mode,
     } as WatchTerminalEntry)
   }
 }
@@ -245,7 +208,6 @@ export function buildWatchPlans(
 /**
  * Compare these interest fields:
  * - Entity IDs.
- * - Modes.
  * - Local FULL replay identities.
  * - Terminal resync state.
  * Exclude cursors because each message changes them.
@@ -255,17 +217,15 @@ export function buildWatchPlans(
 export function watchPlanKey(plan: WatchPlan): string {
   const agents = plan.agents
     .map((entry) => {
-      const identity = entry.mode === WatchMode.FULL
-        ? plan.agentReplayIdentities?.get(entry.agentId)
-        : undefined
-      return `${entry.agentId}:${entry.mode}${identity === undefined
+      const identity = plan.agentReplayIdentities?.get(entry.agentId)
+      return `${entry.agentId}${identity === undefined
         ? ''
         : `:${JSON.stringify(identity)}`}`
     })
     .toSorted()
     .join(',')
   const terminals = plan.terminals
-    .map(t => `${t.terminalId}:${t.mode}${plan.terminalResync.has(t.terminalId)
+    .map(t => `${t.terminalId}${plan.terminalResync.has(t.terminalId)
       ? ':r'
       : ''}`)
     .toSorted()

@@ -60,7 +60,9 @@ export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
   // preferences context instead of a local persisted signal.
   const prefs = usePreferences()
   const showHiddenFiles = prefs.directoryPickerShowHidden
-  const setShowHiddenFiles = (next: (prev: boolean) => boolean) => prefs.setDirectoryPickerShowHidden(next(showHiddenFiles()))
+  const setShowHiddenFiles = (next: (prev: boolean) => boolean) => {
+    void prefs.setDirectoryPickerShowHidden(next(showHiddenFiles()))
+  }
 
   const workerId = () => props.state.workerId()
   const homeDir = () => workerInfoStore.getHomeDir(workerId())

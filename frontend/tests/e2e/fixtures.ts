@@ -18,7 +18,7 @@ import {
   TEST_ADMIN_PASSWORD,
 } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
-import { closeAllUserEventsSubscriptions } from './helpers/crdt'
+import { closeAllUserEventsSubscriptions } from './helpers/layoutSync'
 import { readMockModelDiagnostics } from './helpers/mockModelScenario'
 import { modelScriptFixtures } from './helpers/modelScriptFixture'
 import { getGlobalState } from './helpers/server'

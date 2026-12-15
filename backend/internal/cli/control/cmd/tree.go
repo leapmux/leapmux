@@ -16,7 +16,6 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/util/termsanitize"
@@ -46,7 +45,7 @@ func newTreeCommand() *cobra.Command {
 			fs.Bool("all", false, "include finished unopened subagents")
 			fs.Bool("archived", false, "include archived workspaces")
 			fs.Bool("flat", false, "print a flat table of tabs instead of a hierarchy")
-			fs.Bool("attention", false, "show only tabs that need user attention (pending requests, errors, exited)")
+			fs.Bool("attention", false, "show only tabs that need user attention (pending requests, errors, exited, completed, activity)")
 		},
 		Run: runFleetTree,
 	})
@@ -212,6 +211,8 @@ func formatTreeTabLine(tab treeTab) string {
 	}
 	if len(tab.PendingRequests) > 0 {
 		parts = append(parts, fmt.Sprintf("[%s: %s]", pluralize(len(tab.PendingRequests), "request"), strings.Join(tab.PendingRequests, ", ")))
+	} else if tab.AttentionReason != "" {
+		parts = append(parts, fmt.Sprintf("[attention: %s]", tab.AttentionReason))
 	}
 	if len(tab.RunningCommands) > 0 {
 		parts = append(parts, "(running: "+termsanitize.SingleLine(strings.Join(tab.RunningCommands, ", "))+")")
@@ -278,7 +279,7 @@ func runFleetTree(inv *cli.Invocation) (any, error) {
 		if attention {
 			filtered := make([]treeTab, 0, len(rows))
 			for _, row := range rows {
-				reason := tabAttentionReason(snap.wdata.details[row.ID], snap.wdata.pendingReqs[row.ID])
+				reason := tabAttentionReason(snap.wdata.details[row.ID], snap.wdata.pendingReqs[row.ID], snap.wdata.tabAttention[row.ID])
 				if reason == "" {
 					continue
 				}
@@ -304,7 +305,7 @@ func runFleetTree(inv *cli.Invocation) (any, error) {
 		snap.archivedHidden,
 	)
 	if attention {
-		res.Sections = filterTreeAttention(res.Sections, snap.wdata.details, snap.wdata.pendingReqs)
+		res.Sections = filterTreeAttention(res.Sections, snap.wdata.details, snap.wdata.pendingReqs, snap.wdata.tabAttention)
 	}
 	return res, nil
 }
@@ -404,14 +405,15 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 				IncludeDescendants:       true,
 				IncludeTerminalProcesses: true,
 				IncludeControlRequests:   true,
+				IncludeTabAttention:      true,
 				IncludeWorkerNames:       true,
 			})
 			return nil
 		})
 		if !flat {
 			g2.Go(func() error {
-				// Best-effort CRDT bootstrap to identify floating-window tiles accurately.
-				if bs, berr := crdtBootstrap(g2ctx, s.c, wsIDs); berr == nil && bs != nil && bs.State != nil {
+				// Best-effort layout snapshot to identify floating-window tiles accurately.
+				if bs, berr := layoutBootstrap(g2ctx, s.c, wsIDs); berr == nil && bs != nil && bs.State != nil {
 					floatingTiles = collectFloatingTiles(bs.State)
 				}
 				return nil
@@ -435,37 +437,18 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 }
 
 // collectFloatingTiles returns every live tile node ID belonging to a live
-// floating window, building the parent-to-children index once.
-func collectFloatingTiles(state *leapmuxv1.UserMaterialized) map[string]bool {
+// floating window.
+func collectFloatingTiles(state *layoutSnapshot) map[string]bool {
 	floating := map[string]bool{}
-	fws := state.GetFloatingWindows()
-	if len(fws) == 0 {
+	if state == nil || len(state.FloatingWindows) == 0 {
 		return floating
 	}
-	children := crdt.LiveChildrenByParent(state)
-	nodes := state.GetNodes()
-	for _, fw := range fws {
-		if fw == nil || !crdt.HLCIsZero(fw.GetTombstoneAt()) {
+	for _, fw := range state.FloatingWindows {
+		if fw == nil || fw.GetRootNodeId() == "" {
 			continue
 		}
-		rootID := fw.GetRootNodeId()
-		if rootID == "" {
-			continue
-		}
-		floating[rootID] = true
-		root := nodes[rootID]
-		if root == nil || !crdt.HLCIsZero(root.GetTombstoneAt()) {
-			continue
-		}
-		stack := append([]string(nil), children[rootID]...)
-		for len(stack) > 0 {
-			nid := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if floating[nid] {
-				continue
-			}
+		for nid := range collectSubtreeNodeIDs(state, fw.GetRootNodeId()) {
 			floating[nid] = true
-			stack = append(stack, children[nid]...)
 		}
 	}
 	return floating
@@ -555,6 +538,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 			Here:            selfTab != "" && id == selfTab,
 			RunningCommands: wdata.termProcs[id],
 			PendingRequests: wdata.pendingReqs[id],
+			AttentionReason: tabAttentionReason(d, wdata.pendingReqs[id], wdata.tabAttention[id]),
 		}
 		if d.Agent != nil {
 			row.Provider = agentlabels.CLIAlias(d.Agent.GetAgentProvider())
@@ -652,6 +636,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 				WorkspaceID:     parentWS,
 				Here:            selfTab != "" && aid == selfTab,
 				PendingRequests: wdata.pendingReqs[aid],
+				AttentionReason: tabAttentionReason(det, wdata.pendingReqs[aid], wdata.tabAttention[aid]),
 			}
 			if g := det.Agent.GetGitStatus(); g != nil {
 				row.Branch = g.GetBranch()
@@ -829,16 +814,14 @@ func gitRepoIsDirty(g *leapmuxv1.GitRepoStatus) bool {
 // filterTreeAttention prunes sections, workspaces, tiles, and tab subtrees down
 // to tabs that need user attention, keeping ancestor nodes for matching
 // children or subagents so blocked nested tabs stay visible in context.
-func filterTreeAttention(sections []treeSection, details map[string]tabDetail, pending map[string][]string) []treeSection {
+func filterTreeAttention(sections []treeSection, details map[string]tabDetail, pending map[string][]string, attention map[string]*leapmuxv1.TabAttentionState) []treeSection {
 	var pruneTabs func(tabs []treeTab) []treeTab
 	pruneTabs = func(tabs []treeTab) []treeTab {
 		var kept []treeTab
 		for _, tab := range tabs {
 			tab.Children = pruneTabs(tab.Children)
-			reason := tabAttentionReason(details[tab.ID], pending[tab.ID])
-			if reason != "" {
-				tab.AttentionReason = reason
-			}
+			reason := tabAttentionReason(details[tab.ID], pending[tab.ID], attention[tab.ID])
+			tab.AttentionReason = reason
 			if reason != "" || len(tab.Children) > 0 {
 				kept = append(kept, tab)
 			}

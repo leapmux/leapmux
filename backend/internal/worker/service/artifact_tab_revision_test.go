@@ -43,7 +43,7 @@ func TestUpdateArtifactTabRevisionSwitchesInPlaceAndPublishesEvent(t *testing.T)
 
 	subCtx, cancelSub := context.WithCancel(t.Context())
 	subCh := make(chan *leapmuxv1.WorkerPrivateEvent, 8)
-	done := subscribeReady(t, subCtx, svc.PrivateEvents, owner.UserID.String(), func(evt *leapmuxv1.WorkerPrivateEvent) error {
+	done := subscribeReady(t, subCtx, svc.PrivateEvents, owner.UserID.String(), PrivateSubscribeOptions{}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
 		subCh <- evt
 		return nil
 	})
@@ -79,7 +79,7 @@ func TestUpdateArtifactTabRevisionSwitchesInPlaceAndPublishesEvent(t *testing.T)
 	require.Equal(t, v2.GetRevision().GetRef().GetRevisionId(), refRow.RevisionID)
 
 	evt := <-subCh
-	registered := evt.GetTabPayloadRegistered()
+	registered := evt.GetStateUpdate().GetTabPayloadRegistered()
 	require.NotNil(t, registered)
 	assert.Equal(t, tabID, registered.GetTabId())
 	assert.Equal(t, v2.GetRevision().GetRef().GetRevisionId(), registered.GetPayload().GetArtifact().GetRef().GetRevisionId())

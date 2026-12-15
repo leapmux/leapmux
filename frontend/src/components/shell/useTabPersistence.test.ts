@@ -1,5 +1,5 @@
 /// <reference types="vitest/globals" />
-import type { TestBridgeHandle } from '~/test-support/crdtBridge'
+import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activeTabKey, focusedTileKey, tileActiveTabsKey } from '~/components/shell/tabPersistenceKeys'
@@ -20,10 +20,10 @@ import {
   storedKeyFor,
   TEST_HUB,
 } from '~/lib/browserStorage'
-import { setCRDTBridge } from '~/lib/crdt'
-import { emitAddTab, emitMoveTabToWorkspace, emitRemoveTab } from '~/stores/tabOps'
+import { setLayoutBridge } from '~/lib/layout'
+import { emitMoveTabToWorkspace, emitRemoveTab } from '~/stores/tabOps'
 import { flush, inRoot } from '~/test-support/async'
-import { seedWorkspace, TEST_USER_ID, withTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, seedWorkspace, TEST_USER_ID, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 
 beforeEach(() => {
@@ -33,7 +33,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetBrowserStorageForTests()
-  setCRDTBridge(null)
+  setLayoutBridge(null)
 })
 
 const WS = 'ws-persist'
@@ -53,11 +53,11 @@ interface WithPersistenceOpts {
 async function withPersistence(
   body: (ctx: ReturnType<typeof createTestTabStores> & {
     rootTileId: string
-    harness: TestBridgeHandle
+    harness: TestLayoutBridgeHandle
   }) => void,
   opts: WithPersistenceOpts = {},
 ): Promise<void> {
-  await withTestBridge(async (harness) => {
+  await withTestLayoutBridge(async (harness) => {
     await new Promise<void>((resolve, reject) => {
       createRoot((dispose) => {
         const stores = createTestTabStores(WS)
@@ -104,13 +104,13 @@ async function withPersistence(
 describe('useTabPersistence', () => {
   it('persists the workspace active tab key', async () => {
     await withPersistence(({ selection, view, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'first',
         tileId: rootTileId,
         position: 'a',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'second',
         tileId: rootTileId,
@@ -124,7 +124,7 @@ describe('useTabPersistence', () => {
 
   it('persists per-tile active tabs', async () => {
     await withPersistence(({ selection, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a',
         tileId: rootTileId,
@@ -155,7 +155,7 @@ describe('useTabPersistence', () => {
    */
   it('writes nothing when the user has not focused a tile', async () => {
     await withPersistence(({ selection, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a',
         tileId: rootTileId,
@@ -173,7 +173,7 @@ describe('useTabPersistence', () => {
   // stomp the very keys it is about to read back.
   it('does not write before the bootstrap delivers the workspace', async () => {
     await withPersistence(({ selection, layoutStore, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a',
         tileId: rootTileId,
@@ -228,7 +228,7 @@ describe('useTabPersistence', () => {
     localStorageSet(focusedTileKey(WS), 'tile-2')
 
     await withPersistence(({ layoutStore, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: rootTileId,
@@ -254,7 +254,7 @@ describe('useTabPersistence', () => {
     localStorageSet(tileActiveTabsKey(WS), savedTileActives)
     localStorageSet(focusedTileKey(WS), 'tile-2')
 
-    await withTestBridge(async (harness) => {
+    await withTestLayoutBridge(async (harness) => {
       const [settled, setSettled] = createSignal(false)
       await inRoot(async () => {
         const stores = createTestTabStores(WS)
@@ -270,7 +270,7 @@ describe('useTabPersistence', () => {
           isSettled: () => settled(),
         })
 
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: rootTileId,
@@ -307,7 +307,7 @@ describe('useTabPersistence', () => {
   // chosen would pass against a writer that never reclaims anything.
   it('clears the workspace active-tab key when the last tab is closed', async () => {
     await withPersistence(({ selection, view, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'only',
         tileId: rootTileId,
@@ -326,7 +326,7 @@ describe('useTabPersistence', () => {
   // dead TILES, so a tile that outlives its tabs keeps pointing at one of them.
   it('clears the per-tile keys when the last tab is closed', async () => {
     await withPersistence(({ selection, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'only',
         tileId: rootTileId,
@@ -347,19 +347,19 @@ describe('useTabPersistence', () => {
   // `mruHead` with every stamp back at zero, i.e. to the FIRST tab.
   it('persists the promoted survivor when the active tab is closed', async () => {
     await withPersistence(({ selection, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'first',
         tileId: rootTileId,
         position: 'a',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'second',
         tileId: rootTileId,
         position: 'b',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'third',
         tileId: rootTileId,
@@ -383,13 +383,13 @@ describe('useTabPersistence', () => {
   it('does not persist a pointer to a tab that moved to another workspace', async () => {
     await withPersistence(({ selection, view, rootTileId, harness }) => {
       const elsewhere = seedWorkspace(harness, 'other-ws', 'other-tile')
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'stays',
         tileId: rootTileId,
         position: 'a',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'moves',
         tileId: rootTileId,
@@ -415,13 +415,13 @@ describe('useTabPersistence', () => {
     // 'second' was touched last (higher stamp).
     localStorageSet(KEY_TAB_MRU, { first: 1, second: 2 })
     await withPersistence(({ selection, view, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'first',
         tileId: rootTileId,
         position: 'a',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'second',
         tileId: rootTileId,
@@ -439,7 +439,7 @@ describe('useTabPersistence', () => {
   it('persists the healed per-tile pointer when nothing has been chosen', async () => {
     localStorageSet(KEY_TAB_MRU, { first: 1 })
     await withPersistence(({ selection, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'first',
         tileId: rootTileId,
@@ -468,7 +468,7 @@ describe('useTabPersistence', () => {
   // them into a tree that has no such tile.
   it('persists only the tiles belonging to this workspace', async () => {
     await withPersistence(({ selection, rootTileId }) => {
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a',
         tileId: rootTileId,
@@ -491,13 +491,13 @@ describe('useTabPersistence', () => {
       const win = floatingWindowStore.addWindow()
       expect(win, 'the test bridge must mint a floating window').toBeTruthy()
       windowTileId = win!.tileId
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'main',
         tileId: rootTileId,
         position: 'a',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'floating',
         tileId: windowTileId,

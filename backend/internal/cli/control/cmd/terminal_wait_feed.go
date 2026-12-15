@@ -34,12 +34,19 @@ type screenFeedSource struct {
 	clock quartz.Clock
 }
 
-// workerScreenFeedSource watches through c the terminals of the Worker
-// workerID. A transport that does not open reports the Worker offline, as
-// the notify watch of `events` does.
+// workerScreenFeedSource opens a WatchEvents transport to workerID through c,
+// supporting both Hub E2EE channels and local control IPC.
 func workerScreenFeedSource(c control.Peer, workerID string) screenFeedSource {
-	notify := workerFeedSourceOf(c, workerID)
-	return screenFeedSource{openTransport: notify.openTransport, clock: notify.clock}
+	return screenFeedSource{
+		openTransport: func(ctx context.Context) (streamevents.Transport, func(), error) {
+			wt, err := newWorkerWatchTransport(ctx, c, workerID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return wt.transport, wt.close, nil
+		},
+		clock: quartz.NewReal(),
+	}
 }
 
 // screenFeedReconnectTimerTag identifies the reconnect timer of a screen feed
@@ -201,7 +208,6 @@ func (f *screenFeed) interest() *leapmuxv1.WatchEventsRequest {
 	entry := &leapmuxv1.WatchTerminalEntry{
 		TerminalId:  f.terminalID,
 		AfterOffset: f.position.offset,
-		Mode:        leapmuxv1.WatchMode_WATCH_MODE_FULL,
 	}
 	if f.screenGeometry {
 		entry.ScreenGeometry = true

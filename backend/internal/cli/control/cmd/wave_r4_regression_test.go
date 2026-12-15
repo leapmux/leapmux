@@ -218,14 +218,12 @@ func TestWorkspaceDeleteDirtyWorktreeGuard_SiblingTabsFastPath(t *testing.T) {
 	b := newStateBuilder().
 		workspace("ws-1", rootID).
 		leafNode(rootID, "", "a0").
-		tab(tab1, rootID, leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tab(tab2, rootID, leapmuxv1.TabType_TAB_TYPE_AGENT)
-	b.st.Tabs[tab1].WorkerId = &leapmuxv1.LWWString{Value: "worker-A"}
-	b.st.Tabs[tab2].WorkerId = &leapmuxv1.LWWString{Value: "worker-A"}
+		tabOnWorker(tab1, rootID, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(tab2, rootID, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
 
 	hub := &recordingHub{
-		workers:      workerRows("worker-A"),
-		materialized: b.st,
+		workers: workerRows("worker-A"),
+		layout:  b.st,
 	}
 	startSpawnIPC(t, hub, &siblingDirtyWorktreeWorker{
 		tabIDs: []string{tab1, tab2},

@@ -15,6 +15,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -145,9 +146,13 @@ func TestEnqueueAgentInput_AutoStartBroadcastsStartingDuringEnsureRunning(t *tes
 	ctx := context.Background()
 	svc, d, w := setupTestService(t)
 
-	// Mock a successful auto-start so the happy path is exercised without
-	// spawning a real subprocess.
+	// Pause startAgentFn until STARTING is observed so PrivateEventsBus cannot
+	// coalesce STARTING into a subsequent state before the test reads it.
+	releaseStart := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(releaseStart) })
+	t.Cleanup(releaseOnce)
 	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		<-releaseStart
 		return map[string]string{}, nil
 	}
 
@@ -157,7 +162,7 @@ func TestEnqueueAgentInput_AutoStartBroadcastsStartingDuringEnsureRunning(t *tes
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
 
-	registerAgentWatch(svc, w.channelID, "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
 		InputId: newTestAgentInputID(),
@@ -171,17 +176,17 @@ func TestEnqueueAgentInput_AutoStartBroadcastsStartingDuringEnsureRunning(t *tes
 	sawStarting := false
 	var startingMessage string
 	require.Eventually(t, func() bool {
-		for _, stream := range w.streamsSnapshot() {
-			ev := decodeWatchAgentEvent(t, stream)
-			sc := ev.GetStatusChange()
-			if sc != nil && sc.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING {
+		for _, evt := range rec.snapshot() {
+			st := evt.GetStateUpdate().GetAgentState()
+			if st != nil && st.GetAgentId() == "agent-1" && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING {
 				sawStarting = true
-				startingMessage = sc.GetStartupMessage()
+				startingMessage = st.GetStartupMessage()
 				return true
 			}
 		}
 		return false
 	}, inputQueueWait, 10*time.Millisecond)
+	releaseOnce()
 
 	assert.True(t, sawStarting,
 		"expected STARTING status change while ensureAgentRunning auto-starts the cold subprocess, so the chat startup banner can render beneath the queued user message")
@@ -200,7 +205,13 @@ func TestEnqueueAgentInput_AutoStartFailureRevertsToInactive(t *testing.T) {
 	ctx := context.Background()
 	svc, d, w := setupTestService(t)
 
+	// Hold startAgentFn until STARTING is delivered so coalescing on
+	// PrivateEventsBus cannot merge STARTING directly into INACTIVE.
+	releaseStart := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(releaseStart) })
+	t.Cleanup(releaseOnce)
 	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		<-releaseStart
 		return nil, assert.AnError
 	}
 
@@ -210,7 +221,7 @@ func TestEnqueueAgentInput_AutoStartFailureRevertsToInactive(t *testing.T) {
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
 
-	registerAgentWatch(svc, w.channelID, "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
 		InputId: newTestAgentInputID(),
@@ -222,22 +233,29 @@ func TestEnqueueAgentInput_AutoStartFailureRevertsToInactive(t *testing.T) {
 	require.Empty(t, w.errors)
 
 	startingIdx := -1
+	require.Eventually(t, func() bool {
+		for i, evt := range rec.snapshot() {
+			st := evt.GetStateUpdate().GetAgentState()
+			if st != nil && st.GetAgentId() == "agent-1" && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING {
+				startingIdx = i
+				return true
+			}
+		}
+		return false
+	}, inputQueueWait, 10*time.Millisecond)
+	releaseOnce()
+
 	inactiveIdx := -1
 	startupFailedIdx := -1
 	require.Eventually(t, func() bool {
-		for i, stream := range w.streamsSnapshot() {
-			ev := decodeWatchAgentEvent(t, stream)
-			sc := ev.GetStatusChange()
-			if sc == nil {
+		for i, evt := range rec.snapshot() {
+			st := evt.GetStateUpdate().GetAgentState()
+			if st == nil || st.GetAgentId() != "agent-1" {
 				continue
 			}
-			switch sc.GetStatus() {
-			case leapmuxv1.AgentStatus_AGENT_STATUS_STARTING:
-				if startingIdx == -1 {
-					startingIdx = i
-				}
+			switch st.GetStatus() {
 			case leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE:
-				if inactiveIdx == -1 {
+				if i > startingIdx && inactiveIdx == -1 {
 					inactiveIdx = i
 				}
 			case leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED:
@@ -247,7 +265,7 @@ func TestEnqueueAgentInput_AutoStartFailureRevertsToInactive(t *testing.T) {
 			default:
 			}
 		}
-		return startingIdx >= 0 && inactiveIdx >= 0
+		return inactiveIdx >= 0
 	}, inputQueueWait, 10*time.Millisecond)
 
 	require.NotEqual(t, -1, startingIdx, "expected a STARTING broadcast at the start of ensureAgentRunning")
@@ -255,22 +273,6 @@ func TestEnqueueAgentInput_AutoStartFailureRevertsToInactive(t *testing.T) {
 	assert.Less(t, startingIdx, inactiveIdx, "INACTIVE must follow STARTING so the spinner clears after the failed attempt")
 	assert.Equal(t, -1, startupFailedIdx,
 		"an auto-start delivery failure must not mark the agent permanently failed")
-}
-
-type heldAutoStartEventWriter struct {
-	*testResponseWriter
-	entered chan struct{}
-	release chan struct{}
-	once    sync.Once
-}
-
-func (w *heldAutoStartEventWriter) SendStream(message *leapmuxv1.InnerStreamMessage) error {
-	err := w.testResponseWriter.SendStream(message)
-	w.once.Do(func() {
-		close(w.entered)
-		<-w.release
-	})
-	return err
 }
 
 // TestEnsureAgentRunning_BroadcastsActiveWhenTheSinkEmitsNone pins that the
@@ -294,69 +296,130 @@ func TestEnsureAgentRunning_BroadcastsActiveWhenTheSinkEmitsNone(t *testing.T) {
 		t.Run(label, func(t *testing.T) {
 			t.Parallel()
 			ctx := testutil.DeadlineContext(t)
-			svc, _, w := setupTestService(t)
-			// A start that succeeds and whose sink emits no status at all -- the shape
-			// the failing row read produces in production.
-			svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
-				return map[string]string{}, nil
-			}
+			svc, _, _ := setupTestService(t)
+			t.Cleanup(func() { svc.Agents.StopAndWaitAgent("agent-1") })
+
+			// A start that registers a running agent and whose sink emits no status at all --
+			// the shape the failing row read produces in production.
+			releaseStart := make(chan struct{})
+			releaseStartOnce := sync.OnceFunc(func() { close(releaseStart) })
+			t.Cleanup(releaseStartOnce)
+			svc.startAgentFn = startWith(svc.Agents, func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (agent.Agent, error) {
+				if !concurrentDrain {
+					<-releaseStart
+				}
+				return agenttest.NewRunningAgent(opts.AgentID), nil
+			})
 			require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 				ID:            "agent-1",
 				WorkingDir:    t.TempDir(),
 				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 			}))
-			registerAgentWatch(svc, w.channelID, "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
-			var releasePublication func()
-			if concurrentDrain {
-				writer := &heldAutoStartEventWriter{testResponseWriter: w, entered: make(chan struct{}), release: make(chan struct{})}
-				registerAgentWatch(svc, w.channelID, "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
-				drained := make(chan struct{})
-				unblock := sync.OnceFunc(func() { close(writer.release) })
-				releasePublication = unblock
-				defer func() {
-					unblock()
-					select {
-					case <-drained:
-					case <-ctx.Done():
-						t.Error("the held publication did not finish")
-					}
-				}()
+
+			if !concurrentDrain {
+				rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+				done := make(chan error, 1)
 				go func() {
-					defer close(drained)
-					// Keep a drainer in SendStream while the cold start queues its own events.
-					svc.Watchers.BroadcastAgentEvent("agent-1", &leapmuxv1.AgentEvent{AgentId: "agent-1"})
+					done <- svc.ensureAgentRunning("agent-1", resumeIfConversation, interactiveStart)
 				}()
-				select {
-				case <-writer.entered:
-				case <-ctx.Done():
-					t.Fatal("the publication never reached the watcher")
-				}
+
+				starting := -1
+				require.Eventually(t, func() bool {
+					for i, evt := range rec.snapshot() {
+						st := evt.GetStateUpdate().GetAgentState()
+						if st != nil && st.GetAgentId() == "agent-1" && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING {
+							starting = i
+							return true
+						}
+					}
+					return false
+				}, inputQueueWait, time.Millisecond, "the cold start must deliver STARTING")
+				releaseStartOnce()
+				require.NoError(t, <-done)
+
+				active := -1
+				require.Eventually(t, func() bool {
+					for i, evt := range rec.snapshot() {
+						st := evt.GetStateUpdate().GetAgentState()
+						if st != nil && st.GetAgentId() == "agent-1" && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE && i > starting {
+							active = i
+							return true
+						}
+					}
+					return false
+				}, inputQueueWait, time.Millisecond, "the cold start must deliver ACTIVE after STARTING")
+				assert.Less(t, starting, active, "ACTIVE must follow STARTING, not precede it")
+				return
+			}
+
+			// Hold a PrivateEvents subscriber mid-delivery while ensureAgentRunning runs
+			// through STARTING -> ACTIVE; once released, the coalesced state must be ACTIVE,
+			// never stuck on STARTING.
+			subCtx, cancelSub := context.WithCancel(context.Background())
+			bootstrapped := make(chan struct{})
+			entered := make(chan struct{})
+			releaseSend := make(chan struct{})
+			unblockSend := sync.OnceFunc(func() { close(releaseSend) })
+			var mu sync.Mutex
+			var statuses []leapmuxv1.AgentStatus
+			subDone := make(chan error, 1)
+			var holdOnce sync.Once
+			go func() {
+				subDone <- svc.PrivateEvents.SnapshotAndSubscribe(
+					subCtx,
+					svc.RegisteredBy(),
+					PrivateSubscribeOptions{
+						Domains: map[leapmuxv1.WorkerStateDomain]bool{
+							leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS: true,
+						},
+					},
+					nil,
+					func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+						if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+							close(bootstrapped)
+							return nil
+						}
+						if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == "agent-1" {
+							mu.Lock()
+							statuses = append(statuses, st.GetStatus())
+							mu.Unlock()
+							holdOnce.Do(func() {
+								close(entered)
+								<-releaseSend
+							})
+						}
+						return nil
+					},
+				)
+			}()
+			t.Cleanup(func() {
+				unblockSend()
+				cancelSub()
+				err := <-subDone
+				_ = err
+			})
+			select {
+			case <-bootstrapped:
+			case <-ctx.Done():
+				t.Fatal("private event subscriber never completed bootstrap")
+			}
+
+			// Trigger an initial live state event to park the subscriber inside sendFn.
+			svc.publishAgentState(ctx, "agent-1", "", 0)
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("the held publication never reached the subscriber")
 			}
 
 			require.NoError(t, svc.ensureAgentRunning("agent-1", resumeIfConversation, interactiveStart))
-			// A concurrent drainer can deliver these events after the cold start returns.
-			if releasePublication != nil {
-				releasePublication()
-			}
+			unblockSend()
 
-			starting, active := -1, -1
 			require.Eventually(t, func() bool {
-				starting, active = -1, -1
-				for i, stream := range w.streamsSnapshot() {
-					sc := decodeWatchAgentEvent(t, stream).GetStatusChange()
-					if sc == nil {
-						continue
-					}
-					if sc.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING && starting == -1 {
-						starting = i
-					}
-					if sc.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE && active == -1 {
-						active = i
-					}
-				}
-				return starting >= 0 && active >= 0
-			}, inputQueueWait, time.Millisecond, "the cold start must deliver both STARTING and ACTIVE")
-			assert.Less(t, starting, active, "ACTIVE must follow STARTING, not precede it")
+				mu.Lock()
+				defer mu.Unlock()
+				return len(statuses) > 0 && statuses[len(statuses)-1] == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE
+			}, inputQueueWait, time.Millisecond, "the cold start must leave the subscriber at ACTIVE, not stuck on STARTING")
 		})
 	}
 }

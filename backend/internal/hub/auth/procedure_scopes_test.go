@@ -241,12 +241,12 @@ func TestEachScopeAdmitsItsProceduresAndRefusesANamedNeighbour(t *testing.T) {
 	}{{
 		scope:    leapmuxv1.Scope_SCOPE_TERMINAL_READ,
 		admits:   nil,
-		refuses:  leapmuxv1connect.UserCRDTSubmitOpsProcedure,
+		refuses:  leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
 		refusing: "reading terminal output is a monitoring dashboard; it must not reach the layout document",
 	}, {
 		scope:    leapmuxv1.Scope_SCOPE_WORKSPACE_READ,
-		admits:   []string{leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, leapmuxv1connect.UserCRDTGetMaterializedProcedure},
-		refuses:  leapmuxv1connect.UserCRDTSubmitOpsProcedure,
+		admits:   []string{leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure},
+		refuses:  leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
 		refusing: "a read of the layout must not mutate it",
 	}, {
 		scope:    leapmuxv1.Scope_SCOPE_WORKER_READ,

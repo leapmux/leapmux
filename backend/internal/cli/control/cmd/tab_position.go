@@ -8,10 +8,8 @@ import (
 
 	"github.com/spf13/pflag"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/lexorank"
 )
 
@@ -223,7 +221,7 @@ func computeRankedPosition(peers []rankedItem, movingID string, spec positionSpe
 // --before / --after target (a tab cannot reposition relative to
 // itself in a single op).
 func resolvePositionSpec(
-	state *leapmuxv1.UserMaterialized,
+	state *layoutSnapshot,
 	destTileID, movingTabID string,
 	spec positionSpec,
 ) (resolvedTileID, position string, err error) {
@@ -245,14 +243,11 @@ func resolvePositionSpec(
 		if spec.refID == movingTabID {
 			return "", "", cli.Usagef("%s points at the tab being moved", flag)
 		}
-		ref, ok := state.GetTabs()[spec.refID]
+		ref, ok := state.Tabs[spec.refID]
 		if !ok || ref == nil {
 			return "", "", cli.Newf(cli.CodeNotFound, "no such tab: %s", spec.refID)
 		}
-		if !crdt.HLCIsZero(ref.GetTombstoneAt()) {
-			return "", "", cli.Newf(cli.CodeNotFound, "tab is tombstoned: %s", spec.refID)
-		}
-		refTile := ref.GetTileId().GetValue()
+		refTile := ref.GetTileId()
 		if refTile == "" {
 			return "", "", cli.Newf(cli.CodeNotFound, "tab %s has no tile placement", spec.refID)
 		}
@@ -269,21 +264,18 @@ func resolvePositionSpec(
 }
 
 // liveTabPeersOnTile returns the live tabs anchored to tileID as ranked items.
-func liveTabPeersOnTile(state *leapmuxv1.UserMaterialized, tileID string) []rankedItem {
-	if tileID == "" {
+func liveTabPeersOnTile(state *layoutSnapshot, tileID string) []rankedItem {
+	if state == nil || tileID == "" {
 		return nil
 	}
 	var out []rankedItem
-	for _, t := range state.GetTabs() {
-		if !crdt.HLCIsZero(t.GetTombstoneAt()) {
-			continue
-		}
-		if t.GetTileId().GetValue() != tileID {
+	for _, t := range state.Tabs {
+		if t.GetTileId() != tileID {
 			continue
 		}
 		out = append(out, rankedItem{
-			ID:       t.GetTabId(),
-			Position: t.GetPosition().GetValue(),
+			ID:       t.GetTab().GetTabId(),
+			Position: t.GetPosition(),
 		})
 	}
 	return out

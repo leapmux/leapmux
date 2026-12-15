@@ -12,12 +12,13 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { PublishedTabSchema, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { PublishedTabSchema, TabArtifactViewMode, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import * as storage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { useClosedTabReopen } from './useClosedTabReopen'
 
 const mockShowInfoToast = vi.fn()
@@ -551,7 +552,8 @@ describe('useClosedTabReopen', () => {
       },
     })
 
-    // Existing Artifact focuses and patches artifactViewMode.
+    // Existing Artifact focuses and emits SetTabPresentationCommand in active workspaces.
+    const harness = installTestLayoutBridge({ workspaceId: 'ws-1', rootTileId: 'tile-1' })
     h.reopener.recordClosedItems('ws-1', [
       {
         kind: 'artifact',
@@ -565,7 +567,14 @@ describe('useClosedTabReopen', () => {
     ], { showUndoToast: false })
     expect(await h.reopener.reopenLast()).toBe(true)
     expect(h.setActive).toHaveBeenCalledWith(existingArtifact)
-    expect(h.metadata.get('art-open')?.artifactViewMode).toBe('compare')
+    const artPresCmd = harness.submittedCommands.find(c => c.kind.case === 'setTabPresentation')
+    expect(artPresCmd?.kind.case).toBe('setTabPresentation')
+    if (artPresCmd?.kind.case === 'setTabPresentation') {
+      expect(artPresCmd.kind.value.tab?.tabId).toBe('art-open')
+      expect(artPresCmd.kind.value.artifactViewMode).toBe(TabArtifactViewMode.COMPARE)
+    }
+    expect(h.metadata.get('art-open')?.artifactViewMode).toBeUndefined()
+    harness.dispose()
 
     // New Artifact uses library source and hydrates tabId source in onCommitted without clobbering existing address.
     h.registerPayload.mockImplementationOnce(async (input) => {
@@ -587,11 +596,12 @@ describe('useClosedTabReopen', () => {
       },
     ], { showUndoToast: false })
     expect(await h.reopener.reopenLast()).toBe(true)
-    const artPayload = h.registerPayload.mock.calls.at(-1)![0].request.payload?.kind
+    const artCall = h.registerPayload.mock.calls.at(-1)![0]
+    const artPayload = artCall.request.payload?.kind
     expect(artPayload?.case).toBe('artifact')
     if (artPayload?.case === 'artifact')
       expect(artPayload.value.source?.reference).toEqual({ case: 'library', value: true })
-    expect(h.metadata.get('art-new-1')?.artifactViewMode).toBe('source')
+    expect(artCall.presentation?.artifactViewMode).toBe(TabArtifactViewMode.SOURCE)
     expect(h.metadata.get('art-new-1')?.hydrated).toBe(true)
     expect(h.metadata.get('art-new-1')?.artifactAddress?.source?.reference).toEqual({ case: 'tabId', value: 'art-new-1' })
 
@@ -622,7 +632,7 @@ describe('useClosedTabReopen', () => {
       },
     ], { showUndoToast: false })
     expect(await h.reopener.reopenLast()).toBe(true)
-    expect(h.metadata.get('art-new-2')?.artifactViewMode).toBe('data')
+    expect(h.registerPayload.mock.calls.at(-1)![0].presentation?.artifactViewMode).toBe(TabArtifactViewMode.DATA)
     expect(h.metadata.get('art-new-2')?.artifactAddress?.source?.reference).toEqual({ case: 'tabId', value: 'custom-source' })
 
     // Artifacts Library opens then deduplicates.

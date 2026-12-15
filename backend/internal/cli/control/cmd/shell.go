@@ -17,7 +17,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/workspacename"
 )
 
@@ -369,23 +368,23 @@ func shellExitStatusError(exitCode *int32) error {
 	return &cli.ExitStatus{Code: int(*exitCode)}
 }
 
-// closeShellTabBestEffort tombstones the shell's tab in the Hub CRDT and asks
+// closeShellTabBestEffort closes the shell's tab via LayoutService and asks
 // the Worker to retire its terminal row. Failures print a warning to errOut so
 // cleanup never masks the remote shell's exit code.
 func closeShellTabBestEffort(c control.Peer, workspaceID, terminalID string, call attachRPCCall, errOut io.Writer) {
 	closeCtx, cancel := rpcDeadline(context.Background())
 	defer cancel()
-	bs, err := crdtBootstrap(closeCtx, c, []string{workspaceID})
+	bs, err := layoutBootstrap(closeCtx, c, []string{workspaceID})
 	if err != nil {
 		writeShellCloseWarning(errOut, terminalID, err)
 		return
 	}
-	topology := freezeTabClose(bs.State, []crdt.TabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: terminalID}})
+	topology := freezeTabClose(bs.State, []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: terminalID}}, false)
 	if len(topology.ordinary) == 0 {
 		return
 	}
-	cc := &crdtCall{ctx: closeCtx, c: c, bs: bs}
-	if err := cc.submitCloseBatch(topology.batch(bs, nil)); err != nil {
+	lc := &layoutCall{ctx: closeCtx, c: c, bs: bs}
+	if err := lc.submitCloseCommand(topology.closeTabsCommand(), topology.all()); err != nil {
 		writeShellCloseWarning(errOut, terminalID, err)
 		return
 	}

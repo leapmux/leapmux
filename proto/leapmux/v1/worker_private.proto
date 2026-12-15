@@ -2,10 +2,13 @@ syntax = "proto3";
 package leapmux.v1;
 
 import "leapmux/v1/access.proto";
+import "leapmux/v1/agent.proto";
 import "leapmux/v1/artifact.proto";
 import "leapmux/v1/common.proto";
 import "leapmux/v1/ssh_types.proto";
 import "leapmux/v1/tab_creation.proto";
+import "leapmux/v1/terminal.proto";
+import "leapmux/v1/watch.proto";
 import "leapmux/v1/worker_tab.proto";
 
 // WorkerPrivateService is a worker-side service whose RPCs travel
@@ -122,12 +125,46 @@ service WorkerPrivateService {
   rpc CloseTabTunnelSession(CloseTabTunnelSessionRequest) returns (CloseTabTunnelSessionResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_TUNNEL_OPEN };
   }
+
+  // Acknowledge Needs Attention through through_seq for an agent or terminal tab.
+  // Requires agent:write (AGENT) or terminal:write (TERMINAL) and refuses archived workspaces.
+  rpc AckTabAttention(AckTabAttentionRequest) returns (AckTabAttentionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
+
+  // Return current tab_attention rows for open tabs visible to the caller's read scopes.
+  rpc ListTabAttention(ListTabAttentionRequest) returns (ListTabAttentionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
 }
 
-// WatchWorkerPrivateEventsRequest is deliberately empty: the worker the
-// channel reaches and the authenticated principal together name
-// everything the subscription is scoped to.
-message WatchWorkerPrivateEventsRequest {}
+enum WorkerStateDomain {
+  WORKER_STATE_DOMAIN_UNSPECIFIED = 0;
+  WORKER_STATE_DOMAIN_AGENTS = 1;
+  WORKER_STATE_DOMAIN_TERMINALS = 2;
+  WORKER_STATE_DOMAIN_CONTROLS = 3;
+  WORKER_STATE_DOMAIN_ATTENTION = 4;
+  WORKER_STATE_DOMAIN_TAB_PAYLOADS = 5;
+  WORKER_STATE_DOMAIN_TAB_STATUSES = 6;
+  WORKER_STATE_DOMAIN_TAB_TUNNELS = 7;
+  WORKER_STATE_DOMAIN_SSH_HOSTS = 8;
+  WORKER_STATE_DOMAIN_WORKER_INFO = 9;
+  WORKER_STATE_DOMAIN_GIT_REPOS = 10;
+  WORKER_STATE_DOMAIN_NOTIFICATIONS = 11;
+  WORKER_STATE_DOMAIN_ARTIFACTS = 12;
+  WORKER_STATE_DOMAIN_CLOSE_OUTCOMES = 13;
+}
+
+// Empty domains subscribes to every domain allowed by the caller's scopes.
+// Non-empty domains returns PermissionDenied upfront if the caller lacks the
+// required scope for any requested domain.
+message WatchWorkerPrivateEventsRequest {
+  // Lane-scoped client ID ("<tabInstanceId>:worker-meta") for acked_client_seq echoes.
+  string client_id = 1;
+  repeated WorkerStateDomain domains = 2;
+  repeated string agent_ids = 3;
+  repeated string terminal_ids = 4;
+}
 
 message PrepareCheckoutPinRequest { string path = 1; }
 message PrepareCheckoutPinResponse { string pin_id = 1; }
@@ -158,21 +195,203 @@ message ScratchFolder {
 }
 
 message WorkerPrivateEvent {
-  oneof event {
-    TabRenamed           tab_renamed            = 1;
-    TabPayloadRegistered tab_payload_registered = 2;
-    TabPayloadRevoked    tab_payload_revoked    = 3;
-    QuakePanelCommand    quake_panel_command    = 4;
-    UserNotification     user_notification      = 5;
-    TabRevealCommand     tab_reveal_command     = 6;
-    TabStatusChanged     tab_status_changed     = 7;
-    UserNotificationCleared user_notification_cleared = 8;
-    TabTunnelsChanged    tab_tunnels_changed    = 9;
-    SshHostsChanged      ssh_hosts_changed      = 10;
-    ArtifactRevisionsChanged artifact_revisions_changed = 11;
-    ArtifactRevisionSubscriptionReady artifact_revision_subscription_ready = 12;
-    TabCloseFinished     tab_close_finished     = 13;
-    WorkerRenamed        worker_renamed         = 14;
+  // Monotonic per-boot state revision and caller ack watermark for "<tabInstanceId>:worker-meta".
+  uint64 rev = 1;
+  uint64 acked_client_seq = 2;
+  oneof payload {
+    WorkerStateUpdate state_update = 10;
+    WorkerLiveCommand command = 11;
+  }
+}
+
+message WorkerStateUpdate {
+  oneof update {
+    WorkerBootstrapComplete bootstrap_complete = 1;
+    WorkerIdentityState worker_identity = 2;
+    AgentStateLevel agent_state = 3;
+    AgentStateRemoved agent_removed = 4;
+    TerminalStateLevel terminal_state = 5;
+    TerminalStateRemoved terminal_removed = 6;
+    AgentControlsState agent_controls = 7;
+    TabAttentionState tab_attention = 8;
+    GitRepoStateLevel git_repo = 9;
+    TabPayloadRegistered tab_payload_registered = 10;
+    TabPayloadRevoked tab_payload_revoked = 11;
+    TabStatusChanged tab_status_changed = 12;
+    TabTunnelsChanged tab_tunnels_changed = 13;
+    SshHostsChanged ssh_hosts_changed = 14;
+    UserNotificationCleared user_notification_cleared = 15;
+    TabCloseFinished tab_close_finished = 16;
+    ArtifactRevisionSubscriptionReady artifact_revision_subscription_ready = 17;
+    AgentInputQueueRevisionLevel agent_input_queue_revision = 18;
+  }
+}
+
+message WorkerLiveCommand {
+  oneof command {
+    QuakePanelCommand quake_panel_command = 1;
+    UserNotification user_notification = 2;
+    TabRevealCommand tab_reveal_command = 3;
+    ArtifactRevisionsChanged artifact_revisions_changed = 4;
+    AgentTurnEndEvent agent_turn_end = 5;
+    AgentInputReplyEvent agent_input_reply_changed = 6;
+    TerminalSignalEvent terminal_signal = 7;
+  }
+}
+
+// Enclosing WorkerPrivateEvent carries rev and acked_client_seq.
+message WorkerBootstrapComplete {
+  string worker_boot_id = 1;
+}
+
+message WorkerIdentityState {
+  string name = 1;
+}
+
+enum TabAttentionKind {
+  TAB_ATTENTION_KIND_UNSPECIFIED = 0;
+  TAB_ATTENTION_KIND_ERROR = 1;
+  TAB_ATTENTION_KIND_EXIT = 2;
+  TAB_ATTENTION_KIND_COMPLETED = 3;
+  TAB_ATTENTION_KIND_ACTIVITY = 4;
+}
+
+message TabAttentionState {
+  TabIdent tab = 1;
+  uint64 attention_seq = 2;
+  uint64 ack_seq = 3;
+  TabAttentionKind kind = 4;
+  optional int32 exit_code = 5;
+  int64 occurred_at_ms = 6;
+}
+
+message AckTabAttentionRequest {
+  TabIdent tab = 1;
+  uint64 through_seq = 2;
+}
+
+message AckTabAttentionResponse {
+  TabAttentionState state = 1;
+}
+
+message ListTabAttentionRequest {
+  repeated string tab_ids = 1;
+}
+
+message ListTabAttentionResponse {
+  repeated TabAttentionState items = 1;
+}
+
+// Compact agent metadata level (excludes option_groups and full todo/task arrays).
+message AgentStateLevel {
+  string agent_id = 1;
+  AgentProvider provider = 2;
+  AgentStatus status = 3;
+  AgentActivityState published_activity_state = 4;
+  // Incremented on every published settle transition; seeded silently on bootstrap so
+  // coalesced IDLE -> WORKING -> IDLE bursts never drop turn-end audio alerts.
+  uint64 settle_seq = 5;
+  AgentSettleCause last_settle_cause = 6;
+  optional int32 last_settle_tool_uses = 7;
+  string title = 8;
+  bool title_auto_generated = 9;
+  string working_dir = 10;
+  string git_toplevel = 11;
+  string agent_session_id = 12;
+  string parent_agent_id = 13;
+  string spawned_by_agent_id = 14;
+  string startup_error = 15;
+  string startup_message = 16;
+  AgentStartupPrompt startup_prompt = 17;
+  string spawn_span_id = 18;
+  bool accepts_messages = 19;
+  bool accepts_interrupt = 20;
+  string root_agent_id = 21;
+  QueuedInputDispatch queued_input_dispatch = 22;
+  string provider_child_key = 23;
+  string forked_from_agent_id = 24;
+  bool supports_fork = 25;
+  BackgroundTaskStatus background_task_status = 26;
+  string resume_handle = 27;
+  repeated PermissionPreset permission_presets = 28;
+  optional PermissionPresetKind pending_permission_preset = 29;
+  string scratch_id = 30;
+  repeated string additional_dirs = 31;
+  string created_at = 32;
+  int64 message_seq_hwm = 33;
+  int64 read_seq = 34;
+  int64 read_at_ms = 35;
+  AgentGoalSnapshot goal = 36;
+  int32 todo_total = 37;
+  int32 todo_completed = 38;
+  int32 bg_task_total = 39;
+  int32 bg_task_active = 40;
+  string plan_file_path = 41;
+  string plan_title = 42;
+  bool workspace_archived = 43;
+}
+
+message AgentStateRemoved {
+  string agent_id = 1;
+}
+
+message TerminalStateLevel {
+  string terminal_id = 1;
+  bool is_quake = 2;
+  TerminalStatus status = 3;
+  optional int32 exit_code = 4;
+  string title = 5;
+  string pty_title = 6;
+  string working_dir = 7;
+  string shell_start_dir = 8;
+  string git_toplevel = 9;
+  string shell = 10;
+  string startup_error = 11;
+  string startup_message = 12;
+  string shell_instance_id = 13;
+  TerminalProgress progress = 14;
+  uint64 generation = 15;
+  bool workspace_archived = 16;
+}
+
+message TerminalStateRemoved {
+  string terminal_id = 1;
+  bool is_quake = 2;
+}
+
+// Complete active control set for one agent (live pending blocking and SQLite
+// control_requests + unfinalized DELIVERED rows from control_response_answers;
+// PENDING/UNCERTAIN appear only while their request is live in ListControlRequests).
+// Raw payload bytes inline are capped at 64 KiB; parsed ControlPrompt is always populated.
+message AgentControlsState {
+  string agent_id = 1;
+  repeated AgentControlRequest requests = 2;
+}
+
+message GitRepoStateLevel {
+  string toplevel = 1;
+  GitRepoStatus status = 2;
+}
+
+message AgentInputQueueRevisionLevel {
+  string agent_id = 1;
+  uint64 revision = 2;
+}
+
+message AgentTurnEndEvent {
+  string agent_id = 1;
+}
+
+message AgentInputReplyEvent {
+  string agent_id = 1;
+}
+
+message TerminalSignalEvent {
+  string terminal_id = 1;
+  bool is_quake = 2;
+  oneof signal {
+    TerminalBell bell = 3;
+    TerminalNotification notification = 4;
   }
 }
 
@@ -211,13 +430,6 @@ message QuakePanelCommand {
   // that directory shares the panel, so no tab id can address it.
   string working_dir = 1;
   QuakePanelAction action = 2;
-}
-
-message TabRenamed {
-  string tab_id = 1;
-  TabType tab_type = 2;
-  string title = 3;
-  string origin_client_id = 4;
 }
 
 // TabPayload holds the private content a tab needs to resolve its display.
@@ -560,10 +772,4 @@ message TabTunnelInfo {
 // every CRUD or live status transition.
 message SshHostsChanged {
   repeated SshHost hosts = 1;
-}
-
-// WorkerRenamed reports that this Worker's display name changed.
-// Live-only, like TabRenamed: GetWorkerSystemInfo supplies the current name.
-message WorkerRenamed {
-  string name = 1;
 }

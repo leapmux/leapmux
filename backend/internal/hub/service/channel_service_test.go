@@ -106,7 +106,7 @@ func setupChannelTestServer(t *testing.T) *channelTestEnv {
 		ChannelManager:    nil,
 		PendingRequests:   nil,
 		Notifier:          nil,
-		Registry:          nil,
+		LayoutEngine:      nil,
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             clock,
 		DeregisterEffects: service.NewWorkerDeregisterEffects(nil, nil, nil),
@@ -708,7 +708,7 @@ func setupDirectOpenChannelEnv(t *testing.T) *directOpenChannelEnv {
 	}))
 	workspaceID := id.Generate()
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
-		ID: workspaceID, OwnerUserID: userid.MustNew(user.ID), Title: "ws",
+		ID: workspaceID, OwnerUserID: userid.MustNew(user.ID), Title: "ws", RootNodeID: id.Generate(),
 	}))
 
 	wMgr := workermgr.New(service.NewWorkerReachAuthorizer(st))

@@ -17,6 +17,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -48,6 +50,7 @@ type AppService struct {
 	// the store may retry.
 	lifecycle   *auth.CredentialLifecycleEffects
 	deviceAuths DeviceAuthorizationStore
+	broadcaster syncbus.SyncBroadcaster
 	now         func() time.Time
 }
 
@@ -71,6 +74,29 @@ func NewAppService(
 		lifecycle:   lifecycle,
 		deviceAuths: deviceAuths,
 		now:         time.Now,
+	}
+}
+
+// WithBroadcaster attaches a post-commit sync broadcaster to the service.
+func (s *AppService) WithBroadcaster(b syncbus.SyncBroadcaster) *AppService {
+	s.broadcaster = b
+	return s
+}
+
+func (s *AppService) publishAppsChanged(ownerUserID string, callerID userid.UserID) {
+	if s.broadcaster == nil {
+		return
+	}
+	note := syncbus.Notification{AccountDomains: syncbus.AccountDomainApps}
+	if ownerUserID == "" {
+		s.broadcaster.PublishAll(note)
+		return
+	}
+	if ownerUID, ok := userid.New(ownerUserID); ok {
+		s.broadcaster.Publish(ownerUID, note)
+	}
+	if callerID.String() != "" && callerID.String() != ownerUserID {
+		s.broadcaster.Publish(callerID, note)
 	}
 }
 
@@ -149,6 +175,7 @@ func (s *AppService) RegisterApp(
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("create app: %w", err))
 	}
+	s.publishAppsChanged(row.OwnerUserID, user.ID)
 	return &leapmuxv1.RegisterAppResponse{
 		App:          appToProto(row, 0, ""),
 		ClientSecret: secret,
@@ -372,6 +399,7 @@ func (s *AppService) UpdateApp(
 	}
 
 	s.applyCeilingChange(ctx, app.ClientID, app.Scopes, next.Scopes)
+	s.publishAppsChanged(app.OwnerUserID, user.ID)
 
 	// The response projects the row this handler just wrote through the one
 	// statement of the editable field list (ApplyTo, beside the params type),
@@ -526,6 +554,7 @@ func (s *AppService) SetAppElevationAllowed(
 	updated := *app
 	updated.ElevationAllowed = req.GetAllowed()
 	updated.UpdatedAt = s.now()
+	s.publishAppsChanged(app.OwnerUserID, user.ID)
 	return &leapmuxv1.SetAppElevationAllowedResponse{
 		App: appToProto(&updated, s.liveCredentialCount(ctx, updated.ClientID), s.verifierName(ctx, &updated)),
 	}, nil
@@ -591,6 +620,7 @@ func (s *AppService) VerifyApp(
 		updated.VerifiedAt = nil
 		updated.VerifiedBy = ""
 	}
+	s.publishAppsChanged(app.OwnerUserID, user.ID)
 	return &leapmuxv1.VerifyAppResponse{
 		App: appToProto(&updated, s.liveCredentialCount(ctx, updated.ClientID), s.verifierName(ctx, &updated)),
 	}, nil
@@ -661,6 +691,7 @@ func (s *AppService) RevokeApp(
 	// ONE batched eviction for the whole set, with the channel sweep per row
 	// inside the batch.
 	s.lifecycle.BearerRevokedBatch(auth.BearerKindAPI, ids)
+	s.publishAppsChanged(app.OwnerUserID, user.ID)
 	return &leapmuxv1.RevokeAppResponse{RevokedCredentialCount: revoked}, nil
 }
 
@@ -724,6 +755,7 @@ func (s *AppService) DeleteApp(
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("delete app: %w", err))
 	}
+	s.publishAppsChanged(app.OwnerUserID, user.ID)
 	return &leapmuxv1.DeleteAppResponse{}, nil
 }
 

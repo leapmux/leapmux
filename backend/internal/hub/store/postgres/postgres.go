@@ -164,19 +164,13 @@ func (s *pgStore) RegistrationKeys() store.RegistrationKeyStore {
 	return &registrationKeyStore{conn: s.conn}
 }
 func (s *pgStore) Workspaces() store.WorkspaceStore { return &workspaceStore{conn: s.conn} }
-func (s *pgStore) WorkspaceTabIndex() store.WorkspaceTabIndexStore {
-	return &workspaceTabIndexStore{conn: s.conn}
+func (s *pgStore) UserSync() store.UserSyncStore    { return &userSyncStore{conn: s.conn} }
+func (s *pgStore) Layout() store.LayoutStore        { return &layoutStore{conn: s.conn} }
+func (s *pgStore) CommandReceipts() store.CommandReceiptStore {
+	return &commandReceiptStore{conn: s.conn}
 }
-func (s *pgStore) UserOpBatches() store.UserOpBatchesStore { return &userOpBatchesStore{conn: s.conn} }
-func (s *pgStore) UserState() store.UserStateStore         { return &userStateStore{conn: s.conn} }
 func (s *pgStore) WorkerTabPublications() store.WorkerTabPublicationStore {
 	return &workerTabPublicationStore{conn: s.conn}
-}
-func (s *pgStore) UserRecentBatchIDs() store.UserRecentBatchIDStore {
-	return &userRecentBatchIDStore{conn: s.conn}
-}
-func (s *pgStore) LifecycleOutbox() store.LifecycleOutboxStore {
-	return &lifecycleOutboxStore{conn: s.conn}
 }
 func (s *pgStore) WorkspaceSections() store.WorkspaceSectionStore {
 	return &workspaceSectionStore{conn: s.conn}

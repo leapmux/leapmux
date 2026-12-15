@@ -197,19 +197,19 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 	sort.Strings(agentIDs)
 	for _, id := range agentIDs {
 		entry := currentAgents[id]
-		ack.AgentStates = append(ack.AgentStates, &leapmuxv1.WatchAgentState{AgentId: id, Mode: entry.mode, ReplayId: entry.replay.replayID})
+		ack.AgentStates = append(ack.AgentStates, &leapmuxv1.WatchAgentState{AgentId: id, ReplayId: entry.replay.replayID})
 	}
 	_ = broadcastWatchEvent(s.sender, &leapmuxv1.WatchEventsResponse{
 		Event: &leapmuxv1.WatchEventsResponse_UpdateAck{UpdateAck: ack},
 	})
 
-	// Compute promotions for applied kinds only.
+	// Compute promotions for applied kinds only (every WatchEvents subscription is FULL).
 	var promotedAgents []*leapmuxv1.WatchAgentEntry
 	var promotedAgentRows []db.Agent
 	if agentResult.applied {
 		for i, e := range agentResult.entries {
 			prior, exists := previousAgents[e.id]
-			if modeIsFull(e.mode) && (!exists || !modeIsFull(prior.mode) || prior.replay.replayID != e.replay.replayID) {
+			if !exists || prior.replay.replayID != e.replay.replayID {
 				promotedAgents = append(promotedAgents, agentResult.agentReqs[i])
 				promotedAgentRows = append(promotedAgentRows, agentResult.agentRows[i])
 			}
@@ -220,8 +220,8 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 	var promotedTermRows []terminalRecord
 	if termResult.applied {
 		for i, e := range termResult.entries {
-			previous := previousTerminals[e.id]
-			if isModePromotion(e.mode, previous.mode) || modeIsFull(e.mode) && e.geometry != previous.geometry {
+			previous, exists := previousTerminals[e.id]
+			if !exists || e.geometry != previous.geometry {
 				promotedTerminals = append(promotedTerminals, termResult.termReqs[i])
 				promotedTermRows = append(promotedTermRows, termResult.termRows[i])
 			}
@@ -232,49 +232,16 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 		return
 	}
 
-	// Re-check ownership before the (expensive, multi-send) catch-up burst:
-	// OnCancel or a successor BeginSession can retire this session during the
-	// resolve/register window above. The sink stops each later send once the
-	// session is no longer current, and this check also skips the git batch and
-	// the reads that would feed a burst that nobody reads.
+	// Re-check ownership before the catch-up burst: OnCancel or a successor
+	// BeginSession can retire this session during the resolve/register window.
 	if !s.current() {
 		return
 	}
 
 	sink := newReplaySink(s.sender, r.GetUpdateId(), s.OnCancel, s.current)
 
-	// The git-status batch feeds only the agent replay below, so start it
-	// BEFORE the terminal catch-up and let the two overlap: the terminal
-	// sends stream while git works, and the agent replay waits for neither
-	// stage to re-run. The shell-outs stay cancellable — a transport that
-	// died mid-terminal-replay gets no agent replay, so its git batch is
-	// pure waste and is cancelled below.
-	gitCtx, cancelGit := context.WithCancel(bgCtx())
-	defer cancelGit()
-	var replayGitStatuses []*leapmuxv1.GitRepoStatus
-	var gitDone chan struct{}
-	if len(promotedAgentRows) > 0 {
-		dirs := make([]string, len(promotedAgentRows))
-		for i, row := range promotedAgentRows {
-			dirs[i] = row.WorkingDir
-		}
-		gitDone = make(chan struct{})
-		go func() {
-			defer close(gitDone)
-			replayGitStatuses = s.svc.batchGitStatusFn(gitCtx, dirs)
-		}()
-	} else {
-		replayGitStatuses = make([]*leapmuxv1.GitRepoStatus, len(promotedAgentRows))
-	}
-
-	// Terminal catch-up FIRST on the wire. This session registered for live
-	// terminal events above, and the catch-up snapshot re-includes every byte
-	// the live path already delivered in between — the client trims that
-	// overlap by offset, but the window (and the duplicated bytes on the
-	// wire) still grows with everything that runs here. Streaming this loop
-	// immediately minimizes it, and keeps screen restore from waiting behind
-	// the concurrent git batch or a multi-page agent replay on the same
-	// revision.
+	// Terminal catch-up FIRST on the wire to minimize overlap between the live
+	// PTY stream and the snapshot.
 	for i, entry := range promotedTerminals {
 		if !sink.alive() {
 			break
@@ -282,30 +249,13 @@ func (s *watchSession) apply(r *leapmuxv1.WatchEventsRequest) {
 		s.svc.replayTerminalCatchUp(sink, entry, promotedTermRows[i])
 	}
 
-	if gitDone != nil {
-		if !sink.alive() {
-			cancelGit()
-		}
-		<-gitDone
-	}
 	for i, agentEntry := range promotedAgents {
 		if !sink.alive() {
 			break
 		}
 		sink.replayID = agentEntry.GetReplayId()
-		s.svc.replayAgentCatchUp(sink, agentEntry, promotedAgentRows[i], replayGitStatuses[i])
+		s.svc.replayAgentCatchUp(sink, agentEntry, promotedAgentRows[i])
 	}
-}
-
-func normalizeMode(mode leapmuxv1.WatchMode) leapmuxv1.WatchMode {
-	if mode == leapmuxv1.WatchMode_WATCH_MODE_UNSPECIFIED {
-		return leapmuxv1.WatchMode_WATCH_MODE_NOTIFY
-	}
-	return mode
-}
-
-func isModePromotion(newMode, oldMode leapmuxv1.WatchMode) bool {
-	return modeIsFull(newMode) && !modeIsFull(oldMode)
 }
 
 // lookupFailedRejections builds a LOOKUP_FAILED rejection for every requested
@@ -369,19 +319,17 @@ func (s *watchSession) resolveAgents(agents []*leapmuxv1.WatchAgentEntry) resolv
 			})
 			continue
 		}
-		mode := normalizeMode(a.GetMode())
-		replay := agentReplayTuple{replayID: a.GetReplayId()}
-		if modeIsFull(mode) {
-			replay.replayMode = a.GetReplay()
-			replay.cursorSeq = a.GetCursorSeq()
-			replay.windowTailSet = a.WindowTailSeq != nil
-			replay.windowTailSeq = a.GetWindowTailSeq()
-			replay.replayPageLimit = a.GetReplayPageLimit()
+		replay := agentReplayTuple{
+			replayID:        a.GetReplayId(),
+			replayMode:      a.GetReplay(),
+			cursorSeq:       a.GetCursorSeq(),
+			windowTailSet:   a.WindowTailSeq != nil,
+			windowTailSeq:   a.GetWindowTailSeq(),
+			replayPageLimit: a.GetReplayPageLimit(),
 		}
 		outEntries = append(outEntries, watchEntry{
 			id:               id,
-			mode:             mode,
-			includeReplyText: modeIsFull(mode) && a.GetIncludeReplyText(),
+			includeReplyText: a.GetIncludeReplyText(),
 			replay:           replay,
 		})
 		outReqs = append(outReqs, a)
@@ -439,8 +387,7 @@ func (s *watchSession) resolveTerminals(terminals []*leapmuxv1.WatchTerminalEntr
 			continue
 		}
 		request := requests[id]
-		mode := normalizeMode(request.GetMode())
-		outEntries = append(outEntries, watchEntry{id: id, mode: mode, geometry: modeIsFull(mode) && request.GetScreenGeometry()})
+		outEntries = append(outEntries, watchEntry{id: id, geometry: request.GetScreenGeometry()})
 		outRows = append(outRows, row)
 		outReqs = append(outReqs, request)
 	}

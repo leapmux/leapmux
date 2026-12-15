@@ -53,7 +53,7 @@ func TestWebSocketHandlersRequireAuthContextRegistry(t *testing.T) {
 		NewChannelRelayHandler(nil, hubtestutil.TestSecretHasher(), newTestRegistry(), nil, nil, nil, insecureCookies, sendq.NewMaxBytesPoolForTest())
 	})
 	assert.Panics(t, func() {
-		NewUserEventsHandler(nil, hubtestutil.TestSecretHasher(), nil, nil, nil, insecureCookies, sendq.NewMaxBytesPoolForTest())
+		NewUserEventsHandler(nil, hubtestutil.TestSecretHasher(), nil, nil, nil, nil, insecureCookies, sendq.NewMaxBytesPoolForTest())
 	})
 }
 
@@ -66,7 +66,7 @@ func TestUserEventsHandlerRequiresQueuePool(t *testing.T) {
 	t.Parallel()
 
 	assert.Panics(t, func() {
-		NewUserEventsHandler(nil, hubtestutil.TestSecretHasher(), nil, newTestAuthContexts(t), nil, insecureCookies, nil)
+		NewUserEventsHandler(nil, hubtestutil.TestSecretHasher(), nil, nil, newTestAuthContexts(t), nil, insecureCookies, nil)
 	})
 }
 
@@ -191,7 +191,7 @@ func TestWebSocketHandlers_InternalAuthFailureReturnsGeneric500(t *testing.T) {
 
 	handlers := map[string]http.Handler{
 		"channel relay": NewChannelRelayHandler(httpAuthFailureStore{}, hubtestutil.TestSecretHasher(), newTestRegistry(), nil, newTestAuthContexts(t), nil, insecureCookies, sendq.NewMaxBytesPoolForTest()),
-		"user events":   NewUserEventsHandler(httpAuthFailureStore{}, hubtestutil.TestSecretHasher(), nil, newTestAuthContexts(t), nil, insecureCookies, sendq.NewMaxBytesPoolForTest()),
+		"user events":   NewUserEventsHandler(httpAuthFailureStore{}, hubtestutil.TestSecretHasher(), nil, nil, newTestAuthContexts(t), nil, insecureCookies, sendq.NewMaxBytesPoolForTest()),
 	}
 	for name, handler := range handlers {
 		t.Run(name, func(t *testing.T) {
@@ -489,7 +489,7 @@ func newDelegationRelayFixture(t *testing.T) delegationRelayFixture {
 	}))
 	workspaceID := id.Generate()
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
-		ID: workspaceID, OwnerUserID: userid.MustNew(userID), Title: "relay-ws",
+		ID: workspaceID, OwnerUserID: userid.MustNew(userID), Title: "relay-ws", RootNodeID: id.Generate(),
 	}))
 	workerID := id.Generate()
 	require.NoError(t, st.Workers().Create(context.Background(), store.CreateWorkerParams{

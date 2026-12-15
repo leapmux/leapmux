@@ -21,23 +21,27 @@ import (
 )
 
 // activityWorker is a fake Worker for `agent wait` and `agent send --wait`
-// over the local IPC socket. It acknowledges each watch and keeps its
-// stream open, so a test can push activity changes, and it answers the reads
-// from its fields. mu guards every field.
+// over the local IPC socket. It serves filtered WatchWorkerPrivateEvents
+// streams by replaying AgentStateLevel frames followed by BootstrapComplete
+// and keeping each stream open so a test can push state or queue updates.
+// mu guards every field.
 //
-// The handler of a watch sends every frame itself, until the stream ends.
+// The handler of a stream sends every frame itself, until the stream ends.
 // The IPC server closes the stream when the handler returns, and nothing
 // orders a send from another goroutine before that close.
 type activityWorker struct {
-	mu     sync.Mutex
-	agents map[string]leapmuxv1.AgentActivityState
-	queue  *leapmuxv1.AgentInputQueueSnapshot
-	rows   []*leapmuxv1.AgentChatMessage
-	// streams holds the frames that each open watch still has to send.
-	streams []chan *leapmuxv1.WatchEventsResponse
+	mu        sync.Mutex
+	agents    map[string]leapmuxv1.AgentActivityState
+	settleSeq uint64
+	queue     *leapmuxv1.AgentInputQueueSnapshot
+	rows      []*leapmuxv1.AgentChatMessage
+	// streams holds the frames that each open private stream still has to send.
+	streams []chan *leapmuxv1.WorkerPrivateEvent
 	methods []string
-	// watched receives one value for each watch that the Worker acknowledged.
+	// watched receives one value for each private stream that completed bootstrap.
 	watched chan struct{}
+	// privateOpenCode, when set, refuses WatchWorkerPrivateEvents upfront with this code.
+	privateOpenCode codes.Code
 	// enqueued receives each message that reached the queue.
 	enqueued chan *leapmuxv1.EnqueueAgentInputRequest
 	// queueRead receives one value for each read of the queue, while a test
@@ -79,24 +83,48 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 	w.methods = append(w.methods, req.GetMethod())
 	w.mu.Unlock()
 	switch req.GetMethod() {
-	case leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure:
-		var in leapmuxv1.WatchEventsRequest
+	case leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure:
+		var in leapmuxv1.WatchWorkerPrivateEventsRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
 			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
 			return
 		}
-		frames := make(chan *leapmuxv1.WatchEventsResponse, 16)
+		frames := make(chan *leapmuxv1.WorkerPrivateEvent, 16)
 		w.mu.Lock()
+		if w.privateOpenCode != codes.OK {
+			code := w.privateOpenCode
+			w.mu.Unlock()
+			_ = rw.SendError(int32(code), "the worker refused the private event stream")
+			return
+		}
+		type bootAgent struct {
+			id    string
+			state leapmuxv1.AgentActivityState
+		}
+		var snapshot []bootAgent
+		if len(in.GetAgentIds()) == 0 {
+			for id, state := range w.agents {
+				snapshot = append(snapshot, bootAgent{id: id, state: state})
+			}
+		} else {
+			for _, id := range in.GetAgentIds() {
+				if state, open := w.agents[id]; open {
+					snapshot = append(snapshot, bootAgent{id: id, state: state})
+				}
+			}
+		}
 		w.streams = append(w.streams, frames)
+		bootSeq := w.settleSeq
 		w.mu.Unlock()
-		sendWatchFrame(rw, &leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_UpdateAck{
-			UpdateAck: &leapmuxv1.WatchUpdateAck{UpdateId: in.GetUpdateId()},
-		}})
+		for _, a := range snapshot {
+			sendPrivateFrame(rw, activityAgentStateEvent(a.id, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, a.state, bootSeq))
+		}
+		sendPrivateFrame(rw, activityBootstrapCompleteEvent())
 		w.watched <- struct{}{}
 		for {
 			select {
 			case frame := <-frames:
-				sendWatchFrame(rw, frame)
+				sendPrivateFrame(rw, frame)
 			case <-ctx.Done():
 				return
 			}
@@ -242,15 +270,27 @@ func sendWatchFrame(rw channel.ResponseWriter, resp *leapmuxv1.WatchEventsRespon
 	_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: payload})
 }
 
+func sendPrivateFrame(rw channel.ResponseWriter, evt *leapmuxv1.WorkerPrivateEvent) {
+	payload, err := proto.Marshal(evt)
+	if err != nil {
+		panic(err)
+	}
+	_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: payload})
+}
+
 // setState changes the published state of agentID and pushes the change on
-// every watch.
+// every open private stream.
 func (w *activityWorker) setState(agentID string, state leapmuxv1.AgentActivityState) {
 	w.mu.Lock()
 	w.agents[agentID] = state
+	if state != working {
+		w.settleSeq++
+	}
+	seq := w.settleSeq
 	streams := slices.Clone(w.streams)
 	w.mu.Unlock()
 	for _, frames := range streams {
-		frames <- activityChangedFrame(agentID, state)
+		frames <- activityAgentStateEvent(agentID, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, state, seq)
 	}
 }
 
@@ -260,10 +300,7 @@ func (w *activityWorker) publishQueue(agentID string, snapshot *leapmuxv1.AgentI
 	streams := slices.Clone(w.streams)
 	w.mu.Unlock()
 	for _, frames := range streams {
-		frames <- &leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: &leapmuxv1.AgentEvent{
-			AgentId: agentID,
-			Event:   &leapmuxv1.AgentEvent_InputQueueRevision{InputQueueRevision: snapshot.GetRevision()},
-		}}}
+		frames <- activityQueueRevisionEvent(agentID, snapshot.GetRevision())
 	}
 }
 
@@ -379,8 +416,8 @@ func TestAgentWaitOverIPC_WaitsForTheChange(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
 	run := runControlLive(t, "agent", "wait", id, "--until", "waiting_for_user", "--json")
 	receive(t, ctx, w.watched)
-	// The level read may still run: a change during it reaches the CLI
-	// after the level, so the order of the two never matters here.
+	// Bootstrap already completed before w.watched fired, so setState arrives as
+	// a live AgentStateLevel update.
 	w.setState(id, waiting)
 
 	o := finishLiveRun(t, ctx, run)
@@ -455,7 +492,7 @@ func TestAgentWaitOverIPC_RefusesTheCallingAgent(t *testing.T) {
 
 	o := runControl(t, "agent", "wait", id)
 	o.requireFailure(t, "usage")
-	assert.NotContains(t, w.called(), leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, "a refused wait watches nothing")
+	assert.NotContains(t, w.called(), leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, "a refused wait watches nothing")
 }
 
 func TestAgentSendWaitOverIPC_PrintsTheReplyAfterTheAgentSettles(t *testing.T) {
@@ -583,4 +620,28 @@ func TestAgentWait_RejectsAnUnknownState(t *testing.T) {
 	o := runControl(t, "agent", "wait", fullTestID("ag-1"), "--until", "waiting", "--hub", "https://stub.invalid")
 	f := o.requireFailure(t, "usage")
 	assert.Contains(t, f.Message, `"waiting"`)
+}
+
+func TestAgentWaitOverIPC_ReportsClosedWhenAbsentBeforeBootstrapComplete(t *testing.T) {
+	id := fullTestID("ag-2")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{})
+	startAgentWorker(t, id, w)
+
+	o := runControl(t, "agent", "wait", id)
+	assert.Equal(t, cli.ExitWaitEnded, o.Code, "stderr: %s", o.Stderr)
+	lines := o.lines()
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], `"state":"closed"`)
+	assert.Contains(t, lines[0], `"reached":false`)
+	assert.Contains(t, o.Stderr, "closed before reaching")
+}
+
+func TestAgentWaitOverIPC_FailsOnUpfrontPermissionDenied(t *testing.T) {
+	id := fullTestID("ag-2")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+	w.privateOpenCode = codes.PermissionDenied
+	startAgentWorker(t, id, w)
+
+	o := runControl(t, "agent", "wait", id)
+	o.requireFailure(t, cli.CodePermissionDenied)
 }

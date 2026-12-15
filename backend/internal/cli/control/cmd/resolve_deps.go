@@ -19,7 +19,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 )
 
 // resolveDeps wires the universal ID resolver to the actual hub /
@@ -110,16 +109,13 @@ func targetListing(c control.Peer, deps resolve.Deps) resolve.Listing {
 			return listWorkspacesWithPrefix(ctx, c, idPrefix)
 		},
 		Tiles: func(ctx context.Context) (map[string]string, error) {
-			state, err := fetchMaterialized(ctx, c, nil)
+			raw, err := fetchLayoutSnapshot(ctx, c, nil)
 			if err != nil {
 				return nil, err
 			}
-			out := make(map[string]string, len(state.GetNodes()))
-			for id, node := range state.GetNodes() {
-				if !crdt.HLCIsZero(node.GetTombstoneAt()) {
-					continue
-				}
-				out[id] = kindLabel(node.GetKind().GetValue())
+			out := make(map[string]string, len(raw.GetNodes()))
+			for _, node := range raw.GetNodes() {
+				out[node.GetNodeId()] = kindLabel(node.GetKind())
 			}
 			return out, nil
 		},
@@ -225,16 +221,18 @@ type workerTabDataOptions struct {
 	IncludeDescendants       bool
 	IncludeTerminalProcesses bool
 	IncludeControlRequests   bool
+	IncludeTabAttention      bool
 	IncludeWorkerNames       bool
 }
 
 // workerTabData holds the Worker-side details gathered by fetchWorkerTabData.
 type workerTabData struct {
-	details     map[string]tabDetail
-	workerNames map[string]string
-	agentWorker map[string]string
-	termProcs   map[string][]string
-	pendingReqs map[string][]string
+	details      map[string]tabDetail
+	workerNames  map[string]string
+	agentWorker  map[string]string
+	termProcs    map[string][]string
+	pendingReqs  map[string][]string
+	tabAttention map[string]*leapmuxv1.TabAttentionState
 }
 
 // detailFanoutLimit caps the Workers that one command asks at once.
@@ -258,8 +256,8 @@ func fetchTabDetailsAndWorkers(ctx context.Context, c control.Peer, tabs []*leap
 
 // fetchWorkerTabData opens ONE Noise_NK E2EE channel per Worker and gathers
 // agent details, terminal details, viewer payloads, and any requested optional
-// data (descendants, terminal processes, pending control requests, and worker
-// names) concurrently on that channel.
+// data (descendants, terminal processes, pending control requests, persisted
+// tab attention, and worker names) concurrently on that channel.
 func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.WorkspaceTab, opts workerTabDataOptions) workerTabData {
 	type workerTabs struct {
 		agents, terminals []string
@@ -288,11 +286,12 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 		}
 	}
 	res := workerTabData{
-		details:     map[string]tabDetail{},
-		workerNames: map[string]string{},
-		agentWorker: map[string]string{},
-		termProcs:   map[string][]string{},
-		pendingReqs: map[string][]string{},
+		details:      map[string]tabDetail{},
+		workerNames:  map[string]string{},
+		agentWorker:  map[string]string{},
+		termProcs:    map[string][]string{},
+		pendingReqs:  map[string][]string{},
+		tabAttention: map[string]*leapmuxv1.TabAttentionState{},
 	}
 	var mu sync.Mutex
 	var g errgroup.Group
@@ -396,6 +395,27 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 						if title, known := viewerTabTitle(viewer.GetTabType(), resp.GetPayload()); known {
 							mu.Lock()
 							res.details[id] = tabDetail{Title: title, Payload: resp.GetPayload()}
+							mu.Unlock()
+						}
+						return nil
+					})
+				}
+				if opts.IncludeTabAttention && (len(wt.agents) > 0 || len(wt.terminals) > 0) {
+					inner.Go(func() error {
+						var req leapmuxv1.ListTabAttentionRequest
+						if !opts.IncludeDescendants {
+							req.TabIds = make([]string, 0, len(wt.agents)+len(wt.terminals))
+							req.TabIds = append(req.TabIds, wt.agents...)
+							req.TabIds = append(req.TabIds, wt.terminals...)
+						}
+						var resp leapmuxv1.ListTabAttentionResponse
+						if w.Call(ctx, leapmuxv1connect.WorkerPrivateServiceListTabAttentionProcedure, &req, &resp) == nil {
+							mu.Lock()
+							for _, item := range resp.GetItems() {
+								if tabID := item.GetTab().GetTabId(); tabID != "" {
+									res.tabAttention[tabID] = item
+								}
+							}
 							mu.Unlock()
 						}
 						return nil

@@ -295,13 +295,13 @@ func TabTunnelLists(t *testing.T, bus *service.PrivateEventsBus, owner userid.Us
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = bus.SnapshotAndSubscribe(ctx, owner, nil,
-			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+		_ = bus.SnapshotAndSubscribe(ctx, owner, service.PrivateSubscribeOptions{},
+			func(context.Context, userid.UserID) service.PrivateSnapshotResult {
 				close(registered)
-				return nil
+				return service.PrivateSnapshotResult{}
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
-				if changed := evt.GetTabTunnelsChanged(); changed != nil {
+				if changed := evt.GetStateUpdate().GetTabTunnelsChanged(); changed != nil {
 					lists <- changed.GetSessions()
 				}
 				return nil

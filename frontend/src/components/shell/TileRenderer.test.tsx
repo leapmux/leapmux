@@ -3,7 +3,6 @@ import type { StructuralClose } from './useTabOperations'
 import type { ChatScrollApi } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { ImperativeRef } from '~/lib/imperativeRef'
 import type { DraftTab, DraftTabStore } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
@@ -20,11 +19,11 @@ import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { ctxFromBridge, getCRDTBridge, setCRDTBridge } from '~/lib/crdt'
 import { clearDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { createImperativeRef } from '~/lib/imperativeRef'
+import { getLayoutBridge, planTabClose, setLayoutBridge } from '~/lib/layout'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -35,14 +34,13 @@ import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
-import { emitAddTab } from '~/stores/tabOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred } from '~/test-support/async'
 import { reportChatViewportSize } from '~/test-support/chatViewRows'
 import { testControlRequest } from '~/test-support/controlRequests'
-import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { makeMessage, rawContent, wrapContent } from '~/test-support/messageFactory'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
@@ -223,13 +221,12 @@ vi.mock('~/components/browser/BrowserPane', () => ({
   },
 }))
 
+const fileViewerState = vi.hoisted(() => ({
+  props: undefined as undefined | Parameters<typeof import('~/components/fileviewer/FileViewer').FileViewer>[0],
+}))
 vi.mock('~/components/fileviewer/FileViewer', () => ({
-  FileViewer: (props: {
-    rootPath?: string
-    homeDir?: string
-    filePath: string
-    selectionDestination?: import('~/components/common/selectionDestination').SelectionDestination
-  }) => {
+  FileViewer: (props: NonNullable<typeof fileViewerState.props>) => {
+    fileViewerState.props = props
     localLinkCaptures.fileMounts += 1
     localLinkCaptures.file = useMarkdownLocalLinks()
     return (
@@ -237,6 +234,9 @@ vi.mock('~/components/fileviewer/FileViewer', () => ({
         data-testid="file-viewer"
         data-root={props.rootPath}
         data-home={props.homeDir}
+        data-display-mode={props.displayMode ?? ''}
+        data-file-view-mode={props.fileViewMode ?? ''}
+        data-file-diff-base={props.fileDiffBase ?? ''}
         data-selection-path={props.selectionDestination?.formatSourcePath(props.filePath)}
         data-selection-destination={props.selectionDestination?.title}
       />
@@ -308,6 +308,7 @@ vi.mock('~/components/terminal/TerminalView', () => ({
 }))
 
 type RendererSetup = ReturnType<typeof createTestTabStores> & {
+  harness: ReturnType<typeof installTestLayoutBridge>
   floatingWindowStore: ReturnType<typeof createFloatingWindowStore>
   handleTabClose: ReturnType<typeof vi.fn>
   workspaceId: string
@@ -554,26 +555,32 @@ afterEach(() => {
   advanceAgentInputQueue.mockResolvedValue({ snapshot: undefined })
   listAgentInputRecoveries.mockReset()
   setupCleanups.splice(0).forEach(dispose => dispose())
-  setCRDTBridge(null)
+  setLayoutBridge(null)
+  fileViewerState.props = undefined
+  artifactViewState.props = undefined
   // The composer test seeds this draft, and a draft outlives the render.
   clearDraft('a1')
 })
 
 let nextPosition = 0
 
-function createSetup(existingHarness?: ReturnType<typeof installTestBridge>): RendererSetup {
+function createSetup(
+  existingHarness?: ReturnType<typeof installTestLayoutBridge>,
+  isWorkspaceMutatable?: (workspaceId: string) => boolean,
+): RendererSetup {
   return createRoot((dispose) => {
     setupCleanups.push(dispose)
-    const harness = existingHarness ?? installTestBridge()
-    const stores = createTestTabStores(harness.workspaceId)
+    const harness = existingHarness ?? installTestLayoutBridge()
+    const stores = createTestTabStores(harness.workspaceId, undefined, isWorkspaceMutatable)
     return {
       ...stores,
+      harness,
       workspaceId: harness.workspaceId,
       floatingWindowStore: createTestFloatingWindowStore(),
       handleTabClose: vi.fn(async (_tab: Tab) => true),
       addTerminal(id, tileId, title = 'Terminal') {
         nextPosition += 1
-        emitAddTab({
+        addTestTab({
           type: TabType.TERMINAL,
           id,
           tileId,
@@ -590,7 +597,7 @@ function createSetup(existingHarness?: ReturnType<typeof installTestBridge>): Re
       },
       addAgent(id, tileId, title = 'Agent', workerId = 'worker-1') {
         nextPosition += 1
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id,
           tileId,
@@ -603,7 +610,7 @@ function createSetup(existingHarness?: ReturnType<typeof installTestBridge>): Re
       },
       addFile(id, tileId) {
         nextPosition += 1
-        emitAddTab({
+        addTestTab({
           type: TabType.FILE,
           id,
           tileId,
@@ -616,7 +623,7 @@ function createSetup(existingHarness?: ReturnType<typeof installTestBridge>): Re
       },
       addBrowser(id, tileId, workerId = 'worker-1') {
         nextPosition += 1
-        emitAddTab({
+        addTestTab({
           type: TabType.BROWSER,
           id,
           tileId,
@@ -699,7 +706,7 @@ describe('message contexts in tiles', () => {
   it('creates message subscriptions only for the active workspace', () => {
     createRoot((dispose) => {
       setupCleanups.push(dispose)
-      const harness = installTestBridge()
+      const harness = installTestLayoutBridge()
       seedWorkspace(harness, 'other-workspace', 'other-root')
       const s = createSetup(harness)
       s.addAgent('inactive-agent', 'other-root')
@@ -869,13 +876,6 @@ describe('TileRenderer pane identity', () => {
     expect(screen.getByTestId('chat-container'), 'the pane is the SAME DOM node').toBe(pane)
   })
 })
-
-/** The node ids that a structural close tombstones. */
-function tombstonedNodes(ops: CrdtOp[]): string[] {
-  return ops.flatMap(op => op.body.case === 'tombstoneNode'
-    ? [op.body.value.nodeId]
-    : [])
-}
 
 describe('TileRenderer browser panes', () => {
   beforeEach(() => {
@@ -1124,7 +1124,7 @@ describe('TileRenderer browser panes', () => {
     renderRenderer(s, tileId, { launcher })
     const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId })
     drafts.originFor(draft).onPrepared('early', TabType.TERMINAL, 'worker-1', vi.fn())
-    emitAddTab({
+    addTestTab({
       type: TabType.TERMINAL,
       id: 'early',
       tileId,
@@ -1177,11 +1177,22 @@ describe('TileRenderer close-tile flow', () => {
     const rightTileId = s.layoutStore.splitTile(leftTileId, 'horizontal')!
     const terminal = s.addTerminal('term-right', rightTileId)
     const closeTabTree = vi.fn(async (tabs: readonly Tab[], structure: StructuralClose) => {
-      const bridge = getCRDTBridge()!
-      const state = bridge.speculativeState()!
-      const plan = structure.build(ctxFromBridge(bridge), state)
-      expect(plan?.target).toEqual({ case: 'nodeId', value: rightTileId })
-      expect(plan?.ops.some(op => op.body.case === 'tombstoneTab' && op.body.value.tab?.tabId === terminal.id)).toBe(true)
+      const state = getLayoutBridge()!.speculativeState()!
+      const plan = structure.build(state)
+      expect(plan).toBeDefined()
+      const topology = planTabClose(state, plan!.physicalTabs.map(t => t.tabId), true)
+      const cmd = plan!.buildCommand(topology, [])
+      expect(cmd.kind).toEqual({
+        case: 'closeTile',
+        value: expect.objectContaining({
+          tileId: rightTileId,
+          recursive: false,
+          enforceExpectedPhysicalTabs: true,
+          expectedPhysicalTabs: [
+            expect.objectContaining({ tabType: TabType.TERMINAL, tabId: terminal.id }),
+          ],
+        }),
+      })
       return true
     })
 
@@ -1310,11 +1321,21 @@ describe('TileRenderer close-tile flow', () => {
     const leftTileId = s.layoutStore.focusedTileId()
     const rightTileId = s.layoutStore.splitTile(leftTileId, 'horizontal')!
     const closeTabTree = vi.fn(async (tabs: readonly Tab[], structure: StructuralClose) => {
-      const bridge = getCRDTBridge()!
-      const plan = structure.build(ctxFromBridge(bridge), bridge.speculativeState()!)
+      const state = getLayoutBridge()!.speculativeState()!
+      const plan = structure.build(state)
       expect(tabs).toEqual([])
-      expect(plan?.target).toEqual({ case: 'nodeId', value: rightTileId })
-      expect(plan?.ops.some(op => op.body.case === 'tombstoneTab')).toBe(false)
+      expect(plan).toBeDefined()
+      const cmd = plan!.buildCommand(planTabClose(state, [], true), [])
+      expect(cmd.kind).toEqual({
+        case: 'closeTile',
+        value: expect.objectContaining({
+          tileId: rightTileId,
+          recursive: false,
+          enforceExpectedPhysicalTabs: true,
+          expectedPhysicalTabs: [],
+          additionalCloseTabs: [],
+        }),
+      })
       return true
     })
 
@@ -1332,15 +1353,23 @@ describe('TileRenderer close-tile flow', () => {
     const s = createSetup()
     const { gridId, cellTileIds } = s.layoutStore.makeGrid(s.layoutStore.focusedTileId(), 2, 2)
     const closeTabTree = vi.fn(async (tabs: readonly Tab[], structure: StructuralClose) => {
-      const bridge = getCRDTBridge()!
-      const plan = structure.build(ctxFromBridge(bridge), bridge.speculativeState()!)
+      const state = getLayoutBridge()!.speculativeState()!
+      const plan = structure.build(state)
       expect(tabs).toEqual([])
-      expect(plan?.target).toEqual({ case: 'nodeId', value: gridId })
-      // The Hub rejects a tombstone of the workspace root. The cells go, and the root stays as a leaf.
-      expect(tombstonedNodes(plan!.ops).sort()).toEqual([...cellTileIds].sort())
-      expect(plan!.ops.some(op => op.body.case === 'setNodeRegister' && op.body.value.nodeId === gridId
-        && op.body.value.field?.case === 'kind' && op.body.value.field.value === NodeKind.LEAF)).toBe(true)
-      expect(plan!.ops.some(op => op.body.case === 'tombstoneTab')).toBe(false)
+      expect(plan).toBeDefined()
+      const cmd = plan!.buildCommand(planTabClose(state, [], true), [])
+      // The Hub rejects closing the workspace root directly. The grid is replaced with a leaf in place.
+      expect(cmd.kind).toEqual({
+        case: 'replaceGridWithLeaf',
+        value: expect.objectContaining({
+          gridNodeId: gridId,
+          replacementLeafId: '',
+          migrateTabsToLeafId: '',
+          enforceExpectedPhysicalTabs: true,
+          expectedPhysicalTabs: [],
+          additionalCloseTabs: [],
+        }),
+      })
       return true
     })
 
@@ -1359,13 +1388,21 @@ describe('TileRenderer close-tile flow', () => {
     const rightTileId = s.layoutStore.splitTile(leftTileId, 'horizontal')!
     const { gridId, cellTileIds } = s.layoutStore.makeGrid(rightTileId, 1, 2)
     const closeTabTree = vi.fn(async (tabs: readonly Tab[], structure: StructuralClose) => {
-      const bridge = getCRDTBridge()!
-      const plan = structure.build(ctxFromBridge(bridge), bridge.speculativeState()!)
+      const state = getLayoutBridge()!.speculativeState()!
+      const plan = structure.build(state)
       expect(tabs).toEqual([])
-      expect(plan?.target).toEqual({ case: 'nodeId', value: gridId })
-      expect(tombstonedNodes(plan!.ops).sort()).toEqual([gridId, ...cellTileIds].sort())
-      expect(plan?.ops.some(op => op.body.case === 'setNodeRegister')).toBe(false)
-      expect(plan!.ops.some(op => op.body.case === 'tombstoneTab')).toBe(false)
+      expect(plan).toBeDefined()
+      const cmd = plan!.buildCommand(planTabClose(state, [], true), [])
+      expect(cmd.kind).toEqual({
+        case: 'closeTile',
+        value: expect.objectContaining({
+          tileId: gridId,
+          recursive: true,
+          enforceExpectedPhysicalTabs: true,
+          expectedPhysicalTabs: [],
+          additionalCloseTabs: [],
+        }),
+      })
       return true
     })
 
@@ -1378,14 +1415,14 @@ describe('TileRenderer close-tile flow', () => {
     expect(s.handleTabClose).not.toHaveBeenCalled()
   })
 
-  it('refuses a retained close control after the CRDT bridge becomes unavailable', async () => {
+  it('refuses a retained close control after the layout bridge becomes unavailable', async () => {
     const s = createSetup()
     const leftTileId = s.layoutStore.focusedTileId()
     const rightTileId = s.layoutStore.splitTile(leftTileId, 'horizontal')!
     const terminal = s.addTerminal('term-right', rightTileId)
     const closeTabTree = vi.fn(async (_tabs: readonly Tab[], _structure: StructuralClose) => true)
     renderRenderer(s, rightTileId, { closeTabTree })
-    setCRDTBridge(null)
+    setLayoutBridge(null)
 
     fireEvent.click(screen.getByTestId('close-tile'))
 
@@ -1458,9 +1495,13 @@ describe('TileRenderer close-tile flow', () => {
         structure.onMove?.()
         return true
       }
-      const bridge = getCRDTBridge()!
-      const plan = structure.build(ctxFromBridge(bridge), bridge.speculativeState()!)
-      expect(plan?.target).toEqual({ case: 'floatingWindowId', value: windowId })
+      const state = getLayoutBridge()!.speculativeState()!
+      const plan = structure.build(state)
+      const cmd = plan!.buildCommand(planTabClose(state, [], true), [])
+      expect(cmd.kind).toEqual({
+        case: 'closeFloatingWindow',
+        value: expect.objectContaining({ windowId }),
+      })
       // The submitter projects the Hub receipt before the close waiter runs.
       s.floatingWindowStore.removeWindow(windowId)
       drafts.reconcileDrafts(s.workspaceId, [mainTileId], () => undefined)
@@ -1752,7 +1793,7 @@ describe('TileRenderer history jumps', () => {
     const tileId = s.layoutStore.focusedTileId()!
     const chatStore = createChatStore()
     s.addAgent('a1', tileId)
-    emitAddTab({
+    addTestTab({
       type: TabType.ARTIFACT,
       id: 'viewer',
       tileId,
@@ -1976,7 +2017,17 @@ describe('TileRenderer tab rename', () => {
     renameFirstTab('一'.repeat(50))
 
     const want = '一'.repeat(42)
-    expect(renameAgent).toHaveBeenCalledWith('worker-1', { agentId: 'a1', title: want })
+    await waitFor(() => {
+      expect(renameAgent).toHaveBeenCalledWith(
+        'worker-1',
+        expect.objectContaining({
+          agentId: 'a1',
+          title: want,
+          clientId: expect.stringMatching(/:worker-meta$/),
+          clientSeq: expect.any(BigInt),
+        }),
+      )
+    })
     // The optimistic patch lands in the REAL metadata store, holding the same
     // title the worker stores rather than the raw string.
     await waitFor(() => expect(s.view.getAgentTab('a1')?.title).toBe(want))
@@ -1991,7 +2042,17 @@ describe('TileRenderer tab rename', () => {
 
     renameFirstTab('Deploy\u0000logs')
 
-    expect(renameAgent).toHaveBeenCalledWith('worker-1', { agentId: 'a1', title: 'Deploylogs' })
+    await waitFor(() => {
+      expect(renameAgent).toHaveBeenCalledWith(
+        'worker-1',
+        expect.objectContaining({
+          agentId: 'a1',
+          title: 'Deploylogs',
+          clientId: expect.stringMatching(/:worker-meta$/),
+          clientSeq: expect.any(BigInt),
+        }),
+      )
+    })
     await waitFor(() => expect(s.view.getAgentTab('a1')?.title).toBe('Deploylogs'))
   })
 
@@ -2029,7 +2090,17 @@ describe('TileRenderer tab rename', () => {
 
     renameFirstTab('Build watcher')
 
-    expect(renameTerminal).toHaveBeenCalledWith('worker-1', { terminalId: 't1', title: 'Build watcher' })
+    await waitFor(() => {
+      expect(renameTerminal).toHaveBeenCalledWith(
+        'worker-1',
+        expect.objectContaining({
+          terminalId: 't1',
+          title: 'Build watcher',
+          clientId: expect.stringMatching(/:worker-meta$/),
+          clientSeq: expect.any(BigInt),
+        }),
+      )
+    })
     await waitFor(() => expect(s.view.getTerminalTab('t1')?.title).toBe('Build watcher'))
     expect(s.view.getTerminalTab('t1')?.ptyTitle).toBe('')
   })
@@ -2143,7 +2214,7 @@ describe('createTileRenderer new-tab actions', () => {
           s.addAgent('other-source', otherTileId)
           s.layoutStore.setFocusedTile(otherTileId)
         }
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'source',
           tileId,
@@ -2546,7 +2617,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
 
 describe('TileRenderer native transcript lineage', () => {
   it('shows a native view as a read-only transcript until its capabilities arrive', async () => {
-    const harness = installTestBridge()
+    const harness = installTestLayoutBridge()
     const s = createSetup(harness)
     const publisher = createCanonicalTabPublisher(harness)
     const tileId = s.layoutStore.focusedTileId()!
@@ -2619,7 +2690,7 @@ describe('MarkdownLocalLinkProvider wiring', () => {
     s.metadata.patch('a1', { workingDir: '/repo/workspace' })
     s.addAgent('a2', tileId)
     s.metadata.patch('a2', { workingDir: '/repo/worktree-b' })
-    emitAddTab({
+    addTestTab({
       type: TabType.ARTIFACT,
       id: 'viewer-links',
       tileId,
@@ -3164,6 +3235,81 @@ describe('StartupPromptDialog', () => {
       })
     })
 
+    it('seeds readPosition from AgentStateLevel without GetAgentReadPosition and advances reactively without remounting or moving backward', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      const initialAt = 1_700_000_000_000
+      const laterAt = initialAt + 600_000
+      s.addAgent('a-sync-rp', tileId, 'Agent Sync RP', 'worker-1')
+      s.metadata.patch('a-sync-rp', {
+        readSeq: 5n,
+        readAtMs: BigInt(initialAt),
+      })
+      renderRenderer(s, tileId)
+
+      // Seeded from AgentStateLevel: readPosition.get resolves locally with zero GetAgentReadPosition RPC.
+      expect(chatViewState.props!.timeline!.readPosition.synced).toEqual({
+        seq: 5n,
+        readAtMs: initialAt,
+      })
+      expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
+        seq: 5n,
+        readAtMs: initialAt,
+      })
+      expect(getAgentReadPosition).not.toHaveBeenCalled()
+
+      // Wire a real createReadPosition consumer to verify the unread divider advances reactively without remounting.
+      const { createReadPosition } = await import('~/components/chat/timeline/readPosition')
+      await createRoot(async (dispose) => {
+        const rp = createReadPosition({
+          get: () => chatViewState.props!.timeline!.readPosition.get(),
+          advance: seq => chatViewState.props!.timeline!.readPosition.advance(seq),
+          seenSeq: () => 5n,
+          maxSeq: () => 20n,
+          enabled: () => chatViewState.props!.timeline!.readPosition.enabled,
+          shown: () => true,
+          synced: () => chatViewState.props!.timeline!.readPosition.synced,
+          now: () => laterAt,
+        })
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(rp.returnPoint()).toEqual({ seq: 5n, atMs: initialAt })
+
+        // Remote AgentStateLevel advances readSeq from 5 -> 12.
+        s.metadata.patch('a-sync-rp', {
+          readSeq: 12n,
+          readAtMs: BigInt(laterAt),
+        })
+        await Promise.resolve()
+        expect(chatViewState.props!.timeline!.readPosition.synced).toEqual({
+          seq: 12n,
+          readAtMs: laterAt,
+        })
+        expect(rp.returnPoint()).toEqual({ seq: 12n, atMs: laterAt })
+
+        // Stale AgentStateLevel with readSeq=8 must not regress synced or the unread divider.
+        s.metadata.patch('a-sync-rp', {
+          readSeq: 8n,
+          readAtMs: BigInt(initialAt),
+        })
+        await Promise.resolve()
+        expect(chatViewState.props!.timeline!.readPosition.synced).toEqual({
+          seq: 12n,
+          readAtMs: laterAt,
+        })
+        expect(rp.returnPoint()).toEqual({ seq: 12n, atMs: laterAt })
+
+        // Local advance preserves plain-closure workerId and monotonic watermark.
+        await chatViewState.props!.timeline!.readPosition.advance(15n)
+        expect(advanceAgentReadPosition).toHaveBeenCalledWith('worker-1', { agentId: 'a-sync-rp', seq: 15n })
+        expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
+          seq: 15n,
+          readAtMs: laterAt,
+        })
+        dispose()
+      })
+    })
+
     it('routes stepFocusedChat, toggleFocusedChatOutline, and backFocusedChat to the focused agent tab only', () => {
       const s = createSetup()
       const tileId = s.layoutStore.focusedTileId()!
@@ -3432,7 +3578,7 @@ describe('StartupPromptDialog', () => {
       const s = createSetup()
       const tileId = s.layoutStore.focusedTileId()!
       s.addBrowser('b1', tileId)
-      emitAddTab({
+      addTestTab({
         type: TabType.ARTIFACT,
         id: 'art-1',
         tileId,
@@ -3493,7 +3639,7 @@ describe('StartupPromptDialog', () => {
       const tileId = s.layoutStore.focusedTileId()!
       s.addBrowser('b1', tileId)
       s.metadata.patch('b1', { browserOffline: true })
-      emitAddTab({
+      addTestTab({
         type: TabType.ARTIFACT,
         id: 'art-html',
         tileId,
@@ -3671,7 +3817,7 @@ describe('StartupPromptDialog', () => {
     })
 
     it('pairs onSavePickCrop artifact open with the chat pane workspace rather than a cross-workspace Browser tab', async () => {
-      const harness = installTestBridge()
+      const harness = installTestLayoutBridge()
       seedWorkspace(harness, 'ws-other', 'other-root')
       const s = createSetup(harness)
       const tileId = s.layoutStore.focusedTileId()!
@@ -3775,7 +3921,7 @@ describe('StartupPromptDialog', () => {
           reference: { case: 'library', value: true },
         },
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.ARTIFACT,
         id: 'art-1',
         tileId,
@@ -3831,5 +3977,171 @@ describe('StartupPromptDialog', () => {
         }),
       )
     })
+  })
+})
+
+describe('TileRenderer tab presentation sync', () => {
+  it('emits SetTabPresentationCommand for FileViewer and ArtifactTabView mode changes in active workspaces', async () => {
+    const s = createSetup()
+    const publisher = createCanonicalTabPublisher(s.harness)
+    const tileId = s.layoutStore.focusedTileId()!
+    publisher.publish(TabType.FILE, 'file-pres', {
+      workspaceId: s.workspaceId,
+      tileId,
+      workerId: 'worker-1',
+      position: 'a',
+      presentation: create(TabPresentationSchema, {
+        displayMode: TabDisplayMode.SOURCE,
+        fileViewMode: TabFileViewMode.WORKING,
+      }),
+    })
+    s.metadata.patch('file-pres', { title: 'readme.md', filePath: '/repo/readme.md', workingDir: '/repo' })
+
+    const artAddress = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'art-pres', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'tabId', value: 'art-pres-tab' },
+      },
+    })
+    publisher.publish(TabType.ARTIFACT, 'art-pres-tab', {
+      workspaceId: s.workspaceId,
+      tileId,
+      workerId: 'worker-1',
+      position: 'b',
+      presentation: create(TabPresentationSchema, {
+        artifactViewMode: TabArtifactViewMode.PREVIEW,
+      }),
+    })
+    s.metadata.patch('art-pres-tab', { artifactAddress: artAddress, hydrated: true })
+    s.selection.setActiveById(TabType.FILE, 'file-pres')
+
+    renderRenderer(s, tileId)
+
+    const fileEl = await screen.findByTestId('file-viewer')
+    expect(fileEl).toHaveAttribute('data-display-mode', 'source')
+    expect(fileEl).toHaveAttribute('data-file-view-mode', 'working')
+
+    fileViewerState.props!.onDisplayModeChange!('render')
+    fileViewerState.props!.onFileViewModeChange!('unified-diff')
+    fileViewerState.props!.onFileDiffBaseChange!('head-vs-staged')
+
+    await waitFor(() => {
+      expect(fileEl).toHaveAttribute('data-display-mode', 'render')
+      expect(fileEl).toHaveAttribute('data-file-view-mode', 'unified-diff')
+      expect(fileEl).toHaveAttribute('data-file-diff-base', 'head-vs-staged')
+    })
+
+    s.selection.setActiveById(TabType.ARTIFACT, 'art-pres-tab')
+    await screen.findByTestId('artifact-reader')
+    expect(artifactViewState.props!.viewMode).toBe('preview')
+
+    artifactViewState.props!.onViewModeChange!('source')
+    await waitFor(() => {
+      expect(artifactViewState.props!.viewMode).toBe('source')
+    })
+
+    expect(s.harness.submittedCommands.map(cmd => cmd.kind)).toEqual([
+      {
+        case: 'setTabPresentation',
+        value: expect.objectContaining({
+          tab: expect.objectContaining({ tabType: TabType.FILE, tabId: 'file-pres' }),
+          displayMode: TabDisplayMode.RENDER,
+        }),
+      },
+      {
+        case: 'setTabPresentation',
+        value: expect.objectContaining({
+          tab: expect.objectContaining({ tabType: TabType.FILE, tabId: 'file-pres' }),
+          fileViewMode: TabFileViewMode.UNIFIED_DIFF,
+        }),
+      },
+      {
+        case: 'setTabPresentation',
+        value: expect.objectContaining({
+          tab: expect.objectContaining({ tabType: TabType.FILE, tabId: 'file-pres' }),
+          fileDiffBase: 'head-vs-staged',
+        }),
+      },
+      {
+        case: 'setTabPresentation',
+        value: expect.objectContaining({
+          tab: expect.objectContaining({ tabType: TabType.ARTIFACT, tabId: 'art-pres-tab' }),
+          artifactViewMode: TabArtifactViewMode.SOURCE,
+        }),
+      },
+    ])
+    expect(s.metadata.get('file-pres')?.displayMode).toBeUndefined()
+    expect(s.metadata.get('file-pres')?.fileViewMode).toBeUndefined()
+    expect(s.metadata.get('file-pres')?.fileDiffBase).toBeUndefined()
+    expect(s.metadata.get('art-pres-tab')?.artifactViewMode).toBeUndefined()
+  })
+
+  it('updates local metadata without emitting SetTabPresentationCommand in archived workspaces', async () => {
+    const harness = installTestLayoutBridge()
+    const s = createSetup(harness, () => false)
+    const publisher = createCanonicalTabPublisher(harness)
+    const tileId = s.layoutStore.focusedTileId()!
+    publisher.publish(TabType.FILE, 'file-arch', {
+      workspaceId: s.workspaceId,
+      tileId,
+      workerId: 'worker-1',
+      position: 'a',
+      presentation: create(TabPresentationSchema, {
+        displayMode: TabDisplayMode.SOURCE,
+        fileViewMode: TabFileViewMode.WORKING,
+      }),
+    })
+    s.metadata.patch('file-arch', { title: 'readme.md', filePath: '/repo/readme.md', workingDir: '/repo' })
+
+    const artAddress = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'art-arch', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'tabId', value: 'art-arch-tab' },
+      },
+    })
+    publisher.publish(TabType.ARTIFACT, 'art-arch-tab', {
+      workspaceId: s.workspaceId,
+      tileId,
+      workerId: 'worker-1',
+      position: 'b',
+      presentation: create(TabPresentationSchema, {
+        artifactViewMode: TabArtifactViewMode.PREVIEW,
+      }),
+    })
+    s.metadata.patch('art-arch-tab', { artifactAddress: artAddress, hydrated: true })
+    s.selection.setActiveById(TabType.FILE, 'file-arch')
+
+    renderRenderer(s, tileId, {
+      isActiveWorkspaceArchived: () => true,
+    })
+
+    const fileEl = await screen.findByTestId('file-viewer')
+    expect(fileEl).toHaveAttribute('data-display-mode', 'source')
+    expect(fileEl).toHaveAttribute('data-file-view-mode', 'working')
+
+    fileViewerState.props!.onDisplayModeChange!('split')
+    fileViewerState.props!.onFileViewModeChange!('split-diff')
+    fileViewerState.props!.onFileDiffBaseChange!('head-vs-working')
+
+    await waitFor(() => {
+      expect(fileEl).toHaveAttribute('data-display-mode', 'split')
+      expect(fileEl).toHaveAttribute('data-file-view-mode', 'split-diff')
+      expect(fileEl).toHaveAttribute('data-file-diff-base', 'head-vs-working')
+    })
+
+    s.selection.setActiveById(TabType.ARTIFACT, 'art-arch-tab')
+    await screen.findByTestId('artifact-reader')
+    expect(artifactViewState.props!.viewMode).toBe('preview')
+
+    artifactViewState.props!.onViewModeChange!('source')
+    await waitFor(() => {
+      expect(artifactViewState.props!.viewMode).toBe('source')
+    })
+
+    expect(harness.submittedCommands).toEqual([])
+    expect(s.metadata.get('file-arch')?.displayMode).toBe('split')
+    expect(s.metadata.get('file-arch')?.fileViewMode).toBe('split-diff')
+    expect(s.metadata.get('file-arch')?.fileDiffBase).toBe('head-vs-working')
+    expect(s.metadata.get('art-arch-tab')?.artifactViewMode).toBe('source')
   })
 })

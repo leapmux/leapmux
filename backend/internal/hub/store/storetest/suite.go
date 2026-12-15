@@ -34,20 +34,11 @@ func (s *Suite) Run(t *testing.T) {
 	t.Run("workers", s.testWorkers)
 	t.Run("registrations", s.testRegistrations)
 	t.Run("workspaces", s.testWorkspaces)
-	t.Run("workspace_tab_index", s.testWorkspaceTabIndex)
+	t.Run("layout", s.testLayout)
 	t.Run("worker_tab_publications", s.testWorkerTabPublications)
 	t.Run("artifact_viewer_lifetimes", s.testArtifactViewerLifetimes)
 	t.Run("artifact_viewer_lifetimes_refuse_zero_owner", s.testArtifactViewerLifetimesRefuseZeroOwner)
-	t.Run("lifecycle_outbox_pending_owners", s.testPendingLifecycleOwners)
-	t.Run("user_op_batches", s.testUserOpBatches)
 	t.Run("layout_events", s.testLayoutEvents)
-	// Note: workspace_tabs / workspace_layouts substores were removed
-	// during the CRDT migration. Their replacements (WorkspaceTabIndex
-	// — bulk read paths covered above; UserOpBatches has a regression
-	// case for the empty-journal load path that exercised a SQLite
-	// sqlc codegen bug; UserState / UserRecentBatchIDs / LifecycleOutbox)
-	// are otherwise exercised via the manager-integration suite rather
-	// than via plain table CRUD.
 	t.Run("workspace_sections", s.testWorkspaceSections)
 	t.Run("workspace_section_items", s.testWorkspaceSectionItems)
 	t.Run("oauth_providers", s.testOAuthProviders)
@@ -65,6 +56,7 @@ func (s *Suite) Run(t *testing.T) {
 	t.Run("token_listing", s.testTokenListing)
 	t.Run("encryption at rest", s.testEncryptionAtRest)
 	t.Run("id_prefix", s.testIDPrefix)
+	t.Run("user_sync", s.testUserSync)
 	// `migrator` runs last because its `migrate to zero` subtest leaves
 	// the schema partially dropped, and the suite's per-test re-migrate
 	// trampoline can't always recover the dropped state cleanly. Any

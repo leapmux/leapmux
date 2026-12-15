@@ -46,8 +46,12 @@ var ErrEmptyDisplayName = errors.New("worker name cannot be empty")
 var ErrWorkerDBUnavailable = errors.New("worker database is not configured")
 
 // RenameDisplayName validates, persists, and applies name under svc.renameMu
-// and broadcasts WorkerRenamed to connected clients of the Worker's owner.
+// and broadcasts WorkerIdentityState to connected clients of the Worker's owner.
 func (svc *Service) RenameDisplayName(ctx context.Context, name string) (string, error) {
+	return svc.renameDisplayName(ctx, name, "", 0)
+}
+
+func (svc *Service) renameDisplayName(ctx context.Context, name, clientID string, clientSeq uint64) (string, error) {
 	if svc.Queries == nil {
 		return "", ErrWorkerDBUnavailable
 	}
@@ -61,14 +65,20 @@ func (svc *Service) RenameDisplayName(ctx context.Context, name string) (string,
 		return "", err
 	}
 	svc.setDisplayName(cleaned)
-	if owner := svc.RegisteredBy(); !owner.IsZero() {
-		svc.PrivateEvents.PublishWorkerRenamed(owner, cleaned)
+	if owner := svc.RegisteredBy(); !owner.IsZero() && svc.PrivateEvents != nil {
+		unlock := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO, "identity")
+		svc.PrivateEvents.PublishWorkerIdentity(owner, cleaned, clientID, clientSeq)
+		unlock()
 	}
 	return cleaned, nil
 }
 
 func (svc *Service) handleRenameWorker(ctx context.Context, _ channel.Caller, req *leapmuxv1.RenameWorkerRequest, sender channel.ResponseWriter) {
-	cleaned, err := svc.RenameDisplayName(ctx, req.GetName())
+	if err := validatePrivateClientMeta(req.GetClientId(), req.GetClientSeq()); err != nil {
+		sendInvalidArgument(sender, err.Error())
+		return
+	}
+	cleaned, err := svc.renameDisplayName(ctx, req.GetName(), req.GetClientId(), req.GetClientSeq())
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrWorkerDBUnavailable):

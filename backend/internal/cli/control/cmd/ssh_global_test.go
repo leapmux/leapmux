@@ -419,8 +419,8 @@ func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
 		isolateCLIEnv(t)
 		dispatcher := &creationPublicationDispatcher{}
 		hub := &recordingHub{
-			workers:      workerRows("worker-A", "worker-B"),
-			materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
+			workers: workerRows("worker-A", "worker-B"),
+			layout:  newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
 		}
 		hubURL := startHubChannelHarness(t, hub, dispatcher).url
 
@@ -720,8 +720,8 @@ func TestGlobalSsh_ReviewRegressionTests(t *testing.T) {
 		isolateCLIEnv(t)
 		dispatcher := &creationPublicationDispatcher{}
 		hub := &recordingHub{
-			workers:      workerRows("worker-A"),
-			materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
+			workers: workerRows("worker-A"),
+			layout:  newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
 		}
 		hubURL := startHubChannelHarness(t, hub, dispatcher).url
 

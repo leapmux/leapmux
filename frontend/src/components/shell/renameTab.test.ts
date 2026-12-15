@@ -1,7 +1,13 @@
 import type { RenameTabDeps } from './renameTab'
 import type { AgentTab, Tab, TerminalTab } from '~/stores/tab.types'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Code } from '@connectrpc/connect'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
+import { laneClientId } from '~/lib/sync/clientId'
+import { workerMetaSync } from '~/lib/workerPrivateEvents'
+import { deferred, settle } from '~/test-support/async'
 import { renameTab } from './renameTab'
 
 const mockRenameAgent = vi.fn().mockResolvedValue({})
@@ -14,6 +20,9 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerTerminal: {
     renameTerminal: (...args: unknown[]) => mockRenameTerminal(...args),
+  },
+  workerSystem: {
+    renameWorker: vi.fn(),
   },
 }))
 
@@ -67,21 +76,35 @@ function deps(tab?: Tab): RenameTabDeps & { patch: ReturnType<typeof vi.fn> } {
 describe('renameTab', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    workerMetaSync.resetAll()
+    resetStorageAccountForTests()
   })
 
-  it('sends an agent title the worker will accept unchanged, and patches the same one', () => {
+  afterEach(() => {
+    workerMetaSync.resetAll()
+    resetStorageAccountForTests()
+  })
+
+  it('sends an agent title the worker will accept unchanged with worker-meta clientId/clientSeq, and patches at 0 ms', async () => {
     const tab = agentTab()
     const d = deps(tab)
 
     renameTab(d, tab, '  Refactor   the\tparser  ')
 
     expect(d.patch).toHaveBeenCalledWith('a1', { title: 'Refactor the parser' })
-    expect(mockRenameAgent).toHaveBeenCalledWith('worker-1', { agentId: 'a1', title: 'Refactor the parser' })
+    expect(workerMetaSync.speculativeAgentTitle('worker-1', 'a1')).toBe('Refactor the parser')
+    await settle()
+    expect(mockRenameAgent).toHaveBeenCalledWith('worker-1', {
+      agentId: 'a1',
+      title: 'Refactor the parser',
+      clientId: laneClientId('worker-meta'),
+      clientSeq: 1n,
+    })
   })
 
   // The characters the rule used to strip. A tab title is a label that no sink
   // reads as syntax, so the user gets back what the user typed.
-  it('keeps a quote, a backslash, a dollar and a percent', () => {
+  it('keeps a quote, a backslash, a dollar and a percent', async () => {
     const tab = agentTab()
     const d = deps(tab)
 
@@ -89,14 +112,20 @@ describe('renameTab', () => {
 
     const want = 'Ship $100 "raises" 50% c:\\tmp'
     expect(d.patch).toHaveBeenCalledWith('a1', { title: want })
-    expect(mockRenameAgent).toHaveBeenCalledWith('worker-1', { agentId: 'a1', title: want })
+    await settle()
+    expect(mockRenameAgent).toHaveBeenCalledWith('worker-1', {
+      agentId: 'a1',
+      title: want,
+      clientId: laneClientId('worker-meta'),
+      clientSeq: 1n,
+    })
   })
 
   // 50 CJK characters is 50 characters and 150 BYTES. The worker cuts it to the
   // 42 characters that fit in 128 bytes, so the optimistic patch has to hold
   // the same 42 -- otherwise the tab strip shows a title the worker never
   // stored, with no error anywhere.
-  it('cuts an over-long CJK title to the byte limit before sending it', () => {
+  it('cuts an over-long CJK title to the byte limit before sending it', async () => {
     const tab = agentTab()
     const d = deps(tab)
 
@@ -104,39 +133,64 @@ describe('renameTab', () => {
 
     const want = '一'.repeat(42)
     expect(d.patch).toHaveBeenCalledWith('a1', { title: want })
-    expect(mockRenameAgent).toHaveBeenCalledWith('worker-1', { agentId: 'a1', title: want })
+    await settle()
+    expect(mockRenameAgent).toHaveBeenCalledWith('worker-1', {
+      agentId: 'a1',
+      title: want,
+      clientId: laneClientId('worker-meta'),
+      clientSeq: 1n,
+    })
   })
 
-  it('strips a control character', () => {
+  it('strips a control character', async () => {
     const tab = agentTab()
     const d = deps(tab)
 
     renameTab(d, tab, 'Hello\u0000World')
 
-    expect(mockRenameAgent).toHaveBeenCalledWith('worker-1', { agentId: 'a1', title: 'HelloWorld' })
+    await settle()
+    expect(mockRenameAgent).toHaveBeenCalledWith('worker-1', {
+      agentId: 'a1',
+      title: 'HelloWorld',
+      clientId: laneClientId('worker-meta'),
+      clientSeq: 1n,
+    })
   })
 
   // A pasted two-line title FOLDS to one line rather than running its two
   // lines together, and the tab strip is one line either way.
-  it('folds a pasted newline to one space', () => {
+  it('folds a pasted newline to one space', async () => {
     const tab = agentTab()
     const d = deps(tab)
 
     renameTab(d, tab, 'Fix parser\nAdd tests')
 
-    expect(mockRenameAgent).toHaveBeenCalledWith('worker-1', { agentId: 'a1', title: 'Fix parser Add tests' })
+    await settle()
+    expect(mockRenameAgent).toHaveBeenCalledWith('worker-1', {
+      agentId: 'a1',
+      title: 'Fix parser Add tests',
+      clientId: laneClientId('worker-meta'),
+      clientSeq: 1n,
+    })
   })
 
   // The sidebar tree used to patch the metadata and stop there, so a terminal
   // renamed from the sidebar lost its name on the next reload and reached no
   // other client.
-  it('persists a terminal rename through RenameTerminal', () => {
+  it('persists a terminal rename through RenameTerminal with worker-meta clientId/clientSeq', async () => {
     const tab = terminalTab({ ptyTitle: 'zsh' })
     const d = deps(tab)
 
     renameTab(d, tab, 'Build watcher')
 
-    expect(mockRenameTerminal).toHaveBeenCalledWith('worker-1', { terminalId: 't1', title: 'Build watcher' })
+    expect(workerMetaSync.speculativeTerminalTitle('worker-1', 't1')).toBe('Build watcher')
+    await settle()
+    expect(mockRenameTerminal).toHaveBeenCalledWith('worker-1', {
+      terminalId: 't1',
+      title: 'Build watcher',
+      clientId: laneClientId('worker-meta'),
+      clientSeq: 1n,
+    })
   })
 
   it('clears ptyTitle for a terminal so the manual rename sticks', () => {
@@ -148,17 +202,18 @@ describe('renameTab', () => {
     expect(d.patch).toHaveBeenCalledWith('t1', { title: 'Build watcher', ptyTitle: '' })
   })
 
-  it('does nothing when cleaning empties the title', () => {
+  it('does nothing when cleaning empties the title', async () => {
     const tab = agentTab({ title: 'Agent Olivia' })
     const d = deps(tab)
 
     renameTab(d, tab, '  \u0000\u200B\uFEFF  ')
+    await settle()
 
     expect(d.patch).not.toHaveBeenCalled()
     expect(mockRenameAgent).not.toHaveBeenCalled()
   })
 
-  it('does nothing when the cleaned title equals the label the tab shows', () => {
+  it('does nothing when the cleaned title equals the label the tab shows', async () => {
     // The user opened the editor, typed a character the rule strips, and
     // committed. The cleaned title matches the current one, so the rename is a
     // no-op -- no RPC and no redundant broadcast to the owner's other clients.
@@ -166,21 +221,28 @@ describe('renameTab', () => {
     const d = deps(tab)
 
     renameTab(d, tab, 'Agent Olivia\u200B')
+    await settle()
 
     expect(d.patch).not.toHaveBeenCalled()
     expect(mockRenameAgent).not.toHaveBeenCalled()
   })
 
-  it('renames a terminal that shows its PTY title, because the label is not the stored title', () => {
+  it('renames a terminal that shows its PTY title, because the label is not the stored title', async () => {
     const tab = terminalTab({ ptyTitle: 'zsh' })
     const d = deps(tab)
 
     renameTab(d, tab, 'zsh II')
+    await settle()
 
-    expect(mockRenameTerminal).toHaveBeenCalledWith('worker-1', { terminalId: 't1', title: 'zsh II' })
+    expect(mockRenameTerminal).toHaveBeenCalledWith('worker-1', {
+      terminalId: 't1',
+      title: 'zsh II',
+      clientId: laneClientId('worker-meta'),
+      clientSeq: 1n,
+    })
   })
 
-  it('leaves a FILE tab alone, because its title is its path', () => {
+  it('leaves a FILE tab alone, because its title is its path', async () => {
     const tab = {
       type: TabType.FILE,
       id: 'f1',
@@ -191,38 +253,141 @@ describe('renameTab', () => {
     const d = deps()
 
     renameTab(d, tab, 'Something else')
+    await settle()
 
     expect(d.patch).not.toHaveBeenCalled()
     expect(mockRenameAgent).not.toHaveBeenCalled()
     expect(mockRenameTerminal).not.toHaveBeenCalled()
   })
 
-  it('sends an empty worker id when the tab lookup misses, rather than skipping the call', () => {
+  it('sends an empty worker id when the tab lookup misses, rather than skipping the call', async () => {
     const tab = agentTab()
     const d = deps() // no tab in the view
 
     renameTab(d, tab, 'Renamed')
+    await settle()
 
-    expect(mockRenameAgent).toHaveBeenCalledWith('', { agentId: 'a1', title: 'Renamed' })
+    expect(mockRenameAgent).toHaveBeenCalledWith('', {
+      agentId: 'a1',
+      title: 'Renamed',
+      clientId: laneClientId('worker-meta'),
+      clientSeq: 1n,
+    })
   })
 
-  it('warns when the agent rename fails', async () => {
-    mockRenameAgent.mockRejectedValueOnce(new Error('offline'))
-    const tab = agentTab()
+  it('rolls back agent title and warns when the agent rename is rejected', async () => {
+    workerMetaSync.applyAuthoritative('worker-1', {
+      agentTitle: { agentId: 'a1', title: 'Original Agent' },
+    }, 0n)
+    const err = new ChannelError('rpc', 'permission denied', { code: Code.PermissionDenied })
+    mockRenameAgent.mockRejectedValueOnce(err)
+    const tab = agentTab({ title: 'Original Agent' })
+    const d = deps(tab)
 
-    renameTab(deps(tab), tab, 'Renamed')
-    await Promise.resolve()
+    renameTab(d, tab, 'Renamed')
+    expect(d.patch).toHaveBeenNthCalledWith(1, 'a1', { title: 'Renamed' })
+    await settle()
 
-    expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to rename agent', expect.any(Error))
+    expect(d.patch).toHaveBeenNthCalledWith(2, 'a1', { title: 'Original Agent' })
+    expect(workerMetaSync.speculativeAgentTitle('worker-1', 'a1')).toBe('Original Agent')
+    expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to rename agent', err)
   })
 
-  it('warns when the terminal rename fails', async () => {
-    mockRenameTerminal.mockRejectedValueOnce(new Error('offline'))
-    const tab = terminalTab()
+  it('rolls back terminal title and restores ptyTitle when the terminal rename fails', async () => {
+    const err = new Error('offline')
+    mockRenameTerminal.mockRejectedValueOnce(err)
+    const tab = terminalTab({ ptyTitle: 'zsh' })
+    const d = deps(tab)
 
-    renameTab(deps(tab), tab, 'Renamed')
-    await Promise.resolve()
+    renameTab(d, tab, 'Renamed')
+    expect(d.patch).toHaveBeenNthCalledWith(1, 't1', { title: 'Renamed', ptyTitle: '' })
+    await settle()
 
-    expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to rename terminal', expect.any(Error))
+    expect(d.patch).toHaveBeenNthCalledWith(2, 't1', { title: '', ptyTitle: 'zsh' })
+    expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to rename terminal', err)
+  })
+
+  it('preserves a newer queued rename when an earlier agent rename is rejected', async () => {
+    workerMetaSync.applyAuthoritative('worker-1', {
+      agentTitle: { agentId: 'a1', title: 'Initial' },
+    }, 0n)
+    const firstRpc = deferred<{ title: string }>()
+    const secondRpc = deferred<{ title: string }>()
+    mockRenameAgent
+      .mockReturnValueOnce(firstRpc.promise)
+      .mockReturnValueOnce(secondRpc.promise)
+
+    const tab = agentTab({ title: 'Initial' })
+    const d = deps(tab)
+
+    renameTab(d, tab, 'First')
+    renameTab(d, { ...tab, title: 'First' }, 'Second')
+    await settle()
+
+    firstRpc.reject(new ChannelError('rpc', 'invalid', { code: Code.InvalidArgument }))
+    await settle()
+
+    expect(workerMetaSync.speculativeAgentTitle('worker-1', 'a1')).toBe('Second')
+    expect(d.patch).toHaveBeenLastCalledWith('a1', { title: 'Second' })
+
+    secondRpc.resolve({ title: 'Second' })
+    await settle()
+    expect(mockRenameAgent).toHaveBeenNthCalledWith(2, 'worker-1', {
+      agentId: 'a1',
+      title: 'Second',
+      clientId: laneClientId('worker-meta'),
+      clientSeq: 2n,
+    })
+  })
+
+  it('suppresses stale Option 1b echoes until ackedClientSeq catches up (zero echo flicker)', async () => {
+    workerMetaSync.applyAuthoritative('worker-1', {
+      agentTitle: { agentId: 'a1', title: 'Old Title' },
+    }, 0n)
+    const rpc = deferred<{ title: string }>()
+    mockRenameAgent.mockReturnValueOnce(rpc.promise)
+
+    const tab = agentTab({ title: 'Old Title' })
+    const d = deps(tab)
+    renameTab(d, tab, 'New Title')
+
+    // Stale push arrives before ackedClientSeq catches up: speculative stays 'New Title'.
+    const whileInFlight = workerMetaSync.applyAuthoritative('worker-1', {
+      agentTitle: { agentId: 'a1', title: 'Old Title' },
+    }, 0n)
+    expect(whileInFlight.agentTitles.a1).toBe('New Title')
+
+    // RPC resolves, still awaiting stream ack: stale echo with ackedClientSeq=0 still suppressed.
+    rpc.resolve({ title: 'New Title' })
+    await settle()
+    const whileAwaitingAck = workerMetaSync.applyAuthoritative('worker-1', {
+      agentTitle: { agentId: 'a1', title: 'Old Title' },
+    }, 0n)
+    expect(whileAwaitingAck.agentTitles.a1).toBe('New Title')
+
+    // Stream delivers authoritative update with ackedClientSeq=1: pending entry clears cleanly.
+    const afterAck = workerMetaSync.applyAuthoritative('worker-1', {
+      agentTitle: { agentId: 'a1', title: 'New Title' },
+    }, 1n)
+    expect(afterAck.agentTitles.a1).toBe('New Title')
+    expect(workerMetaSync.engineFor('worker-1').pendingCount()).toBe(0)
+  })
+
+  it('does not roll back or warn when the active storage account changes before failure settles', async () => {
+    setStorageAccountForTests('acct-1')
+    const rpc = deferred<{ title: string }>()
+    mockRenameAgent.mockReturnValueOnce(rpc.promise)
+    const tab = agentTab({ title: 'Old' })
+    const d = deps(tab)
+
+    renameTab(d, tab, 'New')
+    expect(d.patch).toHaveBeenCalledTimes(1)
+
+    setStorageAccountForTests('acct-2')
+    rpc.reject(new Error('offline'))
+    await settle()
+
+    expect(d.patch).toHaveBeenCalledTimes(1)
+    expect(mockShowWarnToast).not.toHaveBeenCalled()
   })
 })

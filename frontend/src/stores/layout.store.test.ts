@@ -1,8 +1,7 @@
 import type { GridNode, LayoutNodeLocal, LeafNode, SplitNode, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { BatchRejectionSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { LayoutCommandRejectedSchema, LayoutCommandRejectionReason } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
   buildTilePredicateMap,
   createLayoutStore,
@@ -12,7 +11,7 @@ import {
   MAX_DEPTH,
   sameLayoutNode,
 } from '~/stores/layout.store'
-import { withTestBridge } from '~/test-support/crdtBridge'
+import { withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { projectionMemo } from '~/test-support/tabStores'
 import { createDraftTabStore } from './draftTabs.store'
 
@@ -22,7 +21,7 @@ import { createDraftTabStore } from './draftTabs.store'
 // `addSiblingInSameDirectionSplit`, `applyGridRatios`, `applySplitRatios`,
 // `planCloseTile`, etc.) were deleted as part of the projection-driven
 // CRDT migration; their tests went with them. Behavioural coverage of the
-// new store lives in `src/stores/layout.store.crdt.test.ts`.
+// new store lives in `src/stores/layout.store.layout.test.ts`.
 
 // --- Helpers ---
 
@@ -402,7 +401,8 @@ describe('sameLayoutNode', () => {
 })
 
 describe('local draft layout', () => {
-  it('restores a draft on its original leaf when the Hub rejects a split', () => withTestBridge(async ({ workspaceId, rootTileId }) => {
+  it('restores a draft on its original leaf when the Hub rejects a split', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId, rootTileId } = harness
     const drafts = createDraftTabStore()
     const layout = createLayoutStore({
       getWorkspaceId: () => workspaceId,
@@ -410,18 +410,21 @@ describe('local draft layout', () => {
       drafts,
     })
     const draft = drafts.openDraft({ workspaceId, tileId: rootTileId })
-    const bridge = getCRDTBridge()!
-    bridge.commit = async () => ({
+    harness.onCommit = async () => ({
       kind: 'rejected',
-      rejection: create(BatchRejectionSchema),
+      reason: create(LayoutCommandRejectedSchema, {
+        reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE,
+      }),
     })
     layout.splitTile(rootTileId, 'vertical')
     expect(draft.tileId).not.toBe(rootTileId)
     await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
     expect(drafts.selected(rootTileId)?.id).toBe(draft.id)
   }))
 
-  it('maps to child A and cell zero without emitting a draft operation', () => withTestBridge(({ workspaceId, rootTileId, pending }) => {
+  it('maps to child A and cell zero without emitting a draft operation', () => withTestLayoutBridge(({ workspaceId, rootTileId, submittedCommands }) => {
     const drafts = createDraftTabStore()
     const layout = createLayoutStore({
       getWorkspaceId: () => workspaceId,
@@ -435,7 +438,7 @@ describe('local draft layout', () => {
     expect(draft.tileId).not.toBe(second)
     const grid = layout.makeGrid(draft.tileId, 2, 2)
     expect(draft.tileId).toBe(grid.cellTileIds[0])
-    expect(pending.state.pendingBatches).toHaveLength(2)
-    expect(pending.state.pendingBatches.flatMap(b => b.ops).every(op => op.body.case === 'setNodeRegister')).toBe(true)
+    expect(submittedCommands).toHaveLength(2)
+    expect(submittedCommands.map(c => c.kind.case)).toEqual(['splitTile', 'makeGrid'])
   }))
 })

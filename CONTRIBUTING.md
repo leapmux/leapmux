@@ -200,8 +200,8 @@ leapmux daemon worker start
 
 ### Protocols & Cryptography
 
-- **Frontend↔Hub:** ConnectRPC.
-- **Frontend↔Worker:** Signed hybrid `Noise_NK` handshake over an end-to-end encrypted WebSocket relayed by the Hub. The Hub routes traffic and cannot read Frontend↔Worker content.
+- **Frontend↔Hub:** ConnectRPC (`LayoutService`, `WorkspaceService`, `SectionService`, `UserService`, `WorkerManagementService`) and `/ws/userevents` (`UserSyncBootstrap` / `UserSyncDelta` backed by normalized Hub SQL layout tables).
+- **Frontend↔Worker:** Signed hybrid `Noise_NK` handshake over an end-to-end encrypted WebSocket relayed by the Hub. The Hub routes traffic and cannot read Frontend↔Worker content. Worker private state (tab titles, attention, controls, git status, notifications) flows over `WatchWorkerPrivateEvents`, while `WatchEvents` carries full content streams.
 - **Worker↔Hub:** ConnectRPC for registration and one WebSocket for the Worker stream.
 
 The Worker's `--encryption-mode` defaults to `post-quantum`, the only supported mode:
@@ -952,7 +952,7 @@ Every issue and pull request should carry at least one **kind** label and one or
   - `area:files-git` — file viewer/browser, diff rendering, Git operations, and worktrees
   - `area:shell` — workspace shell, sidebar, tabs, tiles, shortcuts, and frontend persistence
   - `area:worker` — Worker daemon, supervisor, SSH hosts, tunnels, and Worker diagnostics
-  - `area:hub` — Hub server, CRDT sync, database stores, channels, relay, and E2EE
+  - `area:hub` — Hub server, SQL state sync, database stores, channels, relay, and E2EE
   - `area:desktop` — Tauri desktop app, Solo mode, local Worker, and installers
   - `area:cli` — Control CLI (`leapmux`), MCP server, shell completion, and headless workflows
   - `area:devtools-skills` — built-in Agent Skills, Developer tools setup/repair UI, and onboarding

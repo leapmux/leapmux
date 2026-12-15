@@ -24,10 +24,8 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/id"
-	"github.com/leapmux/leapmux/internal/util/lexorank"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/repopaths"
@@ -218,7 +216,7 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 	}
 	var (
 		wsResp leapmuxv1.GetWorkspaceResponse
-		cc     *crdtCall
+		lc     *layoutCall
 	)
 	g, gctx := errgroup.WithContext(s.ctx)
 	g.Go(func() error {
@@ -228,13 +226,13 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 		gs := *s
 		gs.ctx = gctx
 		var cerr error
-		cc, cerr = gs.openCRDT(wsID)
+		lc, cerr = gs.openLayout(wsID)
 		return cerr
 	})
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
-	lt := buildLayoutTreeForWorkspace(cc.bs.State, wsID)
+	lt := buildLayoutTreeForWorkspace(lc.bs.State, wsID)
 
 	// Assign stable human-readable tile_ref labels ("t1", "t2", ...) in traversal order.
 	tileRefByID := map[string]string{}
@@ -275,38 +273,35 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 	}
 
 	for _, fw := range lt.FloatingWindows {
-		rec := cc.bs.State.GetFloatingWindows()[fw.ID]
-		var opacity *float64
-		if rec.GetOpacity() != nil {
-			v := rec.GetOpacity().GetValue()
-			opacity = &v
-		}
+		rec := lc.bs.State.FloatingWindows[fw.ID]
+		v := rec.GetOpacity()
+		opacity := &v
 		tmpl.FloatingWindows = append(tmpl.FloatingWindows, templateFloatingWindow{
-			X:       rec.GetX().GetValue(),
-			Y:       rec.GetY().GetValue(),
-			Width:   rec.GetWidth().GetValue(),
-			Height:  rec.GetHeight().GetValue(),
+			X:       rec.GetX(),
+			Y:       rec.GetY(),
+			Width:   rec.GetWidth(),
+			Height:  rec.GetHeight(),
 			Opacity: opacity,
 			Tree:    convertNode(fw.Tree),
 		})
 	}
 
-	// Build the workspace tab list directly from the CRDT snapshot (sorted by
+	// Build the workspace tab list directly from the layout snapshot (sorted by
 	// TabID) and hydrate agents, terminals, and file payloads in one Worker pass.
 	var wsTabs []*leapmuxv1.WorkspaceTab
-	for _, t := range cc.bs.State.GetTabs() {
-		if t == nil || !crdt.HLCIsZero(t.GetTombstoneAt()) {
+	for _, t := range lc.bs.State.Tabs {
+		if t == nil {
 			continue
 		}
-		tileID := t.GetTileId().GetValue()
+		tileID := t.GetTileId()
 		if tileID == "" || tileRefByID[tileID] == "" {
 			continue
 		}
 		wsTabs = append(wsTabs, &leapmuxv1.WorkspaceTab{
-			Tab:         &leapmuxv1.TabIdent{TabId: t.GetTabId(), TabType: t.GetTabType()},
+			Tab:         t.GetTab(),
 			WorkspaceId: wsID,
 			TileId:      tileID,
-			WorkerId:    t.GetWorkerId().GetValue(),
+			WorkerId:    t.GetWorkerId(),
 		})
 	}
 	slices.SortFunc(wsTabs, func(a, b *leapmuxv1.WorkspaceTab) int {
@@ -317,10 +312,10 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 	// Emit tabs ordered by numeric leaf traversal order then LexoRank position.
 	for _, tid := range tileOrder {
 		for _, ltTab := range lt.TabsByTile[tid] {
-			rec := cc.bs.State.GetTabs()[ltTab.ID]
+			rec := lc.bs.State.Tabs[ltTab.ID]
 			workerID := ""
 			if rec != nil {
-				workerID = rec.GetWorkerId().GetValue()
+				workerID = rec.GetWorkerId()
 			}
 			det := details[ltTab.ID]
 			tabDef := templateTab{
@@ -367,13 +362,13 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 					return nil, cli.Newf(cli.CodeUnavailable, "file tab %s has no readable path on its worker; cannot export a valid template", cli.ShortID(ltTab.ID))
 				}
 				if rec != nil {
-					if dm := leapmuxv1.TabDisplayMode(rec.GetDisplayMode().GetValue()); dm != leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED {
+					if dm := rec.GetDisplayMode(); dm != leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED {
 						tabDef.DisplayMode = enumToken(dm)
 					}
-					if vm := leapmuxv1.TabFileViewMode(rec.GetFileViewMode().GetValue()); vm != leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED {
+					if vm := rec.GetFileViewMode(); vm != leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED {
 						tabDef.ViewMode = enumToken(vm)
 					}
-					if db := rec.GetFileDiffBase().GetValue(); db != "" {
+					if db := rec.GetFileDiffBase(); db != "" {
 						tabDef.DiffBase = db
 					}
 				}
@@ -633,32 +628,6 @@ func parseWorkspaceTemplate(data []byte) (*workspaceTemplate, error) {
 	return &tmpl, nil
 }
 
-// postOrderLiveSubtree lists every live node in rootID's subtree leaves-first,
-// using a precomputed LiveChildrenByParent map to avoid repeated scans.
-func postOrderLiveSubtree(state *leapmuxv1.UserMaterialized, children map[string][]string, rootID string) []string {
-	var out []string
-	visited := map[string]bool{}
-	var walk func(nodeID string)
-	walk = func(nodeID string) {
-		if nodeID == "" || visited[nodeID] {
-			return
-		}
-		rec := state.GetNodes()[nodeID]
-		if rec == nil || !crdt.HLCIsZero(rec.GetTombstoneAt()) {
-			return
-		}
-		visited[nodeID] = true
-		kids := slices.Clone(children[nodeID])
-		slices.Sort(kids)
-		for _, childID := range kids {
-			walk(childID)
-		}
-		out = append(out, nodeID)
-	}
-	walk(rootID)
-	return out
-}
-
 // workspaceApplyPartialError wraps a tab-opening failure after the layout was
 // committed while preserving the cause's CLI code, hints, candidates, retry
 // receipt, and custom exit code.
@@ -890,83 +859,12 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 		created = true
 	}
 
-	cc, err := s.openCRDT(wsID)
+	lc, err := s.openLayout(wsID)
 	if err != nil {
 		return nil, err
 	}
 
-	tileMap, firstLeaf, err := submitLayoutRewriteWithRetry(cc, wsID, tmpl.parsedTree, func(bs *CRDTBootstrap, firstLeaf string, tileMap map[string]string) []*leapmuxv1.CrdtOp {
-		var ops []*leapmuxv1.CrdtOp
-		children := crdt.LiveChildrenByParent(bs.State)
-
-		// Replace existing floating windows on --workspace <existing> so
-		// applying twice does not duplicate them.
-		var existingWinIDs []string
-		for winID, fw := range bs.State.GetFloatingWindows() {
-			if fw == nil || !crdt.HLCIsZero(fw.GetTombstoneAt()) || fw.GetWorkspaceId().GetValue() != wsID {
-				continue
-			}
-			existingWinIDs = append(existingWinIDs, winID)
-		}
-		slices.Sort(existingWinIDs)
-
-		tombstonedFWNodes := map[string]bool{}
-		for _, winID := range existingWinIDs {
-			fw := bs.State.GetFloatingWindows()[winID]
-			if fwRoot := fw.GetRootNodeId(); fwRoot != "" {
-				for _, nid := range postOrderLiveSubtree(bs.State, children, fwRoot) {
-					tombstonedFWNodes[nid] = true
-					ops = append(ops, opTombstoneNode(bs, nid))
-				}
-			}
-			ops = append(ops, opTombstoneWindow(bs, winID))
-		}
-		if len(tombstonedFWNodes) > 0 {
-			var migratedTabs []*leapmuxv1.TabRecord
-			for _, t := range bs.State.GetTabs() {
-				if t == nil || !crdt.HLCIsZero(t.GetTombstoneAt()) {
-					continue
-				}
-				if tombstonedFWNodes[t.GetTileId().GetValue()] {
-					migratedTabs = append(migratedTabs, t)
-				}
-			}
-			slices.SortFunc(migratedTabs, func(a, b *leapmuxv1.TabRecord) int {
-				return strings.Compare(a.GetTabId(), b.GetTabId())
-			})
-			for _, t := range migratedTabs {
-				ops = append(ops, opSetTabTileID(bs, t.GetTabType(), t.GetTabId(), firstLeaf))
-			}
-		}
-
-		for _, fw := range tmpl.FloatingWindows {
-			winID := id.Generate()
-			fwRootID := id.Generate()
-			fwTree := fw.parsedTree
-			ops = appendNodeShapeOps(ops, bs, fwRootID, fwTree)
-			if fwTree.isLeaf() {
-				if fwTree.TileRef != "" {
-					tileMap[fwTree.TileRef] = fwRootID
-				}
-			} else {
-				rank := lexorank.First()
-				grid := fwTree.parsedKind() == leapmuxv1.NodeKind_NODE_KIND_GRID
-				for index, child := range fwTree.Children {
-					pos := rank
-					if grid {
-						cols := int(fwTree.Cols)
-						pos = crdt.GridCellPosition(index/cols, index%cols)
-					} else {
-						rank = lexorank.After(rank)
-					}
-					subOps, _ := synthesizeSubtree(bs, child, fwRootID, pos, tileMap)
-					ops = append(ops, subOps...)
-				}
-			}
-			ops = appendCreateFloatingWindowOps(ops, bs, winID, wsID, fwRootID, fw.X, fw.Y, fw.Width, fw.Height, fw.effectiveOpacity())
-		}
-		return ops
-	})
+	tileMap, firstLeaf, err := submitLayoutRewriteWithRetry(lc, wsID, tmpl.parsedTree, tmpl.FloatingWindows)
 	if err != nil {
 		return nil, err
 	}

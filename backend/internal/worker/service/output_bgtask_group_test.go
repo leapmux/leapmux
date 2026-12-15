@@ -74,7 +74,7 @@ func watchGroupBroadcasts(svc *Service, rootID string) *groupBroadcasts {
 			broadcasts.last = changed.GetTasks()
 		},
 	}
-	registerAgentWatch(svc, writer.channelID, rootID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, rootID, writer)
 	return broadcasts
 }
 

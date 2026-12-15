@@ -15,9 +15,11 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
-vi.mock('~/lib/crdt/bridge', () => ({
-  getCRDTBridge: () => ({
+vi.mock('~/lib/layout', () => ({
+  getLayoutBridge: () => ({
     workspaceId: () => 'workspace',
+    latestSeqForTile: () => 0,
+    flushThrough: vi.fn(),
   }),
 }))
 

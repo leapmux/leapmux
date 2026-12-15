@@ -96,6 +96,8 @@ export interface WorkerSection {
    * number of calls during it share one trailing fetch after it.
    */
   refetchWorkers: () => Promise<void>
+  /** Adopts a Hub-pushed WorkersDelta directly without a ListWorkers round-trip. */
+  applyWorkersDelta: (nextWorkers: readonly Worker[]) => void
   registry: WorkerRegistry
   workerInfoFn: typeof workerInfoStore.workerInfo
   tunnelStore: ReturnType<typeof createTunnelStore>
@@ -189,26 +191,41 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     }
   }
 
+  let workersApplySeq = 0
+
+  function adoptWorkers(nextWorkers: readonly Worker[]): void {
+    const stable = workerIdentity.stabilize(nextWorkers)
+    untrack(() => acceptPresence(stable))
+    workerInfoStore.pruneNames(new Set(stable.map(w => w.id)))
+    setWorkersError(null)
+    setWorkersLoaded(true)
+    for (const w of stable) {
+      if (w.online)
+        workerInfoStore.fetchWorkerInfo(w.id)
+    }
+  }
+
+  function applyWorkersDelta(nextWorkers: readonly Worker[]): void {
+    const scope = untrack(opts.workerTrustScope)
+    if (!scope.userId || !isScopeLive(scope))
+      return
+    ++workersApplySeq
+    adoptWorkers(nextWorkers)
+  }
+
   async function fetchWorkers(capturedScope: WorkerTrustScope): Promise<string | null> {
     if (!capturedScope.userId || !isScopeLive(capturedScope))
       return null
+    const seq = ++workersApplySeq
     try {
       const fetched = await listAllWorkers(capturedScope.signal)
-      if (!isScopeLive(capturedScope))
+      if (!isScopeLive(capturedScope) || seq !== workersApplySeq)
         return null
-      const stable = workerIdentity.stabilize(fetched)
-      untrack(() => acceptPresence(stable))
-      workerInfoStore.pruneNames(new Set(stable.map(w => w.id)))
-      setWorkersError(null)
-      setWorkersLoaded(true)
-      for (const w of stable) {
-        if (w.online)
-          workerInfoStore.fetchWorkerInfo(w.id)
-      }
+      adoptWorkers(fetched)
       return null
     }
     catch (err) {
-      if (!isScopeLive(capturedScope))
+      if (!isScopeLive(capturedScope) || seq !== workersApplySeq)
         return null
       // Keep the last successful list and its presence history.
       const message = formatErrorMessage(err, 'Failed to load workers')
@@ -758,6 +775,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     sshHosts: sshHostsStore.hosts,
     sshGatewayWorkers,
     refetchWorkers,
+    applyWorkersDelta,
     registry,
     workerInfoFn: workerInfoStore.workerInfo,
     tunnelStore,

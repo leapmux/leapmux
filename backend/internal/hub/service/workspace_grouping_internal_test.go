@@ -14,7 +14,7 @@ func TestGroupWorkspaceCleanupTabs_GroupsInStableOrderAndSkipsVirtualTranscripts
 	t.Parallel()
 
 	// Interleave w1's rows to verify that grouping uses Worker ID.
-	grouped := groupWorkspaceCleanupTabs([]store.OwnedTabRef{
+	grouped := groupWorkspaceCleanupTabs([]store.LayoutTab{
 		{WorkerID: "w1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "a-1"},
 		{WorkerID: "w2", TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: "f-2"},
 		{WorkerID: "w1", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: "t-1"},
@@ -44,7 +44,7 @@ func TestGroupWorkspaceCleanupTabs_GroupsInStableOrderAndSkipsVirtualTranscripts
 func TestGroupWorkspaceCleanupTabs_DropsTabsWithNoWorker(t *testing.T) {
 	t.Parallel()
 
-	grouped := groupWorkspaceCleanupTabs([]store.OwnedTabRef{
+	grouped := groupWorkspaceCleanupTabs([]store.LayoutTab{
 		{WorkerID: "", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "a-orphan"},
 		{WorkerID: "w1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "a-1"},
 	})
@@ -60,5 +60,5 @@ func TestGroupWorkspaceCleanupTabs_EmptyInputYieldsNoGroups(t *testing.T) {
 	t.Parallel()
 
 	assert.Empty(t, groupWorkspaceCleanupTabs(nil))
-	assert.Empty(t, groupWorkspaceCleanupTabs([]store.OwnedTabRef{}))
+	assert.Empty(t, groupWorkspaceCleanupTabs([]store.LayoutTab{}))
 }

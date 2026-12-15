@@ -213,25 +213,45 @@ func (s *Suite) testTimeFloor(t *testing.T) {
 		assertStoredInstant(t, "pending_email_expires_at", expiresAt, *got.PendingEmailExpiresAt)
 	})
 
-	t.Run("user recent batch id insert floors bound expiry", func(t *testing.T) {
+	t.Run("command receipt insert floors bound expiry", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "floor-user")
+		uid := userid.MustNew(user.ID)
 
 		expiresAt := floorProbe(floorProbeBase(), 0)
-		require.NoError(t, st.UserRecentBatchIDs().Insert(ctx, store.InsertUserRecentBatchIDParams{
-			UserID:              userid.MustNew(user.ID),
-			BatchID:             "floor-batch",
-			BodyHash:            []byte("hash"),
-			PrincipalID:         user.ID,
-			CanonicalPhysicalMs: 1,
-			CanonicalLogical:    0,
-			OpCount:             1,
-			Epoch:               1,
-			ExpiresAt:           expiresAt,
+		require.NoError(t, st.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
+			UserID:          uid,
+			IdempotencyKey:  "floor-cmd",
+			PrincipalID:     user.ID,
+			RequestHash:     FixtureSecretHash("floor-cmd"),
+			ResponsePayload: []byte("floor-resp"),
+			ExpiresAt:       expiresAt,
 		}))
 
-		row, err := st.UserRecentBatchIDs().Get(ctx, userid.MustNew(user.ID), "floor-batch")
+		row, err := st.CommandReceipts().GetCommandReceipt(ctx, uid, "floor-cmd")
 		require.NoError(t, err)
 		assertStoredInstant(t, "expires_at", expiresAt, row.ExpiresAt)
+	})
+
+	t.Run("checkout pin upsert floors bound created_at", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "floor-pin-user")
+		uid := userid.MustNew(user.ID)
+		wsID := SeedWorkspace(t, st, user.ID, "floor-ws")
+		worker := SeedWorker(t, st, user.ID)
+
+		createdAt := floorProbe(floorProbeBase(), 0)
+		require.NoError(t, st.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{
+			UserID:      uid,
+			WorkspaceID: wsID,
+			PinID:       "floor-pin",
+			WorkerID:    worker.ID,
+			CreatedAt:   createdAt,
+		}))
+
+		pins, err := st.Layout().ListCheckoutPinsByWorkspace(ctx, uid, wsID)
+		require.NoError(t, err)
+		require.Len(t, pins, 1)
+		assertStoredInstant(t, "created_at", createdAt, pins[0].CreatedAt)
 	})
 }

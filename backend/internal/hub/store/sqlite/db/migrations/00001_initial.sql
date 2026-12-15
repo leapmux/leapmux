@@ -86,6 +86,20 @@ CREATE INDEX IF NOT EXISTS idx_users_pending_recovery_token ON users(pending_rec
 -- GetFirstAdmin's `is_admin = 1` term and the index goes unused.
 CREATE INDEX idx_users_is_admin ON users(created_at) WHERE is_admin = 1 AND deleted_at IS NULL;
 
+CREATE TABLE user_sync_heads (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    rev     BIGINT NOT NULL DEFAULT 0 CHECK (rev >= 0)
+);
+
+CREATE TABLE user_client_acks (
+    user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id       TEXT NOT NULL CHECK (client_id <> ''),
+    last_client_seq BIGINT NOT NULL DEFAULT 0 CHECK (last_client_seq >= 0),
+    updated_at      DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (user_id, client_id)
+);
+CREATE INDEX idx_user_client_acks_updated_at ON user_client_acks(updated_at);
+
 -- Auth sessions
 CREATE TABLE user_sessions (
     id              TEXT PRIMARY KEY,
@@ -269,6 +283,7 @@ CREATE TABLE workspaces (
     id            TEXT PRIMARY KEY,
     owner_user_id TEXT NOT NULL REFERENCES users(id),
     title         BLOB NOT NULL,
+    root_node_id  TEXT NOT NULL CHECK (root_node_id <> ''),
     created_at    DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     deleted_at    DATETIME,
     -- The parent key of the composite foreign keys that tie a placement and a
@@ -333,32 +348,107 @@ CREATE INDEX idx_workspace_section_items_section ON workspace_section_items(sect
 -- (physical_ms, logical) with op_count ops, so the last op's
 -- logical = logical + op_count - 1.
 --
--- The table stores no HLC client id: one clock (crdt.CanonicalClockID) stamps
--- every canonical HLC of a user, so (physical_ms, logical) is unique within a
--- user, and the reader rebuilds each HLC's client id from that constant.
---
--- Compaction periodically drops rows whose batch's last canonical HLC <=
--- op_retention_watermark, which lags compaction_watermark by OpRetentionTTL;
--- each batch's dedup row is written to user_recent_batch_ids at commit, so a
--- retry stays idempotent for DedupTTL after compaction deletes the journal
--- row.
-CREATE TABLE user_op_batches (
-    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    physical_ms   BIGINT NOT NULL,                  -- first op's canonical_hlc.physical (= last op's; ops in a batch share physical_ms)
-    logical       BIGINT NOT NULL,                  -- first op's canonical_hlc.logical
-    batch_id      TEXT NOT NULL,                    -- client-minted; the dedup key lives in user_recent_batch_ids
-    batch_payload BLOB NOT NULL,                    -- proto-marshalled OpBatch (ops carry per-op canonical_hlc)
-    transitions_payload BLOB NOT NULL,              -- proto-marshalled BatchTransitions (per-entity {pre,post} workspace; resume replays them as visibility-transition frames)
-    op_count      INTEGER NOT NULL CHECK (op_count > 0),
-    PRIMARY KEY (user_id, physical_ms, logical)
+-- Normalized Layout and Command Idempotency
+CREATE TABLE user_command_receipts (
+    user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    idempotency_key  TEXT NOT NULL CHECK (idempotency_key <> ''),
+    principal_id     TEXT NOT NULL CHECK (principal_id <> ''),
+    request_hash     BLOB NOT NULL CHECK (length(request_hash) = 32),
+    -- Encrypted serialized LayoutCommandResult (44-byte XChaCha20-Poly1305 overhead).
+    response_payload BLOB NOT NULL CHECK (length(response_payload) > 44),
+    expires_at       DATETIME NOT NULL,
+    PRIMARY KEY (user_id, idempotency_key)
 );
--- Backs DeleteUserOpBatchesBeforePhysical, the cross-user retention sweep.
--- The PK leads with user_id, which that query does not bind, so without this
--- the hourly sweep full-scans every user's rows -- including the final pass
--- that exists only to prove nothing is left to delete.
-CREATE INDEX idx_user_op_batches_physical_ms ON user_op_batches(physical_ms);
+CREATE INDEX idx_user_command_receipts_expires_at ON user_command_receipts(expires_at);
 
--- The layout journal retains facts independently of CRDT compaction.
+CREATE TABLE layout_nodes (
+    user_id         TEXT NOT NULL,
+    node_id         TEXT NOT NULL CHECK (node_id <> ''),
+    workspace_id    TEXT NOT NULL CHECK (workspace_id <> ''),
+    -- NodeKind ordinal: 1=LEAF, 2=SPLIT, 3=GRID.
+    kind            INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 3),
+    parent_id       TEXT NOT NULL DEFAULT '',
+    position        TEXT NOT NULL DEFAULT '',
+    -- SplitDirection ordinal (SPLIT only): 1=HORIZONTAL, 2=VERTICAL.
+    direction       INTEGER CHECK (direction IS NULL OR typeof(direction) = 'integer') CHECK (direction BETWEEN 1 AND 2),
+    ratios_json     TEXT CHECK (ratios_json IS NULL OR json_valid(ratios_json)),
+    grid_rows       INTEGER CHECK (grid_rows IS NULL OR (typeof(grid_rows) = 'integer' AND grid_rows BETWEEN 1 AND 20)),
+    grid_cols       INTEGER CHECK (grid_cols IS NULL OR (typeof(grid_cols) = 'integer' AND grid_cols BETWEEN 1 AND 20)),
+    row_ratios_json TEXT CHECK (row_ratios_json IS NULL OR json_valid(row_ratios_json)),
+    col_ratios_json TEXT CHECK (col_ratios_json IS NULL OR json_valid(col_ratios_json)),
+    PRIMARY KEY (user_id, node_id),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_layout_nodes_workspace ON layout_nodes(user_id, workspace_id);
+
+CREATE TABLE layout_floating_windows (
+    user_id      TEXT NOT NULL,
+    window_id    TEXT NOT NULL CHECK (window_id <> ''),
+    workspace_id TEXT NOT NULL CHECK (workspace_id <> ''),
+    root_node_id TEXT NOT NULL CHECK (root_node_id <> ''),
+    x            REAL NOT NULL,
+    y            REAL NOT NULL,
+    width        REAL NOT NULL CHECK (width > 0.0),
+    height       REAL NOT NULL CHECK (height > 0.0),
+    opacity      REAL NOT NULL CHECK (opacity >= 0.0 AND opacity <= 1.0),
+    PRIMARY KEY (user_id, window_id),
+    UNIQUE (user_id, root_node_id),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id, root_node_id) REFERENCES layout_nodes(user_id, node_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_layout_floating_windows_workspace ON layout_floating_windows(user_id, workspace_id);
+
+CREATE TABLE layout_tabs (
+    user_id            TEXT NOT NULL,
+    tab_id             TEXT NOT NULL CHECK (tab_id <> ''),
+    workspace_id       TEXT NOT NULL CHECK (workspace_id <> ''),
+    tile_id            TEXT NOT NULL CHECK (tile_id <> ''),
+    -- TabType ordinal (1..7).
+    tab_type           INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 7),
+    worker_id          TEXT NOT NULL DEFAULT '',
+    position           TEXT NOT NULL,
+    parent_tab_id      TEXT NOT NULL DEFAULT '',
+    parent_rev         BIGINT NOT NULL DEFAULT 0 CHECK (parent_rev >= 0),
+    -- Internal Hub sync rev stamped on every insert/update for Worker inventory admission checks.
+    updated_rev        BIGINT NOT NULL DEFAULT 0 CHECK (updated_rev >= 0),
+    -- TabDisplayMode ordinal (1..3, FILE only).
+    display_mode       INTEGER CHECK (display_mode IS NULL OR typeof(display_mode) = 'integer') CHECK (display_mode BETWEEN 1 AND 3),
+    -- TabFileViewMode ordinal (1..5, FILE only).
+    file_view_mode     INTEGER CHECK (file_view_mode IS NULL OR typeof(file_view_mode) = 'integer') CHECK (file_view_mode BETWEEN 1 AND 5),
+    -- Arbitrary git diff-base ref or preset string (FILE only).
+    file_diff_base     TEXT,
+    -- TabArtifactViewMode ordinal (1..4, ARTIFACT only).
+    artifact_view_mode INTEGER CHECK (artifact_view_mode IS NULL OR typeof(artifact_view_mode) = 'integer') CHECK (artifact_view_mode BETWEEN 1 AND 4),
+    PRIMARY KEY (user_id, tab_id),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id, tile_id) REFERENCES layout_nodes(user_id, node_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_layout_tabs_worker ON layout_tabs(user_id, worker_id);
+CREATE INDEX idx_layout_tabs_workspace ON layout_tabs(workspace_id, user_id);
+CREATE INDEX idx_layout_tabs_tile ON layout_tabs(user_id, workspace_id, tile_id);
+
+CREATE TABLE native_agent_tab_lineages (
+    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    tab_id        TEXT NOT NULL CHECK (tab_id <> ''),
+    worker_id     TEXT NOT NULL CHECK (worker_id <> ''),
+    root_agent_id TEXT NOT NULL CHECK (root_agent_id <> ''),
+    PRIMARY KEY (user_id, tab_id)
+);
+CREATE INDEX idx_native_agent_tab_lineages_root
+    ON native_agent_tab_lineages(user_id, worker_id, root_agent_id);
+
+CREATE TABLE workspace_checkout_pins (
+    user_id      TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    pin_id       TEXT NOT NULL CHECK (pin_id <> ''),
+    worker_id    TEXT NOT NULL CHECK (worker_id <> ''),
+    created_at   DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (user_id, workspace_id, pin_id),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_workspace_checkout_pins_worker ON workspace_checkout_pins(user_id, worker_id);
+
+-- Layout journal
 CREATE TABLE layout_event_heads (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     journal_id TEXT NOT NULL CHECK (journal_id <> ''),
@@ -386,106 +476,6 @@ CREATE TABLE layout_workspace_ends (
     final_sequence BIGINT NOT NULL CHECK (final_sequence > 0),
     PRIMARY KEY (user_id, workspace_id)
 );
-
--- One materialized UserCrdtState blob per user. Only the compaction pass
--- rewrites this row: when the compaction watermark advances, when the epoch
--- rotates, and on the first persist of an epoch start that Bootstrap stamped.
--- Per-batch commits update only user_op_batches + the tab index to keep the
--- hot path off the multi-MB blob. The epoch (current_epoch, epoch_started_at)
--- lives in the blob, which LoadState reads; no column copies it.
-CREATE TABLE user_state (
-    user_id          TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    state_payload    BLOB NOT NULL,
-    -- state_payload.compaction_watermark.physical, projected out of the blob so
-    -- SQL can filter on it. One-way derived, exactly like user_op_batches'
-    -- physical_ms/logical over batch_payload: written from the same struct in
-    -- the same statement and rebuildable from the payload alone.
-    --
-    -- It is the only safe upper limit on op-batch deletion. Bootstrap rebuilds
-    -- a user as state_payload + every batch ABOVE this watermark, so a batch at
-    -- or below it is absorbed and a batch above it is the sole surviving copy
-    -- of those ops. The cross-user retention sweep joins on it for that reason.
-    compaction_physical_ms BIGINT NOT NULL DEFAULT 0
-);
-
--- The derived tab index: one row per live (non-tombstoned) tab of the user.
--- Owned reads see every row; worker reconciliation reads them so a tab that
--- projection keeps out of the layout does not make the worker delete a
--- still-live agent, terminal or file tab. `rendered` marks the subset whose
--- tile is a live leaf reachable from a registered root, which ListTabs and
--- LocateTab read. The composite foreign key ties a row to a
--- workspace its own user owns, and through workspaces.owner_user_id to
--- users(id).
-CREATE TABLE workspace_tab_owned (
-    user_id      TEXT NOT NULL,
-    workspace_id TEXT NOT NULL,
-    -- A TabType ordinal.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 7),
-    tab_id       TEXT NOT NULL,
-    worker_id    TEXT NOT NULL,
-    tile_id      TEXT NOT NULL,
-    position     TEXT NOT NULL,
-    parent_tab_id TEXT NOT NULL DEFAULT '',
-    native_root_agent_id TEXT NOT NULL,
-    -- No DEFAULT: SQL that omits it fails instead of storing "not rendered".
-    rendered     BOOLEAN NOT NULL,
-    PRIMARY KEY (user_id, tab_id),
-    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
-);
--- (user_id, worker_id), not worker_id alone: ListOwnedTabsByWorker binds both,
--- so a single-column index could only seek worker_id and then re-filter every
--- match by owner.
-CREATE INDEX idx_workspace_tab_owned_worker    ON workspace_tab_owned(user_id, worker_id);
--- Leads with (workspace_id, user_id), the composite foreign key's columns, so
--- it serves both the workspace delete cascade and the per-workspace readers.
-CREATE INDEX idx_workspace_tab_owned_workspace ON workspace_tab_owned(workspace_id, user_id);
--- No tab_id-only index: LocateAccessibleRenderedTab binds user_id as well, so
--- PRIMARY KEY (user_id, tab_id) serves it as a point lookup. A standalone
--- tab_id index would be write amplification with no reader.
-
--- Recently-committed batch_ids retained for ~14 days (one full epoch
--- window) so retries are idempotent without scanning the journal. The
--- signed-epoch check covers retries older than this window. The canonical
--- HLC tuple is the batch's first op; combined with op_count and
--- crdt.CanonicalClockID it lets the manager reconstruct every
--- CommittedOp.canonical_hlc for retries byte-for-byte.
-CREATE TABLE user_recent_batch_ids (
-    user_id               TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    batch_id              TEXT NOT NULL,
-    body_hash             BLOB NOT NULL,
-    principal_id          TEXT NOT NULL,
-    canonical_physical_ms BIGINT NOT NULL,
-    canonical_logical     BIGINT NOT NULL,
-    op_count              INTEGER NOT NULL CHECK (op_count > 0),
-    epoch                 BIGINT NOT NULL,
-    closed_artifact_placements BLOB, -- canonical close placements for exact batch replay
-    expires_at            DATETIME NOT NULL,
-    PRIMARY KEY (user_id, batch_id)
-);
--- Cleanup seeks this owner's epochs below the accepted window before checking
--- expiry, so every tick skips the identities that must remain available.
-CREATE INDEX idx_user_recent_batch_ids_cleanup ON user_recent_batch_ids(user_id, epoch, expires_at);
-
--- Transactional outbox for workspace lifecycle events. Lifecycle RPCs
--- (CreateWorkspace / RenameWorkspace / DeleteWorkspace) write to
--- `workspaces` and to this table inside the same DB transaction; the
--- per-user manager goroutine drains the outbox post-commit, applies any
--- carried CRDT ops, mutates manager-internal state slots, broadcasts the
--- lifecycle event, and stamps consumed_at. All inside a single
--- transaction so a mid-process crash is replayable.
-CREATE TABLE lifecycle_outbox (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    -- A WorkspaceLifecycleOp ordinal. The drain switches on it, and its default
-    -- branch logs and CONSUMES the row, so a value nobody writes is a lifecycle
-    -- event that vanishes rather than one that fails. The CHECK is what keeps
-    -- that branch unreachable.
-    op_type     INTEGER NOT NULL CHECK (typeof(op_type) = 'integer') CHECK (op_type BETWEEN 1 AND 3),
-    payload     BLOB NOT NULL,                 -- proto-marshalled lifecycle event + ops
-    layout_fact_written BOOLEAN NOT NULL DEFAULT FALSE CHECK (layout_fact_written IN (0, 1)),
-    consumed_at DATETIME
-);
-CREATE INDEX idx_lifecycle_outbox_pending ON lifecycle_outbox(user_id, id) WHERE consumed_at IS NULL;
 
 -- Durable revocation stream. Token/user mutations write pending events
 -- in the same transaction as the state transition. Watchers publish those
@@ -914,14 +904,15 @@ DROP TABLE IF EXISTS passkey_credentials;
 DROP TABLE IF EXISTS hub_settings;
 DROP TABLE IF EXISTS oauth_user_links;
 DROP TABLE IF EXISTS oauth_providers;
-DROP TABLE IF EXISTS lifecycle_outbox;
-DROP TABLE IF EXISTS user_recent_batch_ids;
-DROP TABLE IF EXISTS workspace_tab_owned;
-DROP TABLE IF EXISTS user_state;
 DROP TABLE IF EXISTS layout_workspace_ends;
 DROP TABLE IF EXISTS layout_event_entries;
 DROP TABLE IF EXISTS layout_event_heads;
-DROP TABLE IF EXISTS user_op_batches;
+DROP TABLE IF EXISTS workspace_checkout_pins;
+DROP TABLE IF EXISTS native_agent_tab_lineages;
+DROP TABLE IF EXISTS layout_tabs;
+DROP TABLE IF EXISTS layout_floating_windows;
+DROP TABLE IF EXISTS layout_nodes;
+DROP TABLE IF EXISTS user_command_receipts;
 DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
 DROP TABLE IF EXISTS checkout_pin_reservations;
@@ -932,4 +923,6 @@ DROP TABLE IF EXISTS worker_registration_keys;
 DROP TABLE IF EXISTS workers;
 DROP TABLE IF EXISTS worker_enrollment_revisions;
 DROP TABLE IF EXISTS user_sessions;
+DROP TABLE IF EXISTS user_client_acks;
+DROP TABLE IF EXISTS user_sync_heads;
 DROP TABLE IF EXISTS users;

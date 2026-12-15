@@ -67,7 +67,7 @@ function workspace(tabs: Array<{ tabType: string, tabId: string }>, answer: (met
 beforeEach(() => {
   waitLimit.ms = 30_000
   vi.mocked(callHub).mockReset().mockResolvedValue({
-    state: { userId: 'user', currentEpoch: '3' },
+    snapshot: { userId: 'user', rev: '3' },
   })
   callWorker.mockReset()
   vi.mocked(getTestChannel).mockReset().mockResolvedValue(fakeTabCloseChannel(callWorker) as unknown as Awaited<ReturnType<typeof getTestChannel>>)

@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountStorageKey, hydrateStorageAccount, KEY_KEY_PINS, readKeyPinState, setStorageAccount, setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
 import { writeTrustRowForTests } from '~/lib/browserStorageDb'
 import { deferred, settle } from '~/test-support/async'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
 import { seedKeyPin, testKeyPinHex } from '~/test-support/keyPins'
 import { useTestStorage } from '~/test-support/persistentStorage'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 import { KeyPinsControl } from './KeyPinsControl'
 
 const authState = vi.hoisted(() => ({

@@ -172,7 +172,7 @@ func TestRestoreStatePausesQueueHeldByCrashedBackgroundTaskAndSkipsAutoDrain(t *
 	// Capture the snapshot broadcast during RestoreState to confirm it reflects
 	// the post-sweep background-task state rather than stale pre-sweep flags.
 	writer := newTestWriter()
-	registerAgentWatch(svc, "browser-1", "root-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, "browser-1", "root-1", writer)
 
 	svc.RestoreState()
 

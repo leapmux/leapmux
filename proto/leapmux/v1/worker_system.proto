@@ -63,6 +63,8 @@ message GetWorkerSystemInfoResponse {
 
 message RenameWorkerRequest {
   string name = 1;
+  string client_id = 2;
+  uint64 client_seq = 3;
 }
 
 message RenameWorkerResponse {

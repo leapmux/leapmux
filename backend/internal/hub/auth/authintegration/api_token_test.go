@@ -86,6 +86,7 @@ func seedWorkerAndWorkspace(t *testing.T, st store.Store, userID string) (worker
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
 		Title:       "test-ws",
+		RootNodeID:  id.Generate(),
 	}))
 	return workerID, workspaceID
 }

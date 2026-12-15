@@ -221,8 +221,8 @@ func TestEventsStream_SnapshotAndTimeout(t *testing.T) {
 			snapshot: true,
 			hubSession: func(ctx context.Context, onEvent func(*leapmuxv1.WatchUserEvent) error) error {
 				if err := onEvent(&leapmuxv1.WatchUserEvent{
-					Event: &leapmuxv1.WatchUserEvent_Initial{
-						Initial: &leapmuxv1.UserMaterialized{UserId: "u-1"},
+					Event: &leapmuxv1.WatchUserEvent_Bootstrap{
+						Bootstrap: &leapmuxv1.UserSyncBootstrap{UserId: "u-1", Rev: 1},
 					},
 				}); err != nil {
 					return err
@@ -260,8 +260,8 @@ func TestEventsStream_SnapshotAndTimeout(t *testing.T) {
 			timeout: 5 * time.Second,
 			hubSession: func(ctx context.Context, onEvent func(*leapmuxv1.WatchUserEvent) error) error {
 				if err := onEvent(&leapmuxv1.WatchUserEvent{
-					Event: &leapmuxv1.WatchUserEvent_Initial{
-						Initial: &leapmuxv1.UserMaterialized{UserId: "u-1"},
+					Event: &leapmuxv1.WatchUserEvent_Bootstrap{
+						Bootstrap: &leapmuxv1.UserSyncBootstrap{UserId: "u-1", Rev: 1},
 					},
 				}); err != nil {
 					return err
@@ -305,8 +305,8 @@ func TestEventsStream_SnapshotAndTimeout(t *testing.T) {
 			hubSession: func(ctx context.Context, onEvent func(*leapmuxv1.WatchUserEvent) error) error {
 				sessions++
 				_ = onEvent(&leapmuxv1.WatchUserEvent{
-					Event: &leapmuxv1.WatchUserEvent_Initial{
-						Initial: &leapmuxv1.UserMaterialized{UserId: "u-1"},
+					Event: &leapmuxv1.WatchUserEvent_Bootstrap{
+						Bootstrap: &leapmuxv1.UserSyncBootstrap{UserId: "u-1", Rev: 1},
 					},
 				})
 				return nil

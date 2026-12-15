@@ -14,7 +14,6 @@ import { showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { EVENTS_REJECTION_RETRY } from '~/generated/contracts/retry'
 import {
   WatchAgentEntrySchema,
-  WatchMode,
   WatchRejectionReason,
 } from '~/generated/proto/leapmux/v1/watch_pb'
 import { ChannelError } from '~/lib/channel'
@@ -77,13 +76,12 @@ export interface UseWatchEventsStreamsOpts {
   onEvent: (workerId: string, resp: WatchEventsResponse, handle: WatchEventsHandle) => void
   onHandleRetired?: (handle: WatchEventsHandle) => void
   onAgentInterestApplied?: (handle: WatchEventsHandle, fullAgentIds: ReadonlyMap<string, bigint>) => void
-  onWorkerOnline: (workerId: string, online: boolean) => void
   /** Report accepted FULL promotions to the caller that loads or refreshes messages. */
   onPromoted: (workerId: string, agentIds: string[]) => void
   /** Read the transcript cursors and pane size for a new FULL receipt. */
   readAgentReplay?: (agentId: string) => WatchAgentEntry
   onReplayRequested?: (workerId: string, replayId: bigint, entries: readonly WatchAgentEntry[], identities: ReadonlyMap<string, string>) => void
-  onReplayRetired?: (workerId: string, replayId: bigint, agentIds: readonly string[], reason: 'removed' | 'demoted' | 'rejected' | 'closed' | 'replaced') => void
+  onReplayRetired?: (workerId: string, replayId: bigint, agentIds: readonly string[], reason: 'removed' | 'rejected' | 'closed' | 'replaced') => void
 }
 
 /**
@@ -151,7 +149,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
   /**
    * Retire only the specified receipts. Group the callback by each exact request ID.
    */
-  function retireReplays(workerId: string, s: WorkerStream, agentIds: readonly string[], reason: 'removed' | 'demoted' | 'rejected' | 'closed' | 'replaced', requestId?: bigint): void {
+  function retireReplays(workerId: string, s: WorkerStream, agentIds: readonly string[], reason: 'removed' | 'rejected' | 'closed' | 'replaced', requestId?: bigint): void {
     const groups = new Map<bigint, string[]>()
     for (const agentId of agentIds) {
       const receipt = s.replayRequests.get(agentId)
@@ -181,20 +179,15 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
 
   /** Keep unchanged FULL receipts and open new receipts before transport. */
   function requestReplays(workerId: string, s: WorkerStream, plan: WatchPlan, requestId: bigint): WatchPlan {
-    const modes = new Map(plan.agents.map(entry => [entry.agentId, entry.mode]))
+    const requestedIds = new Set(plan.agents.map(entry => entry.agentId))
     retireReplays(workerId, s, [
       ...s.replayRequests.keys(),
-    ].filter(agentId => !modes.has(agentId)), 'removed')
-    retireReplays(workerId, s, [
-      ...s.replayRequests.keys(),
-    ].filter(agentId => modes.get(agentId) !== WatchMode.FULL), 'demoted')
-    const previousFull = new Set(s.transmittedPlan?.agents.filter(entry => entry.mode === WatchMode.FULL).map(entry => entry.agentId))
+    ].filter(agentId => !requestedIds.has(agentId)), 'removed')
+    const previousFull = new Set(s.transmittedPlan?.agents.map(entry => entry.agentId))
     const requested: WatchAgentEntry[] = []
     const identities = new Map<string, string>()
     s.inflightReplays = new Map()
     const agents = plan.agents.map((entry) => {
-      if (entry.mode !== WatchMode.FULL)
-        return create(WatchAgentEntrySchema, { ...entry, replayId: 0n })
       const identity = plan.agentReplayIdentities?.get(entry.agentId)
       if (identity !== undefined)
         identities.set(entry.agentId, identity)
@@ -289,16 +282,6 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
   }
 
   /**
-   * Report that this client cannot receive the worker's events.
-   * useWorkspaceConnection clears the live state, including after a fatal close.
-   * Each READY terminal then shows DISCONNECTED, and that hook marks ACTIVE agents INACTIVE.
-   * It also clears their live counters. announceOutage controls the user notification separately.
-   */
-  function markWorkerOffline(workerId: string): void {
-    opts.onWorkerOnline(workerId, false)
-  }
-
-  /**
    * Show at most one toast after the quiet reconnect attempts fail.
    * scheduleReconnect calls this after each failed reconnect, including application failures.
    * A stopped worker can fail through the Hub connection before a transport opens.
@@ -323,7 +306,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     const prevFull = s.fullReplays
     s.sentKey = watchPlanKey(plan)
     s.fullReplays = new Map(plan.agents
-      .filter(entry => entry.mode === WatchMode.FULL && acceptedFull.get(entry.agentId) === entry.replayId)
+      .filter(entry => acceptedFull.get(entry.agentId) === entry.replayId)
       .map(entry => [entry.agentId, entry.replayId]))
     clearInflightUpdate(s)
     const promoted = [...s.fullReplays].filter(([agentId, replayId]) => prevFull.get(agentId) !== replayId).map(([agentId]) => agentId)
@@ -346,7 +329,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
       return null
 
     const inflight = s.inflightPlan
-    const acceptedFull = new Map(ack.agentStates.filter(entry => entry.mode === WatchMode.FULL).map(entry => [entry.agentId, entry.replayId]))
+    const acceptedFull = new Map(ack.agentStates.map(entry => [entry.agentId, entry.replayId]))
     // AgentStates lists the registrations that the Worker holds, including registrations kept after a refused lookup.
     opts.onAgentInterestApplied?.(handle, acceptedFull)
     const unaccepted = [...s.replayRequests].filter(([agentId, receipt]) => acceptedFull.get(agentId) !== receipt.entry.replayId)
@@ -440,8 +423,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
             const receipt = s.replayRequests.get(event.agentId)
             if (event.replay && event.event.case === 'catchUpComplete'
               && event.replay.agentId === event.agentId
-              && receipt?.entry.mode === WatchMode.FULL
-              && receipt.entry.replayId === event.replay.replayId) {
+              && receipt?.entry.replayId === event.replay.replayId) {
               receipt.completed = true
               emitDevEvent('leapmux:watch-events-catch-up-complete', () => ({ agentId: event.agentId }))
             }
@@ -453,16 +435,13 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
       handle.onEnd(() => {
         if (!isCurrentHandle())
           return
-        markWorkerOffline(workerId)
         resetForReconnect(workerId, s)
         scheduleReconnect(workerId)
       })
       handle.onError((err) => {
         if (!isCurrentHandle())
           return
-        if (isTransportError(err) || isDisconnectError(err))
-          markWorkerOffline(workerId)
-        else
+        if (!isTransportError(err) && !isDisconnectError(err))
           log.warn('The watch stream failed.', err)
         // Application errors retain the reconnect delay and retry count.
         resetForReconnect(workerId, s)
@@ -476,14 +455,11 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
       ].some(other => !other.closed && other.handle === null)) {
         outageAnnounced = false
       }
-      opts.onWorkerOnline(workerId, true)
     }
     catch (err) {
       if (s.closed || streams.get(workerId) !== s)
         return
       log.debug('The watch stream did not open.', { workerId, err })
-      if (isTransportError(err) || isDisconnectError(err))
-        markWorkerOffline(workerId)
       resetForReconnect(workerId, s)
       scheduleReconnect(workerId, err)
     }

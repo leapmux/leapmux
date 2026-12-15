@@ -2,7 +2,7 @@ import type { UseEditorMinHeightResult } from './useEditorMinHeight'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 import { resetEditorMinHeightCacheForTests, useEditorMinHeight } from './useEditorMinHeight'
 
 // Every read is held open, so a test decides exactly when one lands. The hook's

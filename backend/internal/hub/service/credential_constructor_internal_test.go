@@ -99,7 +99,7 @@ func TestBrowserWebSocketConstructors_RequireSessionHasherWithOrWithoutStore(t *
 					if endpoint == "channel relay" {
 						return NewChannelRelayHandler(storeCase.store, hasher, newTestRegistry(), nil, newTestAuthContexts(t), nil, insecureCookies, sendq.NewMaxBytesPoolForTest())
 					}
-					return NewUserEventsHandler(storeCase.store, hasher, nil, newTestAuthContexts(t), nil, insecureCookies, sendq.NewMaxBytesPoolForTest())
+					return NewUserEventsHandler(storeCase.store, hasher, nil, nil, newTestAuthContexts(t), nil, insecureCookies, sendq.NewMaxBytesPoolForTest())
 				}
 				assert.PanicsWithValue(t, "service: WebSocket handler requires a session secret hasher", func() { build(auth.SecretHasher{}) })
 				var handler http.Handler
@@ -116,6 +116,6 @@ func TestBrowserWebSocketConstructors_RequireSessionHasherWithOrWithoutStore(t *
 func TestWebSocketConstructor_PreservesRegistryDiagnosticBeforeHasherDiagnostic(t *testing.T) {
 	t.Parallel()
 	assert.PanicsWithValue(t, "service: WebSocket handler requires an auth context registry", func() {
-		NewUserEventsHandler(nil, auth.SecretHasher{}, nil, nil, nil, insecureCookies, sendq.NewMaxBytesPoolForTest())
+		NewUserEventsHandler(nil, auth.SecretHasher{}, nil, nil, nil, nil, insecureCookies, sendq.NewMaxBytesPoolForTest())
 	})
 }

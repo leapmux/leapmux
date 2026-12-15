@@ -1,18 +1,18 @@
-import type { AgentEvent } from '../../../src/generated/proto/leapmux/v1/watch_pb'
+import type { WorkerPrivateEvent } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
 import type { NativePermissionOperationPlan } from './nativePermission'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { create } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ControlResponseState } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import { AgentEventSchema } from '../../../src/generated/proto/leapmux/v1/watch_pb'
-import { watchAgentEvents } from './agentEventWatch'
+import { WorkerPrivateEventSchema } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
+import { watchWorkerPrivateEvents } from './agentEventWatch'
 import { exerciseMidTurnBypass } from './nativeMidTurnBypass'
 import { createNativePermissionFileWrite } from './nativePermission'
 import { currentNativeAgent, nativeTextStep } from './nativeScenario'
 import { applyPermissionPreset, expectNoControlBanner, sendMessage, waitForAgentIdle, waitForControlBanner } from './ui'
 
 vi.mock('./agentEventWatch', () => ({
-  watchAgentEvents: vi.fn(),
+  watchWorkerPrivateEvents: vi.fn(),
 }))
 vi.mock('./nativePermission', () => ({
   createNativePermissionFileWrite: vi.fn(),
@@ -40,17 +40,38 @@ function fixture(after: PendingInstance[] = [
   { requestId: 'pending', claimToken: 'first' },
 ]) {
   const events: string[] = []
-  let frames: AgentEvent[] = []
+  let frames: WorkerPrivateEvent[] = []
   const setFrames = (pending: PendingInstance[], ended: boolean) => {
-    frames = pending.map(value => create(AgentEventSchema, {
-      event: {
-        case: 'controlRequest',
-        value: { ...value, responseState: ControlResponseState.READY },
-      },
-    }))
+    frames = [
+      create(WorkerPrivateEventSchema, {
+        payload: {
+          case: 'stateUpdate',
+          value: {
+            update: {
+              case: 'agentControls',
+              value: {
+                agentId: 'agent',
+                requests: pending.map(value => ({
+                  ...value,
+                  responseState: ControlResponseState.READY,
+                })),
+              },
+            },
+          },
+        },
+      }),
+    ]
     if (ended) {
-      frames.push(create(AgentEventSchema, {
-        event: { case: 'turnEnd', value: {} },
+      frames.push(create(WorkerPrivateEventSchema, {
+        payload: {
+          case: 'command',
+          value: {
+            command: {
+              case: 'agentTurnEnd',
+              value: { agentId: 'agent' },
+            },
+          },
+        },
       }))
     }
   }
@@ -94,8 +115,8 @@ function fixture(after: PendingInstance[] = [
   } as unknown as ManagedNativeScenarioContext
   vi.mocked(currentNativeAgent).mockResolvedValue({ id: 'agent' } as Awaited<ReturnType<typeof currentNativeAgent>>)
   vi.mocked(nativeTextStep).mockImplementation((_context, text) => ({ text }))
-  vi.mocked(watchAgentEvents).mockImplementation(async (_server, _agent, options) => ({
-    items: () => frames.map(options.select).filter(value => value !== undefined),
+  vi.mocked(watchWorkerPrivateEvents).mockImplementation(async (_server, options) => ({
+    items: () => frames.flatMap(frame => options.select(frame) ?? []),
     cancel,
   }))
   vi.mocked(applyPermissionPreset).mockImplementation(async () => {
@@ -235,31 +256,57 @@ describe('exerciseMidTurnBypass', () => {
     }
   })
 
-  it('observes ready control requests and live turn ends', async () => {
+  it('observes ready control requests and live turn ends for the watched agent only', async () => {
     const run = fixture()
     await exerciseMidTurnBypass(run.context, run.operations)
-    const select = vi.mocked(watchAgentEvents).mock.calls[0]![2].select
-    const ready = create(AgentEventSchema, {
-      event: {
-        case: 'controlRequest',
-        value: { requestId: 'ready', responseState: ControlResponseState.READY },
+    const select = vi.mocked(watchWorkerPrivateEvents).mock.calls[0]![1].select
+    const controls = create(WorkerPrivateEventSchema, {
+      payload: {
+        case: 'stateUpdate',
+        value: {
+          update: {
+            case: 'agentControls',
+            value: {
+              agentId: 'agent',
+              requests: [
+                { requestId: 'ready', responseState: ControlResponseState.READY },
+                { requestId: 'completed', responseState: ControlResponseState.COMPLETED },
+              ],
+            },
+          },
+        },
       },
     })
-    const completed = create(AgentEventSchema, {
-      event: {
-        case: 'controlRequest',
-        value: { requestId: 'completed', responseState: ControlResponseState.COMPLETED },
+    const expectedReady = controls.payload.case === 'stateUpdate' && controls.payload.value.update.case === 'agentControls'
+      ? controls.payload.value.update.value.requests[0]
+      : undefined
+    expect(select(controls)).toEqual([
+      { kind: 'request', request: expectedReady },
+    ])
+    expect(select(create(WorkerPrivateEventSchema))).toBeUndefined()
+    expect(select(create(WorkerPrivateEventSchema, {
+      payload: {
+        case: 'command',
+        value: {
+          command: {
+            case: 'agentTurnEnd',
+            value: { agentId: 'agent' },
+          },
+        },
       },
-    })
-    expect(select(ready)).toEqual({ kind: 'request', request: ready.event.value })
-    expect(select(completed)).toBeUndefined()
-    expect(select(create(AgentEventSchema))).toBeUndefined()
-    expect(select(create(AgentEventSchema, {
-      event: { case: 'turnEnd', value: {} },
-    }))).toEqual({ kind: 'turnEnd' })
-    expect(select(create(AgentEventSchema, {
-      replay: { replayId: 1n, agentId: 'agent-1' },
-      event: { case: 'turnEnd', value: {} },
+    }))).toEqual([
+      { kind: 'turnEnd' },
+    ])
+    expect(select(create(WorkerPrivateEventSchema, {
+      payload: {
+        case: 'command',
+        value: {
+          command: {
+            case: 'agentTurnEnd',
+            value: { agentId: 'other-agent' },
+          },
+        },
+      },
     }))).toBeUndefined()
     expect(sendMessage).toHaveBeenCalledOnce()
   })

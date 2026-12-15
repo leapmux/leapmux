@@ -4,8 +4,9 @@ import { Buffer } from 'node:buffer'
 import { expect } from '@playwright/test'
 import { CLINE_PERMISSION_MODE } from '../../../src/generated/contracts/cline-protocol'
 import { AgentActivityState, AgentInputQueuePauseReason } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { WorkerStateDomain } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { clineTest } from '../cline-fixtures'
-import { watchAgentEvents } from '../helpers/agentEventWatch'
+import { watchAgentEvents, watchWorkerPrivateEvents } from '../helpers/agentEventWatch'
 import { withCleanup } from '../helpers/cleanup'
 import { readNativeInputQueue, waitForNativeInputQueueIdle } from '../helpers/nativeInputQueueIdle'
 import { captureStoredNativeModeNotice } from '../helpers/nativeModeChange'
@@ -29,9 +30,29 @@ async function chooseSettledMode(context: ManagedNativeScenarioContext, value: s
   const before = (await modelScript.status()).requests.length
   const watch = await watchAgentEvents(context.leapmuxServer, ownerBefore.id, {
     label: 'Cline mode settling',
-    select: event => !event.replay && (event.event.case === 'inputQueueChanged' || event.event.case === 'activityChanged')
+    select: event => !event.replay && event.event.case === 'inputQueueChanged'
       ? event
       : undefined,
+  })
+  let privateBootstrapped = false
+  const activityWatch = await watchWorkerPrivateEvents(context.leapmuxServer, {
+    label: 'Cline mode activity settling',
+    domains: [WorkerStateDomain.AGENTS],
+    agentIds: [ownerBefore.id],
+    select: (event) => {
+      if (event.payload.case !== 'stateUpdate')
+        return undefined
+      const update = event.payload.value.update
+      if (update.case === 'bootstrapComplete') {
+        privateBootstrapped = true
+        return undefined
+      }
+      if (!privateBootstrapped)
+        return undefined
+      if (update.case === 'agentState' && update.value.agentId === ownerBefore.id)
+        return [update.value.publishedActivityState]
+      return undefined
+    },
   })
   return withCleanup(async () => {
     await chooseSettingsOption(page, `permissionMode-${value}`)
@@ -60,9 +81,7 @@ async function chooseSettledMode(context: ManagedNativeScenarioContext, value: s
     expect({ pauseReason: busy.pauseReason, itemCount: busy.items.length }).toEqual({ pauseReason: AgentInputQueuePauseReason.UNSPECIFIED, itemCount: 0 })
     expect(changedQueues.slice(busyIndex + 1).some(snapshot => !snapshot.activeTurn && snapshot.revision > busy.revision)).toBe(true)
 
-    const activity = () => watch.items().flatMap(event => event.event.case === 'activityChanged'
-      ? [event.event.value.state]
-      : [])
+    const activity = () => activityWatch.items()
     await expect.poll(activity).toEqual(expect.arrayContaining([AgentActivityState.WORKING, AgentActivityState.IDLE]))
     const workingIndex = activity().indexOf(AgentActivityState.WORKING)
     expect(activity().slice(workingIndex + 1)).toContain(AgentActivityState.IDLE)
@@ -98,6 +117,7 @@ async function chooseSettledMode(context: ManagedNativeScenarioContext, value: s
       noticeLabel: 'Mode',
     }, notice)
   }, async () => {
+    activityWatch.cancel()
     watch.cancel()
   })
 }

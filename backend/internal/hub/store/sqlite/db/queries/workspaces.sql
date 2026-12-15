@@ -1,6 +1,6 @@
 -- name: CreateWorkspace :exec
-INSERT INTO workspaces (id, owner_user_id, title)
-VALUES (?, ?, ?);
+INSERT INTO workspaces (id, owner_user_id, title, root_node_id)
+VALUES (?, ?, ?, ?);
 
 -- name: ClaimWorkspaceCreation :exec
 INSERT INTO workspace_creation_keys (owner_user_id, request_id)

@@ -209,26 +209,9 @@ enum WatchReplayMode {
   WATCH_REPLAY_MODE_AFTER_CURSOR_OR_NONE = 3;
 }
 
-// --- Event Streaming (per-agent / per-terminal) ---
+// --- Event Streaming (per-agent / per-terminal, FULL content only) ---
 
-// WatchMode selects how much of an entity's traffic this channel receives.
-enum WatchMode {
-  // Treated as NOTIFY: an entry that says nothing about how much it wants gets
-  // the cheap half, never the expensive one.
-  WATCH_MODE_UNSPECIFIED = 0;
-  // Notification-class events only -- status changes, control requests and
-  // cancels, agent turn ends, terminal bells / notifications / titles /
-  // progress, terminal exits. Enough to keep a badge, a spinner, a title and a
-  // sound honest for a tab nobody is looking at, with none of the traffic only
-  // a rendered tab can use.
-  WATCH_MODE_NOTIFY = 1;
-  // Everything NOTIFY carries plus the entity's content: chat messages, stream
-  // deltas, to-do snapshots, terminal bytes -- and, on the transition INTO this
-  // mode, a catch-up replay.
-  WATCH_MODE_FULL = 2;
-}
-
-// WatchEventsRequest states the channel's WHOLE current interest, not an
+// WatchEventsRequest states the channel's WHOLE current FULL interest, not an
 // increment. Entities the request omits are unsubscribed.
 //
 // The opening InnerRpcRequest carries the first one; every revision after that
@@ -244,57 +227,41 @@ message WatchEventsRequest {
   repeated WatchAgentEntry agents = 1;
   repeated WatchTerminalEntry terminals = 2;
   // Echoed on WatchUpdateAck. Client-chosen, monotonic per stream; 0 is fine
-  // for a client that does not track revisions. "Per stream" here means per the
-  // client's logical subscription lifetime: a client that resets update_id on
-  // each fresh stream open MUST treat acks from prior stream generations as
-  // stale (the generation boundary does not by itself make a buffered ack from
-  // the prior stream current). Clients that keep a single monotonic counter for
-  // the whole subscription life (never resetting on reconnect) are immune; this
-  // is the stronger form both known clients (frontend and CLI) implement.
+  // for a client that does not track revisions.
   uint64 update_id = 3;
 }
 
 message WatchAgentEntry {
   string agent_id = 1;
   // History to replay when this FULL lifetime starts.
-  // A new replay_id starts another lifetime even when the registered mode stays FULL.
-  // Ignored for NOTIFY.
+  // A new replay_id starts another lifetime.
   WatchReplayMode replay = 2;
   // Exclusive sequence limit for AFTER_CURSOR replay (replay seq > cursor_seq).
-  // Ignored for LATEST or outside a FULL lifetime.
+  // Ignored for LATEST.
   int64 cursor_seq = 3;
-  WatchMode mode = 4;
   // The subscriber's loaded window tail, used ONLY as the base of the
-  // AFTER_CURSOR_OR_NONE skip decision: a windowed client re-anchors when the
-  // gap from its loaded tail exceeds the replay budget, and the resume
-  // cursor can lead that tail (frames the client observed but dropped while
-  // scrolled away). UNSET (the CLI, which never skips) keeps cursor_seq as the
-  // base. Never affects the replay query itself: that still pages after
-  // cursor_seq. Present 0 (an empty loaded window) is meaningful -- that client
-  // re-anchors on any gap past the limit.
-  optional int64 window_tail_seq = 5;
-  // Positive identity of this FULL lifetime. NOTIFY carries zero.
-  // Keep replay and cursor fields fixed while this identity remains FULL.
-  uint64 replay_id = 6;
+  // AFTER_CURSOR_OR_NONE skip decision.
+  optional int64 window_tail_seq = 4;
+  // Positive identity of this FULL lifetime.
+  // Keep replay and cursor fields fixed while this identity remains active.
+  uint64 replay_id = 5;
   // The transcript page size for this FULL lifetime. Zero uses the default.
   // The Worker clamps this size to the shared message page limit.
-  optional uint32 replay_page_limit = 7;
+  optional uint32 replay_page_limit = 6;
   // Fill AgentChatMessage.reply_text on replayed and live messages for this
   // FULL subscription. The browser extracts text itself and leaves this unset.
-  bool include_reply_text = 8;
+  bool include_reply_text = 7;
 }
 
 message WatchTerminalEntry {
   string terminal_id = 1;
-  // Resume cursor for the screen replay owed on the transition into
-  // WATCH_MODE_FULL. Ignored otherwise.
+  // Resume cursor for the screen replay owed on subscribe.
   int64 after_offset = 2;
-  WatchMode mode = 3;
   // Include PTY geometry and a screen replay ordered across resizes.
-  bool screen_geometry = 4;
+  bool screen_geometry = 3;
   // The epoch and geometry revision most recently applied by the watcher.
-  string screen_epoch = 5;
-  uint64 after_geometry_revision = 6;
+  string screen_epoch = 4;
+  uint64 after_geometry_revision = 5;
 }
 
 message WatchEventsResponse {
@@ -344,9 +311,7 @@ message WatchRejection {
 // Actual registered state for one agent after an interest update.
 message WatchAgentState {
   string agent_id = 1;
-  WatchMode mode = 2;
-  // Positive for FULL and zero for NOTIFY.
-  uint64 replay_id = 3;
+  uint64 replay_id = 2;
 }
 
 // WatchUpdateAck reports what one WatchEventsRequest actually subscribed. It is
@@ -379,27 +344,20 @@ message AgentEvent {
   ReplayOrigin replay = 2;
   oneof event {
     AgentChatMessage agent_message = 10;
-    AgentStatusChange status_change = 11;
-    AgentControlRequest control_request = 12;
-    AgentControlCancelRequest control_cancel = 13;
-    CatchUpComplete catch_up_complete = 14;
-    AgentTodoSnapshot todos_changed = 15;
-    CatchUpStart catch_up_start = 16;
-    AgentTurnEnd turn_end = 17;
-    AgentBackgroundTaskSnapshot background_tasks_changed = 18;
-    AgentInputQueueChanged input_queue_changed = 19;
-    AgentGoalSnapshot goal_changed = 20;
-    AgentActivityChanged activity_changed = 21;
-    // Worker response state updates do not establish that the provider process is active.
-    AgentControlRequest control_response_changed = 22;
-    AgentMessagesRetracted messages_retracted = 23;
-    // The revision lets NOTIFY clients re-read the queue without receiving
-    // the input previews in input_queue_changed.
-    uint64 input_queue_revision = 24;
-    // A native input's reply or prompt state changed. This wakes readers
-    // without sending transcript text or native input identities.
-    AgentInputReplyChanged input_reply_changed = 25;
+    CatchUpStart catch_up_start = 11;
+    CatchUpComplete catch_up_complete = 12;
+    AgentTodoSnapshot todos_changed = 13;
+    AgentBackgroundTaskSnapshot background_tasks_changed = 14;
+    AgentInputQueueChanged input_queue_changed = 15;
+    AgentMessagesRetracted messages_retracted = 16;
+    AgentOptionGroupsChanged option_groups_changed = 17;
   }
+}
+
+message AgentOptionGroupsChanged {
+  repeated AvailableOptionGroup option_groups = 1;
+  repeated PermissionPreset permission_presets = 2;
+  optional PermissionPresetKind pending_permission_preset = 3;
 }
 
 // AgentMessagesRetracted reports stored transcript rows the Worker deleted
@@ -411,8 +369,6 @@ message AgentMessagesRetracted {
   repeated int64 seqs = 1;
 }
 
-message AgentInputReplyChanged {}
-
 // ReplayOrigin identifies the replay that produced a replay frame.
 message ReplayOrigin {
   uint64 replay_id = 1; // The FULL lifetime that produced this replay; always positive.
@@ -421,62 +377,8 @@ message ReplayOrigin {
   string agent_id = 2;
 }
 
-// AgentTurnEnd reports a provider turn boundary. NOTIFY-class, so a turn in
-// a hidden tab can still trigger a refresh of git status and the file tree.
-// AgentActivityChanged carries the settle transition and its tool count
-// for the turn-end sound.
+// AgentTurnEnd reports a provider turn boundary in SemanticTabFact.
 message AgentTurnEnd {}
-
-// AgentActivityChanged carries the Worker's authoritative answer to "what is
-// this agent doing". The Worker derives it from the provider's own turn
-// bookkeeping, the background-task registry, the pending control requests and
-// the process state, so no client re-derives it from the transcript.
-//
-// EDGE-TRIGGERED: the Worker sends this only when the state CHANGES, never per
-// output line. NOTIFY-class, so the tab nobody is looking at still learns that
-// its agent settled -- which is the tab that most needs to ring and badge.
-//
-// A live transition from WORKING to IDLE or WAITING_FOR_USER signals settlement.
-// WAITING_FOR_USER can occur during a turn when a blocking control request
-// needs an answer.
-//
-// EVERY instance of this message is a TRANSITION: the Worker sends it only where
-// its derived state differs from the one it last sent. The catch-up baseline is
-// a LEVEL and travels on CatchUpStart.activity_state instead. The two rode this
-// message together
-// once, and the
-// client could not
-// tell them apart.
-// It suppressed the
-// alert for the
-// whole catch-up
-// window, which
-// discarded each
-// genuine settle
-// that landed while
-// a tab replayed.
-//
-// A transition is not the same as news, so a client still compares against the
-// state it holds before it alerts. The Worker's "already sent" mark is per
-// process and per agent entry, and a worker
-// restart or a tab teardown drops it. The
-// first send afterwards then repeats a value
-// the client may already hold.
-message AgentActivityChanged {
-  AgentActivityState state = 1;
-  // Tool calls in the turn that this settle completes. The Worker records the
-  // count when a turn ends and spends it on the NEXT settle, so a turn that
-  // leaves a subagent running still reports its own count when the subagent
-  // finally settles the agent.
-  //
-  // UNSET when the agent starts working, when the provider reports no count,
-  // and when the settle follows no turn end at all -- a control request that
-  // arrives mid-turn, or a process exit. Clients suppress the sound for a
-  // zero-tool turn, so unset and 0 must stay distinguishable: unset means
-  // "ring", 0 means "this turn did nothing worth interrupting the user for".
-  optional int32 num_tool_uses = 2;
-  AgentSettleCause settle_cause = 3;
-}
 
 enum AgentSettleCause {
   AGENT_SETTLE_CAUSE_UNSPECIFIED = 0;
@@ -485,45 +387,15 @@ enum AgentSettleCause {
   AGENT_SETTLE_CAUSE_PROCESS_EXIT = 3;
 }
 
-
 // CatchUpStart is broadcast at the START of a WatchEvents (re)subscribe, BEFORE the
-// message replay burst. It carries the agent's authoritative live-tail seq and the
-// agent's derived activity, which are the two things a tab needs before it renders
-// the burst. A windowed
-// client that was disconnected reconciles against it FIRST -- dropping any loaded row
-// whose seq exceeds latest_seq (a tail deletion it missed while away) and clamping its
-// recorded live-tail -- so phantom rows are gone before the replay renders rather than
-// flashing until CatchUpComplete. CatchUpComplete repeats the reconcile as the final
-// authority after the burst.
+// message replay burst.
 message CatchUpStart {
-  // The agent's authoritative live-tail seq at the moment replay began. Explicit
-  // presence: UNSET = the worker couldn't determine it (a DB error) and the client skips
-  // reconciliation; present 0 = the agent genuinely has no messages; present >0 = the
-  // authoritative MAX(seq).
+  // The agent's authoritative live-tail seq at the moment replay began.
   optional int64 latest_seq = 1;
-  // What the agent is doing at the moment replay begins. A tab that just
-  // promoted to FULL then renders the right spinner and the right Interrupt
-  // button while the burst lands, rather than after it drains.
-  //
-  // A LEVEL, not a transition, which is why it rides this frame instead of
-  // AgentActivityChanged: the client rings on that message and must not ring for
-  // an agent that settled while it was away. The client seeds its store from
-  // this field and raises no alert. Under the WATCHED agent's own id, not the
-  // registry owner's -- a child tab's answer is its own registry row.
-  //
-  // The PUBLISHED state, which is what the live events carry, and not the exact
-  // derivation. The Worker debounces a settle, so the two differ for as long as
-  // one waits. A client seeded with the exact value would hold the
-  // settled state before the transition announcing it arrived, and
-  // would see no edge to ring on. See the Worker's AgentActivityPublished.
-  //
-  // UNSPECIFIED when the worker sends no opinion; the client then keeps whatever
-  // it holds rather than overwriting a fresher answer with a blank one.
-  AgentActivityState activity_state = 2;
   // The capped replay skipped transcript rows because the gap exceeded its budget.
-  bool message_replay_skipped = 3;
+  bool message_replay_skipped = 2;
   // The effective transcript page size, present when the request selected one.
-  optional uint32 replay_page_limit = 4;
+  optional uint32 replay_page_limit = 3;
 }
 
 message CatchUpComplete {
@@ -554,10 +426,6 @@ message TerminalEvent {
     TerminalData data = 2;
     TerminalClosed closed = 3;
     TerminalStatusChange status_change = 4;
-    TerminalBell bell = 5;
-    TerminalNotification notification = 6;
-    TerminalTitleChanged title_changed = 7;
-    TerminalProgress progress = 8;
-    TerminalScreenGeometry screen_geometry = 9;
+    TerminalScreenGeometry screen_geometry = 5;
   }
 }

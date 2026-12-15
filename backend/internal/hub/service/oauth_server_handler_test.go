@@ -2157,6 +2157,7 @@ func seedDelegationFixtures(t *testing.T, env *apiAuthEnv) (workerID, workspaceI
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
 		Title:       "ws",
+		RootNodeID:  id.Generate(),
 	}))
 	return workerID, workspaceID
 }

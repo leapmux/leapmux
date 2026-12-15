@@ -151,19 +151,14 @@
           "additionalProperties": false,
           "required": [
             "workspaceIds",
-            "resumeAfterHlc",
-            "resumeEpoch"
+            "clientId"
           ],
           "properties": {
             "workspaceIds": {
               "type": "string",
               "pattern": "^[a-z_]+$"
             },
-            "resumeAfterHlc": {
-              "type": "string",
-              "pattern": "^[a-z_]+$"
-            },
-            "resumeEpoch": {
+            "clientId": {
               "type": "string",
               "pattern": "^[a-z_]+$"
             }

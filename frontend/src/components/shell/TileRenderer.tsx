@@ -18,12 +18,15 @@ import type { EditorFocusRequest } from '~/components/chat/markdownEditor/Markdo
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
+import type { StoredReadPosition } from '~/components/chat/timeline/readPosition'
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { AgentInputProcessRecovery, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { SetTabParentCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ImperativeRef } from '~/lib/imperativeRef'
+import type { TabCloseTopology } from '~/lib/layout'
 import type { PathFlavor } from '~/lib/paths'
 import type { InputRecoveryTarget } from '~/models/agentInputRecovery'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
@@ -38,7 +41,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, BrowserTab, FileTab, ImageTab, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, BrowserTab, FileDisplayMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -74,13 +77,10 @@ import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { bindNewTabActions } from '~/components/workspace/workspaceStartActions'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { descendantsLeavesFirst, hlcIsZero } from '~/lib/crdt'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
-import { setNodeKind, tombstoneFloatingWindow } from '~/lib/crdt/ops'
-import { tabWorkspaces } from '~/lib/crdt/tabHierarchy'
+import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
+import { descendantsLeavesFirst, getLayoutBridge, tabWorkspaces } from '~/lib/layout'
 import { optionalProp } from '~/lib/optionalProp'
 import { detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
 import { isReservedOfflineDocumentHost } from '~/lib/url'
@@ -88,8 +88,8 @@ import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
-import { emitMergeTabsIntoTile, emitReassignTabsToTile } from '~/stores/tabOps'
-import { buildCloseSubtreeOps, buildCloseTileOps } from '~/stores/tileOps'
+import { emitMergeTabsIntoTile, emitSetTabPresentation } from '~/stores/tabOps'
+import { buildCloseFloatingWindowCommand, buildCloseTileCommand, buildReplaceGridWithLeafCommand } from '~/stores/tileOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createAgentInputQueueOperations } from './agentInputQueueOperations'
@@ -681,7 +681,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
   }
 
   // Snapshot the displayed tabs at request time. The canonical builder below
-  // derives destructive physical membership again from the confirmed CRDT
+  // derives destructive physical membership again from the confirmed layout
   // state, including when this displayed list is empty.
   const collectTabsFromTiles = (tileIds: readonly string[]) =>
     tileIds.flatMap(id => [
@@ -694,7 +694,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     id: string,
     onMove?: () => void,
   ) => {
-    const state = getCRDTBridge()?.speculativeState()
+    const state = getLayoutBridge()?.speculativeState()
     const initialRoot = kind === 'window'
       ? state?.floatingWindows[id]?.rootNodeId
       : id
@@ -738,49 +738,86 @@ export function createTileRenderer(opts: TileRendererOpts) {
         : undefined
       void opts.tab.closeTabTree(tabs, {
         workspaceId,
-        build: (ctx, state) => {
+        build: (state) => {
           const floating = kind === 'window'
             ? state.floatingWindows[id]
             : kind === 'grid' && !state.nodes[id]?.parentId
-              ? Object.values(state.floatingWindows).find(window => window.rootNodeId === id && hlcIsZero(window.tombstoneAt))
+              ? Object.values(state.floatingWindows).find(window => window.rootNodeId === id)
               : undefined
           const root = floating?.rootNodeId ?? id
           const node = state.nodes[root]
-          if (!node || !hlcIsZero(node.tombstoneAt) || tabWorkspaces(state)(root) !== workspaceId
-            || (kind === 'window' && (!floating || !hlcIsZero(floating.tombstoneAt)))
-            || (kind === 'grid' && node.kind?.value !== NodeKind.GRID)
-            || (kind === 'tile' && (node.kind?.value !== NodeKind.LEAF || !node.parentId))) {
+          if (!node || tabWorkspaces(state)(root) !== workspaceId
+            || (kind === 'window' && !floating)
+            || (kind === 'grid' && node.kind !== NodeKind.GRID)
+            || (kind === 'tile' && (node.kind !== NodeKind.LEAF || !node.parentId))) {
             return undefined
           }
+          const tileIds = descendantsLeavesFirst(state, root)
+          const tileIdSet = new Set(tileIds)
+          const physicalTabs = Object.values(state.tabs)
+            .filter(tab => tileIdSet.has(tab.tileId))
+            .map(tab => ({ tabType: tab.tabType, tabId: tab.tabId }))
+          const physicalTabIds = new Set(physicalTabs.map(tab => tab.tabId))
+          const buildClosePayload = (topology: TabCloseTopology, reparents: readonly SetTabParentCommand[]) => ({
+            tabGuards: topology.guards,
+            expectedPhysicalTabs: physicalTabs,
+            enforceExpectedPhysicalTabs: true,
+            additionalCloseTabs: [
+              ...topology.ordinary,
+              ...topology.native,
+            ]
+              .filter(tab => !physicalTabIds.has(tab.tabId))
+              .map(tab => ({ tabType: tab.tabType, tabId: tab.tabId })),
+            reparents,
+          })
           const keepMainRoot = kind === 'grid' && !node.parentId && !floating
-          const promoted = new Map<string, string>()
-          const ops = kind === 'tile'
-            ? buildCloseTileOps(ctx, state, id, undefined, promoted)
-            : buildCloseSubtreeOps(ctx, state, root, { tombstoneRoot: !keepMainRoot })
           if (floating) {
-            const tileIds = descendantsLeavesFirst(state, root)
-            ops.push(tombstoneFloatingWindow(ctx, floating.windowId))
             return {
-              target: { case: 'floatingWindowId', value: floating.windowId },
-              ops,
+              physicalTabs,
+              buildCommand: (topology, reparents) =>
+                buildCloseFloatingWindowCommand(floating.windowId, buildClosePayload(topology, reparents)),
               onCommitted: () => {
                 settleDrafts(undefined, layoutStore.firstLeafIdFor(workspaceId) ?? undefined)
                 cleanupAfterWindowDisposal(layoutStore, tileIds)
               },
             }
           }
-          if (keepMainRoot)
-            ops.push(setNodeKind(ctx, root, NodeKind.LEAF))
+          if (keepMainRoot) {
+            return {
+              physicalTabs,
+              buildCommand: (topology, reparents) =>
+                buildReplaceGridWithLeafCommand(state, root, {
+                  migrateTabs: false,
+                  close: buildClosePayload(topology, reparents),
+                }).command,
+              onCommitted: () => {
+                settleDrafts(undefined, root)
+              },
+            }
+          }
+          const promoted = new Map<string, string>()
           const ownerWindowId = getWindowIdForTile(root)
           const closedTileIds = ownerWindowId
-            ? new Set(descendantsLeavesFirst(state, root))
+            ? new Set(tileIds)
             : undefined
           return {
-            target: { case: 'nodeId', value: root },
-            ops,
+            physicalTabs,
+            buildCommand: (topology, reparents) => {
+              promoted.clear()
+              return buildCloseTileCommand(state, root, {
+                recursive: kind === 'grid',
+                close: buildClosePayload(topology, reparents),
+                promoted,
+              })
+            },
             onCommitted: () => {
-              settleDrafts(promoted, keepMainRoot ? root : undefined)
-              if (ownerWindowId && closedTileIds?.has(layoutStore.focusedTileId())) {
+              settleDrafts(promoted, undefined)
+              const focused = layoutStore.focusedTileId()
+              const remappedFocus = promoted.get(focused)
+              if (remappedFocus) {
+                layoutStore.setFocusedTile(remappedFocus, workspaceId)
+              }
+              else if (ownerWindowId && closedTileIds?.has(focused)) {
                 const replacementTileId = floatingWindowStore?.getWindow(ownerWindowId)?.focusedTileId
                   ?? layoutStore.owner().firstLeafId()
                 if (replacementTileId)
@@ -953,10 +990,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
         .map(id => selection.activeTabForTile(id))
         .find(tab => tab !== undefined)
       const newTileId = owner.replaceGridWithLeaf(gridId)
-      if (newTileId) {
-        emitReassignTabsToTile(view.all(), tileIds, newTileId)
+      if (newTileId)
         selection.claimTileIfUnclaimed(sourceActive, newTileId)
-      }
     })
   }
 
@@ -1582,25 +1617,83 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 },
               }
 
-              const readPositionGet = async () => {
+              let highestReadSeq = 0n
+              let highestReadAtMs: number | undefined
+              let hasSyncedReadPosition = false
+
+              const syncedReadPosition = createMemo<StoredReadPosition | undefined>(() => {
+                const current = agent()
+                const remoteSeq = current?.readSeq
+                const remoteAtRaw = current?.readAtMs
+                const remoteAtMs = remoteAtRaw !== undefined && remoteAtRaw > 0n
+                  ? Number(remoteAtRaw)
+                  : undefined
+                if (remoteSeq !== undefined || remoteAtRaw !== undefined) {
+                  hasSyncedReadPosition = true
+                  if (remoteSeq !== undefined && remoteSeq > highestReadSeq) {
+                    highestReadSeq = remoteSeq
+                    highestReadAtMs = remoteAtMs
+                  }
+                  else if (
+                    (remoteSeq === undefined || remoteSeq === highestReadSeq)
+                    && remoteAtMs !== undefined
+                    && (highestReadAtMs === undefined || remoteAtMs > highestReadAtMs)
+                  ) {
+                    highestReadAtMs = remoteAtMs
+                  }
+                }
+                if (!hasSyncedReadPosition)
+                  return undefined
+                return { seq: highestReadSeq, readAtMs: highestReadAtMs }
+              }, undefined, {
+                equals: (a, b) => a?.seq === b?.seq && a?.readAtMs === b?.readAtMs,
+              })
+
+              const readPositionGet = async (): Promise<StoredReadPosition> => {
+                const synced = untrack(syncedReadPosition)
+                if (synced !== undefined) {
+                  return {
+                    seq: highestReadSeq > synced.seq
+                      ? highestReadSeq
+                      : synced.seq,
+                    readAtMs: highestReadSeq > synced.seq
+                      ? highestReadAtMs
+                      : synced.readAtMs,
+                  }
+                }
                 const resp = await workerAgent.getAgentReadPosition(requireWorkerId(agent()?.workerId), { agentId })
                 const parsed = resp.readAt
                   ? Date.parse(resp.readAt)
                   : Number.NaN
+                const readAtMs = Number.isFinite(parsed)
+                  ? parsed
+                  : undefined
+                if (resp.seq > highestReadSeq) {
+                  highestReadSeq = resp.seq
+                  highestReadAtMs = readAtMs
+                }
+                else if (resp.seq === highestReadSeq && readAtMs !== undefined && (highestReadAtMs === undefined || readAtMs > highestReadAtMs)) {
+                  highestReadAtMs = readAtMs
+                }
                 return {
-                  seq: resp.seq,
-                  readAtMs: Number.isFinite(parsed)
-                    ? parsed
-                    : undefined,
+                  seq: highestReadSeq > resp.seq
+                    ? highestReadSeq
+                    : resp.seq,
+                  readAtMs: highestReadSeq > resp.seq
+                    ? highestReadAtMs
+                    : readAtMs,
                 }
               }
               const readPositionAdvance = async (seq: bigint) => {
+                if (seq > highestReadSeq)
+                  highestReadSeq = seq
                 await workerAgent.advanceAgentReadPosition(requireWorkerId(readPositionWorkerId), { agentId, seq })
               }
               const timelineReadPosition = createMemo(() => ({
                 get: readPositionGet,
                 advance: readPositionAdvance,
                 enabled: !isActiveWorkspaceArchived(),
+                synced: syncedReadPosition(),
               }))
               const timelineProps = createMemo<ChatTimelineProps>(() => ({
                 ...chatStore.getTimelineData(agentId),
@@ -1830,7 +1923,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           openTileArtifact(current.workerId, current.workspaceId, address, { parentTabId: current.parentTabId || undefined })
                       }}
                       {...optionalProp('displayMode', ft()?.displayMode)}
-                      onDisplayModeChange={mode => metadata.patch(fileTabId, { displayMode: mode })}
+                      onDisplayModeChange={(mode) => {
+                        const nextMode = mode as FileDisplayMode
+                        if (isActiveWorkspaceArchived())
+                          metadata.patch(fileTabId, { displayMode: nextMode })
+                        else
+                          emitSetTabPresentation(TabType.FILE, fileTabId, { displayMode: nextMode })
+                      }}
                       selectionDestination={selectionDestination()}
                       selectionCheckout={selectionSource()?.gitToplevel}
                       allowMention={!isActiveWorkspaceArchived()}
@@ -1843,8 +1942,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           metadata.patch(fileTabId, { fileTarget: null })
                       }}
                       hasStagedAndUnstaged={hasStagedAndUnstaged()}
-                      onFileViewModeChange={mode => metadata.patch(fileTabId, { fileViewMode: mode })}
-                      onFileDiffBaseChange={base => metadata.patch(fileTabId, { fileDiffBase: base })}
+                      onFileViewModeChange={(mode) => {
+                        if (isActiveWorkspaceArchived())
+                          metadata.patch(fileTabId, { fileViewMode: mode })
+                        else
+                          emitSetTabPresentation(TabType.FILE, fileTabId, { fileViewMode: mode })
+                      }}
+                      onFileDiffBaseChange={(base) => {
+                        if (isActiveWorkspaceArchived())
+                          metadata.patch(fileTabId, { fileDiffBase: base })
+                        else
+                          emitSetTabPresentation(TabType.FILE, fileTabId, { fileDiffBase: base })
+                      }}
                     />
                   </MarkdownLocalLinkProvider>
                 </div>
@@ -1933,8 +2042,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           workspaceArchived={isActiveWorkspaceArchived()}
                           address={address()}
                           visible={visible()}
-                          viewMode={metadata.get(artifactTabId)?.artifactViewMode}
-                          onViewModeChange={artifactViewMode => metadata.patch(artifactTabId, { artifactViewMode })}
+                          viewMode={artifact()?.artifactViewMode}
+                          onViewModeChange={(artifactViewMode) => {
+                            if (isActiveWorkspaceArchived())
+                              metadata.patch(artifactTabId, { artifactViewMode })
+                            else
+                              emitSetTabPresentation(TabType.ARTIFACT, artifactTabId, { artifactViewMode })
+                          }}
                           onRevisionMeta={(meta) => {
                             setOriginAgentId(meta.originAgentId)
                             metadata.patch(artifactTabId, {

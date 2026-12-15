@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageGet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
 import { registerForChallenge } from '~/lib/webauthn'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { resetSystemInfoMock, setSystemInfoMock } from '~/test-support/systemInfoMock'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 import { SetupPage } from './SetupPage'
 
 const mockSignUp = vi.fn<(...args: unknown[]) => Promise<unknown>>()

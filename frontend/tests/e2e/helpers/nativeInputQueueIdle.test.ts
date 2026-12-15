@@ -10,7 +10,7 @@ import {
   ListAgentInputQueueResponseSchema,
   WorkerAgentInputService,
 } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import { WatchAgentStateSchema, WatchEventsRequestSchema, WatchEventsResponseSchema, WatchMode, WatchRejectionReason, WatchReplayMode, WorkerWatchService } from '../../../src/generated/proto/leapmux/v1/watch_pb'
+import { WatchAgentStateSchema, WatchEventsRequestSchema, WatchEventsResponseSchema, WatchRejectionReason, WatchReplayMode, WorkerWatchService } from '../../../src/generated/proto/leapmux/v1/watch_pb'
 import { AGENT_WATCH_UPDATE_ID } from './agentEventWatch'
 import { NativeInputQueueIdleCollector, readNativeInputQueue, waitForNativeInputQueueIdle } from './nativeInputQueueIdle'
 import { WAIT_REPORT_MARGIN_MS } from './testDeadline'
@@ -33,7 +33,7 @@ function acknowledgement(updateId = AGENT_WATCH_UPDATE_ID, rejectedAgent?: strin
   const agentStates = options.agentStates ?? (rejectedAgent === agentId
     ? []
     : [
-        create(WatchAgentStateSchema, { agentId, mode: WatchMode.FULL, replayId: AGENT_WATCH_UPDATE_ID }),
+        create(WatchAgentStateSchema, { agentId, replayId: AGENT_WATCH_UPDATE_ID }),
       ])
   return create(WatchEventsResponseSchema, {
     event: {
@@ -77,7 +77,7 @@ function queueFrame(agentId: string, options: { revision?: bigint, active?: bool
 }
 
 describe('NativeInputQueueIdleCollector', () => {
-  const fullState = () => create(WatchAgentStateSchema, { agentId: 'agent-1', mode: WatchMode.FULL, replayId: AGENT_WATCH_UPDATE_ID })
+  const fullState = () => create(WatchAgentStateSchema, { agentId: 'agent-1', replayId: AGENT_WATCH_UPDATE_ID })
 
   it.each([
     {
@@ -94,19 +94,13 @@ describe('NativeInputQueueIdleCollector', () => {
     {
       label: 'another agent',
       states: () => [
-        create(WatchAgentStateSchema, { agentId: 'agent-2', mode: WatchMode.FULL, replayId: AGENT_WATCH_UPDATE_ID }),
-      ],
-    },
-    {
-      label: 'another mode',
-      states: () => [
-        create(WatchAgentStateSchema, { agentId: 'agent-1', mode: WatchMode.NOTIFY, replayId: AGENT_WATCH_UPDATE_ID }),
+        create(WatchAgentStateSchema, { agentId: 'agent-2', replayId: AGENT_WATCH_UPDATE_ID }),
       ],
     },
     {
       label: 'another replay ID',
       states: () => [
-        create(WatchAgentStateSchema, { agentId: 'agent-1', mode: WatchMode.FULL, replayId: AGENT_WATCH_UPDATE_ID + 1n }),
+        create(WatchAgentStateSchema, { agentId: 'agent-1', replayId: AGENT_WATCH_UPDATE_ID + 1n }),
       ],
     },
   ])('refuses $label before an idle snapshot can complete the subscription', ({ states }) => {
@@ -267,7 +261,6 @@ describe('waitForNativeInputQueueIdle', () => {
       agents: [
         {
           agentId: 'agent-1',
-          mode: WatchMode.FULL,
           replay: WatchReplayMode.LATEST,
           cursorSeq: 0n,
         },

@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/cleanup"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/nilcheck"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -118,14 +119,35 @@ func (s *AdminWorkerService) DeregisterWorker(ctx context.Context, req *leapmuxv
 	if err := refuseConnectedBundledWorker(&w.Worker, s.workers.OnlineForTrustedPath(w.ID)); err != nil {
 		return nil, err
 	}
-	n, err := s.store.Workers().ForceDeregister(ctx, req.GetId())
-	if err != nil {
+	var rev uint64
+	var notFound bool
+	ownerUID, hasOwner := userid.New(w.RegisteredBy)
+	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		var nextRev uint64
+		if hasOwner {
+			var revErr error
+			nextRev, revErr = tx.UserSync().EnsureAndBumpRev(ctx, ownerUID)
+			if revErr != nil {
+				return revErr
+			}
+		}
+		n, err := tx.Workers().ForceDeregister(ctx, req.GetId())
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			notFound = true
+			return errWorkerDeregisterRollback
+		}
+		rev = nextRev
+		return nil
+	}); err != nil {
+		if notFound {
+			return nil, connect.Errorf(connect.CodeNotFound, "worker %s not found or not active", req.GetId())
+		}
 		return nil, storeConnectError(err, "deregister worker")
 	}
-	if n == 0 {
-		return nil, connect.Errorf(connect.CodeNotFound, "worker %s not found or not active", req.GetId())
-	}
-	s.deregisterEffects.Apply(ctx, req.GetId(), w.RegisteredBy)
+	s.deregisterEffects.ApplyWithRev(ctx, req.GetId(), w.RegisteredBy, rev)
 	return &leapmuxv1.AdminWorkerServiceDeregisterWorkerResponse{}, nil
 }
 

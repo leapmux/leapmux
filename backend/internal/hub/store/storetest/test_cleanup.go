@@ -381,11 +381,16 @@ func (s *Suite) testCleanup(t *testing.T) {
 		wsID := SeedWorkspace(t, st, user.ID, "Cascade WS")
 
 		// Create child records.
-		require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
-			UserID: userid.MustNew(user.ID), WorkspaceID: wsID, WorkerID: worker.ID,
+		uid := userid.MustNew(user.ID)
+		tileID := id.Generate()
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: tileID, WorkspaceID: wsID,
+			Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, WorkspaceID: wsID, WorkerID: worker.ID,
 			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "f1",
-			TileID: "tile-1", Position: "a0",
-			Rendered: false,
+			TileID: tileID, Position: "a0", UpdatedRev: 1,
 		}))
 		secID := id.Generate()
 		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
@@ -412,10 +417,10 @@ func (s *Suite) testCleanup(t *testing.T) {
 		})
 		assert.ErrorIs(t, err, store.ErrNotFound)
 
-		_, err = st.WorkspaceTabIndex().GetOwned(ctx, store.GetOwnedTabParams{
-			UserID: userid.MustNew(user.ID), TabID: "f1",
-		})
-		assert.ErrorIs(t, err, store.ErrNotFound, "the workspace delete must cascade to its owned-tab rows")
+		_, err = st.Layout().GetTab(ctx, uid, "f1")
+		assert.ErrorIs(t, err, store.ErrNotFound, "the workspace delete must cascade to its layout_tabs rows")
+		_, err = st.Layout().GetNode(ctx, uid, tileID)
+		assert.ErrorIs(t, err, store.ErrNotFound, "the workspace delete must cascade to its layout_nodes rows")
 	})
 
 	// delegation_tokens.worker_id is the one foreign key into workers, ON DELETE

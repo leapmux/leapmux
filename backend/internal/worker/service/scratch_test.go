@@ -373,7 +373,7 @@ func TestScratchRestartAndWorkspaceRetention(t *testing.T) {
 	}
 	checkInventory()
 
-	ws := hubservice.NewWorkspaceService(hub.store, hub.registry, nil)
+	ws := hubservice.NewWorkspaceService(hub.store, nil).WithBroadcaster(hub.broadcaster)
 	deleted, err := ws.DeleteWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: hub.owner}), &pb.DeleteWorkspaceRequest{WorkspaceId: hub.workspaceID})
 	require.NoError(t, err)
 	require.False(t, deleted.GetLifecyclePending())

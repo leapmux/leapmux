@@ -374,15 +374,6 @@ tasks:
         -- bun scripts/generate-contracts.mjs --staging {STAGING}
       - *record_artifacts
 
-  generate-conformance-corpus:
-    desc: Regenerate the differential CRDT conformance corpus (deliberate; not part of test runs)
-    deps: [generate-proto]
-    cmds:
-      # Do not run this task from generate or a test target.
-      # The corpus records the Go projection's expected results. Automatic regeneration would accept the change that the tests must detect.
-      # Run this task only after changing the generator. Review the changed expectations.
-      - cd backend && go run ./internal/hub/crdt/internal/genconformance ../testdata/crdt_projection_corpus.json
-
   generate-sqlc:
     desc: Generate all type-safe SQL code
     # Both generators invoke the same Go tool. Run them in order so a cold
@@ -1521,14 +1512,10 @@ tasks:
       - bun scripts/assert-service-account-file.mjs {{.SERVICE_ACCOUNT_FILE | default "" | shellQuote}}
 
   test-backend-race:
-    desc: Run backend tests under the race detector (defaults to the CRDT + hub service packages)
+    desc: Run backend tests under the race detector (defaults to hub layout, syncbus, and service packages)
     cmds:
       - task: prepare-backend
-      # The race detector verifies the CRDT manager's shared generations and lock-free readers.
-      # It also verifies fallback snapshots and compaction of private clones.
-      # TestFallbackBaselineRacesCompaction detects in-place pruning only under -race.
-      # Without the detector, that test can pass despite the race.
-      - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -race -count=1 {{.CLI_ARGS | default "./internal/hub/crdt/... ./internal/hub/service/..."}}
+      - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -race -count=1 {{.CLI_ARGS | default "./internal/hub/layout/... ./internal/hub/syncbus/... ./internal/hub/service/..."}}
 
   test-backend-no-docker:
     desc: Run backend tests, skipping the tests that need Docker
@@ -1656,10 +1643,10 @@ tasks:
       - cd frontend && bun run test:e2e {{.CLI_ARGS}}
 
   bench-backend:
-    desc: Run backend benchmarks (defaults to the CRDT package)
+    desc: Run backend benchmarks (defaults to the hub layout package)
     cmds:
       - task: prepare-backend
-      - cd backend && go test -run '^$' -bench . -benchmem {{.CLI_ARGS | default "./internal/hub/crdt/"}}
+      - cd backend && go test -run '^$' -bench . -benchmem {{.CLI_ARGS | default "./internal/hub/layout/"}}
 
   # --- Linting ---
 

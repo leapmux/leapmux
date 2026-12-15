@@ -42,62 +42,16 @@ func applyArchive(t *testing.T, svc *Service, state leapmuxv1.WorkspaceArchiveSt
 	return resumeAgentIDs
 }
 
-// agentStatusChanges collects the status changes broadcast for one agent from
-// a writer that a watch registration streams into. Duplicates are kept: "how
-// many times" is exactly what the duplicate-request test asks.
-func agentStatusChanges(t *testing.T, w *testResponseWriter, agentID string) []*leapmuxv1.AgentStatusChange {
-	t.Helper()
-	var out []*leapmuxv1.AgentStatusChange
-	for _, s := range w.streamsSnapshot() {
-		var resp leapmuxv1.WatchEventsResponse
-		if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
-			continue
-		}
-		event := resp.GetAgentEvent()
-		if event.GetAgentId() != agentID {
-			continue
-		}
-		if sc := event.GetStatusChange(); sc != nil {
-			out = append(out, sc)
+// agentStateLevelsAfter collects live AgentStateLevel updates for one agent
+// recorded after startIdx on a private-event subscription.
+func agentStateLevelsAfter(rec *privateEventRecorder, startIdx int, agentID string) []*leapmuxv1.AgentStateLevel {
+	var out []*leapmuxv1.AgentStateLevel
+	for _, evt := range rec.snapshot()[startIdx:] {
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID {
+			out = append(out, st)
 		}
 	}
 	return out
-}
-
-// agentStatuses reduces those broadcasts to the status each one carries.
-func agentStatuses(t *testing.T, w *testResponseWriter, agentID string) []leapmuxv1.AgentStatus {
-	t.Helper()
-	var out []leapmuxv1.AgentStatus
-	for _, sc := range agentStatusChanges(t, w, agentID) {
-		out = append(out, sc.GetStatus())
-	}
-	return out
-}
-
-// requireOneStatusChange waits for exactly one status change for the agent and
-// returns it. The broadcast reaches the writer on the broadcaster's goroutine,
-// so the wait is what makes a read of it deterministic.
-func requireOneStatusChange(t *testing.T, w *testResponseWriter, agentID string) *leapmuxv1.AgentStatusChange {
-	t.Helper()
-	var changes []*leapmuxv1.AgentStatusChange
-	require.Eventually(t, func() bool {
-		changes = agentStatusChanges(t, w, agentID)
-		return len(changes) > 0
-	}, time.Second, 10*time.Millisecond, "no status change reached the watcher for %s", agentID)
-	require.Len(t, changes, 1)
-	return changes[0]
-}
-
-// watchAgent opens a notification subscription before the archive starts.
-// Notification mode sends no catch-up status that could satisfy the live-event assertion.
-func watchAgent(t *testing.T, d testRPCDispatcher, agentID string) *testResponseWriter {
-	t.Helper()
-	writer := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		UpdateId: 1, Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
-	}, writer)
-	testutil.AssertEventually(t, func() bool { ack := lastWatchUpdateAck(t, writer); return ack != nil && ack.UpdateId == 1 }, "the notification subscription must be applied before archival")
-	return writer
 }
 
 func TestWorkspaceArchive_StopsProcessesAndPreservesTabData(t *testing.T) {
@@ -230,14 +184,15 @@ func TestWorkspaceArchive_StopsAnAgentThatOwnsNoProcess(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	svc, dispatcher, _ := setupTestService(t)
+	svc, _, _ := setupTestService(t)
 	const agentID = "archive-inactive"
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: agentID, WorkingDir: t.TempDir(),
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
 	require.False(t, svc.Agents.HasAgent(agentID))
-	watcher := watchAgent(t, dispatcher, agentID)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	before := len(rec.snapshot())
 
 	applyArchive(t, svc,
 		leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
@@ -247,15 +202,16 @@ func TestWorkspaceArchive_StopsAnAgentThatOwnsNoProcess(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, row.WorkspaceArchived)
 	assert.False(t, row.ClosedAt.Valid, "archival preserves the open row")
-	// The broadcast reaches a subscriber's stream asynchronously, so this waits
-	// for it rather than reading once: the DB write above is what the handler
+	// The state update reaches a private-event subscriber asynchronously, so this
+	// waits for it rather than reading once: the DB write above is what the handler
 	// completes synchronously, and the delivery trails it.
+	var states []*leapmuxv1.AgentStateLevel
 	testutil.AssertEventually(t, func() bool {
-		return len(agentStatuses(t, watcher, agentID)) == 1
+		states = agentStateLevelsAfter(rec, before, agentID)
+		return len(states) == 1
 	}, "archival broadcasts the agent's settled state")
-	assert.Equal(t,
-		[]leapmuxv1.AgentStatus{leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE},
-		agentStatuses(t, watcher, agentID))
+	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE, states[0].GetStatus())
+	assert.True(t, states[0].GetWorkspaceArchived())
 }
 
 // TestWorkspaceArchive_StopsEveryTabInTheRequest covers the LIST, which the
@@ -1131,14 +1087,25 @@ func TestArchiveAgentLeaseReleasesAfterAFatalAssertion(t *testing.T) {
 	require.NotEmpty(t, recorder.messages)
 }
 
-func TestArchiveWatchUsesNotifyInterest(t *testing.T) {
+func TestArchiveWatchUsesPrivateStateWithoutFullWatch(t *testing.T) {
 	t.Parallel()
-	svc, dispatcher, _ := setupTestService(t)
+	svc, _, _ := setupTestService(t)
 	const id = "archive-notify-interest"
 	createAgentForPath(t, svc, id, t.TempDir())
-	writer := watchAgent(t, dispatcher, id)
-	waitAgentWatchCount(t, svc, id, 1)
-	assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, svc.Watchers.AgentModesForChannel(writer.ChannelID())[id])
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	before := len(rec.snapshot())
+
+	applyArchive(t, svc,
+		leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
+		&leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: id})
+
+	var states []*leapmuxv1.AgentStateLevel
+	testutil.AssertEventually(t, func() bool {
+		states = agentStateLevelsAfter(rec, before, id)
+		return len(states) > 0
+	}, "archival must reach private-state subscribers without a WatchEvents FULL watcher")
+	assert.True(t, states[len(states)-1].GetWorkspaceArchived())
+	assert.False(t, svc.Watchers.agents.hasWatcher(id))
 }
 
 func TestWorkspaceArchive_TerminalClosedBroadcastUsesLiveExitCode(t *testing.T) {
@@ -1164,7 +1131,7 @@ func TestWorkspaceArchive_TerminalClosedBroadcastUsesLiveExitCode(t *testing.T) 
 	wWatch := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
 		UpdateId:  1,
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID, Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: terminalID}},
 	}, wWatch)
 	waitWatchUpdateAck(t, wWatch)
 

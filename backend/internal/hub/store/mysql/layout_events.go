@@ -173,8 +173,7 @@ func readLayoutEventHeadInConn(ctx context.Context, conn *mysqlConn, owner useri
 			HighSequence:  headRow.HighSequence,
 			FloorSequence: headRow.FloorSequence,
 		},
-		WorkspaceLive:         headRow.WorkspaceLive,
-		OwnerLifecyclePending: headRow.OwnerLifecyclePending,
+		WorkspaceLive: headRow.WorkspaceLive,
 	}
 	if headRow.FinalSequence.Valid {
 		final := headRow.FinalSequence.Int64
@@ -227,13 +226,4 @@ func (s *layoutEventStore) ReadPage(ctx context.Context, owner userid.UserID, wo
 		return nil
 	})
 	return page, err
-}
-
-func (s *layoutEventStore) ClaimLifecycle(ctx context.Context, owner userid.UserID, outboxID int64) (bool, error) {
-	userID, ok := userid.OwnerFilter(owner)
-	if !ok {
-		return false, store.ErrNotFound
-	}
-	rows, err := s.conn.q.ClaimLayoutLifecycle(ctx, gendb.ClaimLayoutLifecycleParams{UserID: userID, OutboxID: outboxID})
-	return rows == 1, s.conn.queryError(err)
 }

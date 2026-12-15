@@ -65,13 +65,15 @@ func tabTunnelLists(t *testing.T, bus *PrivateEventsBus, owner userid.UserID) <-
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = bus.SnapshotAndSubscribe(ctx, owner, nil,
-			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-				close(registered)
-				return nil
-			},
+		var once sync.Once
+		_ = bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{},
+			nil,
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
-				if changed := evt.GetTabTunnelsChanged(); changed != nil {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					once.Do(func() { close(registered) })
+					return nil
+				}
+				if changed := evt.GetStateUpdate().GetTabTunnelsChanged(); changed != nil {
 					lists <- changed.GetSessions()
 				}
 				return nil
@@ -361,7 +363,11 @@ func TestTabTunnelStore_ConcurrentOpenAndEnd(t *testing.T) {
 
 func TestPrivateEventVisible_TabTunnels(t *testing.T) {
 	t.Parallel()
-	evt := tabTunnelsChangedEvent([]*leapmuxv1.TabTunnelInfo{{SessionId: "s1", TargetAddr: "10.0.0.5", TargetPort: 5432}})
+	evt := &leapmuxv1.WorkerPrivateEvent{
+		Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{
+			StateUpdate: tabTunnelsChangedUpdate([]*leapmuxv1.TabTunnelInfo{{SessionId: "s1", TargetAddr: "10.0.0.5", TargetPort: 5432}}),
+		},
+	}
 	required := []leapmuxv1.Scope{
 		leapmuxv1.Scope_SCOPE_TUNNEL_OPEN,
 		leapmuxv1.Scope_SCOPE_WORKSPACE_READ,
@@ -394,7 +400,7 @@ func TestPrivateEventsSnapshot_IncludesTheTabTunnels(t *testing.T) {
 	require.NoError(t, err)
 	id, _ := openTabTunnel(t, svc.TabTunnels, tabTunnelOwner, "a")
 
-	events := svc.privateEventsSnapshot(context.Background(), tabTunnelOwner)
+	events := svc.buildPrivateEventsSnapshot(context.Background(), channel.LocalAgentCaller(tabTunnelOwner), PrivateSubscribeOptions{}).Updates
 
 	var statuses, tunnelLists int
 	for _, evt := range events {

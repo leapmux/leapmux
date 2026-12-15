@@ -31,8 +31,9 @@ import { AgentOptionSettlementState, ControlResponseState } from '~/generated/pr
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createAvailableProvidersStore, useAvailableProviders } from '~/hooks/useAvailableProviders'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { getLayoutBridge } from '~/lib/layout'
 import { getMruProviders, touchMruProvider } from '~/lib/mruAgentProviders'
+import { getTabInstanceId } from '~/lib/sync/clientId'
 import { goalActionToProto } from '~/stores/chatGoal'
 import { setOptionValue } from '~/stores/tab.helpers'
 import { emitRemoveTab, emitRemoveTabs, hasLiveTabRecord } from '~/stores/tabOps'
@@ -242,6 +243,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
             requestId,
             claimToken,
             decision: answer.decision,
+            clientId: getTabInstanceId(),
           })
         : await workerAgent.recordControlResponse(workerId, {
             agentId,
@@ -573,7 +575,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   // the UI or rolling back the local state — the tab is already gone.
   const handleAgentClose = (agentId: string, worktree: WorktreeCloseChoice = KEEP_WORKTREE, committedWorkerId?: string): Promise<TabCloseOutcome | undefined> => {
     const workerId = committedWorkerId ?? getAgentWorkerId(agentId)
-    const bridge = getCRDTBridge()
+    const bridge = getLayoutBridge()
 
     // Synchronous local cleanup: the tab disappears immediately.
     retireAgentTabLocally(agentId)
@@ -594,7 +596,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     // That sweep publishes the layout events which retire a late view, so this
     // path only reclaims local state for the ids the Worker reports.
     void result.then((resp) => {
-      if (!resp || getCRDTBridge() !== bridge)
+      if (!resp || getLayoutBridge() !== bridge)
         return
       if (committedWorkerId !== undefined) {
         // Confirmed ordinary teardown includes the Worker's canonical native

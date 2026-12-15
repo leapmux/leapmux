@@ -639,7 +639,9 @@ func TestDeliverControlAnswer_BroadcastsCancelBeforeSyntheticMessage(t *testing.
 	require.NoError(t, err)
 	defer svc.Agents.StopAgent("agent-1")
 
-	registerAgentWatch(svc, "test-ch", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	registerAgentWatch(svc, "test-ch", "agent-1", w)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
+	before := len(rec.snapshot())
 
 	_, errText := deliverControlAnswerForTest(t, svc, "agent-1", "req-1", workerAnswer{
 		content: []byte(`{
@@ -656,18 +658,22 @@ func TestDeliverControlAnswer_BroadcastsCancelBeforeSyntheticMessage(t *testing.
 	})
 	require.Empty(t, errText)
 
-	var kinds []string
+	var messages int
 	for _, stream := range w.streamsSnapshot() {
-		ev := decodeWatchAgentEvent(t, stream)
-		switch ev.GetEvent().(type) {
-		case *leapmuxv1.AgentEvent_ControlCancel:
-			kinds = append(kinds, "cancel")
-		case *leapmuxv1.AgentEvent_AgentMessage:
-			kinds = append(kinds, "message")
+		if decodeWatchAgentEvent(t, stream).GetAgentMessage() != nil {
+			messages++
 		}
 	}
-	require.GreaterOrEqual(t, len(kinds), 2)
-	assert.Equal(t, []string{"cancel", "message"}, kinds[:2])
+	assert.GreaterOrEqual(t, messages, 1, "the synthetic control response message must reach WatchEvents")
+
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot()[before:] {
+			if ctrl := evt.GetStateUpdate().GetAgentControls(); ctrl != nil && ctrl.GetAgentId() == "agent-1" && len(ctrl.GetRequests()) == 0 {
+				return true
+			}
+		}
+		return false
+	}, inputQueueWait, 10*time.Millisecond, "delivering the answer must retire req-1 on PrivateEvents")
 }
 
 func TestDeliverControlAnswer_PersistsOpenCodeQuestionRow(t *testing.T) {
@@ -1002,7 +1008,9 @@ func TestDeliverControlAnswer_DuplicateAnswerDeletesRequestOnce(t *testing.T) {
 	require.NoError(t, err)
 	defer svc.Agents.StopAgent("agent-1")
 
-	registerAgentWatch(svc, "test-ch", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	registerAgentWatch(svc, "test-ch", "agent-1", w)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
+	before := len(rec.snapshot())
 
 	answer := workerAnswer{content: []byte(`{"type":"control_response","response":{"subtype":"success","request_id":"req-1","response":{"behavior":"allow"}}}`)}
 	for range 2 {
@@ -1010,13 +1018,22 @@ func TestDeliverControlAnswer_DuplicateAnswerDeletesRequestOnce(t *testing.T) {
 		require.Empty(t, errText, "neither answer fails -- the winner forwards, the duplicate is a deduped no-op")
 	}
 
-	cancels := 0
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot()[before:] {
+			if ctrl := evt.GetStateUpdate().GetAgentControls(); ctrl != nil && ctrl.GetAgentId() == "agent-1" && len(ctrl.GetRequests()) == 0 {
+				return true
+			}
+		}
+		return false
+	}, inputQueueWait, 10*time.Millisecond, "the claim winner must retire req-1 on PrivateEvents")
+
+	messages := 0
 	for _, stream := range w.streamsSnapshot() {
-		if _, ok := decodeWatchAgentEvent(t, stream).GetEvent().(*leapmuxv1.AgentEvent_ControlCancel); ok {
-			cancels++
+		if decodeWatchAgentEvent(t, stream).GetAgentMessage() != nil {
+			messages++
 		}
 	}
-	assert.Equal(t, 1, cancels, "only the claim winner deletes the request, so the duplicate re-broadcasts no second cancel")
+	assert.Equal(t, 1, messages, "only the claim winner broadcasts the control response message")
 
 	rows, err := svc.Queries.ListMessagesByAgentID(ctx, db.ListMessagesByAgentIDParams{AgentID: "agent-1", Seq: 0, Limit: 10})
 	require.NoError(t, err)
@@ -2492,7 +2509,7 @@ func TestQuestionAnswerSteersIntoTheActiveTurn(t *testing.T) {
 			liveMessages <- message
 		}
 	}
-	registerAgentWatch(svc, writer.channelID, row.ID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, row.ID, writer)
 	_, err := svc.InputQueue.TurnStarted(ctx, "agent-1", true)
 	require.NoError(t, err)
 

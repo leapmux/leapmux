@@ -1066,9 +1066,9 @@ func TestDelegationAllowedProcedures_FailClosed(t *testing.T) {
 		leapmuxv1connect.WorkspaceServiceListTabsProcedure,
 		leapmuxv1connect.WorkspaceServiceLocateTabProcedure,
 		leapmuxv1connect.WorkspaceServiceLocateTileProcedure,
-		leapmuxv1connect.UserCRDTSubmitOpsProcedure,
-		leapmuxv1connect.UserCRDTGetMaterializedProcedure,
-		leapmuxv1connect.UserCRDTUpdatePresenceProcedure,
+		leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
+		leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure,
+		leapmuxv1connect.LayoutServiceUpdatePresenceProcedure,
 	}
 	delegated := &UserInfo{
 		ID:         userid.MustNew("u-delegation"),

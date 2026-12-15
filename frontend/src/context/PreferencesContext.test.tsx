@@ -16,12 +16,14 @@ import {
   SETTING_TURN_END_SOUND_VOLUME_DEFAULT,
 } from '~/generated/contracts/user-settings'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
-import { accountStorageKey, deliverStorageChangeForTests, KEY_BROWSER_PREFS, KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, KEY_PREFERRED_EXTERNAL_APP, localStorageClearForTests, localStorageGet, localStorageRemove, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { accountStorageKey, deliverStorageChangeForTests, KEY_BROWSER_PREFS, KEY_PREFERRED_EXTERNAL_APP, localStorageClearForTests, localStorageRemove, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { buildFontFamily } from '~/lib/fontStack'
+import { clearAccountStateBusForTest, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
+import { laneClientId } from '~/lib/sync/clientId'
 import { applyTheme, DEFAULT_THEME_VALUE, themeStore } from '~/lib/themeStore'
 import { goldenAccountSchema } from '~/test-support/accountSchema'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 
 // Mock the user settings API: ListUserSettings returns no values (every
 // account key stays at its default), and the write RPCs succeed with an echo
@@ -29,6 +31,7 @@ import { TEST_USER_ID } from '~/test-support/crdtBridge'
 const listUserSettings = vi.hoisted(() => vi.fn().mockResolvedValue({ descriptors: [], values: [] }))
 const updateUserSetting = vi.hoisted(() => vi.fn().mockResolvedValue({}))
 const resetUserSetting = vi.hoisted(() => vi.fn().mockResolvedValue({}))
+const showWarnToast = vi.hoisted(() => vi.fn())
 
 vi.mock('~/api/clients', () => ({
   userClient: {
@@ -37,6 +40,10 @@ vi.mock('~/api/clients', () => ({
     resetUserSetting,
   },
   authClient: {},
+}))
+
+vi.mock('~/components/common/Toast', () => ({
+  showWarnToast,
 }))
 
 /** Let every already-settled promise chain run to completion. */
@@ -79,15 +86,17 @@ function captureContext(): { get: () => Prefs } {
 
 beforeEach(() => {
   localStorageClearForTests()
-  listUserSettings.mockResolvedValue({ descriptors: [], values: [] })
-  updateUserSetting.mockResolvedValue({})
-  resetUserSetting.mockResolvedValue({})
+  listUserSettings.mockClear().mockResolvedValue({ descriptors: [], values: [] })
+  updateUserSetting.mockClear().mockResolvedValue({})
+  resetUserSetting.mockClear().mockResolvedValue({})
+  showWarnToast.mockClear()
   // Return the live theme store to its default, so one case's device write
   // cannot decide what the next case starts from.
   applyTheme({ name: 'default', mode: 'system' })
 })
 
 afterEach(() => {
+  clearAccountStateBusForTest()
   localStorageClearForTests()
 })
 
@@ -391,43 +400,45 @@ describe('PreferencesContext — revealAfterDownload (default-on)', () => {
     expect('desktopNotifications' in loadBrowserPrefs()).toBe(false)
   })
 
-  it('defaults showComposerStatusBar to true and round-trips it through browser prefs', () => {
+  it('defaults showComposerStatusBar to true and supports browser overrides', () => {
     const ctx = captureContext()
     expect(ctx.get().showComposerStatusBar()).toBe(true)
+    expect(ctx.get().dual.showComposerStatusBar.browser()).toBeNull()
 
-    // Opting out stores `false`; opting back in removes the key.
-    ctx.get().setShowComposerStatusBar(false)
+    ctx.get().dual.showComposerStatusBar.setBrowser(false)
     expect(ctx.get().showComposerStatusBar()).toBe(false)
     expect(loadBrowserPrefs().showComposerStatusBar).toBe(false)
 
-    ctx.get().setShowComposerStatusBar(true)
+    ctx.get().dual.showComposerStatusBar.setBrowser(null)
     expect(ctx.get().showComposerStatusBar()).toBe(true)
     expect('showComposerStatusBar' in loadBrowserPrefs()).toBe(false)
   })
 
-  it('hydrates a stored `false` for showComposerStatusBar from storage', () => {
+  it('hydrates a stored `false` override for showComposerStatusBar from storage', () => {
     localStorageSet(KEY_BROWSER_PREFS, { showComposerStatusBar: false })
     const ctx = captureContext()
+    expect(ctx.get().dual.showComposerStatusBar.browser()).toBe(false)
     expect(ctx.get().showComposerStatusBar()).toBe(false)
   })
 
-  it('defaults steerOnSend to true and round-trips it through browser prefs', () => {
+  it('defaults steerOnSend to true and supports browser overrides', () => {
     const ctx = captureContext()
     expect(ctx.get().steerOnSend()).toBe(true)
+    expect(ctx.get().dual.steerOnSend.browser()).toBeNull()
 
-    // Opting out stores `false`; opting back in removes the key.
-    ctx.get().setSteerOnSend(false)
+    ctx.get().dual.steerOnSend.setBrowser(false)
     expect(ctx.get().steerOnSend()).toBe(false)
     expect(loadBrowserPrefs().steerOnSend).toBe(false)
 
-    ctx.get().setSteerOnSend(true)
+    ctx.get().dual.steerOnSend.setBrowser(null)
     expect(ctx.get().steerOnSend()).toBe(true)
     expect('steerOnSend' in loadBrowserPrefs()).toBe(false)
   })
 
-  it('hydrates a stored `false` for steerOnSend from storage', () => {
+  it('hydrates a stored `false` override for steerOnSend from storage', () => {
     localStorageSet(KEY_BROWSER_PREFS, { steerOnSend: false })
     const ctx = captureContext()
+    expect(ctx.get().dual.steerOnSend.browser()).toBe(false)
     expect(ctx.get().steerOnSend()).toBe(false)
   })
 })
@@ -528,7 +539,12 @@ describe('PreferencesContext — per-key account writes', () => {
     const ctx = captureContext()
 
     await expect(ctx.get().updateUserSetting('turn_end_sound', 'none')).resolves.toBeUndefined()
-    expect(updateUserSetting).toHaveBeenCalledWith({ key: 'turn_end_sound', partialJson: '"none"' })
+    expect(updateUserSetting).toHaveBeenCalledWith({
+      key: 'turn_end_sound',
+      partialJson: '"none"',
+      clientId: laneClientId('prefs'),
+      clientSeq: 1n,
+    })
     await waitFor(() => expect(ctx.get().dual.turnEndSound.account()).toBe('none'))
     await waitFor(() => expect(ctx.get().accountCustomized().turn_end_sound).toBe(true))
   })
@@ -550,7 +566,12 @@ describe('PreferencesContext — per-key account writes', () => {
   it('stringifies object partials and whole arrays verbatim', async () => {
     const ctx = captureContext()
     await ctx.get().updateUserSetting('ui_fonts', { enabled: true })
-    expect(updateUserSetting).toHaveBeenLastCalledWith({ key: 'ui_fonts', partialJson: '{"enabled":true}' })
+    expect(updateUserSetting).toHaveBeenLastCalledWith({
+      key: 'ui_fonts',
+      partialJson: '{"enabled":true}',
+      clientId: laneClientId('prefs'),
+      clientSeq: 1n,
+    })
 
     await ctx.get().updateUserSetting('keybindings', [
       { key: '$mod+k', command: 'chat.sendMessage' },
@@ -558,6 +579,8 @@ describe('PreferencesContext — per-key account writes', () => {
     expect(updateUserSetting).toHaveBeenLastCalledWith({
       key: 'keybindings',
       partialJson: '[{"key":"$mod+k","command":"chat.sendMessage"}]',
+      clientId: laneClientId('prefs'),
+      clientSeq: 2n,
     })
   })
 
@@ -577,6 +600,8 @@ describe('PreferencesContext — per-key account writes', () => {
     expect(updateUserSetting).toHaveBeenCalledWith({
       key: 'keybindings',
       partialJson: '[{"key":"F9","command":"app.newAgent"}]',
+      clientId: laneClientId('prefs'),
+      clientSeq: 1n,
     })
   })
 
@@ -932,40 +957,110 @@ describe('PreferencesContext — an undeclared account key', () => {
   })
 })
 
-// Every browser-only boolean stores the value that DIFFERS from its
-// default, so a preference left alone costs no bytes.
-describe('PreferencesContext — browser-only booleans', () => {
-  it('defaults showHiddenMessages to off and stores only the opt-in', () => {
-    const ctx = captureContext()
-    expect(ctx.get().showHiddenMessages()).toBe(false)
-    expect('showHiddenMessages' in loadBrowserPrefs()).toBe(false)
-
-    ctx.get().setShowHiddenMessages(true)
-    expect(ctx.get().showHiddenMessages()).toBe(true)
-    expect(loadBrowserPrefs().showHiddenMessages).toBe(true)
-
-    ctx.get().setShowHiddenMessages(false)
-    expect(ctx.get().showHiddenMessages()).toBe(false)
-    expect('showHiddenMessages' in loadBrowserPrefs()).toBe(false)
-  })
-
-  it('defaults expandAgentThoughts to on and stores only the opt-out', () => {
+// The five promoted habit toggles are dual-tier account settings with optional
+// per-device overrides stored in KEY_BROWSER_PREFS.
+describe('PreferencesContext — promoted dual-tier habit toggles & writeActiveTier', () => {
+  it('defaults all five promoted toggles and hydrates browser overrides on mount', () => {
     const ctx = captureContext()
     expect(ctx.get().expandAgentThoughts()).toBe(true)
+    expect(ctx.get().showHiddenMessages()).toBe(false)
+    expect(ctx.get().steerOnSend()).toBe(true)
+    expect(ctx.get().showComposerStatusBar()).toBe(true)
+    expect(ctx.get().directoryPickerShowHidden()).toBe(true)
     expect('expandAgentThoughts' in loadBrowserPrefs()).toBe(false)
+    expect('showHiddenMessages' in loadBrowserPrefs()).toBe(false)
+    expect('steerOnSend' in loadBrowserPrefs()).toBe(false)
+    expect('showComposerStatusBar' in loadBrowserPrefs()).toBe(false)
+    expect('directoryPickerShowHidden' in loadBrowserPrefs()).toBe(false)
 
-    ctx.get().setExpandAgentThoughts(false)
-    expect(loadBrowserPrefs().expandAgentThoughts).toBe(false)
-
-    ctx.get().setExpandAgentThoughts(true)
-    expect('expandAgentThoughts' in loadBrowserPrefs()).toBe(false)
+    localStorageSet(KEY_BROWSER_PREFS, {
+      expandAgentThoughts: false,
+      showHiddenMessages: true,
+      steerOnSend: false,
+      showComposerStatusBar: false,
+      directoryPickerShowHidden: false,
+    })
+    const hydrated = captureContext()
+    expect(hydrated.get().expandAgentThoughts()).toBe(false)
+    expect(hydrated.get().showHiddenMessages()).toBe(true)
+    expect(hydrated.get().steerOnSend()).toBe(false)
+    expect(hydrated.get().showComposerStatusBar()).toBe(false)
+    expect(hydrated.get().directoryPickerShowHidden()).toBe(false)
   })
 
-  it('hydrates each stored boolean on provider mount', () => {
-    localStorageSet(KEY_BROWSER_PREFS, { expandAgentThoughts: false, showHiddenMessages: true })
+  it('updates live on remote UserSettingsDelta push when not overridden and preserves local override when active', async () => {
+    const accountKey = storageAccountFor(TEST_HUB, TEST_USER_ID)
     const ctx = captureContext()
+    await flushMicrotasks()
+
+    // Without override: remote push updates expandAgentThoughts live.
+    emitUserSettingsPush({
+      accountKey,
+      ackedClientSeq: 0,
+      values: [
+        settingValue('expand_agent_thoughts', 'false', true) as never,
+      ],
+    })
+    expect(ctx.get().dual.expandAgentThoughts.account()).toBe(false)
     expect(ctx.get().expandAgentThoughts()).toBe(false)
-    expect(ctx.get().showHiddenMessages()).toBe(true)
+
+    // With local override: remote push updates account() while resolved() stays on the local override.
+    ctx.get().dual.expandAgentThoughts.setBrowser(true)
+    expect(ctx.get().expandAgentThoughts()).toBe(true)
+
+    emitUserSettingsPush({
+      accountKey,
+      ackedClientSeq: 0,
+      values: [
+        settingValue('expand_agent_thoughts', 'false', true) as never,
+      ],
+    })
+    expect(ctx.get().dual.expandAgentThoughts.account()).toBe(false)
+    expect(ctx.get().dual.expandAgentThoughts.browser()).toBe(true)
+    expect(ctx.get().expandAgentThoughts()).toBe(true)
+
+    // Clearing the local override reverts immediately to the synced account default.
+    ctx.get().dual.expandAgentThoughts.setBrowser(null)
+    expect(ctx.get().expandAgentThoughts()).toBe(false)
+  })
+
+  it('writes to account when not overridden and to browser when overridden via writeActiveTier', async () => {
+    updateUserSetting.mockImplementation(async ({ key, partialJson }: { key: string, partialJson: string }) => ({
+      value: settingValue(key, partialJson, true),
+    }))
+    const ctx = captureContext()
+    await flushMicrotasks()
+
+    // No browser override: quick toggle updates the Hub account default and creates no browser override.
+    await ctx.get().setExpandAgentThoughts(false)
+    expect(updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({
+      key: 'expand_agent_thoughts',
+      partialJson: 'false',
+    }))
+    expect(ctx.get().dual.expandAgentThoughts.account()).toBe(false)
+    expect(ctx.get().dual.expandAgentThoughts.browser()).toBeNull()
+    expect('expandAgentThoughts' in loadBrowserPrefs()).toBe(false)
+
+    // With browser override active: quick toggle updates only the browser override and sends no RPC.
+    updateUserSetting.mockClear()
+    ctx.get().dual.expandAgentThoughts.setBrowser(true)
+    await ctx.get().setExpandAgentThoughts(false)
+    expect(updateUserSetting).not.toHaveBeenCalled()
+    expect(ctx.get().dual.expandAgentThoughts.browser()).toBe(false)
+    expect(loadBrowserPrefs().expandAgentThoughts).toBe(false)
+    expect(ctx.get().expandAgentThoughts()).toBe(false)
+  })
+
+  it('rolls back and shows a warning toast when the writeActiveTier account write RPC fails', async () => {
+    updateUserSetting.mockRejectedValueOnce(new Error('hub unavailable'))
+    const ctx = captureContext()
+    await flushMicrotasks()
+    expect(ctx.get().showHiddenMessages()).toBe(false)
+
+    await ctx.get().setShowHiddenMessages(true)
+
+    expect(ctx.get().showHiddenMessages()).toBe(false)
+    expect(showWarnToast).toHaveBeenCalledWith('Failed to save preference', expect.any(Error))
   })
 })
 
@@ -1526,29 +1621,29 @@ describe('PreferencesContext — font tier parse', () => {
   })
 })
 
-// The key lives on its own, so its default is a DELETED key: storing
-// `true` would be an override in the opposite direction and would stop a
-// changed default from reaching a browser that never touched it.
+// Dual-tier directoryPickerShowHidden stores its optional device override in
+// KEY_BROWSER_PREFS rather than the retired standalone key.
 describe('PreferencesContext — directoryPickerShowHidden', () => {
   it('defaults to true with nothing stored', () => {
     const ctx = captureContext()
     expect(ctx.get().directoryPickerShowHidden()).toBe(true)
-    expect(localStorageGet(KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN)).toBeUndefined()
+    expect(ctx.get().dual.directoryPickerShowHidden.browser()).toBeNull()
+    expect('directoryPickerShowHidden' in loadBrowserPrefs()).toBe(false)
   })
 
-  it('stores the opt-out and deletes the key on the way back', () => {
+  it('stores and clears a device override in KEY_BROWSER_PREFS', () => {
     const ctx = captureContext()
-    ctx.get().setDirectoryPickerShowHidden(false)
+    ctx.get().dual.directoryPickerShowHidden.setBrowser(false)
     expect(ctx.get().directoryPickerShowHidden()).toBe(false)
-    expect(localStorageGet(KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN)).toBe(false)
+    expect(loadBrowserPrefs().directoryPickerShowHidden).toBe(false)
 
-    ctx.get().setDirectoryPickerShowHidden(true)
+    ctx.get().dual.directoryPickerShowHidden.setBrowser(null)
     expect(ctx.get().directoryPickerShowHidden()).toBe(true)
-    expect(localStorageGet(KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN)).toBeUndefined()
+    expect('directoryPickerShowHidden' in loadBrowserPrefs()).toBe(false)
   })
 
-  it('hydrates a stored false', () => {
-    localStorageSet(KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, false)
+  it('hydrates a stored false override from KEY_BROWSER_PREFS', () => {
+    localStorageSet(KEY_BROWSER_PREFS, { directoryPickerShowHidden: false })
     expect(captureContext().get().directoryPickerShowHidden()).toBe(false)
   })
 
@@ -1556,8 +1651,32 @@ describe('PreferencesContext — directoryPickerShowHidden', () => {
   // it, which compares against `true` and rendered OFF over a picker that
   // was showing hidden files.
   it('refuses a non-boolean stored value and keeps the default', () => {
-    localStorageSet(KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, 'true')
-    expect(captureContext().get().directoryPickerShowHidden()).toBe(true)
+    localStorageSet(KEY_BROWSER_PREFS, { directoryPickerShowHidden: 'true' as unknown as boolean })
+    const ctx = captureContext()
+    expect(ctx.get().dual.directoryPickerShowHidden.browser()).toBeNull()
+    expect(ctx.get().directoryPickerShowHidden()).toBe(true)
+  })
+
+  it('routes setDirectoryPickerShowHidden through writeActiveTier', async () => {
+    updateUserSetting.mockImplementation(async ({ key, partialJson }: { key: string, partialJson: string }) => ({
+      value: settingValue(key, partialJson, true),
+    }))
+    const ctx = captureContext()
+    await flushMicrotasks()
+
+    await ctx.get().setDirectoryPickerShowHidden(false)
+    expect(updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({
+      key: 'directory_picker_show_hidden',
+      partialJson: 'false',
+    }))
+    expect(ctx.get().directoryPickerShowHidden()).toBe(false)
+    expect('directoryPickerShowHidden' in loadBrowserPrefs()).toBe(false)
+
+    updateUserSetting.mockClear()
+    ctx.get().dual.directoryPickerShowHidden.setBrowser(true)
+    await ctx.get().setDirectoryPickerShowHidden(false)
+    expect(updateUserSetting).not.toHaveBeenCalled()
+    expect(loadBrowserPrefs().directoryPickerShowHidden).toBe(false)
   })
 })
 
@@ -1567,7 +1686,7 @@ describe('PreferencesContext — batchBrowserPrefWrites', () => {
     ctx.get().batchBrowserPrefWrites(() => {
       ctx.get().dual.turnEndSound.setBrowser('none')
       ctx.get().dual.diffView.setBrowser('split')
-      ctx.get().setShowHiddenMessages(true)
+      ctx.get().dual.showHiddenMessages.setBrowser(true)
     })
     const prefs = loadBrowserPrefs()
     expect(prefs.turnEndSound).toBe('none')
@@ -1685,13 +1804,15 @@ describe('PreferencesContext — per-key request ordering', () => {
     expect(ctx.get().dual.turnEndSound.account()).toBe('ding-dong')
   })
 
-  // Writes to DIFFERENT keys are independent: one key's in-flight request
-  // must not hold another key's back.
-  it('issues writes for two keys without either waiting on the other', async () => {
+  // Writes on the `prefs` SyncEngine lane share one monotonic `clientSeq`
+  // watermark per tab (`laneClientId('prefs')`), so they dispatch single-flight
+  // FIFO even across distinct keys to prevent a higher `clientSeq` from
+  // advancing the Hub ack watermark past an earlier in-flight write.
+  it('serializes writes across two keys in FIFO order on the prefs lane', async () => {
     const held = deferred<{ value: unknown }>()
-    const sent: string[] = []
-    updateUserSetting.mockImplementation(({ key }: { key: string }) => {
-      sent.push(key)
+    const sent: Array<{ key: string, clientSeq: bigint }> = []
+    updateUserSetting.mockImplementation(({ key, clientSeq }: { key: string, clientSeq: bigint }) => {
+      sent.push({ key, clientSeq })
       if (key === 'turn_end_sound')
         return held.promise
       return Promise.resolve({
@@ -1701,13 +1822,20 @@ describe('PreferencesContext — per-key request ordering', () => {
     const ctx = captureContext()
 
     const a = ctx.get().updateUserSetting('turn_end_sound', 'none')
-    await ctx.get().updateUserSetting('diff_view', 'split')
-    expect(sent).toEqual(['turn_end_sound', 'diff_view'])
+    const b = ctx.get().updateUserSetting('diff_view', 'split')
+    await Promise.resolve()
+    expect(sent).toEqual([
+      { key: 'turn_end_sound', clientSeq: 1n },
+    ])
 
     held.resolve({
       value: settingValue('turn_end_sound', '"none"', true),
     })
-    await a
+    await Promise.all([a, b])
+    expect(sent).toEqual([
+      { key: 'turn_end_sound', clientSeq: 1n },
+      { key: 'diff_view', clientSeq: 2n },
+    ])
   })
 })
 
@@ -1952,8 +2080,8 @@ describe('PreferencesContext — cross-tab sync', () => {
     expect(ctx.get().showHiddenMessages()).toBe(true)
   })
 
-  // The two preferences that live in a key of their OWN. A listener that
-  // matched the consolidated document alone could never see their event.
+  // The preference that lives in a key of its OWN. A listener that
+  // matched the consolidated document alone could never see its event.
   it('follows a preference stored under its own key', async () => {
     const ctx = captureContext()
     await flushMicrotasks()
@@ -1962,8 +2090,8 @@ describe('PreferencesContext — cross-tab sync', () => {
     announceWrite(storedKeyFor(KEY_PREFERRED_EXTERNAL_APP))
     expect(ctx.get().preferredExternalAppId()).toBe('vscode')
 
-    localStorageSet(KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, false)
-    announceWrite(storedKeyFor(KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN))
+    localStorageSet(KEY_BROWSER_PREFS, { directoryPickerShowHidden: false })
+    announceWrite(storedKeyFor(KEY_BROWSER_PREFS))
     expect(ctx.get().directoryPickerShowHidden()).toBe(false)
   })
 
@@ -2039,9 +2167,9 @@ describe('PreferencesContext — the device tier follows the account', () => {
       terminalRenderer: 'canvas',
       terminalFontSize: 16.75,
       showHiddenMessages: true,
+      directoryPickerShowHidden: false,
     })
     localStorageSet(KEY_PREFERRED_EXTERNAL_APP, 'vscode')
-    localStorageSet(KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, false)
 
     const ctx = captureContext()
     await flushMicrotasks()
@@ -2069,9 +2197,9 @@ describe('PreferencesContext — the device tier follows the account', () => {
       terminalRenderer: 'canvas',
       terminalFontSize: 16.75,
       showHiddenMessages: true,
+      directoryPickerShowHidden: false,
     })
     localStorageSet(KEY_PREFERRED_EXTERNAL_APP, 'vscode')
-    localStorageSet(KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, false)
 
     const ctx = captureContext()
     await flushMicrotasks()
@@ -2107,5 +2235,117 @@ describe('PreferencesContext — the device tier follows the account', () => {
     expect(loadBrowserPrefs().theme).toEqual({ name: 'ayu', mode: 'light' })
     setStorageAccountForTests(TEST_USER_ID)
     expect(loadBrowserPrefs().theme).toEqual({ name: 'nord', mode: 'dark' })
+  })
+})
+
+describe('PreferencesContext — SyncEngine prefs lane and pushed user settings', () => {
+  afterEach(() => {
+    setStorageAccountForTests(TEST_USER_ID)
+  })
+
+  it('sends laneClientId("prefs") and strictly monotonic clientSeq on updateUserSetting and resetUserSetting', async () => {
+    updateUserSetting.mockImplementation(async ({ key, partialJson }: { key: string, partialJson: string }) => ({
+      value: settingValue(key, partialJson, true),
+    }))
+    resetUserSetting.mockResolvedValue({
+      value: settingValue('diff_view', '"unified"', false),
+    })
+
+    const ctx = captureContext()
+    await ctx.get().dual.diffView.setAccount('split')
+    await ctx.get().dual.turnEndSound.setAccount('none')
+    await ctx.get().dual.diffView.reset()
+
+    const expectedClientId = laneClientId('prefs')
+    expect(updateUserSetting).toHaveBeenNthCalledWith(1, {
+      key: 'diff_view',
+      partialJson: '"split"',
+      clientId: expectedClientId,
+      clientSeq: 1n,
+    })
+    expect(updateUserSetting).toHaveBeenNthCalledWith(2, {
+      key: 'turn_end_sound',
+      partialJson: '"none"',
+      clientId: expectedClientId,
+      clientSeq: 2n,
+    })
+    expect(resetUserSetting).toHaveBeenCalledExactlyOnceWith({
+      key: 'diff_view',
+      clientId: expectedClientId,
+      clientSeq: 3n,
+    })
+  })
+
+  it('applies emitUserSettingsPush immediately to account() while preserving local browser overrides', async () => {
+    const accountKey = storageAccountFor(TEST_HUB, TEST_USER_ID)
+    const ctx = captureContext()
+    await flushMicrotasks()
+
+    // Set a device-local override on theme, leave diffView following the account default.
+    ctx.get().dual.theme.setBrowser({ name: 'nord', mode: 'dark' })
+    expect(ctx.get().theme()).toEqual({ name: 'nord', mode: 'dark' })
+
+    emitUserSettingsPush({
+      accountKey,
+      ackedClientSeq: 0,
+      values: [
+        settingValue('theme', JSON.stringify({ name: 'ayu', mode: 'light' }), true) as never,
+        settingValue('diff_view', '"split"', true) as never,
+      ],
+    })
+
+    // Remote account defaults update immediately...
+    expect(ctx.get().dual.theme.account()).toEqual({ name: 'ayu', mode: 'light' })
+    expect(ctx.get().dual.diffView.account()).toBe('split')
+    expect(ctx.get().diffView()).toBe('split')
+    // ...while the local device override on theme remains untouched.
+    expect(ctx.get().dual.theme.browser()).toEqual({ name: 'nord', mode: 'dark' })
+    expect(ctx.get().theme()).toEqual({ name: 'nord', mode: 'dark' })
+
+    // Clearing the device override exposes the newly synced account default.
+    ctx.get().dual.theme.setBrowser(null)
+    expect(ctx.get().theme()).toEqual({ name: 'ayu', mode: 'light' })
+  })
+
+  it('resets the prefs SyncEngine on storageAccount switch and ignores stale pushes for another accountKey', async () => {
+    const accountA = storageAccountFor(TEST_HUB, TEST_USER_ID)
+    const accountB = storageAccountFor(TEST_HUB, 'otheraccount')
+    const ctx = captureContext()
+    await flushMicrotasks()
+
+    emitUserSettingsPush({
+      accountKey: accountA,
+      ackedClientSeq: 0,
+      values: [
+        settingValue('diff_view', '"split"', true) as never,
+      ],
+    })
+    expect(ctx.get().dual.diffView.account()).toBe('split')
+    expect(ctx.get().accountCustomized().diff_view).toBe(true)
+
+    // Switch storageAccount to accountB: account settings must reset cleanly.
+    setStorageAccountForTests('otheraccount')
+    expect(ctx.get().dual.diffView.account()).toBe('unified')
+    expect(ctx.get().accountCustomized()).toEqual({})
+
+    // A stale push for accountA must be ignored under accountB.
+    emitUserSettingsPush({
+      accountKey: accountA,
+      ackedClientSeq: 0,
+      values: [
+        settingValue('diff_view', '"split"', true) as never,
+      ],
+    })
+    expect(ctx.get().dual.diffView.account()).toBe('unified')
+
+    // A push for accountB applies cleanly.
+    emitUserSettingsPush({
+      accountKey: accountB,
+      ackedClientSeq: 0,
+      values: [
+        settingValue('turn_end_sound', '"none"', true) as never,
+      ],
+    })
+    expect(ctx.get().dual.turnEndSound.account()).toBe('none')
   })
 })

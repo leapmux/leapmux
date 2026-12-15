@@ -367,9 +367,9 @@ func Resolve(ctx context.Context, deps Deps, need Need, in Inputs) (Resolved, er
 
 	// GetWorkspace derives nothing -- it exists so a bogus
 	// --workspace fails here with a clear "get workspace X:
-	// not_found" instead of surfacing later as an opaque CRDT no-op.
+	// not_found" instead of surfacing later as an opaque layout no-op.
 	// It is the ONLY workspace-existence check the resolver-driven
-	// CRDT commands get: GetMaterialized returns an empty projection
+	// layout commands get: GetLayoutSnapshot returns an empty snapshot
 	// rather than an error for a workspace the caller can't see.
 	// There is no --worker counterpart; see the package doc.
 	if in.WorkspaceID != "" && deps.GetWorkspace != nil {

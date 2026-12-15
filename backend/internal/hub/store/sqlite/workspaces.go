@@ -25,6 +25,7 @@ func (c *sqliteConn) fromDBWorkspace(w gendb.Workspace) (store.Workspace, error)
 		ID:          w.ID,
 		OwnerUserID: w.OwnerUserID,
 		Title:       title,
+		RootNodeID:  w.RootNodeID,
 		CreatedAt:   w.CreatedAt.Time,
 		DeletedAt:   w.DeletedAt.Ptr(),
 	}, nil
@@ -39,6 +40,7 @@ func (s *workspaceStore) Create(ctx context.Context, p store.CreateWorkspacePara
 		ID:          p.ID,
 		OwnerUserID: p.OwnerUserID.String(),
 		Title:       title,
+		RootNodeID:  p.RootNodeID,
 	}))
 }
 

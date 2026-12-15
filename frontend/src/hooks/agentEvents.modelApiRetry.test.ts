@@ -9,7 +9,7 @@ import { parseMessageContent } from '~/lib/messageParser'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import '~/components/chat/providers'
 
@@ -46,7 +46,7 @@ function withRetryStores(body: (rig: ReturnType<typeof retryStores>) => void) {
 }
 
 function retryStores() {
-  installTestBridge({ workspaceId: WORKSPACE_ID })
+  installTestLayoutBridge({ workspaceId: WORKSPACE_ID })
   const stores = {
     ...createTestTabStores(WORKSPACE_ID),
     agentSessionStore: createAgentSessionStore(),

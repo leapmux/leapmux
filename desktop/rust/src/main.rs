@@ -1882,8 +1882,7 @@ async fn open_userevents_relay(
     slots: State<'_, RelaySlots>,
     relay_id: u64,
     workspace_ids: Vec<String>,
-    resume_hlc: Option<String>,
-    resume_epoch: Option<String>,
+    client_id: Option<String>,
 ) -> Result<(), String> {
     if slots.user_events.is_accepted(relay_id) {
         return Ok(());
@@ -1896,8 +1895,7 @@ async fn open_userevents_relay(
                 proto::OpenUserEventsRelayRequest {
                     relay_id,
                     workspace_ids,
-                    resume_hlc,
-                    resume_epoch,
+                    client_id,
                 },
             )),
             shell.send_request_async(proto::request::Method::CloseUserEventsRelay(

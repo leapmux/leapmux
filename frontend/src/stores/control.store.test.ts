@@ -1,7 +1,10 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ControlRequest } from '~/stores/control.store'
+import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
-import { describe, expect, it } from 'vitest'
-import { ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { describe, expect, it, vi } from 'vitest'
+import { ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
+import { AgentControlRequestSchema, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createControlStore, pendingQuestionCount, requestInstanceId, shownControlRequest } from '~/stores/control.store'
 import { testControlRequest } from '~/test-support/controlRequests'
 
@@ -661,5 +664,283 @@ describe('pendingQuestionCount', () => {
       },
     ]
     expect(pendingQuestionCount(requests)).toBe(2)
+  })
+})
+
+function wireControl(overrides: MessageInitShape<typeof AgentControlRequestSchema> = {}) {
+  const requestId = overrides.requestId ?? 'req-1'
+  return create(AgentControlRequestSchema, {
+    requestId,
+    claimToken: overrides.claimToken ?? `tok-${requestId}`,
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    responseState: ControlResponseState.READY,
+    payload: new TextEncoder().encode(JSON.stringify({
+      request: { tool_name: 'Bash', id: requestId },
+    })),
+    prompt: create(ControlPromptSchema, {
+      kind: {
+        case: 'permission',
+        value: create(PermissionPromptSchema, { title: `Run ${requestId}` }),
+      },
+    }),
+    ...overrides,
+  })
+}
+
+describe('createControlStore reconcileAgentControls', () => {
+  it('preserves receivedAt and object identity for surviving requests while updating responseState and originClientId', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1_000_000)
+      createRoot((dispose) => {
+        const store = createControlStore()
+        store.reconcileAgentControls('agent-1', [
+          wireControl({ requestId: 'r1', claimToken: 'tok-1', responseState: ControlResponseState.READY }),
+        ], 'tab-a')
+
+        const first = store.getRequests('agent-1')[0]
+        expect(first?.receivedAt).toBe(1_000_000)
+        expect(first?.originClientId).toBeUndefined()
+        const firstPromptRef = first?.prompt
+
+        vi.setSystemTime(1_050_000)
+        store.reconcileAgentControls('agent-1', [
+          wireControl({
+            requestId: 'r1',
+            claimToken: 'tok-1',
+            responseState: ControlResponseState.PENDING,
+            originClientId: 'tab-b',
+          }),
+          wireControl({ requestId: 'r2', claimToken: 'tok-2', responseState: ControlResponseState.READY }),
+        ], 'tab-a')
+
+        const requests = store.getRequests('agent-1')
+        expect(requests).toHaveLength(2)
+        // Surviving request keeps both its store proxy reference and its prompt reference.
+        expect(requests[0]).toBe(first)
+        expect(requests[0]?.prompt).toBe(firstPromptRef)
+        expect(requests[0]?.receivedAt).toBe(1_000_000)
+        expect(requests[0]?.responseState).toBe(ControlResponseState.PENDING)
+        expect(requests[0]?.originClientId).toBe('tab-b')
+        expect(requests[1]?.receivedAt).toBe(1_050_000)
+
+        // Rolling back PENDING -> READY clears originClientId.
+        store.reconcileAgentControls('agent-1', [
+          wireControl({ requestId: 'r1', claimToken: 'tok-1', responseState: ControlResponseState.READY }),
+        ], 'tab-a')
+        expect(store.getRequests('agent-1')).toHaveLength(1)
+        expect(store.getRequests('agent-1')[0]).toBe(first)
+        expect(store.getRequests('agent-1')[0]?.responseState).toBe(ControlResponseState.READY)
+        expect(store.getRequests('agent-1')[0]?.originClientId).toBeUndefined()
+        dispose()
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps blocking requests before non-blocking requests in FIFO order', () => {
+    createRoot((dispose) => {
+      const store = createControlStore()
+      store.reconcileAgentControls('agent-1', [
+        wireControl({ requestId: 'q1', nonBlocking: true }),
+        wireControl({ requestId: 'b1', nonBlocking: false }),
+        wireControl({ requestId: 'q2', nonBlocking: true }),
+        wireControl({ requestId: 'b2', nonBlocking: false }),
+      ], 'tab-a')
+
+      expect(store.getRequests('agent-1').map(r => r.requestId)).toEqual(['b1', 'b2', 'q1', 'q2'])
+
+      // Surviving requests keep their established FIFO order even if wire order permutes,
+      // and newly added requests append within their respective group.
+      store.reconcileAgentControls('agent-1', [
+        wireControl({ requestId: 'q2', nonBlocking: true }),
+        wireControl({ requestId: 'b2', nonBlocking: false }),
+        wireControl({ requestId: 'b3', nonBlocking: false }),
+        wireControl({ requestId: 'b1', nonBlocking: false }),
+        wireControl({ requestId: 'q1', nonBlocking: true }),
+        wireControl({ requestId: 'q3', nonBlocking: true }),
+      ], 'tab-a')
+
+      expect(store.getRequests('agent-1').map(r => r.requestId)).toEqual(['b1', 'b2', 'b3', 'q1', 'q2', 'q3'])
+      dispose()
+    })
+  })
+
+  it('preserves questionsOpenByAgent while non-blocking questions remain and closes it when none remain', () => {
+    createRoot((dispose) => {
+      const store = createControlStore()
+      store.reconcileAgentControls('agent-1', [
+        wireControl({ requestId: 'q1', nonBlocking: true }),
+        wireControl({ requestId: 'q2', nonBlocking: true }),
+      ], 'tab-a')
+      store.setQuestionsOpen('agent-1', true)
+      expect(store.questionsOpen('agent-1')).toBe(true)
+
+      // Answering q1 on another device leaves q2 waiting -> questions stay open.
+      store.reconcileAgentControls('agent-1', [
+        wireControl({ requestId: 'b1', nonBlocking: false }),
+        wireControl({ requestId: 'q2', nonBlocking: true }),
+      ], 'tab-a')
+      expect(store.questionsOpen('agent-1')).toBe(true)
+
+      // Answering q2 leaves only blocking b1 -> questions close automatically.
+      store.reconcileAgentControls('agent-1', [
+        wireControl({ requestId: 'b1', nonBlocking: false }),
+      ], 'tab-a')
+      expect(store.questionsOpen('agent-1')).toBe(false)
+      dispose()
+    })
+  })
+
+  it('honors removedInstances except restoring DELIVERED receipts after cancellation', () => {
+    createRoot((dispose) => {
+      const store = createControlStore()
+      const canceledWire = wireControl({ requestId: 'r-cancel', claimToken: 'tok-cancel' })
+      const completedWire = wireControl({ requestId: 'r-done', claimToken: 'tok-done' })
+      store.reconcileAgentControls('agent-1', [canceledWire, completedWire], 'tab-a')
+
+      store.cancelRequest('agent-1', {
+        requestId: 'r-cancel',
+        claimToken: 'tok-cancel',
+        responseState: ControlResponseState.CANCELED,
+      })
+      store.removeRequest('agent-1', 'r-done', 'tok-done')
+      expect(store.getRequests('agent-1')).toEqual([])
+
+      // Stale READY snapshot must not re-insert either locally removed instance.
+      store.reconcileAgentControls('agent-1', [canceledWire, completedWire], 'tab-a')
+      expect(store.getRequests('agent-1')).toEqual([])
+
+      // Worker reporting DELIVERED restores the canceled instance, never the completed one.
+      store.reconcileAgentControls('agent-1', [
+        wireControl({ requestId: 'r-cancel', claimToken: 'tok-cancel', responseState: ControlResponseState.DELIVERED }),
+        wireControl({ requestId: 'r-done', claimToken: 'tok-done', responseState: ControlResponseState.DELIVERED }),
+      ], 'tab-a')
+      expect(store.getRequests('agent-1').map(r => [r.requestId, r.responseState])).toEqual([
+        ['r-cancel', ControlResponseState.DELIVERED],
+      ])
+      dispose()
+    })
+  })
+
+  it('reconciles away absent, COMPLETED, and CANCELED requests and preserves payloadTruncated', () => {
+    createRoot((dispose) => {
+      const store = createControlStore()
+      store.reconcileAgentControls('agent-1', [
+        wireControl({
+          requestId: 'big',
+          claimToken: 'tok-big',
+          payload: new Uint8Array(),
+          payloadTruncated: true,
+        }),
+        wireControl({ requestId: 'done', responseState: ControlResponseState.COMPLETED }),
+        wireControl({ requestId: 'gone', responseState: ControlResponseState.CANCELED }),
+      ], 'tab-a')
+
+      const requests = store.getRequests('agent-1')
+      expect(requests).toHaveLength(1)
+      expect(requests[0]?.requestId).toBe('big')
+      expect(requests[0]?.payloadTruncated).toBe(true)
+      expect(requests[0]?.originalPayload).toBeUndefined()
+      expect(requests[0]?.prompt.kind).toBe('permission')
+
+      // Empty snapshot dismisses the request automatically across devices.
+      store.reconcileAgentControls('agent-1', [], 'tab-a')
+      expect(store.getRequests('agent-1')).toEqual([])
+      dispose()
+    })
+  })
+
+  it('retains DELIVERED and UNCERTAIN via mergeResponseState when a stale READY/PENDING snapshot arrives', () => {
+    createRoot((dispose) => {
+      const store = createControlStore()
+      store.reconcileAgentControls('agent-1', [
+        wireControl({ requestId: 'r-deliv', claimToken: 'tok-deliv', responseState: ControlResponseState.DELIVERED }),
+        wireControl({ requestId: 'r-unc', claimToken: 'tok-unc', responseState: ControlResponseState.UNCERTAIN }),
+      ], 'tab-a')
+
+      store.reconcileAgentControls('agent-1', [
+        wireControl({
+          requestId: 'r-deliv',
+          claimToken: 'tok-deliv',
+          responseState: ControlResponseState.PENDING,
+          originClientId: 'peer-1',
+        }),
+        wireControl({ requestId: 'r-unc', claimToken: 'tok-unc', responseState: ControlResponseState.READY }),
+      ], 'tab-a')
+
+      const [deliv, unc] = store.getRequests('agent-1')
+      expect(deliv?.responseState).toBe(ControlResponseState.DELIVERED)
+      expect(deliv?.originClientId).toBeUndefined()
+      expect(unc?.responseState).toBe(ControlResponseState.UNCERTAIN)
+      dispose()
+    })
+  })
+})
+
+describe('createControlStore retireDeliveredRequest', () => {
+  it('retires only a matching DELIVERED request with matching claimToken and prevents stale resurrection', () => {
+    createRoot((dispose) => {
+      const store = createControlStore()
+      store.addRequest('agent-1', {
+        ...makeRequest('r1', 'agent-1', {}, 'tok-1'),
+        responseState: ControlResponseState.DELIVERED,
+      })
+      store.addRequest('agent-1', {
+        ...makeRequest('r2', 'agent-1', {}, 'tok-2'),
+        responseState: ControlResponseState.READY,
+      })
+      store.addRequest('agent-1', {
+        ...makeRequest('r3', 'agent-1', {}, 'tok-3'),
+        responseState: ControlResponseState.PENDING,
+      })
+      store.addRequest('agent-1', {
+        ...makeRequest('r4', 'agent-1', {}, 'tok-4'),
+        responseState: ControlResponseState.UNCERTAIN,
+      })
+
+      // Mismatched claimToken or missing claimToken must not retire tokenized DELIVERED request.
+      store.retireDeliveredRequest('agent-1', 'r1', 'tok-wrong')
+      store.retireDeliveredRequest('agent-1', 'r1')
+      expect(store.getRequests('agent-1').map(r => r.requestId)).toEqual(['r1', 'r2', 'r3', 'r4'])
+
+      // Non-DELIVERED requests must never be retired.
+      store.retireDeliveredRequest('agent-1', 'r2', 'tok-2')
+      store.retireDeliveredRequest('agent-1', 'r3', 'tok-3')
+      store.retireDeliveredRequest('agent-1', 'r4', 'tok-4')
+      expect(store.getRequests('agent-1').map(r => r.requestId)).toEqual(['r1', 'r2', 'r3', 'r4'])
+
+      // Exact matching DELIVERED request is retired.
+      store.retireDeliveredRequest('agent-1', 'r1', 'tok-1')
+      expect(store.getRequests('agent-1').map(r => r.requestId)).toEqual(['r2', 'r3', 'r4'])
+
+      // A late DELIVERED snapshot for the retired instance must not resurrect it.
+      store.reconcileAgentControls('agent-1', [
+        wireControl({ requestId: 'r1', claimToken: 'tok-1', responseState: ControlResponseState.DELIVERED }),
+        wireControl({ requestId: 'r2', claimToken: 'tok-2', responseState: ControlResponseState.READY }),
+      ], 'tab-a')
+      expect(store.getRequests('agent-1').map(r => r.requestId)).toEqual(['r2'])
+      dispose()
+    })
+  })
+
+  it('closes questionsOpenByAgent when retiring the last non-blocking DELIVERED question', () => {
+    createRoot((dispose) => {
+      const store = createControlStore()
+      store.addRequest('agent-1', {
+        ...makeRequest('q1', 'agent-1', {}, 'tok-q1'),
+        nonBlocking: true,
+        responseState: ControlResponseState.DELIVERED,
+      })
+      store.setQuestionsOpen('agent-1', true)
+      expect(store.questionsOpen('agent-1')).toBe(true)
+
+      store.retireDeliveredRequest('agent-1', 'q1', 'tok-q1')
+      expect(store.getRequests('agent-1')).toEqual([])
+      expect(store.questionsOpen('agent-1')).toBe(false)
+      dispose()
+    })
   })
 })

@@ -433,7 +433,7 @@ func (s *TabPayloadStore) publishRevoked(userID, tabID string, kind leapmuxv1.Ta
 // in Go: every sibling (Get / RevokeRow, the worktree_tabs deletes, and
 // OrphanReconciler.reconcileTabPayloads) binds it, because the
 // (user_id, tab_id) key makes a payload tab ID unique within one user.
-func (s *TabPayloadStore) SnapshotForOwner(ctx context.Context, owner userid.UserID) ([]*leapmuxv1.WorkerPrivateEvent, error) {
+func (s *TabPayloadStore) SnapshotForOwner(ctx context.Context, owner userid.UserID) ([]*leapmuxv1.WorkerStateUpdate, error) {
 	ownerID, ok := userid.OwnerFilter(owner)
 	if !ok {
 		// An unminted owner reaches no row. Answer an empty snapshot rather
@@ -444,7 +444,7 @@ func (s *TabPayloadStore) SnapshotForOwner(ctx context.Context, owner userid.Use
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*leapmuxv1.WorkerPrivateEvent, 0, len(rows))
+	out := make([]*leapmuxv1.WorkerStateUpdate, 0, len(rows))
 	for _, r := range rows {
 		payload, err := decodeTabPayload(r.Payload)
 		if err != nil {
@@ -453,8 +453,8 @@ func (s *TabPayloadStore) SnapshotForOwner(ctx context.Context, owner userid.Use
 			slog.Warn("tab payload snapshot: decode failed", "tab_id", r.TabID, "error", err)
 			continue
 		}
-		out = append(out, &leapmuxv1.WorkerPrivateEvent{
-			Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRegistered{
+		out = append(out, &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
 				TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
 					TabId:   r.TabID,
 					Payload: payload,

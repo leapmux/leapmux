@@ -7,14 +7,14 @@ import { applyNotificationMetadata } from '~/hooks/agentEvents'
 import { parseMessageContent } from '~/lib/messageParser'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import '~/components/chat/providers'
 
 describe('stored supplemental usage', () => {
   it.each([AgentProvider.PI, AgentProvider.ZCODE, AgentProvider.MIMO_CODE])('restores provider %s usage through the shared message resolver', (provider) => {
     createRoot((dispose) => {
-      installTestBridge({ workspaceId: 'supplemental-usage' })
+      installTestLayoutBridge({ workspaceId: 'supplemental-usage' })
       const tabs = createTestTabStores('supplemental-usage')
       const stores = {
         ...tabs,

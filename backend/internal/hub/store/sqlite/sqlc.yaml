@@ -33,16 +33,35 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "Sidebar"
-          # Workspace tab enum
-          # sqlc SILENTLY ignores an override whose table does not exist, so this
-          # entry must specify the column the schema actually declares. One entry
-          # here specified `workspace_tabs`, a table the store removed, and it did
-          # nothing at all: the real columns stayed int64, and workspace_tab_index.go
-          # went on hand-casting them in both directions.
-          - column: "workspace_tab_owned.tab_type"
+          # Normalized layout enums
+          - column: "layout_nodes.kind"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "NodeKind"
+          - column: "layout_nodes.direction"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "SplitDirection"
+              pointer: true
+          - column: "layout_tabs.tab_type"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "TabType"
+          - column: "layout_tabs.display_mode"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "TabDisplayMode"
+              pointer: true
+          - column: "layout_tabs.file_view_mode"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "TabFileViewMode"
+              pointer: true
+          - column: "layout_tabs.artifact_view_mode"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "TabArtifactViewMode"
+              pointer: true
           # The enum columns that store a proto ordinal. Retyping them here
           # deletes the int64() cast every call site wrote in both directions,
           # and it makes a mixed-up pair a COMPILE error rather than a wrong
@@ -63,10 +82,6 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "OAuthResponseMode"
-          - column: "lifecycle_outbox.op_type"
-            go_type:
-              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-              type: "WorkspaceLifecycleOp"
           - column: "api_tokens.issuance"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -81,7 +96,7 @@ sql:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "RedemptionKind"
               pointer: true
-          # Encrypted-at-rest columns (39 columns across 17 tables).
+          # Encrypted-at-rest columns (37 columns across 16 tables).
           # Retyping them to opaque keystore.Ciphertext / NullCiphertext makes
           # forgetting to seal on write or open on read a compile error.
           # Kept in sync with sqlutil.PersistentEncryptedTables and
@@ -136,19 +151,7 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/internal/hub/keystore"
               type: "Ciphertext"
-          - column: "user_state.state_payload"
-            go_type:
-              import: "github.com/leapmux/leapmux/internal/hub/keystore"
-              type: "Ciphertext"
-          - column: "user_op_batches.batch_payload"
-            go_type:
-              import: "github.com/leapmux/leapmux/internal/hub/keystore"
-              type: "Ciphertext"
-          - column: "user_op_batches.transitions_payload"
-            go_type:
-              import: "github.com/leapmux/leapmux/internal/hub/keystore"
-              type: "Ciphertext"
-          - column: "lifecycle_outbox.payload"
+          - column: "user_command_receipts.response_payload"
             go_type:
               import: "github.com/leapmux/leapmux/internal/hub/keystore"
               type: "Ciphertext"

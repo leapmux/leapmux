@@ -65,11 +65,8 @@
  *
  * `sessionStorage` STAYS on the Web Storage API. IndexedDB is per-origin and
  * shared by every tab, while sessionStorage is per-tab and dies with the tab --
- * and that lifetime is load-bearing for every key registered there: the CRDT
- * client identity (`checkpointStore` keys its records by `[userId, clientId]`),
- * per-tab scroll positions and directory listing caches, and transient auth
- * drafts. Reproducing it on IndexedDB needs a tab id plus a collector for dead
- * tabs, and the tab id itself would have to live in sessionStorage.
+ * and that lifetime is load-bearing for every key registered there: per-tab
+ * scroll positions, directory listing caches, and transient auth drafts.
  */
 import type { BrowserPreferences } from './browserPreferences'
 import type { KeyInvalidationChange, KvRow, KvRowTransaction, StorageWrite } from './browserStorageDb'
@@ -132,13 +129,13 @@ export const KEY_KEY_PINS = 'key-pins'
  * very check it exists to fail.
  */
 export const KEY_KEY_PINS_REMOVAL_REVISION = 'key-pins-removal-revision'
-export const KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN = 'directory-selector-show-hidden'
 export const KEY_PREFERRED_EXTERNAL_APP = 'preferred-external-app'
 export const KEY_WORKSPACE_MRU = 'workspace-mru'
 export const KEY_WORKSPACE_SORT = 'workspace-sort'
 export const KEY_USER_EVENTS_RELAY_SEQ = 'user-events-relay-seq'
 export const KEY_CHANNEL_RELAY_SEQ = 'channel-relay-seq'
-export const PREFIX_CRDT_OUTBOX_BATCH = 'crdt-outbox-batch:'
+/** Queued checkout-pin commands awaiting Hub confirmation or retry (`PendingPinCommand[]`). See useLayoutRuntime. */
+export const KEY_PENDING_PIN_COMMANDS = 'pending-pin-commands'
 export const PREFIX_LAUNCH_DIRECTORY = 'launch-directory:'
 /** Per-tab MRU stamp map (`Record<tabId, number>`), single blob. See tabMetadata.store. */
 export const KEY_TAB_MRU = 'tab-mru'
@@ -146,6 +143,8 @@ export const KEY_TAB_MRU = 'tab-mru'
 export const KEY_TAB_TITLES = 'tab-titles'
 /** Per-Worker display name cache (`Record<workerId, string>`), single blob. See workerInfo.store. */
 export const KEY_WORKER_NAMES = 'worker-names'
+/** Queued Needs Attention acks awaiting Worker confirmation (`Record<workerId, Record<tabKey, number>>`). See tabAttentionAck.store. */
+export const KEY_PENDING_ATTENTION_ACKS = 'pending-attention-acks'
 /** Persisted local draft tabs snapshot per account. See draftTabs.persistence. */
 export const KEY_DRAFT_TABS = 'draft-tabs'
 /** Persisted closed-tab reopen stack per account. See closedTabs.persistence. */
@@ -198,8 +197,6 @@ export const KEY_ARTIFACT_CONTINUATION = 'artifact-continuation'
  * field clears itself on a successful send, which is the ordinary end.
  */
 export const KEY_EMAIL_CHANGE_DRAFT = 'email-change-draft'
-
-export const KEY_CLIENT_ID = 'client-id'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const EDITOR_DRAFT_TTL_MS = 7 * DAY_MS
@@ -395,22 +392,13 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: 30 * DAY_MS,
     access: 'async',
   },
-  // Unacknowledged CRDT batches staged before unload, stored one row per
-  // batchId so concurrent windows never clobber each other's in-flight edits.
-  // The exact account namespace prevents a Hub or user switch from replaying
-  // another identity's edits. Seven days caps abandoned batches without
-  // expiring an ordinary offline weekend.
-  [PREFIX_CRDT_OUTBOX_BATCH]: {
-    match: 'prefix',
-    scope: 'account',
-    ttlMs: 7 * DAY_MS,
-    access: 'async',
-  },
-  // `sync`: seeded eagerly from the synchronous account-change callback.
-  [KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN]: {
+  // Pending checkout-pin commands awaiting Hub confirmation or retry across
+  // reloads or offline periods. Account-scoped sync tier so `useLayoutRuntime`
+  // can hydrate and reconcile them synchronously on bootstrap.
+  [KEY_PENDING_PIN_COMMANDS]: {
     match: 'exact',
     scope: 'account',
-    ttlMs: YEAR_MS,
+    ttlMs: 30 * DAY_MS,
     access: 'sync',
   },
   [KEY_PREFERRED_EXTERNAL_APP]: {
@@ -449,6 +437,16 @@ export const LOCAL_KEY_SPECS = {
   // Per-Worker display name cache. Stored in IndexedDB (sync tier, account-scoped)
   // so Worker rows and pickers render names on frame 0 and while offline.
   [KEY_WORKER_NAMES]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  // Queued Needs Attention acks (`Record<workerId, Record<tabKey, number>>`),
+  // where `tabKey` is `"agent:<id>"` or `"terminal:<id>"`. `sync` so
+  // `tabAttentionAck.store` reads pending optimistic acks synchronously on
+  // mount and on `onStorageAccountChange` without flashing dismissed badges.
+  [KEY_PENDING_ATTENTION_ACKS]: {
     match: 'exact',
     scope: 'account',
     ttlMs: 30 * DAY_MS,
@@ -652,12 +650,6 @@ export const SESSION_KEY_SPECS = {
     ttlMs: 10 * MINUTE_MS,
     fixedExpiration: true,
   },
-  // Per-session CRDT client identity. Long-lived so a refresh keeps the same
-  // id; the TTL limits retention if the tab survives for weeks without being
-  // closed. Account-scoped because `checkpointStore` keys its records by
-  // `[userId, clientId]` -- a second account resuming the first account's
-  // client id would claim checkpoints that are not its own.
-  [KEY_CLIENT_ID]: { match: 'exact', scope: 'account', ttlMs: 30 * DAY_MS },
   // An unsent email address, kept only long enough to survive the OAuth
   // round trip that the elevation prompt sends this account shape on. Half an
   // hour covers a provider that asks the user to sign in again; anything the
@@ -1371,8 +1363,7 @@ export interface PreparedStorageAccount {
  * `openKv` already bounds a hung `indexedDB.open`, but a wedged IDB read
  * transaction after open would still leave `AuthContext.setUser` awaiting
  * forever (wedging `BrowserSignIn` in `completing` and `BootSplash` in
- * `Restoring session`). Racing the read against this deadline matches
- * `useCrdtRuntime`'s checkpoint-hydration defense: losing the race falls back
+ * `Restoring session`). Racing the read against this deadline falls back
  * to built-in defaults instead of blocking sign-in.
  */
 export const STORAGE_HYDRATION_TIMEOUT_MS = 10_000
@@ -2082,23 +2073,6 @@ export function localStorageStoreMany(entries: readonly StorageEntryWrite[]): St
 export function localStorageDrop(name: AsyncLocalKey): StorageWrite {
   const { key } = resolveLocalKey(name, 'async')
   return enqueueKvDelete(key, { publish: false })
-}
-
-export async function loadCrdtOutboxBatches(): Promise<[string, Uint8Array][]> {
-  const { key } = resolveLocalKey(PREFIX_CRDT_OUTBOX_BATCH, 'async')
-  await flushKvWrites()
-  const rows = await readKvPrefix(key)
-  const now = Date.now()
-  const entries: [string, Uint8Array][] = []
-  for (const row of rows) {
-    if (row.e > now && row.v instanceof Uint8Array) {
-      entries.push([
-        row.k.slice(key.length),
-        row.v,
-      ])
-    }
-  }
-  return entries
 }
 
 /**

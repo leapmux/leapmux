@@ -19,10 +19,10 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -421,15 +421,17 @@ func TestWorkerStream_InterruptedInventoryDoesNotDeleteTabs(t *testing.T) {
 	t.Parallel()
 	env := setupRegKeyEnv(t)
 	worker := registerStreamWorker(t, env)
-	manager, err := env.registry.Get(t.Context(), worker.RegisteredBy)
-	require.NoError(t, err)
-	manager.SeedStateForTest(func(state *leapmuxv1.UserCrdtState) {
-		state.Workspaces["ws"] = &leapmuxv1.WorkspaceContentsRecord{WorkspaceId: "ws", RootNodeId: "root"}
-		state.Nodes["root"] = &leapmuxv1.NodeRecord{NodeId: "root", Kind: &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF}}
-		for _, tabID := range []string{"present", "stale"} {
-			state.Tabs[tabID] = &leapmuxv1.TabRecord{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE, WorkerId: &leapmuxv1.LWWString{Value: worker.ID}, TileId: &leapmuxv1.LWWString{Value: "root"}, Position: &leapmuxv1.LWWString{Value: "a0"}}
-		}
-	})
+	ownerUID := userid.MustNew(worker.RegisteredBy)
+	wsID := storetest.SeedWorkspace(t, env.store, worker.RegisteredBy, "stream-ws")
+	require.NoError(t, env.store.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
+		UserID: ownerUID, NodeID: "root", WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	for _, tabID := range []string{"present", "stale"} {
+		require.NoError(t, env.store.Layout().UpsertTab(t.Context(), store.UpsertLayoutTabParams{
+			UserID: ownerUID, WorkspaceID: wsID, TileID: "root", TabType: leapmuxv1.TabType_TAB_TYPE_FILE,
+			TabID: tabID, WorkerID: worker.ID, Position: "a0",
+		}))
+	}
 	open := func() *workerTestPeer {
 		peer := dialWorker(t, testutil.DeadlineContext(t), env.server, worker.token)
 		require.NoError(t, peer.Send(helloRequest(postQuantumHello(0x31))))
@@ -443,7 +445,8 @@ func TestWorkerStream_InterruptedInventoryDoesNotDeleteTabs(t *testing.T) {
 	require.NoError(t, peer.Send(&leapmuxv1.ConnectRequest{Payload: &leapmuxv1.ConnectRequest_WorkerTabInventory{WorkerTabInventory: report}}))
 	require.NoError(t, peer.Close())
 	testutil.AssertEventually(t, func() bool { return !env.wMgr.OnlineForTrustedPath(worker.ID) })
-	require.Contains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "stale")
+	_, err := env.store.Layout().GetTab(t.Context(), ownerUID, "stale")
+	require.NoError(t, err, "interrupted inventory must not delete stale tab")
 	peer = open()
 	report = proto.CloneOf(report)
 	report.Complete = true
@@ -451,8 +454,10 @@ func TestWorkerStream_InterruptedInventoryDoesNotDeleteTabs(t *testing.T) {
 	ack, err := peer.Receive()
 	require.NoError(t, err)
 	require.NotNil(t, ack.GetWorkerTabInventoryResp())
-	require.Contains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "present")
-	assert.NotContains(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), "stale")
+	_, err = env.store.Layout().GetTab(t.Context(), ownerUID, "present")
+	require.NoError(t, err)
+	_, err = env.store.Layout().GetTab(t.Context(), ownerUID, "stale")
+	assert.ErrorIs(t, err, store.ErrNotFound)
 	require.NoError(t, peer.Send(&leapmuxv1.ConnectRequest{Payload: &leapmuxv1.ConnectRequest_WorkerTabInventory{WorkerTabInventory: report}}))
 	_, err = peer.Receive()
 	requireWorkerClose(t, err, websocket.StatusProtocolError, channelwire.WorkerCloseReasonInvalidMessage)

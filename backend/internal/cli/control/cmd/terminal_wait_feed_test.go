@@ -54,7 +54,7 @@ func requireNoScreenItem(t *testing.T, items <-chan screenFeedItem) {
 	}
 }
 
-// requireTerminalEntry asserts that req watches t-1 alone, in content mode,
+// requireTerminalEntry asserts that req watches t-1 alone, with screen geometry,
 // from afterOffset.
 func requireTerminalEntry(t *testing.T, req *leapmuxv1.WatchEventsRequest, afterOffset int64) {
 	t.Helper()
@@ -62,7 +62,6 @@ func requireTerminalEntry(t *testing.T, req *leapmuxv1.WatchEventsRequest, after
 	require.Len(t, req.GetTerminals(), 1)
 	entry := req.GetTerminals()[0]
 	assert.Equal(t, "t-1", entry.GetTerminalId())
-	assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_FULL, entry.GetMode())
 	assert.True(t, entry.GetScreenGeometry())
 	assert.Equal(t, afterOffset, entry.GetAfterOffset())
 }
@@ -102,7 +101,6 @@ func requireOutputTerminalEntry(t *testing.T, req *leapmuxv1.WatchEventsRequest,
 	require.Len(t, req.GetTerminals(), 1)
 	entry := req.GetTerminals()[0]
 	assert.Equal(t, "t-1", entry.GetTerminalId())
-	assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_FULL, entry.GetMode())
 	assert.False(t, entry.GetScreenGeometry())
 	assert.Empty(t, entry.GetScreenEpoch())
 	assert.Zero(t, entry.GetAfterGeometryRevision())

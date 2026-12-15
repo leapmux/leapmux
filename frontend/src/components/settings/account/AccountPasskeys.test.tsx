@@ -1,8 +1,10 @@
 import { Code, ConnectError } from '@connectrpc/connect'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { promptForElevation, setElevationPrompter } from '~/lib/elevationPrompt'
+import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { resetSystemInfoMock, setSystemInfoMock } from '~/test-support/systemInfoMock'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { AccountPasskeys } from './AccountPasskeys'
@@ -18,6 +20,8 @@ const mockBeginPasskeyRegistration = vi.fn()
 const mockFinishPasskeyRegistration = vi.fn()
 const mockRegisterForChallenge = vi.fn()
 const mockUser = vi.fn()
+const mockRefreshProfile = vi.fn().mockResolvedValue(undefined)
+const mockStorageAccount = vi.fn(() => storageAccountFor(TEST_HUB, 'user-1'))
 const mockOpenHubPage = vi.fn()
 // The adoption the surface opens before the write leaves. The order records when
 // it opened relative to the RPC.
@@ -46,6 +50,8 @@ vi.mock('~/api/clients', () => ({
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({
     user: () => mockUser(),
+    storageAccount: () => mockStorageAccount(),
+    refreshProfile: mockRefreshProfile,
     openUserAdoption: mockOpenUserAdoption,
   }),
 }))
@@ -675,7 +681,10 @@ describe('AccountPasskeys opens its dialogs on the click', () => {
     mockDeactivatePasskeyAuth.mockResolvedValue({})
   })
 
-  afterEach(() => setElevationPrompter(null))
+  afterEach(() => {
+    setElevationPrompter(null)
+    clearAccountStateBusForTest()
+  })
 
   it('opens the add dialog without verifying anything first', async () => {
     const prompt = vi.fn(async () => true)
@@ -731,5 +740,43 @@ describe('AccountPasskeys opens its dialogs on the click', () => {
 
     release(false)
     await vi.waitFor(() => expect(add).not.toBeDisabled())
+  })
+
+  it('refetches passkeys on AccountStateDomain.CREDENTIALS while mounted and stops after unmount', async () => {
+    const accountKey = storageAccountFor(TEST_HUB, 'user-1')
+    const { unmount } = render(() => <AccountPasskeys />)
+    expect(await screen.findByText('Laptop')).toBeInTheDocument()
+    mockListPasskeys.mockClear()
+    mockRefreshProfile.mockClear()
+
+    // Unrelated account or domain must not refetch.
+    emitAccountStateChanged({
+      accountKey: storageAccountFor(TEST_HUB, 'other'),
+      domain: AccountStateDomain.CREDENTIALS,
+    })
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.APPS })
+    expect(mockListPasskeys).not.toHaveBeenCalled()
+
+    // Matching CREDENTIALS event triggers targeted refetch and updates the list.
+    mockListPasskeys.mockResolvedValueOnce({
+      passkeys: [
+        {
+          id: 'pk-2',
+          friendlyName: 'YubiKey',
+          transports: [],
+          credentialId: 'cred-2',
+        },
+      ],
+      rpId: 'localhost',
+    })
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.CREDENTIALS })
+    expect(await screen.findByText('YubiKey')).toBeInTheDocument()
+    expect(mockListPasskeys).toHaveBeenCalledTimes(1)
+    expect(mockRefreshProfile).toHaveBeenCalledTimes(1)
+
+    // After unmount, further CREDENTIALS events must not refetch.
+    unmount()
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.CREDENTIALS })
+    expect(mockListPasskeys).toHaveBeenCalledTimes(1)
   })
 })

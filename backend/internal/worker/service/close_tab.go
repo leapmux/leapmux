@@ -991,8 +991,10 @@ func (svc *Service) closeAgentTabCommon(userID, agentID string, choice worktreeC
 		// status belongs to the tab. This branch skips applyTabCloseEffects,
 		// so it clears the statuses itself.
 		svc.TabStatuses.forgetClosed(newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, userID))
+		svc.ClearTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID)
 		for _, id := range childDescendants {
 			svc.TabStatuses.forgetClosed(newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, id, userID))
+			svc.ClearTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, id)
 		}
 		return &leapmuxv1.TabCloseOutcome{DescendantAgentIds: childDescendants}
 	}
@@ -1082,7 +1084,11 @@ func (svc *Service) closeQuakeTerminal(terminalID string) *leapmuxv1.TabCloseOut
 	})
 	svc.Terminals.RemoveTerminal(terminalID)
 	svc.clearTerminalBellCoalesce(terminalID)
+	svc.clearTerminalLiveSignals(terminalID)
 	svc.terminalCleanups.closeTab(terminalID)
+	if svc.PrivateEvents != nil {
+		svc.PrivateEvents.PublishTerminalRemoved(svc.RegisteredBy(), terminalID, true)
+	}
 	if !join {
 		release()
 		return &leapmuxv1.TabCloseOutcome{}
@@ -1154,7 +1160,11 @@ func (svc *Service) stopTerminalTabForClose(userID, terminalID, workingDir strin
 	svc.TerminalStartup.cancelAndClear(terminalID, svc.startupCloseDisposition(choice, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, userID), workingDir, &svc.TerminalStartup.startupCore))
 	svc.Terminals.RemoveTerminal(terminalID)
 	svc.clearTerminalBellCoalesce(terminalID)
+	svc.clearTerminalLiveSignals(terminalID)
 	svc.terminalCleanups.closeTab(terminalID)
+	if svc.PrivateEvents != nil {
+		svc.PrivateEvents.PublishTerminalRemoved(svc.RegisteredBy(), terminalID, true)
+	}
 }
 
 func (svc *Service) startupCloseDisposition(choice worktreeCloseChoice, key ownedTabKey, workingDir string, core *startupCore) closeWorktreeDisposition {

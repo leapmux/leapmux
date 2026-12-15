@@ -694,7 +694,7 @@ func TestSynchronousClosersReportNoOutcome(t *testing.T) {
 		assert.Empty(t, svc.closeOutcomes.replay(userid.MustNew("user-1")))
 		assert.False(t, svc.tabsClosing("user-1", []*leapmuxv1.TabIdent{agentTabIdent("racing-agent")}))
 		for _, event := range events.waitForSentinel(t, svc) {
-			assert.Nil(t, event.GetTabCloseFinished(), "a pass that closes nothing reports no outcome")
+			assert.Nil(t, event.GetStateUpdate().GetTabCloseFinished(), "a pass that closes nothing reports no outcome")
 		}
 	})
 
@@ -717,7 +717,7 @@ func TestSynchronousClosersReportNoOutcome(t *testing.T) {
 		assert.Empty(t, svc.closeOutcomes.replay(userid.MustNew("user-1")))
 		assert.False(t, svc.tabsClosing("user-1", []*leapmuxv1.TabIdent{tab}))
 		for _, event := range events.waitForSentinel(t, svc) {
-			assert.Nil(t, event.GetTabCloseFinished(), "the drain reports no outcome")
+			assert.Nil(t, event.GetStateUpdate().GetTabCloseFinished(), "the drain reports no outcome")
 		}
 	})
 }

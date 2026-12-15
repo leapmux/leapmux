@@ -97,22 +97,16 @@ func resolvedControlRow(plugin agent.Provider, agentID string, row db.Message, e
 }
 
 // listControlRequests lists the requests that the agent waits on, each with
-// its prompt and its response state.
+// its prompt and its response state, plus any unfinalized DELIVERED rows from
+// control_response_answers whose request row already disappeared (preserving
+// full payload bytes for lazy "Copy JSON" without resurrecting gone PENDING or
+// UNCERTAIN rows).
 func (svc *Service) listControlRequests(dbAgent db.Agent) (*leapmuxv1.ListControlRequestsResponse, error) {
-	rows, err := svc.Output.ListControlRequests(bgCtx(), dbAgent.ID)
+	requests, err := svc.buildAgentControlsList(bgCtx(), dbAgent.ID, dbAgent.AgentProvider, false)
 	if err != nil {
 		return nil, err
 	}
-	plugin := svc.Agents.Registry().Plugin(dbAgent.AgentProvider)
-	response := &leapmuxv1.ListControlRequestsResponse{}
-	for _, row := range rows {
-		request, err := buildAgentControlRequest(svc.Output, plugin, dbAgent.ID, dbAgent.AgentProvider, row.controlRequest(), row.ClaimToken)
-		if err != nil {
-			return nil, err
-		}
-		response.Requests = append(response.Requests, request)
-	}
-	return response, nil
+	return &leapmuxv1.ListControlRequestsResponse{Requests: requests}, nil
 }
 
 // unanswerableControlRequest refuses a decision about a request whose prompt
@@ -139,6 +133,9 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 	}
 	if r.GetClaimToken() == "" {
 		return nil, invalidControlArgument("the control request claim token is missing")
+	}
+	if err := validatePrivateClientID(r.GetClientId()); err != nil {
+		return nil, invalidControlArgument(err.Error())
 	}
 	native := r.GetNativeResponse()
 	if (r.GetDecision() == nil) == (native == nil) {
@@ -204,7 +201,7 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 		Prompt:    prompt,
 		Decision:  r.GetDecision(),
 	}
-	chosen := workerAnswer{claimToken: r.GetClaimToken(), observedRequest: &meta}
+	chosen := workerAnswer{claimToken: r.GetClaimToken(), observedRequest: &meta, originClientID: r.GetClientId()}
 	var answer agent.ControlAnswer
 	if native != nil {
 		answer, input.Decision, err = matchNativePermissionAnswer(plugin, input, native.GetContent())

@@ -335,84 +335,92 @@ type Workspace struct {
 	ID          string
 	OwnerUserID string
 	Title       string
+	RootNodeID  string
 	CreatedAt   time.Time
 	DeletedAt   *time.Time
 }
 
-// WorkspaceTabRow is a stored row of workspace_tab_owned, the derived tab
-// index. Every row is an owned (live) tab; Rendered says whether the tab's
-// tile is a live leaf reachable from a registered root.
-//
-// The client tab RPCs read only the rendered rows. The worker delegation
-// handler reads any row to find a tab's owning Worker. Worker reconciliation
-// also reads every row, but through WorkerTabStateRow below, which carries the
-// workspace's archive state as well.
-type WorkspaceTabRow struct {
-	UserID            string
-	WorkspaceID       string
-	TabType           leapmuxv1.TabType
-	TabID             string
-	WorkerID          string
-	TileID            string
-	Position          string
-	ParentTabID       string
-	NativeRootAgentID string
-	Rendered          bool
+// LayoutNode represents one row of layout_nodes (LEAF, SPLIT, or GRID).
+type LayoutNode struct {
+	UserID        string
+	NodeID        string
+	WorkspaceID   string
+	Kind          leapmuxv1.NodeKind
+	ParentID      string
+	Position      string
+	Direction     *leapmuxv1.SplitDirection
+	RatiosJSON    *string
+	GridRows      *int32
+	GridCols      *int32
+	RowRatiosJSON *string
+	ColRatiosJSON *string
 }
 
-// WorkerTabStateRow is the owner projection that Worker reconciliation reads.
-// ArchiveState is derived from the workspace's section in the same query.
-type WorkerTabStateRow struct {
-	UserID       string
-	WorkspaceID  string
-	TabType      leapmuxv1.TabType
-	TabID        string
-	WorkerID     string
+// LayoutFloatingWindow represents one row of layout_floating_windows.
+type LayoutFloatingWindow struct {
+	UserID      string
+	WindowID    string
+	WorkspaceID string
+	RootNodeID  string
+	X           float64
+	Y           float64
+	Width       float64
+	Height      float64
+	Opacity     float64
+}
+
+// LayoutTab represents one row of layout_tabs joined with native_agent_tab_lineages.
+type LayoutTab struct {
+	UserID            string
+	TabID             string
+	WorkspaceID       string
+	TileID            string
+	TabType           leapmuxv1.TabType
+	WorkerID          string
+	Position          string
+	ParentTabID       string
+	ParentRev         uint64
+	UpdatedRev        uint64
+	NativeRootAgentID string
+	DisplayMode       *leapmuxv1.TabDisplayMode
+	FileViewMode      *leapmuxv1.TabFileViewMode
+	FileDiffBase      *string
+	ArtifactViewMode  *leapmuxv1.TabArtifactViewMode
+}
+
+// OwnedTab pairs a LayoutTab with its workspace's derived archive state for
+// Worker reconciliation and ownership checks.
+type OwnedTab struct {
+	LayoutTab
 	ArchiveState leapmuxv1.WorkspaceArchiveState
 }
 
-// UserOpBatchRow is a single row of the CRDT op-batch journal.
-type UserOpBatchRow struct {
-	UserID       string
-	PhysicalMs   int64
-	Logical      int64
-	BatchID      string
-	BatchPayload []byte
-	// TransitionsPayload is the proto-marshalled BatchTransitions the resume
-	// path replays as visibility-transition frames (see crdt.ResumeBatch).
-	TransitionsPayload []byte
-	OpCount            int64
+// NativeAgentTabLineage represents one permanent row of native_agent_tab_lineages.
+type NativeAgentTabLineage struct {
+	UserID      string
+	TabID       string
+	WorkerID    string
+	RootAgentID string
 }
 
-// UserStateRow is the materialized UserCrdtState blob. The epoch lives inside
-// the blob, which is what LoadState reads.
-type UserStateRow struct {
-	UserID       string
-	StatePayload []byte
+// WorkspaceCheckoutPin represents one row of workspace_checkout_pins.
+type WorkspaceCheckoutPin struct {
+	UserID      string
+	WorkspaceID string
+	PinID       string
+	WorkerID    string
+	CreatedAt   time.Time
 }
 
-// UserRecentBatchIDRow is a dedup-table row.
-type UserRecentBatchIDRow struct {
-	UserID                   string
-	BatchID                  string
-	BodyHash                 []byte
-	PrincipalID              string
-	CanonicalPhysicalMs      int64
-	CanonicalLogical         int64
-	OpCount                  int64
-	Epoch                    int64
-	ClosedArtifactPlacements []byte
-	ExpiresAt                time.Time
-}
-
-// LifecycleOutboxRow is the persisted outbox payload.
-type LifecycleOutboxRow struct {
-	ID                int64
-	UserID            string
-	OpType            leapmuxv1.WorkspaceLifecycleOp
-	Payload           []byte
-	ConsumedAt        *time.Time
-	LayoutFactWritten bool
+// CommandReceipt represents one row of user_command_receipts.
+// ResponsePayload is decrypted transparently at the store boundary.
+type CommandReceipt struct {
+	UserID          string
+	IdempotencyKey  string
+	PrincipalID     string
+	RequestHash     []byte
+	ResponsePayload []byte
+	ExpiresAt       time.Time
 }
 
 // WorkspaceSection represents a sidebar section for a user.
@@ -1027,6 +1035,7 @@ type CreateWorkspaceParams struct {
 	ID          string
 	OwnerUserID userid.UserID
 	Title       string
+	RootNodeID  string
 }
 
 type ListAccessibleWorkspacesParams struct {
@@ -1045,192 +1054,133 @@ type SoftDeleteWorkspaceParams struct {
 	OwnerUserID userid.UserID
 }
 
-// UpsertTabParams writes one row of the derived tab index the CRDT manager
-// maintains. Rendered reports whether the row is rendered. The adapters always
-// bind this field, so omitting it from a Go literal stores false. The column
-// requires a non-NULL value and has no SQL default.
-//
-// UserID is userid.UserID like every other owner field on a *Params struct in
-// this file: the value is minted once at the store call (hub/service's
-// crdtJournal.CommitBatch mints the committing tenant and hands it to
-// txTabIndexWriter), not per row inside the bulk loop. The row STRUCTS above
-// (WorkspaceTabRow, UserOpBatchRow, ...) stay string-keyed -- their user_id is
-// a column read back out of the database, and typing it would force a mint at
-// the read boundary on data the process never vouched for.
-type UpsertTabParams struct {
-	UserID            userid.UserID
-	WorkspaceID       string
-	TabType           leapmuxv1.TabType
-	TabID             string
-	WorkerID          string
-	TileID            string
-	Position          string
-	ParentTabID       string
-	NativeRootAgentID string
-	Rendered          bool
+type UpsertLayoutNodeParams struct {
+	UserID        userid.UserID
+	NodeID        string
+	WorkspaceID   string
+	Kind          leapmuxv1.NodeKind
+	ParentID      string
+	Position      string
+	Direction     *leapmuxv1.SplitDirection
+	RatiosJSON    *string
+	GridRows      *int32
+	GridCols      *int32
+	RowRatiosJSON *string
+	ColRatiosJSON *string
 }
 
-// ListRenderedTabsByWorkspaceIDsParams scopes the rendered-tab listing to one
-// owner across a set of workspaces. The workspace set alone is not a tenancy
-// scope: tab ids are client-minted and unique only within one user (see
-// GetOwnedTabParams). The composite workspace key makes the row's user the
-// workspace's owner, so binding the caller's id also refuses a caller who does
-// not own a listed workspace.
-type ListRenderedTabsByWorkspaceIDsParams struct {
+type UpsertLayoutFloatingWindowParams struct {
+	UserID      userid.UserID
+	WindowID    string
+	WorkspaceID string
+	RootNodeID  string
+	X           float64
+	Y           float64
+	Width       float64
+	Height      float64
+	Opacity     float64
+}
+
+type UpsertLayoutTabParams struct {
+	UserID           userid.UserID
+	TabID            string
+	WorkspaceID      string
+	TileID           string
+	TabType          leapmuxv1.TabType
+	WorkerID         string
+	Position         string
+	ParentTabID      string
+	ParentRev        uint64
+	UpdatedRev       uint64
+	DisplayMode      *leapmuxv1.TabDisplayMode
+	FileViewMode     *leapmuxv1.TabFileViewMode
+	FileDiffBase     *string
+	ArtifactViewMode *leapmuxv1.TabArtifactViewMode
+}
+
+type RepointTabTileParams struct {
+	UserID      userid.UserID
+	TabID       string
+	WorkspaceID string
+	TileID      string
+	Position    string
+	UpdatedRev  uint64
+}
+
+type RepointTabsTileBulkParams struct {
+	UserID        userid.UserID
+	FromTileIDs   []string
+	ToWorkspaceID string
+	ToTileID      string
+	UpdatedRev    uint64
+}
+
+type UpdateTabParentParams struct {
+	UserID      userid.UserID
+	TabID       string
+	ParentTabID string
+	UpdatedRev  uint64
+}
+
+type DetachTabsByParentIDsParams struct {
 	UserID       userid.UserID
-	WorkspaceIDs []string
+	ParentTabIDs []string
+	UpdatedRev   uint64
 }
 
-type ListRenderedTabsByIDPrefixParams struct {
+type UpdateTabPresentationParams struct {
+	UserID           userid.UserID
+	TabID            string
+	DisplayMode      *leapmuxv1.TabDisplayMode
+	FileViewMode     *leapmuxv1.TabFileViewMode
+	FileDiffBase     *string
+	ArtifactViewMode *leapmuxv1.TabArtifactViewMode
+	UpdatedRev       uint64
+}
+
+type ListLayoutTabsByIDPrefixParams struct {
 	UserID       userid.UserID
 	WorkspaceIDs []string // Optional: empty searches all non-deleted workspaces owned by UserID.
 	IDPrefix     string
 }
 
-// GetOwnedTabParams identifies a single owned-tab row by its PRIMARY KEY.
-//
-// UserID is the tenancy axis and is REQUIRED: workspace_tab_owned is keyed on
-// (user_id, tab_id), and tab ids are client-minted and unique only within one
-// user (a FILE tab id is `file-<millis>-<counter>` from a per-module-load
-// counter, so two clients collide readily). An owner-blind :one on tab_id
-// alone returns whichever tenant's row the index visited first.
-//
-// There is no workspace predicate: the caller that needs this -- the
-// delegation mint -- asks "does this worker host this tab for this
-// user?", which the (user, tab, worker) triple answers on its own. The row's
-// workspace_id was never the tenancy axis and pinning it added nothing the
-// key does not already give.
-type GetOwnedTabParams struct {
-	UserID userid.UserID
-	TabID  string
-}
-
-// ListOwnedTabsByIDsParams batches GetOwnedTabParams for multi-tab lookups.
-type ListOwnedTabsByIDsParams struct {
-	UserID userid.UserID
-	TabIDs []string
-}
-
-// ListOwnedTabsByWorkerParams scopes the worker-reconciliation snapshot to one
-// worker AND one owner. See GetOwnedTabParams for why worker_id alone is not a
-// tenancy scope: nothing in the schema ties a row's user_id to the registrant
-// of the worker it identifies.
-type ListOwnedTabsByWorkerParams struct {
-	UserID   userid.UserID
-	WorkerID string
-}
-
-// ListOwnedTabsByWorkspaceParams scopes the worker fan-out of a workspace
-// deletion to one owner. The composite workspace key makes every row of a
-// workspace its owner's, so for the owner the bind changes nothing; it makes a
-// caller who does not own the workspace see nothing, and it keeps the read
-// owner-scoped by its own WHERE clause.
-type ListOwnedTabsByWorkspaceParams struct {
-	UserID      userid.UserID
-	WorkspaceID string
-}
-
-// OwnedTabRef identifies a tab from the workspace's owned index.
-// NativeRootAgentID is populated for a virtual transcript.
-//
-// Deliberately narrower than WorkspaceTabRow -- the delete path has no use for
-// tile or position, and returning them would invite a caller to act on layout
-// state read from inside a delete transaction.
-type OwnedTabRef struct {
-	WorkerID          string
-	TabType           leapmuxv1.TabType
-	TabID             string
-	NativeRootAgentID string
-}
-
-// TabIndexKey identifies a single row in workspace_tab_owned for bulk-delete
-// by (user_id, tab_id).
-//
-// A zero UserID is representable (Go cannot forbid userid.UserID{}) and is how
-// an unminted CRDT key arrives here; FilterTabIndexKeys drops those rather than
-// binding them, so one unusable key never cancels its neighbours' deletes.
-type TabIndexKey struct {
-	UserID userid.UserID
-	TabID  string
-}
-
-// LocateAccessibleRenderedTabParams identifies a rendered tab without
-// pre-scoping by workspace; the impl applies the user's accessibility
-// filter so the lookup is safe across users.
-type LocateAccessibleRenderedTabParams struct {
+type LocateLayoutTabParams struct {
 	UserID  userid.UserID
-	TabType leapmuxv1.TabType
+	TabType leapmuxv1.TabType // Optional: UNSPECIFIED matches any type.
 	TabID   string
 }
 
-// InsertUserOpBatchParams writes a single row to user_op_batches.
-//
-// It carries no HLC client id: every canonical HLC has client id
-// crdt.CanonicalClockID, and the reader rebuilds it from that constant.
-type InsertUserOpBatchParams struct {
-	UserID       userid.UserID
-	PhysicalMs   int64
-	Logical      int64
-	BatchID      string
-	BatchPayload []byte
-	// TransitionsPayload is the proto-marshalled BatchTransitions (per-entity
-	// {pre,post} workspace) the resume path replays as visibility-transition
-	// frames.
-	TransitionsPayload []byte
-	OpCount            int64
+type UpsertNativeAgentLineageParams struct {
+	UserID      userid.UserID
+	TabID       string
+	WorkerID    string
+	RootAgentID string
 }
 
-// ListUserOpBatchesAfterParams pages the journal after the cursor
-// (AfterPhysicalMs, AfterLogical), compared without a client id; see the
-// ListUserOpBatchesAfter query for why that is exact.
-type ListUserOpBatchesAfterParams struct {
+type UpsertCheckoutPinParams struct {
+	UserID      userid.UserID
+	WorkspaceID string
+	PinID       string
+	WorkerID    string
+	CreatedAt   time.Time
+}
+
+type InsertCommandReceiptParams struct {
 	UserID          userid.UserID
-	AfterPhysicalMs int64
-	AfterLogical    int64
-	// Limit caps the per-call row count so a far-behind subscriber
-	// cannot OOM the broadcaster. Use CRDTBatchPageLimit for the
-	// default page size.
-	Limit int32
+	IdempotencyKey  string
+	PrincipalID     string
+	RequestHash     []byte
+	ResponsePayload []byte
+	ExpiresAt       time.Time
 }
 
-// DeleteUserOpBatchesThroughParams deletes every batch whose last op's
-// canonical HLC is at or below (ThroughPhysicalMs, ThroughLogical).
-type DeleteUserOpBatchesThroughParams struct {
-	UserID            userid.UserID
-	ThroughPhysicalMs int64
-	ThroughLogical    int64
-}
-
-// UpsertUserStateParams owns one immutable state snapshot and its retention
-// projection. Construct it with NewUpsertUserStateParams.
-type UpsertUserStateParams struct {
-	userID               userid.UserID
-	statePayload         []byte
-	compactionPhysicalMs int64
-}
-
-type InsertUserRecentBatchIDParams struct {
-	UserID                   userid.UserID
-	BatchID                  string
-	BodyHash                 []byte
-	PrincipalID              string
-	CanonicalPhysicalMs      int64
-	CanonicalLogical         int64
-	OpCount                  int64
-	Epoch                    int64
-	ClosedArtifactPlacements []byte
-	ExpiresAt                time.Time
-}
-
-type InsertLifecycleOutboxParams struct {
-	UserID  userid.UserID
-	OpType  leapmuxv1.WorkspaceLifecycleOp
-	Payload []byte
-}
-
-type MarkLifecycleOutboxConsumedParams struct {
-	ID         int64
-	ConsumedAt time.Time
+// Validate enforces the required fields on a command receipt before encryption and insert.
+func (p InsertCommandReceiptParams) Validate() error {
+	if p.UserID.IsZero() || p.IdempotencyKey == "" || p.PrincipalID == "" ||
+		len(p.RequestHash) != 32 || len(p.ResponsePayload) == 0 || p.ExpiresAt.IsZero() {
+		return fmt.Errorf("%w: a command receipt requires an owner, idempotency key, principal, 32-byte request hash, response payload, and expiry", ErrInvalidArgument)
+	}
+	return nil
 }
 
 type CreateWorkspaceSectionParams struct {
@@ -2126,8 +2076,10 @@ type ReencryptResult struct {
 	ActiveVersion uint32
 }
 
-// GetWorkerOwnedTabStateParams scopes a point read to one owner's hosting Worker.
-type GetWorkerOwnedTabStateParams struct {
-	UserID          userid.UserID
-	WorkerID, TabID string
+// ClientAck records the highest committed client_seq for one lane-scoped client_id.
+type ClientAck struct {
+	UserID        string
+	ClientID      string
+	LastClientSeq uint64
+	UpdatedAt     time.Time
 }

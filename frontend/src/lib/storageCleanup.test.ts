@@ -9,8 +9,8 @@ import {
   initStorageCleanup,
   isWrappedValue,
   KEY_CHANNEL_RELAY_SEQ,
-  KEY_CLIENT_ID,
   KEY_COLLAPSED_WORKERS,
+  KEY_EMAIL_CHANGE_DRAFT,
   KEY_EXPANDED_WORKSPACES,
   KEY_KEY_PINS,
   KEY_KEY_PINS_REMOVAL_REVISION,
@@ -34,9 +34,9 @@ import {
   TEST_HUB,
 } from '~/lib/browserStorage'
 import { enqueueKvPut, readKvRow, readTrustRowForTests, writeTrustRowForTests } from '~/lib/browserStorageDb'
-import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { testKeyPinHex } from '~/test-support/keyPins'
 import { useTestStorage } from '~/test-support/persistentStorage'
+import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 
 // The sweep works over IndexedDB now, so it needs a database to sweep.
 useTestStorage()
@@ -44,6 +44,7 @@ useTestStorage()
 // Restated rather than imported, so an assertion is an INDEPENDENT statement of
 // the number the registry holds. Importing the module's own constants would
 // make each one compare a value against itself.
+const MINUTE_MS = 60 * 1000
 const DAY_MS = 24 * 60 * 60 * 1000
 const YEAR_MS = 365 * DAY_MS
 
@@ -147,7 +148,6 @@ describe('storageCleanup', () => {
       expect(getTtlForKey('browser-prefs')).toBe(YEAR_MS)
       expect(getTtlForKey('mru-agent-providers')).toBe(YEAR_MS)
       expect(getTtlForKey('key-pins')).toBe(YEAR_MS)
-      expect(getTtlForKey('directory-selector-show-hidden')).toBe(YEAR_MS)
       expect(getTtlForKey('preferred-external-app')).toBe(YEAR_MS)
       expect(getTtlForKey('user-events-relay-seq')).toBe(YEAR_MS)
       expect(getTtlForKey('channel-relay-seq')).toBe(YEAR_MS)
@@ -162,6 +162,7 @@ describe('storageCleanup', () => {
       expect(getTtlForKey('some-other-key')).toBeNull()
       expect(getTtlForKey('theme')).toBeNull()
       expect(getTtlForKey('active-workspace')).toBeNull()
+      expect(getTtlForKey('directory-selector-show-hidden')).toBeNull()
       // The stored form is not a logical name.
       expect(getTtlForKey('leapmux:browser-prefs')).toBeNull()
     })
@@ -241,7 +242,7 @@ describe('storageCleanup', () => {
     })
 
     it('resolves the session table separately from the local one', async () => {
-      expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, 'client-id'))).not.toBeNull()
+      expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, 'email-change-draft'))).not.toBeNull()
       // A localStorage name is not a sessionStorage name.
       expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, 'browser-prefs'))).toBeNull()
     })
@@ -506,9 +507,9 @@ describe('storageCleanup', () => {
     // whose name starts with the singleton must NOT inherit its TTL via prefix
     // matching — that is the whole reason the exact match exists.
     it('does not bleed exact-match TTLs into prefix-matched neighbours', async () => {
-      expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, KEY_CLIENT_ID))).not.toBeNull()
-      expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, `${KEY_CLIENT_ID}-extra`))).toBeNull()
-      expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, `${KEY_CLIENT_ID}:foo`))).toBeNull()
+      expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, KEY_EMAIL_CHANGE_DRAFT))).not.toBeNull()
+      expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, `${KEY_EMAIL_CHANGE_DRAFT}-extra`))).toBeNull()
+      expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, `${KEY_EMAIL_CHANGE_DRAFT}:foo`))).toBeNull()
     })
 
     // Every session singleton, pinned by value for the same reason the
@@ -517,7 +518,8 @@ describe('storageCleanup', () => {
     it('gives every sessionStorage singleton its registered TTL', async () => {
       const ttl = (name: string) => getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, name))
       expect(ttl('expandedWorkspaces')).toBeNull()
-      expect(ttl('client-id')).toBe(30 * DAY_MS)
+      expect(ttl('client-id')).toBeNull()
+      expect(ttl('email-change-draft')).toBe(30 * MINUTE_MS)
       expect(ttl('tab-mru')).toBeNull()
       expect(ttl('fileScroll:abc')).toBe(1 * DAY_MS)
       expect(ttl('activeTab:abc')).toBeNull()

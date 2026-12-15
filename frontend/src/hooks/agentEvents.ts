@@ -1,5 +1,6 @@
 /** Each agent-event handler receives explicit stores and runs independently of the connection hook. */
 import type { AgentActivityState, AgentChatMessage, AgentControlRequest, AgentStatusChange, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentOptionGroupsChanged } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { AgentSettledEventDetail } from '~/lib/agentSettledEvent'
 import type { ParsedMessageContent } from '~/lib/messageParser'
@@ -12,7 +13,7 @@ import type { ToolProgressRetry, ToolProgressUpdate } from '~/stores/chatToolPro
 import type { createControlStore } from '~/stores/control.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { AgentTab, TabAttentionKind } from '~/stores/tab.types'
-import type { LiveWrite, TabMetadataStore } from '~/stores/tabMetadata.store'
+import type { LiveWrite, TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
@@ -757,6 +758,50 @@ export function resolveSettingsTabFields(
   if (fields.optionValues)
     fields.optionValues = applyPendingAxisSuppression(fields.optionValues, prev?.optionValues, pendingAxes)
   return fields
+}
+
+/**
+ * Apply an OptionGroupsChanged frame from FULL WatchEvents to the agent tab:
+ * - Prime the settings label cache when the agent's provider is known.
+ * - Reconcile optionGroups and optionValues through resolveSettingsTabFields so
+ *   in-flight per-axis edits keep their optimistic values.
+ * - Mirror permissionPresets and pendingPermissionPreset onto tabMetadata.
+ * - Record a live catalog write epoch when optionGroups are present so a
+ *   concurrent ListAgents reply cannot overwrite newer live groups.
+ * - Stop the aggregate settings spinner when this agent has no pending change.
+ */
+export function handleAgentOptionGroupsChanged(
+  agentId: string,
+  ev: AgentOptionGroupsChanged,
+  stores: Pick<AgentMessageStores, 'view' | 'metadata'>,
+  settingsLoading: ReturnType<typeof createLoadingSignal>,
+): void {
+  const { view, metadata } = stores
+  const prev = view.getAgentTab(agentId)
+  const prevMeta = metadata.get(agentId)
+  const hasOptionGroups = ev.optionGroups.length > 0
+  const hasPermissionPresets = ev.permissionPresets.length > 0
+  const hasPendingPresetChange = ev.pendingPermissionPreset !== undefined || prevMeta?.pendingPermissionPreset != null
+  if (!hasOptionGroups && !hasPermissionPresets && !hasPendingPresetChange)
+    return
+  if (hasOptionGroups && prev?.agentProvider !== undefined)
+    updateSettingsLabelCache(prev.agentProvider, ev.optionGroups)
+  const pendingSettings = settingsLoading.isPending(agentId)
+  const settingsFields = resolveSettingsTabFields(prev, ev.optionGroups, settingsLoading.pendingAxes(agentId))
+  const update: Partial<TabMetadata> = {
+    ...settingsFields,
+    ...(hasPermissionPresets
+      ? {
+          permissionPresets: [...ev.permissionPresets],
+        }
+      : {}),
+    pendingPermissionPreset: ev.pendingPermissionPreset ?? null,
+  }
+  metadata.patchLive(agentId, update, hasOptionGroups
+    ? ['catalog']
+    : [])
+  if (!pendingSettings)
+    settingsLoading.stop()
 }
 
 /**

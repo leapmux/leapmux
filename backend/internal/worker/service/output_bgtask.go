@@ -418,6 +418,9 @@ func (h *OutputHandler) broadcastBackgroundTasks(rootAgentID string, rows []bgta
 		AgentId: rootAgentID,
 		Event:   &leapmuxv1.AgentEvent_BackgroundTasksChanged{BackgroundTasksChanged: bgtask.SnapshotToProto(rows)},
 	})
+	if h.onAgentStateChanged != nil {
+		h.onAgentStateChanged(rootAgentID)
+	}
 }
 
 // LoadBackgroundTasks returns the root's DISPLAY list, seeding the in-memory
@@ -1071,6 +1074,9 @@ func (s *agentOutputSink) EnsureChildAgent(spec agent.ChildAgentSpec) (string, e
 	}
 	// Linking changes the child's activity. Publish after the cache lock is released because refresh reads that cache.
 	s.publishBackgroundTaskChange(change, settleHeld)
+	if s.h.onAgentStateChanged != nil {
+		s.h.onAgentStateChanged(childID)
+	}
 	return childID, nil
 }
 
@@ -1443,7 +1449,8 @@ func (s *agentOutputSink) cleanupChildLifetime(childAgentID string, child *agent
 			return false
 		}
 		s.freezeChildLifetimeLocked(child)
-		if !s.h.cleanupChildMapsLocked(childAgentID, removal) {
+		completed, decision := s.h.cleanupChildMapsLocked(childAgentID, removal)
+		if !completed {
 			mutation.Unlock()
 			continue
 		}
@@ -1451,6 +1458,7 @@ func (s *agentOutputSink) cleanupChildLifetime(childAgentID string, child *agent
 		agentIDs := child.retireRegisteredTree()
 		s.h.enqueueProgressClears(agentIDs)
 		mutation.Unlock()
+		s.h.notifyActivityPublished(childAgentID, decision)
 		s.h.clearBlockingControlsForCleanup(childAgentID, s.rootAgentID, child)
 		s.h.watcher.DrainAgentEvents(childAgentID)
 		s.h.drainProgressClears(agentIDs)
@@ -1501,11 +1509,13 @@ func (s *agentOutputSink) cleanupUncachedChild(childAgentID string) {
 			mutation.Unlock()
 			return
 		}
-		if !s.h.cleanupChildMapsLocked(childAgentID, removal) {
+		completed, decision := s.h.cleanupChildMapsLocked(childAgentID, removal)
+		if !completed {
 			mutation.Unlock()
 			continue
 		}
 		mutation.Unlock()
+		s.h.notifyActivityPublished(childAgentID, decision)
 		s.h.clearBlockingControlsForCleanup(childAgentID, s.rootAgentID, nil)
 		s.h.watcher.DrainAgentEvents(childAgentID)
 		return

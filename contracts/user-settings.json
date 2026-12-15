@@ -67,6 +67,11 @@
     "trayEnabled": { "protoKey": "tray_enabled", "kind": "bool", "default": false },
     "startOnLogin": { "protoKey": "start_on_login", "kind": "bool", "default": false },
     "debugLogging": { "protoKey": "debug_logging", "kind": "bool", "default": false },
+    "expandAgentThoughts": { "protoKey": "expand_agent_thoughts", "kind": "bool", "default": true },
+    "showHiddenMessages": { "protoKey": "show_hidden_messages", "kind": "bool", "default": false },
+    "steerOnSend": { "protoKey": "steer_on_send", "kind": "bool", "default": true },
+    "showComposerStatusBar": { "protoKey": "show_composer_status_bar", "kind": "bool", "default": true },
+    "directoryPickerShowHidden": { "protoKey": "directory_picker_show_hidden", "kind": "bool", "default": true },
 
     "trayOnClose": {
       "protoKey": "tray_on_close",

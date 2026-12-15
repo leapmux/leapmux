@@ -10,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 )
 
 // The caller's own CONNECTIONS: one row per credential an app holds for this
@@ -194,6 +195,9 @@ func (s *UserService) DisconnectApp(ctx context.Context, req *leapmuxv1.Disconne
 	}
 	// ONE batched eviction, exactly as RevokeApp runs its cascade's effects.
 	s.lifecycle.BearerRevokedBatch(auth.BearerKindAPI, ids)
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainCredentials,
+	})
 	return &leapmuxv1.DisconnectAppResponse{RevokedCredentialCount: revoked}, nil
 }
 
@@ -220,5 +224,8 @@ func (s *UserService) RevokeMyAPIToken(ctx context.Context, req *leapmuxv1.Revok
 		return nil, connect.Errorf(connect.CodeNotFound, "no such credential")
 	}
 	s.lifecycle.BearerRevoked(auth.BearerKindAPI, req.GetId())
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainCredentials,
+	})
 	return &leapmuxv1.RevokeMyAPITokenResponse{}, nil
 }

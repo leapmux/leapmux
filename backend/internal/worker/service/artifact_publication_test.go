@@ -76,7 +76,7 @@ func TestArtifactPublicationCommitsOneMessageAndReturnsExactRetry(t *testing.T) 
 	t.Parallel()
 	svc, dispatcher, caller, sink := artifactPublicationFixture(t)
 	viewer := newTestWriter()
-	registerAgentWatch(svc, viewer.ChannelID(), caller.SourceTabID, leapmuxv1.WatchMode_WATCH_MODE_FULL, viewer)
+	registerAgentWatch(svc, viewer.ChannelID(), caller.SourceTabID, viewer)
 	source := bytes.Repeat([]byte{0, 255}, 8192)
 	request := &leapmuxv1.PublishArtifactRequest{
 		RequestId: "results-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, Title: "Raw results", Source: source,
@@ -273,7 +273,7 @@ func TestArtifactPublicationRollsBackEachWriteBoundary(t *testing.T) {
 			t.Parallel()
 			svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
 			watch := newTestWriter()
-			registerAgentWatch(svc, watch.ChannelID(), publisher.SourceTabID, leapmuxv1.WatchMode_WATCH_MODE_FULL, watch)
+			registerAgentWatch(svc, watch.ChannelID(), publisher.SourceTabID, watch)
 			request := &leapmuxv1.PublishArtifactRequest{
 				RequestId: "commit-boundary", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 				Title: "Report", Source: []byte("<p>Committed report</p>"),

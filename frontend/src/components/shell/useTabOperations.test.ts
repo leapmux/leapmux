@@ -3,15 +3,17 @@ import type { ArchivedPreviewState } from '~/components/shell/ArchivedPreviewDia
 import type { TabBusyReason } from '~/components/shell/tabBusyProbe'
 import type { TabCreationCoordinator } from '~/components/shell/useTabCreation'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { RegisterTabPayloadRequest } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { CloseTabRequestSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import type { LayoutCommandOutcome, LayoutState } from '~/lib/layout'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
+import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { userCRDTClient } from '~/api/clients'
+import { layoutClient } from '~/api/clients'
 import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { closeCheckoutKey } from '~/components/shell/CloseTabTreeDialog'
 import { useTabOperations } from '~/components/shell/useTabOperations'
@@ -19,19 +21,26 @@ import { AgentProvider, MessageSource } from '~/generated/proto/leapmux/v1/agent
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCheckoutDiscovery, InspectLastTabCloseResponseSchema, InspectTabsCloseResponseSchema, LastTabCloseTarget, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
+import {
+  CloseArtifactViewerResponseSchema,
+  LayoutCommandCommittedSchema,
+  LayoutCommandRejectedSchema,
+  LayoutCommandRejectionReason,
+  LayoutStateSnapshotSchema,
+} from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { BatchCommittedSchema, BatchRejectionReason, BatchRejectionSchema, CloseArtifactViewerResponseSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { RegisterTabPayloadRequestSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { ChannelError } from '~/lib/channelError'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { getLayoutBridge } from '~/lib/layout'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { createDraftTabStore, newDraft } from '~/stores/draftTabs.store'
-import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
-import { buildCloseTileOps } from '~/stores/tileOps'
+import { emitRemoveTab } from '~/stores/tabOps'
+import { buildCloseTileCommand } from '~/stores/tileOps'
 import { deferred, flush } from '~/test-support/async'
-import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { makeMessage } from '~/test-support/messageFactory'
 import { answerCloseTab } from '~/test-support/tabCloseOutcomes'
@@ -74,13 +83,79 @@ function selectionProofs(): unknown[][] {
   return mockInspectWorktreeRemoval.mock.calls
     .filter(([, request]: unknown[]) => Boolean((request as { removalSelectionId?: string }).removalSelectionId))
 }
-const mockGetMaterialized = vi.fn(() => Promise.resolve({
-  state: getCRDTBridge()?.speculativeState(),
+function committedOutcome(): LayoutCommandOutcome {
+  return {
+    kind: 'committed',
+    value: create(LayoutCommandCommittedSchema, {}),
+  }
+}
+
+function snapshotFromLayoutState(state: LayoutState | null | undefined) {
+  if (!state)
+    return undefined
+  return create(LayoutStateSnapshotSchema, {
+    userId: state.userId,
+    rev: state.rev,
+    workspaces: Object.values(state.workspaces).map(ws => ({
+      workspaceId: ws.workspaceId,
+      rootNodeId: ws.rootNodeId,
+      pins: (ws.pins ?? []).map(p => ({ pinId: p.pinId, workerId: p.workerId })),
+    })),
+    nodes: Object.values(state.nodes).map(n => ({
+      nodeId: n.nodeId,
+      workspaceId: n.workspaceId,
+      kind: n.kind,
+      parentId: n.parentId,
+      position: n.position,
+      direction: n.direction ?? 0,
+      ratios: [...n.ratios],
+      gridRows: n.gridRows,
+      gridCols: n.gridCols,
+      rowRatios: [...n.rowRatios],
+      colRatios: [...n.colRatios],
+    })),
+    floatingWindows: Object.values(state.floatingWindows).map(fw => ({
+      windowId: fw.windowId,
+      workspaceId: fw.workspaceId,
+      rootNodeId: fw.rootNodeId,
+      x: fw.x,
+      y: fw.y,
+      width: fw.width,
+      height: fw.height,
+      opacity: fw.opacity,
+    })),
+    tabs: Object.values(state.tabs).map(t => ({
+      tab: { tabType: t.tabType, tabId: t.tabId },
+      workspaceId: t.workspaceId,
+      tileId: t.tileId,
+      workerId: t.workerId,
+      position: t.position,
+      parentTabId: t.parentTabId,
+      parentRev: t.parentRev,
+      nativeRootAgentId: t.nativeRootAgentId,
+      ...(t.displayMode !== undefined
+        ? { displayMode: t.displayMode }
+        : {}),
+      ...(t.fileViewMode !== undefined
+        ? { fileViewMode: t.fileViewMode }
+        : {}),
+      ...(t.fileDiffBase !== undefined
+        ? { fileDiffBase: t.fileDiffBase }
+        : {}),
+      ...(t.artifactViewMode !== undefined
+        ? { artifactViewMode: t.artifactViewMode }
+        : {}),
+    })),
+  })
+}
+
+const mockGetLayoutSnapshot = vi.fn(() => Promise.resolve({
+  snapshot: snapshotFromLayoutState(getLayoutBridge()?.speculativeState()),
 }))
 
 vi.mock('~/api/clients', () => ({
-  userCRDTClient: {
-    getMaterialized: () => mockGetMaterialized(),
+  layoutClient: {
+    getLayoutSnapshot: () => mockGetLayoutSnapshot(),
     closeArtifactViewer: vi.fn(),
   },
   workerClient: {
@@ -185,7 +260,7 @@ function addFile(
   filePath: string,
 ) {
   nextPosition += 1
-  emitAddTab({
+  addTestTab({
     type: TabType.FILE,
     id,
     tileId,
@@ -204,7 +279,7 @@ function addAgent(
   meta: Record<string, unknown> = {},
 ) {
   nextPosition += 1
-  emitAddTab({
+  addTestTab({
     type: TabType.AGENT,
     id,
     tileId,
@@ -242,7 +317,7 @@ function setup(
 ) {
   // Override the global test bridge with a known tile id so the
   // projection's root leaf is the tile these tests address.
-  const harness = installTestBridge({ rootTileId: 'tile-1' })
+  const harness = installTestLayoutBridge({ rootTileId: 'tile-1' })
   publisher = createCanonicalTabPublisher(harness)
   const stores = createTestTabStores(opts.unbootstrapped ? 'ws-never-bootstrapped' : 'ws-test')
   const { view, metadata, selection, layoutStore } = stores
@@ -312,6 +387,7 @@ function setup(
 
   return {
     ...stores,
+    harness,
     openBrowserDraft,
     creation,
     chatStore,
@@ -325,7 +401,7 @@ function setup(
       addAgent(stores, id, onTile, undefined, meta),
     addTerminal: (id: string, onTile = tileId) => {
       nextPosition += 1
-      emitAddTab({
+      addTestTab({
         type: TabType.TERMINAL,
         id,
         tileId: onTile,
@@ -1662,7 +1738,7 @@ describe('useTabOperations', () => {
           // The commit phase is deferred to a microtask, so the teardown lands
           // after handleTabClose resolves.
           await flush()
-          expect(handleTerminalClose).toHaveBeenCalledWith('term-confirm', KEEP_WORKTREE)
+          expect(handleTerminalClose).toHaveBeenCalledWith('term-confirm', KEEP_WORKTREE, 'w-1')
         }
         finally {
           dispose()
@@ -1892,7 +1968,7 @@ describe('useTabOperations', () => {
         await ops.handleTabClose(tab)
 
         expect(ops.lastTabConfirmDialog.value()).toBeNull()
-        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE)
+        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE, 'w-1')
       }
       finally {
         dispose()
@@ -1904,13 +1980,13 @@ describe('useTabOperations', () => {
     await createRoot(async (dispose) => {
       try {
         const onScratchClosed = vi.fn()
-        const { view, ops } = setup(undefined, undefined, { onScratchClosed })
+        const { view, ops, harness } = setup(undefined, undefined, { onScratchClosed })
         const tab = view.getAgentTab('agent-a')!
         expect(tab.scratchId).toBeUndefined()
         const retained = deferred<{ agents: { id: string, workerId: string, scratchId: string, workingDir: string }[] }>()
         mockListAgents.mockReturnValueOnce(retained.promise)
-        const commit = vi.fn(async () => ({ kind: 'committed' as const }))
-        getCRDTBridge()!.commit = commit
+        const commit = vi.fn(async () => committedOutcome())
+        harness.onCommit = commit
         const closing = ops.handleTabClose(tab)
         await settle()
         expect(commit).not.toHaveBeenCalled()
@@ -1938,10 +2014,10 @@ describe('useTabOperations', () => {
     await createRoot(async (dispose) => {
       try {
         const onScratchClosed = vi.fn()
-        const { view, ops, metadata } = setup(undefined, () => false, { onScratchClosed })
+        const { view, ops, metadata, harness } = setup(undefined, () => false, { onScratchClosed })
         metadata.patch('agent-a', { scratchId: 'saved', workingDir: '/saved' })
         mockInspectLastTabClose.mockRejectedValueOnce(new ChannelError('transport', 'channel closed by server'))
-        getCRDTBridge()!.commit = async () => ({ kind: 'committed' })
+        harness.onCommit = async () => committedOutcome()
         expect(await ops.handleTabClose(view.getAgentTab('agent-a')!)).toBe(true)
         expect(onScratchClosed).toHaveBeenCalledExactlyOnceWith('ws-test', 'w-1', '/saved')
       }
@@ -1995,7 +2071,7 @@ describe('useTabOperations', () => {
         const held = deferred<{ kind: 'unknown', batchId: string, pinId: string }>()
         const pins = {
           preparePin: vi.fn(() => held.promise),
-          retryPinEdit: vi.fn(async () => ({ kind: 'committed' as const })),
+          retryPinEdit: vi.fn(async () => committedOutcome()),
           hasPin: () => scenario !== 'removed',
           forWorkspace: () => [],
         }
@@ -2030,7 +2106,7 @@ describe('useTabOperations', () => {
         }
         else {
           expect(ops.lastTabConfirmDialog.value()?.retryBatchId).toBe('batch')
-          const submitted = deferred<{ kind: 'committed' }>()
+          const submitted = deferred<LayoutCommandOutcome>()
           pins.retryPinEdit.mockReturnValueOnce(submitted.promise)
           const retry = dialog.keep!(true)
           void dialog.keep!(true)
@@ -2051,7 +2127,7 @@ describe('useTabOperations', () => {
             const second = deferred<{ kind: 'unknown', batchId: string, pinId: string }>()
             pins.preparePin.mockReturnValueOnce(second.promise)
             const newKeep = replacement.keep!(true)
-            submitted.resolve({ kind: 'committed' })
+            submitted.resolve(committedOutcome())
             await retry
             expect(ops.lastTabConfirmDialog.value()?.pinPending).toBe(true)
             expect(ops.lastTabConfirmDialog.value()?.resolve).toBe(replacement.resolve)
@@ -2060,7 +2136,7 @@ describe('useTabOperations', () => {
             await newKeep
             expect(await next).toBe(false)
           }
-          submitted.resolve({ kind: 'committed' })
+          submitted.resolve(committedOutcome())
           await retry
           if (scenario === 'cancel submitted' || scenario === 'replacement') {
             expect(await close).toBe(false)
@@ -2105,7 +2181,7 @@ describe('useTabOperations', () => {
         ops.lastTabConfirmDialog.value()!.resolve({ kind: 'close-anyway' })
         await closePromise
 
-        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE)
+        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE, 'w-1')
       }
       finally {
         dispose()
@@ -2121,9 +2197,9 @@ describe('useTabOperations', () => {
     await createRoot(async (dispose) => {
       try {
         const onCheckoutRemoved = vi.fn()
-        const { view, ops, handleAgentClose } = setup(undefined, undefined, { onCheckoutRemoved, emptyWorkspace: true })
+        const { view, ops, handleAgentClose, harness } = setup(undefined, undefined, { onCheckoutRemoved, emptyWorkspace: true })
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
-        getCRDTBridge()!.commit = async () => ({ kind: 'committed' })
+        harness.onCommit = async () => committedOutcome()
         mockInspectLastTabClose.mockResolvedValueOnce({
           shouldPrompt: true,
           target: LastTabCloseTarget.WORKTREE,
@@ -2133,7 +2209,7 @@ describe('useTabOperations', () => {
         })
         handleAgentClose.mockImplementationOnce(async () => {
           if (!current)
-            installTestBridge({ rootTileId: 'other' })
+            installTestLayoutBridge({ rootTileId: 'other' })
           return create(TabCloseOutcomeSchema, { worktreeRemoval: removal })
         })
         const closing = ops.handleTabClose(view.getAgentTab('agent-a')!)
@@ -2195,7 +2271,7 @@ describe('useTabOperations', () => {
           expectedHeadCommit: 'c2',
           force: true,
           reviewedForceReasons: ['The worktree has uncommitted or untracked changes'],
-        })
+        }, 'w-1')
         // The single-tab close reports the worker's REAL outcome when it lands,
         // through the same mapper the Delete branch dialog uses. It no longer
         // promises a removal at click time -- which left STILL_REFERENCED and a
@@ -2260,7 +2336,7 @@ describe('useTabOperations', () => {
         // `git worktree remove`, so the removal cannot be honoured.
         // (`handleAgentClose` is the seam that emits the CRDT tombstone; it is
         // stubbed here, so the assertion is that the commit phase RAN at all.)
-        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE)
+        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE, 'w-1')
       }
       finally {
         dispose()
@@ -2333,7 +2409,7 @@ describe('useTabOperations', () => {
         await ops.handleTabClose(tab)
 
         expect(mockShowWarnToast).toHaveBeenCalledWith('git state unavailable; closed without checking for uncommitted or unpushed changes')
-        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE)
+        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE, 'w-1')
       }
       finally {
         dispose()
@@ -2669,7 +2745,7 @@ describe('useTabOperations.handleTabClose subagent sweep', () => {
   it('closes open native descendants through an unhydrated native transcript', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, handleAgentClose, retireAgentTabLocally } = setup()
+        const { view, ops, handleAgentClose, retireAgentTabLocally, harness } = setup()
         const at = { workerId: 'w-1', nativeRootAgentId: 'root' }
         publisher.publish(TabType.AGENT, 'root', { workerId: at.workerId })
         for (const id of ['native', 'grandchild', 'sibling'])
@@ -2682,8 +2758,8 @@ describe('useTabOperations.handleTabClose subagent sweep', () => {
             { id: 'sibling', parentAgentId: 'root' },
           ],
         })
-        const commit = vi.fn(async (_batch: OpBatch) => ({ kind: 'committed' as const }))
-        getCRDTBridge()!.commit = commit
+        const commit = vi.fn(async (_cmd: LayoutCommand) => committedOutcome())
+        harness.onCommit = commit
 
         const native = view.getAgentTab('native')!
         expect(native.parentAgentId).toBeUndefined()
@@ -2695,9 +2771,11 @@ describe('useTabOperations.handleTabClose subagent sweep', () => {
           lineageOnly: true,
         })
         expect(commit).toHaveBeenCalledOnce()
-        expect(commit.mock.calls[0]![0].ops.flatMap(op => op.body.case === 'tombstoneTab' && op.body.value.tab
-          ? [op.body.value.tab.tabId]
-          : [])).toEqual(['native', 'grandchild'])
+        const committedCmd = commit.mock.calls[0]![0]
+        expect(committedCmd.kind.case).toBe('closeTabs')
+        expect(committedCmd.kind.case === 'closeTabs'
+          ? committedCmd.kind.value.tabs.map(t => t.tabId)
+          : []).toEqual(['native', 'grandchild'])
         expect(closedIds(retireAgentTabLocally)).toEqual(['native', 'grandchild'])
         expect(mockInspectLastTabClose).not.toHaveBeenCalled()
         expect(handleAgentClose).not.toHaveBeenCalled()
@@ -2711,29 +2789,23 @@ describe('useTabOperations.handleTabClose subagent sweep', () => {
   it('closes every descendant, deepest first, when a root agent closes', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, addAgent, handleAgentClose, retireAgentTabLocally } = setup()
-        addAgent('child-1', 'tile-1', { parentAgentId: 'agent-a' })
-        addAgent('child-2', 'tile-1', { parentAgentId: 'agent-a' })
-        addAgent('grandchild', 'tile-1', { parentAgentId: 'child-1' })
+        const { view, ops, metadata, handleAgentClose, retireAgentTabLocally } = setup()
+        publisher.publish(TabType.AGENT, 'child-1', { workerId: 'w-1', tileId: 'tile-1', nativeRootAgentId: 'agent-a' })
+        publisher.publish(TabType.AGENT, 'child-2', { workerId: 'w-1', tileId: 'tile-1', nativeRootAgentId: 'agent-a' })
+        publisher.publish(TabType.AGENT, 'grandchild', { workerId: 'w-1', tileId: 'tile-1', nativeRootAgentId: 'agent-a' })
+        metadata.patch('child-1', { parentAgentId: 'agent-a' })
+        metadata.patch('child-2', { parentAgentId: 'agent-a' })
+        metadata.patch('grandchild', { parentAgentId: 'child-1' })
 
         const ok = await ops.handleTabClose(view.getById(TabType.AGENT, 'agent-a')!)
         expect(ok).toBe(true)
 
-        // The descendants leave the view here and now: their tombstones are
-        // this function's own, not the mocked RPC's. `agent-a` is not checked
-        // because `handleAgentClose` is the seam that emits its tombstone, and
-        // it is a mock in these tests.
         for (const id of ['grandchild', 'child-1', 'child-2'])
           expect(view.getById(TabType.AGENT, id), `${id} is gone`).toBeUndefined()
 
         const ids = closedIds(retireAgentTabLocally)
         expect(new Set(ids)).toEqual(new Set(['grandchild', 'child-1', 'child-2']))
-        // A tab goes before the one that placed it: each close prunes an
-        // emptied floating window, and the parent going first would prune the
-        // window its own children still sit in.
         expect(ids.indexOf('grandchild')).toBeLessThan(ids.indexOf('child-1'))
-        // ...and the tab the user clicked is the LAST to go, so it is the one
-        // that finds the tile empty.
         expect(closedIds(handleAgentClose)).toEqual(['agent-a'])
       }
       finally {
@@ -2751,8 +2823,9 @@ describe('useTabOperations.handleTabClose subagent sweep', () => {
   it('retires each subagent locally, with no RPC and no inspection of its own', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, addAgent, handleAgentClose, retireAgentTabLocally } = setup()
-        addAgent('child-1', 'tile-1', { parentAgentId: 'agent-a' })
+        const { view, ops, metadata, handleAgentClose, retireAgentTabLocally } = setup()
+        publisher.publish(TabType.AGENT, 'child-1', { workerId: 'w-1', tileId: 'tile-1', nativeRootAgentId: 'agent-a' })
+        metadata.patch('child-1', { parentAgentId: 'agent-a' })
 
         await ops.handleTabClose(view.getById(TabType.AGENT, 'agent-a')!)
 
@@ -2775,8 +2848,9 @@ describe('useTabOperations.handleTabClose subagent sweep', () => {
   it('leaves the subtree open when the user cancels the close', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, addAgent, handleAgentClose } = setup()
-        addAgent('child-1', 'tile-1', { parentAgentId: 'agent-a' })
+        const { view, ops, metadata, handleAgentClose } = setup()
+        publisher.publish(TabType.AGENT, 'child-1', { workerId: 'w-1', tileId: 'tile-1', nativeRootAgentId: 'agent-a' })
+        metadata.patch('child-1', { parentAgentId: 'agent-a' })
         mockInspectLastTabClose.mockResolvedValueOnce({ shouldPrompt: true })
 
         const closePromise = ops.handleTabClose(view.getById(TabType.AGENT, 'agent-a')!)
@@ -2796,17 +2870,25 @@ describe('useTabOperations.handleTabClose subagent sweep', () => {
   it('closes a subagent tab\'s own subagents when the subagent tab closes', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, addAgent, handleAgentClose, retireAgentTabLocally } = setup()
-        addAgent('child-1', 'tile-1', { parentAgentId: 'agent-a' })
-        addAgent('grandchild', 'tile-1', { parentAgentId: 'child-1' })
+        const { view, ops, metadata, handleAgentClose, retireAgentTabLocally } = setup()
+        publisher.publish(TabType.AGENT, 'child-1', { workerId: 'w-1', tileId: 'tile-1', nativeRootAgentId: 'agent-a' })
+        publisher.publish(TabType.AGENT, 'grandchild', { workerId: 'w-1', tileId: 'tile-1', nativeRootAgentId: 'agent-a' })
+        metadata.patch('child-1', { parentAgentId: 'agent-a' })
+        metadata.patch('grandchild', { parentAgentId: 'child-1' })
+        mockListAgents.mockResolvedValueOnce({
+          agents: [
+            { id: 'child-1', parentAgentId: 'agent-a' },
+            { id: 'grandchild', parentAgentId: 'child-1' },
+          ],
+        })
 
         const ok = await ops.handleTabClose(view.getById(TabType.AGENT, 'child-1')!)
         expect(ok).toBe(true)
 
-        // A child close is UI-only, so it skips the inspection entirely.
+        // A native subagent view close is UI-only, so it skips checkout inspection and Worker close RPC.
         expect(mockInspectLastTabClose).not.toHaveBeenCalled()
-        expect(closedIds(retireAgentTabLocally)).toEqual(['grandchild'])
-        expect(closedIds(handleAgentClose)).toEqual(['child-1'])
+        expect(new Set(closedIds(retireAgentTabLocally))).toEqual(new Set(['child-1', 'grandchild']))
+        expect(handleAgentClose).not.toHaveBeenCalled()
         expect(view.getById(TabType.AGENT, 'grandchild')).toBeUndefined()
         // ...and the SIBLING branch is untouched: only what is below this tab goes.
         expect(view.getById(TabType.AGENT, 'agent-b')).toBeDefined()
@@ -2820,8 +2902,9 @@ describe('useTabOperations.handleTabClose subagent sweep', () => {
   it('leaves an unrelated agent tab alone', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, addAgent, handleAgentClose } = setup()
-        addAgent('child-of-b', 'tile-1', { parentAgentId: 'agent-b' })
+        const { view, ops, metadata, handleAgentClose } = setup()
+        publisher.publish(TabType.AGENT, 'child-of-b', { workerId: 'w-1', tileId: 'tile-1', nativeRootAgentId: 'agent-b' })
+        metadata.patch('child-of-b', { parentAgentId: 'agent-b' })
 
         await ops.handleTabClose(view.getById(TabType.AGENT, 'agent-a')!)
 
@@ -2833,20 +2916,21 @@ describe('useTabOperations.handleTabClose subagent sweep', () => {
     })
   })
 
-  // A terminal and an agent tab can share an id, and only an AGENT is ever a
-  // parent -- so the sweep must not reach a same-named tab of another kind.
-  it('never closes a terminal tab that shares an id with a subagent', async () => {
+  // Only AGENT native views belong to the subagent lineage; unrelated terminal tabs stay open.
+  it('never closes a terminal tab when sweeping a root agent\'s subagents', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, addAgent, addTerminal, handleAgentClose, handleTerminalClose, retireAgentTabLocally } = setup()
-        addAgent('child-1', 'tile-1', { parentAgentId: 'agent-a' })
-        addTerminal('child-1')
+        const { view, ops, metadata, addTerminal, handleAgentClose, handleTerminalClose, retireAgentTabLocally } = setup()
+        publisher.publish(TabType.AGENT, 'child-1', { workerId: 'w-1', tileId: 'tile-1', nativeRootAgentId: 'agent-a' })
+        metadata.patch('child-1', { parentAgentId: 'agent-a' })
+        addTerminal('term-sibling')
 
         await ops.handleTabClose(view.getById(TabType.AGENT, 'agent-a')!)
 
         expect(closedIds(retireAgentTabLocally)).toEqual(['child-1'])
         expect(closedIds(handleAgentClose)).toEqual(['agent-a'])
         expect(handleTerminalClose).not.toHaveBeenCalled()
+        expect(view.getById(TabType.TERMINAL, 'term-sibling')).toBeDefined()
       }
       finally {
         dispose()
@@ -2884,13 +2968,13 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
    * which is the point — so the seeded tab is readable through `view`.
    */
   function setupCrossWorkspace(type: TabType, id: string, meta: Record<string, unknown> = {}) {
-    const harness = installTestBridge({ workspaceId: 'ws-other', rootTileId: 'tile-cross' })
+    const harness = installTestLayoutBridge({ workspaceId: 'ws-other', rootTileId: 'tile-cross' })
     const stores = createTestTabStores('ws-other')
     const chatStore = createChatStore()
     const handleAgentClose = vi.fn()
     const handleTerminalClose = vi.fn()
 
-    emitAddTab({
+    addTestTab({
       type,
       id,
       tileId: harness.rootTileId,
@@ -2955,7 +3039,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
 
       expect(await ops.handleTabClose(tab)).toBe(true)
 
-      expect(handleAgentClose).toHaveBeenCalledWith('agent-cross', KEEP_WORKTREE)
+      expect(handleAgentClose).toHaveBeenCalledWith('agent-cross', KEEP_WORKTREE, 'w-other')
       // And NOT by hand: a direct RPC here is exactly the duplicate that drifted.
       expect(mockCloseTab).not.toHaveBeenCalled()
       // No tombstone assertion: emitting it is the shared handler's job, and the
@@ -2977,7 +3061,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
 
       expect(await ops.handleTabClose(tab)).toBe(true)
 
-      expect(handleTerminalClose).toHaveBeenCalledWith('term-cross', KEEP_WORKTREE)
+      expect(handleTerminalClose).toHaveBeenCalledWith('term-cross', KEEP_WORKTREE, 'w-other')
       expect(mockCloseTab).not.toHaveBeenCalled()
       dispose()
     })
@@ -3022,7 +3106,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
 
   it('moves focusedTileId to the surviving active tab\'s tile when the focused tile empties', async () => {
     await createRoot(async (dispose) => {
-      installTestBridge({ rootTileId: 'root-leaf' })
+      installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const stores = createTestTabStores('ws-test')
       const { view, metadata, selection, layoutStore } = stores
       const chatStore = createChatStore()
@@ -3095,7 +3179,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
 
   it('leaves focus alone when other tabs remain on the focused tile', async () => {
     await createRoot(async (dispose) => {
-      installTestBridge({ rootTileId: 'root-leaf' })
+      installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const stores = createTestTabStores('ws-test')
       const { view, metadata, selection, layoutStore } = stores
       const chatStore = createChatStore()
@@ -3162,9 +3246,8 @@ describe('useTabOperations.handleTabClose focus migration', () => {
 // projected state. AGENT/TERMINAL closes go through agentOps/termOps mocks
 // that emit nothing.
 
-function setupWithFloatingWindow() {
-  // The default test bridge already seeds 'main-tile' as the root.
-  // We rely on that to keep `mainTileId` stable across this test.
+function setupWithFloatingWindow(existingHarness?: TestLayoutBridgeHandle) {
+  const harness = existingHarness ?? installTestLayoutBridge({ workspaceId: 'ws-test', rootTileId: 'main-tile' })
   const stores = createTestTabStores('ws-test')
   const { view, metadata, selection, layoutStore } = stores
   const chatStore = createChatStore()
@@ -3209,6 +3292,7 @@ function setupWithFloatingWindow() {
 
   return {
     ...stores,
+    harness,
     floatingWindowStore,
     ops,
     mainTileId,
@@ -3226,12 +3310,12 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
   })
 
   it('confirms an exact artifact close when the local tab record is stale', async () => {
-    const exactClose = vi.spyOn(userCRDTClient, 'closeArtifactViewer').mockResolvedValue(create(CloseArtifactViewerResponseSchema))
+    const exactClose = vi.spyOn(layoutClient, 'closeArtifactViewer').mockResolvedValue(create(CloseArtifactViewerResponseSchema))
     try {
       await createRoot(async (dispose) => {
         try {
-          const { mainTileId, ops, view } = setupWithFloatingWindow()
-          emitAddTab({
+          const { mainTileId, ops, view, harness } = setupWithFloatingWindow()
+          addTestTab({
             type: TabType.ARTIFACT,
             id: 'stale-viewer',
             tileId: mainTileId,
@@ -3239,8 +3323,8 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
             workerId: 'w-1',
           })
           const viewer = view.getArtifactTab('stale-viewer')!
-          const submit = vi.fn().mockResolvedValue(undefined)
-          getCRDTBridge()!.submitConfirmed = submit
+          const submit = vi.fn(async () => ({ kind: 'unknown' as const, idempotencyKey: 'stale' }))
+          harness.onCommit = submit
 
           await expect(ops.handleTabClose(viewer)).resolves.toBe(true)
           expect(submit).toHaveBeenCalledOnce()
@@ -3260,10 +3344,10 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
   it('cleans up the window from the committed close when a concurrent move has not reached this client', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { floatingWindowStore, ops, view } = setupWithFloatingWindow()
+        const { floatingWindowStore, ops, view, harness } = setupWithFloatingWindow()
         const original = floatingWindowStore.addWindow()!
         const moved = floatingWindowStore.addWindow()!
-        emitAddTab({
+        addTestTab({
           type: TabType.ARTIFACT,
           id: 'viewer',
           tileId: original.tileId,
@@ -3274,14 +3358,16 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
         const response = deferred<void>()
         const submit = vi.fn(async () => {
           await response.promise
-          emitRemoveTab(TabType.ARTIFACT, viewer.id)
-          return create(BatchCommittedSchema, {
-            closedArtifactPlacements: {
-              [viewer.id]: { workspaceId: viewer.workspaceId, workerId: 'w-1', tileId: moved.tileId },
-            },
-          })
+          return {
+            kind: 'committed' as const,
+            value: create(LayoutCommandCommittedSchema, {
+              closedArtifactPlacements: {
+                [viewer.id]: { workspaceId: viewer.workspaceId, workerId: 'w-1', tileId: moved.tileId },
+              },
+            }),
+          }
         })
-        getCRDTBridge()!.submitConfirmed = submit
+        harness.onCommit = submit
 
         const close = ops.handleTabClose(viewer)
         expect(view.getArtifactTab(viewer.id)).toBeDefined()
@@ -3303,9 +3389,9 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
   it('keeps an accepted artifact close when empty-window cleanup fails', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { floatingWindowStore, ops, view } = setupWithFloatingWindow()
+        const { floatingWindowStore, ops, view, harness } = setupWithFloatingWindow()
         const window = floatingWindowStore.addWindow()!
-        emitAddTab({
+        addTestTab({
           type: TabType.ARTIFACT,
           id: 'viewer',
           tileId: window.tileId,
@@ -3313,15 +3399,15 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
           workerId: 'w-1',
         })
         const viewer = view.getArtifactTab('viewer')!
-        const submit = vi.fn(async () => {
-          emitRemoveTab(TabType.ARTIFACT, viewer.id)
-          return create(BatchCommittedSchema, {
+        const submit = vi.fn(async () => ({
+          kind: 'committed' as const,
+          value: create(LayoutCommandCommittedSchema, {
             closedArtifactPlacements: {
               [viewer.id]: { workspaceId: viewer.workspaceId, workerId: 'w-1', tileId: window.tileId },
             },
-          })
-        })
-        getCRDTBridge()!.submitConfirmed = submit
+          }),
+        }))
+        harness.onCommit = submit
         const cleanupError = new Error('The layout is unavailable')
         const cleanup = vi.spyOn(floatingWindowStore, 'removeIfEmpty').mockImplementation(() => {
           throw cleanupError
@@ -3414,33 +3500,18 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
     })
   })
 
-  /**
-   * Answer a layout commit the way the Hub does: apply the canonical batch,
-   * then acknowledge it. The default test bridge has no `commit`, so a close
-   * takes the optimistic path and never reaches the acknowledged one.
-   */
-  function acknowledgeCommits(harness: ReturnType<typeof installTestBridge>) {
-    getCRDTBridge()!.commit = async (batch: OpBatch) => {
-      for (const op of batch.ops)
-        op.canonicalHlc = harness.clock.tick()
-      harness.pending.consumeRemote(batch)
-      return { kind: 'committed' as const }
-    }
-  }
-
-  // The acknowledged close of a native view publishes only its tombstone.
-  // The window and the focus are client state that the batch never touches.
+  // The acknowledged close of a native view removes only the tab on Hub.
+  // The window and the focus are client state that the command never touches.
   it('removes the floating window of a native view that the Hub acknowledges alone', async () => {
-    const harness = installTestBridge({ workspaceId: 'ws-test', rootTileId: 'main-tile' })
+    const harness = installTestLayoutBridge({ workspaceId: 'ws-test', rootTileId: 'main-tile' })
     await createRoot(async (dispose) => {
       try {
         publisher = createCanonicalTabPublisher(harness)
-        const { view, floatingWindowStore, ops, addAgent, mainTileId } = setupWithFloatingWindow()
+        const { view, floatingWindowStore, ops, addAgent, mainTileId } = setupWithFloatingWindow(harness)
         addAgent('root', mainTileId)
         publisher.publish(TabType.AGENT, 'root', { workerId: 'w-1' })
         const { windowId, tileId } = floatingWindowStore.addWindow()!
         publisher.publish(TabType.AGENT, 'native-view', { workerId: 'w-1', tileId, nativeRootAgentId: 'root' })
-        acknowledgeCommits(harness)
 
         expect(await ops.handleTabClose(view.getById(TabType.AGENT, 'native-view')!)).toBe(true)
 
@@ -3456,11 +3527,11 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
   })
 
   it('keeps the main split of an acknowledged native close and moves focus to the surviving tab', async () => {
-    const harness = installTestBridge({ workspaceId: 'ws-test', rootTileId: 'main-tile' })
+    const harness = installTestLayoutBridge({ workspaceId: 'ws-test', rootTileId: 'main-tile' })
     await createRoot(async (dispose) => {
       try {
         publisher = createCanonicalTabPublisher(harness)
-        const { view, layoutStore, ops, addAgent } = setupWithFloatingWindow()
+        const { view, layoutStore, ops, addAgent } = setupWithFloatingWindow(harness)
         const otherTileId = layoutStore.splitTile('main-tile', 'horizontal')!
         const nativeTileId = layoutStore.getAllTileIds().find(tileId => tileId !== otherTileId)!
         layoutStore.setFocusedTile(nativeTileId)
@@ -3473,7 +3544,6 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
           tileId: nativeTileId,
           nativeRootAgentId: 'root',
         })
-        acknowledgeCommits(harness)
 
         expect(await ops.handleTabClose(view.getById(TabType.AGENT, 'native-view')!)).toBe(true)
 
@@ -3582,7 +3652,7 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('sends CloseTab with the IMAGE type for an IMAGE tab', async () => {
     await createRoot(async (dispose) => {
       const { view, ops, tileId } = setup()
-      emitAddTab({
+      addTestTab({
         type: TabType.IMAGE,
         id: 'img-1',
         tileId,
@@ -3614,7 +3684,7 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('warns and resolves no outcome for a REMOVE close of a payload tab with no worker', async () => {
     await createRoot(async (dispose) => {
       const { view, ops, tileId } = setup()
-      emitAddTab({
+      addTestTab({
         type: TabType.FILE,
         id: 'file-orphan',
         tileId,
@@ -3706,7 +3776,7 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('rechecks local checkout facts without preparing actions for a Keep confirmation', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops } = setup()
+        const { view, ops, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
         const root = view.getAgentTab('agent-a')!
@@ -3716,8 +3786,8 @@ describe('useTabOperations.closeTabWithAction', () => {
         mockInspectTabsClose.mockImplementation(async (_worker, request: { prepareCheckoutActions: boolean }) =>
           request.prepareCheckoutActions ? prepared : verify,
         )
-        const commit = vi.fn(async (_batch: OpBatch) => ({ kind: 'committed' as const }))
-        getCRDTBridge()!.commit = commit
+        const commit = vi.fn(async (_cmd: LayoutCommand) => committedOutcome())
+        harness.onCommit = commit
         const flow = ops.closeTabTree([root])
         await settle()
 
@@ -3741,11 +3811,11 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('warns and refuses when the initial structural target no longer matches', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops } = setup()
+        const { view, ops, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         const root = view.getAgentTab('agent-a')!
-        const commit = vi.fn(async () => ({ kind: 'committed' as const }))
-        getCRDTBridge()!.commit = commit
+        const commit = vi.fn(async () => committedOutcome())
+        harness.onCommit = commit
         mockShowWarnToast.mockClear()
 
         await expect(ops.closeTabTree([root], {
@@ -3768,36 +3838,43 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('reports an unreachable Hub when a stale empty structural close cannot be refreshed', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, layoutStore } = setup()
+        const { view, ops, layoutStore, harness } = setup()
         const workspaceId = view.getAgentTab('agent-a')!.workspaceId
         const emptyTileId = layoutStore.splitTile('tile-1', 'horizontal')!
-        const commit = vi.fn(async (_batch: OpBatch) => ({
+        const commit = vi.fn(async (_cmd: LayoutCommand) => ({
           kind: 'rejected' as const,
-          rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED }),
+          reason: create(LayoutCommandRejectedSchema, { reason: LayoutCommandRejectionReason.TAB_SUBTREE_CHANGED }),
         }))
-        getCRDTBridge()!.commit = commit
+        harness.onCommit = commit
         // The Hub cannot be reached for the refresh.
-        mockGetMaterialized.mockRejectedValue(new Error('Hub unreachable'))
+        mockGetLayoutSnapshot.mockRejectedValue(new Error('Hub unreachable'))
         mockShowWarnToast.mockClear()
 
         await expect(ops.closeTabTree([], {
           workspaceId,
-          build: (ctx, state) => ({
-            target: { case: 'nodeId', value: emptyTileId },
-            ops: buildCloseTileOps(ctx, state, emptyTileId),
+          build: state => ({
+            physicalTabs: [],
+            buildCommand: (topology, reparents) => buildCloseTileCommand(state, emptyTileId, {
+              close: {
+                tabGuards: topology.guards,
+                expectedPhysicalTabs: [],
+                enforceExpectedPhysicalTabs: true,
+                reparents,
+              },
+            }),
           }),
         })).resolves.toBe(false)
 
         expect(commit).toHaveBeenCalledOnce()
-        expect(mockGetMaterialized).toHaveBeenCalledOnce()
+        expect(mockGetLayoutSnapshot).toHaveBeenCalledOnce()
         expect(ops.closeTree()).toBeNull()
         expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(
           'The Hub could not check the current layout. Try the close again.',
         )
       }
       finally {
-        mockGetMaterialized.mockImplementation(() => Promise.resolve({
-          state: getCRDTBridge()?.speculativeState(),
+        mockGetLayoutSnapshot.mockImplementation(() => Promise.resolve({
+          snapshot: snapshotFromLayoutState(getLayoutBridge()?.speculativeState()),
         }))
         dispose()
       }
@@ -3806,13 +3883,13 @@ describe('useTabOperations.closeTabWithAction', () => {
 
   it('refuses a grouped close when an ordinary member has no workspace', async () => {
     await createRoot(async (dispose) => {
-      const { view, ops } = setup()
+      const { view, ops, harness } = setup()
       publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
-      // The child sits on a tile that no live node chain places in an existing workspace. The batch would
-      // tombstone it, but no review and no Worker teardown could reach it.
+      // The child sits on a tile that no live node chain places in an existing workspace. The command would
+      // close it, but no review and no Worker teardown could reach it.
       publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a', tileId: 'detached-tile' })
-      const commit = vi.fn(async (_batch: OpBatch) => ({ kind: 'committed' as const }))
-      getCRDTBridge()!.commit = commit
+      const commit = vi.fn(async (_cmd: LayoutCommand) => committedOutcome())
+      harness.onCommit = commit
 
       await expect(ops.closeTabTree([
         view.getAgentTab('agent-a')!,
@@ -3831,15 +3908,15 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('refuses a grouped close again when a member loses its workspace before confirmation', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops } = setup()
+        const { view, ops, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
         mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema))
-        const commit = vi.fn(async (_batch: OpBatch) => ({
+        const commit = vi.fn(async (_cmd: LayoutCommand) => ({
           kind: 'rejected' as const,
-          rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED }),
+          reason: create(LayoutCommandRejectedSchema, { reason: LayoutCommandRejectionReason.TAB_SUBTREE_CHANGED }),
         }))
-        getCRDTBridge()!.commit = commit
+        harness.onCommit = commit
         const flow = ops.closeTabTree([
           view.getAgentTab('agent-a')!,
         ])
@@ -3904,15 +3981,15 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('refuses a reviewed worktree close when a child of a live tab has no workspace', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops } = setup()
+        const { view, ops, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         const root = view.getAgentTab('agent-a')!
         const reviewed = ops.captureWorktreeTabReview([root])
         expect(reviewed).toBeDefined()
         // A child that no live node chain places in an existing workspace arrives after the review.
         publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a', tileId: 'detached-tile' })
-        const commit = vi.fn(async () => ({ kind: 'committed' as const }))
-        getCRDTBridge()!.commit = commit
+        const commit = vi.fn(async () => committedOutcome())
+        harness.onCommit = commit
         mockInspectWorktreeRemoval.mockResolvedValue({
           liveTabs: [
             { tabType: TabType.AGENT, tabId: root.id },
@@ -3946,7 +4023,7 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('requires a new confirmation when a kept checkout changes and closes independent worktrees separately', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, handleAgentClose } = setup()
+        const { view, ops, handleAgentClose, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
         publisher.publish(TabType.AGENT, 'unplaced', { workerId: 'w-1', nativeRootAgentId: 'agent-a', tileId: 'missing-leaf' })
@@ -3982,8 +4059,8 @@ describe('useTabOperations.closeTabWithAction', () => {
         mockRemoveReviewedWorktree.mockImplementation(async (_worker: string, request: { path: string }) => request.path === '/slow'
           ? { outcome: ReviewedWorktreeRemovalOutcome.REFUSED, errorHint: 'a tab that uses this checkout is still stopping' }
           : { outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
-        const commit = vi.fn(async () => ({ kind: 'committed' } as const))
-        getCRDTBridge()!.commit = commit
+        const commit = vi.fn(async () => committedOutcome())
+        harness.onCommit = commit
         const flow = ops.closeTabTree([root])
         await settle()
         const firstTree = ops.closeTree()!
@@ -4026,7 +4103,7 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('forwards force=true only for forceable checkouts in closeTabTree and re-prompts if force reasons change', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, handleAgentClose } = setup()
+        const { view, ops, handleAgentClose, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
         const root = view.getById(TabType.AGENT, 'agent-a')!
@@ -4075,8 +4152,8 @@ describe('useTabOperations.closeTabWithAction', () => {
         mockInspectWorktreeRemoval.mockResolvedValue({ blockedReason: '' })
         mockRemoveReviewedWorktree.mockResolvedValue({ outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
         handleAgentClose.mockResolvedValue(create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }))
-        const commit = vi.fn(async () => ({ kind: 'committed' } as const))
-        getCRDTBridge()!.commit = commit
+        const commit = vi.fn(async () => committedOutcome())
+        harness.onCommit = commit
 
         const flow = ops.closeTabTree([root])
         await settle()
@@ -4118,7 +4195,7 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('releases the tree close once the commit lands, while the reviewed removal still runs', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, handleAgentClose } = setup()
+        const { view, ops, handleAgentClose, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
         publisher.publish(TabType.AGENT, 'agent-c', { workerId: 'w-1' })
@@ -4132,7 +4209,7 @@ describe('useTabOperations.closeTabWithAction', () => {
         const removal = deferred<unknown>()
         mockRemoveReviewedWorktree.mockReturnValue(removal.promise)
         handleAgentClose.mockResolvedValue(create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }))
-        getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' } as const))
+        harness.onCommit = vi.fn(async () => committedOutcome())
 
         let settled: boolean | undefined
         void ops.closeTabTree([root]).then((value) => {
@@ -4171,13 +4248,13 @@ describe('useTabOperations.closeTabWithAction', () => {
 
   it('offers layout-only recovery for a missing Worker and keeps live grandchildren attached', async () => {
     await createRoot(async (dispose) => {
-      const { view, ops, handleAgentClose, handleTerminalClose } = setup(DEFAULT_SCROLL_STATE, () => undefined)
+      const { view, ops, handleAgentClose, handleTerminalClose, harness } = setup(DEFAULT_SCROLL_STATE, () => undefined)
       publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'missing' })
       publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'live', parentTabId: 'agent-a' })
       publisher.publish(TabType.TERMINAL, 'grandchild', { workerId: 'live', parentTabId: 'agent-b' })
       mockGetWorker.mockRejectedValueOnce(new ConnectError('worker not found', Code.NotFound))
-      const commit = vi.fn(async () => ({ kind: 'committed' } as const))
-      getCRDTBridge()!.commit = commit
+      const commit = vi.fn(async () => committedOutcome())
+      harness.onCommit = commit
       const flow = ops.handleTabClose(view.getAgentTab('agent-a')!)
       await settle()
       const recovery = ops.closeTree()!
@@ -4190,27 +4267,21 @@ describe('useTabOperations.closeTabWithAction', () => {
       await expect(flow).resolves.toBe(true)
       const request = (commit.mock.calls as unknown[][])[0]?.[0]
       expect(request).toMatchObject({
-        tabClosePlans: [],
-        structuralTabClosePlans: [],
-        ops: [
-          {
-            body: {
-              case: 'setTabRegister',
-              value: {
+        kind: {
+          case: 'closeTabs',
+          value: {
+            guards: [],
+            tabs: [
+              { tabId: 'agent-a' },
+            ],
+            reparents: [
+              {
                 tab: { tabId: 'agent-b' },
-                field: { case: 'parentTabId', value: '' },
+                parentTabId: '',
               },
-            },
+            ],
           },
-          {
-            body: {
-              case: 'tombstoneTab',
-              value: {
-                tab: { tabId: 'agent-a' },
-              },
-            },
-          },
-        ],
+        },
       })
       expect(handleAgentClose).not.toHaveBeenCalled()
       expect(handleTerminalClose).not.toHaveBeenCalled()
@@ -4220,17 +4291,17 @@ describe('useTabOperations.closeTabWithAction', () => {
 
   it('refreshes a stale leaf from the Hub and reviews a newly observed child before submitting again', async () => {
     await createRoot(async (dispose) => {
-      const { view, ops, handleAgentClose } = setup()
+      const { view, ops, handleAgentClose, harness } = setup()
       publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
       const root = view.getAgentTab('agent-a')!
       const commit = vi.fn().mockImplementationOnce(async () => {
         publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: root.id })
         return {
-          kind: 'rejected',
-          rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED }),
+          kind: 'rejected' as const,
+          reason: create(LayoutCommandRejectedSchema, { reason: LayoutCommandRejectionReason.TAB_SUBTREE_CHANGED }),
         }
-      }).mockResolvedValue({ kind: 'committed' })
-      getCRDTBridge()!.commit = commit
+      }).mockResolvedValue(committedOutcome())
+      harness.onCommit = commit
       mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema))
       const flow = ops.handleTabClose(root)
       await settle()
@@ -4251,11 +4322,11 @@ describe('useTabOperations.closeTabWithAction', () => {
   it.each([true, false])('blocks pre-close even when force is %s and the second proof would succeed', async (force) => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops } = setup()
+        const { view, ops, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         const root = view.getAgentTab('agent-a')!
-        const commit = vi.fn(async () => ({ kind: 'committed' } as const))
-        getCRDTBridge()!.commit = commit
+        const commit = vi.fn(async () => committedOutcome())
+        harness.onCommit = commit
         mockInspectTabsClose.mockResolvedValue(makeReviewedCheckout(root.id))
         mockInspectWorktreeRemoval.mockResolvedValueOnce({
           liveTabs: [
@@ -4285,14 +4356,14 @@ describe('useTabOperations.closeTabWithAction', () => {
 
   it.each(['refused', 'disconnected'])('keeps reviewed tabs open when the final selection check is %s', async (failure) => {
     await createRoot(async (dispose) => {
-      const { view, ops, handleAgentClose } = setup()
+      const { view, ops, handleAgentClose, harness } = setup()
       publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
       const root = view.getAgentTab('agent-a')!
       const reviewed = ops.captureWorktreeTabReview([root])
       const dependencies = deferred<ReturnType<typeof makeReviewedCheckout>>()
       const refresh = vi.fn()
-      const commit = vi.fn(async () => ({ kind: 'committed' } as const))
-      getCRDTBridge()!.commit = commit
+      const commit = vi.fn(async () => committedOutcome())
+      harness.onCommit = commit
       mockInspectTabsClose.mockImplementationOnce(() => dependencies.promise)
       mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean }) => {
         if (request.includeLiveTabs) {
@@ -4350,15 +4421,15 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('proves a reviewed selection once, before it commits and removes the checkout', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, handleAgentClose } = setup()
+        const { view, ops, handleAgentClose, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         const root = view.getById(TabType.AGENT, 'agent-a')!
         const order: string[] = []
         const commit = vi.fn(async () => {
           order.push('commit')
-          return { kind: 'committed' } as const
+          return committedOutcome()
         })
-        getCRDTBridge()!.commit = commit
+        harness.onCommit = commit
         mockInspectTabsClose.mockResolvedValue(makeReviewedCheckout(root.id))
         mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean, removalSelectionId?: string }) => {
           if (request.includeLiveTabs) {
@@ -4415,10 +4486,10 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('sends the reviewed removal right after the commit, and returns while the close and the removal still run', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, handleAgentClose } = setup()
+        const { view, ops, handleAgentClose, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         const root = view.getById(TabType.AGENT, 'agent-a')!
-        getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' } as const))
+        harness.onCommit = vi.fn(async () => committedOutcome())
         mockInspectTabsClose.mockResolvedValue(makeReviewedCheckout(root.id))
         mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean }) => Promise.resolve(request.includeLiveTabs
           ? {
@@ -4519,10 +4590,10 @@ describe('useTabOperations.closeTabWithAction', () => {
   ])('reports the reviewed removal of $label after the flow returned', async ({ reply, info, warn }) => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops, handleAgentClose } = setup()
+        const { view, ops, handleAgentClose, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         const root = view.getById(TabType.AGENT, 'agent-a')!
-        getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' } as const))
+        harness.onCommit = vi.fn(async () => committedOutcome())
         mockInspectTabsClose.mockResolvedValue(makeReviewedCheckout(root.id))
         mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean }) => Promise.resolve(request.includeLiveTabs
           ? {
@@ -4648,7 +4719,7 @@ describe('useTabOperations.closeTabWithAction', () => {
   it('refuses a reviewed push without a token before any request or refresh', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { view, ops } = setup()
+        const { view, ops, harness } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         const root = view.getById(TabType.AGENT, 'agent-a')!
         mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema, {
@@ -4671,21 +4742,21 @@ describe('useTabOperations.closeTabWithAction', () => {
             },
           ],
         }))
-        const commit = vi.fn(async () => ({ kind: 'committed' } as const))
-        getCRDTBridge()!.commit = commit
+        const commit = vi.fn(async () => committedOutcome())
+        harness.onCommit = commit
         const flow = ops.closeTabTree([root])
         await settle()
         const tree = ops.closeTree()!
         if (tree.kind !== 'close')
           throw new Error('expected close review')
         const row = tree.review.checkouts[0]!
-        const reads = mockGetMaterialized.mock.calls.length
+        const reads = mockGetLayoutSnapshot.mock.calls.length
 
         await expect(tree.push(row, row.review.reviewedPush!)).resolves.toBe('The reviewed push selection is unavailable.')
 
         expect(mockPushBranch).not.toHaveBeenCalled()
         expect(mockInspectTabsClose).toHaveBeenCalledOnce()
-        expect(mockGetMaterialized).toHaveBeenCalledTimes(reads)
+        expect(mockGetLayoutSnapshot).toHaveBeenCalledTimes(reads)
         expect(commit).not.toHaveBeenCalled()
         tree.cancel()
         await expect(flow).resolves.toBe(false)
@@ -4699,14 +4770,14 @@ describe('useTabOperations.closeTabWithAction', () => {
 
   it('includes a new independent root and its descendants in the refreshed worktree review', async () => {
     await createRoot(async (dispose) => {
-      const { view, ops, handleAgentClose } = setup()
+      const { view, ops, handleAgentClose, harness } = setup()
       publisher.publish(TabType.AGENT, 'initial-root', { workerId: 'w-1' })
       const initial = view.getAgentTab('initial-root')!
       const reviewed = ops.captureWorktreeTabReview([initial])
       publisher.publish(TabType.AGENT, 'new-root', { workerId: 'w-1' })
       publisher.publish(TabType.AGENT, 'new-child', { workerId: 'another-worker', parentTabId: 'new-root' })
-      const commit = vi.fn(async () => ({ kind: 'committed' } as const))
-      getCRDTBridge()!.commit = commit
+      const commit = vi.fn(async () => committedOutcome())
+      harness.onCommit = commit
       const refresh = vi.fn<NonNullable<Parameters<typeof ops.closeReviewedWorktree>[0]['onRefresh']>>()
       mockInspectWorktreeRemoval.mockResolvedValue({
         liveTabs: [
@@ -4745,14 +4816,14 @@ describe('useTabOperations.closeTabWithAction', () => {
 
   it('waits for the Hub to commit the reviewed subtree before keeping the worktree', async () => {
     await createRoot(async (dispose) => {
-      const { view, ops, handleAgentClose } = setup()
+      const { view, ops, handleAgentClose, harness } = setup()
       publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1', position: 'a' })
       publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', position: 'b', parentTabId: 'agent-a' })
       const root = view.getById(TabType.AGENT, 'agent-a')!
       const child = view.getById(TabType.AGENT, 'agent-b')!
-      const ack = deferred<{ kind: 'committed' }>()
+      const ack = deferred<LayoutCommandOutcome>()
       const commit = vi.fn(() => ack.promise)
-      getCRDTBridge()!.commit = commit
+      harness.onCommit = commit
 
       mockInspectWorktreeRemoval.mockResolvedValueOnce({
         liveTabs: [
@@ -4762,19 +4833,24 @@ describe('useTabOperations.closeTabWithAction', () => {
       const result = ops.closeWorktreeTabsKeeping('w-1', '/reviewed', ops.captureWorktreeTabReview([root]))
       await settle()
       expect(commit).toHaveBeenCalledWith(expect.objectContaining({
-        tabClosePlans: [
-          expect.objectContaining({
-            descendants: [
+        kind: {
+          case: 'closeTabs',
+          value: expect.objectContaining({
+            tabs: expect.arrayContaining([
+              expect.objectContaining({ tabId: child.id }),
+            ]),
+            guards: expect.arrayContaining([
               expect.objectContaining({
                 tab: expect.objectContaining({ tabId: child.id }),
+                expectedParentTabId: root.id,
               }),
-            ],
+            ]),
           }),
-        ],
-      }))
+        },
+      }), undefined)
       expect(handleAgentClose).not.toHaveBeenCalled()
 
-      ack.resolve({ kind: 'committed' })
+      ack.resolve(committedOutcome())
       await expect(result).resolves.toBe(true)
       expect(handleAgentClose.mock.calls).toEqual([
         [root.id, KEEP_WORKTREE, 'w-1'],
@@ -4787,10 +4863,10 @@ describe('useTabOperations.closeTabWithAction', () => {
 
   it('keeps the reviewed close unresolved after the Hub cannot acknowledge it', async () => {
     await createRoot(async (dispose) => {
-      const { view, ops, handleAgentClose } = setup()
+      const { view, ops, handleAgentClose, harness } = setup()
       publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
       const root = view.getById(TabType.AGENT, 'agent-a')!
-      getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'unknown' } as const))
+      harness.onCommit = vi.fn(async () => ({ kind: 'unknown' as const, idempotencyKey: 'k' }))
 
       mockInspectWorktreeRemoval.mockResolvedValueOnce({
         liveTabs: [
@@ -4805,17 +4881,17 @@ describe('useTabOperations.closeTabWithAction', () => {
     })
   })
 
-  it('requires another worktree review after an attach and detach change the edge clock', async () => {
+  it('requires another worktree review after an attach and detach change the edge revision', async () => {
     await createRoot(async (dispose) => {
-      const { view, ops, handleAgentClose } = setup()
+      const { view, ops, handleAgentClose, harness } = setup()
       publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
       publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
       const root = view.getById(TabType.AGENT, 'agent-a')!
       const reviewed = ops.captureWorktreeTabReview([root])
-      publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: '' })
-      publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
-      const commit = vi.fn(async () => ({ kind: 'committed' } as const))
-      getCRDTBridge()!.commit = commit
+      publisher.presentation(TabType.AGENT, 'agent-b', { parentTabId: '' })
+      publisher.presentation(TabType.AGENT, 'agent-b', { parentTabId: 'agent-a' })
+      const commit = vi.fn(async () => committedOutcome())
+      harness.onCommit = commit
 
       mockInspectWorktreeRemoval.mockResolvedValueOnce({
         liveTabs: [
@@ -4831,13 +4907,13 @@ describe('useTabOperations.closeTabWithAction', () => {
 
   it('refuses a worktree keep when a child joined after the review', async () => {
     await createRoot(async (dispose) => {
-      const { view, ops, handleAgentClose } = setup()
+      const { view, ops, handleAgentClose, harness } = setup()
       publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
       const root = view.getById(TabType.AGENT, 'agent-a')!
       const reviewed = ops.captureWorktreeTabReview([root])
       publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: root.id })
-      const commit = vi.fn(async () => ({ kind: 'committed' } as const))
-      getCRDTBridge()!.commit = commit
+      const commit = vi.fn(async () => committedOutcome())
+      harness.onCommit = commit
 
       mockInspectWorktreeRemoval.mockResolvedValueOnce({
         liveTabs: [
@@ -4864,13 +4940,13 @@ describe('useTabOperations.closeTabWithAction', () => {
    * survived the "delete branch" it was supposed to be closed by.
    */
   function setupCross(type: TabType, id: string, meta: Record<string, unknown> = {}) {
-    const harness = installTestBridge({ workspaceId: 'ws-other', rootTileId: 'tile-cross' })
+    const harness = installTestLayoutBridge({ workspaceId: 'ws-other', rootTileId: 'tile-cross' })
     const stores = createTestTabStores('ws-other')
     const chatStore = createChatStore()
     const handleAgentClose = vi.fn()
     const handleTerminalClose = vi.fn()
 
-    emitAddTab({
+    addTestTab({
       type,
       id,
       tileId: harness.rootTileId,
@@ -4965,7 +5041,7 @@ describe('useTabOperations.closeTabWithAction', () => {
 // tabs on tile-1 the same way; this variant adds a tile-other tab so
 // migrateFocusAfterTabClose has somewhere to move focus to.
 function setupForFocusMigration() {
-  installTestBridge({ rootTileId: 'root-leaf' })
+  installTestLayoutBridge({ rootTileId: 'root-leaf' })
   const stores = createTestTabStores('ws-test')
   const { view, metadata, selection, layoutStore } = stores
   const chatStore = createChatStore()
@@ -5105,16 +5181,25 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
   it('reuses an existing FILE tab across #foo -> #bar -> #foo with monotonic nonces and switches diff mode to working', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { ops, view, metadata, addFile } = setup()
+        const { ops, view, metadata, addFile, harness } = setup()
         addFile('file-nav-1', '/repo/a.md')
-        metadata.patch('file-nav-1', { fileViewMode: 'unified-diff' })
+        publisher.presentation(TabType.FILE, 'file-nav-1', { fileViewMode: TabFileViewMode.UNIFIED_DIFF })
 
         ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'foo' })
         expect(mockRegisterTabPayload).not.toHaveBeenCalled()
         expect(view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)).toHaveLength(1)
         const first = metadata.get('file-nav-1')?.fileTarget
         expect(first).toEqual({ fragment: 'foo', nonce: 1 })
-        expect(metadata.get('file-nav-1')?.fileViewMode).toBe('working')
+        expect(view.getFileTab('file-nav-1')?.fileViewMode).toBe('working')
+        expect(harness.submittedCommands).toContainEqual(expect.objectContaining({
+          kind: {
+            case: 'setTabPresentation',
+            value: expect.objectContaining({
+              tab: expect.objectContaining({ tabType: TabType.FILE, tabId: 'file-nav-1' }),
+              fileViewMode: TabFileViewMode.WORKING,
+            }),
+          },
+        }))
 
         ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'bar' })
         expect(metadata.get('file-nav-1')?.fileTarget).toEqual({ fragment: 'bar', nonce: 2 })
@@ -5147,7 +5232,7 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
         const files = view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)
         expect(files).toHaveLength(1)
         expect(metadata.get(files[0]!.id)?.fileTarget).toEqual({ fragment: 'bar', nonce: 1 })
-        expect(metadata.get(files[0]!.id)?.fileViewMode).toBe('working')
+        expect(view.getFileTab(files[0]!.id)?.fileViewMode).toBe('working')
       }
       finally {
         persisted.resolve({})
@@ -5471,7 +5556,7 @@ describe('useTabOperations artifacts library tab', () => {
               filePath: '/repo/child.ts',
             }))
 
-            emitAddTab({
+            addTestTab({
               type: TabType.ARTIFACT,
               id: 'open-art-1',
               tileId: 'tile-1',
@@ -5507,16 +5592,16 @@ describe('useTabOperations artifacts library tab', () => {
   ] as const)('commits Hub retirement before calling Worker CloseTab for %s tabs', async (_label, tabType, tabId) => {
     await createRoot(async (dispose) => {
       try {
-        const { ops, view } = setup()
+        const { ops, view, harness } = setup()
         mockCloseTab.mockClear()
         mockInspectLastTabClose.mockClear()
         publisher.publish(tabType, tabId, { workerId: 'w-1' })
         const tab = view.getById(tabType, tabId)!
         expect(tab).toBeDefined()
 
-        const held = deferred<{ kind: 'committed' }>()
+        const held = deferred<LayoutCommandOutcome>()
         const commit = vi.fn(() => held.promise)
-        getCRDTBridge()!.commit = commit
+        harness.onCommit = commit
 
         const closing = ops.handleTabClose(tab)
         await settle()
@@ -5526,7 +5611,7 @@ describe('useTabOperations artifacts library tab', () => {
         expect(mockCloseTab).not.toHaveBeenCalled()
         expect(ops.closingTabKeys().has(`${tabType}:${tabId}`)).toBe(true)
 
-        held.resolve({ kind: 'committed' })
+        held.resolve(committedOutcome())
         await expect(closing).resolves.toBe(true)
         await settle()
 
@@ -5544,16 +5629,16 @@ describe('useTabOperations artifacts library tab', () => {
   it('aborts closing an ARTIFACTS tab and warns when Hub rejects retirement', async () => {
     await createRoot(async (dispose) => {
       try {
-        const { ops, view } = setup()
+        const { ops, view, harness } = setup()
         mockCloseTab.mockClear()
         mockShowWarnToast.mockClear()
         publisher.publish(TabType.ARTIFACTS, 'artifacts-lib-reject', { workerId: 'w-1' })
         const tab = view.getById(TabType.ARTIFACTS, 'artifacts-lib-reject')!
 
-        getCRDTBridge()!.commit = vi.fn(async () => ({
+        harness.onCommit = vi.fn(async () => ({
           kind: 'rejected' as const,
-          rejection: create(BatchRejectionSchema, {
-            reason: BatchRejectionReason.BATCH_REJECTION_INVALID_WORKER_REF,
+          reason: create(LayoutCommandRejectedSchema, {
+            reason: LayoutCommandRejectionReason.INVALID_WORKER_REF,
           }),
         }))
 
@@ -5588,7 +5673,7 @@ describe('useTabOperations artifacts library tab', () => {
                 reference: { case: 'library', value: true },
               },
             })
-            emitAddTab({
+            addTestTab({
               type: TabType.ARTIFACT,
               id: 'existing-art-tab',
               tileId: 'tile-1',
@@ -5647,7 +5732,7 @@ describe('useTabOperations artifacts library tab', () => {
                   },
             })
 
-            emitAddTab({
+            addTestTab({
               type: TabType.ARTIFACT,
               id: 'art-top',
               tileId: 'tile-1',
@@ -5729,7 +5814,7 @@ describe('useTabOperations artifacts library tab', () => {
             expect(metadata.get('art-top')?.artifactAddress?.ref?.revisionId).toBe('rev-4')
 
             // Worker error keeps current revision, does not steal focus or mutate view mode, and warns.
-            emitAddTab({
+            addTestTab({
               type: TabType.TERMINAL,
               id: 'term-stay',
               tileId: 'tile-1',
@@ -5801,7 +5886,7 @@ describe('useTabOperations artifacts library tab', () => {
               targetTabId: 'art-top',
             }, 'source')).resolves.toBe(true)
             expect(mockUpdateArtifactTabRevision).not.toHaveBeenCalled()
-            expect(metadata.get('art-top')?.artifactViewMode).toBe('source')
+            expect(view.getArtifactTab('art-top')?.artifactViewMode).toBe('source')
 
             // Three concurrent opens of different revisions of a brand-new artifact create one tab and coalesce to the third revision.
             const firstReg = deferred<Record<string, never>>()
@@ -5840,7 +5925,7 @@ describe('useTabOperations artifacts library tab', () => {
             expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
             expect(mockUpdateArtifactTabRevision).toHaveBeenCalledTimes(1)
             expect(metadata.get(createdTab.id)?.artifactAddress?.ref?.revisionId).toBe('r3')
-            expect(metadata.get(createdTab.id)?.artifactViewMode).toBe('source')
+            expect(view.getArtifactTab(createdTab.id)?.artifactViewMode).toBe('source')
 
             // Archived workspace switches an already-open artifact tab locally without Worker RPCs.
             const archived = setup(undefined, undefined, {
@@ -5848,7 +5933,7 @@ describe('useTabOperations artifacts library tab', () => {
             })
             mockRegisterTabPayload.mockClear()
             mockUpdateArtifactTabRevision.mockClear()
-            emitAddTab({
+            addTestTab({
               type: TabType.ARTIFACT,
               id: 'art-arch-open',
               tileId: 'tile-1',
@@ -5884,7 +5969,7 @@ describe('useTabOperations artifacts library tab', () => {
       await createRoot(async (dispose) => {
         try {
           const onTabsClosed = vi.fn()
-          const { ops, view, metadata } = setup(undefined, undefined, { onTabsClosed })
+          const { ops, view, metadata, harness } = setup(undefined, undefined, { onTabsClosed })
 
           // Non-topology Agent, Terminal, File, Browser, Subagent, and Artifact closes.
           metadata.patch('agent-a', {
@@ -5893,7 +5978,7 @@ describe('useTabOperations artifacts library tab', () => {
             title: 'Agent A',
             agentSessionId: 'sess-a',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.TERMINAL,
             id: 'term-1',
             tileId: 'tile-1',
@@ -5906,7 +5991,7 @@ describe('useTabOperations artifacts library tab', () => {
             shellStartDir: '/repo',
             title: 'Shell',
           })
-          emitAddTab({
+          addTestTab({
             type: TabType.FILE,
             id: 'file-1',
             tileId: 'tile-1',
@@ -5914,7 +5999,7 @@ describe('useTabOperations artifacts library tab', () => {
             workerId: 'w-1',
           })
           metadata.patch('file-1', { workingDir: '/repo', filePath: '/repo/a.ts', displayMode: 'source' })
-          emitAddTab({
+          addTestTab({
             type: TabType.BROWSER,
             id: 'browser-1',
             tileId: 'tile-1',
@@ -5922,7 +6007,7 @@ describe('useTabOperations artifacts library tab', () => {
             workerId: 'w-1',
           })
           metadata.patch('browser-1', { workingDir: '/repo', browserUrl: 'https://example.com', browserNetworkWorkerId: '' })
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id: 'sub-fallback',
             tileId: 'tile-1',
@@ -5930,7 +6015,7 @@ describe('useTabOperations artifacts library tab', () => {
             workerId: 'w-1',
           })
           metadata.patch('sub-fallback', { parentAgentId: 'agent-b', rootAgentId: 'agent-b', title: 'Sub Fallback' })
-          emitAddTab({
+          addTestTab({
             type: TabType.ARTIFACT,
             id: 'art-1',
             tileId: 'tile-1',
@@ -5947,14 +6032,19 @@ describe('useTabOperations artifacts library tab', () => {
               },
             }),
           })
-          getCRDTBridge()!.submitConfirmed = vi.fn(async () => {
-            metadata.remove('art-1')
-            emitRemoveTab(TabType.ARTIFACT, 'art-1')
-            return create(BatchCommittedSchema, {
-              closedArtifactPlacements: {
-                'art-1': { workspaceId: 'ws-test', workerId: 'w-1', tileId: 'tile-1' },
-              },
-            })
+          harness.onCommit = vi.fn(async (cmd: LayoutCommand) => {
+            if (cmd.kind.case === 'closeTabs' && cmd.kind.value.tabs.some(t => t.tabId === 'art-1')) {
+              metadata.remove('art-1')
+              return {
+                kind: 'committed' as const,
+                value: create(LayoutCommandCommittedSchema, {
+                  closedArtifactPlacements: {
+                    'art-1': { workspaceId: 'ws-test', workerId: 'w-1', tileId: 'tile-1' },
+                  },
+                }),
+              }
+            }
+            return committedOutcome()
           })
 
           expect(await ops.handleTabClose(view.getAgentTab('agent-a')!)).toBe(true)
@@ -5965,8 +6055,8 @@ describe('useTabOperations artifacts library tab', () => {
           expect(await ops.handleTabClose(view.getArtifactTab('art-1')!)).toBe(true)
 
           // Native subagent view closed via closeNativeView (topology path).
-          const commit = vi.fn(async () => ({ kind: 'committed' as const }))
-          getCRDTBridge()!.commit = commit
+          const commit = vi.fn(async () => committedOutcome())
+          harness.onCommit = commit
           publisher.publish(TabType.AGENT, 'sub-native', { workerId: 'w-1', nativeRootAgentId: 'agent-b' })
           metadata.patch('sub-native', { parentAgentId: 'agent-b', rootAgentId: 'agent-b', title: 'Sub Native' })
           expect(await ops.handleTabClose(view.getAgentTab('sub-native')!)).toBe(true)
@@ -6041,7 +6131,7 @@ describe('useTabOperations artifacts library tab', () => {
 
           metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Busy Agent' })
           metadata.patch('agent-b', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Last Tab Agent' })
-          emitAddTab({
+          addTestTab({
             type: TabType.TERMINAL,
             id: 'term-offline',
             tileId: 'tile-1',
@@ -6053,14 +6143,14 @@ describe('useTabOperations artifacts library tab', () => {
           // 1. Confirmed busy close.
           mockInspectLastTabClose.mockResolvedValueOnce({ shouldPrompt: false })
           const busyPromise = ops.handleTabClose(view.getAgentTab('agent-a')!)
-          await flush()
+          await settle()
           ops.busyTabConfirmDialog.value()!.resolve(true)
           expect(await busyPromise).toBe(true)
 
           // 2. Keep-worktree last-tab dialog.
           mockInspectLastTabClose.mockResolvedValueOnce({ shouldPrompt: true })
           const lastPromise = ops.handleTabClose(view.getAgentTab('agent-b')!)
-          await flush()
+          await settle()
           ops.lastTabConfirmDialog.value()!.resolve({ kind: 'close-anyway' })
           expect(await lastPromise).toBe(true)
 
@@ -6082,8 +6172,8 @@ describe('useTabOperations artifacts library tab', () => {
       await createRoot(async (dispose) => {
         try {
           const onTabsClosed = vi.fn()
-          const { ops, view, metadata } = setup(undefined, undefined, { onTabsClosed })
-          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          const { ops, view, metadata, harness } = setup(undefined, undefined, { onTabsClosed })
+          harness.onCommit = vi.fn(async () => committedOutcome())
           publisher.publish(TabType.AGENT, 'root-1', { workerId: 'w-1' })
           metadata.patch('root-1', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Root' })
           publisher.publish(TabType.AGENT, 'sub-collateral', { workerId: 'w-1', nativeRootAgentId: 'root-1' })
@@ -6104,7 +6194,7 @@ describe('useTabOperations artifacts library tab', () => {
       await createRoot(async (dispose) => {
         try {
           const onTabsClosed = vi.fn()
-          const { ops, view, metadata } = setup(undefined, undefined, { onTabsClosed })
+          const { ops, view, metadata, harness } = setup(undefined, undefined, { onTabsClosed })
           metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'A' })
           metadata.patch('agent-b', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'B' })
 
@@ -6128,7 +6218,7 @@ describe('useTabOperations artifacts library tab', () => {
           expect(await cancelPromise).toBe(false)
 
           // 3. Rejected closeArtifactTab.
-          emitAddTab({
+          addTestTab({
             type: TabType.ARTIFACT,
             id: 'art-fail',
             tileId: 'tile-1',
@@ -6143,15 +6233,15 @@ describe('useTabOperations artifacts library tab', () => {
               },
             }),
           })
-          getCRDTBridge()!.submitConfirmed = vi.fn(async () => {
+          harness.onCommit = vi.fn(async () => {
             throw new Error('denied')
           })
           expect(await ops.handleTabClose(view.getArtifactTab('art-fail')!)).toBe(false)
 
           // 4. Failed topology commit.
-          getCRDTBridge()!.commit = vi.fn(async () => ({
+          harness.onCommit = vi.fn(async () => ({
             kind: 'rejected' as const,
-            rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_UNSPECIFIED }),
+            reason: create(LayoutCommandRejectedSchema, { reason: LayoutCommandRejectionReason.UNSPECIFIED }),
           }))
           publisher.publish(TabType.AGENT, 'agent-reject', { workerId: 'w-1' })
           metadata.patch('agent-reject', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Reject' })
@@ -6160,18 +6250,18 @@ describe('useTabOperations artifacts library tab', () => {
           // 5. Account switch mid-close (new bridge commits so isStillCurrentAccount() is the guard exercised).
           const inspectGate = deferred<{ shouldPrompt: boolean }>()
           mockInspectLastTabClose.mockReturnValueOnce(inspectGate.promise)
-          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          harness.onCommit = vi.fn(async () => committedOutcome())
           const switchPromise = ops.handleTabClose(view.getAgentTab('agent-b')!)
           await flush()
-          installTestBridge({ rootTileId: 'tile-other', userId: 'other-user' })
-          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          const otherHarness = installTestLayoutBridge({ rootTileId: 'tile-other', userId: 'other-user' })
+          otherHarness.onCommit = vi.fn(async () => committedOutcome())
           inspectGate.resolve({ shouldPrompt: false })
           expect(await switchPromise).toBe(true)
 
           // 6. closeReviewedWorktree does not record.
           const s2 = setup(undefined, undefined, { onTabsClosed })
           s2.metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'WT' })
-          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          s2.harness.onCommit = vi.fn(async () => committedOutcome())
           publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
           const review = s2.ops.captureWorktreeTabReview([
             s2.view.getAgentTab('agent-a')!,
@@ -6196,7 +6286,7 @@ describe('useTabOperations artifacts library tab', () => {
           // 7. reviewLostWorkerTab does not record.
           const s3 = setup(undefined, () => false, { onTabsClosed })
           s3.metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Lost' })
-          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          s3.harness.onCommit = vi.fn(async () => committedOutcome())
           publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
           mockGetWorker.mockRejectedValueOnce(new ConnectError('gone', Code.NotFound))
           const lostPromise = s3.ops.handleTabClose(s3.view.getAgentTab('agent-a')!)
@@ -6217,20 +6307,20 @@ describe('useTabOperations artifacts library tab', () => {
             },
           })
           s4.metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'BusyCancel' })
-          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          s4.harness.onCommit = vi.fn(async () => committedOutcome())
           publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
           const busyCancelPromise = s4.ops.handleTabClose(s4.view.getAgentTab('agent-a')!)
           await flush()
           s4.ops.busyTabConfirmDialog.value()!.resolve(false)
           expect(await busyCancelPromise).toBe(false)
 
-          // 9. Stale topology commit (BATCH_REJECTION_TAB_SUBTREE_CHANGED) does not record.
+          // 9. Stale topology commit (TAB_SUBTREE_CHANGED) does not record.
           const s5 = setup(undefined, undefined, { onTabsClosed })
           publisher.publish(TabType.AGENT, 'agent-stale', { workerId: 'w-1' })
           s5.metadata.patch('agent-stale', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Stale' })
-          getCRDTBridge()!.commit = vi.fn(async () => ({
+          s5.harness.onCommit = vi.fn(async () => ({
             kind: 'rejected' as const,
-            rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_TAB_SUBTREE_CHANGED }),
+            reason: create(LayoutCommandRejectedSchema, { reason: LayoutCommandRejectionReason.TAB_SUBTREE_CHANGED }),
           }))
           mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema, { checkouts: [] }))
           const stalePromise = s5.ops.closeTabTree([
@@ -6252,7 +6342,7 @@ describe('useTabOperations artifacts library tab', () => {
           const s6 = setup(undefined, undefined, { onTabsClosed })
           publisher.publish(TabType.AGENT, 'agent-all-rm', { workerId: 'w-1' })
           s6.metadata.patch('agent-all-rm', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'AllRemoved' })
-          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          s6.harness.onCommit = vi.fn(async () => committedOutcome())
           mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema, {
             checkouts: [
               {
@@ -6297,7 +6387,7 @@ describe('useTabOperations artifacts library tab', () => {
       await createRoot(async (dispose) => {
         try {
           const onTabsClosed = vi.fn()
-          const harness = installTestBridge({ rootTileId: 'tile-1' })
+          const harness = installTestLayoutBridge({ rootTileId: 'tile-1' })
           seedWorkspace(harness, 'ws-2', 'tile-2')
           publisher = createCanonicalTabPublisher(harness)
           const stores2 = createTestTabStores('ws-test')
@@ -6333,7 +6423,7 @@ describe('useTabOperations artifacts library tab', () => {
             workerOnlineState: () => true,
             creation: createTestTabCreation(stores2),
           })
-          getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' as const }))
+          harness.onCommit = vi.fn(async () => committedOutcome())
 
           // Cross-workspace tree close: ws-test has removed tab `a-rm` + kept tab `a-keep`, ws-2 has kept tab `t-ws2`.
           publisher.publish(TabType.AGENT, 'a-rm', { workerId: 'w-1', workspaceId: 'ws-test', tileId: 'tile-1' })
@@ -6542,7 +6632,7 @@ describe('useTabOperations artifacts library tab', () => {
           const onTabsClosed = vi.fn()
           const s = setup(undefined, undefined, { onTabsClosed })
           // 1. Failing async closeArtifactTab returns false and does not record.
-          emitAddTab({
+          addTestTab({
             type: TabType.ARTIFACT,
             id: 'art-fail',
             tileId: 'tile-1',
@@ -6558,18 +6648,18 @@ describe('useTabOperations artifacts library tab', () => {
               },
             }),
           })
-          getCRDTBridge()!.submitConfirmed = vi.fn(async () => {
+          s.harness.onCommit = vi.fn(async () => {
             throw new Error('hub rejected artifact close')
           })
           expect(await s.ops.handleTabClose(s.view.getArtifactTab('art-fail')!)).toBe(false)
           expect(onTabsClosed).not.toHaveBeenCalled()
 
           // 2. Synchronous failure in non-topology closeTabWithAction returns false and does not record.
-          const bridge = getCRDTBridge()
-          const origConfirmed = bridge!.confirmedState
-          const origSpeculative = bridge!.speculativeState
-          bridge!.confirmedState = () => null
-          bridge!.speculativeState = () => null
+          const bridge = getLayoutBridge()!
+          const origConfirmed = bridge.confirmedState
+          const origSpeculative = bridge.speculativeState
+          ;(bridge as { confirmedState: () => LayoutState | null }).confirmedState = () => null
+          ;(bridge as { speculativeState: () => LayoutState | null }).speculativeState = () => null
           try {
             const termTab = {
               type: TabType.TERMINAL as const,
@@ -6596,11 +6686,8 @@ describe('useTabOperations artifacts library tab', () => {
             )
           }
           finally {
-            if (origConfirmed)
-              bridge!.confirmedState = origConfirmed
-            else
-              delete bridge!.confirmedState
-            bridge!.speculativeState = origSpeculative
+            ;(bridge as { confirmedState: () => LayoutState | null }).confirmedState = origConfirmed
+            ;(bridge as { speculativeState: () => LayoutState | null }).speculativeState = origSpeculative
           }
         }
         finally {

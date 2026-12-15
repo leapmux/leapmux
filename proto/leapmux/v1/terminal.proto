@@ -164,6 +164,8 @@ message ResizeTerminalResponse {}
 message RenameTerminalRequest {
   string terminal_id = 1;
   string title = 2;
+  string client_id = 3;
+  uint64 client_seq = 4;
 }
 
 message RenameTerminalResponse {

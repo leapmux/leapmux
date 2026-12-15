@@ -152,7 +152,7 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		// And therefore closed for the child row too: with no blank-id parent,
 		// the FK has nothing to point at.
 		require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: "ws-blank-owner-gate", OwnerUserID: userid.UserID{}, Title: "blank-owner",
+			ID: "ws-blank-owner-gate", OwnerUserID: userid.UserID{}, Title: "blank-owner", RootNodeID: "root-blank",
 		}), "a blank-owner workspace has no parent user row to reference")
 
 		// The gate assertions below target the REAL owner's workspace, not a

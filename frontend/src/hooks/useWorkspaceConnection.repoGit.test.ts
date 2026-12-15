@@ -1,4 +1,3 @@
-import type { UseWatchEventsStreamsOpts } from '~/hooks/useWatchEventsStreams'
 import { createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -15,9 +14,8 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
-import { emitAddTab } from '~/stores/tabOps'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 
 vi.mock('~/api/workerRpc', async (importOriginal) => {
@@ -58,23 +56,14 @@ vi.mock('~/hooks/useWatchEventsStreams', () => ({
       reconnectNow: vi.fn(),
       isWaiting: () => false,
       abortSignalFor: () => undefined,
+      agentReplaySignal: () => undefined,
     }
   },
 }))
 
-// The capture is module state, so it outlives a test. Reset it, or a mount that
-// installs nothing leaves the guard below reading the PREVIOUS test's callbacks
-// on a disposed root, and the assertions pass against the wrong hook.
 beforeEach(() => {
   streams.opts = undefined
 })
-
-/** The captured stream callbacks, typed. */
-function streamOpts(): UseWatchEventsStreamsOpts {
-  if (!streams.opts)
-    throw new Error('useWorkspaceConnection did not open its watch streams')
-  return streams.opts as UseWatchEventsStreamsOpts
-}
 
 const WS = 'ws-repo-git-offline'
 const WORKER = 'w-1'
@@ -91,14 +80,14 @@ let nextPosition = 0
  * so it repairs itself and can never show the defect.
  */
 function mountConnection() {
-  const harness = installTestBridge({ workspaceId: WS })
+  const harness = installTestLayoutBridge({ workspaceId: WS })
   const { view, metadata, selection } = createTestTabStores(WS)
   const repoGitStore = createRepoGitStore()
   const chatStore = createChatStore()
 
   const place = (type: TabType, id: string) => {
     nextPosition += 1
-    emitAddTab({
+    addTestTab({
       type,
       id,
       tileId: harness.rootTileId,
@@ -109,7 +98,7 @@ function mountConnection() {
   place(TabType.AGENT, 'a1')
   place(TabType.TERMINAL, 't1')
   // `workerId` is deliberately absent here: it lives on the projection, and
-  // the `emitAddTab` above carries it there. TabMetadata has no such field.
+  // the `addTestTab` above carries it there. TabMetadata has no such field.
   metadata.patch('a1', { workingDir: REPO, gitToplevel: REPO, agentStatus: AgentStatus.ACTIVE })
   metadata.patch('t1', { workingDir: REPO, gitToplevel: REPO, terminalStatus: TerminalStatus.READY })
 
@@ -127,7 +116,6 @@ function mountConnection() {
     dispose = d
     useWorkspaceConnection({
       workerOnline,
-      revealTab: vi.fn(),
       chatStore,
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
@@ -180,9 +168,9 @@ function mountConnection() {
  */
 describe('useWorkspaceConnection worker-offline sweep', () => {
   it('keeps a background tab\'s branch and origin when the worker link drops', () => {
-    const { dispose, repoGitStore } = mountConnection()
+    const { dispose, repoGitStore, workerOnline } = mountConnection()
     try {
-      streamOpts().onWorkerOnline(WORKER, false)
+      workerOnline.setOnline(WORKER, false)
 
       const repo = repoGitStore.get(repoKey(WORKER, REPO))
       expect(repo?.branch, 'a transport blip is not news about the working tree').toBe('feature/sidebar')
@@ -194,10 +182,10 @@ describe('useWorkspaceConnection worker-offline sweep', () => {
   })
 
   it('still knows the branch after the link returns, with no tab click', () => {
-    const { dispose, repoGitStore } = mountConnection()
+    const { dispose, repoGitStore, workerOnline } = mountConnection()
     try {
-      streamOpts().onWorkerOnline(WORKER, false)
-      streamOpts().onWorkerOnline(WORKER, true)
+      workerOnline.setOnline(WORKER, false)
+      workerOnline.setOnline(WORKER, true)
 
       expect(
         repoGitStore.get(repoKey(WORKER, REPO))?.branch,
@@ -210,10 +198,10 @@ describe('useWorkspaceConnection worker-offline sweep', () => {
   })
 
   it('leaves a repo on a still-connected worker alone', () => {
-    const { dispose, repoGitStore } = mountConnection()
+    const { dispose, repoGitStore, workerOnline } = mountConnection()
     try {
       repoGitStore.upsert(repoKey('w-2', REPO), { workerId: 'w-2', toplevel: REPO, branch: 'main' })
-      streamOpts().onWorkerOnline(WORKER, false)
+      workerOnline.setOnline(WORKER, false)
 
       expect(repoGitStore.get(repoKey('w-2', REPO))?.branch).toBe('main')
     }
@@ -225,7 +213,7 @@ describe('useWorkspaceConnection worker-offline sweep', () => {
   it('still disconnects the worker\'s running terminals', () => {
     const { dispose, view, workerOnline } = mountConnection()
     try {
-      streamOpts().onWorkerOnline(WORKER, false)
+      workerOnline.setOnline(WORKER, false)
 
       expect(terminalDisplayStatus(view.getTerminalTab('t1')!, workerOnline.isOnline)).toBe(TERMINAL_DISCONNECTED)
     }
@@ -235,9 +223,9 @@ describe('useWorkspaceConnection worker-offline sweep', () => {
   })
 
   it('still drops its ACTIVE agents to INACTIVE', () => {
-    const { dispose, view } = mountConnection()
+    const { dispose, view, workerOnline } = mountConnection()
     try {
-      streamOpts().onWorkerOnline(WORKER, false)
+      workerOnline.setOnline(WORKER, false)
       expect(view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.INACTIVE)
     }
     finally {

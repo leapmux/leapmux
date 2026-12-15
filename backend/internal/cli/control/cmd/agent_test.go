@@ -785,6 +785,37 @@ func (d *launchWaitDispatcher) DispatchWith(ctx context.Context, _ channel.Calle
 		})
 		_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: ack})
 		<-ctx.Done()
+	case leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure:
+		var watchReq leapmuxv1.WatchWorkerPrivateEventsRequest
+		_ = proto.Unmarshal(req.GetPayload(), &watchReq)
+		d.mu.Lock()
+		for _, id := range watchReq.GetAgentIds() {
+			if a, ok := d.agents[id]; ok {
+				frame, _ := proto.Marshal(&leapmuxv1.WorkerPrivateEvent{
+					Rev: 1,
+					Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: &leapmuxv1.WorkerStateUpdate{
+						Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: &leapmuxv1.AgentStateLevel{
+							AgentId:                a.GetId(),
+							Title:                  a.GetTitle(),
+							Status:                 leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE,
+							PublishedActivityState: a.GetPublishedActivityState(),
+						}},
+					}},
+				})
+				_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: frame})
+			}
+		}
+		d.mu.Unlock()
+		boot, _ := proto.Marshal(&leapmuxv1.WorkerPrivateEvent{
+			Rev: 1,
+			Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: &leapmuxv1.WorkerStateUpdate{
+				Update: &leapmuxv1.WorkerStateUpdate_BootstrapComplete{BootstrapComplete: &leapmuxv1.WorkerBootstrapComplete{
+					WorkerBootId: "boot-launch-wait",
+				}},
+			}},
+		})
+		_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: boot})
+		<-ctx.Done()
 	case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
 		var in leapmuxv1.OpenAgentRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
@@ -868,9 +899,8 @@ func TestAgentOpenAndFork_WaitQuietPrintsAgentIDAndTextEmitsNotice(t *testing.T)
 		}
 		state := newStateBuilder().workspace(wsID, tileID).leafNode(tileID, "", "m").
 			tabOnWorker(srcID, tileID, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
-		state.Tabs[srcID].ParentTabId = &leapmuxv1.LWWString{}
 		hub := &recordingHub{
-			workers: workerRows("worker-A"), locateTab: srcTab, tabs: []*leapmuxv1.WorkspaceTab{srcTab}, materialized: state,
+			workers: workerRows("worker-A"), locateTab: srcTab, tabs: []*leapmuxv1.WorkspaceTab{srcTab}, layout: state,
 		}
 		disp := &launchWaitDispatcher{
 			wsID:   wsID,
@@ -953,7 +983,7 @@ func TestAgentOpen_PositionalPromptAndShortMessageFlag(t *testing.T) {
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
 
 	t.Run("positional prompt and -m populate InitialMessage", func(t *testing.T) {
-		hub, disp := &recordingHub{workers: workerRows("worker-A"), materialized: state}, &creationPublicationDispatcher{}
+		hub, disp := &recordingHub{workers: workerRows("worker-A"), layout: state}, &creationPublicationDispatcher{}
 		startSpawnIPC(t, hub, disp)
 
 		_ = runControl(t, "agent", "open", "--provider", "claude", "--workspace", "ws-1", "--tile", "root-1",
@@ -968,7 +998,7 @@ func TestAgentOpen_PositionalPromptAndShortMessageFlag(t *testing.T) {
 	})
 
 	t.Run("rejects blank positional prompt and conflicting prompt sources", func(t *testing.T) {
-		hub, disp := &recordingHub{workers: workerRows("worker-A"), materialized: state}, &creationPublicationDispatcher{}
+		hub, disp := &recordingHub{workers: workerRows("worker-A"), layout: state}, &creationPublicationDispatcher{}
 		startSpawnIPC(t, hub, disp)
 
 		f := runControl(t, "agent", "open", "--provider", "claude", "   ").requireFailure(t, cli.CodeUsage)
@@ -983,7 +1013,7 @@ func TestAgentOpen_PositionalPromptAndShortMessageFlag(t *testing.T) {
 	})
 
 	t.Run("positional dash reads stdin, rejects whitespace-only stdin, and guards shared stdin with --output-schema -", func(t *testing.T) {
-		hub, disp := &recordingHub{workers: workerRows("worker-A"), materialized: state}, &creationPublicationDispatcher{}
+		hub, disp := &recordingHub{workers: workerRows("worker-A"), layout: state}, &creationPublicationDispatcher{}
 		startSpawnIPC(t, hub, disp)
 
 		_ = runControlIn(t, "Prompt from stdin\n", "agent", "open", "--provider", "claude", "--workspace", "ws-1", "--tile", "root-1",

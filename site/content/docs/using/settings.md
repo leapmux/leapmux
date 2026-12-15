@@ -24,7 +24,7 @@ This device override (if set)  →  Account default  →  Built-in default
 ```
 
 - **Account** — stored on the Hub and synced to every browser and desktop app where you sign in. Different settings edited on two devices merge independently without overwriting each other.
-- **This device** — overrides a dual-tier setting in the current browser or desktop install only. Click the row's scope chip to switch between **Use account default** and **Override on this device**. Clearing browser site data removes local overrides while keeping your account defaults intact.
+- **This device** — overrides a dual-tier setting in the current browser or desktop install only. Click the row's scope chip to switch between **Use account default** and **Override on this device**. Overridden rows display **Overridden on this device** with a **Reset** action that returns immediately to the synced account default. Account updates synced from another device leave an active local override intact until you reset it. Clearing browser site data removes local overrides while keeping your account defaults intact.
 
 {{< callout type="info" >}}
 **Hub administrators** also see an **ADMINISTRATION** section below the user categories (**General**, **Sign-up & Access**, **Network access**, **Email (SMTP)**, **Hub-wide Apps**, **Bot Protection**, **Rate Limits**, **Limits & Timeouts**, and **Advanced**). For all instance-level Hub settings, see [Configuration Guide](/docs/admin/configuration/) and [Configuration Reference](/docs/admin/configuration-reference/).
@@ -66,17 +66,18 @@ Enable Desktop notifications per device in Preferences → Notifications to see 
 ## Chat & Composer
 
 {{< tip-of-the-day >}}
-Prefer plain `Enter` to send messages, or want agent thoughts collapsed? Customize both per device in Preferences → Chat & Composer.
+Prefer plain `Enter` to send messages, or want agent thoughts collapsed? Customize both in Preferences → Chat & Composer.
 {{< /tip-of-the-day >}}
 
-These settings control chat display and composer behavior.
+These settings control chat display and composer behavior. Quick toggles in the tab bar and composer menus update your synced account default unless the setting is overridden on this device.
 
 | Setting | Scope | Default | Also controlled from | What it does |
 | --- | --- | --- | --- | --- |
-| **Expand agent thoughts** | This device | On | Tab bar **+** → **Advanced** | Starts agent thinking blocks expanded. |
-| **Show hidden messages** | This device | Off | Tab bar **+** → **Advanced** | Reveals hidden developer/bookkeeping chat rows. |
+| **Expand agent thoughts** | Dual-tier | On | Tab bar **+** → **Advanced** | Starts agent thinking blocks expanded. |
+| **Show hidden messages** | Dual-tier | Off | Tab bar **+** → **Advanced** | Reveals hidden developer/bookkeeping chat rows. |
 | **Enter key behavior** | This device | `⌘Enter` / `Ctrl+Enter` sends | Composer **[+]** menu | Switches between `⌘Enter` / `Ctrl+Enter` sends and plain `Enter` sends. |
-| **Composer status bar** | This device | On | Composer **[+]** menu | Shows or hides the branch, model, effort, and mode chips below the composer. |
+| **Send and steer** | Dual-tier | On | Composer **[+]** menu | Makes the primary send key also steer a running turn (add Option / Alt for the other action). |
+| **Composer status bar** | Dual-tier | On | Composer **[+]** menu | Shows or hides the branch, model, effort, and mode chips below the composer. |
 
 ## Developer tools
 
@@ -142,13 +143,13 @@ LeapMux Desktop caches tray and login-launch choices locally per OS user so it c
 In Desktop solo mode, press [[cmd:app.openInExternalApp]] to open the active tab’s folder in your preferred editor.
 {{< /tip-of-the-day >}}
 
-Device-local settings for external editors, downloads, and the directory picker:
+Settings for external editors, downloads, and the directory picker:
 
-| Setting | Control | Default | What it does |
-| --- | --- | --- | --- |
-| **Preferred application** (desktop only) | Validated text input (also set from **Open in …**) | Blank (first detected editor) | Accepts a supported editor or file-manager ID (for example, `vscode`) used by `⇧⌘E` / `Ctrl+Shift+E`; leave blank to fall back to the first detected editor. |
-| **Reveal after download** (desktop only) | Toggle (also in save dialog) | On | Highlights saved files in Finder, Explorer, or your Linux file manager. |
-| **Hidden files in directory picker** | Toggle (also in directory picker) | On | Lists dotfiles inside the **Working Directory** picker. |
+| Setting | Scope | Control | Default | What it does |
+| --- | --- | --- | --- | --- |
+| **Preferred application** (desktop only) | This device | Validated text input (also set from **Open in …**) | Blank (first detected editor) | Accepts a supported editor or file-manager ID (for example, `vscode`) used by `⇧⌘E` / `Ctrl+Shift+E`; leave blank to fall back to the first detected editor. |
+| **Reveal after download** (desktop only) | This device | Toggle (also in save dialog) | On | Highlights saved files in Finder, Explorer, or your Linux file manager. |
+| **Hidden files in directory picker** | Dual-tier | Toggle (also in directory picker) | On | Lists dotfiles inside the **Working Directory** picker. |
 
 ## Keyboard Shortcuts and Advanced
 

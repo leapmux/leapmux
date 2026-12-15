@@ -41,16 +41,16 @@ import (
 // Delegates to the wrapped store, never back through the env's store handle --
 // routing a wrapper through the thing it wraps is how these re-enter or recurse.
 type ownedTabPollSpy struct {
-	store.WorkspaceTabIndexStore
+	store.LayoutStore
 	calls       atomic.Int64
-	afterLookup func(context.Context, store.GetOwnedTabParams, int64, *store.WorkspaceTabRow, error)
+	afterLookup func(context.Context, userid.UserID, string, int64, *store.LayoutTab, error)
 }
 
-func (s *ownedTabPollSpy) GetOwned(ctx context.Context, p store.GetOwnedTabParams) (*store.WorkspaceTabRow, error) {
+func (s *ownedTabPollSpy) GetTab(ctx context.Context, userID userid.UserID, tabID string) (*store.LayoutTab, error) {
 	call := s.calls.Add(1)
-	row, err := s.WorkspaceTabIndexStore.GetOwned(ctx, p)
+	row, err := s.LayoutStore.GetTab(ctx, userID, tabID)
 	if s.afterLookup != nil {
-		s.afterLookup(ctx, p, call, row, err)
+		s.afterLookup(ctx, userID, tabID, call, row, err)
 	}
 	return row, err
 }
@@ -59,11 +59,11 @@ func (s *ownedTabPollSpy) GetOwned(ctx context.Context, p store.GetOwnedTabParam
 // through, mirroring cleanupSpyStore in cleanup_test.go.
 type tabIndexSpyStore struct {
 	store.Store
-	tabIndex *ownedTabPollSpy
+	layout *ownedTabPollSpy
 }
 
-func (s tabIndexSpyStore) WorkspaceTabIndex() store.WorkspaceTabIndexStore {
-	return s.tabIndex
+func (s tabIndexSpyStore) Layout() store.LayoutStore {
+	return s.layout
 }
 
 type delegationEnv struct {
@@ -105,10 +105,10 @@ func setupDelegation(t *testing.T) *delegationEnv {
 
 	// The handler sees the spy; the test body keeps using `st` directly for
 	// seeding, so setup writes are not counted as polls.
-	polls := &ownedTabPollSpy{WorkspaceTabIndexStore: st.WorkspaceTabIndex()}
+	polls := &ownedTabPollSpy{LayoutStore: st.Layout()}
 	// closer is also the rescheduler, so a test reads from it whether a
 	// renewal moved the expiry of the token's channels.
-	h := service.NewWorkerDelegationHandler(tabIndexSpyStore{Store: st, tabIndex: polls}, tv, auth.NewCredentialLifecycleEffects(sc, closer, closer))
+	h := service.NewWorkerDelegationHandler(tabIndexSpyStore{Store: st, layout: polls}, tv, auth.NewCredentialLifecycleEffects(sc, closer, closer))
 	// Tests don't want production-grade backoff; shrink the
 	// tab-creation propagation window so "tab missing" cases fail fast
 	// while still exercising the polling loop.
@@ -147,21 +147,27 @@ func setupDelegation(t *testing.T) *delegationEnv {
 }
 
 // seedHostedTab seeds a workspace of the user and an agent tab in it that the
-// worker hosts, and returns their ids. workspace_tab_owned has a foreign key to
+// worker hosts, and returns their ids. layout_tabs has a foreign key to
 // workspaces, so the workspace comes first.
 func seedHostedTab(t *testing.T, st store.Store, userID, workerID string) (workspaceID, tabID string) {
 	t.Helper()
 	workspaceID = storetest.SeedWorkspace(t, st, userID, "ws")
 	tabID = id.Generate()
-	require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(context.Background(), store.UpsertTabParams{
-		UserID:      userid.MustNew(userID),
+	uid := userid.MustNew(userID)
+	require.NoError(t, st.Layout().UpsertNode(context.Background(), store.UpsertLayoutNodeParams{
+		UserID:      uid,
+		NodeID:      "tile-1",
+		WorkspaceID: workspaceID,
+		Kind:        leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	require.NoError(t, st.Layout().UpsertTab(context.Background(), store.UpsertLayoutTabParams{
+		UserID:      uid,
 		WorkspaceID: workspaceID,
 		WorkerID:    workerID,
 		TabType:     leapmuxv1.TabType_TAB_TYPE_AGENT,
 		TabID:       tabID,
 		Position:    "a",
 		TileID:      "tile-1",
-		Rendered:    false,
 	}))
 	return workspaceID, tabID
 }
@@ -373,7 +379,7 @@ func TestWorkerDelegation_Mint_RejectsBeforeTabPropagation(t *testing.T) {
 
 // TestWorkerDelegation_Mint_RetriesUntilTabPropagates exercises the
 // tab-creation race recovery path: a worker that races mint ahead of the
-// hub-side workspace_tab_owned commit must succeed once the row appears,
+// hub-side layout_tabs commit must succeed once the row appears,
 // not fail with a hard 403. This is the "lazy-mint resolves the
 // chicken-and-egg" guarantee the plan requires.
 func TestWorkerDelegation_Mint_RetriesUntilTabPropagates(t *testing.T) {
@@ -383,18 +389,24 @@ func TestWorkerDelegation_Mint_RetriesUntilTabPropagates(t *testing.T) {
 	env.handler.TabPropagationStep = time.Millisecond
 	lateTabID := id.Generate()
 	type lookupObservation struct {
-		row                  *store.WorkspaceTabRow
+		row                  *store.LayoutTab
 		lookupErr, insertErr error
 	}
 	observed := make(chan lookupObservation, 1)
-	env.ownershipPolls.afterLookup = func(ctx context.Context, _ store.GetOwnedTabParams, call int64, row *store.WorkspaceTabRow, lookupErr error) {
+	env.ownershipPolls.afterLookup = func(ctx context.Context, _ userid.UserID, _ string, call int64, row *store.LayoutTab, lookupErr error) {
 		if call != 1 {
 			return
 		}
-		insertErr := env.store.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
-			UserID: userid.MustNew(env.userID), WorkspaceID: env.workspaceID, WorkerID: env.workerID,
-			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: lateTabID, Position: "b", TileID: "tile-2",
+		uid := userid.MustNew(env.userID)
+		insertErr := env.store.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: "tile-2", WorkspaceID: env.workspaceID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
 		})
+		if insertErr == nil {
+			insertErr = env.store.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+				UserID: uid, WorkspaceID: env.workspaceID, WorkerID: env.workerID,
+				TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: lateTabID, Position: "b", TileID: "tile-2",
+			})
+		}
 		observed <- lookupObservation{row, lookupErr, insertErr}
 	}
 	resp := mintRequest(t, env, env.workerAuthToken, map[string]any{
@@ -889,7 +901,7 @@ func TestWorkerDelegation_Mint_RejectsBlankUserID(t *testing.T) {
 
 // A tab row owned by a DIFFERENT user must not authorize a mint.
 //
-// workspace_tab_owned is keyed by (user_id, tab_id) precisely because tab ids
+// layout_tabs is keyed by (user_id, tab_id) precisely because tab ids
 // are not unique across users. The mint's ownership lookup binds the caller's
 // user_id, so a foreign row cannot come back at all; waitForTabOwnership also
 // compares the returned row's owner, so the refusal survives even if that

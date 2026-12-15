@@ -197,7 +197,7 @@ func (s *TabStatusStore) removeLocked(statuses *ownerTabStatuses, key ownedTabKe
 //
 // It takes only the store lock, never the bus lock, which is what lets
 // SnapshotAndSubscribe call it: its snapshotFn must not reenter the bus.
-func (s *TabStatusStore) snapshotFor(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+func (s *TabStatusStore) snapshotFor(owner userid.UserID) []*leapmuxv1.WorkerStateUpdate {
 	if owner.IsZero() {
 		return nil
 	}
@@ -215,9 +215,9 @@ func (s *TabStatusStore) snapshotFor(owner userid.UserID) []*leapmuxv1.WorkerPri
 	slices.SortFunc(tabs, func(a, b tabStatusSnapshotEntry) int {
 		return cmp.Or(cmp.Compare(a.tabID, b.tabID), cmp.Compare(a.tabType, b.tabType))
 	})
-	events := make([]*leapmuxv1.WorkerPrivateEvent, 0, len(tabs))
+	events := make([]*leapmuxv1.WorkerStateUpdate, 0, len(tabs))
 	for _, tab := range tabs {
-		events = append(events, tabStatusChangedEvent(tab.tabType, tab.tabID, tab.status))
+		events = append(events, tabStatusChangedUpdate(tab.tabType, tab.tabID, tab.status))
 	}
 	return events
 }

@@ -8,17 +8,18 @@ import {
   sessionStorageClearForTests,
   setStorageAccountForTests,
 } from './src/lib/browserStorage'
-import { setCRDTBridge } from './src/lib/crdt'
+import { setLayoutBridge } from './src/lib/layout'
 import { runTestResetHooks } from './src/lib/testResetHooks'
 import { settle } from './src/test-support/async'
-import { installTestBridge, TEST_USER_ID } from './src/test-support/crdtBridge'
 import {
   installAnsweringWorkers,
   resetWorkerStandIns,
   runWorkerResetHooks,
   settleWorkerRepliesIfDispatched,
 } from './src/test-support/fakeWorker'
+import { installTestLayoutBridge } from './src/test-support/layoutBridge'
 import { installNetworkGuard } from './src/test-support/networkGuard'
+import { TEST_USER_ID } from './src/test-support/testAccount'
 import '@testing-library/jest-dom/vitest'
 
 declare const jsdom: { window: Window & typeof globalThis } | undefined
@@ -251,10 +252,10 @@ beforeEach(() => {
   ensurePopoverStyle()
   createRoot((dispose) => {
     disposeBridgeRoot = dispose
-    // No `userId`: `installTestBridge` defaults to `TEST_USER_ID`, the RAW Hub
+    // No `userId`: `installTestLayoutBridge` defaults to `TEST_USER_ID`, the RAW Hub
     // user id the storage namespace set below is composed around. Stating it
     // here as a literal is how the two identities drift apart.
-    installTestBridge({ workspaceId: 'ws-test', rootTileId: 'main-tile' })
+    installTestLayoutBridge({ workspaceId: 'ws-test', rootTileId: 'main-tile' })
   })
   // Clear browser storage: several stores now seed themselves from sessionStorage
   // on construction (e.g. `createTabMetadataStore` reads `KEY_TAB_MRU` eagerly,
@@ -323,7 +324,7 @@ afterEach(async () => {
     disposeBridgeRoot()
     disposeBridgeRoot = null
   }
-  setCRDTBridge(null)
+  setLayoutBridge(null)
 })
 
 // A navigation of the memory router starts a 0 ms timer that scrolls the window

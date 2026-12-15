@@ -10,14 +10,16 @@ import { AgentInfoSchema, AgentProvider, AgentStatus, AgentStatusChangeSchema, A
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitSetupSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { LayoutNodeRecordSchema, LayoutStateSnapshotSchema, NodeKind, WorkspaceLayoutSummarySchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabInsertion } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { handleAgentStatusChange } from '~/hooks/agentEvents'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
-import { getCRDTBridge, setTabWorkerId, tombstoneTab } from '~/lib/crdt'
+import { getLayoutBridge } from '~/lib/layout'
 import { getCachedSettingsLabel } from '~/lib/settingsLabelCache'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
+import { SyncFlushRejectedError } from '~/lib/sync/syncEngine'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
@@ -25,7 +27,7 @@ import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, settle } from '~/test-support/async'
-import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
+import { installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
@@ -34,7 +36,7 @@ import { agentRequestKey, isDefinitiveTabCreationError, useTabCreation } from '.
 const mockOpenAgent = vi.fn()
 const mockOpenTerminal = vi.fn()
 const mockRegisterPayload = vi.fn()
-const mockGetMaterialized = vi.fn()
+const mockGetLayoutSnapshot = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
     openAgent: (...args: unknown[]) => mockOpenAgent(...args),
@@ -47,8 +49,8 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 vi.mock('~/api/clients', () => ({
-  userCRDTClient: {
-    getMaterialized: (...args: unknown[]) => mockGetMaterialized(...args),
+  layoutClient: {
+    getLayoutSnapshot: (...args: unknown[]) => mockGetLayoutSnapshot(...args),
   },
 }))
 
@@ -57,7 +59,7 @@ beforeEach(() => {
   mockOpenAgent.mockReset()
   mockOpenTerminal.mockReset()
   mockRegisterPayload.mockReset()
-  mockGetMaterialized.mockReset()
+  mockGetLayoutSnapshot.mockReset()
 })
 afterEach(() => {
   for (const dispose of disposers.splice(0))
@@ -65,10 +67,25 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+function reassignTabWorker(harness: ReturnType<typeof installTestLayoutBridge>, tabId: string, workerId: string) {
+  harness.mutateConfirmed((state) => {
+    const existing = state.tabs[tabId]
+    if (!existing)
+      return state
+    return {
+      ...state,
+      tabs: {
+        ...state.tabs,
+        [tabId]: { ...existing, workerId },
+      },
+    }
+  })
+}
+
 function setup(pendingAxes: () => ReadonlySet<string> = () => new Set(), interactionRevision?: () => number) {
   return createRoot((dispose) => {
     disposers.push(dispose)
-    const harness = installTestBridge({ workspaceId: 'ws' })
+    const harness = installTestLayoutBridge({ workspaceId: 'ws' })
     // The publisher needs a projected destination before the first open.
     seedWorkspace(harness, 'ws-new', 'new-root')
     const publisher = createCanonicalTabPublisher(harness)
@@ -80,7 +97,7 @@ function setup(pendingAxes: () => ReadonlySet<string> = () => new Set(), interac
     const coordinator = useTabCreation({
       ...stores,
       userId,
-      state: () => getCRDTBridge()?.speculativeState() ?? null,
+      state: () => getLayoutBridge()?.speculativeState() ?? null,
       activeWorkspaceId,
       ...(interactionRevision
         ? { interactionRevision }
@@ -184,9 +201,7 @@ describe('useTabCreation', () => {
     expect(await s.coordinator.openAgent({ ...s.origin, request: s.request })).toBe(false)
     const first = sentAgent()
     s.publisher.publish(TabType.AGENT, first.creation!.tabId, { workerId: 'worker' })
-    s.publisher.deliver([
-      tombstoneTab(s.publisher.context, TabType.AGENT, first.creation!.tabId),
-    ])
+    s.publisher.remove(first.creation!.tabId)
     await settle()
     const held = deferred<unknown>()
     mockOpenAgent.mockReturnValueOnce(held.promise)
@@ -403,7 +418,7 @@ describe('useTabCreation canonical ordering', () => {
       const held = deferred<unknown>()
       mockFor(kind).mockReturnValueOnce(held.promise)
       const observed = vi.fn()
-      const enqueue = vi.spyOn(getCRDTBridge()!, 'enqueue')
+      const enqueue = vi.spyOn(getLayoutBridge()!, 'enqueue')
       let finished = false
       const result = openKind(s, kind, { onObserved: observed }).then((value) => {
         finished = true
@@ -647,14 +662,10 @@ describe('useTabCreation local completion', () => {
         const id = sentCreation(kind).tabId
         switch (change) {
           case 'close':
-            s.publisher.deliver([
-              tombstoneTab(s.publisher.context, typeFor(kind), id),
-            ])
+            s.publisher.remove(id)
             break
           case 'reassignment':
-            s.publisher.deliver([
-              setTabWorkerId(s.publisher.context, typeFor(kind), id, 'replacement'),
-            ])
+            reassignTabWorker(s.harness, id, 'replacement')
             break
           case 'account':
           case 'aba':
@@ -813,9 +824,7 @@ describe('useTabCreation local completion', () => {
     await settle()
     const id = sentCreation('agent').tabId
     s.publisher.publish(TabType.AGENT, id, { workerId: 'worker' })
-    s.publisher.deliver([
-      tombstoneTab(s.publisher.context, TabType.AGENT, id),
-    ])
+    s.publisher.remove(id)
     s.metadata.remove(id)
     held.resolve(replyFor(s, 'agent'))
     expect(await result).toBe(false)
@@ -1041,11 +1050,8 @@ describe('useTabCreation fallback selection', () => {
     s.selection.setActive(changed
       ? s.view.getAgentTab('another-tab')!
       : source)
-    if (vanished) {
-      s.publisher.deliver([
-        tombstoneTab(s.publisher.context, TabType.AGENT, 'another-tab'),
-      ])
-    }
+    if (vanished)
+      s.publisher.remove('another-tab')
     registered.resolve({
       publication: s.publisher.publishCreation(kind === 'file'
         ? TabType.FILE
@@ -1252,7 +1258,7 @@ describe('useTabCreation captured placement', () => {
     })
     expect(sentAgent(1).creation?.placement?.workspaceId).toBe(sentAgent(0).creation?.placement?.workspaceId)
     // A refused input says nothing about the parent, so the Hub is not asked to recheck it.
-    expect(mockGetMaterialized).not.toHaveBeenCalled()
+    expect(mockGetLayoutSnapshot).not.toHaveBeenCalled()
   })
 
   it('uses corrected Terminal inputs after a definitive refusal', async () => {
@@ -1290,7 +1296,7 @@ describe('useTabCreation captured placement', () => {
       case: 'createBranch',
       value: { name: 'available' },
     })
-    expect(mockGetMaterialized).not.toHaveBeenCalled()
+    expect(mockGetLayoutSnapshot).not.toHaveBeenCalled()
   })
 
   it('replays the original dialog launch when the draft parent changes after a lost response', async () => {
@@ -1315,18 +1321,28 @@ describe('useTabCreation captured placement', () => {
   it.each([false, true])('rechecks a refused parent against the canonical workspace (refresh fails %s)', async (refreshFails) => {
     const s = setup()
     s.publisher.publish(TabType.AGENT, 'parent', { workerId: 'worker' })
-    const local = getCRDTBridge()!.speculativeState()!
-    const snapshot = { ...local, tabs: {} }
+    const local = getLayoutBridge()!.speculativeState()!
+    const snapshot = create(LayoutStateSnapshotSchema, {
+      userId: s.harness.userId,
+      rev: 1n,
+      workspaces: [
+        create(WorkspaceLayoutSummarySchema, { workspaceId: 'ws', rootNodeId: s.harness.rootTileId }),
+      ],
+      nodes: [
+        create(LayoutNodeRecordSchema, { nodeId: s.harness.rootTileId, workspaceId: 'ws', kind: NodeKind.LEAF }),
+      ],
+      tabs: [],
+    })
     const refused = new ChannelError('rpc', 'The Worker refused this tab placement.', { code: Code.Aborted })
     mockOpenAgent.mockRejectedValueOnce(refused)
     if (refreshFails)
-      mockGetMaterialized.mockRejectedValueOnce(new Error('network unavailable'))
+      mockGetLayoutSnapshot.mockRejectedValueOnce(new Error('network unavailable'))
     else
-      mockGetMaterialized.mockResolvedValueOnce({ state: snapshot })
+      mockGetLayoutSnapshot.mockResolvedValueOnce({ snapshot })
     const onParentInvalid = vi.fn()
     expect(await openKind(s, 'agent', { parentTabId: 'parent', onParentInvalid })).toBe(false)
-    expect(mockGetMaterialized).toHaveBeenCalledOnce()
-    expect(mockGetMaterialized).toHaveBeenCalledWith({
+    expect(mockGetLayoutSnapshot).toHaveBeenCalledOnce()
+    expect(mockGetLayoutSnapshot).toHaveBeenCalledWith({
       workspaceIds: ['ws'],
     })
     expect(local.tabs.parent).toBeDefined()
@@ -1345,7 +1361,7 @@ describe('useTabCreation captured placement', () => {
     s.publisher.publish(TabType.AGENT, 'first', { workerId: 'worker', position: 'a' })
     s.publisher.publish(TabType.AGENT, 'last', { workerId: 'worker', position: 'z' })
     s.selection.setActive(s.view.getAgentTab('first')!)
-    const enqueue = vi.spyOn(getCRDTBridge()!, 'enqueue')
+    const enqueue = vi.spyOn(getLayoutBridge()!, 'enqueue')
     const held = deferred<unknown>()
     mockOpenAgent.mockReturnValueOnce(held.promise)
     const initial = openKind(s, 'agent')
@@ -1391,9 +1407,7 @@ describe('useTabCreation acceptsEarlyMetadata', () => {
     expect(await observed).toBe(false)
     expect(s.coordinator.acceptsEarlyMetadata(id, TabType.AGENT, 'worker')).toBe(true)
     s.publisher.publish(TabType.AGENT, id, { workerId: 'worker' })
-    s.publisher.deliver([
-      tombstoneTab(s.publisher.context, TabType.AGENT, id),
-    ])
+    s.publisher.remove(id)
     expect(s.coordinator.acceptsEarlyMetadata(id, TabType.AGENT, 'worker')).toBe(false)
     s.dispose()
     expect(s.coordinator.acceptsEarlyMetadata(id, TabType.AGENT, 'worker')).toBe(false)
@@ -1453,11 +1467,10 @@ describe('useTabCreation operation isolation', () => {
       const creation = sentCreation(kind)
       const reply = replyFor(s, kind)
       s.publisher.publish(typeFor(kind), creation.tabId, { workerId: 'worker' })
-      s.publisher.deliver([
-        ending === 'close'
-          ? tombstoneTab(s.publisher.context, typeFor(kind), creation.tabId)
-          : setTabWorkerId(s.publisher.context, typeFor(kind), creation.tabId, 'replacement'),
-      ])
+      if (ending === 'close')
+        s.publisher.remove(creation.tabId)
+      else
+        reassignTabWorker(s.harness, creation.tabId, 'replacement')
       expect(await result).toBe(false)
       expect(s.coordinator.acceptsEarlyMetadata(creation.tabId, typeFor(kind), 'worker')).toBe(false)
       s.metadata.patch(creation.tabId, { title: 'Newer title' })
@@ -1589,11 +1602,12 @@ describe('draft creation', () => {
     expect(isDefinitiveTabCreationError(new ConnectError('not found', Code.NotFound))).toBe(true)
     expect(isDefinitiveTabCreationError(new ConnectError('denied', Code.PermissionDenied))).toBe(true)
     expect(isDefinitiveTabCreationError(new ConnectError('unavailable', Code.Unavailable))).toBe(false)
+    expect(isDefinitiveTabCreationError(new SyncFlushRejectedError(1, new Error('rejected')))).toBe(true)
   })
 
   it('syncs floatingWindowStore focus when a created tab activates on a floating tile', async () => {
     const setFloatingFocusedTile = vi.fn()
-    const harness = installTestBridge({ workspaceId: 'ws' })
+    const harness = installTestLayoutBridge({ workspaceId: 'ws' })
     const floatingTileId = harness.rootTileId
     const floatingWindowStore = {
       getWindowForTile: (tileId: string) => (tileId === floatingTileId
@@ -1612,7 +1626,7 @@ describe('draft creation', () => {
       coordinator = useTabCreation({
         ...stores,
         userId,
-        state: () => getCRDTBridge()?.speculativeState() ?? null,
+        state: () => getLayoutBridge()?.speculativeState() ?? null,
         activeWorkspaceId,
         floatingWindowStore: floatingWindowStore as never,
         repoGitStore,
@@ -1859,5 +1873,98 @@ describe('draft creation', () => {
     })
     expect(sentAgent(2).creation?.tabId).not.toBe(sentAgent(0).creation?.tabId)
     expect(sentAgent(2).initialMessageId).not.toBe(sentAgent(0).initialMessageId)
+  })
+})
+
+describe('useTabCreation Worker Open* tile barrier', () => {
+  it.each(['agent', 'terminal', 'file'] as const)('awaits bridge.flushThrough(latestSeqForTile) before dispatching %s RPC', async (kind) => {
+    const s = setup()
+    const newTileId = s.layoutStore.splitTile(s.harness.rootTileId, 'horizontal')!
+    const expectedSeq = s.harness.bridge.latestSeqForTile(newTileId)
+    expect(expectedSeq).toBeGreaterThan(0)
+
+    const barrier = deferred<void>()
+    const flushedSeqs: number[] = []
+    s.harness.onFlushThrough = async (seq) => {
+      flushedSeqs.push(seq)
+      await barrier.promise
+      s.harness.ackPending(seq)
+    }
+
+    const rpcReply = deferred<unknown>()
+    mockFor(kind).mockReturnValueOnce(rpcReply.promise)
+
+    const opening = openKind(s, kind, { tileId: newTileId })
+    await settle()
+
+    expect(flushedSeqs).toEqual([expectedSeq])
+    expect(mockFor(kind)).not.toHaveBeenCalled()
+
+    barrier.resolve()
+    await settle()
+
+    expect(mockFor(kind)).toHaveBeenCalledOnce()
+    const creation = sentCreation(kind)
+    expect(creation.placement?.destination).toMatchObject({ case: 'tileId', value: newTileId })
+    if (kind === 'agent') {
+      rpcReply.resolve(s.agentReply(sentAgent(), true))
+    }
+    else {
+      const publication = s.publisher.publishCreation(typeFor(kind), 'worker', creation)
+      rpcReply.resolve(kind === 'terminal'
+        ? { terminalId: creation.tabId, title: 'Shell', publication }
+        : { publication })
+    }
+    expect(await opening).toBe(true)
+  })
+
+  it('skips flushThrough when the target tile is already confirmed', async () => {
+    const s = setup()
+    const onFlushThrough = vi.fn(async () => {})
+    s.harness.onFlushThrough = onFlushThrough
+    expect(s.harness.bridge.latestSeqForTile(s.harness.rootTileId)).toBe(0)
+
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await openKind(s, 'agent')).toBe(true)
+    expect(onFlushThrough).not.toHaveBeenCalled()
+    expect(mockOpenAgent).toHaveBeenCalledOnce()
+  })
+
+  it('retires the attempt cleanly when flushThrough rejects with SyncFlushRejectedError', async () => {
+    const s = setup()
+    const newTileId = s.layoutStore.splitTile(s.harness.rootTileId, 'horizontal')!
+    const expectedSeq = s.harness.bridge.latestSeqForTile(newTileId)
+    expect(expectedSeq).toBeGreaterThan(0)
+
+    const flushError = new SyncFlushRejectedError(expectedSeq, new Error('split tile rejected'))
+    s.harness.onFlushThrough = async () => {
+      throw flushError
+    }
+
+    const dialog = {}
+    const viewIdentity = () => dialog
+    expect(await s.coordinator.openAgent({
+      ...s.origin,
+      tileId: newTileId,
+      viewIdentity,
+      request: { ...s.request, title: 'first-attempt' },
+    })).toBe(false)
+    expect(mockOpenAgent).not.toHaveBeenCalled()
+    expect(s.onError).toHaveBeenCalledExactlyOnceWith(flushError)
+
+    // Because SyncFlushRejectedError is definitive, retrying in the same dialog
+    // allocates a fresh attempt and sends the updated request rather than
+    // replaying the rejected one.
+    s.harness.onFlushThrough = undefined
+    s.harness.ackPending()
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await s.coordinator.openAgent({
+      ...s.origin,
+      tileId: newTileId,
+      viewIdentity,
+      request: { ...s.request, title: 'second-attempt' },
+    })).toBe(true)
+    expect(mockOpenAgent).toHaveBeenCalledOnce()
+    expect(sentAgent().title).toBe('second-attempt')
   })
 })

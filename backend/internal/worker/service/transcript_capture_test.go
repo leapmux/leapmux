@@ -153,7 +153,7 @@ func TestCapturedAdmissionRejectsIncompleteOwnersBeforeEffects(t *testing.T) {
 				beforeTodos, err := svc.Output.LoadTodos(t.Context(), agentID)
 				require.NoError(t, err)
 				writer := &testResponseWriter{channelID: "incomplete-owner-wire"}
-				registerAgentWatch(svc, writer.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+				registerAgentWatch(svc, writer.channelID, agentID, writer)
 				receipt := agent.NewTranscriptWriteReceipt()
 				content := services.CaptureMessage(agent.MessageContent{Original: original, IdempotencyKey: "native-key", WriteReceipt: receipt}, span)
 				validOwner := content.Publication.Owner().(*transcriptOwner)
@@ -303,7 +303,7 @@ func TestCapturedTailRetainsItsOwnerThroughDelayedWireDelivery(t *testing.T) {
 						tailOnce.Do(func() { tailEntered <- spanID; <-releaseTail })
 					}
 				}
-				registerAgentWatch(svc, writer.channelID, subjectID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+				registerAgentWatch(svc, writer.channelID, subjectID, writer)
 				services.ReportProgress(agent.NativeTokenProgress("model", 17))
 				stopCapturedProgressTimers(publisher)
 				publisher.flush()
@@ -470,7 +470,7 @@ func TestStoredMessageSequenceReceiptPrecedesWatcherPublication(t *testing.T) {
 					assert.Equal(t, message.Seq, sequence)
 				}
 			}
-			registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+			registerAgentWatch(svc, writer.channelID, ownerID, writer)
 			require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 				agent.MessageContent{Original: []byte(`{"native":"stored"}`), WriteReceipt: receipt}, agent.SpanInfo{SpanID: "call"}))
 			assert.Equal(t, 1, inspected)
@@ -713,16 +713,27 @@ func TestCapturedOldTurnCannotPublishCompletionForReplacementTurn(t *testing.T) 
 	tab := eventjournal.Tab{Type: leapmuxv1.TabType_TAB_TYPE_AGENT, ID: ownerID}
 	_, initial, err := journal.Open(t.Context(), tab, nil)
 	require.NoError(t, err)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	writer := &testResponseWriter{channelID: "captured-old-completion"}
-	registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, ownerID, writer)
 	sink.SetTurnState(agent.TurnState{Active: true}, 1)
 	record := agent.CaptureTranscript(sink, agent.MessageContent{Original: []byte(`{"type":"result","num_tool_uses":4}`)}, agent.SpanInfo{})
 	sink.SetTurnState(agent.TurnState{}, 2)
 	sink.SetTurnState(agent.TurnState{Active: true}, 3)
 	require.NoError(t, record.PersistTurnEnd())
+	const sentinelAgentID = "__captured_old_completion_sentinel__"
+	svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), sentinelAgentID)
+	testutil.AssertEventually(t, func() bool {
+		for _, evt := range rec.snapshot() {
+			if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == sentinelAgentID {
+				return true
+			}
+		}
+		return false
+	}, "sentinel command on PrivateEvents")
 	var completions int
-	for _, stream := range writer.streamsSnapshot() {
-		if decodeWatchAgentEvent(t, stream).GetTurnEnd() != nil {
+	for _, evt := range rec.snapshot() {
+		if te := evt.GetCommand().GetAgentTurnEnd(); te != nil && te.GetAgentId() == ownerID {
 			completions++
 		}
 	}
@@ -863,7 +874,7 @@ func TestOutputProgressAuthorityAcrossTurnScopeAndSupersededChildLease(t *testin
 				}
 			}
 		}
-		registerAgentWatch(svc, writer.channelID, rootID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+		registerAgentWatch(svc, writer.channelID, rootID, writer)
 
 		// Rotate turn scope to a new turn in the same native session.
 		services.SetTurnState(agent.TurnState{Active: false}, 2)
@@ -962,7 +973,7 @@ func TestOutputProgressAuthorityAcrossTurnScopeAndSupersededChildLease(t *testin
 				}
 			}
 		}
-		registerAgentWatch(svc, writer.channelID, childID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+		registerAgentWatch(svc, writer.channelID, childID, writer)
 
 		// Hold the publisher goroutine on a counter frame so lease1's flushed tail waits in tailQueue.
 		lease1.Sink.ReportProgress(agent.NativeTokenProgress("model", 17))

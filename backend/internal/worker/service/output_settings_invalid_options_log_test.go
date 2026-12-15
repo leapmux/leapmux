@@ -19,7 +19,7 @@ func TestSettingsInvalidOptionsLogReleasesAdmissionBeforeReplacement(t *testing.
 		ID: "agent-1", Options: "malformed actual stored options",
 	}))
 	svc.Output.WaitActivityRefreshes()
-	beforeEvents := len(agentStatusChanges(t, writer, "agent-1"))
+	beforeEvents := len(agentOptionGroupChanges(writer, "agent-1"))
 	var entered bool
 	var mutexesFree bool
 	var loggedError error
@@ -54,6 +54,6 @@ func TestSettingsInvalidOptionsLogReleasesAdmissionBeforeReplacement(t *testing.
 		assert.NotSame(t, sink, replacement)
 		assert.Same(t, replacement, svc.Output.sinkForAgent("agent-1"))
 	}
-	assert.Len(t, agentStatusChanges(t, writer, "agent-1"), beforeEvents,
+	assert.Len(t, agentOptionGroupChanges(writer, "agent-1"), beforeEvents,
 		"the retired refresh must publish no catalog or status after actual logger replacement")
 }

@@ -1,5 +1,5 @@
 import type { GitFilterTab, RepoGitRefreshOpts, RepoGitState, RepoKey } from './repoGit'
-import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
+import type { GitFileStatusEntry, GitRepoStatus } from '~/generated/proto/leapmux/v1/common_pb'
 import { createMemo, createSignal, untrack } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
 import { workerGit } from '~/api/workerRpc'
@@ -18,6 +18,7 @@ import {
   repoKey,
   repoKeyParts,
   untrackedDirBasePath,
+  upsertRepoGitFromProtoStatus,
 } from './repoGit'
 
 const log = createLogger('repoGit.store')
@@ -318,6 +319,28 @@ export function createRepoGitStore() {
     if (!workerId)
       return
     clearBranchPins(workerKeys.get(workerId) ?? [])
+  }
+
+  /**
+   * Adopt a pushed `GitRepoStateLevel` frame from the Worker's private event
+   * stream directly into the keyed store. Preserves existing file lists and
+   * optimistic branch pins, and never clears entries when a Worker disconnects.
+   */
+  const applyWorkerGitRepo = (
+    workerId: string,
+    toplevel: string,
+    status: GitRepoStatus | undefined,
+  ): void => {
+    if (!workerId || !status)
+      return
+    const effectiveStatus = status.toplevel
+      ? status
+      : (toplevel
+          ? { ...status, toplevel }
+          : undefined)
+    if (!effectiveStatus)
+      return
+    upsertRepoGitFromProtoStatus({ get: peek, upsert, clear }, workerId, effectiveStatus)
   }
 
   const clearAll = () => {
@@ -662,6 +685,7 @@ export function createRepoGitStore() {
     clear,
     clearAll,
     releaseBranchPinsForWorker,
+    applyWorkerGitRepo,
     repos: () => repos as Readonly<Record<RepoKey, RepoGitState>>,
     keysForWorker,
     focusedKey,

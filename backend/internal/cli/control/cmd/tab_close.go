@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/termsanitize"
@@ -96,9 +97,9 @@ func (r tabCloseBatchResult) RenderText(w io.Writer) error {
 	return nil
 }
 
-// runTabCloseFor tombstones a tab via UserCRDT.SubmitOps and dispatches
-// worker-side teardown (CloseTab). It resolves the targets, and closeTabs
-// runs the rest.
+// runTabCloseFor closes a tab via LayoutService.ExecuteLayoutCommands and
+// dispatches worker-side teardown (CloseTab). It resolves the targets, and
+// closeTabs runs the rest.
 // The hub's remove-wins semantics mean the tab id is dead afterward;
 // recreating at the UI level mints a fresh id.
 //
@@ -178,7 +179,7 @@ type tabCloseOptions struct {
 
 // closeTabs closes resolved, the tabs that a close command already resolved
 // with their workspaces, tiles, Workers and types. It runs the self-target
-// guard of every tab first, then the CRDT bootstrap and its preflight, the
+// guard of every tab first, then the layout bootstrap and its preflight, the
 // worktree preflight of a batch, and the close of each tab on its Worker.
 // `tab close`, `agent close`, `terminal close` and `browser close` share it.
 func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCloseOptions) (any, error) {
@@ -187,7 +188,7 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 		return nil, cli.Usagef("--force requires --worktree discard")
 	}
 
-	// Evaluate safety guards across every target before opening the CRDT or
+	// Evaluate safety guards across every target before opening the layout or
 	// closing any tab, so a later self-target refusal never destroys earlier
 	// targets in the same batch.
 	workspaceIDs := make([]string, 0, len(resolved))
@@ -203,12 +204,12 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 		}
 		workspaceIDs = append(workspaceIDs, got.WorkspaceID)
 	}
-	cc, err := s.openCRDT(workspaceIDs...)
+	lc, err := s.openLayout(workspaceIDs...)
 	if err != nil {
 		return nil, err
 	}
 	for _, got := range resolved {
-		if err := preflightTab(cc.bs.State, got.WorkspaceID, got.ID, got.Type); err != nil {
+		if err := preflightTab(lc.bs.State, got.WorkspaceID, got.ID, got.Type); err != nil {
 			return nil, err
 		}
 	}
@@ -216,20 +217,20 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 		if len(resolved) != 1 {
 			return nil, cli.Usagef("--layout-only requires one stale tab")
 		}
-		return closeLostWorkerTab(s, cc, resolved[0])
+		return closeLostWorkerTab(s, lc, resolved[0])
 	}
-	seeds := make([]crdt.TabRef, 0, len(resolved))
+	seeds := make([]layoutTabRef, 0, len(resolved))
 	for _, got := range resolved {
-		seeds = append(seeds, crdt.TabRef{TabType: got.Type, TabID: got.ID})
+		seeds = append(seeds, layoutTabRef{TabType: got.Type, TabID: got.ID})
 	}
-	topology := freezeTabClose(cc.bs.State, seeds)
+	topology := freezeTabClose(lc.bs.State, seeds, false)
 	if len(resolved) > 1 && (wt == closeWorktreePush || wt == closeWorktreeDiscard) {
 		return nil, cli.Usagef("--worktree %s applies to a single tab only", wt).
 			WithHint("pass --worktree keep and use the Git commands for individual checkouts")
 	}
 	if topology.cascade() || len(resolved) > 1 {
-		nativeHints := addNativeCloseDescendants(s, cc.bs.State, resolved, &topology)
-		return closePlannedTabs(s, cc, topology, nativeHints, wt, allowSelf, allowBusy)
+		nativeHints := addNativeCloseDescendants(s, lc.bs.State, resolved, &topology)
+		return closePlannedTabs(s, lc, topology, nativeHints, wt, allowSelf, allowBusy)
 	}
 
 	target := resolved[0]
@@ -237,10 +238,10 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 		if wt == closeWorktreePush || wt == closeWorktreeDiscard {
 			return nil, cli.Usagef("--worktree %s requires an ordinary tab", wt)
 		}
-		return closeNativeTranscript(s, cc, target)
+		return closeNativeTranscript(s, lc, target)
 	}
 	if target.Type == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-		result, err := closeArtifactTabInLayout(cc, target.ID, topology)
+		result, err := closeArtifactTabInLayout(lc, target.ID, topology)
 		if err != nil {
 			return nil, err
 		}
@@ -250,7 +251,7 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 	var result *tabCloseResult
 	err = withBestEffortWorkerChannel(s.ctx, s.c, target.WorkerID, func(w workerCall) error {
 		var closeErr error
-		result, closeErr = closeTabOnWorker(s.ctx, w, cc, target, topology, opts)
+		result, closeErr = closeTabOnWorker(s.ctx, w, lc, target, topology, opts)
 		return closeErr
 	})
 	if err != nil {
@@ -350,9 +351,9 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 	return nil
 }
 
-func closeArtifactTabInLayout(cc *crdtCall, tabID string, topology tabCloseTopology) (*tabCloseResult, error) {
+func closeArtifactTabInLayout(lc *layoutCall, tabID string, topology tabCloseTopology) (*tabCloseResult, error) {
 	kind := leapmuxv1.TabType_TAB_TYPE_ARTIFACT
-	if err := cc.submitCloseBatch(topology.batch(cc.bs, nil)); err != nil {
+	if err := lc.submitCloseCommand(topology.closeTabsCommand(), topology.all()); err != nil {
 		return nil, err
 	}
 	return &tabCloseResult{ID: tabID, Type: resolve.TabTypeWireName(kind), Status: "closed", Tombstoned: true}, nil
@@ -364,7 +365,7 @@ func closeArtifactTabInLayout(cc *crdtCall, tabID string, topology tabCloseTopol
 // w is valid only inside the body of withBestEffortWorkerChannel, which closes
 // the shared channel when it returns. A parameter keeps each use inside that
 // body, where a variable outside the body would allow a call after the close.
-func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTarget, topology tabCloseTopology, opts tabCloseOptions) (*tabCloseResult, error) {
+func closeTabOnWorker(ctx context.Context, w workerCall, lc *layoutCall, got tabTarget, topology tabCloseTopology, opts tabCloseOptions) (*tabCloseResult, error) {
 	wt, force, allowBusy := opts.worktree, opts.force, opts.allowBusy
 	tt := got.Type
 	callWorker := func(method string, in, out proto.Message) error {
@@ -505,7 +506,7 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 		inspectHint = "The Worker could not review the tab's checkout references"
 	}
 
-	if err := cc.submitCloseBatch(topology.batch(cc.bs, nil)); err != nil {
+	if err := lc.submitCloseCommand(topology.closeTabsCommand(), topology.all()); err != nil {
 		switch push {
 		case "confirmed":
 			return nil, cli.FromError(err).WithHint("the requested Git push completed before the layout close was checked")
@@ -519,7 +520,7 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	// deletion runs afterwards through WorkerGitService.RemoveReviewedWorktree
 	// using the checkout review's removal_selection_id so tracked and untracked
 	// linked worktrees share one verification path.
-	closeResp, closeErr := dispatchWorkerClose(ctx, callWorker, newCloseOutcomeWatch(cc.c, w), got.WorkerID, got.ID, tt, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
+	closeResp, closeErr := dispatchWorkerClose(ctx, callWorker, newCloseOutcomeWatch(lc.c, w), got.WorkerID, got.ID, tt, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
 	// The Worker retires any late native views. Report its result alongside the
 	// native views already closed by the acknowledged layout batch.
 	subagents := slices.Clone(closeResp.GetDescendantAgentIds())
@@ -812,87 +813,70 @@ func pushBlockedReason(r *leapmuxv1.InspectLastTabCloseResponse) string {
 	return "branch is not pushable"
 }
 
-// closeBatchOps builds the ops a `tab close` submits: the subagent tabs that go
-// with this one, then the tab itself.
-//
-// The ORDER is the point, and it is why the inspect reports the subtree at all.
-// A client that learned the ids only from the outcome of the close would have to
-// tombstone the parent first and the children a round trip later; every peer
-// would then promote the orphaned children to top-level rows claiming a lineage
-// the user can no longer see, for as long as the worker teardown takes -- which
-// for a close that removes a worktree is seconds.
-//
-// ONE batch, so the two land together on every peer. `subagentTombstoneOps`
-// keeps only the ids this account holds a live tab for, which is what makes one
-// batch safe: a never-opened subagent would otherwise reject the batch and take
-// the parent's own tombstone down with it.
-func closeBatchOps(bs *CRDTBootstrap, tt leapmuxv1.TabType, tabID string, descendantIDs []string) []*leapmuxv1.CrdtOp {
-	return append(subagentTombstoneOps(bs, descendantIDs), opTombstoneTab(bs, tt, tabID))
-}
-
-// subagentTombstoneOps turns the worker's descendant-agent list into one
-// TombstoneTab op per subagent tab that this account actually HAS.
-//
-// The filter is not an optimization. The worker answers from the `agents`
-// table, where a row exists for every subagent the provider ever spawned --
-// `EnsureChildAgent` creates one on first sight of a spawn span, whether or not
-// anyone opened that transcript as a tab. The hub resolves a tombstone's
-// workspace through the tab record, so an id it has no record for resolves to
-// none and the batch is rejected as UNKNOWN_WORKSPACE -- which is fatal for the
-// WHOLE batch, not just that op. Unfiltered, one never-opened subagent would
-// therefore leave every REAL subagent tab open and report a close failure. An
-// already-tombstoned id fails the same way, so this drops those too.
-//
-// Every id it keeps is an AGENT tab: a subagent IS an agent, and its agent id
-// is its tab id. A different type here would tombstone a terminal or file tab
-// that happens to share the id, which is why this does not take the type from
-// the tab being closed. Separate from the caller so that stays true under test.
-func subagentTombstoneOps(bs *CRDTBootstrap, subagentIDs []string) []*leapmuxv1.CrdtOp {
-	if len(subagentIDs) == 0 {
-		return nil
-	}
-	tabs := bs.State.GetTabs()
-	ops := make([]*leapmuxv1.CrdtOp, 0, len(subagentIDs))
-	for _, id := range subagentIDs {
-		rec, ok := tabs[id]
-		if !ok || rec == nil || !crdt.HLCIsZero(rec.GetTombstoneAt()) {
-			continue
-		}
-		ops = append(ops, opTombstoneTab(bs, leapmuxv1.TabType_TAB_TYPE_AGENT, id))
-	}
-	return ops
-}
-
 // closeOutcomeWatch reads a Worker's private events for the outcome of a
 // background close. CloseTab replies before the close ends, and the Worker
 // reports the outcome as TabCloseFinished with the request's close_id.
 type closeOutcomeWatch struct {
-	source workerPrivateSource
+	source func(ctx context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error
 	clock  quartz.Clock
 }
 
 // newCloseOutcomeWatch builds the watch of a close that w sends to its Worker
-// through peer. It reads the private events as `leapmux events` does: over
-// local IPC inside a tab, or over an E2EE channel when it reaches the Worker
-// through the Hub. A subscription uses the channel that w already holds while
-// that channel lives, so the close pays for one channel handshake. A channel
-// ends with its connection, so after it ended, a subscription goes through
-// channels of its own that the subscriptions of the watch share, and the
-// bootstrap of that subscription replays the outcome that the Worker keeps.
+// through peer. It subscribes WatchWorkerPrivateEvents filtered to
+// WORKER_STATE_DOMAIN_CLOSE_OUTCOMES over local IPC inside a tab, or over an
+// E2EE channel when reaching the Worker through the Hub. A subscription uses
+// the channel that w already holds while that channel lives, so the close pays
+// for one channel handshake. After that channel ends, subscriptions share a
+// fresh channel pool for this watch, and the bootstrap of that subscription
+// replays every outcome that the Worker still keeps.
 func newCloseOutcomeWatch(peer control.Peer, w workerCall) closeOutcomeWatch {
-	fresh := workerPrivateSourceOf(peer, w.workerID, newSharedWorkerChannels(peer))
+	channels := newSharedWorkerChannels(peer)
+	filter := streamevents.PrivateStreamFilter{
+		Domains: []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES},
+	}
 	source := func(ctx context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error {
 		if w.openErr != nil {
 			return w.openErr
 		}
-		if w.ch == nil || w.ch.Context().Err() != nil {
-			return fresh(ctx, onEvent)
+		var (
+			tr      streamevents.PrivateTransport
+			release = func() {}
+		)
+		switch {
+		case w.ch != nil && w.ch.Context().Err() == nil:
+			tr = streamevents.NewChannelTransport(w.ch, slog.Default())
+		case channels != nil:
+			ch, rel, err := channels.acquire(ctx, w.workerID)
+			if err != nil {
+				return err
+			}
+			tr = streamevents.NewChannelTransport(ch, slog.Default())
+			release = rel
+		default:
+			var err error
+			tr, release, err = openFilteredPrivateTransport(ctx, peer, w.workerID)
+			if err != nil {
+				return err
+			}
 		}
-		payload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{})
+		defer release()
+
+		stream, err := streamevents.OpenWorkerPrivateStream(ctx, tr, filter, streamevents.PrivateStreamHandlers{
+			OnEvent: onEvent,
+		})
 		if err != nil {
 			return err
 		}
-		return readPrivateEventsOnChannel(ctx, w.ch, payload, privateEventDecoder(onEvent))
+		defer func() {
+			stream.Cancel()
+			<-stream.Done()
+		}()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-stream.Done():
+			return inBandError(stream.EndErr())
+		}
 	}
 	return closeOutcomeWatch{source: source, clock: quartz.NewReal()}
 }
@@ -934,7 +918,7 @@ func dispatchWorkerClose(ctx context.Context, call workerCaller, watch closeOutc
 			delivered := false
 			_ = watch.source(ctx, func(evt *leapmuxv1.WorkerPrivateEvent) {
 				delivered = true
-				if finished := evt.GetTabCloseFinished(); finished.GetCloseId() == closeID && finished.GetOutcome() != nil {
+				if finished := evt.GetStateUpdate().GetTabCloseFinished(); finished.GetCloseId() == closeID && finished.GetOutcome() != nil {
 					select {
 					case outcomes <- finished.GetOutcome():
 					default:

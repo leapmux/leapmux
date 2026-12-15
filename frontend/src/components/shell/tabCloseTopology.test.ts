@@ -1,4 +1,4 @@
-import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import type { LayoutTab } from '~/lib/layout'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
@@ -6,10 +6,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { RemoveReviewedWorktreeResponseSchema, ReviewedWorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/git_pb'
-import { TabRecordSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { deferred, settle } from '~/test-support/async'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { commitTabTopology, reportCloseRequest, startCheckoutRemoval, tabParticipatesInCheckoutClose } from './tabCloseTopology'
 
@@ -50,9 +49,12 @@ describe('commitTabTopology', () => {
   it('warns, and resolves undefined, when the local cleanup of a native view throws', async () => {
     await createRoot(async (dispose) => {
       try {
-        const harness = installTestBridge({ rootTileId: 'tile-1' })
+        const harness = installTestLayoutBridge({ rootTileId: 'tile-1' })
         const stores = createTestTabStores(harness.workspaceId)
-        getCRDTBridge()!.commit = vi.fn(async (_batch: OpBatch) => ({ kind: 'committed' as const }))
+        harness.onCommit = vi.fn(async () => ({
+          kind: 'committed' as const,
+          value: create(LayoutCommandCommittedSchema, {}),
+        }))
         const failure = new Error('the agent store is gone')
         const tab = {
           type: TabType.AGENT,
@@ -61,6 +63,17 @@ describe('commitTabTopology', () => {
           tileId: 'tile-1',
           title: 'Native view',
         } as Tab
+        const makeNativeRecord = (tabId: string): LayoutTab => ({
+          tabId,
+          tabType: TabType.AGENT,
+          workspaceId: harness.workspaceId,
+          tileId: 'tile-1',
+          workerId: 'w-1',
+          position: 'a',
+          parentTabId: '',
+          parentRev: 0n,
+          nativeRootAgentId: '',
+        })
         const unhandled = vi.fn()
         process.on('unhandledRejection', unhandled)
         try {
@@ -76,10 +89,10 @@ describe('commitTabTopology', () => {
           }, {
             ordinary: [],
             native: [
-              create(TabRecordSchema, { tabId: 'native-1', tabType: TabType.AGENT }),
-              create(TabRecordSchema, { tabId: 'hidden', tabType: TabType.AGENT }),
+              makeNativeRecord('native-1'),
+              makeNativeRecord('hidden'),
             ],
-            plans: [],
+            guards: [],
           }, [tab])
 
           expect(outcome.status).toBe('committed')
@@ -104,6 +117,7 @@ describe('commitTabTopology', () => {
         }
         finally {
           process.off('unhandledRejection', unhandled)
+          harness.dispose()
         }
       }
       finally {

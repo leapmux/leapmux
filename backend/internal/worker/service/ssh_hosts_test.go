@@ -643,6 +643,37 @@ func TestSshHostService_HubBridgeDialTakesStrictPrecedenceOverHubEndpoint(t *tes
 	assert.Zero(t, endpointAccepts.Load(), "HubEndpoint unix listener must accept 0 connections")
 }
 
+func sshPrivateSnapshot(ctx context.Context, svc *Service, owner userid.UserID, domains ...leapmuxv1.WorkerStateDomain) PrivateSnapshotResult {
+	caller := channel.LocalAgentCaller(owner)
+	var domMap map[leapmuxv1.WorkerStateDomain]bool
+	if len(domains) > 0 {
+		domMap = make(map[leapmuxv1.WorkerStateDomain]bool, len(domains))
+		for _, d := range domains {
+			domMap[d] = true
+		}
+	}
+	opts := PrivateSubscribeOptions{
+		Domains: domMap,
+		Visible: func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
+	}
+	return svc.buildPrivateEventsSnapshot(ctx, caller, opts)
+}
+
+func sshPrivateSubscribeOpts(owner userid.UserID, domains ...leapmuxv1.WorkerStateDomain) PrivateSubscribeOptions {
+	caller := channel.LocalAgentCaller(owner)
+	var domMap map[leapmuxv1.WorkerStateDomain]bool
+	if len(domains) > 0 {
+		domMap = make(map[leapmuxv1.WorkerStateDomain]bool, len(domains))
+		for _, d := range domains {
+			domMap[d] = true
+		}
+	}
+	return PrivateSubscribeOptions{
+		Domains: domMap,
+		Visible: func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
+	}
+}
+
 func TestSshHostService_PrivateEventsBootstrapAndPublishOrdering(t *testing.T) {
 	t.Parallel()
 
@@ -651,13 +682,13 @@ func TestSshHostService_PrivateEventsBootstrapAndPublishOrdering(t *testing.T) {
 
 		owner := userid.MustNew("user-1")
 		enabledSvc, _ := setupSshTestService(t, "https://hub.example.test", true, nil)
-		events := enabledSvc.privateEventsSnapshot(context.Background(), owner)
-		require.Len(t, events, 1)
-		require.NotNil(t, events[0].GetSshHostsChanged(), "bootstrap must emit SshHostsChanged even when empty")
-		assert.Empty(t, events[0].GetSshHostsChanged().GetHosts())
+		snap := sshPrivateSnapshot(context.Background(), enabledSvc, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
+		require.Len(t, snap.Updates, 1)
+		require.NotNil(t, snap.Updates[0].GetSshHostsChanged(), "bootstrap must emit SshHostsChanged even when empty")
+		assert.Empty(t, snap.Updates[0].GetSshHostsChanged().GetHosts())
 
 		disabledSvc, _ := setupSshTestService(t, "https://hub.example.test", false, nil)
-		assert.Empty(t, disabledSvc.privateEventsSnapshot(context.Background(), owner),
+		assert.Empty(t, sshPrivateSnapshot(context.Background(), disabledSvc, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS).Updates,
 			"bootstrap must omit SshHostsChanged when SSH supervision is disabled")
 	})
 
@@ -667,7 +698,7 @@ func TestSshHostService_PrivateEventsBootstrapAndPublishOrdering(t *testing.T) {
 		owner := userid.MustNew("user-1")
 		svc, _ := setupSshTestService(t, "https://hub.example.test", true, nil)
 		require.NoError(t, svc.DB.Close())
-		assert.Empty(t, svc.privateEventsSnapshot(context.Background(), owner),
+		assert.Empty(t, sshPrivateSnapshot(context.Background(), svc, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS).Updates,
 			"DB read error must omit SshHostsChanged so client cache is not wiped")
 	})
 
@@ -695,13 +726,14 @@ func TestSshHostService_PrivateEventsBootstrapAndPublishOrdering(t *testing.T) {
 		go func() {
 			defer close(subDone)
 			var once sync.Once
-			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
-				func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
+			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
+				func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
 					once.Do(func() { close(subReady) })
-					return svc.privateEventsSnapshot(subCtx, u)
+					return svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
-					if sc := evt.GetSshHostsChanged(); sc != nil {
+					if sc := evt.GetStateUpdate().GetSshHostsChanged(); sc != nil {
 						eventsMu.Lock()
 						lists = append(lists, sc.GetHosts())
 						eventsMu.Unlock()
@@ -1501,14 +1533,15 @@ func TestSshHostService_AutoConnectRunsAsyncAndBatchesStartupPublishes(t *testin
 		go func() {
 			defer close(subDone)
 			var once sync.Once
-			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
-				func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-					evts := svc.privateEventsSnapshot(subCtx, u)
+			opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
+			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
+				func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
+					evts := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 					once.Do(func() { close(subReady) })
 					return evts
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
-					if sc := evt.GetSshHostsChanged(); sc != nil {
+					if sc := evt.GetStateUpdate().GetSshHostsChanged(); sc != nil {
 						eventsMu.Lock()
 						lists = append(lists, sc.GetHosts())
 						eventsMu.Unlock()
@@ -1596,31 +1629,49 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 			"status ticks with 0 subscribers must never query SQLite")
 
 		// Subscribe and let bootstrap populate the decoded cache once.
-		var received atomic.Int32
+		var (
+			receivedMu      sync.Mutex
+			received        int
+			lastDisplayName string
+		)
 		subCtx, cancelSub := context.WithCancel(context.Background())
 		subReady := make(chan struct{})
 		subDone := make(chan struct{})
 		go func() {
 			defer close(subDone)
 			var once sync.Once
-			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
-				func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-					evts := svc.privateEventsSnapshot(subCtx, u)
-					once.Do(func() { close(subReady) })
-					return evts
+			opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
+			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
+				func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
+					return svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
-					if evt.GetSshHostsChanged() != nil {
-						received.Add(1)
+					if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+						once.Do(func() { close(subReady) })
+					}
+					if sc := evt.GetStateUpdate().GetSshHostsChanged(); sc != nil {
+						receivedMu.Lock()
+						received++
+						if len(sc.GetHosts()) == 1 {
+							lastDisplayName = sc.GetHosts()[0].GetConfig().GetDisplayName()
+						}
+						receivedMu.Unlock()
 					}
 					return nil
 				},
 			)
 		}()
 		<-subReady
-		require.Eventually(t, func() bool { return received.Load() >= 1 }, 5*time.Second, 5*time.Millisecond)
+		require.Eventually(t, func() bool {
+			receivedMu.Lock()
+			defer receivedMu.Unlock()
+			return received >= 1
+		}, 5*time.Second, 5*time.Millisecond)
 		assert.Equal(t, int64(1), svc.sshHostsCache.loads.Load(), "cold bootstrap loads SQLite once")
 
+		receivedMu.Lock()
+		beforeTicks := received
+		receivedMu.Unlock()
 		// 10 progress ticks with an active subscriber reuse the cache (0 additional DB loads).
 		for pct := int32(55); pct <= 100; pct += 5 {
 			svc.handleSshStatusChange("user-1", hostID, "", &leapmuxv1.SshHostStatus{
@@ -1629,7 +1680,11 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 				ProgressPercent: pct,
 			}, 0)
 		}
-		require.Eventually(t, func() bool { return received.Load() >= 11 }, 5*time.Second, 5*time.Millisecond)
+		require.Eventually(t, func() bool {
+			receivedMu.Lock()
+			defer receivedMu.Unlock()
+			return received > beforeTicks
+		}, 5*time.Second, 5*time.Millisecond)
 		assert.Equal(t, int64(1), svc.sshHostsCache.loads.Load(),
 			"progress ticks must serve decoded rows from cache without re-querying SQLite")
 
@@ -1642,7 +1697,11 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 			},
 		})
 		require.Empty(t, updW.errors)
-		require.Eventually(t, func() bool { return received.Load() >= 12 }, 5*time.Second, 5*time.Millisecond)
+		require.Eventually(t, func() bool {
+			receivedMu.Lock()
+			defer receivedMu.Unlock()
+			return lastDisplayName == "Tick Box Updated"
+		}, 5*time.Second, 5*time.Millisecond)
 		assert.Equal(t, int64(2), svc.sshHostsCache.loads.Load(),
 			"DB mutation must invalidate cache and reload SQLite once")
 
@@ -1691,9 +1750,10 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 		go func() {
 			defer close(subDone)
 			var once sync.Once
-			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
-				func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-					evts := svc.privateEventsSnapshot(subCtx, u)
+			opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
+				func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
+					evts := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 					once.Do(func() { close(subReady) })
 					return evts
 				},
@@ -1718,10 +1778,10 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 			for {
 				select {
 				case evt := <-subEvents:
-					if rev := evt.GetTabRevealCommand(); rev != nil && rev.GetTabId() == marker {
+					if rev := evt.GetCommand().GetTabRevealCommand(); rev != nil && rev.GetTabId() == marker {
 						return lists
 					}
-					if sc := evt.GetSshHostsChanged(); sc != nil {
+					if sc := evt.GetStateUpdate().GetSshHostsChanged(); sc != nil {
 						lists = append(lists, sc.GetHosts())
 					}
 				case <-deadline:
@@ -2377,9 +2437,10 @@ func TestSshHostService_ConnectForceReconnect(t *testing.T) {
 	go func() {
 		defer close(subDone)
 		var once sync.Once
-		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
-			func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-				evts := svc.privateEventsSnapshot(subCtx, u)
+		opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
+			func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
+				evts := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 				once.Do(func() { close(subReady) })
 				return evts
 			},
@@ -2410,10 +2471,10 @@ func TestSshHostService_ConnectForceReconnect(t *testing.T) {
 		for {
 			select {
 			case evt := <-subEvents:
-				if rev := evt.GetTabRevealCommand(); rev != nil && rev.GetTabId() == marker {
+				if rev := evt.GetCommand().GetTabRevealCommand(); rev != nil && rev.GetTabId() == marker {
 					return lists
 				}
-				if sc := evt.GetSshHostsChanged(); sc != nil {
+				if sc := evt.GetStateUpdate().GetSshHostsChanged(); sc != nil {
 					lists = append(lists, sc.GetHosts())
 				}
 			case <-deadline:
@@ -2485,7 +2546,7 @@ func TestSshHostService_ConnectForceReconnect(t *testing.T) {
 	for !reachedGen3 {
 		select {
 		case evt := <-subEvents:
-			sc := evt.GetSshHostsChanged()
+			sc := evt.GetStateUpdate().GetSshHostsChanged()
 			if sc == nil {
 				continue
 			}
@@ -3072,9 +3133,10 @@ func TestHandleUpdateSshHostConnectNowAdoptTestAndSelectiveParkInvalidation(t *t
 	go func() {
 		defer close(subDone)
 		var once sync.Once
-		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil,
-			func(_ context.Context, u userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-				evts := svc.privateEventsSnapshot(subCtx, u)
+		opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
+			func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
+				evts := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 				once.Do(func() { close(subReady) })
 				return evts
 			},
@@ -3085,8 +3147,13 @@ func TestHandleUpdateSshHostConnectNowAdoptTestAndSelectiveParkInvalidation(t *t
 		)
 	}()
 	<-subReady
-	// Drain bootstrap event.
-	<-subEvents
+	// Drain bootstrap events through BootstrapComplete.
+	for {
+		evt := <-subEvents
+		if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+			break
+		}
+	}
 
 	launchesBeforeUpdate := launchCount()
 
@@ -3130,10 +3197,10 @@ func TestHandleUpdateSshHostConnectNowAdoptTestAndSelectiveParkInvalidation(t *t
 	for {
 		select {
 		case evt := <-subEvents:
-			if rev := evt.GetTabRevealCommand(); rev != nil && rev.GetTabId() == "barrier-atomic-update" {
+			if rev := evt.GetCommand().GetTabRevealCommand(); rev != nil && rev.GetTabId() == "barrier-atomic-update" {
 				goto doneDrain
 			}
-			if sc := evt.GetSshHostsChanged(); sc != nil {
+			if sc := evt.GetStateUpdate().GetSshHostsChanged(); sc != nil {
 				seenLists = append(seenLists, sc.GetHosts())
 			}
 		case <-deadline:

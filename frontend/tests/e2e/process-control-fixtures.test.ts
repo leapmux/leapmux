@@ -47,7 +47,7 @@ vi.mock('./helpers/api', () => ({
   TEST_ADMIN_PASSWORD: 'password',
   TEST_ADMIN_DISPLAY_NAME: 'Administrator',
 }))
-vi.mock('./helpers/crdt', () => ({
+vi.mock('./helpers/layoutSync', () => ({
   closeAllUserEventsSubscriptions: vi.fn(),
 }))
 vi.mock('./helpers/process', () => ({

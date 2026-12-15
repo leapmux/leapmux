@@ -16,39 +16,81 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
-// activityRecorder captures the AgentActivityChanged events one channel
-// receives, decoded. The COUNT is as much the assertion as the values: the
-// state is edge-triggered, and a level-emitted version would flood a
-// notification-class broadcast on every output line and ring the doorbell over
-// and over.
-type activityRecorder struct {
-	mockResponseWriter
+// recordedActivityEvent captures one published activity transition emitted by
+// OutputHandler.SetActivityPublishedFunc (which feeds Option 1b PrivateEvents
+// AgentStateLevel and Needs Attention).
+type recordedActivityEvent struct {
+	State       leapmuxv1.AgentActivityState
+	SettleCause leapmuxv1.AgentSettleCause
+	NumToolUses *int32
+	SettleSeq   uint64
+}
 
+func (e *recordedActivityEvent) GetState() leapmuxv1.AgentActivityState {
+	if e == nil {
+		return leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED
+	}
+	return e.State
+}
+
+func (e *recordedActivityEvent) GetSettleCause() leapmuxv1.AgentSettleCause {
+	if e == nil {
+		return leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_UNSPECIFIED
+	}
+	return e.SettleCause
+}
+
+func (e *recordedActivityEvent) GetNumToolUses() int32 {
+	if e == nil || e.NumToolUses == nil {
+		return 0
+	}
+	return *e.NumToolUses
+}
+
+// activityRecorder captures the published activity transitions for watched
+// agent IDs. The COUNT is as much the assertion as the values: the state is
+// edge-triggered, and a level-emitted version would flood publications on
+// every output line and ring the doorbell over and over.
+type activityRecorder struct {
 	mu     sync.Mutex
-	events []*leapmuxv1.AgentActivityChanged
+	events []*recordedActivityEvent
 	agents []string
 }
 
-func newActivityRecorder(channelID string) *activityRecorder {
-	return &activityRecorder{mockResponseWriter: mockResponseWriter{channelID: channelID}}
-}
-
-func (r *activityRecorder) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
-	var resp leapmuxv1.WatchEventsResponse
-	if err := proto.Unmarshal(msg.GetPayload(), &resp); err == nil {
-		if ev := resp.GetAgentEvent(); ev != nil {
-			if act := ev.GetActivityChanged(); act != nil {
-				r.mu.Lock()
-				r.events = append(r.events, act)
-				r.agents = append(r.agents, ev.GetAgentId())
-				r.mu.Unlock()
-			}
+func attachActivityRecorder(h *OutputHandler, agentIDs ...string) *activityRecorder {
+	rec := &activityRecorder{}
+	var watched map[string]bool
+	if len(agentIDs) > 0 {
+		watched = make(map[string]bool, len(agentIDs))
+		for _, id := range agentIDs {
+			watched[id] = true
 		}
 	}
-	return r.mockResponseWriter.SendStream(msg)
+	prev := h.onActivityPublished
+	h.SetActivityPublishedFunc(func(agentID string, decision activityPublishDecision) {
+		if len(watched) == 0 || watched[agentID] {
+			var toolUses *int32
+			if decision.toolUses != nil {
+				n := *decision.toolUses
+				toolUses = &n
+			}
+			rec.mu.Lock()
+			rec.events = append(rec.events, &recordedActivityEvent{
+				State:       decision.state,
+				SettleCause: decision.settleCause,
+				NumToolUses: toolUses,
+				SettleSeq:   decision.settleSeq,
+			})
+			rec.agents = append(rec.agents, agentID)
+			rec.mu.Unlock()
+		}
+		if prev != nil {
+			prev(agentID, decision)
+		}
+	})
+	return rec
 }
 
 func (r *activityRecorder) busyStates() []bool {
@@ -61,7 +103,7 @@ func (r *activityRecorder) busyStates() []bool {
 	return out
 }
 
-func (r *activityRecorder) last() *leapmuxv1.AgentActivityChanged {
+func (r *activityRecorder) last() *recordedActivityEvent {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.events) == 0 {
@@ -201,9 +243,8 @@ func holdSettles(t *testing.T, h *OutputHandler) *settleWindows {
 func newActivityHandler(t *testing.T, agentID string) (*OutputHandler, *activityRecorder) {
 	t.Helper()
 	m := NewWatcherManager()
-	rec := newActivityRecorder("ch-1")
-	m.agents.setWatches("ch-1", []watchEntry{{id: agentID, mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}, rec)
 	h := &OutputHandler{watcher: m, processRunning: func(string) bool { return true }}
+	rec := attachActivityRecorder(h, agentID)
 	holdSettles(t, h)
 	return h, rec
 }
@@ -1157,16 +1198,11 @@ func unspentTurnActive(h *OutputHandler, agentID string) bool {
 }
 
 // watchActivity attaches a recorder to a service-backed test, so a case can
-// assert what reached the WIRE rather than only what a snapshot read derives.
+// assert what activity transitions were published rather than only what a
+// snapshot read derives.
 func watchActivity(t *testing.T, svc *Service, agentIDs ...string) *activityRecorder {
 	t.Helper()
-	rec := newActivityRecorder("ch-activity")
-	entries := make([]watchEntry, 0, len(agentIDs))
-	for _, agentID := range agentIDs {
-		entries = append(entries, watchEntry{id: agentID, mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY})
-	}
-	svc.Watchers.agents.setWatches("ch-activity", entries, rec)
-	return rec
+	return attachActivityRecorder(svc.Output, agentIDs...)
 }
 
 func TestActivity_TheLastBackgroundTaskSettlesTheAgent(t *testing.T) {

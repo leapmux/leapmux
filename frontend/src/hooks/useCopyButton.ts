@@ -11,10 +11,13 @@ import { copyTextToClipboard } from '~/lib/clipboard'
  * when something was actually copied, instead of on any platform where the
  * write silently could not happen.
  */
-export function useCopyButton(getText: () => string | undefined) {
+export function useCopyButton(getText: () => string | undefined | Promise<string | undefined>) {
   const [copied, setCopied] = createSignal(false)
   const copy = async () => {
-    const text = getText()
+    const raw = getText()
+    const text = raw instanceof Promise
+      ? await raw
+      : raw
     if (!text || !await copyTextToClipboard(text))
       return
     setCopied(true)

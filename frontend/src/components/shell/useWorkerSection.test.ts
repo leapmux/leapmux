@@ -2008,6 +2008,7 @@ describe('useWorkerSection', () => {
     it('renames a plain online worker via WorkerSystemService.RenameWorker and updates the name cache', async () => {
       mockRenameWorker.mockReset().mockResolvedValueOnce({ name: 'Build Box' })
       mockApplyRenamed.mockReset()
+      mockRemoveName.mockReset()
       mockShowWarnToast.mockReset()
 
       await createRoot(async (dispose) => {
@@ -2020,8 +2021,15 @@ describe('useWorkerSection', () => {
           name: '  Build   Box  ',
         })
 
-        expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith('w-1', { name: 'Build Box' })
-        expect(mockApplyRenamed).toHaveBeenCalledExactlyOnceWith('w-1', 'Build Box')
+        expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith(
+          'w-1',
+          expect.objectContaining({
+            name: 'Build Box',
+            clientId: expect.stringMatching(/:worker-meta$/),
+            clientSeq: expect.any(BigInt),
+          }),
+        )
+        expect(mockApplyRenamed).toHaveBeenLastCalledWith('w-1', 'Build Box')
         expect(mockShowWarnToast).not.toHaveBeenCalled()
         dispose()
       })
@@ -2031,6 +2039,7 @@ describe('useWorkerSection', () => {
       mockUpdateSshHost.mockReset().mockResolvedValue({})
       mockRenameWorker.mockReset().mockResolvedValueOnce({ name: 'GPU Box' })
       mockApplyRenamed.mockReset()
+      mockRemoveName.mockReset()
       mockShowWarnToast.mockReset()
 
       const sshEntry = {
@@ -2061,8 +2070,15 @@ describe('useWorkerSection', () => {
           connectNow: false,
           config: expect.objectContaining({ target: 'alice@gpu', displayName: 'GPU Box' }),
         })
-        expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith('w-ssh-1', { name: 'GPU Box' })
-        expect(mockApplyRenamed).toHaveBeenCalledExactlyOnceWith('w-ssh-1', 'GPU Box')
+        expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith(
+          'w-ssh-1',
+          expect.objectContaining({
+            name: 'GPU Box',
+            clientId: expect.stringMatching(/:worker-meta$/),
+            clientSeq: expect.any(BigInt),
+          }),
+        )
+        expect(mockApplyRenamed).toHaveBeenLastCalledWith('w-ssh-1', 'GPU Box')
         dispose()
       })
     })
@@ -2104,6 +2120,7 @@ describe('useWorkerSection', () => {
       mockUpdateSshHost.mockReset().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('gateway rejected'))
       mockRenameWorker.mockReset()
       mockApplyRenamed.mockReset()
+      mockRemoveName.mockReset()
       mockShowWarnToast.mockReset()
 
       const sshEntry = {
@@ -2144,6 +2161,7 @@ describe('useWorkerSection', () => {
       mockUpdateSshHost.mockReset().mockResolvedValue({})
       mockRenameWorker.mockReset().mockRejectedValueOnce(new Error('remote rejected'))
       mockApplyRenamed.mockReset()
+      mockRemoveName.mockReset()
       mockShowWarnToast.mockReset()
 
       const sshEntry = {
@@ -2167,9 +2185,17 @@ describe('useWorkerSection', () => {
           sshHost: sshEntry,
         })
 
-        expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith('w-ssh-fail', { name: 'New GPU' })
+        expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith(
+          'w-ssh-fail',
+          expect.objectContaining({
+            name: 'New GPU',
+            clientId: expect.stringMatching(/:worker-meta$/),
+            clientSeq: expect.any(BigInt),
+          }),
+        )
         expect(mockUpdateSshHost).not.toHaveBeenCalled()
-        expect(mockApplyRenamed).not.toHaveBeenCalled()
+        expect(mockApplyRenamed).toHaveBeenCalledWith('w-ssh-fail', 'New GPU')
+        expect(mockRemoveName).toHaveBeenCalledExactlyOnceWith('w-ssh-fail')
         expect(mockShowWarnToast).toHaveBeenCalledOnce()
         dispose()
       })
@@ -2179,6 +2205,7 @@ describe('useWorkerSection', () => {
       mockUpdateSshHost.mockReset().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('gw-2 busy'))
       mockRenameWorker.mockReset().mockResolvedValueOnce({ name: 'Multi GPU' })
       mockApplyRenamed.mockReset()
+      mockRemoveName.mockReset()
       mockShowWarnToast.mockReset()
 
       const primaryEntry = {
@@ -2214,11 +2241,18 @@ describe('useWorkerSection', () => {
             sshHost: primaryEntry,
           })
 
-          expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith('w-multi', { name: 'Multi GPU' })
+          expect(mockRenameWorker).toHaveBeenCalledExactlyOnceWith(
+            'w-multi',
+            expect.objectContaining({
+              name: 'Multi GPU',
+              clientId: expect.stringMatching(/:worker-meta$/),
+              clientSeq: expect.any(BigInt),
+            }),
+          )
           expect(mockUpdateSshHost).toHaveBeenCalledTimes(2)
           expect(mockUpdateSshHost.mock.calls[0]?.[0]).toMatchObject({ gatewayWorkerId: 'gw-1', id: 'ssh-primary' })
           expect(mockUpdateSshHost.mock.calls[1]?.[0]).toMatchObject({ gatewayWorkerId: 'gw-2', id: 'ssh-sibling' })
-          expect(mockApplyRenamed).toHaveBeenCalledExactlyOnceWith('w-multi', 'Multi GPU')
+          expect(mockApplyRenamed).toHaveBeenLastCalledWith('w-multi', 'Multi GPU')
           expect(mockShowWarnToast).toHaveBeenCalledOnce()
         }
         finally {

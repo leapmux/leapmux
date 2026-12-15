@@ -7,7 +7,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/keystore"
 )
 
-// Persistent table AAD constructors (16 tables, 35 columns).
+// Persistent table AAD constructors (15 tables, 33 columns).
 
 // LayoutEventHeadCursorKeyAAD returns the AAD for layout_event_heads.cursor_key.
 func LayoutEventHeadCursorKeyAAD(userID string) []byte {
@@ -59,41 +59,14 @@ func WorkspaceSectionNameAAD(sectionID string) []byte {
 	return keystore.ColumnAAD("workspace_sections", "name", sectionID)
 }
 
-// UserStatePayloadAAD returns the AAD for user_state.state_payload.
-func UserStatePayloadAAD(userID string) []byte {
-	return keystore.ColumnAAD("user_state", "state_payload", userID)
-}
-
-// UserOpBatchPayloadAAD returns the AAD for user_op_batches.batch_payload.
-func UserOpBatchPayloadAAD(userID string, physicalMS, logical int64) []byte {
-	return keystore.ColumnAAD(
-		"user_op_batches",
-		"batch_payload",
-		userID,
-		strconv.FormatInt(physicalMS, 10),
-		strconv.FormatInt(logical, 10),
-	)
-}
-
-// UserOpBatchTransitionsAAD returns the AAD for user_op_batches.transitions_payload.
-func UserOpBatchTransitionsAAD(userID string, physicalMS, logical int64) []byte {
-	return keystore.ColumnAAD(
-		"user_op_batches",
-		"transitions_payload",
-		userID,
-		strconv.FormatInt(physicalMS, 10),
-		strconv.FormatInt(logical, 10),
-	)
-}
-
-// LifecycleOutboxPayloadAAD returns the AAD for lifecycle_outbox.payload.
-func LifecycleOutboxPayloadAAD(userID string, opType int32) []byte {
-	return keystore.ColumnAAD("lifecycle_outbox", "payload", userID, strconv.FormatInt(int64(opType), 10))
-}
-
 // WorkerTabPublicationResponseAAD returns the AAD for worker_tab_publications.response_payload.
 func WorkerTabPublicationResponseAAD(userID, workerID, tabID string) []byte {
 	return keystore.ColumnAAD("worker_tab_publications", "response_payload", userID, workerID, tabID)
+}
+
+// UserCommandReceiptResponseAAD returns the AAD for user_command_receipts.response_payload.
+func UserCommandReceiptResponseAAD(userID, idempotencyKey string) []byte {
+	return keystore.ColumnAAD("user_command_receipts", "response_payload", userID, idempotencyKey)
 }
 
 // OAuthClientNameAAD returns the AAD for oauth_clients.client_name.

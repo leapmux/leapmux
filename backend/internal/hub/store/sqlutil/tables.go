@@ -16,9 +16,9 @@ var SQLTruncateTableOrder = []string{
 	"oauth_user_links", "oauth_providers",
 	"altcha_used_salts", "hub_settings",
 	"hub_runtime_lease", "revocation_events", "revocation_event_sequence",
-	"lifecycle_outbox", "user_recent_batch_ids", "workspace_tab_owned",
+	"workspace_checkout_pins", "native_agent_tab_lineages", "layout_tabs",
+	"layout_floating_windows", "layout_nodes", "user_command_receipts",
 	"layout_event_entries", "layout_workspace_ends", "layout_event_heads",
-	"user_state", "user_op_batches",
 	"workspace_section_items", "workspace_sections",
 	"delegation_tokens", "api_tokens",
 	// oauth_clients comes after every table whose foreign key points at it --
@@ -28,6 +28,7 @@ var SQLTruncateTableOrder = []string{
 	"workspace_creation_requests", "workspace_creation_keys", "checkout_pin_reservations",
 	"workspaces", "worker_registration_keys", "workers", "worker_enrollment_revisions",
 	"passkey_credentials",
+	"user_client_acks", "user_sync_heads",
 	"user_sessions", "users",
 }
 

@@ -6,17 +6,6 @@ import (
 	"github.com/leapmux/leapmux/internal/wskeepalive"
 )
 
-// ParkedFrameCapForTest exposes the bound so an external test can state its
-// precondition AS the bound rather than as a round number beside it -- a guard
-// written as "> 100" passes at 101 commits, where nothing overflows, and the
-// test then fails forty lines later at the overflow assertion, reporting a
-// broken feature for what is really a short burst.
-//
-// Here rather than in subscriber_queue.go so the package's shipped API does not
-// carry a constant only tests read -- the same reason the worker's reconciler
-// seam lives in its own export_test.go.
-const ParkedFrameCapForTest = parkedFrameCap
-
 // WithForcedKeepaliveProbesForTest replaces this handler's interval ticker with
 // a channel the test sends on, so a case about WHEN the probe loop is armed is
 // bounded by an event rather than by a duration a loaded CI box overshoots.

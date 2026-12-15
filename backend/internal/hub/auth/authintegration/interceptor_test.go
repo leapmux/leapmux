@@ -568,6 +568,7 @@ func TestInterceptor_DelegationBearer_RejectsAccountProcedure(t *testing.T) {
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
 		Title:       "ws",
+		RootNodeID:  id.Generate(),
 	}))
 
 	tokenID := newTestTokenID()
@@ -608,6 +609,7 @@ func TestInterceptor_DelegationBearer_RejectsRevoked(t *testing.T) {
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
 		Title:       "ws",
+		RootNodeID:  id.Generate(),
 	}))
 
 	tokenID := newTestTokenID()
@@ -648,6 +650,7 @@ func TestInterceptor_DelegationBearer_RejectsExpired(t *testing.T) {
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
 		Title:       "ws",
+		RootNodeID:  id.Generate(),
 	}))
 
 	tokenID := newTestTokenID()

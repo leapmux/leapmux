@@ -5,6 +5,7 @@ import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { TabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '~/lib/assertNever'
 import { tildifyForWorker } from '~/lib/workerPaths'
 import { repoGitView } from '~/stores/repoGit'
@@ -45,6 +46,8 @@ export interface BuildAttentionQueueOptions {
   visibleTabKeys?: ReadonlySet<string>
   /** Preferred on-screen visibility predicate (e.g. delegating to `isTabOnScreen`); excluded for Tiers 2 & 3 only. */
   isTabVisible?: (tab: Tab) => boolean
+  /** Reactive optimistic local pending ack sequence for `tab` (`0` when none). */
+  getPendingAckSeq?: (tab: Tab) => number
 }
 
 const TIER_RANK: Record<AttentionTier, number> = {
@@ -185,43 +188,41 @@ function classifyAttentionTab(
   if (opts.isTabVisible?.(tab) || opts.visibleTabKeys?.has(key))
     return null
 
-  const ev = tab.attentionEvent
-  if (!ev)
+  const attentionSeq = Number(tab.attentionSeq ?? 0n)
+  if (attentionSeq <= 0)
+    return null
+  const ackSeq = Number(tab.ackSeq ?? 0n)
+  const localPendingAckSeq = opts.getPendingAckSeq?.(tab) ?? 0
+  if (attentionSeq <= Math.max(ackSeq, localPendingAckSeq))
     return null
 
-  // Tier 1 fallback: unseen input-required event whose control request/prompt is no longer in store.
-  if (ev.kind === 'input') {
-    return {
-      tier: 'action',
-      reasonLabel: 'Needs input',
-      pendingCount: 0,
-      timestamp: ev.at,
-      dismissable: true,
-    }
-  }
+  const kind = tab.attentionKind
+  if (kind === undefined || kind === TabAttentionKind.UNSPECIFIED)
+    return null
+  const timestamp = Number(tab.attentionOccurredAtMs ?? 0n)
 
   // Tier 2: error / startup failure / terminal exit (includes children & native subagents).
-  if (ev.kind === 'error') {
+  if (kind === TabAttentionKind.ERROR) {
     return {
       tier: 'error',
       reasonLabel: isStartupFailed(tab)
         ? 'Failed to start'
         : 'Error',
       pendingCount: 0,
-      timestamp: ev.at,
+      timestamp,
       dismissable: true,
     }
   }
 
-  if (ev.kind === 'exit') {
-    const code = ev.exitCode
+  if (kind === TabAttentionKind.EXIT) {
+    const code = tab.attentionExitCode
     return {
       tier: 'error',
       reasonLabel: code !== undefined && code !== 0
         ? `Exited (${code})`
         : 'Exited',
       pendingCount: 0,
-      timestamp: ev.at,
+      timestamp,
       dismissable: true,
     }
   }
@@ -230,27 +231,27 @@ function classifyAttentionTab(
   if (isChildOrSubagent(tab))
     return null
 
-  if (ev.kind === 'completed') {
+  if (kind === TabAttentionKind.COMPLETED) {
     return {
       tier: 'ready',
       reasonLabel: 'Ready',
       pendingCount: 0,
-      timestamp: ev.at,
+      timestamp,
       dismissable: true,
     }
   }
 
-  if (ev.kind === 'activity') {
+  if (kind === TabAttentionKind.ACTIVITY) {
     return {
       tier: 'ready',
       reasonLabel: 'New output',
       pendingCount: 0,
-      timestamp: ev.at,
+      timestamp,
       dismissable: true,
     }
   }
 
-  return assertNever(ev.kind)
+  return assertNever(kind)
 }
 
 export function buildAttentionQueue(opts: BuildAttentionQueueOptions): AttentionItem[] {

@@ -27,7 +27,8 @@ import { artifactLibraryTabPayload, artifactTabPayload, browserTabPayload, fileT
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { draftTabLabel } from '~/stores/draftTabs.store'
 import { canParentTab } from '~/stores/tab.types'
-import { encodeDisplayMode, encodeFileViewMode } from '~/stores/tabPresentation'
+import { emitSetTabPresentation } from '~/stores/tabOps'
+import { encodeArtifactViewMode, encodeDisplayMode, encodeFileViewMode } from '~/stores/tabPresentation'
 import { openSubagentTab } from './openSubagentTab'
 import { focusTile } from './tileLifecycle'
 import { normalizedFilePath, patchCommittedArtifactMetadata } from './usePayloadTabOpen'
@@ -367,10 +368,13 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
       )
       if (!existing)
         return false
+      const mutatable = opts.isWorkspaceMutatable(workspaceId)
+      if (item.artifactViewMode !== undefined && mutatable)
+        emitSetTabPresentation(TabType.ARTIFACT, existing.id, { artifactViewMode: item.artifactViewMode })
       focusExistingTab(
         existing,
         select,
-        item.artifactViewMode !== undefined
+        !mutatable && item.artifactViewMode !== undefined
           ? { artifactViewMode: item.artifactViewMode }
           : undefined,
       )
@@ -525,6 +529,13 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
         })
         ok = await opts.creation.registerPayload({
           ...baseOrigin,
+          ...(item.artifactViewMode !== undefined
+            ? {
+                presentation: {
+                  artifactViewMode: encodeArtifactViewMode(item.artifactViewMode),
+                },
+              }
+            : {}),
           onCommitted: (publication, isCurrent) => {
             const newTabId = publication.tab?.tabId
             if (!isCurrent() || !newTabId)
@@ -534,7 +545,7 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
               newTabId,
               item.artifactId,
               item.revisionId,
-              item.artifactViewMode !== undefined
+              !opts.isWorkspaceMutatable(workspaceId) && item.artifactViewMode !== undefined
                 ? { artifactViewMode: item.artifactViewMode }
                 : undefined,
             )

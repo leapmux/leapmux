@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { WS_USER_EVENTS_ROUTE } from '../../src/generated/contracts/wire'
@@ -128,17 +128,17 @@ test('creates a workspace with no Workers and shares the pin without publishing 
           for (const deliver of queued)
             deliver()
         }
-        const state = await callHub<{ state?: { workspaces?: Record<string, { pins?: Record<string, { workerId: string }> }> } }>(
+        const state = await callHub<{ snapshot?: { workspaces?: Array<{ workspaceId?: string, pins?: Array<{ workerId?: string }> }> } }>(
           hubUrl,
-          'UserCRDT/GetMaterialized',
+          'LayoutService/GetLayoutSnapshot',
           {
             workspaceIds: [workspaceId],
           },
           { cookie, operation: 'read the workspace membership' },
         )
-        const pins = state.state?.workspaces?.[workspaceId]?.pins ?? {}
-        expect(Object.keys(pins)).toHaveLength(2)
-        expect(Object.values(pins).map(pin => pin.workerId)).toEqual([server.workerId, server.workerId])
+        const pins = state.snapshot?.workspaces?.find(ws => ws.workspaceId === workspaceId)?.pins ?? []
+        expect(pins).toHaveLength(2)
+        expect(pins.map(pin => pin.workerId)).toEqual([server.workerId, server.workerId])
         expect(JSON.stringify(state)).not.toContain(repo)
         await tabById(page, agent).getByTestId('tab-close').click()
         await expect(tabById(peer, agent)).toHaveCount(0)
@@ -244,7 +244,7 @@ processTest('opens Agent and Terminal configuration from an offline tab without 
         await page.getByRole('button', { name: 'Close local draft' }).click()
     }
     await restartWorker(server)
-    await expectPrimaryDirectory(launcher, repo)
+    await expectPrimaryDirectory(launcher, realpathSync(server.agentEnv.HOME!))
   }
   finally {
     await ensureWorkerOnline(server)

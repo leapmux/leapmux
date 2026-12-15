@@ -4,8 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { KEY_WORKSPACE_MRU, localStorageGet, localStorageHas, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
-import { emitAddTab } from '~/stores/tabOps'
-import { TEST_USER_ID, withTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, TEST_USER_ID, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { createWorkspaceSwitcher, MAX_WORKSPACE_MRU, pruneWorkspaceMru, readWorkspaceMru, removeWorkspaceFromMru, touchWorkspaceMru } from './workspaceSwitcher'
 
@@ -34,7 +33,7 @@ function setup() {
 
 describe('createWorkspaceSwitcher', () => {
   it('persists workspaces in deduplicated MRU order and skips redundant writes on duplicate head switch', () => {
-    withTestBridge(() => {
+    withTestLayoutBridge(() => {
       createRoot((dispose) => {
         const { switchWorkspace } = setup()
         switchWorkspace('w1')
@@ -56,7 +55,7 @@ describe('createWorkspaceSwitcher', () => {
   // the signed-in account, so two accounts keep their own MRU list without any
   // caller threading an id through.
   it('keeps each account on its own key', () => {
-    withTestBridge(() => {
+    withTestLayoutBridge(() => {
       createRoot((dispose) => {
         const { switchWorkspace } = setup()
         switchWorkspace('w1')
@@ -73,7 +72,7 @@ describe('createWorkspaceSwitcher', () => {
   })
 
   it('clears the active signal without wiping persisted MRU when the selection is cleared', () => {
-    withTestBridge(() => {
+    withTestLayoutBridge(() => {
       createRoot((dispose) => {
         try {
           const { switchWorkspace, active } = setup()
@@ -97,7 +96,7 @@ describe('createWorkspaceSwitcher', () => {
   // the namespace enforces the same thing one level down -- loudly, because
   // AppShell only ever builds this switcher inside AuthGuard.
   it('throws rather than writing when no account is set', () => {
-    withTestBridge(() => {
+    withTestLayoutBridge(() => {
       createRoot((dispose) => {
         const { switchWorkspace, active } = setup()
         resetStorageAccountForTests()
@@ -111,10 +110,10 @@ describe('createWorkspaceSwitcher', () => {
   })
 
   it('does not touch tabs when switching to the workspace already active', () => {
-    withTestBridge((harness) => {
+    withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const { switchWorkspace, view, active } = setup()
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,

@@ -2,13 +2,12 @@ import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useTileDragDrop } from '~/components/shell/useTileDragDrop'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { setCRDTBridge } from '~/lib/crdt'
+import { setLayoutBridge } from '~/lib/layout'
 import { tabKey } from '~/stores/tab.helpers'
-import { emitAddTab } from '~/stores/tabOps'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
 
-afterEach(() => setCRDTBridge(null))
+afterEach(() => setLayoutBridge(null))
 
 /**
  * Set up two sibling tiles under the seeded root and return both ids.
@@ -41,12 +40,12 @@ function twoTiles(layoutStore: ReturnType<typeof createTestTabStores>['layoutSto
 describe('useTileDragDrop.handleCrossTileMove focus follows active tab', () => {
   it('moves focusedTileId to the destination when the dragged tab was active on the source', () => {
     createRoot((dispose) => {
-      installTestBridge({ rootTileId: 'root-leaf' })
+      installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const { view, selection, layoutStore } = createTestTabStores('ws-test')
       const floatingWindowStore = createTestFloatingWindowStore()
       const { fromTile, toTile } = twoTiles(layoutStore)
 
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a-active',
         tileId: fromTile,
@@ -55,7 +54,7 @@ describe('useTileDragDrop.handleCrossTileMove focus follows active tab', () => {
       })
       selection.setActiveById(TabType.AGENT, 'a-active')
       // A sibling tab on the destination so the drop has context.
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a-dest',
         tileId: toTile,
@@ -79,7 +78,7 @@ describe('useTileDragDrop.handleCrossTileMove focus follows active tab', () => {
 
   it('leaves focusedTileId alone when the dragged tab was not active on the source', () => {
     createRoot((dispose) => {
-      installTestBridge({ rootTileId: 'root-leaf' })
+      installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const { view, selection, layoutStore } = createTestTabStores('ws-test')
       const floatingWindowStore = createTestFloatingWindowStore()
       const { fromTile, toTile } = twoTiles(layoutStore)
@@ -87,14 +86,14 @@ describe('useTileDragDrop.handleCrossTileMove focus follows active tab', () => {
       // Two tabs on the source: a-active is the visible one; the
       // user is dragging the inactive a-bg without leaving their
       // current attention.
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a-active',
         tileId: fromTile,
         position: 'a',
         workerId: 'w-1',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a-bg',
         tileId: fromTile,
@@ -122,13 +121,13 @@ describe('useTileDragDrop.handleCrossTileMove focus follows active tab', () => {
   it('does not steal focus from a draft tab covering the dragged real tab on the source tile', async () => {
     const { createDraftTabStore } = await import('~/stores/draftTabs.store')
     createRoot((dispose) => {
-      installTestBridge({ rootTileId: 'root-leaf' })
+      installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const { view, selection, layoutStore } = createTestTabStores('ws-test')
       const drafts = createDraftTabStore()
       const floatingWindowStore = createTestFloatingWindowStore()
       const { fromTile, toTile } = twoTiles(layoutStore)
 
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'covered-tab',
         tileId: fromTile,
@@ -169,28 +168,28 @@ describe('useTileDragDrop.handleCrossTileMove focus follows active tab', () => {
 describe('useTileDragDrop.handleCrossTileMove drop position', () => {
   it('positions the dragged tab against the destination as it was BEFORE the move', () => {
     createRoot((dispose) => {
-      installTestBridge({ rootTileId: 'root-leaf' })
+      installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const { view, selection, layoutStore } = createTestTabStores('ws-test')
       const floatingWindowStore = createTestFloatingWindowStore()
       const { fromTile, toTile } = twoTiles(layoutStore)
 
       // Source holds one tab at the same seed rank the destination's
       // head uses — the collision that makes the stale read observable.
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a-dragged',
         tileId: fromTile,
         position: 'n',
         workerId: 'w-1',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'b-head',
         tileId: toTile,
         position: 'n',
         workerId: 'w-1',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'c-next',
         tileId: toTile,

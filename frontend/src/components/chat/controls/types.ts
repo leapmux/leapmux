@@ -227,6 +227,11 @@ interface BannerProps {
    * come from the one active request.
    */
   controlSurface: ControlPrompt | undefined
+  /**
+   * Caller tabInstanceId used to distinguish peer-initiated PENDING responses
+   * from this client's own submissions. Defaults to `getTabInstanceId()`.
+   */
+  ownClientId?: string
 }
 
 /**
@@ -242,6 +247,12 @@ interface BannerProps {
  */
 export interface BannerContentProps extends Omit<ContentProps, 'request'>, BannerProps {
   request: ControlRequest | null
+  /**
+   * Worker hosting the agent. Used to lazily fetch full raw payload bytes via
+   * `ListControlRequests` when `request.payloadTruncated` is true and the user
+   * clicks Copy Raw JSON.
+   */
+  workerId?: string
   /**
    * Stops the turn the request belongs to. Absent when this agent cannot be
    * interrupted on its own, which is how a subagent tab gets no such control.

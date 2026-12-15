@@ -1,21 +1,24 @@
-import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import type { LayoutBatchOutcome } from '~/lib/crdt/bridge'
+import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutCommandOutcome } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SIDEBAR_TAB_PREFIX } from '~/components/shell/sectionDragUtils'
 import { useCrossWorkspaceMove } from '~/components/shell/useCrossWorkspaceMove'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { TabRecordSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { BatchRejectionReason, BatchRejectionSchema, EntityMaterializedSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
+import {
+  LayoutCommandCommittedSchema,
+  LayoutCommandRejectedSchema,
+  LayoutCommandRejectionReason,
+} from '~/generated/proto/leapmux/v1/layout_pb'
+import { setLayoutBridge } from '~/lib/layout'
 import { isFileTab } from '~/stores/tab.types'
-import { emitAddTab } from '~/stores/tabOps'
 import { deferred, flush } from '~/test-support/async'
-import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
+import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestFloatingWindowStore, createTestLayoutStore, createTestTabStores } from '~/test-support/tabStores'
 
-// No worker-RPC mocks: the move is CRDT-only, which is the property that makes
+// No worker-RPC mocks: the move is layout-only, which is the property that makes
 // it work with every worker offline. `~/api/workerRpc` is deliberately NOT in
 // this module graph -- if it reappears, the import itself is the regression.
 
@@ -42,9 +45,10 @@ const OTHER_TILE = 'tile-other'
  * through the same `view`.
  */
 function setup(activeWsId: string = ACTIVE_WS) {
-  const harness = installTestBridge({ workspaceId: ACTIVE_WS, rootTileId: ACTIVE_TILE })
+  const harness = installTestLayoutBridge({ workspaceId: ACTIVE_WS, rootTileId: ACTIVE_TILE })
   seedWorkspace(harness, TARGET_WS, TARGET_TILE)
   seedWorkspace(harness, OTHER_WS, OTHER_TILE)
+  const publisher = createCanonicalTabPublisher(harness)
 
   const stores = createTestTabStores(activeWsId)
   stores.layoutStore.setFocusedTile(ACTIVE_TILE)
@@ -66,13 +70,14 @@ function setup(activeWsId: string = ACTIVE_WS) {
   return {
     ...stores,
     harness,
+    publisher,
     floatingWindowStore,
     focusTile,
     announceDetachedLinks,
     move,
     add(type: TabType, id: string, tileId: string, meta: Record<string, unknown> = {}) {
       seq += 1
-      emitAddTab({
+      addTestTab({
         type,
         id,
         tileId,
@@ -88,42 +93,28 @@ function setup(activeWsId: string = ACTIVE_WS) {
 describe('useCrossWorkspaceMove', () => {
   afterEach(() => {
     vi.clearAllMocks()
+    setLayoutBridge(null)
   })
 
   it.each(['committed', 'rejected'] as const)('announces multiple detached links only after a %s move', async (result) => {
     await createRoot(async (dispose) => {
       try {
         const h = setup()
-        const pending = h.harness.pending
         for (const tabId of ['parent', 'first-child', 'second-child']) {
-          pending.consumeEntityMaterialized(create(EntityMaterializedSchema, {
-            entity: {
-              case: 'tab',
-              value: create(TabRecordSchema, {
-                tabId,
-                tabType: TabType.AGENT,
-                tileId: { value: ACTIVE_TILE },
-                workerId: { value: 'w1' },
-                position: { value: tabId },
-                parentTabId: {
-                  value: tabId === 'parent'
-                    ? ''
-                    : 'parent',
-                },
-              }),
-            },
-          }))
+          h.publisher.publish(TabType.AGENT, tabId, {
+            workspaceId: ACTIVE_WS,
+            tileId: ACTIVE_TILE,
+            workerId: 'w1',
+            position: tabId,
+            parentTabId: tabId === 'parent'
+              ? ''
+              : 'parent',
+          })
         }
         await flush()
-        const reply = deferred<LayoutBatchOutcome>()
-        const commit = vi.fn(async (batch: OpBatch) => {
-          pending.submit(batch)
-          const outcome = await reply.promise
-          if (outcome.kind === 'rejected')
-            pending.consumeBatchRejected(batch.batchId, outcome.rejection)
-          return outcome
-        })
-        getCRDTBridge()!.commit = commit
+        const reply = deferred<LayoutCommandOutcome>()
+        const commit = vi.fn(async (_cmd: LayoutCommand) => reply.promise)
+        h.harness.onCommit = commit
 
         h.move(TARGET_WS, key(TabType.AGENT, 'parent'))
 
@@ -133,30 +124,27 @@ describe('useCrossWorkspaceMove', () => {
         expect(h.focusTile).toHaveBeenCalledExactlyOnceWith(TARGET_TILE, TARGET_WS)
         expect(h.announceDetachedLinks).not.toHaveBeenCalled()
         expect(commit).toHaveBeenCalledTimes(1)
-        expect(pending.state.pendingBatches).toHaveLength(1)
-        const ops = pending.state.pendingBatches[0]?.ops.flatMap(({ body }) => body.case === 'setTabRegister'
-          ? [
-              [body.value.tab?.tabId, body.value.field.case, body.value.field.value],
-            ]
-          : [],
-        )
-        expect(ops).toEqual([
-          ['parent', 'tileId', TARGET_TILE],
-          [
-            'parent',
-            'position',
-            expect.any(String),
-          ],
-          ['first-child', 'parentTabId', ''],
-          ['second-child', 'parentTabId', ''],
-        ])
+        expect(h.harness.pendingCommands).toHaveLength(1)
+        expect(h.harness.pendingCommands[0]?.kind).toEqual({
+          case: 'moveTab',
+          value: expect.objectContaining({
+            tab: expect.objectContaining({ tabType: TabType.AGENT, tabId: 'parent' }),
+            targetTileId: TARGET_TILE,
+            position: expect.any(String),
+            clearSeparatedParents: true,
+          }),
+        })
 
         reply.resolve(result === 'committed'
-          ? { kind: 'committed' }
+          ? {
+              kind: 'committed',
+              value: create(LayoutCommandCommittedSchema, {}),
+            }
           : {
               kind: 'rejected',
-              rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_FORBIDDEN_WORKSPACE }),
+              reason: create(LayoutCommandRejectedSchema, { reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE }),
             })
+        await flush()
         await flush()
 
         if (result === 'committed') {
@@ -419,7 +407,7 @@ describe('useCrossWorkspaceMove', () => {
   it('moves a tab that names no worker', async () => {
     await createRoot(async (dispose) => {
       const h = setup()
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: ACTIVE_TILE,

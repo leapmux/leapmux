@@ -1,11 +1,12 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { FatalCloseInfo } from './wsCloseCodes'
-import type { WorkerPrivateEvent } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { WorkerLiveCommandSchema, WorkerPrivateEvent, WorkerStateUpdateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
-import { TabStatusTone, WorkerPrivateEventSchema, WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { QuakePanelAction, TabAttentionKind, TabStatusTone, WorkerPrivateEventSchema, WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { deferred } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { STREAM_HEALTHY_AFTER_MS } from './retry'
@@ -28,7 +29,7 @@ vi.mock('~/api/workerRpc', () => ({
 }))
 
 const { channelManager } = await import('~/api/workerRpc')
-const { openWorkerPrivateEventStream } = await import('./workerPrivateEvents')
+const { createWorkerMetaSyncRegistry, openWorkerPrivateEventStream } = await import('./workerPrivateEvents')
 
 interface FakeStream {
   requestId: string
@@ -65,17 +66,38 @@ function makeFakeStream(): { handle: unknown, control: FakeStream } {
   }
 }
 
-function tabRenamed(tabId: string): WorkerPrivateEvent {
+function stateUpdateEvent(
+  update: NonNullable<MessageInitShape<typeof WorkerStateUpdateSchema>['update']>,
+  meta: { rev?: bigint, ackedClientSeq?: bigint } = {},
+): WorkerPrivateEvent {
   return create(WorkerPrivateEventSchema, {
-    event: {
-      case: 'tabRenamed',
-      value: {
-        tabId,
-        tabType: TabType.UNSPECIFIED,
-        title: 'T',
-        originClientId: 'c',
-      },
+    rev: meta.rev ?? 0n,
+    ackedClientSeq: meta.ackedClientSeq ?? 0n,
+    payload: {
+      case: 'stateUpdate',
+      value: { update },
     },
+  })
+}
+
+function liveCommandEvent(
+  command: NonNullable<MessageInitShape<typeof WorkerLiveCommandSchema>['command']>,
+  meta: { rev?: bigint, ackedClientSeq?: bigint } = {},
+): WorkerPrivateEvent {
+  return create(WorkerPrivateEventSchema, {
+    rev: meta.rev ?? 0n,
+    ackedClientSeq: meta.ackedClientSeq ?? 0n,
+    payload: {
+      case: 'command',
+      value: { command },
+    },
+  })
+}
+
+function agentTitleEvent(agentId: string, title = 'T'): WorkerPrivateEvent {
+  return stateUpdateEvent({
+    case: 'agentState',
+    value: { agentId, title },
   })
 }
 
@@ -126,18 +148,21 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     return s
   }
 
-  // The stream travels under the generated descriptor, so the procedure on
-  // the wire matches the handler the worker registers.
-  it('opens the stream on the worker\'s channel under the WatchWorkerPrivateEvents descriptor', async () => {
+  // The stream travels under the generated descriptor and sends the caller's
+  // lane-scoped `worker-meta` client ID for `acked_client_seq` echoes.
+  it('opens the stream on the worker\'s channel with laneClientId("worker-meta")', async () => {
+    resetTabInstanceIdForTest('tab-inst-42')
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
     })
     await tick(0)
 
     expect(getOrOpenChannel).toHaveBeenCalledWith('w')
     expect(stream).toHaveBeenCalledOnce()
-    expect(stream).toHaveBeenCalledWith('chan', WorkerPrivateService.method.watchWorkerPrivateEvents, {})
+    expect(stream).toHaveBeenCalledWith('chan', WorkerPrivateService.method.watchWorkerPrivateEvents, {
+      clientId: laneClientId('worker-meta'),
+    })
+    expect(laneClientId('worker-meta')).toBe('tab-inst-42:worker-meta')
     stop()
   })
 
@@ -145,7 +170,6 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     const onRetryWaitChange = vi.fn()
     const subscription = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: vi.fn(),
       onRetryWaitChange,
     })
     await tick(0)
@@ -177,16 +201,18 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     const opening = deferred<string>()
     getOrOpenChannel.mockReturnValueOnce(opening.promise)
     const waiting = vi.fn()
+    const onConnectError = vi.fn()
     const sub = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: vi.fn(),
       onRetryWaitChange: waiting,
+      onConnectError,
     })
     sub.reconnectNow()
     opening.reject(new Error('lost'))
     await tick(249)
     expect(getOrOpenChannel).toHaveBeenCalledOnce()
     expect(waiting).toHaveBeenCalledExactlyOnceWith(true)
+    expect(onConnectError).toHaveBeenCalledOnce()
     sub.reconnectNow()
     sub.close()
     await tick(250)
@@ -200,7 +226,6 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     const waiting = vi.fn()
     const sub = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: vi.fn(),
       onRetryWaitChange: waiting,
     })
     try {
@@ -223,7 +248,6 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     const waiting = vi.fn()
     const sub = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: vi.fn(),
       onRetryWaitChange: waiting,
     })
     try {
@@ -256,7 +280,6 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     const onDisconnected = vi.fn()
     const sub = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: vi.fn(),
       onRetryWaitChange: waiting,
       onDisconnected,
     })
@@ -283,7 +306,6 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     const lifecycle: string[] = []
     const callbacks = {
       workerId: 'w',
-      onTabRenamed: () => {},
       onSubscribed: () => lifecycle.push('subscribed'),
       onDisconnected: () => lifecycle.push('disconnected'),
     }
@@ -310,7 +332,6 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
   it('backs off exponentially on repeated failures and resets after the healthy window', async () => {
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
     })
     await tick(0)
     expect(stream).toHaveBeenCalledTimes(1)
@@ -345,32 +366,31 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
   // Only `streamProvedHealthy` ends a streak, so a stream that delivers a message
   // and then drops at once keeps backing off.
   it('keeps the streak of a stream that drops soon after a message', async () => {
-    const renamed: string[] = []
+    const seen: string[] = []
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: (e: { tabId: string }) => renamed.push(e.tabId),
+      onAgentState: e => seen.push(e.agentId),
     })
     await tick(0)
-    streamAt(0).emitMessage(tabRenamed('tab-1'))
+    streamAt(0).emitMessage(agentTitleEvent('tab-1'))
     streamAt(0).emitError(new Error('drop'))
     await tick(250)
     expect(stream).toHaveBeenCalledTimes(2)
 
-    streamAt(1).emitMessage(tabRenamed('tab-2'))
+    streamAt(1).emitMessage(agentTitleEvent('tab-2'))
     streamAt(1).emitError(new Error('drop'))
     await tick(499)
     expect(stream, 'the message did not restart the delay at 250ms').toHaveBeenCalledTimes(2)
     await tick(1)
     expect(stream).toHaveBeenCalledTimes(3)
 
-    expect(renamed).toEqual(['tab-1', 'tab-2'])
+    expect(seen).toEqual(['tab-1', 'tab-2'])
     stop()
   })
 
   it('teardown calls cancel on the stream handle (#337)', async () => {
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
     })
     await tick(0)
     expect(streamAt(0).cancel).toHaveBeenCalledTimes(0)
@@ -379,39 +399,24 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
   })
 
   it('teardown wakes a parked loop so it does not linger on a clean close with a live channel', async () => {
-    // Regression: handle.cancel() detaches the stream listener synchronously,
-    // so onEnd/onError never fire and the loop's first `await new Promise`
-    // never resolved — the closure stayed alive until a transport error
-    // eventually fired. teardown must wake the parked loop directly.
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
     })
     await tick(0)
     expect(stream).toHaveBeenCalledTimes(1)
 
-    // Clean teardown: cancel the handle without emitting end/error. The loop
-    // is parked in the stream-wait Promise.
     stop()
-    // Advance timers: with the fix, the loop observed the wake and exited
-    // (stopped=true short-circuits). Without the fix, the loop would still be
-    // parked and a reconnect could fire after the backoff window.
     await tick(10_000)
-    // No new stream should be opened: teardown set stopped=true and woke the
-    // parked loop, so the reconnect backoff branch never runs.
     expect(stream).toHaveBeenCalledTimes(1)
   })
 
   it('stops reconnecting after teardown', async () => {
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
     })
     await tick(0)
     expect(stream).toHaveBeenCalledTimes(1)
 
-    // Drop the stream so a reconnect timer is armed, then tear down before it
-    // fires. cancelAll() must cancel the pending retry.
     streamAt(0).emitError(new Error('drop'))
     stop()
     await tick(10_000)
@@ -419,39 +424,31 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
   })
 
   it('does not open a stream when torn down while the channel is still connecting', async () => {
-    // Hold getOrOpenChannel pending so teardown can race the in-flight connect,
-    // exactly when currentClose is still null and the returned cleanup has
-    // nothing to close.
     let resolveChannel: (id: string) => void = () => {}
     getOrOpenChannel.mockReset()
     getOrOpenChannel.mockReturnValue(new Promise<string>((res) => {
       resolveChannel = res
     }))
 
-    const renamed: string[] = []
+    const seen: string[] = []
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: (e: { tabId: string }) => renamed.push(e.tabId),
+      onAgentState: e => seen.push(e.agentId),
     })
     await tick(0)
-    // Still awaiting the channel open: no stream registered yet.
     expect(stream).toHaveBeenCalledTimes(0)
 
-    // Tear down mid-connect, then let the channel finish opening.
     stop()
     resolveChannel('chan')
     await tick(0)
 
-    // The disposed guard must bail before registering the stream listener --
-    // otherwise the subscription would linger and keep firing callbacks into a
-    // torn-down caller until the stream errored on its own.
     expect(stream).toHaveBeenCalledTimes(0)
     expect(removeStreamListener).not.toHaveBeenCalled()
-    expect(renamed).toEqual([])
+    expect(seen).toEqual([])
   })
 })
 
-describe('openWorkerPrivateEventStream commands and statuses', () => {
+describe('openWorkerPrivateEventStream Option 1b state updates and live commands', () => {
   const getOrOpenChannel = vi.mocked(channelManager.getOrOpenChannel)
   const stream = vi.mocked(channelManager.stream)
   let streams: FakeStream[]
@@ -480,22 +477,17 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     await vi.advanceTimersByTimeAsync(0)
   }
 
-  function event(value: NonNullable<MessageInitShape<typeof WorkerPrivateEventSchema>['event']>): WorkerPrivateEvent {
-    return create(WorkerPrivateEventSchema, { event: value })
-  }
-
-  it('surfaces a notification with the tab that sent it', async () => {
+  it('surfaces a notification with the tab that sent it and handles notification clears', async () => {
     const onUserNotification = vi.fn()
     const onUserNotificationCleared = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
       onUserNotification,
       onUserNotificationCleared,
     })
     await tick(0)
 
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(liveCommandEvent({
       case: 'userNotification',
       value: {
         id: 'notice',
@@ -506,38 +498,40 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
           target: { case: 'workspaceId', value: 'workspace-1' },
         },
       },
-    }))
-    expect(onUserNotification).toHaveBeenCalledExactlyOnceWith({
-      id: 'notice',
-      title: 'Tests passed',
-      body: 'All 42',
-      sourceTabId: 'a1',
-      destination: expect.objectContaining({
-        target: { case: 'workspaceId', value: 'workspace-1' },
-      }),
-    })
-    streams[0]!.emitMessage(event({
+    }, { rev: 5n, ackedClientSeq: 2n }))
+    expect(onUserNotification).toHaveBeenCalledExactlyOnceWith(
+      {
+        id: 'notice',
+        title: 'Tests passed',
+        body: 'All 42',
+        sourceTabId: 'a1',
+        destination: expect.objectContaining({
+          target: { case: 'workspaceId', value: 'workspace-1' },
+        }),
+      },
+      { rev: 5n, ackedClientSeq: 2n },
+    )
+    streams[0]!.emitMessage(stateUpdateEvent({
       case: 'userNotificationCleared',
       value: { id: 'notice' },
-    }))
-    expect(onUserNotificationCleared).toHaveBeenCalledExactlyOnceWith('notice')
+    }, { rev: 6n, ackedClientSeq: 2n }))
+    expect(onUserNotificationCleared).toHaveBeenCalledExactlyOnceWith('notice', { rev: 6n, ackedClientSeq: 2n })
     stop()
   })
 
-  it('surfaces a reveal', async () => {
+  it('surfaces a reveal command', async () => {
     const onTabRevealCommand = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
       onTabRevealCommand,
     })
     await tick(0)
 
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(liveCommandEvent({
       case: 'tabRevealCommand',
       value: { tabId: 'a1' },
-    }))
-    expect(onTabRevealCommand).toHaveBeenCalledExactlyOnceWith({ tabId: 'a1' })
+    }, { rev: 3n, ackedClientSeq: 1n }))
+    expect(onTabRevealCommand).toHaveBeenCalledExactlyOnceWith({ tabId: 'a1' }, { rev: 3n, ackedClientSeq: 1n })
     stop()
   })
 
@@ -545,19 +539,18 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     const onTabStatusChanged = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
       onTabStatusChanged,
     })
     await tick(0)
 
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(stateUpdateEvent({
       case: 'tabStatusChanged',
       value: {
         tabId: 'a1',
         status: { text: 'Migrating rows', progressPercent: 40, tone: TabStatusTone.ERROR },
       },
     }))
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(stateUpdateEvent({
       case: 'tabStatusChanged',
       value: { tabId: 'a1' },
     }))
@@ -568,9 +561,11 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
           tabId: 'a1',
           status: { text: 'Migrating rows', progressPercent: 40, tone: 'error' },
         },
+        { rev: 0n, ackedClientSeq: 0n },
       ],
       [
         { tabId: 'a1', status: undefined },
+        { rev: 0n, ackedClientSeq: 0n },
       ],
     ])
     stop()
@@ -580,12 +575,11 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     const onTabCloseFinished = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
       onTabCloseFinished,
     })
     await tick(0)
 
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(stateUpdateEvent({
       case: 'tabCloseFinished',
       value: {
         tab: { tabType: TabType.AGENT, tabId: 'a1' },
@@ -594,7 +588,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
       },
     }))
     // An event without its tab or its outcome states no close.
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(stateUpdateEvent({
       case: 'tabCloseFinished',
       value: {
         closeId: 'close-2',
@@ -616,12 +610,11 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     const onTabTunnelsChanged = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
       onTabTunnelsChanged,
     })
     await tick(0)
 
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(stateUpdateEvent({
       case: 'tabTunnelsChanged',
       value: {
         sessions: [
@@ -645,24 +638,27 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
       },
     }))
 
-    expect(onTabTunnelsChanged).toHaveBeenCalledExactlyOnceWith([
-      {
-        sessionId: 's1',
-        tabId: 'a1',
-        tabType: TabType.AGENT,
-        targetWorkerId: 'w2',
-        targetAddr: '10.0.0.5',
-        targetPort: 5432,
-      },
-      {
-        sessionId: 's2',
-        tabId: '',
-        tabType: TabType.TERMINAL,
-        targetWorkerId: 'w',
-        targetAddr: 'localhost',
-        targetPort: 8080,
-      },
-    ])
+    expect(onTabTunnelsChanged).toHaveBeenCalledExactlyOnceWith(
+      [
+        {
+          sessionId: 's1',
+          tabId: 'a1',
+          tabType: TabType.AGENT,
+          targetWorkerId: 'w2',
+          targetAddr: '10.0.0.5',
+          targetPort: 5432,
+        },
+        {
+          sessionId: 's2',
+          tabId: '',
+          tabType: TabType.TERMINAL,
+          targetWorkerId: 'w',
+          targetAddr: 'localhost',
+          targetPort: 8080,
+        },
+      ],
+      { rev: 0n, ackedClientSeq: 0n },
+    )
     stop()
   })
 
@@ -670,15 +666,13 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     const onTabTunnelsChanged = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
       onTabTunnelsChanged,
     })
     await tick(0)
 
-    streams[0]!.emitMessage(event({ case: 'tabTunnelsChanged', value: {} }))
+    streams[0]!.emitMessage(stateUpdateEvent({ case: 'tabTunnelsChanged', value: {} }))
 
-    // The last session ended: the caller must learn that, and drop its rows.
-    expect(onTabTunnelsChanged).toHaveBeenCalledExactlyOnceWith([])
+    expect(onTabTunnelsChanged).toHaveBeenCalledExactlyOnceWith([], { rev: 0n, ackedClientSeq: 0n })
     stop()
   })
 
@@ -688,12 +682,11 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
       const onTabRevealCommand = vi.fn()
       const { close: stop } = openWorkerPrivateEventStream({
         workerId: 'w',
-        onTabRenamed: () => {},
         onTabRevealCommand,
       })
       await tick(0)
 
-      expect(() => streams[0]!.emitMessage(event({
+      expect(() => streams[0]!.emitMessage(stateUpdateEvent({
         case: 'tabTunnelsChanged',
         value: {
           sessions: [
@@ -707,13 +700,9 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
         },
       }))).not.toThrow()
 
-      // The stream catches a throw from a callback and only logs a warning, so
-      // a call of the absent callback would not surface as a throw. No warning
-      // is the proof that nothing was called.
       expect(capture.messages('warn', 'workerPrivateEvents')).toEqual([])
 
-      // The stream stays open: the next event arrives on the same stream.
-      streams[0]!.emitMessage(event({
+      streams[0]!.emitMessage(liveCommandEvent({
         case: 'tabRevealCommand',
         value: { tabId: 'a1' },
       }))
@@ -726,18 +715,15 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     }
   })
 
-  // The bootstrap of each new stream replays every status that is set, so the
-  // caller resets before the first frame of EACH stream, reconnects included.
   it('reports each new stream before its first event', async () => {
     const order: string[] = []
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
       onSubscribed: () => order.push('subscribed'),
       onTabStatusChanged: evt => order.push(`status ${evt.tabId}`),
     })
     await tick(0)
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(stateUpdateEvent({
       case: 'tabStatusChanged',
       value: {
         tabId: 'a1',
@@ -748,7 +734,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     streams[0]!.emitError(new Error('drop'))
     await tick(250)
     expect(streams).toHaveLength(2)
-    streams[1]!.emitMessage(event({
+    streams[1]!.emitMessage(stateUpdateEvent({
       case: 'tabStatusChanged',
       value: {
         tabId: 'a2',
@@ -765,13 +751,10 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     stop()
   })
 
-  // A throwing callback must not cost the stream: the events after it still
-  // arrive on the same stream.
   it('keeps the stream when the subscribe callback throws', async () => {
     const onTabRevealCommand = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
-      onTabRenamed: () => {},
       onSubscribed: () => {
         throw new Error('boom')
       },
@@ -779,7 +762,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     })
     await tick(0)
 
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(liveCommandEvent({
       case: 'tabRevealCommand',
       value: { tabId: 'a1' },
     }))
@@ -792,12 +775,11 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     const onSshHostsChanged = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'gw-1',
-      onTabRenamed: () => {},
       onSshHostsChanged,
     })
     await tick(0)
 
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(stateUpdateEvent({
       case: 'sshHostsChanged',
       value: {
         hosts: [
@@ -813,7 +795,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     expect(onSshHostsChanged.mock.calls[0]![0]).toHaveLength(1)
     expect(onSshHostsChanged.mock.calls[0]![0][0].id).toBe('h1')
 
-    streams[0]!.emitMessage(event({
+    streams[0]!.emitMessage(stateUpdateEvent({
       case: 'sshHostsChanged',
       value: { hosts: [] },
     }))
@@ -822,21 +804,202 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     stop()
   })
 
-  it('decodes workerRenamed events', async () => {
-    const onWorkerRenamed = vi.fn()
+  it('decodes all Option 1b WorkerStateUpdate and WorkerLiveCommand variants with rev and ackedClientSeq', async () => {
+    const onBootstrapComplete = vi.fn()
+    const onWorkerIdentity = vi.fn()
+    const onAgentState = vi.fn()
+    const onAgentRemoved = vi.fn()
+    const onTerminalState = vi.fn()
+    const onTerminalRemoved = vi.fn()
+    const onAgentControls = vi.fn()
+    const onTabAttention = vi.fn()
+    const onGitRepo = vi.fn()
+    const onAgentInputQueueRevision = vi.fn()
+    const onArtifactHistoryChanged = vi.fn()
+    const onQuakePanelCommand = vi.fn()
+    const onAgentTurnEnd = vi.fn()
+    const onAgentInputReplyChanged = vi.fn()
+    const onTerminalSignal = vi.fn()
+    const onEventMeta = vi.fn()
+
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w-1',
-      onTabRenamed: () => {},
-      onWorkerRenamed,
+      onBootstrapComplete,
+      onWorkerIdentity,
+      onAgentState,
+      onAgentRemoved,
+      onTerminalState,
+      onTerminalRemoved,
+      onAgentControls,
+      onTabAttention,
+      onGitRepo,
+      onAgentInputQueueRevision,
+      onArtifactHistoryChanged,
+      onQuakePanelCommand,
+      onAgentTurnEnd,
+      onAgentInputReplyChanged,
+      onTerminalSignal,
+      onEventMeta,
     })
     await tick(0)
 
-    streams[0]!.emitMessage(event({
-      case: 'workerRenamed',
+    const s = streams[0]!
+    s.emitMessage(stateUpdateEvent({
+      case: 'workerIdentity',
       value: { name: 'Build Box' },
-    }))
-    expect(onWorkerRenamed).toHaveBeenCalledOnce()
-    expect(onWorkerRenamed).toHaveBeenCalledWith({ name: 'Build Box' })
+    }, { rev: 1n, ackedClientSeq: 0n }))
+    s.emitMessage(stateUpdateEvent({
+      case: 'agentState',
+      value: { agentId: 'a1', title: 'Agent 1', settleSeq: 3n },
+    }, { rev: 2n, ackedClientSeq: 1n }))
+    s.emitMessage(stateUpdateEvent({
+      case: 'agentRemoved',
+      value: { agentId: 'a1' },
+    }, { rev: 3n, ackedClientSeq: 1n }))
+    s.emitMessage(stateUpdateEvent({
+      case: 'terminalState',
+      value: { terminalId: 't1', title: 'Term 1' },
+    }, { rev: 4n, ackedClientSeq: 2n }))
+    s.emitMessage(stateUpdateEvent({
+      case: 'terminalRemoved',
+      value: { terminalId: 't1', isQuake: false },
+    }, { rev: 5n, ackedClientSeq: 2n }))
+    s.emitMessage(stateUpdateEvent({
+      case: 'agentControls',
+      value: { agentId: 'a2', requests: [] },
+    }, { rev: 6n, ackedClientSeq: 2n }))
+    s.emitMessage(stateUpdateEvent({
+      case: 'tabAttention',
+      value: {
+        tab: { tabType: TabType.AGENT, tabId: 'a2' },
+        attentionSeq: 4n,
+        ackSeq: 1n,
+        kind: TabAttentionKind.COMPLETED,
+        occurredAtMs: 123456n,
+      },
+    }, { rev: 7n, ackedClientSeq: 2n }))
+    s.emitMessage(stateUpdateEvent({
+      case: 'gitRepo',
+      value: {
+        toplevel: '/repo',
+        status: { toplevel: '/repo', branch: 'main' },
+      },
+    }, { rev: 8n, ackedClientSeq: 2n }))
+    s.emitMessage(stateUpdateEvent({
+      case: 'agentInputQueueRevision',
+      value: { agentId: 'a2', revision: 9n },
+    }, { rev: 9n, ackedClientSeq: 2n }))
+    s.emitMessage(stateUpdateEvent({ case: 'artifactRevisionSubscriptionReady', value: {} }, { rev: 10n, ackedClientSeq: 2n }))
+    s.emitMessage(stateUpdateEvent({
+      case: 'bootstrapComplete',
+      value: { workerBootId: 'boot-1' },
+    }, { rev: 11n, ackedClientSeq: 3n }))
+
+    s.emitMessage(liveCommandEvent({
+      case: 'quakePanelCommand',
+      value: { workingDir: '/repo', action: QuakePanelAction.TOGGLE },
+    }, { rev: 12n, ackedClientSeq: 3n }))
+    s.emitMessage(liveCommandEvent({
+      case: 'artifactRevisionsChanged',
+      value: { artifactId: 'art-1' },
+    }, { rev: 13n, ackedClientSeq: 3n }))
+    s.emitMessage(liveCommandEvent({
+      case: 'agentTurnEnd',
+      value: { agentId: 'a2' },
+    }, { rev: 14n, ackedClientSeq: 3n }))
+    s.emitMessage(liveCommandEvent({
+      case: 'agentInputReplyChanged',
+      value: { agentId: 'a2' },
+    }, { rev: 15n, ackedClientSeq: 3n }))
+    s.emitMessage(liveCommandEvent({
+      case: 'terminalSignal',
+      value: {
+        terminalId: 't2',
+        isQuake: false,
+        signal: { case: 'bell', value: {} },
+      },
+    }, { rev: 16n, ackedClientSeq: 3n }))
+
+    expect(onWorkerIdentity).toHaveBeenCalledWith(expect.objectContaining({ name: 'Build Box' }), { rev: 1n, ackedClientSeq: 0n })
+    expect(onAgentState).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', title: 'Agent 1', settleSeq: 3n }), { rev: 2n, ackedClientSeq: 1n })
+    expect(onAgentRemoved).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1' }), { rev: 3n, ackedClientSeq: 1n })
+    expect(onTerminalState).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 't1', title: 'Term 1' }), { rev: 4n, ackedClientSeq: 2n })
+    expect(onTerminalRemoved).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 't1', isQuake: false }), { rev: 5n, ackedClientSeq: 2n })
+    expect(onAgentControls).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a2', requests: [] }), { rev: 6n, ackedClientSeq: 2n })
+    expect(onTabAttention).toHaveBeenCalledWith(expect.objectContaining({ attentionSeq: 4n, ackSeq: 1n, kind: TabAttentionKind.COMPLETED }), { rev: 7n, ackedClientSeq: 2n })
+    expect(onGitRepo).toHaveBeenCalledWith(expect.objectContaining({ toplevel: '/repo' }), { rev: 8n, ackedClientSeq: 2n })
+    expect(onAgentInputQueueRevision).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a2', revision: 9n }), { rev: 9n, ackedClientSeq: 2n })
+    expect(onArtifactHistoryChanged.mock.calls).toEqual([
+      [
+        undefined,
+        { rev: 10n, ackedClientSeq: 2n },
+      ],
+      [
+        'art-1',
+        { rev: 13n, ackedClientSeq: 3n },
+      ],
+    ])
+    expect(onBootstrapComplete).toHaveBeenCalledWith(expect.objectContaining({ workerBootId: 'boot-1' }), { rev: 11n, ackedClientSeq: 3n })
+    expect(onQuakePanelCommand).toHaveBeenCalledWith({ workingDir: '/repo', action: QuakePanelAction.TOGGLE }, { rev: 12n, ackedClientSeq: 3n })
+    expect(onAgentTurnEnd).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a2' }), { rev: 14n, ackedClientSeq: 3n })
+    expect(onAgentInputReplyChanged).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a2' }), { rev: 15n, ackedClientSeq: 3n })
+    expect(onTerminalSignal).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 't2', isQuake: false }), { rev: 16n, ackedClientSeq: 3n })
+    expect(onEventMeta).toHaveBeenCalledTimes(16)
     stop()
+  })
+})
+
+describe('createWorkerMetaSyncRegistry', () => {
+  it('suppresses stale echo flicker during in-flight renames and requeues on workerBootId change', async () => {
+    const sent: Array<{ workerId: string, clientSeq: number, cmd: unknown }> = []
+    let releaseFirst!: () => void
+    let callIndex = 0
+    const registry = createWorkerMetaSyncRegistry({
+      send: async (workerId, entries) => {
+        for (const e of entries)
+          sent.push({ workerId, clientSeq: e.clientSeq, cmd: e.cmd })
+        callIndex++
+        if (callIndex === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve
+          })
+        }
+        return entries.map(() => ({ kind: 'committed' as const, value: 'New Title' }))
+      },
+    })
+
+    // Seed initial confirmed state + bootId.
+    registry.applyAuthoritative('w1', {
+      agentTitle: { agentId: 'a1', title: 'Old Title' },
+    }, 0n, { bootId: 'boot-1' })
+
+    // Queue optimistic rename (clientSeq 1).
+    const commitPromise = registry.engineFor('w1').commit({ kind: 'renameAgent', agentId: 'a1', title: 'New Title' })
+    expect(registry.speculativeAgentTitle('w1', 'a1')).toBe('New Title')
+
+    // Stale server frame with ackedClientSeq 0 still keeps optimistic title.
+    const specBeforeAck = registry.applyAuthoritative('w1', {
+      agentTitle: { agentId: 'a1', title: 'Old Title' },
+    }, 0n)
+    expect(specBeforeAck.agentTitles.a1).toBe('New Title')
+
+    // Worker restarts with a new bootId while command 1 is still unsettled -> re-queued with clientSeq 2.
+    registry.applyAuthoritative('w1', {
+      agentTitle: { agentId: 'a1', title: 'Old Title' },
+    }, 0n, { bootId: 'boot-2' })
+    expect(registry.speculativeAgentTitle('w1', 'a1')).toBe('New Title')
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]!.clientSeq).toBe(2)
+
+    // Confirmed echo with ackedClientSeq 2 settles the overlay.
+    const specAfterAck = registry.applyAuthoritative('w1', {
+      agentTitle: { agentId: 'a1', title: 'New Title' },
+    }, 2n)
+    expect(specAfterAck.agentTitles.a1).toBe('New Title')
+    expect(registry.engineFor('w1').pendingCount()).toBe(0)
+
+    releaseFirst()
+    await commitPromise
+    registry.resetAll()
   })
 })

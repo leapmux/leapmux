@@ -2,67 +2,94 @@ package semanticevents
 
 import leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 
-// AgentFact copies the agent fields used by control events. A request's
-// derived instance identity can be stored without its live claim or payload.
-func AgentFact(event *leapmuxv1.AgentEvent, instance func(string) []byte) *leapmuxv1.SemanticTabFact {
-	if event.GetReplay() != nil {
-		return nil
-	}
+// AgentActivityFact describes one agent activity state transition for the
+// semantic event journal.
+type AgentActivityFact struct {
+	State     leapmuxv1.AgentActivityState
+	ToolCalls *int32
+}
+
+// AgentStatusFact describes one agent lifecycle status transition for the
+// semantic event journal.
+type AgentStatusFact struct {
+	Status       leapmuxv1.AgentStatus
+	StartupError string
+}
+
+// AgentControlCancelFact describes one retired or answered control request
+// instance for the semantic event journal.
+type AgentControlCancelFact struct {
+	RequestID     string
+	ClaimToken    string
+	ResponseState leapmuxv1.ControlResponseState
+}
+
+// AgentFactInput carries one domain-level agent transition decoupled from
+// WatchEvents proto envelopes. Exactly one field should be populated.
+type AgentFactInput struct {
+	Activity        *AgentActivityFact
+	Status          *AgentStatusFact
+	TurnEnd         bool
+	ControlRequest  *leapmuxv1.AgentControlRequest
+	ControlCancel   *AgentControlCancelFact
+	Todos           *leapmuxv1.AgentTodoSnapshot
+	BackgroundTasks *leapmuxv1.AgentBackgroundTaskSnapshot
+}
+
+// AgentFact projects one domain-level agent input into a SemanticTabFact for
+// the event journal. A request's derived instance identity is stored without
+// its live claim token or raw payload.
+func AgentFact(input AgentFactInput, instance func(string) []byte) *leapmuxv1.SemanticTabFact {
 	fact := &leapmuxv1.SemanticTabFact{}
-	switch value := event.GetEvent().(type) {
-	case *leapmuxv1.AgentEvent_ActivityChanged:
-		activity := value.ActivityChanged
-		if activity.GetState() == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED {
+	switch {
+	case input.Activity != nil:
+		if input.Activity.State == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED {
 			return nil
 		}
-		record := &leapmuxv1.SemanticAgentActivity{State: activity.GetState()}
-		if activity.NumToolUses != nil {
-			calls := activity.GetNumToolUses()
+		record := &leapmuxv1.SemanticAgentActivity{State: input.Activity.State}
+		if input.Activity.ToolCalls != nil {
+			calls := *input.Activity.ToolCalls
 			record.ToolCalls = &calls
 		}
 		fact.Event = &leapmuxv1.SemanticTabFact_AgentActivity{AgentActivity: record}
-	case *leapmuxv1.AgentEvent_StatusChange:
-		status := value.StatusChange
-		if status.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
+	case input.Status != nil:
+		if input.Status.Status == leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
 			return nil
 		}
 		fact.Event = &leapmuxv1.SemanticTabFact_AgentStatus{AgentStatus: &leapmuxv1.SemanticAgentStatus{
-			Status: status.GetStatus(), StartupError: status.GetStartupError(),
+			Status:       input.Status.Status,
+			StartupError: input.Status.StartupError,
 		}}
-	case *leapmuxv1.AgentEvent_TurnEnd:
-		if value.TurnEnd == nil {
-			return nil
-		}
+	case input.TurnEnd:
 		fact.Event = &leapmuxv1.SemanticTabFact_AgentTurnEnd{AgentTurnEnd: &leapmuxv1.AgentTurnEnd{}}
-	case *leapmuxv1.AgentEvent_ControlRequest:
-		request := value.ControlRequest
+	case input.ControlRequest != nil:
+		request := input.ControlRequest
 		if instance == nil || request.GetClaimToken() == "" || request.GetRequestId() == "" ||
 			request.GetResponseState() != leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY {
 			return nil
 		}
 		fact.Event = &leapmuxv1.SemanticTabFact_AgentRequest{AgentRequest: &leapmuxv1.SemanticAgentRequest{
-			RequestId: request.GetRequestId(), RequestInstance: instance(request.GetClaimToken()),
-			PromptKind: PromptKind(request.GetPrompt()), Blocking: !request.GetNonBlocking(), Detail: PromptDetail(request.GetPrompt()),
+			RequestId:       request.GetRequestId(),
+			RequestInstance: instance(request.GetClaimToken()),
+			PromptKind:      PromptKind(request.GetPrompt()),
+			Blocking:        !request.GetNonBlocking(),
+			Detail:          PromptDetail(request.GetPrompt()),
 		}}
-	case *leapmuxv1.AgentEvent_ControlCancel:
-		ended := value.ControlCancel
-		if instance == nil || ended.GetClaimToken() == "" || ended.GetRequestId() == "" {
+	case input.ControlCancel != nil:
+		ended := input.ControlCancel
+		if instance == nil || ended.ClaimToken == "" || ended.RequestID == "" {
 			return nil
 		}
 		fact.Event = &leapmuxv1.SemanticTabFact_AgentRequestEnded{AgentRequestEnded: &leapmuxv1.SemanticAgentRequestEnded{
-			RequestId: ended.GetRequestId(), RequestInstance: instance(ended.GetClaimToken()), State: ended.GetResponseState(),
+			RequestId:       ended.RequestID,
+			RequestInstance: instance(ended.ClaimToken),
+			State:           ended.ResponseState,
 		}}
-	case *leapmuxv1.AgentEvent_TodosChanged:
-		if value.TodosChanged == nil {
-			return nil
-		}
-		fact.Event = &leapmuxv1.SemanticTabFact_AgentTodos{AgentTodos: SummarizeTodos(value.TodosChanged.GetTodos())}
-	case *leapmuxv1.AgentEvent_BackgroundTasksChanged:
-		if value.BackgroundTasksChanged == nil {
-			return nil
-		}
+	case input.Todos != nil:
+		fact.Event = &leapmuxv1.SemanticTabFact_AgentTodos{AgentTodos: SummarizeTodos(input.Todos.GetTodos())}
+	case input.BackgroundTasks != nil:
 		fact.Event = &leapmuxv1.SemanticTabFact_AgentBackgroundTasks{
-			AgentBackgroundTasks: SummarizeBackgroundTasks(value.BackgroundTasksChanged.GetTasks()),
+			AgentBackgroundTasks: SummarizeBackgroundTasks(input.BackgroundTasks.GetTasks()),
 		}
 	default:
 		return nil

@@ -1,6 +1,19 @@
 import type { DualPreference } from '~/context/PreferencesContext'
 import { vi } from 'vitest'
-import { SETTING_KEY_TERMINAL_FONT_SIZE, SETTING_TERMINAL_FONT_SIZE_DEFAULT } from '~/generated/contracts/user-settings'
+import {
+  SETTING_DIRECTORY_PICKER_SHOW_HIDDEN_DEFAULT,
+  SETTING_EXPAND_AGENT_THOUGHTS_DEFAULT,
+  SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
+  SETTING_KEY_EXPAND_AGENT_THOUGHTS,
+  SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
+  SETTING_KEY_SHOW_HIDDEN_MESSAGES,
+  SETTING_KEY_STEER_ON_SEND,
+  SETTING_KEY_TERMINAL_FONT_SIZE,
+  SETTING_SHOW_COMPOSER_STATUS_BAR_DEFAULT,
+  SETTING_SHOW_HIDDEN_MESSAGES_DEFAULT,
+  SETTING_STEER_ON_SEND_DEFAULT,
+  SETTING_TERMINAL_FONT_SIZE_DEFAULT,
+} from '~/generated/contracts/user-settings'
 
 /**
  * A dual-tier preference double: every writer is a spy, both readers
@@ -54,6 +67,11 @@ export function makeFakePrefs() {
       trayOnMinimize: fakeDual('tray_on_minimize', 'taskbar'),
       startOnLogin: fakeDual('start_on_login', false),
       startMinimized: fakeDual('start_minimized', 'window'),
+      expandAgentThoughts: fakeDual(SETTING_KEY_EXPAND_AGENT_THOUGHTS, SETTING_EXPAND_AGENT_THOUGHTS_DEFAULT),
+      showHiddenMessages: fakeDual(SETTING_KEY_SHOW_HIDDEN_MESSAGES, SETTING_SHOW_HIDDEN_MESSAGES_DEFAULT),
+      steerOnSend: fakeDual(SETTING_KEY_STEER_ON_SEND, SETTING_STEER_ON_SEND_DEFAULT),
+      showComposerStatusBar: fakeDual(SETTING_KEY_SHOW_COMPOSER_STATUS_BAR, SETTING_SHOW_COMPOSER_STATUS_BAR_DEFAULT),
+      directoryPickerShowHidden: fakeDual(SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN, SETTING_DIRECTORY_PICKER_SHOW_HIDDEN_DEFAULT),
     },
     accountCustomized: () => ({} as Record<string, boolean>),
     resetUserSetting: vi.fn(async () => {}),
