@@ -19,6 +19,7 @@ import (
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/browser/cdp"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
@@ -38,6 +39,8 @@ func TestMain(m *testing.M) {
 			os.Exit(runFakeBrowserProcess(os.Args[1:]))
 		}
 	}
+	// Parallel tests share the default HTTP client.
+	testutil.ProtectDefaultHTTPPool()
 	os.Exit(m.Run())
 }
 

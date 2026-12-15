@@ -503,8 +503,10 @@ func TestInspectTabsClose_CorruptRepoSurfacesErrorHint(t *testing.T) {
 	item := resp.GetItems()[0]
 	assert.False(t, item.GetShouldPrompt())
 	// The hint carries Git's own diagnostic, so a caller can tell a damaged
-	// checkout from a tab that has no checkout at all.
-	assert.Contains(t, item.GetErrorHint(), "fatal: gitfile does not point to a valid repository")
+	// checkout from a tab that has no checkout at all. The wording depends on the
+	// Git version: 2.53 prints the second form, and 2.56 prints the first.
+	assert.Regexp(t, `fatal: (gitfile does not point to a valid repository|not a git repository: /nonexistent/leapmux/gitdir)`,
+		item.GetErrorHint())
 	assert.Nil(t, item.GetGitState())
 	assert.Empty(t, resp.GetCheckouts())
 }

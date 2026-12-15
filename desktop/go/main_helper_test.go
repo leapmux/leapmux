@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,12 @@ func TestMain(m *testing.M) {
 		// main ends the process with its own exit code.
 		main()
 	}
+	// Parallel tests share the default HTTP client, and the Close of one
+	// httptest.Server can fail the request of another test. This module cannot
+	// import testutil.ProtectDefaultHTTPPool, which explains the failure, so it
+	// repeats the two statements.
+	shared := http.DefaultTransport.(*http.Transport)
+	shared.RegisterProtocol("http", shared.Clone())
 	os.Exit(m.Run())
 }
 
