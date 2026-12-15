@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2548,16 +2549,33 @@ func diffStatsForPath(ctx context.Context, dir string) (added, deleted, untracke
 	return added, deleted, untracked, hasChanges, nil
 }
 
+// parseNonNegativeInt32 parses a decimal line count into a non-negative int32,
+// clamping overflows to math.MaxInt32 and treating invalid or negative input as 0.
+func parseNonNegativeInt32(raw string) int32 {
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) && n > 0 {
+			return math.MaxInt32
+		}
+		return 0
+	}
+	if n <= 0 {
+		return 0
+	}
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(n)
+}
+
 // parseDiffShortstat extracts (added, deleted) line counts from
 // `git diff --shortstat` output. Empty or unparseable input yields (0,0).
 func parseDiffShortstat(out string) (added, deleted int32) {
 	if m := shortstatInsRe.FindStringSubmatch(out); m != nil {
-		n, _ := strconv.Atoi(m[1])
-		added = int32(n)
+		added = parseNonNegativeInt32(m[1])
 	}
 	if m := shortstatDelRe.FindStringSubmatch(out); m != nil {
-		n, _ := strconv.Atoi(m[1])
-		deleted = int32(n)
+		deleted = parseNonNegativeInt32(m[1])
 	}
 	return
 }
@@ -3214,10 +3232,8 @@ func applyNumstat(data []byte, fileMap map[string]*leapmuxv1.GitFileStatusEntry,
 			continue
 		}
 
-		added, _ := strconv.Atoi(tabs[0])
-		deleted, _ := strconv.Atoi(tabs[1])
-		addedVal := int32(added)
-		deletedVal := int32(deleted)
+		addedVal := parseNonNegativeInt32(tabs[0])
+		deletedVal := parseNonNegativeInt32(tabs[1])
 
 		filePath := tabs[2]
 		if filePath == "" {

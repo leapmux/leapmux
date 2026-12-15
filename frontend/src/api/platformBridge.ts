@@ -902,7 +902,13 @@ function loadTauriNotification() {
 
 /** A positive 32-bit notification id, which is the range that the plugin takes. */
 function randomNotificationId(): number {
-  return (crypto.getRandomValues(new Uint32Array(1))[0]! % 0x7FFFFFFF) + 1
+  const buf = new Uint32Array(1)
+  let id = 0
+  while (id === 0) {
+    crypto.getRandomValues(buf)
+    id = buf[0]! & 0x7FFFFFFF
+  }
+  return id
 }
 
 function newNotificationClickRouter() {

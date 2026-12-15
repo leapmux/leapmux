@@ -65,6 +65,9 @@ var unguardedOwnerFilterQueries = map[string]string{
 	"DeleteWorktreeTabsByTabID": "worktree_tabs.user_id is '' by design for AGENT/TERMINAL links; see the block comment above",
 	// Cleanup binds no caller ID. The owner comparison matches each stored link to its own liveness row.
 	"DeleteDeadWorktreeTabs": "This maintenance query binds a worktree ID. Its user_id comparison joins stored keys and accepts no caller ID.",
+	// Cross-user TTL sweeps bind only a cutoff timestamp. Their PostgreSQL CTE joins stored user_id keys and accepts no caller ID.
+	"DeleteExpiredCommandReceipts": "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
+	"PruneClientAcksBefore":        "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
 	// The per-user disconnect statements. Their user_id is not a CALLER id at
 	// all: it names WHOSE credentials to retire. The split from the whole-set
 	// cascade (RevokeAPITokensForOAuthClient, which carries no user_id and its

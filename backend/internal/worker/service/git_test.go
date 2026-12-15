@@ -6044,6 +6044,8 @@ func TestParseDiffShortstat(t *testing.T) {
 		{"deletions only", " 2 files changed, 4 deletions(-)", 0, 4},
 		{"single line", " 1 file changed, 1 insertion(+), 1 deletion(-)", 1, 1},
 		{"trailing newline", " 1 file changed, 5 insertions(+)\n", 5, 0},
+		// Counts exceeding int32 range clamp to math.MaxInt32 instead of wrapping.
+		{"int32 overflow clamps", " 1 file changed, 2147483648 insertions(+), 999999999999999999999 deletions(-)", math.MaxInt32, math.MaxInt32},
 		// Garbage input shouldn't crash; counts stay zero.
 		{"garbage", "fatal: ambiguous argument 'HEAD'", 0, 0},
 	}
@@ -6054,6 +6056,20 @@ func TestParseDiffShortstat(t *testing.T) {
 			assert.Equal(t, c.deleted, deleted)
 		})
 	}
+}
+
+func TestParseNonNegativeInt32(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, int32(0), parseNonNegativeInt32(""))
+	assert.Equal(t, int32(0), parseNonNegativeInt32("-"))
+	assert.Equal(t, int32(0), parseNonNegativeInt32("-42"))
+	assert.Equal(t, int32(0), parseNonNegativeInt32("-999999999999999999999"))
+	assert.Equal(t, int32(0), parseNonNegativeInt32("0"))
+	assert.Equal(t, int32(123), parseNonNegativeInt32("123"))
+	assert.Equal(t, int32(math.MaxInt32), parseNonNegativeInt32("2147483647"))
+	assert.Equal(t, int32(math.MaxInt32), parseNonNegativeInt32("2147483648"))
+	assert.Equal(t, int32(math.MaxInt32), parseNonNegativeInt32("999999999999999999999"))
 }
 
 // truncateGitHint renders the appended-detail suffix for a degraded-close

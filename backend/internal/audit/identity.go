@@ -92,8 +92,8 @@ var identityComparisonSites = map[string]string{
 
 	// Layout snapshot, command execution, and Worker tab publication/close
 	// operations refuse zero and foreign owners on every workspace ownership check.
-	"internal/hub/layout.BuildSnapshotFromTx":                        "TestEngine_SecurityChecks",
-	"internal/hub/layout.(*batchExecContext).lockWorkspacesSorted":   "TestEngine_SecurityChecks",
+	"internal/hub/layout.BuildSnapshotWithPreloaded":                 "TestEngine_SecurityChecks",
+	"internal/hub/layout.(*batchExecContext).lockAndCacheWorkspace":  "TestEngine_SecurityChecks",
 	"internal/hub/layout.(*batchExecContext).checkWorkspaceWritable": "TestEngine_SecurityChecks",
 	"internal/hub/layout.(*Engine).PublishTab":                       "TestEngine_PublicationAndInventory",
 	"internal/hub/layout.(*Engine).CancelTabPublication":             "TestEngine_PublicationAndInventory",

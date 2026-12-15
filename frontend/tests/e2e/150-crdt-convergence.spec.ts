@@ -4,11 +4,13 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { settleFrames } from './helpers/frames'
 import { withExtraClients } from './helpers/multiClient'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
+import { tabIdSelector } from './helpers/tabSelectors'
 import {
   assistantBubbles,
   boxOf,
@@ -317,9 +319,9 @@ test.describe('layout convergence', () => {
       await expect(tiles(pageB).nth(0)).toHaveAttribute('data-tile-id', leftTileId!)
       await expect(tiles(pageB).nth(1)).toHaveAttribute('data-tile-id', rightTileId!)
 
-      const tileById = (page: Page, id: string) => page.locator(`[data-testid="tile"][data-tile-id="${id}"]`)
+      const tileById = (page: Page, id: string) => page.locator(`[data-testid="tile"][data-tile-id="${cssAttributeValue(id)}"]`)
       const tabListForTile = (page: Page, id: string) =>
-        page.locator(`[data-tab-bar-tile-id="${id}"] [data-testid="tab-list"]`)
+        page.locator(`[data-tab-bar-tile-id="${cssAttributeValue(id)}"] [data-testid="tab-list"]`)
 
       // Interleaved tab moves: client A drags beta to the right tile, then client B drags gamma there too.
       await mouseDragOnto(pageA, {
@@ -330,8 +332,8 @@ test.describe('layout convergence', () => {
           draggingClass: /tabDragging/,
         },
       })
-      await expect(tileById(pageA, rightTileId!).locator(`[data-tab-id="${beta.id}"]`)).toBeVisible()
-      await expect(tileById(pageB, rightTileId!).locator(`[data-tab-id="${beta.id}"]`)).toBeVisible()
+      await expect(tileById(pageA, rightTileId!).locator(tabIdSelector(beta.id))).toBeVisible()
+      await expect(tileById(pageB, rightTileId!).locator(tabIdSelector(beta.id))).toBeVisible()
 
       await mouseDragOnto(pageB, {
         from: await boxCenter(tabById(pageB, gamma.id).getByRole('tab')),
@@ -341,8 +343,8 @@ test.describe('layout convergence', () => {
           draggingClass: /tabDragging/,
         },
       })
-      await expect(tileById(pageB, rightTileId!).locator(`[data-tab-id="${gamma.id}"]`)).toBeVisible()
-      await expect(tileById(pageA, rightTileId!).locator(`[data-tab-id="${gamma.id}"]`)).toBeVisible()
+      await expect(tileById(pageB, rightTileId!).locator(tabIdSelector(gamma.id))).toBeVisible()
+      await expect(tileById(pageA, rightTileId!).locator(tabIdSelector(gamma.id))).toBeVisible()
 
       // Client B pops gamma out into a floating window while beta remains in the right tile.
       await tabById(pageB, gamma.id).click()
@@ -352,8 +354,8 @@ test.describe('layout convergence', () => {
       const winB = pageB.getByTestId('floating-window')
       await expect(winB).toHaveCount(1)
       await expect(winA).toHaveCount(1)
-      await expect(winA.locator(`[data-tab-id="${gamma.id}"]`)).toBeVisible()
-      await expect(winB.locator(`[data-tab-id="${gamma.id}"]`)).toBeVisible()
+      await expect(winA.locator(tabIdSelector(gamma.id))).toBeVisible()
+      await expect(winB.locator(tabIdSelector(gamma.id))).toBeVisible()
 
       const initialWin = await readFloatingWindowState(winA)
       expect(initialWin.id).toBeTruthy()
@@ -383,12 +385,12 @@ test.describe('layout convergence', () => {
         pageB.reload(),
       ])
       for (const page of [pageA, pageB]) {
-        await expect(tileById(page, leftTileId!).locator(`[data-tab-id="${alpha.id}"]`)).toBeVisible()
-        await expect(tileById(page, rightTileId!).locator(`[data-tab-id="${beta.id}"]`)).toBeVisible()
+        await expect(tileById(page, leftTileId!).locator(tabIdSelector(alpha.id))).toBeVisible()
+        await expect(tileById(page, rightTileId!).locator(tabIdSelector(beta.id))).toBeVisible()
         const win = page.getByTestId('floating-window')
         await expect(win).toHaveCount(1)
         await expect(win).toHaveAttribute('data-window-id', initialWin.id)
-        await expect(win.locator(`[data-tab-id="${gamma.id}"]`)).toBeVisible()
+        await expect(win.locator(tabIdSelector(gamma.id))).toBeVisible()
         await expect.poll(async () => (await readFloatingWindowState(win)).left).toBeCloseTo(movedWin.left, 1)
         await expect.poll(async () => (await readFloatingWindowState(win)).top).toBeCloseTo(movedWin.top, 1)
         await expect.poll(async () => (await readFloatingWindowState(win)).opacity).toBeCloseTo(0.85, 2)

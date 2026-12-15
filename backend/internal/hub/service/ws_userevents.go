@@ -243,7 +243,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		evictOnce.Do(func() {
 			started = true
 			slog.Warn("userevents: subscriber reclaimed to free shared queue memory",
-				"user_id", user.ID, "client_id", presenceID, "error", err)
+				"user_id", user.ID, "error", err)
 			metrics.CountSendqGiveUp(metrics.PoolUserEvents, sendq.GiveUpPoolPressure.Label())
 			conn.cancel()
 		})
@@ -256,7 +256,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		countConnectWithoutBootstrap()
 		slog.Warn("userevents: too many bootstrap frames already being built, asking the client to retry",
-			"user_id", user.ID, "client_id", presenceID, "concurrent_builds", cap(h.bootstrapGate))
+			"user_id", user.ID, "concurrent_builds", cap(h.bootstrapGate))
 		conn.closeWith(websocket.StatusTryAgainLater, "temporarily unavailable, retry")
 		return
 	}
@@ -268,6 +268,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	bootstrapProto, err := h.buildSyncBootstrap(conn.ctx, user, presenceID, req)
 	elapsed := time.Since(subscribeStart)
 	if err != nil {
+		endBuild()
 		metrics.UserEventsSubscribeTotal.WithLabelValues("initial", "error").Inc()
 		metrics.UserEventsSubscribeDuration.WithLabelValues("initial").Observe(elapsed.Seconds())
 		if connect.CodeOf(err) == connect.CodePermissionDenied {
@@ -285,7 +286,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if bootstrapEvt.WireSize() > contracts.MaxMessageSize {
 		endBuild()
 		slog.Error("userevents: opening snapshot exceeds max message size",
-			"user_id", user.ID, "client_id", presenceID, "wire_bytes", bootstrapEvt.WireSize())
+			"user_id", user.ID, "wire_bytes", bootstrapEvt.WireSize())
 		conn.closeWith(websocket.StatusPolicyViolation, contracts.CloseReasonSnapshotTooLarge)
 		return
 	}
@@ -297,7 +298,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case bootstrapUnfittable:
 		slog.Error("userevents: opening snapshot exceeds the entire user-events queue budget; raise userevents_queue_memory_budget",
-			"user_id", user.ID, "client_id", presenceID,
+			"user_id", user.ID,
 			"frame_charged_bytes", bootstrapEvt.Size(),
 			"frame_wire_bytes", bootstrapEvt.WireSize(),
 			"pool_capacity", h.queuePool.Capacity())
@@ -305,7 +306,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case bootstrapPoolFull:
 		slog.Warn("userevents: shared queue memory is full, asking client to retry",
-			"user_id", user.ID, "client_id", presenceID,
+			"user_id", user.ID,
 			"frame_charged_bytes", bootstrapEvt.Size(),
 			"pool_used", h.queuePool.Used(), "pool_capacity", h.queuePool.Capacity())
 		conn.closeWith(websocket.StatusTryAgainLater, "temporarily unavailable, retry")
@@ -365,7 +366,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if syncCh != nil {
-		conn.startStateSyncPump(h, user, presenceID, req, syncCh, queue, layoutJournalWake)
+		conn.startStateSyncPump(h, user, req, syncCh, queue, layoutJournalWake)
 	}
 
 	for {
@@ -481,14 +482,13 @@ func (c *userEventsConn) startSyncLoop(
 func (c *userEventsConn) startStateSyncPump(
 	h *UserEventsHandler,
 	user *auth.UserInfo,
-	presenceID string,
 	req userEventsRequest,
 	syncCh <-chan syncbus.Notification,
 	queue *subscriberQueue,
 	layoutJournalWake chan<- struct{},
 ) {
 	c.startSyncLoop(user.ID, syncCh, layoutJournalWake, func(note syncbus.Notification) error {
-		return h.handleSyncNotification(c, user, presenceID, req, note, queue)
+		return h.handleSyncNotification(c, user, req, note, queue)
 	})
 }
 
@@ -828,14 +828,13 @@ func (h *UserEventsHandler) buildSyncBootstrap(ctx context.Context, user *auth.U
 func (h *UserEventsHandler) enqueueUserEvent(
 	conn *userEventsConn,
 	user *auth.UserInfo,
-	presenceID string,
 	queue *subscriberQueue,
 	evt *leapmuxv1.WatchUserEvent,
 ) error {
 	m := newMarshaledUserEvent(evt)
 	if m.WireSize() > contracts.MaxMessageSize {
 		slog.Error("userevents: live delta exceeds max message size",
-			"user_id", user.ID, "client_id", presenceID, "wire_bytes", m.WireSize())
+			"user_id", user.ID, "wire_bytes", m.WireSize())
 		conn.cancel()
 		return errors.New("live delta exceeds max message size")
 	}
@@ -843,7 +842,7 @@ func (h *UserEventsHandler) enqueueUserEvent(
 	var refusal queueRefusal
 	if errors.As(err, &refusal) {
 		slog.Warn("userevents: subscriber buffer full, dropping connection",
-			"user_id", user.ID, "client_id", presenceID, "bound", refusal.bound)
+			"user_id", user.ID, "bound", refusal.bound)
 		conn.cancel()
 		return err
 	}
@@ -853,7 +852,6 @@ func (h *UserEventsHandler) enqueueUserEvent(
 func (h *UserEventsHandler) handleSyncNotification(
 	conn *userEventsConn,
 	user *auth.UserInfo,
-	presenceID string,
 	req userEventsRequest,
 	note syncbus.Notification,
 	queue *subscriberQueue,
@@ -954,7 +952,7 @@ func (h *UserEventsHandler) handleSyncNotification(
 		}
 
 		if populated {
-			if err := h.enqueueUserEvent(conn, user, presenceID, queue, &leapmuxv1.WatchUserEvent{
+			if err := h.enqueueUserEvent(conn, user, queue, &leapmuxv1.WatchUserEvent{
 				Event: &leapmuxv1.WatchUserEvent_Delta{
 					Delta: &delta,
 				},
@@ -975,7 +973,7 @@ func (h *UserEventsHandler) handleSyncNotification(
 		slices.Sort(wsIDs)
 		for _, wsID := range wsIDs {
 			upd := note.PresenceUpdates[wsID]
-			if err := h.enqueueUserEvent(conn, user, presenceID, queue, &leapmuxv1.WatchUserEvent{
+			if err := h.enqueueUserEvent(conn, user, queue, &leapmuxv1.WatchUserEvent{
 				Event: &leapmuxv1.WatchUserEvent_Presence{
 					Presence: &leapmuxv1.PresenceUpdate{
 						WorkspaceId:    upd.WorkspaceID,
@@ -1021,7 +1019,7 @@ func (h *UserEventsHandler) handleSyncNotification(
 			if note.AccountDomains&chk.bit == 0 || !chk.allowed {
 				continue
 			}
-			if err := h.enqueueUserEvent(conn, user, presenceID, queue, &leapmuxv1.WatchUserEvent{
+			if err := h.enqueueUserEvent(conn, user, queue, &leapmuxv1.WatchUserEvent{
 				Event: &leapmuxv1.WatchUserEvent_AccountStateChanged{
 					AccountStateChanged: &leapmuxv1.AccountStateChanged{
 						Domain: chk.domain,

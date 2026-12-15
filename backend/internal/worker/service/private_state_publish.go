@@ -529,6 +529,9 @@ func (svc *Service) publishAgentState(ctx context.Context, agentID, clientID str
 		return
 	}
 	level := svc.agentStateLevel(ctx, &row, nil, nil, nil)
+	if svc.shuttingDown.Load() && level.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE {
+		return
+	}
 	svc.PrivateEvents.PublishAgentState(owner, level, clientID, clientSeq)
 	if level.GitToplevel == "" && row.WorkingDir != "" && svc.GitRepos != nil {
 		svc.GitRepos.TriggerColdDir(row.WorkingDir)

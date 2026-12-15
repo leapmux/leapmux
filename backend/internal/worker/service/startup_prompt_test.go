@@ -979,6 +979,25 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 		}
 	})
 
+	t.Run("publishAgentState suppresses INACTIVE once shuttingDown is latched", func(t *testing.T) {
+		t.Parallel()
+
+		svc, _, _ := setupTestService(t)
+		agentID := "publish-inactive-shutdown"
+		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+			ID:            agentID,
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		}))
+
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+		svc.shuttingDown.Store(true)
+		svc.publishAgentState(t.Context(), agentID, "", 0)
+
+		assert.Empty(t, agentStatesLive(rec, agentID),
+			"publishAgentState must suppress INACTIVE once Worker shutdown has started")
+	})
+
 	t.Run("relaunchForStartupSettingsChange overwrites retired confirmer when hold.handle is nil", func(t *testing.T) {
 		t.Parallel()
 

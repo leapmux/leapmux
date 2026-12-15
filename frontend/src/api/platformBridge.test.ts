@@ -4032,4 +4032,27 @@ describe('platformBridge showNotification', () => {
     click('dismiss', shown[0]!.options.id)
     expect(open).not.toHaveBeenCalled()
   })
+
+  it('retries zero-masked random values and emits a positive 32-bit notification id', async () => {
+    const draws = [0, 0x80000000, 0x8000002A]
+    let index = 0
+    const spy = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((arr) => {
+      const view = arr as Uint32Array
+      view[0] = draws[index++] ?? 1
+      return arr
+    })
+    try {
+      await platformBridge.showNotification({
+        title: 'Done',
+        body: '',
+        open: vi.fn(),
+      })
+      expect(shown).toHaveLength(1)
+      expect(shown[0]!.options.id).toBe(0x2A)
+      expect(index).toBe(3)
+    }
+    finally {
+      spy.mockRestore()
+    }
+  })
 })

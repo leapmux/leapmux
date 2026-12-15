@@ -2194,8 +2194,8 @@ describe('useWorkerSection', () => {
           }),
         )
         expect(mockUpdateSshHost).not.toHaveBeenCalled()
-        expect(mockApplyRenamed).toHaveBeenCalledWith('w-ssh-fail', 'New GPU')
-        expect(mockRemoveName).toHaveBeenCalledExactlyOnceWith('w-ssh-fail')
+        expect(mockApplyRenamed).not.toHaveBeenCalled()
+        expect(mockRemoveName).not.toHaveBeenCalled()
         expect(mockShowWarnToast).toHaveBeenCalledOnce()
         dispose()
       })

@@ -3323,12 +3323,50 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
             workerId: 'w-1',
           })
           const viewer = view.getArtifactTab('stale-viewer')!
-          const submit = vi.fn(async () => ({ kind: 'unknown' as const, idempotencyKey: 'stale' }))
+          const submit = vi.fn(async () => ({
+            kind: 'rejected' as const,
+            reason: create(LayoutCommandRejectedSchema, {
+              reason: LayoutCommandRejectionReason.NOT_FOUND,
+              message: 'tab not found',
+            }),
+          }))
           harness.onCommit = submit
 
           await expect(ops.handleTabClose(viewer)).resolves.toBe(true)
           expect(submit).toHaveBeenCalledOnce()
           expect(exactClose).toHaveBeenCalledExactlyOnceWith({ workerId: 'w-1', tabId: viewer.id })
+          expect(mockCloseTab).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+        }
+      })
+    }
+    finally {
+      exactClose.mockRestore()
+    }
+  })
+
+  it('does not fall back to exact artifact close on an unknown transport failure', async () => {
+    const exactClose = vi.spyOn(layoutClient, 'closeArtifactViewer').mockResolvedValue(create(CloseArtifactViewerResponseSchema))
+    try {
+      await createRoot(async (dispose) => {
+        try {
+          const { mainTileId, ops, view, harness } = setupWithFloatingWindow()
+          addTestTab({
+            type: TabType.ARTIFACT,
+            id: 'unknown-viewer',
+            tileId: mainTileId,
+            position: 'a',
+            workerId: 'w-1',
+          })
+          const viewer = view.getArtifactTab('unknown-viewer')!
+          const submit = vi.fn(async () => ({ kind: 'unknown' as const, idempotencyKey: 'net-err' }))
+          harness.onCommit = submit
+
+          await expect(ops.handleTabClose(viewer)).resolves.toBe(false)
+          expect(submit).toHaveBeenCalledOnce()
+          expect(exactClose).not.toHaveBeenCalled()
           expect(mockCloseTab).not.toHaveBeenCalled()
         }
         finally {

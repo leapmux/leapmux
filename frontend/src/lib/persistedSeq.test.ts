@@ -31,6 +31,11 @@ function installCryptoMock(): void {
   })
 }
 
+/** Extract the low bits below a power-of-two stride without using `%` or 32-bit bitwise truncation. */
+function lowBits(value: number, stride: number): number {
+  return value - Math.floor(value / stride) * stride
+}
+
 describe('createPersistedSeq', () => {
   afterEach(() => {
     if (cryptoSpy) {
@@ -60,9 +65,8 @@ describe('createPersistedSeq', () => {
     // Stride is exactly one power of two (the low-bits width).
     expect(stride & (stride - 1)).toBe(0)
     expect(stride).toBeGreaterThan(1)
-    // Same low bits across consecutive allocations within one allocator. Modulo,
-    // not &, because the id exceeds 32 bits and JS bitwise ops truncate.
-    expect(first % stride).toBe(second % stride)
+    // Same low bits across consecutive allocations within one allocator.
+    expect(lowBits(first, stride)).toBe(lowBits(second, stride))
   })
 
   // The counter continues from EXACTLY the persisted mark (then +1), not "some
@@ -138,7 +142,7 @@ describe('createPersistedSeq', () => {
     const a2 = nextA()
     const realStride = a2 - a
     expect(realStride).toBeGreaterThan(1)
-    expect(a % realStride).not.toBe(b % realStride)
+    expect(lowBits(a, realStride)).not.toBe(lowBits(b, realStride))
   })
 
   // Reload monotonicity: a fresh allocator (simulating a webview reload) reads

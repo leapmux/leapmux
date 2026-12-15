@@ -351,8 +351,8 @@ func TestCategoriesAreKnown(t *testing.T) {
 		"rate-limits": true, "limits": true, "advanced": true, "apps": true,
 		"network": true,
 		// user scope
-		"appearance": true, "notifications": true, "shortcuts": true,
-		"desktop": true, "terminal": true,
+		"appearance": true, "notifications": true, "chat": true,
+		"files": true, "shortcuts": true, "desktop": true, "terminal": true,
 	}
 	for _, desc := range allDescriptors(t) {
 		require.True(t, known[desc.UI().Category],

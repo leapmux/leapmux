@@ -778,11 +778,11 @@ export const PreferencesProvider: ParentComponent = (props) => {
     classifyError: classifySyncRpcError,
     applyCommittedValue: (prev, cmd, value) => {
       if (value === undefined)
-        return prev
+        return reducePrefsState(prev, cmd)
       lastRawValues.set(cmd.key, { effectiveJson: value.effectiveJson, customized: value.customized })
       const parsed = parseAccountValue(cmd.key, value)
       if (parsed === undefined)
-        return prev
+        return reducePrefsState(prev, cmd)
       const next = new Map(prev)
       next.set(cmd.key, parsed)
       return next
