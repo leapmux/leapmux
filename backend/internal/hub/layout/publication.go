@@ -183,6 +183,11 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			}
 		}
 
+		pres, err := extractCreationPresentation(captured.GetCreation().GetPresentation())
+		if err != nil {
+			return rejectAndStore(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, err.Error())
+		}
+
 		resolved, err := resolveCreationPlacement(ctx, tx, owner, ws, placement)
 		if err != nil {
 			return rejectAndStore(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, err.Error())
@@ -201,21 +206,21 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			}
 		}
 
-		dm, fvm, fdb := extractCreationPresentation(captured.GetCreation().GetPresentation())
 		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID:       owner,
-			TabID:        tabID,
-			WorkspaceID:  ws.ID,
-			TileID:       resolved.tileID,
-			TabType:      captured.GetTabType(),
-			WorkerID:     workerID,
-			Position:     resolved.position,
-			ParentTabID:  parentID,
-			ParentRev:    0,
-			UpdatedRev:   newRev,
-			DisplayMode:  dm,
-			FileViewMode: fvm,
-			FileDiffBase: fdb,
+			UserID:           owner,
+			TabID:            tabID,
+			WorkspaceID:      ws.ID,
+			TileID:           resolved.tileID,
+			TabType:          captured.GetTabType(),
+			WorkerID:         workerID,
+			Position:         resolved.position,
+			ParentTabID:      parentID,
+			ParentRev:        0,
+			UpdatedRev:       newRev,
+			DisplayMode:      pres.displayMode,
+			FileViewMode:     pres.fileViewMode,
+			FileDiffBase:     pres.fileDiffBase,
+			ArtifactViewMode: pres.artifactViewMode,
 		}); err != nil {
 			return err
 		}
@@ -309,26 +314,55 @@ func (e *Engine) canPublishChild(ctx context.Context, tx store.Store, owner user
 	return e.authChecker.CanUseWorker(ctx, tx, parent.WorkerID, owner.String())
 }
 
-func extractCreationPresentation(pres *leapmuxv1.TabPresentation) (*leapmuxv1.TabDisplayMode, *leapmuxv1.TabFileViewMode, *string) {
+type creationPresentation struct {
+	displayMode      *leapmuxv1.TabDisplayMode
+	fileViewMode     *leapmuxv1.TabFileViewMode
+	fileDiffBase     *string
+	artifactViewMode *leapmuxv1.TabArtifactViewMode
+}
+
+func extractCreationPresentation(pres *leapmuxv1.TabPresentation) (creationPresentation, error) {
 	if pres == nil {
-		return nil, nil, nil
+		return creationPresentation{}, nil
 	}
-	var dm *leapmuxv1.TabDisplayMode
-	if pres.DisplayMode != nil && *pres.DisplayMode != leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED {
+	var out creationPresentation
+	if pres.DisplayMode != nil {
 		v := *pres.DisplayMode
-		dm = &v
+		if v != leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED {
+			if v < leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_RENDER || v > leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SPLIT {
+				return creationPresentation{}, errors.New("invalid display_mode")
+			}
+			out.displayMode = &v
+		}
 	}
-	var fvm *leapmuxv1.TabFileViewMode
-	if pres.FileViewMode != nil && *pres.FileViewMode != leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED {
+	if pres.FileViewMode != nil {
 		v := *pres.FileViewMode
-		fvm = &v
+		if v != leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED {
+			if v < leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_WORKING || v > leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF {
+				return creationPresentation{}, errors.New("invalid file_view_mode")
+			}
+			out.fileViewMode = &v
+		}
 	}
-	var fdb *string
-	if pres.FileDiffBase != nil && *pres.FileDiffBase != "" {
+	if pres.ArtifactViewMode != nil {
+		v := *pres.ArtifactViewMode
+		if v != leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_UNSPECIFIED {
+			if v < leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_PREVIEW || v > leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_COMPARE {
+				return creationPresentation{}, errors.New("invalid artifact_view_mode")
+			}
+			out.artifactViewMode = &v
+		}
+	}
+	if pres.FileDiffBase != nil {
 		v := *pres.FileDiffBase
-		fdb = &v
+		if strings.ContainsRune(v, '\x00') {
+			return creationPresentation{}, errors.New("invalid file_diff_base")
+		}
+		if v != "" {
+			out.fileDiffBase = &v
+		}
 	}
-	return dm, fvm, fdb
+	return out, nil
 }
 
 type siblingPositionUpdate struct {

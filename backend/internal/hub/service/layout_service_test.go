@@ -150,7 +150,7 @@ func TestLayoutService_SnapshotACLAndCloseArtifactViewer(t *testing.T) {
 	})
 	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 
-	// Direct owner session closes and revokes the artifact viewer.
+	// Direct owner session closes and revokes the artifact viewer and removes its layout_tabs row.
 	_, err = env.svc.CloseArtifactViewer(ctx, &leapmuxv1.CloseArtifactViewerRequest{
 		WorkerId: env.worker1, TabId: artID,
 	})
@@ -158,6 +158,64 @@ func TestLayoutService_SnapshotACLAndCloseArtifactViewer(t *testing.T) {
 	viewer, err := env.st.ArtifactViewerLifetimes().Get(t.Context(), env.owner, artID)
 	require.NoError(t, err)
 	assert.True(t, viewer.Revoked)
+	_, err = env.st.Layout().GetTab(t.Context(), env.owner, artID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	// Retire a second Worker hosting an artifact viewer: delegation bearer and
+	// missing artifact:write must STILL be refused unconditionally even when
+	// the Worker is retired, while a direct owner token revokes the lifetime
+	// and deletes the layout_tabs row.
+	worker2 := storetest.SeedWorker(t, env.st, env.owner.String())
+	artRetiredID := id.Generate()
+	require.NoError(t, env.st.RunInTransaction(t.Context(), func(tx store.Store) error {
+		if err := tx.Layout().UpsertTab(t.Context(), store.UpsertLayoutTabParams{
+			UserID: env.owner, TabID: artRetiredID, WorkspaceID: env.ws1, TileID: env.ws1Root,
+			TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, WorkerID: worker2.ID, Position: "b", UpdatedRev: 2,
+		}); err != nil {
+			return err
+		}
+		return tx.ArtifactViewerLifetimes().Create(t.Context(), env.owner, store.ArtifactViewerLifetime{
+			TabID: artRetiredID, WorkerID: worker2.ID, WorkspaceID: env.ws1,
+		})
+	}))
+	deregistered, err := env.st.Workers().ForceDeregister(t.Context(), worker2.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deregistered)
+	_, err = env.st.Workers().GetByID(t.Context(), worker2.ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	_, err = env.svc.CloseArtifactViewer(delegationCtx, &leapmuxv1.CloseArtifactViewerRequest{
+		WorkerId: worker2.ID, TabId: artRetiredID,
+	})
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	_, err = env.svc.CloseArtifactViewer(noArtifactScopeCtx, &leapmuxv1.CloseArtifactViewerRequest{
+		WorkerId: worker2.ID, TabId: artRetiredID,
+	})
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	// Refused calls must leave the lifetime unrevoked and the tab row intact.
+	retiredViewer, err := env.st.ArtifactViewerLifetimes().Get(t.Context(), env.owner, artRetiredID)
+	require.NoError(t, err)
+	assert.False(t, retiredViewer.Revoked)
+	_, err = env.st.Layout().GetTab(t.Context(), env.owner, artRetiredID)
+	require.NoError(t, err)
+
+	// Direct owner API token with artifact:write + workspace:write succeeds on the retired Worker.
+	directOwnerTokenCtx := auth.WithUser(t.Context(), &auth.UserInfo{
+		ID:         env.owner,
+		Credential: auth.APICredential("tok-owner-art"),
+		Scopes:     authscope.MustNew(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE, leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE).Close(),
+	})
+	_, err = env.svc.CloseArtifactViewer(directOwnerTokenCtx, &leapmuxv1.CloseArtifactViewerRequest{
+		WorkerId: worker2.ID, TabId: artRetiredID,
+	})
+	require.NoError(t, err)
+	retiredViewer, err = env.st.ArtifactViewerLifetimes().Get(t.Context(), env.owner, artRetiredID)
+	require.NoError(t, err)
+	assert.True(t, retiredViewer.Revoked)
+	_, err = env.st.Layout().GetTab(t.Context(), env.owner, artRetiredID)
+	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
 func TestLayoutService_ExecuteAndPresence(t *testing.T) {

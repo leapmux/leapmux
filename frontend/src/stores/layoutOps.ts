@@ -18,7 +18,8 @@ import { buildCloseTileCommand, buildReplaceGridWithLeafCommand } from './tileOp
 
 /**
  * Move local draft tabs in the same reactive update as the speculative layout.
- * Restores previous draft tile bindings if the Hub rejects the command.
+ * Restores previous draft tile bindings if the command does not commit
+ * (`rejected`, `unknown`, or thrown error).
  */
 export function submitLayout(
   bridge: LayoutBridge,
@@ -35,7 +36,7 @@ export function submitLayout(
     const restore = () => batch(() => undo.toReversed().forEach(revert => revert()))
     try {
       void bridge.commit(cmd, { reportRejection: true }).then((outcome) => {
-        if (outcome.kind === 'rejected')
+        if (outcome.kind !== 'committed')
           restore()
       }, restore)
     }

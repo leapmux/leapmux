@@ -38,8 +38,8 @@ func (s *Suite) testUserSync(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, uint64(2), got)
 
-		if s.ConcurrentWriteTransactions {
-			const workers = 6
+		const workers = 6
+		runConcurrentBumps := func(label string, startRev uint64, bump func() (uint64, error)) {
 			var wg sync.WaitGroup
 			errs := make(chan error, workers)
 			revs := make(chan uint64, workers)
@@ -47,12 +47,7 @@ func (s *Suite) testUserSync(t *testing.T) {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					var r uint64
-					err := st.RunInTransaction(ctx, func(tx store.Store) error {
-						var txErr error
-						r, txErr = tx.UserSync().EnsureAndBumpRev(ctx, uid)
-						return txErr
-					})
+					r, err := bump()
 					if err != nil {
 						errs <- err
 						return
@@ -64,17 +59,37 @@ func (s *Suite) testUserSync(t *testing.T) {
 			close(errs)
 			close(revs)
 			for err := range errs {
-				require.NoError(t, err)
+				require.NoError(t, err, label)
 			}
 			seen := map[uint64]bool{}
 			for r := range revs {
-				assert.False(t, seen[r], "duplicate rev %d under concurrent bumps", r)
+				assert.False(t, seen[r], "duplicate rev %d under %s", r, label)
+				assert.Greater(t, r, startRev, "%s returned rev %d <= start %d", label, r, startRev)
+				assert.LessOrEqual(t, r, startRev+workers, "%s returned rev %d > expected max %d", label, r, startRev+workers)
 				seen[r] = true
 			}
-			assert.Len(t, seen, workers)
+			assert.Len(t, seen, workers, label)
 			finalRev, err := st.UserSync().GetRev(ctx, uid)
 			require.NoError(t, err)
-			assert.Equal(t, uint64(2+workers), finalRev)
+			assert.Equal(t, startRev+workers, finalRev, label)
+		}
+
+		nextRev := uint64(2)
+		runConcurrentBumps("concurrent non-transactional bumps", nextRev, func() (uint64, error) {
+			return st.UserSync().EnsureAndBumpRev(ctx, uid)
+		})
+		nextRev += workers
+
+		if s.ConcurrentWriteTransactions {
+			runConcurrentBumps("concurrent transactional bumps", nextRev, func() (uint64, error) {
+				var r uint64
+				err := st.RunInTransaction(ctx, func(tx store.Store) error {
+					var txErr error
+					r, txErr = tx.UserSync().EnsureAndBumpRev(ctx, uid)
+					return txErr
+				})
+				return r, err
+			})
 		}
 	})
 

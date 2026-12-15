@@ -1,25 +1,32 @@
 /// <reference types="vitest/globals" />
+import type { Section, SectionItem } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { create } from '@bufbuild/protobuf'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { createRoot, createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { SectionSchema, SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { ChannelError } from '~/lib/channelError'
+import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { createSectionStore } from '~/stores/section.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
+import { useSectionOperations } from './useSectionOperations'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
 
 const mockListWorkspaces = vi.fn()
 const mockListSections = vi.fn()
+const mockCreateSection = vi.fn()
+const mockMoveSection = vi.fn()
 vi.mock('~/api/clients', () => ({
   workspaceClient: {
     listWorkspaces: (...args: unknown[]) => mockListWorkspaces(...args),
   },
   sectionClient: {
     listSections: (...args: unknown[]) => mockListSections(...args),
-    moveSection: vi.fn(),
+    createSection: (...args: unknown[]) => mockCreateSection(...args),
+    moveSection: (...args: unknown[]) => mockMoveSection(...args),
   },
 }))
 
@@ -86,6 +93,8 @@ describe('useWorkspaceLoader', () => {
     vi.clearAllMocks()
     mockListWorkspaces.mockResolvedValue({ workspaces: [] })
     mockListSections.mockResolvedValue({ sections: [], items: [] })
+    mockCreateSection.mockResolvedValue({})
+    mockMoveSection.mockResolvedValue({})
   })
 
   // A failed load used to write `workspaceStore.state.error` and stop -- state
@@ -425,5 +434,112 @@ describe('useWorkspaceLoader account replacement', () => {
       expect(h.workspaceStore.state.loading).toBe(false)
     }
     finally { h.dispose() }
+  })
+})
+
+describe('useWorkspaceLoader sections lane clientSeq', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockListWorkspaces.mockResolvedValue({ workspaces: [] })
+    mockListSections.mockResolvedValue({ sections: [], items: [] })
+  })
+
+  it('shares monotonic sections lane clientSeq with useSectionOperations and keeps pending moves across earlier acks', async () => {
+    resetTabInstanceIdForTest('tab-sections-shared')
+    const expectedClientId = laneClientId('sections')
+    const sec1 = create(SectionSchema, {
+      id: 'sec-1',
+      name: 'Custom 1',
+      sidebar: Sidebar.LEFT,
+      position: 'a',
+      sectionType: SectionType.WORKSPACES_CUSTOM,
+    })
+    const sec2 = create(SectionSchema, {
+      id: 'sec-2',
+      name: 'Custom 2',
+      sidebar: Sidebar.LEFT,
+      position: 'b',
+      sectionType: SectionType.WORKSPACES_CUSTOM,
+    })
+    mockCreateSection
+      .mockResolvedValueOnce({ section: sec1 })
+      .mockResolvedValueOnce({ section: sec2 })
+    const moveReply = deferred<Record<string, never>>()
+    mockMoveSection.mockReturnValueOnce(moveReply.promise)
+
+    const { sectionStore, loader, dispose } = mount()
+    const ops = useSectionOperations({ sectionStore, loadSections: loader.loadSections })
+    try {
+      await settle()
+      await ops.createSection('Custom 1', Sidebar.LEFT)
+      await ops.createSection('Custom 2', Sidebar.LEFT)
+
+      const firstCreateReq = mockCreateSection.mock.calls[0]?.[0] as { clientId?: string, clientSeq?: bigint }
+      const secondCreateReq = mockCreateSection.mock.calls[1]?.[0] as { clientId?: string, clientSeq?: bigint }
+      expect(firstCreateReq.clientId).toBe(expectedClientId)
+      expect(secondCreateReq.clientId).toBe(expectedClientId)
+      expect(secondCreateReq.clientSeq).toBeGreaterThan(firstCreateReq.clientSeq!)
+
+      loader.handleMoveSection('sec-1', Sidebar.RIGHT, 'z')
+      loader.handleMoveSectionServer('sec-1', Sidebar.RIGHT, 'z')
+
+      const moveReq = mockMoveSection.mock.calls[0]?.[0] as { clientId?: string, clientSeq?: bigint }
+      expect(moveReq.clientId).toBe(expectedClientId)
+      expect(moveReq.clientSeq).toBeGreaterThan(secondCreateReq.clientSeq!)
+
+      // A delta acknowledging only the earlier createSection writes must NOT
+      // drop the in-flight moveSection overlay and snap the section back.
+      const makeSec1AtLeft = () => create(SectionSchema, {
+        id: 'sec-1',
+        name: 'Custom 1',
+        sidebar: Sidebar.LEFT,
+        position: 'a',
+        sectionType: SectionType.WORKSPACES_CUSTOM,
+      })
+      const makeSec2 = () => create(SectionSchema, {
+        id: 'sec-2',
+        name: 'Custom 2',
+        sidebar: Sidebar.LEFT,
+        position: 'b',
+        sectionType: SectionType.WORKSPACES_CUSTOM,
+      })
+      const baseSections: Section[] = [
+        makeSec1AtLeft(),
+        makeSec2(),
+      ]
+      const emptyItems: SectionItem[] = []
+      loader.applySectionsDelta(baseSections, emptyItems, Number(secondCreateReq.clientSeq!))
+      const overlaySec = sectionStore.state.sections.find(s => s.id === 'sec-1')
+      expect(overlaySec?.sidebar).toBe(Sidebar.RIGHT)
+      expect(overlaySec?.position).toBe('z')
+
+      // Once a delta acknowledges the moveSection clientSeq, the pending move
+      // is pruned and authoritative server state is adopted cleanly.
+      moveReply.resolve({})
+      await settle()
+      const movedSec1 = create(SectionSchema, {
+        id: 'sec-1',
+        name: 'Custom 1',
+        sidebar: Sidebar.RIGHT,
+        position: 'z',
+        sectionType: SectionType.WORKSPACES_CUSTOM,
+      })
+      loader.applySectionsDelta([
+        movedSec1,
+        makeSec2(),
+      ], emptyItems, Number(moveReq.clientSeq!))
+      expect(sectionStore.state.sections.find(s => s.id === 'sec-1')?.sidebar).toBe(Sidebar.RIGHT)
+
+      // Verify pendingSectionMoves is empty after pruning: a later peer delta
+      // moving sec-1 back to LEFT is not overridden by the old move.
+      loader.applySectionsDelta([
+        makeSec1AtLeft(),
+        makeSec2(),
+      ], emptyItems, Number(moveReq.clientSeq!))
+      expect(sectionStore.state.sections.find(s => s.id === 'sec-1')?.sidebar).toBe(Sidebar.LEFT)
+    }
+    finally {
+      dispose()
+    }
   })
 })

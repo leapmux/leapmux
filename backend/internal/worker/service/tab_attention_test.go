@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"math"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,6 +16,8 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -118,6 +122,27 @@ func TestTabAttention_AckValidationScopesArchivedAndClamping(t *testing.T) {
 	svc.RecordTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1", leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, nil)
 	svc.RecordTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1", leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, nil)
 	svc.RecordTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "term-1", leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY, nil)
+
+	// nil tab, empty tab_id, and non-agent/non-terminal TabType fail with InvalidArgument.
+	for _, tc := range []struct {
+		name string
+		tab  *leapmuxv1.TabIdent
+	}{
+		{"nil tab", nil},
+		{"empty tab_id", &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: ""}},
+		{"unspecified tab_type", &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, TabId: "agent-1"}},
+		{"file tab_type", &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "file-1"}},
+		{"artifact tab_type", &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: "art-1"}},
+		{"browser tab_type", &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: "browser-1"}},
+	} {
+		w := &testResponseWriter{}
+		dispatch(d, leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure, &leapmuxv1.AckTabAttentionRequest{
+			Tab:        tc.tab,
+			ThroughSeq: 1,
+		}, w)
+		require.Lenf(t, w.errors, 1, "case %s", tc.name)
+		assert.Equalf(t, codeInvalidArgument, w.errors[0].code, "case %s", tc.name)
+	}
 
 	// through_seq == 0 and > math.MaxInt64 fail with InvalidArgument.
 	for _, badSeq := range []uint64{0, uint64(math.MaxInt64) + 1} {
@@ -238,4 +263,158 @@ func TestTabAttention_ListScopesAndSnapshotIncludesAcked(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &termOnly))
 	require.Len(t, termOnly.GetItems(), 1)
 	assert.Equal(t, "term-1", termOnly.GetItems()[0].GetTab().GetTabId())
+}
+
+func TestTabAttention_SubagentTurnEndSuppressedAndProcessExitRecorded(t *testing.T) {
+	t.Parallel()
+
+	t.Run("subagent TURN_ENDED suppressed while root TURN_ENDED records COMPLETED", func(t *testing.T) {
+		t.Parallel()
+
+		const rootID = "root-attn-1"
+		svc, sink, childID := setupRunningSubagent(t, rootID, bgtask.StatusRunning)
+		alive := true
+		svc.Output.processRunning = func(string) bool { return alive }
+		settles := holdSettles(t, svc.Output)
+		rec := attachActivityRecorder(svc.Output, rootID, childID)
+
+		// Drive both root and child to WORKING, then finish their turns.
+		svc.Output.setTurnActive(rootID, rootID, true)
+		svc.Output.setTurnActive(childID, rootID, true)
+		svc.Output.noteTurnEnded(childID, rootID, 2, true)
+		svc.Output.setTurnActive(childID, rootID, false)
+		require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
+			Role: bgtask.RoleChildTask, RowKey: "task-1", Kind: bgtask.KindSubagent,
+			ChildAgentID: childID, Title: "SCAN", Status: bgtask.StatusSucceeded,
+		}))
+		require.Equal(t, 1, settles.close())
+
+		svc.Output.noteTurnEnded(rootID, rootID, 3, true)
+		svc.Output.setTurnActive(rootID, rootID, false)
+		require.Equal(t, 1, settles.close())
+
+		// Verify both settled with TURN_ENDED.
+		var sawRootTurnEnd, sawChildTurnEnd bool
+		rec.mu.Lock()
+		for i, ev := range rec.events {
+			if ev.GetSettleCause() == leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_TURN_ENDED {
+				switch rec.agents[i] {
+				case rootID:
+					sawRootTurnEnd = true
+				case childID:
+					sawChildTurnEnd = true
+				}
+			}
+		}
+		rec.mu.Unlock()
+		require.True(t, sawRootTurnEnd, "root must settle with TURN_ENDED")
+		require.True(t, sawChildTurnEnd, "subagent must settle with TURN_ENDED")
+
+		items, err := svc.SnapshotTabAttention(context.Background(), []string{rootID, childID}, nil)
+		require.NoError(t, err)
+		require.Len(t, items, 1, "only root agent must record COMPLETED attention")
+		assert.Equal(t, rootID, items[0].GetTab().GetTabId())
+		assert.Equal(t, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, items[0].GetKind())
+	})
+
+	t.Run("subagent PROCESS_EXIT records EXIT attention", func(t *testing.T) {
+		t.Parallel()
+
+		const rootID = "root-attn-2"
+		svc, _, childID := setupRunningSubagent(t, rootID, bgtask.StatusRunning)
+		alive := true
+		svc.Output.processRunning = func(string) bool { return alive }
+		holdSettles(t, svc.Output)
+
+		svc.Output.setTurnActive(rootID, rootID, true)
+		svc.Output.setTurnActive(childID, rootID, true)
+		require.True(t, svc.Output.AgentActivitySnapshot(childID, rootID).Working())
+
+		alive = false
+		svc.Output.MarkAgentBackgroundTasksExited(rootID, true)
+
+		items, err := svc.SnapshotTabAttention(context.Background(), []string{rootID, childID}, nil)
+		require.NoError(t, err)
+		byID := make(map[string]*leapmuxv1.TabAttentionState, len(items))
+		for _, item := range items {
+			byID[item.GetTab().GetTabId()] = item
+		}
+		require.Contains(t, byID, childID, "subagent PROCESS_EXIT must record EXIT attention")
+		assert.Equal(t, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, byID[childID].GetKind())
+	})
+}
+
+func TestTabAttention_WatchWorkerPrivateEventsBootstrapsAckedRows(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t)
+	ctx := context.Background()
+	seedAgent(t, svc, "agent-acked")
+
+	svc.RecordTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-acked", leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, nil)
+	w := &testResponseWriter{}
+	dispatch(d, leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure, &leapmuxv1.AckTabAttentionRequest{
+		Tab:        agentTabIdent("agent-acked"),
+		ThroughSeq: 1,
+	}, w)
+	require.Empty(t, w.errors)
+
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	reqBytes, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{
+		Domains: []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION},
+	})
+	require.NoError(t, err)
+
+	var (
+		mu              sync.Mutex
+		beforeBootstrap []*leapmuxv1.TabAttentionState
+		bootstrapped    bool
+		done            = make(chan struct{})
+	)
+	writer := &syncBroadcastInspectWriter{
+		testResponseWriter: newTestWriter(),
+		onStream: func(frame *leapmuxv1.InnerStreamMessage) {
+			if frame.GetEnd() {
+				return
+			}
+			var evt leapmuxv1.WorkerPrivateEvent
+			if proto.Unmarshal(frame.GetPayload(), &evt) != nil {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+				bootstrapped = true
+				cancel()
+				return
+			}
+			if !bootstrapped {
+				if attn := evt.GetStateUpdate().GetTabAttention(); attn != nil {
+					beforeBootstrap = append(beforeBootstrap, attn)
+				}
+			}
+		},
+	}
+	go func() {
+		defer close(done)
+		d.DispatchWith(streamCtx, channel.LocalAgentCaller(svc.RegisteredBy()), &leapmuxv1.InnerRpcRequest{
+			Method:  leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
+			Payload: reqBytes,
+		}, writer)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("WatchWorkerPrivateEvents stream did not finish bootstrap")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.True(t, bootstrapped)
+	require.Len(t, beforeBootstrap, 1, "bootstrap must replay already-acknowledged tab_attention row for open tab")
+	assert.Equal(t, "agent-acked", beforeBootstrap[0].GetTab().GetTabId())
+	assert.Equal(t, uint64(1), beforeBootstrap[0].GetAttentionSeq())
+	assert.Equal(t, uint64(1), beforeBootstrap[0].GetAckSeq())
 }

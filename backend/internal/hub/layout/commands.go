@@ -1453,6 +1453,18 @@ func (c *batchExecContext) validateTabClose(ctx context.Context, spec tabCloseSp
 			if c.input.ArtifactViewers == nil || !c.input.ArtifactViewers.CanCloseArtifactViewers() {
 				return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_FORBIDDEN_WORKSPACE, "artifact viewer close is not authorized", nil
 			}
+			// Validate existence and worker ownership before applyValidatedTabClose
+			// writes any SQL reparents or revokes earlier sibling artifact viewers.
+			viewer, err := c.input.ArtifactViewers.Get(ctx, c.tx, owner, t.TabID)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_FORBIDDEN_WORKSPACE, ErrArtifactViewerDenied.Error(), nil
+			}
+			if err != nil {
+				return nil, 0, "", err
+			}
+			if viewer.WorkerID != t.WorkerID {
+				return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_FORBIDDEN_WORKSPACE, ErrArtifactViewerDenied.Error(), nil
+			}
 			artifactClose = append(artifactClose, t)
 		}
 		allowed, err := c.canUseWorker(ctx, t.WorkerID)

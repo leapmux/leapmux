@@ -123,6 +123,7 @@ func (h *OutputHandler) writeNotification(agentID string, provider leapmuxv1.Age
 		// A provider that states its list through a notification (Muse's
 		// todoListChanged) carries its to-do event here: the message paths extract
 		// their own, and this one owes the same reading to the sidebar.
+		var todoChanged bool
 		if err == nil {
 			resolved := agent.ResolveMessageContent(plugin, content.Clone())
 			if event, present := plugin.ExtractTodoEvent("", resolved, nil); present {
@@ -130,10 +131,14 @@ func (h *OutputHandler) writeNotification(agentID string, provider leapmuxv1.Age
 					slog.Warn("apply a notification todo event", "agent_id", agentID, "error", applyErr)
 				} else if changed {
 					h.enqueueTodoChange(agentID, items)
+					todoChanged = true
 				}
 			}
 		}
 		h.watcher.DrainAgentEvents(agentID)
+		if todoChanged && h.onAgentStateChanged != nil {
+			h.onAgentStateChanged(agentID)
+		}
 		return write.message != nil && err == nil, err
 	}
 }

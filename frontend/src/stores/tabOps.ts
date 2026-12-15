@@ -160,7 +160,21 @@ export function emitSetTabPresentation(
       ? TabArtifactViewMode.UNSPECIFIED
       : encodeArtifactViewMode(patch.artifactViewMode)
 
-  if (displayMode === undefined && fileViewMode === undefined && fileDiffBase === undefined && artifactViewMode === undefined)
+  const fields = [
+    displayMode !== undefined
+      ? 'd'
+      : '',
+    fileViewMode !== undefined
+      ? 'v'
+      : '',
+    fileDiffBase !== undefined
+      ? 'b'
+      : '',
+    artifactViewMode !== undefined
+      ? 'a'
+      : '',
+  ].join('')
+  if (!fields)
     return 0
 
   return bridge.enqueue(create(LayoutCommandSchema, {
@@ -182,7 +196,7 @@ export function emitSetTabPresentation(
           : {}),
       }),
     },
-  }), { coalesceKey: `tab-pres:${id}` })
+  }), { coalesceKey: `tab-pres:${id}:${fields}` })
 }
 
 function tabPositionView(tab: Tab): { position?: string } {

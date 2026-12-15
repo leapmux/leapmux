@@ -260,7 +260,7 @@ LeapMux is **pre-release**. Do not add backward-compatibility shims, upgrade pat
 - **Public interfaces:** Change a public interface whenever a better design requires it.
 - **Protobuf numbering:** Renumber, regroup, replace, or remove fields freely with **no `reserved` declarations and no numbering holes**. Delete a field and shift every later field down by one. `backend/internal/protonumbering` fails any hole or `reserved` declaration in any `leapmux` message or enum.
   - Renumbering an enum stored in a database column is a data change: update column `CHECK` constraints to a contiguous `BETWEEN 1 AND <last>` with no carve-outs. `enum_column_numbering_test.go` asserts the exact range and contiguity.
-  - Deliberate exception (not a hole): a header starting at `1` (sometimes `1, 2`) followed by a single payload `oneof` starting at `10`, as used in `frame.proto`, `user_ops.proto`, and `worker.proto`.
+  - Deliberate exception (not a hole): a header starting at `1` (sometimes `1, 2`) followed by a single payload `oneof` starting at `10`, as used in `frame.proto`, `worker.proto`, and `worker_private.proto`.
 
 ### Cross-Language Contracts
 

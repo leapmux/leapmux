@@ -1,6 +1,6 @@
 import type { SyncCommandEnvelope, SyncDispatchOutcome } from './syncEngine'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getTabInstanceId, laneClientId, resetTabInstanceIdForTest } from './clientId'
+import { floorLaneClientSeq, getTabInstanceId, laneClientId, nextLaneClientSeq, resetTabInstanceIdForTest } from './clientId'
 import { cmpStr, generateId } from './id'
 import { createSyncEngine, SyncFlushRejectedError } from './syncEngine'
 
@@ -41,6 +41,26 @@ describe('sync primitives: id and clientId', () => {
     expect(laneClientId('layout')).toBe(`${id}:layout`)
     expect(laneClientId('worker-meta')).toBe(`${id}:worker-meta`)
     expect(globalThis.sessionStorage?.length ?? 0).toBe(0)
+  })
+
+  it('ignores non-positive/non-finite floors in floorLaneClientSeq and never regresses the lane counter', () => {
+    resetTabInstanceIdForTest('tab-floor-edge-cases')
+    floorLaneClientSeq('layout', 0)
+    floorLaneClientSeq('layout', -5)
+    floorLaneClientSeq('layout', Number.NaN)
+    floorLaneClientSeq('layout', Number.POSITIVE_INFINITY)
+    expect(nextLaneClientSeq('layout')).toBe(1n)
+
+    floorLaneClientSeq('layout', 10.9)
+    expect(nextLaneClientSeq('layout')).toBe(11n)
+
+    // Lower floor must never regress the counter.
+    floorLaneClientSeq('layout', 3n)
+    expect(nextLaneClientSeq('layout')).toBe(12n)
+
+    // Higher bigint floor advances the counter.
+    floorLaneClientSeq('layout', 50n)
+    expect(nextLaneClientSeq('layout')).toBe(51n)
   })
 })
 
@@ -400,5 +420,64 @@ describe('createSyncEngine', () => {
     expect(engine.pendingCount()).toBe(0)
 
     engine.dispose()
+  })
+
+  it('keeps clientSeq strictly above ackedClientSeq and monotonic across engine recreation on the same tabInstanceId', async () => {
+    const sent1: number[] = []
+    const engine1 = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: 'init' },
+      reducer: reduceCounter,
+      send: async (entries) => {
+        sent1.push(...entries.map(e => e.clientSeq))
+        return entries.map(() => ({ kind: 'committed' as const, value: undefined }))
+      },
+    })
+
+    // Authoritative push reports a higher ack watermark (e.g. after remount).
+    engine1.applyAuthoritative({ value: 10, label: 'server' }, 25)
+    const seqAfterAck = engine1.enqueue({ type: 'add', delta: 5 })
+    expect(seqAfterAck).toBeGreaterThan(25)
+    expect(engine1.speculative().value).toBe(15)
+
+    // A stale authoritative echo at ack=25 must keep the optimistic entry alive.
+    engine1.applyAuthoritative({ value: 10, label: 'server' }, 25)
+    expect(engine1.speculative().value).toBe(15)
+    expect(engine1.pendingCount()).toBe(1)
+
+    // flushThrough must wait for seqAfterAck (>25), not resolve immediately at ack=25.
+    let barrierResolved = false
+    const barrier = engine1.flushThrough(seqAfterAck).then(() => {
+      barrierResolved = true
+    })
+    await Promise.resolve()
+    expect(barrierResolved).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(16)
+    expect(sent1).toEqual([seqAfterAck])
+    engine1.applyAuthoritative({ value: 15, label: 'server' }, seqAfterAck)
+    await barrier
+    expect(barrierResolved).toBe(true)
+    engine1.dispose()
+
+    // Recreate a brand-new engine on the same lane + tabInstanceId (without page reload):
+    // next clientSeq must continue monotonically past seqAfterAck even before bootstrap arrives.
+    const sent2: number[] = []
+    const engine2 = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 15, label: 'server' },
+      reducer: reduceCounter,
+      send: async (entries) => {
+        sent2.push(...entries.map(e => e.clientSeq))
+        return entries.map(() => ({ kind: 'committed' as const, value: undefined }))
+      },
+    })
+    const seqRecreated = engine2.enqueue({ type: 'add', delta: 1 })
+    expect(seqRecreated).toBeGreaterThan(seqAfterAck)
+    // Stale echo with the previous engine's acked seq must NOT drop the new optimistic entry.
+    engine2.applyAuthoritative({ value: 15, label: 'server' }, seqAfterAck)
+    expect(engine2.speculative().value).toBe(16)
+    expect(engine2.pendingCount()).toBe(1)
+    engine2.dispose()
   })
 })

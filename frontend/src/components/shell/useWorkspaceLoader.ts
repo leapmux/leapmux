@@ -9,14 +9,10 @@ import { showWarnToast, showWarnToastUnlessDisconnected } from '~/components/com
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
-import { laneClientId } from '~/lib/sync/clientId'
-
-// Strictly monotonic per tab lifetime so section writes never reuse a lower
-// client_seq against persisted Hub user_client_acks for `<tabInstanceId>:sections`.
-let sectionClientSeq = 0
+import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 
 interface PendingSectionMove {
-  clientSeq: number
+  clientSeq: bigint
   sectionId: string
   sidebar: Sidebar
   position: string
@@ -179,9 +175,10 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     ++sectionSeq
     latestSectionLoad = Promise.resolve()
     if (ackedClientSeq !== undefined && pendingSectionMoves.length > 0) {
+      const acked = BigInt(ackedClientSeq)
       let write = 0
       for (let i = 0; i < pendingSectionMoves.length; i++) {
-        if (pendingSectionMoves[i]!.clientSeq > ackedClientSeq)
+        if (pendingSectionMoves[i]!.clientSeq > acked)
           pendingSectionMoves[write++] = pendingSectionMoves[i]!
       }
       pendingSectionMoves.length = write
@@ -221,7 +218,7 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     const isCurrent = captureLifetime()
     if (!isCurrent())
       return
-    const clientSeq = ++sectionClientSeq
+    const clientSeq = nextLaneClientSeq('sections')
     pendingSectionMoves.push({
       clientSeq,
       sectionId,
@@ -233,7 +230,7 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
       sidebar,
       position,
       clientId: laneClientId('sections'),
-      clientSeq: BigInt(clientSeq),
+      clientSeq,
     })
       .catch((err) => {
         const idx = pendingSectionMoves.findIndex(m => m.clientSeq === clientSeq)

@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,13 +23,19 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/layout"
+	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
+	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/hub/service"
+	"github.com/leapmux/leapmux/internal/hub/servicetest"
+	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	hubwebauthn "github.com/leapmux/leapmux/internal/hub/webauthn"
 	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -94,9 +101,8 @@ func newDelegationBearer(t *testing.T, st store.Store, userID string) testBearer
 	}
 }
 
-func newScopedAPIBearer(t *testing.T, st store.Store, userID, grantedScopes string) testBearer {
+func issueScopedAPIBearer(t *testing.T, st store.Store, tv *auth.TokenValidator, sessionCache *auth.AuthContextRegistry, userID, grantedScopes string) testBearer {
 	t.Helper()
-	tv, sessionCache := newBearerValidator(t, st)
 	tokenID := id.Generate()
 	secret := auth.MintAccessSecret()
 	expiresAt := time.Now().Add(time.Hour)
@@ -117,6 +123,12 @@ func newScopedAPIBearer(t *testing.T, st store.Store, userID, grantedScopes stri
 		tokenID:      tokenID,
 		secret:       secret,
 	}
+}
+
+func newScopedAPIBearer(t *testing.T, st store.Store, userID, grantedScopes string) testBearer {
+	t.Helper()
+	tv, sessionCache := newBearerValidator(t, st)
+	return issueScopedAPIBearer(t, st, tv, sessionCache, userID, grantedScopes)
 }
 
 func dialUserEvents(t *testing.T, ctx context.Context, serverURL string, bearer testBearer, opts channelwire.UserEventsOptions) *websocket.Conn {
@@ -315,6 +327,83 @@ func TestUserEventsHandler_LayoutJournalTopic(t *testing.T) {
 	require.NotNil(t, evt.GetLayoutEvents())
 	require.Len(t, evt.GetLayoutEvents().GetRecords(), 1)
 	assert.Equal(t, "Renamed", evt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetTitle())
+}
+
+func TestUserEventsHandler_LayoutJournalTopicClosesOnWorkspaceEnd(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "journal-end-owner")
+	ownerUID := userid.MustNew(user.ID)
+	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	wsSvc := service.NewWorkspaceService(st, nil).WithBroadcaster(broadcaster)
+	ownerCtx := auth.WithUser(t.Context(), &auth.UserInfo{ID: ownerUID})
+	created, err := wsSvc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Ephemeral"})
+	require.NoError(t, err)
+	wsID := created.GetWorkspaceId()
+	start, err := wsSvc.ReadLayoutEvents(ownerCtx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: wsID})
+	require.NoError(t, err)
+
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv).
+		WithWorkerSnapshotter(func(_ context.Context, _ userid.UserID) ([]*leapmuxv1.Worker, error) {
+			return []*leapmuxv1.Worker{{Id: "w-keepalive", Online: true}}, nil
+		})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	journalOnlyConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
+		Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
+		LayoutWorkspaceID: wsID,
+		LayoutAfterCursor: start.GetCursor(),
+	})
+	journalAndWorkersConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
+		Topics: []leapmuxv1.UserEventTopic{
+			leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL,
+			leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS,
+		},
+		LayoutWorkspaceID: wsID,
+		LayoutAfterCursor: start.GetCursor(),
+	})
+
+	_, err = wsSvc.DeleteWorkspace(ownerCtx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: wsID})
+	require.NoError(t, err)
+
+	readUntilEnd := func(conn *websocket.Conn) {
+		t.Helper()
+		for {
+			evt := readWatchUserEvent(t, ctx, conn)
+			if evt.GetLayoutEvents().GetEnd() != nil {
+				return
+			}
+		}
+	}
+
+	// Single-topic layout_journal stream writes the workspace End frame and
+	// then closes cleanly with StatusNormalClosure instead of hanging on syncCh.
+	readUntilEnd(journalOnlyConn)
+	closeCtx, closeCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer closeCancel()
+	_, err = channelwire.ReadFramedBytes(closeCtx, journalOnlyConn)
+	require.Error(t, err)
+	assert.Equal(t, websocket.StatusNormalClosure, websocket.CloseStatus(err))
+
+	// Multi-topic layout_journal+workers stream stays open after workspace End
+	// and continues delivering WorkersDelta frames.
+	readUntilEnd(journalAndWorkersConn)
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 99, Domains: syncbus.DomainWorkers})
+	workersEvt := readWatchUserEvent(t, ctx, journalAndWorkersConn)
+	require.NotNil(t, workersEvt.GetDelta().GetWorkers())
+	require.Len(t, workersEvt.GetDelta().GetWorkers().GetWorkers(), 1)
+	assert.Equal(t, "w-keepalive", workersEvt.GetDelta().GetWorkers().GetWorkers()[0].GetId())
 }
 
 func TestUserEventsHandler_RejectsInvalidTopicsAndEnforcesAuthBeforeValidation(t *testing.T) {
@@ -686,4 +775,668 @@ func TestUserEvents_MultiHubSharedSQLSync(t *testing.T) {
 	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_SPLIT, deltaNodes[wsRow.RootNodeID].GetKind())
 	assert.Contains(t, deltaNodes, "child-left")
 	assert.Contains(t, deltaNodes, "child-right")
+}
+
+func TestUserEvents_AccountSettingsAndSectionsSync(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	user := storetest.SeedUser(t, st, "acct-settings-sections-owner")
+	ownerUID := userid.MustNew(user.ID)
+	ownerCtx := auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID})
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	tv, sessionCache := newBearerValidator(t, st)
+	bearer := issueScopedAPIBearer(t, st, tv, sessionCache, user.ID, "workspace:read workspace:write account:read")
+
+	setMgr := servicetest.NewSettingsManager(t, st)
+	lifecycle := auth.NewCredentialLifecycleEffects(sessionCache, nil, nil)
+	userSvc := service.NewUserService(service.UserServiceDeps{
+		Store:       st,
+		Config:      &config.Config{},
+		Settings:    setMgr,
+		Lifecycle:   lifecycle,
+		Broadcaster: broadcaster,
+	})
+	secSvc := service.NewSectionService(st).WithBroadcaster(broadcaster)
+
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(tv)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	// Invalid client_id values on /ws/userevents return HTTP 400.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "colon", raw: "tabA:prefs"},
+		{name: "nul", raw: "tabA%00bad"},
+		{name: "invalid_utf8", raw: "%FF"},
+		{name: "too_long", raw: strings.Repeat("a", channelwire.MaxUserEventsClientIDBytes+1)},
+	} {
+		t.Run("ws_invalid_client_id_"+tc.name, func(t *testing.T) {
+			wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + contracts.WSRouteUserEvents + "?" + contracts.WSParamClientID + "=" + tc.raw
+			_, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+				Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
+				HTTPHeader:   bearer.authHeader(),
+			})
+			require.Error(t, err)
+			require.NotNil(t, resp)
+			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		})
+	}
+
+	// Invalid client_id (>255 bytes, NUL, invalid UTF-8) and client_seq > math.MaxInt64
+	// are rejected with InvalidArgument across UserService and SectionService RPCs.
+	const overflowSeq = uint64(math.MaxInt64) + 1
+	invalidMeta := []struct {
+		name      string
+		clientID  string
+		clientSeq uint64
+	}{
+		{name: "too_long_client_id", clientID: strings.Repeat("x", 256), clientSeq: 1},
+		{name: "nul_client_id", clientID: "tabA\x00prefs", clientSeq: 1},
+		{name: "invalid_utf8_client_id", clientID: "tabA\xff", clientSeq: 1},
+		{name: "overflow_client_seq", clientID: "tabA:prefs", clientSeq: overflowSeq},
+	}
+	for _, tc := range invalidMeta {
+		_, err := userSvc.UpdateUserSetting(ownerCtx, &leapmuxv1.UpdateUserSettingRequest{
+			Key:         contracts.SettingKeyExpandAgentThoughts,
+			PartialJson: "true",
+			ClientId:    tc.clientID,
+			ClientSeq:   tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "UpdateUserSetting %s", tc.name)
+
+		_, err = userSvc.ResetUserSetting(ownerCtx, &leapmuxv1.ResetUserSettingRequest{
+			Key:       contracts.SettingKeyExpandAgentThoughts,
+			ClientId:  tc.clientID,
+			ClientSeq: tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "ResetUserSetting %s", tc.name)
+
+		_, err = secSvc.CreateSection(ownerCtx, &leapmuxv1.CreateSectionRequest{
+			Name:      "Rejected",
+			Sidebar:   leapmuxv1.Sidebar_SIDEBAR_LEFT,
+			ClientId:  tc.clientID,
+			ClientSeq: tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "CreateSection %s", tc.name)
+
+		_, err = secSvc.RenameSection(ownerCtx, &leapmuxv1.RenameSectionRequest{
+			SectionId: "nonexistent",
+			Name:      "Rejected",
+			ClientId:  tc.clientID,
+			ClientSeq: tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "RenameSection %s", tc.name)
+
+		_, err = secSvc.MoveSection(ownerCtx, &leapmuxv1.MoveSectionRequest{
+			SectionId: "nonexistent",
+			Sidebar:   leapmuxv1.Sidebar_SIDEBAR_RIGHT,
+			Position:  "m",
+			ClientId:  tc.clientID,
+			ClientSeq: tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "MoveSection %s", tc.name)
+
+		_, err = secSvc.DeleteSection(ownerCtx, &leapmuxv1.DeleteSectionRequest{
+			SectionId: "nonexistent",
+			ClientId:  tc.clientID,
+			ClientSeq: tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "DeleteSection %s", tc.name)
+	}
+
+	// Client A subscribes with client_id="tabA"; Client B subscribes with empty client_id.
+	connA := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{ClientID: "tabA"})
+	connB := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
+
+	bootA := readWatchUserEvent(t, ctx, connA).GetBootstrap()
+	require.NotNil(t, bootA)
+	bootB := readWatchUserEvent(t, ctx, connB).GetBootstrap()
+	require.NotNil(t, bootB)
+	assert.Empty(t, bootB.GetAckedClientSeqs(), "empty WS client_id must skip prefix scan")
+
+	findSetting := func(values []*leapmuxv1.SettingValue, key string) *leapmuxv1.SettingValue {
+		for _, v := range values {
+			if v.GetKey() == key {
+				return v
+			}
+		}
+		return nil
+	}
+	findSection := func(secs []*leapmuxv1.Section, sectionID string) *leapmuxv1.Section {
+		for _, s := range secs {
+			if s.GetId() == sectionID {
+				return s
+			}
+		}
+		return nil
+	}
+
+	prevRev := bootA.GetRev()
+
+	// 1. UpdateUserSetting on lane "tabA:prefs" seq=2.
+	_, err := userSvc.UpdateUserSetting(ownerCtx, &leapmuxv1.UpdateUserSettingRequest{
+		Key:         contracts.SettingKeyExpandAgentThoughts,
+		PartialJson: "true",
+		ClientId:    "tabA:prefs",
+		ClientSeq:   2,
+	})
+	require.NoError(t, err)
+
+	deltaA := readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB := readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	assert.Equal(t, deltaA.GetRev(), deltaB.GetRev())
+	prevRev = deltaA.GetRev()
+	assert.Equal(t, map[string]uint64{"prefs": 2}, deltaA.GetAckedClientSeqs())
+	assert.Empty(t, deltaB.GetAckedClientSeqs(), "empty WS client_id must not receive acked_client_seqs")
+	valB := findSetting(deltaB.GetUserSettings().GetValues(), contracts.SettingKeyExpandAgentThoughts)
+	require.NotNil(t, valB)
+	assert.True(t, valB.GetCustomized())
+	assert.JSONEq(t, "true", valB.GetEffectiveJson())
+
+	// 2. CreateSection on independent lane "tabA:sections" seq=5.
+	createdSec, err := secSvc.CreateSection(ownerCtx, &leapmuxv1.CreateSectionRequest{
+		Name:      "Sprint",
+		Sidebar:   leapmuxv1.Sidebar_SIDEBAR_LEFT,
+		ClientId:  "tabA:sections",
+		ClientSeq: 5,
+	})
+	require.NoError(t, err)
+	secID := createdSec.GetSection().GetId()
+
+	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	prevRev = deltaA.GetRev()
+	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 5}, deltaA.GetAckedClientSeqs())
+	assert.Empty(t, deltaB.GetAckedClientSeqs())
+	gotSecB := findSection(deltaB.GetSections().GetSections(), secID)
+	require.NotNil(t, gotSecB)
+	assert.Equal(t, "Sprint", gotSecB.GetName())
+	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, gotSecB.GetSidebar())
+
+	// 3. RenameSection on lane "tabA:sections" seq=6.
+	_, err = secSvc.RenameSection(ownerCtx, &leapmuxv1.RenameSectionRequest{
+		SectionId: secID,
+		Name:      "Sprint Renamed",
+		ClientId:  "tabA:sections",
+		ClientSeq: 6,
+	})
+	require.NoError(t, err)
+
+	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	prevRev = deltaA.GetRev()
+	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 6}, deltaA.GetAckedClientSeqs())
+	gotSecB = findSection(deltaB.GetSections().GetSections(), secID)
+	require.NotNil(t, gotSecB)
+	assert.Equal(t, "Sprint Renamed", gotSecB.GetName())
+
+	// 4. MoveSection on lane "tabA:sections" seq=7.
+	_, err = secSvc.MoveSection(ownerCtx, &leapmuxv1.MoveSectionRequest{
+		SectionId: secID,
+		Sidebar:   leapmuxv1.Sidebar_SIDEBAR_RIGHT,
+		Position:  "z",
+		ClientId:  "tabA:sections",
+		ClientSeq: 7,
+	})
+	require.NoError(t, err)
+
+	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	prevRev = deltaA.GetRev()
+	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 7}, deltaA.GetAckedClientSeqs())
+	gotSecB = findSection(deltaB.GetSections().GetSections(), secID)
+	require.NotNil(t, gotSecB)
+	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, gotSecB.GetSidebar())
+	assert.Equal(t, "z", gotSecB.GetPosition())
+
+	// 5. DeleteSection on lane "tabA:sections" seq=8.
+	_, err = secSvc.DeleteSection(ownerCtx, &leapmuxv1.DeleteSectionRequest{
+		SectionId: secID,
+		ClientId:  "tabA:sections",
+		ClientSeq: 8,
+	})
+	require.NoError(t, err)
+
+	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	prevRev = deltaA.GetRev()
+	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 8}, deltaA.GetAckedClientSeqs())
+	assert.Nil(t, findSection(deltaB.GetSections().GetSections(), secID))
+
+	// 6. ResetUserSetting on lane "tabA:prefs" seq=3 advances prefs independently of sections.
+	_, err = userSvc.ResetUserSetting(ownerCtx, &leapmuxv1.ResetUserSettingRequest{
+		Key:       contracts.SettingKeyExpandAgentThoughts,
+		ClientId:  "tabA:prefs",
+		ClientSeq: 3,
+	})
+	require.NoError(t, err)
+
+	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	assert.Equal(t, map[string]uint64{"prefs": 3, "sections": 8}, deltaA.GetAckedClientSeqs())
+	assert.Empty(t, deltaB.GetAckedClientSeqs())
+	valB = findSetting(deltaB.GetUserSettings().GetValues(), contracts.SettingKeyExpandAgentThoughts)
+	require.NotNil(t, valB)
+	assert.False(t, valB.GetCustomized())
+
+	// Fresh connection with empty client_id skips prefix scan on bootstrap too.
+	connEmpty := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
+	bootEmpty := readWatchUserEvent(t, ctx, connEmpty).GetBootstrap()
+	require.NotNil(t, bootEmpty)
+	assert.Empty(t, bootEmpty.GetAckedClientSeqs())
+}
+
+func TestUserEvents_AccountStateChangedDomainsAndIsolation(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	newElevatedUser := func(username string, isAdmin bool) (userID, sessionToken string) {
+		t.Helper()
+		hash, err := password.Hash("password123")
+		require.NoError(t, err)
+		u, err := service.CreateUser(ctx, st, service.CreateUserParams{
+			Username:              username,
+			PasswordHash:          hash,
+			DisplayName:           username,
+			FirstCredentialExempt: true,
+			IsAdmin:               isAdmin,
+		})
+		require.NoError(t, err)
+		sess, _ := hubtestutil.LoginWithoutWindow(t, st, hubtestutil.TestSecretHasher(), username, "password123", auth.DefaultSessionDuration)
+		hubtestutil.ElevateSession(t, st, hubtestutil.SessionIDFromCookie(t, sess.Token), u.ID)
+		return u.ID, sess.Token
+	}
+
+	adminID, adminSession := newElevatedUser("domain-admin", true)
+	userBID, userBSession := newElevatedUser("domain-user-b", false)
+	userCID, _ := newElevatedUser("domain-user-c", false)
+
+	adminUID := userid.MustNew(adminID)
+	userBUID := userid.MustNew(userBID)
+	userCUID := userid.MustNew(userCID)
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	tv, err := auth.NewTokenValidator(st, []byte("0123456789abcdef0123456789abcdef"))
+	require.NoError(t, err)
+	interceptor, sessionCache := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{
+		SessionHasher:  hubtestutil.TestSecretHasher(),
+		Store:          st,
+		TokenValidator: tv,
+	})
+	t.Cleanup(sessionCache.Stop)
+
+	setMgr := servicetest.NewSettingsManager(t, st)
+	require.NoError(t, settings.KeyPublicURL.Set(ctx, setMgr, passkeyRegistrationOrigin))
+	lifecycle := auth.NewCredentialLifecycleEffects(sessionCache, nil, nil)
+
+	userSvc := service.NewUserService(service.UserServiceDeps{
+		Store:            st,
+		Config:           &config.Config{},
+		Settings:         setMgr,
+		Lifecycle:        lifecycle,
+		WebAuthnSessions: hubwebauthn.NewSessionStore(),
+		Broadcaster:      broadcaster,
+	})
+	appSvc := service.NewAppService(st, setMgr, tv, lifecycle, nil).WithBroadcaster(broadcaster)
+	adminSettingsSvc := service.NewAdminSettingsService(setMgr, &config.Config{}, st).WithBroadcaster(broadcaster)
+
+	mux := http.NewServeMux()
+	connectSrv := connect.NewServer(interceptor)
+	leapmuxv1connect.RegisterUserServiceHandler(connectSrv, userSvc)
+	leapmuxv1connect.RegisterAppServiceHandler(connectSrv, appSvc)
+	leapmuxv1connect.RegisterAdminSettingsServiceHandler(connectSrv, adminSettingsSvc)
+	connecthttp.Mount(mux, connectSrv, connecthttp.WithReadMaxBytes(0))
+	mux.Handle(contracts.WSRouteUserEvents, service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(tv))
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	transport := connecthttp.NewTransport(srv.Client(), srv.URL, connecthttp.WithReadMaxBytes(0))
+	userClient := leapmuxv1connect.NewUserServiceClient(connect.NewClient(transport))
+	appClient := leapmuxv1connect.NewAppServiceClient(connect.NewClient(transport))
+	adminSettingsClient := leapmuxv1connect.NewAdminSettingsServiceClient(connect.NewClient(transport))
+
+	adminFullBearer := issueScopedAPIBearer(t, st, tv, sessionCache, adminID, "workspace:read account:read admin:read admin:apps")
+	adminNoAdminReadBearer := issueScopedAPIBearer(t, st, tv, sessionCache, adminID, "workspace:read account:read")
+	userBBearer := issueScopedAPIBearer(t, st, tv, sessionCache, userBID, "workspace:read account:read")
+	userBWithAdminScopeBearer := issueScopedAPIBearer(t, st, tv, sessionCache, userBID, "workspace:read account:read admin:read")
+	userCBearer := issueScopedAPIBearer(t, st, tv, sessionCache, userCID, "workspace:read account:read")
+
+	adminFullConn := dialUserEvents(t, ctx, srv.URL, adminFullBearer, channelwire.UserEventsOptions{})
+	adminNoAdminReadConn := dialUserEvents(t, ctx, srv.URL, adminNoAdminReadBearer, channelwire.UserEventsOptions{})
+	userBConn := dialUserEvents(t, ctx, srv.URL, userBBearer, channelwire.UserEventsOptions{})
+	userBAdminScopeConn := dialUserEvents(t, ctx, srv.URL, userBWithAdminScopeBearer, channelwire.UserEventsOptions{})
+	userCConn := dialUserEvents(t, ctx, srv.URL, userCBearer, channelwire.UserEventsOptions{})
+
+	for _, c := range []*websocket.Conn{adminFullConn, adminNoAdminReadConn, userBConn, userBAdminScopeConn, userCConn} {
+		require.NotNil(t, readWatchUserEvent(t, ctx, c).GetBootstrap())
+	}
+
+	readAccountDomains := func(conn *websocket.Conn, n int) []leapmuxv1.AccountStateDomain {
+		t.Helper()
+		got := make([]leapmuxv1.AccountStateDomain, 0, n)
+		for range n {
+			evt := readWatchUserEvent(t, ctx, conn)
+			require.NotNil(t, evt.GetAccountStateChanged(), "expected AccountStateChanged frame, got %T", evt.GetEvent())
+			got = append(got, evt.GetAccountStateChanged().GetDomain())
+		}
+		return got
+	}
+
+	// assertNoUnexpectedAccountEvents publishes a DomainSections sentinel for
+	// targetUID and asserts the very next frame on each conn is a Sections
+	// delta (no AccountStateChanged preceded it).
+	assertNoUnexpectedAccountEvents := func(targetUID userid.UserID, conns ...*websocket.Conn) {
+		t.Helper()
+		broadcaster.Publish(targetUID, syncbus.Notification{Domains: syncbus.DomainSections})
+		for _, c := range conns {
+			evt := readWatchUserEvent(t, ctx, c)
+			require.Nil(t, evt.GetAccountStateChanged(), "unexpected AccountStateChanged domain %v", evt.GetAccountStateChanged().GetDomain())
+			require.NotNil(t, evt.GetDelta().GetSections())
+		}
+	}
+
+	registerPasskeyFor := func(sessionToken, friendlyName string) string {
+		t.Helper()
+		callCtx := func() context.Context {
+			c, info := clientCallInfo(ctx)
+			info.RequestHeader().Set("Cookie", auth.CookieName+"="+sessionToken)
+			info.RequestHeader().Set("Origin", passkeyRegistrationOrigin)
+			return c
+		}
+		begin, err := userClient.BeginPasskeyRegistration(callCtx(), &leapmuxv1.BeginPasskeyRegistrationRequest{})
+		require.NoError(t, err)
+		ceremony := newPasskeyCeremony()
+		ceremony.rp.Origin = passkeyRegistrationOrigin
+		credJSON, err := ceremony.registrationResponse(begin.GetChallenge().GetOptionsJson())
+		require.NoError(t, err)
+		finish, err := userClient.FinishPasskeyRegistration(callCtx(), &leapmuxv1.FinishPasskeyRegistrationRequest{
+			Credential: &leapmuxv1.WebAuthnCredential{
+				SessionId:      begin.GetChallenge().GetSessionId(),
+				CredentialJson: credJSON,
+			},
+			FriendlyName: friendlyName,
+		})
+		require.NoError(t, err)
+		return finish.GetPasskey().GetId()
+	}
+
+	// 1. PROFILE update reaches only the owner.
+	_, err = userClient.UpdateProfile(authedReq(ctx, &leapmuxv1.UpdateProfileRequest{
+		Username:    "domain-user-b",
+		DisplayName: "User B Updated",
+	}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_PROFILE,
+	}, readAccountDomains(userBConn, 1))
+	assert.Equal(t, []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_PROFILE,
+	}, readAccountDomains(userBAdminScopeConn, 1))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 2. FinishPasskeyRegistration emits BOTH PROFILE and CREDENTIALS to owner only.
+	passkey1ID := registerPasskeyFor(userBSession, "Key One")
+	wantProfileAndCreds := []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_PROFILE,
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_CREDENTIALS,
+	}
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBConn, 2))
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBAdminScopeConn, 2))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 3. RenamePasskey emits CREDENTIALS only (not PROFILE).
+	_, err = userClient.RenamePasskey(authedReq(ctx, &leapmuxv1.RenamePasskeyRequest{
+		Id:           passkey1ID,
+		FriendlyName: "Key One Renamed",
+	}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_CREDENTIALS,
+	}, readAccountDomains(userBConn, 1))
+	assert.Equal(t, []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_CREDENTIALS,
+	}, readAccountDomains(userBAdminScopeConn, 1))
+	assertNoUnexpectedAccountEvents(userBUID, userBConn, userBAdminScopeConn)
+
+	// 4. DeletePasskey emits BOTH PROFILE and CREDENTIALS.
+	_ = registerPasskeyFor(userBSession, "Key Two")
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBConn, 2))
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBAdminScopeConn, 2))
+
+	_, err = userClient.DeletePasskey(authedReq(ctx, &leapmuxv1.DeletePasskeyRequest{
+		Id: passkey1ID,
+	}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBConn, 2))
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBAdminScopeConn, 2))
+
+	// 5. DeactivatePasskeyAuth emits BOTH PROFILE and CREDENTIALS.
+	_, err = userClient.DeactivatePasskeyAuth(authedReq(ctx, &leapmuxv1.DeactivatePasskeyAuthRequest{}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBConn, 2))
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBAdminScopeConn, 2))
+
+	// 6. Hub-wide APPS (OwnerUserID == "") reaches ALL connected subscribers.
+	_, err = appClient.RegisterApp(authedReq(ctx, &leapmuxv1.RegisterAppRequest{
+		ClientName:   "Hub Wide App",
+		RedirectUris: []string{"https://hubapp.example.com/callback"},
+		Scopes:       []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_WORKSPACE_READ},
+		Visibility:   leapmuxv1.AppVisibility_APP_VISIBILITY_HUB_WIDE,
+		ClientType:   leapmuxv1.AppClientType_APP_CLIENT_TYPE_PUBLIC,
+	}, adminSession))
+	require.NoError(t, err)
+	wantApps := []leapmuxv1.AccountStateDomain{leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_APPS}
+	for _, c := range []*websocket.Conn{adminFullConn, adminNoAdminReadConn, userBConn, userBAdminScopeConn, userCConn} {
+		assert.Equal(t, wantApps, readAccountDomains(c, 1))
+	}
+
+	// 7. Private APPS registered by userB reaches userB only (never admin or unrelated userC).
+	privateApp, err := appClient.RegisterApp(authedReq(ctx, &leapmuxv1.RegisterAppRequest{
+		ClientName:   "User B Private App",
+		RedirectUris: []string{"https://private.example.com/callback"},
+		Scopes:       []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_WORKSPACE_READ},
+		Visibility:   leapmuxv1.AppVisibility_APP_VISIBILITY_PRIVATE,
+		ClientType:   leapmuxv1.AppClientType_APP_CLIENT_TYPE_PUBLIC,
+	}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, wantApps, readAccountDomains(userBConn, 1))
+	assert.Equal(t, wantApps, readAccountDomains(userBAdminScopeConn, 1))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 8. Admin verifying userB's private app notifies userB (owner) and admin (caller),
+	// but NEVER unrelated userC.
+	_, err = appClient.VerifyApp(authedReq(ctx, &leapmuxv1.VerifyAppRequest{
+		ClientId: privateApp.GetApp().GetClientId(),
+		Verified: true,
+	}, adminSession))
+	require.NoError(t, err)
+	assert.Equal(t, wantApps, readAccountDomains(userBConn, 1))
+	assert.Equal(t, wantApps, readAccountDomains(userBAdminScopeConn, 1))
+	assert.Equal(t, wantApps, readAccountDomains(adminFullConn, 1))
+	assert.Equal(t, wantApps, readAccountDomains(adminNoAdminReadConn, 1))
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 9. ADMIN_SETTINGS reaches ONLY connected admins holding admin:read.
+	_, err = adminSettingsClient.UpdateSettings(authedReq(ctx, &leapmuxv1.UpdateSettingsRequest{
+		Writes: []*leapmuxv1.SettingWrite{{Key: "signup_enabled", PartialJson: "false"}},
+	}, adminSession))
+	require.NoError(t, err)
+	assert.Equal(t, []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_ADMIN_SETTINGS,
+	}, readAccountDomains(adminFullConn, 1))
+	// Admin without admin:read, non-admin even with admin:read scope, and ordinary userC must NOT receive ADMIN_SETTINGS.
+	assertNoUnexpectedAccountEvents(adminUID, adminNoAdminReadConn)
+	// Drain the sentinel from adminFullConn too so both admin conns stay aligned.
+	require.NotNil(t, readWatchUserEvent(t, ctx, adminFullConn).GetDelta().GetSections())
+	assertNoUnexpectedAccountEvents(userBUID, userBConn, userBAdminScopeConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+}
+
+func TestUserEvents_WorkerSocketReplacementBroadcastsPresence(t *testing.T) {
+	t.Parallel()
+	env := setupRegKeyEnv(t)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	// Seed a non-admin Worker owner so admin deregistration also proves the
+	// WorkersDelta reaches the Worker's owner, not only the admin caller.
+	ownerHash, err := password.Hash("ownerpass123")
+	require.NoError(t, err)
+	ownerUser, err := service.CreateUser(ctx, env.store, service.CreateUserParams{
+		Username:              "worker-presence-owner",
+		PasswordHash:          ownerHash,
+		DisplayName:           "Worker Owner",
+		FirstCredentialExempt: true,
+		IsAdmin:               false,
+	})
+	require.NoError(t, err)
+	ownerUID := userid.MustNew(ownerUser.ID)
+	ownerSession := env.login(t, "worker-presence-owner", "ownerpass123")
+
+	createResp, err := env.mgmtClient.CreateRegistrationKey(authedReq(ctx,
+		&leapmuxv1.CreateRegistrationKeyRequest{}, ownerSession))
+	require.NoError(t, err)
+	regResp, err := env.registerWithKey(t, createResp.GetRegistrationKey())
+	require.NoError(t, err)
+	workerID := regResp.GetWorkerId()
+
+	// Mount /ws/userevents wired with the real WorkerManagementService.SnapshotWorkers
+	// against env's shared store, broadcaster, and WorkerManager.
+	mgmtSvc := service.NewWorkerManagementService(
+		env.store, hubtestutil.TestSecretHasher(), env.wMgr,
+		service.NewWorkerDeregisterEffects(nil, env.notifier, nil).WithBroadcaster(env.broadcaster),
+		env.mailer, mail.Renderer{}, servicetest.NewSettingsManager(t, env.store),
+	)
+	tv, sessionCache := newBearerValidator(t, env.store)
+	ownerBearer := issueScopedAPIBearer(t, env.store, tv, sessionCache, ownerUser.ID, "workspace:read worker:read")
+	wsHandler := service.NewUserEventsHandler(
+		env.store, hubtestutil.TestSecretHasher(), env.broadcaster, env.layoutEngine,
+		sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(tv).WithWorkerSnapshotter(mgmtSvc.SnapshotWorkers)
+	wsSrv := httptest.NewServer(wsHandler)
+	t.Cleanup(wsSrv.Close)
+
+	// Subscribe both a full /ws/userevents stream and a lightweight topics=WORKERS stream.
+	fullConn := dialUserEvents(t, ctx, wsSrv.URL, ownerBearer, channelwire.UserEventsOptions{})
+	workersOnlyConn := dialUserEvents(t, ctx, wsSrv.URL, ownerBearer, channelwire.UserEventsOptions{
+		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
+	})
+
+	boot := readWatchUserEvent(t, ctx, fullConn).GetBootstrap()
+	require.NotNil(t, boot)
+	require.Len(t, boot.GetWorkers().GetWorkers(), 1)
+	assert.Equal(t, workerID, boot.GetWorkers().GetWorkers()[0].GetId())
+	assert.False(t, boot.GetWorkers().GetWorkers()[0].GetOnline())
+
+	connectStream := func() *workerTestPeer {
+		t.Helper()
+		stream := dialWorker(t, ctx, env.server, regResp.GetAuthToken())
+		t.Cleanup(func() { _ = stream.Close() })
+		require.NoError(t, stream.Send(helloRequest(postQuantumHello(0x31))))
+		identity, err := stream.Receive()
+		require.NoError(t, err)
+		require.NotNil(t, identity.GetWorkerIdentity())
+		return stream
+	}
+
+	readWorkersDelta := func(conn *websocket.Conn) []*leapmuxv1.Worker {
+		t.Helper()
+		evt := readWatchUserEvent(t, ctx, conn)
+		require.NotNil(t, evt.GetDelta().GetWorkers(), "expected WorkersDelta frame, got %+v", evt)
+		return evt.GetDelta().GetWorkers().GetWorkers()
+	}
+
+	// 1. Initial Worker connection broadcasts online WorkersDelta.
+	first := connectStream()
+	for _, c := range []*websocket.Conn{fullConn, workersOnlyConn} {
+		workers := readWorkersDelta(c)
+		require.Len(t, workers, 1)
+		assert.Equal(t, workerID, workers[0].GetId())
+		assert.True(t, workers[0].GetOnline())
+	}
+
+	// 2. Replacement /ws/worker connection broadcasts online WorkersDelta, and
+	// closing the superseded old socket does NOT broadcast offline.
+	second := connectStream()
+	for _, c := range []*websocket.Conn{fullConn, workersOnlyConn} {
+		workers := readWorkersDelta(c)
+		require.Len(t, workers, 1)
+		assert.Equal(t, workerID, workers[0].GetId())
+		assert.True(t, workers[0].GetOnline())
+	}
+	for {
+		if _, err := first.Receive(); err != nil {
+			break
+		}
+	}
+	assert.True(t, env.wMgr.OnlineForTrustedPath(workerID))
+
+	// A DomainSections sentinel arrives on fullConn with Workers == nil, proving
+	// superseded socket teardown did not publish an offline DomainWorkers wake.
+	env.broadcaster.Publish(ownerUID, syncbus.Notification{Domains: syncbus.DomainSections})
+	sentinel := readWatchUserEvent(t, ctx, fullConn)
+	require.NotNil(t, sentinel.GetDelta().GetSections())
+	assert.Nil(t, sentinel.GetDelta().GetWorkers(), "closing superseded socket must not broadcast offline WorkersDelta")
+
+	// 3. Closing the active replacement socket takes the Worker offline.
+	require.NoError(t, second.Close())
+	for _, c := range []*websocket.Conn{fullConn, workersOnlyConn} {
+		workers := readWorkersDelta(c)
+		require.Len(t, workers, 1)
+		assert.Equal(t, workerID, workers[0].GetId())
+		assert.False(t, workers[0].GetOnline())
+	}
+
+	// 4. Admin deregisters the offline Worker -> owner receives updated WorkersDelta with worker removed.
+	adminEffects := service.NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(env.store), env.notifier, nil).WithBroadcaster(env.broadcaster)
+	adminWorkerSvc := service.NewAdminWorkerService(env.store, env.wMgr, adminEffects)
+	_, err = adminWorkerSvc.DeregisterWorker(ctx, &leapmuxv1.AdminWorkerServiceDeregisterWorkerRequest{Id: workerID})
+	require.NoError(t, err)
+
+	for _, c := range []*websocket.Conn{fullConn, workersOnlyConn} {
+		workers := readWorkersDelta(c)
+		assert.Empty(t, workers, "admin deregister must push updated WorkersDelta removing the worker")
+	}
 }

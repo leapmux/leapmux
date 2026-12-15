@@ -2,7 +2,7 @@ import { Code } from '@connectrpc/connect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
-import { laneClientId } from '~/lib/sync/clientId'
+import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { workerMetaSync } from '~/lib/workerPrivateEvents'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred, settle } from '~/test-support/async'
@@ -25,6 +25,7 @@ vi.mock('~/api/workerRpc', () => ({
 describe('syncRemoteWorkerName', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetTabInstanceIdForTest()
     workerMetaSync.resetAll()
     resetStorageAccountForTests()
     setStorageAccountForTests('user-1')
@@ -225,5 +226,38 @@ describe('syncRemoteWorkerName', () => {
     rpc2.reject(err2)
     await expect(p2).rejects.toBe(err2)
     expect(workerInfoStore.getName('w1')).toBe('User2 Box')
+  })
+
+  it('keeps clientSeq monotonic across transient workerMetaSync.resetWorker on the same tabInstanceId', async () => {
+    workerInfoStore.applyIdentity('w1', 'Old Name')
+    workerMetaSync.applyAuthoritative('w1', { workerName: 'Old Name' }, 0n, { bootId: 'boot-1' })
+
+    const rpc1 = deferred<{ name: string }>()
+    mockRenameWorker.mockReturnValueOnce(rpc1.promise)
+    const p1 = syncRemoteWorkerName({ workerId: 'w1', name: 'First Name', online: true })
+    await settle()
+    const seq1 = (mockRenameWorker.mock.calls[0]?.[1] as { clientSeq: bigint }).clientSeq
+    rpc1.resolve({ name: 'First Name' })
+    await expect(p1).resolves.toBe('First Name')
+    workerMetaSync.applyAuthoritative('w1', { workerName: 'First Name' }, seq1, { bootId: 'boot-1' })
+
+    // Transient disconnect resets the per-Worker SyncEngine on the same page load,
+    // while the Worker stays alive (same boot-1, clientAcks still holds seq1).
+    workerMetaSync.resetWorker('w1')
+    workerMetaSync.applyAuthoritative('w1', { workerName: 'First Name' }, seq1, { bootId: 'boot-1' })
+
+    const rpc2 = deferred<{ name: string }>()
+    mockRenameWorker.mockReturnValueOnce(rpc2.promise)
+    const p2 = syncRemoteWorkerName({ workerId: 'w1', name: 'Second Name', online: true })
+    await settle()
+    const seq2 = (mockRenameWorker.mock.calls[1]?.[1] as { clientSeq: bigint }).clientSeq
+    expect(seq2).toBeGreaterThan(seq1)
+
+    // Stale stream echo carrying the previous ackedClientSeq (seq1) must NOT evict the new optimistic rename.
+    workerMetaSync.applyAuthoritative('w1', { workerName: 'First Name' }, seq1, { bootId: 'boot-1' })
+    expect(workerMetaSync.speculativeWorkerName('w1')).toBe('Second Name')
+
+    rpc2.resolve({ name: 'Second Name' })
+    await expect(p2).resolves.toBe('Second Name')
   })
 })

@@ -1050,6 +1050,10 @@ func New(cfg Config) *Service {
 	}
 	svc.updateAgentSettingsFn = svc.Agents.UpdateSettings
 	svc.batchGitStatusFn = gitutil.BatchGetGitStatus
+	// GitRepos keeps its own real clock rather than sharing svc.Clock: tests
+	// that pass a mock quartz.Clock into Service call clock.Advance(1s) for
+	// retry/worktree timers, which fails if an unrelated 200ms git debounce
+	// timer sits on the same mock clock.
 	svc.GitRepos = newGitRepoCache(quartz.NewReal(), gitRepoCacheDebounce,
 		func(ctx context.Context, dirs []string) []*leapmuxv1.GitRepoStatus {
 			return svc.batchGitStatusFn(ctx, dirs)

@@ -617,8 +617,13 @@ func TestWorkerRetiresOnlyNativeTranscriptsOfTheExactRetiredRoot(t *testing.T) {
 		},
 	})
 	require.NotNil(t, reopen.GetCommitted(), reopen)
-	activeView, err := f.client.PlaceNativeAgentTab(ctx, makeNativeRequest("active-view", roots[0].GetTabId()))
+	activeReq := makeNativeRequest("active-view", roots[0].GetTabId())
+	activeView, err := f.client.PlaceNativeAgentTab(ctx, activeReq)
 	require.NoError(t, err)
+	// Idempotent same-root replay while live returns the exact existing placement.
+	replayedActiveView, err := f.client.PlaceNativeAgentTab(ctx, activeReq)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(activeView, replayedActiveView), "same-root PlaceNativeAgentTab replay must return existing placement")
 	keepView, err := f.client.PlaceNativeAgentTab(ctx, makeNativeRequest("retained-view", roots[1].GetTabId()))
 	require.NoError(t, err)
 
@@ -636,9 +641,33 @@ func TestWorkerRetiresOnlyNativeTranscriptsOfTheExactRetiredRoot(t *testing.T) {
 	tabs := snapTabs(f.snapshot(t))
 	assert.NotContains(t, tabs, activeView.GetTab().GetTabId())
 	assert.Contains(t, tabs, keepView.GetTab().GetTabId())
+
+	// native_agent_tab_lineages permanently retains retired native tab IDs.
+	lineage, err := f.base.Layout().GetNativeAgentLineage(t.Context(), f.owner, activeView.GetTab().GetTabId())
+	require.NoError(t, err)
+	assert.Equal(t, f.workerID, lineage.WorkerID)
+	assert.Equal(t, roots[0].GetTabId(), lineage.RootAgentID)
+
 	for _, delayed := range []*leapmuxv1.PlaceNativeAgentTabRequest{reviveRequest, makeNativeRequest("new-late-view", roots[0].GetTabId())} {
 		_, err := f.client.PlaceNativeAgentTab(ctx, delayed)
 		require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 		assert.NotContains(t, snapTabs(f.snapshot(t)), delayed.GetCreation().GetTabId())
 	}
+
+	// Hijack attempt: reusing the retired tab_id under a different live root on the same worker must fail.
+	_, err = f.client.PlaceNativeAgentTab(ctx, makeNativeRequest("active-view", roots[1].GetTabId()))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	assert.NotContains(t, snapTabs(f.snapshot(t)), "active-view")
+
+	// Cross-worker hijack attempt: reusing the retired tab_id under a live root on a second worker must fail.
+	_, otherWorkerToken := hubtestutil.CreateTestWorker(t, f.base, f.owner.String())
+	otherRootReq := firstLeafPublication(ws, "other-worker-root")
+	otherRootReq.TabType = leapmuxv1.TabType_TAB_TYPE_AGENT
+	otherRoot := publishFixtureTab(t, f, otherWorkerToken, otherRootReq).GetTab()
+	_, err = f.client.PlaceNativeAgentTab(
+		publicationConnectorContext(t.Context(), otherWorkerToken),
+		makeNativeRequest("active-view", otherRoot.GetTabId()),
+	)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	assert.NotContains(t, snapTabs(f.snapshot(t)), "active-view")
 }

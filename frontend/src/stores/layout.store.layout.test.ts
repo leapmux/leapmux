@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { useLayoutFocusSweep } from '~/stores/layout.store'
 import { emitSplitTile } from '~/stores/layoutOps'
 import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
@@ -449,5 +450,56 @@ describe('useLayoutFocusSweep', () => {
         }
       })
     }, { workspaceId: 'ws-seed', rootTileId: 'seed-root' })
+  })
+})
+
+describe('submitLayout draft restoration', () => {
+  it('restores remapped local draft tabs when bridge.commit resolves unknown', async () => {
+    await withTestLayoutBridge(async () => {
+      const baseBridge = getLayoutBridge()!
+      const drafts = createDraftTabStore()
+      const draft = drafts.openDraft({ workspaceId: 'ws-test', tileId: 'root-leaf' })
+
+      const unknownBridge = {
+        ...baseBridge,
+        commit: vi.fn().mockResolvedValue({ kind: 'unknown', idempotencyKey: 'k-unknown' }),
+      }
+
+      const split = emitSplitTile(unknownBridge, 'root-leaf', 'horizontal', drafts)
+      expect(split).not.toBeNull()
+      // Immediately remapped optimistically to the split's childA.
+      expect(draft.tileId).toBe(split!.childA)
+
+      await Promise.resolve()
+      // When commit resolves { kind: 'unknown' }, speculative state rolls back so
+      // the draft must be restored to its original surviving tileId.
+      expect(draft.tileId).toBe('root-leaf')
+    }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
+  })
+
+  it('keeps remapped local draft tabs when bridge.commit commits and restores them on rejected', async () => {
+    await withTestLayoutBridge(async () => {
+      const baseBridge = getLayoutBridge()!
+      const drafts = createDraftTabStore()
+      const draft = drafts.openDraft({ workspaceId: 'ws-test', tileId: 'root-leaf' })
+
+      const rejectedBridge = {
+        ...baseBridge,
+        commit: vi.fn().mockResolvedValue({ kind: 'rejected', reason: 'conflict' }),
+      }
+      const rejectedSplit = emitSplitTile(rejectedBridge, 'root-leaf', 'horizontal', drafts)
+      expect(draft.tileId).toBe(rejectedSplit!.childA)
+      await Promise.resolve()
+      expect(draft.tileId).toBe('root-leaf')
+
+      const committedBridge = {
+        ...baseBridge,
+        commit: vi.fn().mockResolvedValue({ kind: 'committed', value: undefined }),
+      }
+      const committedSplit = emitSplitTile(committedBridge, 'root-leaf', 'horizontal', drafts)
+      expect(draft.tileId).toBe(committedSplit!.childA)
+      await Promise.resolve()
+      expect(draft.tileId).toBe(committedSplit!.childA)
+    }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
   })
 })

@@ -1,11 +1,13 @@
 /// <reference types="vitest/globals" />
 import type { Tab } from './tab.types'
-import type { LayoutCommandOutcome } from '~/lib/layout'
+import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutBridge, LayoutCommandOutcome, LayoutState } from '~/lib/layout'
+import type { SyncCommandEnvelope } from '~/lib/sync/syncEngine'
 import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { describe, expect, it, vi } from 'vitest'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   LayoutCommandCommittedSchema,
   LayoutCommandRejectedSchema,
@@ -14,6 +16,8 @@ import {
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { LayoutTabPlacementSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { applyLayoutCommand, emptyLayoutState, setLayoutBridge } from '~/lib/layout'
+import { createSyncEngine } from '~/lib/sync/syncEngine'
 import { deferred } from '~/test-support/async'
 import { addTestTab, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { tabKey } from './tab.helpers'
@@ -262,6 +266,94 @@ describe('tabOps', () => {
         })).toBeGreaterThan(0)
         expect(harness.speculativeState.tabs.art1?.artifactViewMode).toBe(TabArtifactViewMode.SOURCE)
       })
+    })
+
+    it('preserves disjoint presentation field updates and coalesces same-field updates within the 16 ms SyncEngine window', async () => {
+      vi.useFakeTimers()
+      const initial: LayoutState = {
+        ...emptyLayoutState('u-pres'),
+        workspaces: {
+          'ws-test': { workspaceId: 'ws-test', rootNodeId: 'main-tile', pins: [] },
+        },
+        nodes: {
+          'main-tile': {
+            nodeId: 'main-tile',
+            workspaceId: 'ws-test',
+            kind: NodeKind.LEAF,
+            parentId: '',
+            position: '',
+            direction: SplitDirection.UNSPECIFIED,
+            ratios: [],
+            gridRows: 0,
+            gridCols: 0,
+            rowRatios: [],
+            colRatios: [],
+          },
+        },
+        tabs: {
+          f1: {
+            tabType: TabType.FILE,
+            tabId: 'f1',
+            workspaceId: 'ws-test',
+            tileId: 'main-tile',
+            workerId: 'w-1',
+            position: 'n',
+            parentTabId: '',
+            parentRev: 0n,
+            nativeRootAgentId: '',
+          },
+        },
+      }
+      const dispatched: SyncCommandEnvelope<LayoutCommand>[][] = []
+      const engine = createSyncEngine<LayoutState | null, LayoutCommand>({
+        lane: 'layout',
+        initialState: initial,
+        reducer: applyLayoutCommand,
+        send: async (entries) => {
+          dispatched.push([...entries])
+          return entries.map(() => ({ kind: 'committed' as const, value: undefined }))
+        },
+      })
+      const bridge: LayoutBridge = {
+        workspaceId: () => 'ws-test',
+        confirmedState: engine.confirmed,
+        speculativeState: engine.speculative,
+        enqueue: (cmd, opts) => engine.enqueue(cmd, opts),
+        commit: async () => ({ kind: 'unknown', idempotencyKey: '' }),
+        submitConfirmed: async () => ({ kind: 'unknown', idempotencyKey: '' }),
+        flushThrough: seq => engine.flushThrough(seq),
+        flushNow: opts => engine.flushNow(opts),
+        latestSeqForTile: () => 0,
+      }
+      setLayoutBridge(bridge)
+      try {
+        emitSetTabPresentation(TabType.FILE, 'f1', { fileViewMode: 'unified-diff' })
+        emitSetTabPresentation(TabType.FILE, 'f1', { fileDiffBase: 'head-vs-staged' })
+        emitSetTabPresentation(TabType.FILE, 'f1', { displayMode: 'split' })
+        emitSetTabPresentation(TabType.FILE, 'f1', { fileViewMode: 'split-diff' })
+
+        expect(engine.speculative()?.tabs.f1).toMatchObject({
+          fileViewMode: TabFileViewMode.SPLIT_DIFF,
+          fileDiffBase: 'head-vs-staged',
+          displayMode: TabDisplayMode.SPLIT,
+        })
+        expect(engine.pendingCount()).toBe(3)
+
+        await vi.advanceTimersByTimeAsync(16)
+        expect(dispatched).toHaveLength(1)
+        expect(dispatched[0]).toHaveLength(3)
+        const sentModes = dispatched[0]!.map(e => (e.cmd.kind.case === 'setTabPresentation'
+          ? e.cmd.kind.value
+          : null))
+        expect(sentModes.some(v => v?.fileViewMode === TabFileViewMode.SPLIT_DIFF)).toBe(true)
+        expect(sentModes.some(v => v?.fileDiffBase === 'head-vs-staged')).toBe(true)
+        expect(sentModes.some(v => v?.displayMode === TabDisplayMode.SPLIT)).toBe(true)
+      }
+      finally {
+        setLayoutBridge(null)
+        engine.dispose()
+        vi.useRealTimers()
+      }
     })
   })
 

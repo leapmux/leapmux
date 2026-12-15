@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1693,4 +1694,96 @@ func TestRegistryCache_AFailedTransactionBodyRestoresTheCacheAndWritesNothing(t 
 	require.NoError(t, err)
 	require.Len(t, rows, 1, "the transaction rolled back, so the body's write never landed")
 	assert.Equal(t, "t1", rows[0].TaskID)
+}
+
+func TestOutputTodos_AllMutationPathsPublishAgentStateLevel(t *testing.T) {
+	t.Parallel()
+
+	waitForTodoCounts := func(t *testing.T, rec *privateEventRecorder, agentID string, wantTotal, wantCompleted int32) {
+		t.Helper()
+		require.Eventuallyf(t, func() bool {
+			for _, evt := range rec.snapshot() {
+				st := evt.GetStateUpdate().GetAgentState()
+				if st != nil && st.GetAgentId() == agentID &&
+					st.GetTodoTotal() == wantTotal && st.GetTodoCompleted() == wantCompleted {
+					return true
+				}
+			}
+			return false
+		}, 2*time.Second, 5*time.Millisecond,
+			"expected PrivateEvents AgentStateLevel for %s with todo_total=%d todo_completed=%d", agentID, wantTotal, wantCompleted)
+	}
+
+	t.Run("standalone todo snapshot persists and publishes AgentStateLevel", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := context.Background()
+		const agentID = "agent-todo-snap"
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: agentID, WorkingDir: t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		}))
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
+		sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+		require.NoError(t, err)
+		captured := agent.CaptureTranscript(sink, agent.MessageContent{}, agent.SpanInfo{})
+		prepared, err := sink.PrepareTodoSnapshot(captured, []todoevents.Item{
+			{Content: "First", Status: todoevents.StatusCompleted},
+			{Content: "Second", Status: todoevents.StatusPending},
+		})
+		require.NoError(t, err)
+		applied, err := prepared.Persist()
+		require.NoError(t, err)
+		require.True(t, applied)
+
+		waitForTodoCounts(t, rec, agentID, 2, 1)
+	})
+
+	t.Run("notification todo event publishes AgentStateLevel", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := context.Background()
+		const agentID = "agent-todo-notif"
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: agentID, WorkingDir: t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE,
+		}))
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
+		raw := []byte(`{"method":"session/todoListChanged","params":{"sessionId":"s1","viewCursor":"todos:1","revision":1,"sourceTool":"write_todos","items":[{"text":"Done","status":"completed"},{"text":"Active","status":"inProgress"},{"text":"Next","status":"pending"}]}}`)
+		plugin := svc.Agents.Registry().Plugin(leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE)
+		written, err := svc.Output.persistNotificationThreaded(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, plugin,
+			leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw})
+		require.NoError(t, err)
+		require.True(t, written)
+
+		waitForTodoCounts(t, rec, agentID, 3, 1)
+	})
+
+	t.Run("message enrichment todo update publishes AgentStateLevel", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := context.Background()
+		const agentID = "agent-todo-enrich"
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: agentID, WorkingDir: t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+		}))
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
+		sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
+		require.NoError(t, err)
+		original := closingToolCallRow(t, sink, "call-priv-1")
+		replace := `{"toolCallId":"call-priv-1","todos":[` +
+			`{"id":"1","content":"one","status":"completed"},` +
+			`{"id":"2","content":"two","status":"pending"}],"merge":false}`
+		written, err := sink.EnrichMessage(agent.MessageEnrichment{
+			SpanID: "call-priv-1", OriginalContent: original, SupplementalContent: cursorTodoSupplement(t, "call-priv-1", replace),
+		})
+		require.NoError(t, err)
+		require.True(t, written)
+
+		waitForTodoCounts(t, rec, agentID, 2, 1)
+	})
 }

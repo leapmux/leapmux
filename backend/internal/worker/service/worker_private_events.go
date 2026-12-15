@@ -29,9 +29,11 @@ type privateStateKey struct {
 }
 
 type pendingStateEntry struct {
-	update    *leapmuxv1.WorkerStateUpdate
-	entityVer uint64
-	rev       uint64
+	update       *leapmuxv1.WorkerStateUpdate
+	entityVer    uint64
+	rev          uint64
+	ackedSeq     uint64
+	minClientSeq uint64
 }
 
 type clientAckEntry struct {
@@ -209,12 +211,6 @@ func (b *PrivateEventsBus) clientAckLocked(ownerKey, clientID string) uint64 {
 		return 0
 	}
 	return lru.get(clientID)
-}
-
-func (b *PrivateEventsBus) currentRevAndAck(ownerKey, clientID string) (uint64, uint64) {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.rev, b.clientAckLocked(ownerKey, clientID)
 }
 
 func (b *PrivateEventsBus) recordClientAckLocked(ownerKey, clientID string, clientSeq uint64) {
@@ -524,6 +520,8 @@ func (b *PrivateEventsBus) PublishStateWithVersion(owner userid.UserID, update *
 	b.entityVersions[key] = entityVer
 	b.rev++
 	rev := b.rev
+	prevAck := b.clientAckLocked(ownerKey, clientID)
+	ackAdvanced := clientID != "" && clientSeq > prevAck
 	b.recordClientAckLocked(ownerKey, clientID, clientSeq)
 
 	for _, sub := range b.subscribers[ownerKey] {
@@ -533,11 +531,20 @@ func (b *PrivateEventsBus) PublishStateWithVersion(owner userid.UserID, update *
 		if !sub.matchesStateUpdate(key.domain, update) {
 			continue
 		}
+		ackedSeq := b.clientAckLocked(ownerKey, sub.clientID)
 		sub.mu.Lock()
+		minClientSeq := sub.pendingState[key].minClientSeq
+		if ackAdvanced && clientID == sub.clientID {
+			if minClientSeq == 0 || clientSeq < minClientSeq {
+				minClientSeq = clientSeq
+			}
+		}
 		sub.pendingState[key] = pendingStateEntry{
-			update:    update,
-			entityVer: entityVer,
-			rev:       rev,
+			update:       update,
+			entityVer:    entityVer,
+			rev:          rev,
+			ackedSeq:     ackedSeq,
+			minClientSeq: minClientSeq,
 		}
 		sub.signalLocked()
 		sub.mu.Unlock()
@@ -976,6 +983,11 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 			}
 			var stateBatch []pendingStateEntry
 			var cmdBatch []*leapmuxv1.WorkerLiveCommand
+			// Acquire b.mu.RLock before sub.mu.Lock (matching PublishStateWithVersion
+			// and PublishCommand lock order) so curRev/curAck are read atomically
+			// with the drained batches and never advance ahead of an undrained state
+			// update.
+			b.mu.RLock()
 			sub.mu.Lock()
 			if len(sub.pendingState) > 0 {
 				stateBatch = make([]pendingStateEntry, 0, len(sub.pendingState))
@@ -988,7 +1000,10 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 				cmdBatch = sub.cmdRing
 				sub.cmdRing = nil
 			}
+			curRev := b.rev
+			curAck := b.clientAckLocked(ownerKey, opts.ClientID)
 			sub.mu.Unlock()
+			b.mu.RUnlock()
 
 			if len(stateBatch) > 1 {
 				sort.Slice(stateBatch, func(i, j int) bool {
@@ -996,18 +1011,29 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 				})
 			}
 
-			curRev, curAck := b.currentRevAndAck(ownerKey, opts.ClientID)
-			for _, entry := range stateBatch {
+			// Cap each state frame's acked_client_seq below any unsettled
+			// clientSeq belonging to a later frame in stateBatch (which can
+			// happen if a coalesced overwrite moved an earlier seq to a higher rev).
+			frameAcks := make([]uint64, len(stateBatch))
+			var suffixMinSeq uint64
+			for i := len(stateBatch) - 1; i >= 0; i-- {
+				ack := stateBatch[i].ackedSeq
+				if suffixMinSeq > 0 && ack >= suffixMinSeq {
+					ack = suffixMinSeq - 1
+				}
+				frameAcks[i] = ack
+				if s := stateBatch[i].minClientSeq; s > 0 && (suffixMinSeq == 0 || s < suffixMinSeq) {
+					suffixMinSeq = s
+				}
+			}
+
+			for i, entry := range stateBatch {
 				if ctx.Err() != nil {
 					break
 				}
-				evtRev := curRev
-				if entry.rev > evtRev {
-					evtRev = entry.rev
-				}
 				evt := &leapmuxv1.WorkerPrivateEvent{
-					Rev:            evtRev,
-					AckedClientSeq: curAck,
+					Rev:            entry.rev,
+					AckedClientSeq: frameAcks[i],
 					Payload:        &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: entry.update},
 				}
 				if err := sendFn(ctx, evt); err != nil && ctx.Err() == nil {

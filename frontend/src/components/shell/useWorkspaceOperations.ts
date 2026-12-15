@@ -12,15 +12,11 @@ import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { hasStorageAccount } from '~/lib/browserStorage'
 import { appendPosition, mid } from '~/lib/lexorank'
-import { laneClientId } from '~/lib/sync/clientId'
+import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 import { cleanName } from '~/lib/validate'
 import { filterWorkspaces, sortWorkspaces } from '~/lib/workspaceSort'
 import { isWorkspaceSection } from './sectionUtils'
 import { removeWorkspaceFromMru } from './workspaceSwitcher'
-
-// Strictly monotonic per tab lifetime so workspace write RPCs never reuse a
-// lower client_seq against persisted Hub user_client_acks for `<tabInstanceId>:workspaces`.
-let workspaceClientSeq = 0
 
 export interface SectionGroup {
   section: Section
@@ -251,7 +247,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         workspaceId: id,
         title,
         clientId: laneClientId('workspaces'),
-        clientSeq: BigInt(++workspaceClientSeq),
+        clientSeq: nextLaneClientSeq('workspaces'),
       })
       props.onRefreshWorkspaces()
     }
@@ -289,7 +285,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         ? WorkspaceArchiveState.ARCHIVED
         : WorkspaceArchiveState.ACTIVE,
       clientId: laneClientId('workspaces'),
-      clientSeq: BigInt(++workspaceClientSeq),
+      clientSeq: nextLaneClientSeq('workspaces'),
     })
 
   // An authoritative read may race a move. Refresh after the commit if
@@ -424,7 +420,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       const resp = await workspaceClient.deleteWorkspace({
         workspaceId,
         clientId: laneClientId('workspaces'),
-        clientSeq: BigInt(++workspaceClientSeq),
+        clientSeq: nextLaneClientSeq('workspaces'),
       })
 
       // 2. Clean up resources on each worker via E2EE. Each worker gets exactly

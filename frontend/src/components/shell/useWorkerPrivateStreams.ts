@@ -399,18 +399,11 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         trackedControlAgentIds: new Set(),
         settleSeqByAgent: new Map(),
       }
-      const acceptsMetadata = (tabId: string, type: TabType) => {
-        if (!isCurrent())
-          return false
-        const record = opts.state()!.tabs[tabId]
-        return record
-          ? record.tabType === type && record.workerId === workerId
-          : !retiredTabIds.has(tabId) && opts.acceptsEarlyMetadata(tabId, type, workerId)
-      }
-      // Option 1b Worker-owned state (agents, terminals, tab_attention) may
-      // arrive before Hub layout placement and must never be discarded for
-      // absent layout records unless the tab was already seen live and retired.
-      // If the layout has a record for `tabId`, require matching type and Worker.
+      // Option 1b Worker-owned state (agents, terminals, tab_attention, and
+      // tab payloads) may arrive before Hub layout placement and must never be
+      // discarded for absent layout records unless the tab was already seen
+      // live and retired. If the layout has a record for `tabId`, require
+      // matching type and Worker.
       const acceptsWorkerTabState = (tabId: string, type: TabType) => {
         if (!isCurrent())
           return false
@@ -850,18 +843,14 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             invalidateArtifactHistory(workerId, artifactId)
         },
         onTabPayloadRegistered: (evt) => {
-          if (!acceptsMetadata(evt.tabId, tabPayloadTypeForView(evt.payload)))
+          if (!acceptsWorkerTabState(evt.tabId, tabPayloadTypeForView(evt.payload)))
             return
-          // Mirror onto the joined tab so existing file-tab rendering (which
-          // reads `tab.filePath`) and the branch grouping (which reads
-          // `tab.workingDir`) see what arrived on the private-event stream --
-          // typically when another client opened the file, or when this client
-          // joined after the open.
-          //
-          // Local pending creation accepts the Worker's normalized payload before
-          // canonical publication. Unknown peer IDs wait for canonical publication
-          // and the hydrator, so a lost revoke cannot leave unowned private data.
-          // The shared mapper marks this complete Worker answer as hydrated.
+          // Mirror onto the joined tab so file/image/artifact/browser rendering
+          // and branch grouping see what arrived on the private-event stream —
+          // including when another client opened the tab and `TabPayloadRegistered`
+          // arrives ahead of the Hub layout delta. `WatchWorkerPrivateEvents` is
+          // the sole payload source since `useTabHydrators` issues no `GetTabPayload`;
+          // `onTabPayloadRevoked` reclaims any unpublished payload that is cancelled.
           opts.metadata.patchPayload(evt.tabId, tabPayloadMetadata(evt.payload))
         },
       })

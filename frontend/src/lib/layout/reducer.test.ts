@@ -403,6 +403,173 @@ describe('applyLayoutCommand', () => {
       },
     }))!
     expect(rejectedRoot).toBe(split)
+
+    // Non-root ancestor / descendant swaps are rejected in both directions.
+    const nested = applyLayoutCommand(split, create(LayoutCommandSchema, {
+      kind: {
+        case: 'splitTile',
+        value: create(SplitTileCommandSchema, {
+          tileId: 'a',
+          direction: SplitDirection.HORIZONTAL,
+          childAId: 'a1',
+          childBId: 'a2',
+        }),
+      },
+    }))!
+    const rejectedAncestorFirst = applyLayoutCommand(nested, create(LayoutCommandSchema, {
+      kind: {
+        case: 'swapTiles',
+        value: create(SwapTilesCommandSchema, { tileAId: 'a', tileBId: 'a1' }),
+      },
+    }))!
+    expect(rejectedAncestorFirst).toBe(nested)
+
+    const rejectedDescendantFirst = applyLayoutCommand(nested, create(LayoutCommandSchema, {
+      kind: {
+        case: 'swapTiles',
+        value: create(SwapTilesCommandSchema, { tileAId: 'a1', tileBId: 'a' }),
+      },
+    }))!
+    expect(rejectedDescendantFirst).toBe(nested)
+  })
+
+  it('closes additionalCloseTabs and applies reparents in closeTile and replaceGridWithLeaf', () => {
+    let split = applyLayoutCommand(baseState(), create(LayoutCommandSchema, {
+      kind: {
+        case: 'splitTile',
+        value: create(SplitTileCommandSchema, {
+          tileId: 'root-1',
+          direction: SplitDirection.VERTICAL,
+          childAId: 'left',
+          childBId: 'right',
+        }),
+      },
+    }))!
+    split = {
+      ...split,
+      tabs: {
+        ...split.tabs,
+        't-parent': {
+          tabType: TabType.AGENT,
+          tabId: 't-parent',
+          workspaceId: 'ws-1',
+          tileId: 'right',
+          workerId: 'w-1',
+          position: 'a',
+          parentTabId: '',
+          parentRev: 1n,
+          nativeRootAgentId: '',
+        },
+        't-extra': {
+          tabType: TabType.FILE,
+          tabId: 't-extra',
+          workspaceId: 'ws-1',
+          tileId: 'right',
+          workerId: 'w-1',
+          position: 'b',
+          parentTabId: 't-1',
+          parentRev: 1n,
+          nativeRootAgentId: '',
+        },
+        't-child': {
+          tabType: TabType.FILE,
+          tabId: 't-child',
+          workspaceId: 'ws-1',
+          tileId: 'right',
+          workerId: 'w-1',
+          position: 'c',
+          parentTabId: 't-1',
+          parentRev: 1n,
+          nativeRootAgentId: '',
+        },
+      },
+    }
+
+    // Invalid reparent targeting a closed tab is a no-op.
+    const invalidClose = applyLayoutCommand(split, create(LayoutCommandSchema, {
+      kind: {
+        case: 'closeTile',
+        value: create(CloseTileCommandSchema, {
+          tileId: 'left',
+          additionalCloseTabs: [
+            create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-extra' }),
+          ],
+          reparents: [
+            create(SetTabParentCommandSchema, {
+              tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-child' }),
+              parentTabId: 't-extra',
+            }),
+          ],
+        }),
+      },
+    }))!
+    expect(invalidClose).toBe(split)
+
+    const closedTile = applyLayoutCommand(split, create(LayoutCommandSchema, {
+      kind: {
+        case: 'closeTile',
+        value: create(CloseTileCommandSchema, {
+          tileId: 'left',
+          additionalCloseTabs: [
+            create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-extra' }),
+          ],
+          reparents: [
+            create(SetTabParentCommandSchema, {
+              tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-child' }),
+              parentTabId: 't-parent',
+            }),
+          ],
+        }),
+      },
+    }))!
+    expect(closedTile.nodes['root-1']?.kind).toBe(NodeKind.LEAF)
+    expect(closedTile.tabs['t-1']).toBeUndefined()
+    expect(closedTile.tabs['t-extra']).toBeUndefined()
+    expect(closedTile.tabs['t-parent']?.tileId).toBe('root-1')
+    expect(closedTile.tabs['t-child']?.tileId).toBe('root-1')
+    expect(closedTile.tabs['t-child']?.parentTabId).toBe('t-parent')
+    expect(closedTile.tabs['t-child']?.parentRev).toBe(2n)
+
+    // Non-root replaceGridWithLeaf with additionalCloseTabs and reparents.
+    let gridState = applyLayoutCommand(split, create(LayoutCommandSchema, {
+      kind: {
+        case: 'makeGrid',
+        value: create(MakeGridCommandSchema, {
+          tileId: 'left',
+          rows: 1,
+          cols: 2,
+          cells: [
+            create(GridCellSeedSchema, { nodeId: 'g00', position: '0,0' }),
+            create(GridCellSeedSchema, { nodeId: 'g01', position: '0,1' }),
+          ],
+        }),
+      },
+    }))!
+    gridState = applyLayoutCommand(gridState, create(LayoutCommandSchema, {
+      kind: {
+        case: 'replaceGridWithLeaf',
+        value: create(ReplaceGridWithLeafCommandSchema, {
+          gridNodeId: 'left',
+          replacementLeafId: 'leaf-replacement',
+          additionalCloseTabs: [
+            create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-extra' }),
+          ],
+          reparents: [
+            create(SetTabParentCommandSchema, {
+              tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-child' }),
+              parentTabId: 't-parent',
+            }),
+          ],
+        }),
+      },
+    }))!
+    expect(gridState.nodes.left).toBeUndefined()
+    expect(gridState.nodes.g00).toBeUndefined()
+    expect(gridState.nodes['leaf-replacement']?.kind).toBe(NodeKind.LEAF)
+    expect(gridState.tabs['t-1']).toBeUndefined()
+    expect(gridState.tabs['t-extra']).toBeUndefined()
+    expect(gridState.tabs['t-child']?.parentTabId).toBe('t-parent')
+    expect(gridState.tabs['t-child']?.parentRev).toBe(2n)
   })
 
   it('preserves floating windows and floating tabs during rewriteWorkspaceLayout when replaceFloatingWindows is false', () => {
@@ -591,6 +758,21 @@ describe('applyLayoutCommand', () => {
     expect(closed.floatingWindows['fw-1']).toBeUndefined()
     expect(closed.nodes['fw-root']).toBeUndefined()
     expect(closed.tabs['fw-tab']).toBeUndefined()
+
+    // Replaying updateFloatingWindow against a deleted window is a no-op without resurrection.
+    const replayedUpdate = applyLayoutCommand(closed, create(LayoutCommandSchema, {
+      kind: {
+        case: 'updateFloatingWindow',
+        value: create(UpdateFloatingWindowCommandSchema, {
+          windowId: 'fw-1',
+          x: 50,
+          y: 60,
+          opacity: 0.5,
+        }),
+      },
+    }))!
+    expect(replayedUpdate).toBe(closed)
+    expect(replayedUpdate.floatingWindows['fw-1']).toBeUndefined()
   })
 
   it('handles moveTab, reorderTabs, setTabParent, setTabPresentation, closeTabs, and checkout pins', () => {

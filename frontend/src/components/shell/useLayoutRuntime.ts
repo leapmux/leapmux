@@ -12,7 +12,7 @@ import type { EnqueueOptions, FlushNowOptions, SyncDispatchOutcome } from '~/lib
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { batch, createEffect, createSignal, onCleanup } from 'solid-js'
+import { batch, createComputed, createSignal, onCleanup, untrack } from 'solid-js'
 import { layoutClient, layoutUnloadClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
 import { channelManager } from '~/api/workerRpc'
@@ -473,18 +473,20 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     latestSeqForTile: (tileId: string) => tileCreationSeqs.get(tileId) ?? 0,
   }
 
-  createEffect(() => {
+  createComputed(() => {
     const account = opts.storageAccount()
-    if (!account) {
-      currentAccount = null
-      resetAccountState()
-      return
-    }
-    if (currentAccount && currentAccount !== account)
-      resetAccountState()
-    currentAccount = account
-    setPendingPins(loadPendingPins())
-    setLayoutBridge(bridge)
+    untrack(() => {
+      if (!account) {
+        currentAccount = null
+        resetAccountState()
+        return
+      }
+      if (currentAccount && currentAccount !== account)
+        resetAccountState()
+      currentAccount = account
+      setPendingPins(loadPendingPins())
+      setLayoutBridge(bridge)
+    })
   })
 
   onCleanup(opts.onAccountEnd(() => {
@@ -497,6 +499,10 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     return account
       ? storageAccountUserId(account)
       : ''
+  }
+
+  const announceFatalClose = (info: FatalCloseInfo) => {
+    showStickyWarnToast(fatalCloseMessage(info))
   }
 
   const userEvents = useUserEvents({
@@ -525,9 +531,11 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     },
     onFatalClose: (info: FatalCloseInfo) => {
       void channelManager.closeAll()
-      showStickyWarnToast(fatalCloseMessage(info))
+      announceFatalClose(info)
     },
   })
+
+  onCleanup(channelManager.onFatalClose(announceFatalClose))
 
   const retryablePinEdits = (): readonly RetryablePinEdit[] =>
     pendingPins().map(entry => ({

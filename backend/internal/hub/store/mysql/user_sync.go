@@ -24,14 +24,23 @@ func (s *userSyncStore) EnsureAndBumpRev(ctx context.Context, userID userid.User
 	if !ok {
 		return 0, store.ErrInvalidArgument
 	}
-	if err := s.conn.q.EnsureAndBumpUserSyncRev(ctx, owner); err != nil {
-		return 0, s.conn.queryError(err)
-	}
-	rev, err := s.conn.q.GetUserSyncRevForUpdate(ctx, owner)
+	var rev uint64
+	err := s.conn.withTransaction(ctx, func(tx *mysqlConn) error {
+		rev = 0
+		if err := tx.q.EnsureAndBumpUserSyncRev(ctx, owner); err != nil {
+			return tx.queryError(err)
+		}
+		got, err := tx.q.GetUserSyncRevForUpdate(ctx, owner)
+		if err != nil {
+			return tx.queryError(err)
+		}
+		rev = uint64(got)
+		return nil
+	})
 	if err != nil {
-		return 0, s.conn.queryError(err)
+		return 0, err
 	}
-	return uint64(rev), nil
+	return rev, nil
 }
 
 func (s *userSyncStore) GetRev(ctx context.Context, userID userid.UserID) (uint64, error) {

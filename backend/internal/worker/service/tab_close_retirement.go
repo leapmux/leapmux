@@ -132,8 +132,13 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 		if svc.PrivateEvents != nil {
 			owner := svc.RegisteredBy()
 			for _, id := range retirement.ClosedAgentIDs {
+				unlockAgent := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, id)
 				svc.PrivateEvents.PublishAgentRemoved(owner, id)
+				unlockAgent()
+
+				unlockControls := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS, id)
 				svc.PrivateEvents.PublishAgentControls(owner, id, nil)
+				unlockControls()
 			}
 		}
 	}
@@ -144,7 +149,9 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 			svc.retireTerminalEventHistory(key.tabID)
 		}
 		if svc.PrivateEvents != nil {
+			unlockTerm := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, key.tabID)
 			svc.PrivateEvents.PublishTerminalRemoved(svc.RegisteredBy(), key.tabID, false)
+			unlockTerm()
 		}
 	}
 	if retirement.PayloadRevoked {

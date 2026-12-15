@@ -1,7 +1,7 @@
 import type { Accessor } from 'solid-js'
 import type { SyncLane } from './clientId'
 import { batch, createComputed, createRoot, createSignal } from 'solid-js'
-import { laneClientId } from './clientId'
+import { floorLaneClientSeq, laneClientId, nextLaneClientSeq } from './clientId'
 import { generateId } from './id'
 
 export const DEFAULT_COALESCE_WINDOW_MS = 16
@@ -184,9 +184,10 @@ export function createSyncEngine<S, Cmd, R = void>(
     })
   })
 
-  // Keep nextClientSeq monotonic across resets so the same tabInstanceId never
-  // reuses a lower clientSeq against persisted Hub user_client_acks.
-  let nextClientSeq = 0
+  // Allocate clientSeq from the shared per-(tabInstanceId, lane) counter so
+  // engine resets, remounts, and transient Worker reconnects never reuse a
+  // lower clientSeq against persisted Hub or Worker client ack watermarks.
+  const allocClientSeq = (): number => Number(nextLaneClientSeq(options.lane))
   let inFlight = false
   let coalesceTimer: ReturnType<typeof setTimeout> | null = null
   let lastBootId: string | null = null
@@ -408,7 +409,7 @@ export function createSyncEngine<S, Cmd, R = void>(
   }
 
   const enqueue = (cmd: Cmd, opts?: EnqueueOptions): number => {
-    const seq = ++nextClientSeq
+    const seq = allocClientSeq()
     const idempotencyKey = opts?.idempotencyKey ?? generateId()
     const coalesceKey = opts?.coalesceKey
     const requeueOnBootChange = opts?.requeueOnBootChange ?? true
@@ -453,7 +454,7 @@ export function createSyncEngine<S, Cmd, R = void>(
     opts?: CommitOptions,
     retryOnceOnUnknown = false,
   ): Promise<CommitOutcome<R>> => {
-    const seq = ++nextClientSeq
+    const seq = allocClientSeq()
     const idempotencyKey = opts?.idempotencyKey ?? generateId()
     const requeueOnBootChange = opts?.requeueOnBootChange ?? optimistic
 
@@ -521,17 +522,25 @@ export function createSyncEngine<S, Cmd, R = void>(
         // Worker restarted: previous RAM clientAcks were reset. Re-queue any
         // unsettled idempotent commands with fresh monotonic clientSeqs.
         setAckedSeqSignal(ackedClientSeq)
+        floorLaneClientSeq(options.lane, ackedClientSeq)
         setPendingEntries((prev) => {
           const next: PendingEntry<Cmd, R>[] = []
           for (const entry of prev) {
             if (entry.status === 'queued') {
-              next.push(entry)
+              next.push(
+                entry.clientSeq <= ackedClientSeq
+                  ? {
+                      ...entry,
+                      clientSeq: allocClientSeq(),
+                    }
+                  : entry,
+              )
               shouldRedrain = true
             }
             else if (entry.requeueOnBootChange) {
               next.push({
                 ...entry,
-                clientSeq: ++nextClientSeq,
+                clientSeq: allocClientSeq(),
                 status: 'queued',
               })
               shouldRedrain = true
@@ -543,6 +552,7 @@ export function createSyncEngine<S, Cmd, R = void>(
       else {
         const nextAcked = Math.max(ackedSeqSignal(), ackedClientSeq)
         setAckedSeqSignal(nextAcked)
+        floorLaneClientSeq(options.lane, nextAcked)
         setPendingEntries(prev => prev.filter(e => e.clientSeq > nextAcked))
       }
     })

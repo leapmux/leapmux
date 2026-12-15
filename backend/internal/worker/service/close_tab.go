@@ -1087,7 +1087,9 @@ func (svc *Service) closeQuakeTerminal(terminalID string) *leapmuxv1.TabCloseOut
 	svc.clearTerminalLiveSignals(terminalID)
 	svc.terminalCleanups.closeTab(terminalID)
 	if svc.PrivateEvents != nil {
+		unlockTerm := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, terminalID)
 		svc.PrivateEvents.PublishTerminalRemoved(svc.RegisteredBy(), terminalID, true)
+		unlockTerm()
 	}
 	if !join {
 		release()
@@ -1162,9 +1164,6 @@ func (svc *Service) stopTerminalTabForClose(userID, terminalID, workingDir strin
 	svc.clearTerminalBellCoalesce(terminalID)
 	svc.clearTerminalLiveSignals(terminalID)
 	svc.terminalCleanups.closeTab(terminalID)
-	if svc.PrivateEvents != nil {
-		svc.PrivateEvents.PublishTerminalRemoved(svc.RegisteredBy(), terminalID, true)
-	}
 }
 
 func (svc *Service) startupCloseDisposition(choice worktreeCloseChoice, key ownedTabKey, workingDir string, core *startupCore) closeWorktreeDisposition {

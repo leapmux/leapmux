@@ -2795,3 +2795,39 @@ func TestAgentActivitySnapshotReportsPendingControlRequestsWhenIdle(t *testing.T
 	svc.Output.noteControlRequestsRemoved("child-pending-idle", "root-pending-idle", controlRequestInstance{RequestID: "req-child", ClaimToken: "claim-child"})
 	assert.Equal(t, int32(0), svc.Output.AgentActivitySnapshot("child-pending-idle", "root-pending-idle").PendingControlRequests)
 }
+
+func TestActivity_SettleSeqIncrementsMonotonicallyOnEverySettle(t *testing.T) {
+	t.Parallel()
+
+	svc, _ := setupRootSink(t, "root-settle-seq")
+	svc.Output.processRunning = func(string) bool { return true }
+	settles := holdSettles(t, svc.Output)
+	actRec := attachActivityRecorder(svc.Output, "root-settle-seq")
+	privRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
+	for expected := uint64(1); expected <= 3; expected++ {
+		before := len(privRec.snapshot())
+		svc.Output.setTurnActive("root-settle-seq", "root-settle-seq", true)
+		// IDLE -> WORKING is not a settle; settle_seq must not increment yet.
+		assert.Equal(t, expected-1, actRec.last().SettleSeq)
+
+		svc.Output.noteTurnEnded("root-settle-seq", "root-settle-seq", int32(expected), true)
+		svc.Output.setTurnActive("root-settle-seq", "root-settle-seq", false)
+		require.Equal(t, 1, settles.close())
+
+		assert.Equal(t, expected, actRec.last().SettleSeq, "settle %d must increment settle_seq monotonically", expected)
+		assert.Equal(t, leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_TURN_ENDED, actRec.last().GetSettleCause())
+
+		require.Eventuallyf(t, func() bool {
+			for _, evt := range privRec.snapshot()[before:] {
+				if st := evt.GetStateUpdate().GetAgentState(); st != nil &&
+					st.GetAgentId() == "root-settle-seq" &&
+					st.GetSettleSeq() == expected &&
+					st.GetPublishedActivityState() == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE {
+					return true
+				}
+			}
+			return false
+		}, 2*time.Second, 5*time.Millisecond, "PrivateEvents AgentStateLevel must carry settle_seq=%d", expected)
+	}
+}

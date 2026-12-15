@@ -95,6 +95,7 @@ func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 	env := newInventoryTestEnv(t)
 	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "present", 1)
 	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "stale", 1)
+	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "moved", 0)
 	env.seedTab(t, env.bobID, env.bobWS, env.bobWorkerID, "stale", 1)
 	svc := &WorkerConnectorService{
 		hasher:       hubtestutil.TestSecretHasher(),
@@ -111,12 +112,41 @@ func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 	require.Zero(t, sent.Load())
 	// This tab was added after admission; it must not be deleted.
 	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "new", 2)
+	// This admission-time candidate was moved after admission, bumping its
+	// updated_rev; it must survive even when omitted from inventory.
+	moveResp, err := env.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+		Owner:       env.aliceID,
+		PrincipalID: env.aliceID.String(),
+		ClientID:    "inv-move:layout",
+		Commands: []*leapmuxv1.LayoutCommandEnvelope{{
+			ClientSeq:      1,
+			IdempotencyKey: "move-after-admission",
+			Command: &leapmuxv1.LayoutCommand{
+				Kind: &leapmuxv1.LayoutCommand_MoveTab{
+					MoveTab: &leapmuxv1.MoveTabCommand{
+						Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "moved"},
+						TargetTileId: "root-" + env.aliceWS,
+						Position:     "a1",
+					},
+				},
+			},
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, moveResp.GetResults(), 1)
+	require.NotNil(t, moveResp.GetResults()[0].GetCommitted(), moveResp.GetResults()[0])
+	movedAfter, err := env.st.Layout().GetTab(t.Context(), env.aliceID, "moved")
+	require.NoError(t, err)
+	require.Greater(t, movedAfter.UpdatedRev, uint64(0), "MoveTab must advance updated_rev past admission snapshot")
+
 	require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Complete: true}, inventory))
 	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "stale")
 	assert.ErrorIs(t, err, store.ErrNotFound)
 	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "present")
 	require.NoError(t, err)
 	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "new")
+	require.NoError(t, err)
+	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "moved")
 	require.NoError(t, err)
 	_, err = env.st.Layout().GetTab(t.Context(), env.bobID, "stale")
 	require.NoError(t, err)

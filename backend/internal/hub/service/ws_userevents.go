@@ -331,7 +331,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var layoutJournalWake chan struct{}
 	if req.wantLayoutJournal {
 		layoutJournalWake = make(chan struct{}, 1)
-		conn.startLayoutPump(h, user, req, layoutJournalWake)
+		conn.startLayoutPump(h, user, req, layoutJournalWake, nil)
 	}
 
 	if syncCh != nil {
@@ -456,6 +456,7 @@ func (c *userEventsConn) startLayoutPump(
 	user *auth.UserInfo,
 	req userEventsRequest,
 	wake <-chan struct{},
+	onDone func(),
 ) {
 	c.wg.Add(1)
 	go func() {
@@ -463,6 +464,10 @@ func (c *userEventsConn) startLayoutPump(
 		if err := h.pumpLayoutJournal(c, user, req, wake); err != nil {
 			c.cancel()
 			closeForLayoutError(c.ws, err)
+			return
+		}
+		if onDone != nil {
+			onDone()
 		}
 	}()
 }
@@ -530,7 +535,14 @@ func (h *UserEventsHandler) serveLightweightWebSocket(w http.ResponseWriter, r *
 	var layoutJournalWake chan struct{}
 	if req.wantLayoutJournal {
 		layoutJournalWake = make(chan struct{}, 1)
-		conn.startLayoutPump(h, user, req, layoutJournalWake)
+		var onLayoutDone func()
+		if !req.wantWorkers {
+			// Cancel the syncCh forwarder once the layout journal reaches its
+			// workspace End frame so conn.waitPumps unblocks and conn.close
+			// sends StatusNormalClosure.
+			onLayoutDone = conn.cancel
+		}
+		conn.startLayoutPump(h, user, req, layoutJournalWake, onLayoutDone)
 	}
 
 	if syncCh != nil {

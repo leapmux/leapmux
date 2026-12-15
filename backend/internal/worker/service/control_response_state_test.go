@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -621,6 +622,21 @@ func TestControlDeliveryPendingOriginClientIDAndRestartUncertain(t *testing.T) {
 				assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING, recordResp.GetState())
 				assert.Empty(t, recordResp.GetError(), "an active in-RAM delivery must not report ErrDeliveryUncertain")
 
+				// A peer calling AnswerControl while the delivery is still active in RAM
+				// also receives PENDING with NO error.
+				peerResp, err := svc.answerControl(row, &leapmuxv1.AnswerControlRequest{
+					AgentId:    "agent-1",
+					RequestId:  "jsonrpc:1",
+					ClaimToken: "claim-1",
+					ClientId:   "peer-tab:worker-meta",
+					NativeResponse: &leapmuxv1.NativeControlAnswer{
+						Content: []byte(`{"id":"jsonrpc:1","result":{"decision":"accept"}}`),
+					},
+				})
+				require.NoError(t, err)
+				assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING, peerResp.GetState())
+				assert.Empty(t, peerResp.GetError(), "peer AnswerControl during active in-RAM delivery must not report ErrDeliveryUncertain")
+
 				close(releaseSend)
 				res := <-done
 				require.NoError(t, res.err)
@@ -759,4 +775,122 @@ func TestControlInlinePayloadTruncationAndListControlRequestsDeliveredFallback(t
 	assert.Equal(t, largeDeliveredPayload, listedByID["large-delivered"].GetPayload())
 	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED, listedByID["large-delivered"].GetResponseState())
 	assert.NotNil(t, listedByID["large-delivered"].GetPrompt())
+}
+
+func TestControlDelivery_ConcurrentMultiAgentRaceSafety(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := setupTestService(t)
+	const agentCount = 8
+	rows := make([]db.Agent, agentCount)
+	for i := range agentCount {
+		agentID := fmt.Sprintf("agent-conc-%d", i)
+		createClaimTestAgent(t, svc, agentID)
+		createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
+			AgentID:    agentID,
+			RequestID:  fmt.Sprintf("jsonrpc:%d", i),
+			ClaimToken: fmt.Sprintf("claim-%d", i),
+			Payload:    []byte(fmt.Sprintf(`{"id":%d,"method":"item/commandExecution/requestApproval"}`, i)),
+		})
+		row, err := svc.Queries.GetAgentByID(t.Context(), agentID)
+		require.NoError(t, err)
+		rows[i] = row
+	}
+
+	inFlight := make(chan string, agentCount)
+	releaseAll := make(chan struct{})
+	svc.sendControlResponseFn = func(agentID string, _ agent.RawInput) error {
+		inFlight <- agentID
+		<-releaseAll
+		return nil
+	}
+
+	type result struct {
+		agentID string
+		state   leapmuxv1.ControlResponseState
+		errText string
+		err     error
+	}
+	results := make(chan result, agentCount)
+	var wg sync.WaitGroup
+	for i := range agentCount {
+		row := rows[i]
+		reqID := fmt.Sprintf("jsonrpc:%d", i)
+		claim := fmt.Sprintf("claim-%d", i)
+		origin := fmt.Sprintf("tab-%d:worker-meta", i)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, errText, err := svc.deliverControlAnswer(row, reqID, workerAnswer{
+				claimToken:     claim,
+				originClientID: origin,
+				content:        []byte(fmt.Sprintf(`{"id":%q,"result":{"decision":"accept"}}`, reqID)),
+			})
+			results <- result{agentID: row.ID, state: st, errText: errText, err: err}
+		}()
+	}
+
+	// Wait for all agents to enter sendControlResponseFn concurrently.
+	for range agentCount {
+		select {
+		case <-inFlight:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for concurrent multi-agent deliveries to enter sendControlResponseFn")
+		}
+	}
+
+	// Concurrently inspect state from peer AnswerControl, RecordControlResponse, and ListControlRequests.
+	var peerWG sync.WaitGroup
+	for i := range agentCount {
+		row := rows[i]
+		reqID := fmt.Sprintf("jsonrpc:%d", i)
+		claim := fmt.Sprintf("claim-%d", i)
+		wantOrigin := fmt.Sprintf("tab-%d:worker-meta", i)
+		peerWG.Add(3)
+		go func() {
+			defer peerWG.Done()
+			resp, err := svc.answerControl(row, &leapmuxv1.AnswerControlRequest{
+				AgentId:        row.ID,
+				RequestId:      reqID,
+				ClaimToken:     claim,
+				ClientId:       "peer:worker-meta",
+				NativeResponse: &leapmuxv1.NativeControlAnswer{Content: []byte(`{"result":{"decision":"accept"}}`)},
+			})
+			assert.NoError(t, err)
+			assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING, resp.GetState())
+			assert.Empty(t, resp.GetError())
+		}()
+		go func() {
+			defer peerWG.Done()
+			resp, err := svc.recordControlResponse(row, &leapmuxv1.RecordControlResponseRequest{
+				RequestId: reqID, ClaimToken: claim,
+			})
+			assert.NoError(t, err)
+			assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING, resp.GetState())
+			assert.Empty(t, resp.GetError())
+		}()
+		go func() {
+			defer peerWG.Done()
+			listed, err := svc.listControlRequests(row)
+			assert.NoError(t, err)
+			if len(listed.GetRequests()) == 1 {
+				assert.Equal(t, wantOrigin, listed.GetRequests()[0].GetOriginClientId())
+			}
+		}()
+	}
+	peerWG.Wait()
+
+	close(releaseAll)
+	wg.Wait()
+	close(results)
+
+	for res := range results {
+		require.NoErrorf(t, res.err, "agent %s delivery failed", res.agentID)
+		assert.Emptyf(t, res.errText, "agent %s unexpected error text", res.agentID)
+		assert.Equalf(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, res.state, "agent %s state", res.agentID)
+	}
+
+	svc.activeControlDeliveriesMu.Lock()
+	assert.Empty(t, svc.activeControlDeliveries, "all active control deliveries must be cleaned up after completion")
+	svc.activeControlDeliveriesMu.Unlock()
 }

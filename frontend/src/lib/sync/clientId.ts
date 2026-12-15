@@ -26,6 +26,26 @@ export function nextLaneClientSeq(lane: SyncLane): bigint {
 }
 
 /**
+ * Advances the per-lane clientSeq high-water mark so future commands on this
+ * tabInstanceId + lane always exceed an authoritative ackedClientSeq watermark.
+ */
+export function floorLaneClientSeq(lane: SyncLane, minSeq: bigint | number): void {
+  let floor: bigint
+  if (typeof minSeq === 'bigint') {
+    floor = minSeq
+  }
+  else {
+    if (!Number.isFinite(minSeq) || minSeq <= 0)
+      return
+    floor = BigInt(Math.floor(minSeq))
+  }
+  const current = laneSeqs.get(lane) ?? 0n
+  if (floor > current) {
+    laneSeqs.set(lane, floor)
+  }
+}
+
+/**
  * Test-only helper to rotate the in-memory tabInstanceId between test cases.
  */
 export function resetTabInstanceIdForTest(customId?: string): string {

@@ -1082,7 +1082,7 @@ describe('useWorkerPrivateStreams cleared Worker register', () => {
 })
 
 describe('useWorkerPrivateStreams creation ownership', () => {
-  it('ignores an unknown payload event without allocating private metadata while retaining Option 1b agent state before placement', async () => {
+  it('retains Option 1b payload and agent state arriving before Hub layout placement', async () => {
     await createRoot(async (dispose) => {
       try {
         const harness = installTestLayoutBridge({ workspaceId: WS })
@@ -1101,10 +1101,14 @@ describe('useWorkerPrivateStreams creation ownership', () => {
         })
         await flush()
         firstOpened().onTabPayloadRegistered({
-          tabId: 'unknown-file',
+          tabId: 'peer-early-file',
           payload: { kind: 'file', filePath: '/private', workingDir: '/repo' },
         })
-        expect(stores.metadata.get('unknown-file')).toBeUndefined()
+        expect(stores.metadata.get('peer-early-file')).toMatchObject({
+          filePath: '/private',
+          workingDir: '/repo',
+          hydrated: true,
+        })
 
         // Option 1b Worker-owned AgentStateLevel arriving before Hub layout placement is retained.
         firstOpened().onAgentState(create(AgentStateLevelSchema, { agentId: 'early-agent', title: 'Arrived Early' }))

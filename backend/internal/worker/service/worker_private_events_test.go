@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -10,11 +12,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
 func subscribeReady(
@@ -299,6 +305,195 @@ func TestPrivateEventsBus_SnapshotVersionsFlushOnlyNewerEntitiesAndFreezeAck(t *
 	// Post-bootstrap flush carries the concurrent rename and ack=3.
 	assert.Equal(t, "Renamed", received[2].GetStateUpdate().GetWorkerIdentity().GetName())
 	assert.Equal(t, uint64(3), received[2].GetAckedClientSeq())
+}
+
+func TestPrivateEventsBus_AckedClientSeqNeverLeadsStateUpdate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("multi-entity batch stamps per-entry acked_client_seq", func(t *testing.T) {
+		t.Parallel()
+
+		bus := NewPrivateEventsBus()
+		defer bus.Stop()
+		owner := userid.MustNew("user-1")
+		const clientID = "tab-1:worker-meta"
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		snapshotStarted := make(chan struct{})
+		releaseSnapshot := make(chan struct{})
+		var mu sync.Mutex
+		var received []*leapmuxv1.WorkerPrivateEvent
+		done := make(chan error, 1)
+
+		go func() {
+			done <- bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{ClientID: clientID},
+				func(context.Context, userid.UserID) PrivateSnapshotResult {
+					close(snapshotStarted)
+					<-releaseSnapshot
+					return PrivateSnapshotResult{}
+				},
+				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+					mu.Lock()
+					received = append(received, evt)
+					mu.Unlock()
+					return nil
+				})
+		}()
+		<-snapshotStarted
+
+		bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "A1"}, clientID, 1)
+		bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: "agent-2", Title: "A2"}, clientID, 2)
+		close(releaseSnapshot)
+
+		require.Eventually(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(received) >= 3
+		}, 2*time.Second, 5*time.Millisecond)
+		cancel()
+		require.NoError(t, <-done)
+
+		mu.Lock()
+		defer mu.Unlock()
+		require.Len(t, received, 3)
+		require.NotNil(t, received[0].GetStateUpdate().GetBootstrapComplete())
+		assert.Equal(t, uint64(0), received[0].GetAckedClientSeq())
+		assert.Equal(t, "agent-1", received[1].GetStateUpdate().GetAgentState().GetAgentId())
+		assert.Equal(t, uint64(1), received[1].GetAckedClientSeq(), "agent-1 frame must not ack agent-2's seq=2 before agent-2 arrives")
+		assert.Equal(t, "agent-2", received[2].GetStateUpdate().GetAgentState().GetAgentId())
+		assert.Equal(t, uint64(2), received[2].GetAckedClientSeq())
+	})
+
+	t.Run("coalesced update moving earlier seq behind later entity holds ack", func(t *testing.T) {
+		t.Parallel()
+
+		bus := NewPrivateEventsBus()
+		defer bus.Stop()
+		owner := userid.MustNew("user-1")
+		const clientID = "tab-1:worker-meta"
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		snapshotStarted := make(chan struct{})
+		releaseSnapshot := make(chan struct{})
+		var mu sync.Mutex
+		var received []*leapmuxv1.WorkerPrivateEvent
+		done := make(chan error, 1)
+
+		go func() {
+			done <- bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{ClientID: clientID},
+				func(context.Context, userid.UserID) PrivateSnapshotResult {
+					close(snapshotStarted)
+					<-releaseSnapshot
+					return PrivateSnapshotResult{}
+				},
+				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+					mu.Lock()
+					received = append(received, evt)
+					mu.Unlock()
+					return nil
+				})
+		}()
+		<-snapshotStarted
+
+		// seq=1 updates agent-1, seq=2 updates agent-2, then an unrelated update
+		// on agent-1 moves agent-1's rev past agent-2 before drain.
+		bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "A1"}, clientID, 1)
+		bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: "agent-2", Title: "A2"}, clientID, 2)
+		bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "A1", ReadSeq: 1}, "", 0)
+		close(releaseSnapshot)
+
+		require.Eventually(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(received) >= 3
+		}, 2*time.Second, 5*time.Millisecond)
+		cancel()
+		require.NoError(t, <-done)
+
+		mu.Lock()
+		defer mu.Unlock()
+		require.Len(t, received, 3)
+		assert.Equal(t, "agent-2", received[1].GetStateUpdate().GetAgentState().GetAgentId())
+		assert.Equal(t, uint64(0), received[1].GetAckedClientSeq(), "agent-2 frame must not ack seq=1 before agent-1 is delivered")
+		assert.Equal(t, "agent-1", received[2].GetStateUpdate().GetAgentState().GetAgentId())
+		assert.Equal(t, uint64(2), received[2].GetAckedClientSeq())
+	})
+
+	t.Run("concurrent live commands never stamp ack ahead of state update", func(t *testing.T) {
+		t.Parallel()
+
+		bus := NewPrivateEventsBus()
+		defer bus.Stop()
+		owner := userid.MustNew("user-1")
+		const clientID = "tab-1:worker-meta"
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		const totalSeqs = 200
+		var mu sync.Mutex
+		deliveredSeqs := make(map[uint64]bool, totalSeqs)
+		var violation string
+		lastDelivered := make(chan struct{})
+		var closedLast sync.Once
+
+		done := subscribeReady(t, ctx, bus, owner.String(), PrivateSubscribeOptions{ClientID: clientID}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if st := evt.GetStateUpdate().GetAgentState(); st != nil {
+				var seq uint64
+				if _, err := fmt.Sscanf(st.GetTitle(), "seq-%d", &seq); err == nil && seq > 0 {
+					deliveredSeqs[seq] = true
+				}
+			}
+			ack := evt.GetAckedClientSeq()
+			if ack > 0 && !deliveredSeqs[ack] && violation == "" {
+				violation = fmt.Sprintf("received acked_client_seq=%d on %T before its state update arrived", ack, evt.GetPayload())
+			}
+			if ack == totalSeqs && deliveredSeqs[totalSeqs] {
+				closedLast.Do(func() { close(lastDelivered) })
+			}
+			return nil
+		})
+
+		var cmdWG sync.WaitGroup
+		cmdWG.Add(1)
+		go func() {
+			defer cmdWG.Done()
+			// Cap concurrent non-sheddable commands strictly below the 256-slot
+			// command ring so CPU contention cannot trigger errPrivateEventOverflow.
+			for range totalSeqs {
+				bus.PublishAgentTurnEnd(owner, "agent-bg")
+				runtime.Gosched()
+			}
+		}()
+
+		for seq := uint64(1); seq <= totalSeqs; seq++ {
+			bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{
+				AgentId: fmt.Sprintf("agent-%d", seq),
+				Title:   fmt.Sprintf("seq-%d", seq),
+			}, clientID, seq)
+		}
+		cmdWG.Wait()
+
+		select {
+		case <-lastDelivered:
+		case err := <-done:
+			t.Fatalf("subscriber exited before final acked state update: %v", err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for final acked state update")
+		}
+		cancel()
+		<-done
+
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Empty(t, violation)
+	})
 }
 
 func TestPrivateEventsBus_ClientAckLRUCap256(t *testing.T) {
@@ -648,4 +843,547 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 		assert.Truef(t, valid, "command %s must be classified", field.Name())
 		assert.NotEqual(t, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_UNSPECIFIED, domain)
 	}
+}
+
+func TestPrivateEventsBus_DropsOutOfOrderOlderEntityVersion(t *testing.T) {
+	t.Parallel()
+
+	t.Run("live publish drops older explicit entityVer without bumping ack", func(t *testing.T) {
+		t.Parallel()
+
+		bus := NewPrivateEventsBus()
+		defer bus.Stop()
+		owner := userid.MustNew("user-1")
+		const clientID = "tab-1:worker-meta"
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		got := make(chan *leapmuxv1.WorkerPrivateEvent, 8)
+		done := subscribeReady(t, ctx, bus, owner.String(), PrivateSubscribeOptions{ClientID: clientID}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			got <- evt
+			return nil
+		})
+
+		bus.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+				AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "v10"},
+			},
+		}, 10, clientID, 1)
+		// Stale out-of-order publishes with entityVer < 10 must be dropped immediately.
+		bus.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+				AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "v9-stale"},
+			},
+		}, 9, clientID, 2)
+		bus.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+				AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "v1-stale"},
+			},
+		}, 1, clientID, 3)
+
+		assert.Equal(t, uint64(1), bus.ClientAck(owner, clientID), "dropped older entityVer must not advance clientAcks")
+
+		first := <-got
+		assert.Equal(t, "v10", first.GetStateUpdate().GetAgentState().GetTitle())
+		assert.Equal(t, uint64(1), first.GetAckedClientSeq())
+
+		// A newer explicit version advances cleanly.
+		bus.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+				AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "v11"},
+			},
+		}, 11, clientID, 4)
+
+		second := <-got
+		assert.Equal(t, "v11", second.GetStateUpdate().GetAgentState().GetTitle())
+		assert.Equal(t, uint64(4), second.GetAckedClientSeq())
+
+		cancel()
+		<-done
+	})
+
+	t.Run("post-snapshot flush never regresses newer snapshot with older or equal entityVer", func(t *testing.T) {
+		t.Parallel()
+
+		bus := NewPrivateEventsBus()
+		defer bus.Stop()
+		owner := userid.MustNew("user-1")
+
+		// Seed agent-1 and agent-2 at entityVer=10 before snapshot.
+		bus.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+				AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "v10"},
+			},
+		}, 10, "", 0)
+		bus.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+				AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-2", Title: "a2-v10"},
+			},
+		}, 10, "", 0)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		snapshotStarted := make(chan struct{})
+		releaseSnapshot := make(chan struct{})
+		var mu sync.Mutex
+		var received []*leapmuxv1.WorkerPrivateEvent
+		done := make(chan error, 1)
+
+		go func() {
+			done <- bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{},
+				func(context.Context, userid.UserID) PrivateSnapshotResult {
+					vers := bus.SnapshotDomainVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+					close(snapshotStarted)
+					<-releaseSnapshot
+					return PrivateSnapshotResult{
+						Updates: []*leapmuxv1.WorkerStateUpdate{
+							{Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+								AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "v10"},
+							}},
+							{Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+								AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-2", Title: "a2-v10"},
+							}},
+						},
+						Versions: vers,
+					}
+				},
+				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+					mu.Lock()
+					received = append(received, evt)
+					mu.Unlock()
+					return nil
+				})
+		}()
+		<-snapshotStarted
+
+		// Stale (<10) and equal (==10) versions for agent-1 must not replay after snapshot.
+		bus.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+				AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "v5-stale"},
+			},
+		}, 5, "", 0)
+		bus.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+				AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-1", Title: "v10-dup"},
+			},
+		}, 10, "", 0)
+		// Newer (>10) version for agent-2 MUST flush after BootstrapComplete.
+		bus.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+				AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-2", Title: "a2-v11"},
+			},
+		}, 11, "", 0)
+		close(releaseSnapshot)
+
+		require.Eventually(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(received) >= 4
+		}, 2*time.Second, 5*time.Millisecond)
+		cancel()
+		require.NoError(t, <-done)
+
+		mu.Lock()
+		defer mu.Unlock()
+		require.Len(t, received, 4)
+		assert.Equal(t, "v10", received[0].GetStateUpdate().GetAgentState().GetTitle())
+		assert.Equal(t, "a2-v10", received[1].GetStateUpdate().GetAgentState().GetTitle())
+		require.NotNil(t, received[2].GetStateUpdate().GetBootstrapComplete())
+		assert.Equal(t, "agent-2", received[3].GetStateUpdate().GetAgentState().GetAgentId())
+		assert.Equal(t, "a2-v11", received[3].GetStateUpdate().GetAgentState().GetTitle())
+	})
+}
+
+func TestWatchWorkerPrivateEvents_RejectsInvalidClientIDAndUnauthorizedDomains(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t)
+
+	for _, tc := range []struct {
+		name     string
+		clientID string
+	}{
+		{"exceeds 255 bytes", strings.Repeat("a", 256)},
+		{"contains NUL byte", "tab-1\x00worker-meta"},
+	} {
+		t.Run("invalid client_id "+tc.name, func(t *testing.T) {
+			w := newTestWriter()
+			dispatch(d, leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, &leapmuxv1.WatchWorkerPrivateEventsRequest{
+				ClientId: tc.clientID,
+			}, w)
+			assert.Empty(t, w.errors)
+			frames := w.streamsSnapshot()
+			require.Len(t, frames, 1)
+			assert.True(t, frames[0].GetEnd())
+			require.NotNil(t, frames[0].GetError())
+			assert.Equal(t, codeInvalidArgument, frames[0].GetError().GetCode())
+		})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		scopes authscope.ScopeSet
+		domain leapmuxv1.WorkerStateDomain
+	}{
+		{
+			name:   "agents domain without agent:read",
+			scopes: authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_FILE_READ),
+			domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS,
+		},
+		{
+			name:   "terminals domain without terminal:read",
+			scopes: authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_AGENT_READ),
+			domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS,
+		},
+		{
+			name:   "controls domain without agent:read",
+			scopes: authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_TERMINAL_READ),
+			domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS,
+		},
+	} {
+		t.Run("upfront PermissionDenied "+tc.name, func(t *testing.T) {
+			w := newTestWriter()
+			dispatchScoped(d, tc.scopes, leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, &leapmuxv1.WatchWorkerPrivateEventsRequest{
+				Domains: []leapmuxv1.WorkerStateDomain{tc.domain},
+			}, w)
+			assert.Empty(t, w.errors)
+			frames := w.streamsSnapshot()
+			require.Len(t, frames, 1)
+			assert.True(t, frames[0].GetEnd())
+			require.NotNil(t, frames[0].GetError())
+			assert.Equal(t, codePermissionDenied, frames[0].GetError().GetCode())
+			assert.False(t, svc.PrivateEvents.HasSubscribers(svc.RegisteredBy()))
+		})
+	}
+}
+
+func TestCloseTab_RegularTerminalEmitsNonQuakeTerminalStateRemoved(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stopTerminalTabForClose does not emit premature quake TerminalStateRemoved", func(t *testing.T) {
+		t.Parallel()
+		svc, d, w := setupTestService(t)
+		dir := t.TempDir()
+		terminalID := openTerminalViaRPC(t, svc, d, w, dir)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var mu sync.Mutex
+		var removals []*leapmuxv1.TerminalStateRemoved
+		barrierSeen := make(chan struct{})
+		subscribeReady(t, ctx, svc.PrivateEvents, svc.RegisteredBy().String(), PrivateSubscribeOptions{
+			Domains: map[leapmuxv1.WorkerStateDomain]bool{
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS: true,
+			},
+		}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			if rem := evt.GetStateUpdate().GetTerminalRemoved(); rem != nil {
+				mu.Lock()
+				removals = append(removals, proto.CloneOf(rem))
+				mu.Unlock()
+			}
+			if st := evt.GetStateUpdate().GetTerminalState(); st != nil && st.GetTerminalId() == "barrier-term" {
+				select {
+				case <-barrierSeen:
+				default:
+					close(barrierSeen)
+				}
+			}
+			return nil
+		})
+
+		svc.stopTerminalTabForClose(svc.RegisteredBy().String(), terminalID, dir, true, worktreeCloseChoice{})
+
+		// Publish a barrier on the same subscriber so we wait deterministically
+		// for any event published by stopTerminalTabForClose to be delivered.
+		svc.PrivateEvents.PublishTerminalState(svc.RegisteredBy(), &leapmuxv1.TerminalStateLevel{TerminalId: "barrier-term"}, "", 0)
+		select {
+		case <-barrierSeen:
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for barrier event")
+		}
+		cancel()
+
+		mu.Lock()
+		defer mu.Unlock()
+		for _, rem := range removals {
+			assert.NotEqual(t, terminalID, rem.GetTerminalId(), "stopTerminalTabForClose must not emit TerminalStateRemoved (is_quake=%v) before SQLite retirement commits", rem.GetIsQuake())
+		}
+	})
+
+	t.Run("CloseTab delivers non-quake TerminalStateRemoved to terminal:read-only subscriber", func(t *testing.T) {
+		t.Parallel()
+		svc, d, w := setupTestService(t)
+		terminalID := openTerminalViaRPC(t, svc, d, w, t.TempDir())
+
+		watchWriter := newTestWriter()
+		watchCtx, watchCancel := context.WithCancel(context.Background())
+		defer watchCancel()
+		reqPayload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{
+			Domains: []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS},
+		})
+		require.NoError(t, err)
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			dispatchTestRequest(d, watchCtx, channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(
+				leapmuxv1.Scope_SCOPE_WORKER_READ,
+				leapmuxv1.Scope_SCOPE_TERMINAL_READ,
+			)), &leapmuxv1.InnerRpcRequest{
+				Method:  leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
+				Payload: reqPayload,
+			}, watchWriter)
+		}()
+
+		require.Eventually(t, func() bool {
+			for _, f := range watchWriter.streamsSnapshot() {
+				var evt leapmuxv1.WorkerPrivateEvent
+				if err := proto.Unmarshal(f.GetPayload(), &evt); err == nil && evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					return true
+				}
+			}
+			return false
+		}, 2*time.Second, 5*time.Millisecond, "expected BootstrapComplete")
+
+		closeWriter := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+			Tab: terminalTabIdent(terminalID),
+		}, closeWriter)
+		require.Empty(t, closeWriter.errors)
+
+		var gotRemovals []*leapmuxv1.TerminalStateRemoved
+		require.Eventually(t, func() bool {
+			gotRemovals = nil
+			for _, f := range watchWriter.streamsSnapshot() {
+				var evt leapmuxv1.WorkerPrivateEvent
+				if err := proto.Unmarshal(f.GetPayload(), &evt); err != nil {
+					continue
+				}
+				if rem := evt.GetStateUpdate().GetTerminalRemoved(); rem != nil && rem.GetTerminalId() == terminalID {
+					gotRemovals = append(gotRemovals, rem)
+				}
+			}
+			return len(gotRemovals) > 0
+		}, 2*time.Second, 5*time.Millisecond, "terminal:read-only subscriber must receive TerminalStateRemoved")
+
+		watchCancel()
+		<-watchDone
+
+		for _, rem := range gotRemovals {
+			assert.False(t, rem.GetIsQuake(), "regular terminal close must emit TerminalStateRemoved with is_quake=false")
+		}
+	})
+}
+
+func TestCloseEffects_SerializeWithEntityPublishLock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("agent applyTabCloseEffects waits for AGENTS and CONTROLS entity publish locks", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		owner := svc.RegisteredBy()
+		const agentID = "agent-close-lock-1"
+
+		// Hold the AGENTS entity publish lock as an in-flight pre-close publish would.
+		unlockAgent := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, agentID)
+		closeDone := make(chan error, 1)
+		go func() {
+			closeDone <- svc.applyTabCloseEffects(
+				context.Background(),
+				newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, owner.String()),
+				tabCloseRetirement{ClosedAgentIDs: []string{agentID}},
+			)
+		}()
+
+		select {
+		case err := <-closeDone:
+			unlockAgent()
+			t.Fatalf("applyTabCloseEffects finished without waiting for AGENTS LockEntityPublish (err=%v)", err)
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		// Subscribe and record order of delivery when the stale pre-close publish completes.
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var mu sync.Mutex
+		var agentEvents []string
+		subscribeReady(t, ctx, svc.PrivateEvents, owner.String(), PrivateSubscribeOptions{
+			Domains: map[leapmuxv1.WorkerStateDomain]bool{
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS: true,
+			},
+		}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID {
+				agentEvents = append(agentEvents, "state")
+			}
+			if rem := evt.GetStateUpdate().GetAgentRemoved(); rem != nil && rem.GetAgentId() == agentID {
+				agentEvents = append(agentEvents, "removed")
+			}
+			return nil
+		})
+
+		// Finish stale pre-close agent state publish, then release AGENTS lock.
+		svc.PrivateEvents.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: agentID, Title: "stale"}, "", 0)
+		unlockAgent()
+
+		require.NoError(t, <-closeDone)
+
+		require.Eventually(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(agentEvents) > 0 && agentEvents[len(agentEvents)-1] == "removed"
+		}, 2*time.Second, 5*time.Millisecond, "final state must be AgentStateRemoved")
+
+		// Verify CONTROLS entity publish lock independently so two stripes are never held simultaneously.
+		const agentCtrlID = "agent-close-ctrl-lock-1"
+		unlockControls := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS, agentCtrlID)
+		ctrlCloseDone := make(chan error, 1)
+		go func() {
+			ctrlCloseDone <- svc.applyTabCloseEffects(
+				context.Background(),
+				newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentCtrlID, owner.String()),
+				tabCloseRetirement{ClosedAgentIDs: []string{agentCtrlID}},
+			)
+		}()
+
+		select {
+		case err := <-ctrlCloseDone:
+			unlockControls()
+			t.Fatalf("applyTabCloseEffects finished without waiting for CONTROLS LockEntityPublish (err=%v)", err)
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		var ctrlMu sync.Mutex
+		var ctrlCounts []int
+		subscribeReady(t, ctx, svc.PrivateEvents, owner.String(), PrivateSubscribeOptions{
+			Domains: map[leapmuxv1.WorkerStateDomain]bool{
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS: true,
+			},
+		}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			if ctrl := evt.GetStateUpdate().GetAgentControls(); ctrl != nil && ctrl.GetAgentId() == agentCtrlID {
+				ctrlMu.Lock()
+				ctrlCounts = append(ctrlCounts, len(ctrl.GetRequests()))
+				ctrlMu.Unlock()
+			}
+			return nil
+		})
+
+		svc.PrivateEvents.PublishAgentControls(owner, agentCtrlID, []*leapmuxv1.AgentControlRequest{{RequestId: "stale-req"}})
+		unlockControls()
+
+		require.NoError(t, <-ctrlCloseDone)
+
+		require.Eventually(t, func() bool {
+			ctrlMu.Lock()
+			defer ctrlMu.Unlock()
+			return len(ctrlCounts) > 0 && ctrlCounts[len(ctrlCounts)-1] == 0
+		}, 2*time.Second, 5*time.Millisecond, "final state must be empty AgentControlsState")
+	})
+
+	t.Run("terminal applyTabCloseEffects waits for TERMINALS entity publish lock", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		owner := svc.RegisteredBy()
+		const terminalID = "term-close-lock-1"
+
+		unlockTerm := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, terminalID)
+		closeDone := make(chan error, 1)
+		go func() {
+			closeDone <- svc.applyTabCloseEffects(
+				context.Background(),
+				newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, owner.String()),
+				tabCloseRetirement{RetiredLiveRow: true},
+			)
+		}()
+
+		select {
+		case err := <-closeDone:
+			unlockTerm()
+			t.Fatalf("terminal applyTabCloseEffects finished without waiting for TERMINALS LockEntityPublish (err=%v)", err)
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var mu sync.Mutex
+		var termEvents []string
+		subscribeReady(t, ctx, svc.PrivateEvents, owner.String(), PrivateSubscribeOptions{
+			Domains: map[leapmuxv1.WorkerStateDomain]bool{
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS: true,
+			},
+		}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if st := evt.GetStateUpdate().GetTerminalState(); st != nil && st.GetTerminalId() == terminalID {
+				termEvents = append(termEvents, "state")
+			}
+			if rem := evt.GetStateUpdate().GetTerminalRemoved(); rem != nil && rem.GetTerminalId() == terminalID {
+				termEvents = append(termEvents, fmt.Sprintf("removed:%v", rem.GetIsQuake()))
+			}
+			return nil
+		})
+
+		svc.PrivateEvents.PublishTerminalState(owner, &leapmuxv1.TerminalStateLevel{TerminalId: terminalID, Title: "stale"}, "", 0)
+		unlockTerm()
+		require.NoError(t, <-closeDone)
+
+		require.Eventually(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(termEvents) > 0 && termEvents[len(termEvents)-1] == "removed:false"
+		}, 2*time.Second, 5*time.Millisecond, "final state must be non-quake TerminalStateRemoved")
+	})
+
+	t.Run("closeQuakeTerminal waits for TERMINALS entity publish lock", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		owner := svc.RegisteredBy()
+		const quakeID = "quake-close-lock-1"
+
+		unlockTerm := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, quakeID)
+		closeDone := make(chan struct{})
+		go func() {
+			svc.closeQuakeTerminal(quakeID)
+			close(closeDone)
+		}()
+
+		select {
+		case <-closeDone:
+			unlockTerm()
+			t.Fatal("closeQuakeTerminal finished without waiting for TERMINALS LockEntityPublish")
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var mu sync.Mutex
+		var termEvents []string
+		subscribeReady(t, ctx, svc.PrivateEvents, owner.String(), PrivateSubscribeOptions{
+			Domains: map[leapmuxv1.WorkerStateDomain]bool{
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS: true,
+			},
+		}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if st := evt.GetStateUpdate().GetTerminalState(); st != nil && st.GetTerminalId() == quakeID {
+				termEvents = append(termEvents, "state")
+			}
+			if rem := evt.GetStateUpdate().GetTerminalRemoved(); rem != nil && rem.GetTerminalId() == quakeID {
+				termEvents = append(termEvents, fmt.Sprintf("removed:%v", rem.GetIsQuake()))
+			}
+			return nil
+		})
+
+		svc.PrivateEvents.PublishTerminalState(owner, &leapmuxv1.TerminalStateLevel{TerminalId: quakeID, IsQuake: true, Title: "stale"}, "", 0)
+		unlockTerm()
+		<-closeDone
+
+		require.Eventually(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(termEvents) > 0 && termEvents[len(termEvents)-1] == "removed:true"
+		}, 2*time.Second, 5*time.Millisecond, "final state must be quake TerminalStateRemoved")
+	})
 }

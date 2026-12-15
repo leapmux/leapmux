@@ -20,7 +20,7 @@ import { accountStorageKey, deliverStorageChangeForTests, KEY_BROWSER_PREFS, KEY
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { buildFontFamily } from '~/lib/fontStack'
 import { clearAccountStateBusForTest, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
-import { laneClientId } from '~/lib/sync/clientId'
+import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { applyTheme, DEFAULT_THEME_VALUE, themeStore } from '~/lib/themeStore'
 import { goldenAccountSchema } from '~/test-support/accountSchema'
 import { TEST_USER_ID } from '~/test-support/testAccount'
@@ -85,6 +85,7 @@ function captureContext(): { get: () => Prefs } {
 }
 
 beforeEach(() => {
+  resetTabInstanceIdForTest()
   localStorageClearForTests()
   listUserSettings.mockClear().mockResolvedValue({ descriptors: [], values: [] })
   updateUserSetting.mockClear().mockResolvedValue({})

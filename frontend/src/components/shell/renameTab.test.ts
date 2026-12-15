@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
-import { laneClientId } from '~/lib/sync/clientId'
+import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { workerMetaSync } from '~/lib/workerPrivateEvents'
 import { deferred, settle } from '~/test-support/async'
 import { renameTab } from './renameTab'
@@ -76,6 +76,7 @@ function deps(tab?: Tab): RenameTabDeps & { patch: ReturnType<typeof vi.fn> } {
 describe('renameTab', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetTabInstanceIdForTest()
     workerMetaSync.resetAll()
     resetStorageAccountForTests()
   })

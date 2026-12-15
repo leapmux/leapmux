@@ -49,6 +49,9 @@ func (snapshot *capturedTodoSnapshot) Persist() (bool, error) {
 	}
 	if changed {
 		sink.h.watcher.DrainAgentEvents(sink.agentID)
+		if sink.h.onAgentStateChanged != nil {
+			sink.h.onAgentStateChanged(sink.agentID)
+		}
 	}
 	return true, nil
 }

@@ -1151,3 +1151,277 @@ func TestWorkspaceArchiveEvent(t *testing.T) {
 	default:
 	}
 }
+
+func TestWorkspaceService_AtomicLifecycleAndSoftDeleteCleanup(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx := t.Context()
+
+	user := seedUserWithSections(t, st, "atomic-lifecycle-owner")
+	owner := userid.MustNew(user.ID)
+	inProgressID := sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
+	archivedID := sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED)
+	worker1 := storetest.SeedWorker(t, st, user.ID)
+	worker2 := storetest.SeedWorker(t, st, user.ID)
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	ownerCh, unsub := broadcaster.Subscribe(ctx, owner, false)
+	t.Cleanup(unsub)
+
+	nudge := &nudgeRecorder{}
+	svc := service.NewWorkspaceService(st, nudge).WithBroadcaster(broadcaster)
+	ownerCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
+
+	// CreateWorkspace with idempotent request_id seeds root LEAF atomically.
+	createReq := &leapmuxv1.CreateWorkspaceRequest{
+		Title:     "Primary",
+		SectionId: inProgressID,
+		RequestId: id.Generate(),
+	}
+	created, err := svc.CreateWorkspace(ownerCtx, createReq)
+	require.NoError(t, err)
+	wsID := created.GetWorkspaceId()
+	require.NotEmpty(t, wsID)
+
+	replayed, err := svc.CreateWorkspace(ownerCtx, createReq)
+	require.NoError(t, err)
+	assert.Equal(t, wsID, replayed.GetWorkspaceId())
+
+	wsRow, err := st.Workspaces().GetByID(ctx, wsID)
+	require.NoError(t, err)
+	require.NotEmpty(t, wsRow.RootNodeID)
+	rootNode, err := st.Layout().GetNode(ctx, owner, wsRow.RootNodeID)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_LEAF, rootNode.Kind)
+	assert.Equal(t, wsID, rootNode.WorkspaceID)
+
+	createNote := <-ownerCh
+	assert.NotZero(t, createNote.Domains&syncbus.DomainWorkspaces)
+	assert.NotZero(t, createNote.Domains&syncbus.DomainLayout)
+	assert.NotZero(t, createNote.Domains&syncbus.DomainLayoutJournal)
+
+	// RenameWorkspace succeeds on active workspace and emits DomainLayoutJournal.
+	_, err = svc.RenameWorkspace(ownerCtx, &leapmuxv1.RenameWorkspaceRequest{
+		WorkspaceId: wsID,
+		Title:       "Primary Renamed",
+	})
+	require.NoError(t, err)
+	renameNote := <-ownerCh
+	assert.NotZero(t, renameNote.Domains&syncbus.DomainWorkspaces)
+	assert.NotZero(t, renameNote.Domains&syncbus.DomainLayoutJournal)
+
+	// MoveWorkspace rejects stale expected_archive_state, succeeds with matching state.
+	_, err = svc.MoveWorkspace(ownerCtx, &leapmuxv1.MoveWorkspaceRequest{
+		WorkspaceId:          wsID,
+		SectionId:            archivedID,
+		ExpectedArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
+	})
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	_, err = svc.MoveWorkspace(ownerCtx, &leapmuxv1.MoveWorkspaceRequest{
+		WorkspaceId:          wsID,
+		SectionId:            archivedID,
+		ExpectedArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE,
+	})
+	require.NoError(t, err)
+	<-ownerCh
+
+	// RenameWorkspace refuses archived workspace.
+	_, err = svc.RenameWorkspace(ownerCtx, &leapmuxv1.RenameWorkspaceRequest{
+		WorkspaceId: wsID,
+		Title:       "Should Fail",
+	})
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// Create a sibling workspace with rows in all four layout tables to verify
+	// DeleteWorkspace does not delete rows belonging to other workspaces.
+	siblingResp, err := svc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{
+		Title:     "Sibling",
+		SectionId: inProgressID,
+	})
+	require.NoError(t, err)
+	siblingWSID := siblingResp.GetWorkspaceId()
+	siblingRow, err := st.Workspaces().GetByID(ctx, siblingWSID)
+	require.NoError(t, err)
+	<-ownerCh
+
+	// Seed live layout_nodes, layout_floating_windows, layout_tabs,
+	// workspace_checkout_pins, and artifact_viewer_lifetimes for wsID and sibling.
+	splitDir := leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL
+	ratios := "[0.5,0.5]"
+	leftTileID := id.Generate()
+	rightTileID := id.Generate()
+	floatRootID := id.Generate()
+	floatWinID := id.Generate()
+	agentTabID := id.Generate()
+	termTabID := id.Generate()
+	artTabID := id.Generate()
+	nativeTabID := id.Generate()
+	pinID := id.Generate()
+
+	sibFloatRootID := id.Generate()
+	sibFloatWinID := id.Generate()
+	sibTabID := id.Generate()
+	sibPinID := id.Generate()
+
+	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
+		// Primary workspace nodes: root SPLIT -> leftTile + rightTile, plus floating root LEAF.
+		if err := tx.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: owner, NodeID: wsRow.RootNodeID, WorkspaceID: wsID,
+			Kind: leapmuxv1.NodeKind_NODE_KIND_SPLIT, Direction: &splitDir, RatiosJSON: &ratios,
+		}); err != nil {
+			return err
+		}
+		for _, child := range []struct{ id, pos string }{{leftTileID, "a"}, {rightTileID, "b"}} {
+			if err := tx.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+				UserID: owner, NodeID: child.id, WorkspaceID: wsID,
+				Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, ParentID: wsRow.RootNodeID, Position: child.pos,
+			}); err != nil {
+				return err
+			}
+		}
+		if err := tx.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: owner, NodeID: floatRootID, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+			UserID: owner, WindowID: floatWinID, WorkspaceID: wsID, RootNodeID: floatRootID,
+			X: 10, Y: 20, Width: 640, Height: 420, Opacity: 1.0,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: owner, TabID: agentTabID, WorkspaceID: wsID, TileID: leftTileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker1.ID, Position: "a", UpdatedRev: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: owner, TabID: termTabID, WorkspaceID: wsID, TileID: floatRootID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: worker2.ID, Position: "a", UpdatedRev: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: owner, TabID: artTabID, WorkspaceID: wsID, TileID: rightTileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, WorkerID: worker2.ID, Position: "a", UpdatedRev: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
+			UserID: owner, TabID: nativeTabID, WorkerID: worker1.ID, RootAgentID: agentTabID,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: owner, TabID: nativeTabID, WorkspaceID: wsID, TileID: leftTileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker1.ID, Position: "b", UpdatedRev: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.ArtifactViewerLifetimes().Create(ctx, owner, store.ArtifactViewerLifetime{
+			TabID: artTabID, WorkerID: worker2.ID, WorkspaceID: wsID,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{
+			UserID: owner, WorkspaceID: wsID, PinID: pinID, WorkerID: worker1.ID, CreatedAt: time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+
+		// Sibling workspace rows that must survive wsID deletion untouched.
+		if err := tx.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: owner, NodeID: sibFloatRootID, WorkspaceID: siblingWSID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+			UserID: owner, WindowID: sibFloatWinID, WorkspaceID: siblingWSID, RootNodeID: sibFloatRootID,
+			X: 0, Y: 0, Width: 500, Height: 400, Opacity: 1.0,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: owner, TabID: sibTabID, WorkspaceID: siblingWSID, TileID: siblingRow.RootNodeID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: worker1.ID, Position: "a", UpdatedRev: 1,
+		}); err != nil {
+			return err
+		}
+		return tx.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{
+			UserID: owner, WorkspaceID: siblingWSID, PinID: sibPinID, WorkerID: worker1.ID, CreatedAt: time.Now().UTC(),
+		})
+	}))
+
+	// DeleteWorkspace atomically returns worker_tabs, sets lifecycle_pending=false,
+	// revokes artifact_viewer_lifetimes, sets deleted_at, and deletes all child
+	// rows from all four normalized layout tables.
+	delResp, err := svc.DeleteWorkspace(ownerCtx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: wsID})
+	require.NoError(t, err)
+	assert.False(t, delResp.GetLifecyclePending())
+
+	// Collect returned worker_tabs by worker_id and verify native subagent tab is excluded.
+	gotTabsByWorker := make(map[string]map[string]leapmuxv1.TabType)
+	for _, wt := range delResp.GetWorkerTabs() {
+		tabs := make(map[string]leapmuxv1.TabType, len(wt.GetTabs()))
+		for _, tab := range wt.GetTabs() {
+			tabs[tab.GetTabId()] = tab.GetTabType()
+		}
+		gotTabsByWorker[wt.GetWorkerId()] = tabs
+	}
+	assert.Equal(t, map[string]map[string]leapmuxv1.TabType{
+		worker1.ID: {agentTabID: leapmuxv1.TabType_TAB_TYPE_AGENT},
+		worker2.ID: {
+			termTabID: leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+			artTabID:  leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		},
+	}, gotTabsByWorker)
+
+	// Workspace row is soft-deleted (deleted_at set) and section item removed.
+	_, err = st.Workspaces().GetByID(ctx, wsID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	deletedRow, err := st.Workspaces().GetByIDIncludeDeleted(ctx, wsID)
+	require.NoError(t, err)
+	require.NotNil(t, deletedRow.DeletedAt)
+	_, err = st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{UserID: owner, WorkspaceID: wsID})
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	// Artifact viewer lifetime revoked and both workers nudged.
+	revoked, err := st.ArtifactViewerLifetimes().ListRevoked(ctx, owner, worker2.ID, []string{artTabID})
+	require.NoError(t, err)
+	assert.Equal(t, []string{artTabID}, revoked)
+	assert.ElementsMatch(t, []string{worker1.ID, worker2.ID}, nudge.snapshot())
+
+	// All four normalized layout tables must have zero rows left for wsID.
+	pins, err := st.Layout().ListCheckoutPinsByWorkspace(ctx, owner, wsID)
+	require.NoError(t, err)
+	assert.Empty(t, pins, "workspace_checkout_pins must be explicitly deleted on soft-delete")
+
+	tabs, err := st.Layout().ListTabsByWorkspace(ctx, owner, wsID)
+	require.NoError(t, err)
+	assert.Empty(t, tabs, "layout_tabs must be explicitly deleted on soft-delete")
+
+	floating, err := st.Layout().ListFloatingWindowsByWorkspace(ctx, owner, wsID)
+	require.NoError(t, err)
+	assert.Empty(t, floating, "layout_floating_windows must be explicitly deleted on soft-delete")
+
+	nodes, err := st.Layout().ListNodesByWorkspace(ctx, owner, wsID)
+	require.NoError(t, err)
+	assert.Empty(t, nodes, "layout_nodes must be explicitly deleted on soft-delete")
+
+	// Sibling workspace's layout rows remain untouched.
+	sibPins, err := st.Layout().ListCheckoutPinsByWorkspace(ctx, owner, siblingWSID)
+	require.NoError(t, err)
+	assert.Len(t, sibPins, 1)
+	sibTabs, err := st.Layout().ListTabsByWorkspace(ctx, owner, siblingWSID)
+	require.NoError(t, err)
+	assert.Len(t, sibTabs, 1)
+	sibFloating, err := st.Layout().ListFloatingWindowsByWorkspace(ctx, owner, siblingWSID)
+	require.NoError(t, err)
+	assert.Len(t, sibFloating, 1)
+	sibNodes, err := st.Layout().ListNodesByWorkspace(ctx, owner, siblingWSID)
+	require.NoError(t, err)
+	assert.Len(t, sibNodes, 2)
+}
