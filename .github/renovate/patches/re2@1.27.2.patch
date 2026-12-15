@@ -1,0 +1,16 @@
+diff --git a/binding.gyp b/binding.gyp
+index afb01dc..ff55725 100644
+--- a/binding.gyp
++++ b/binding.gyp
+@@ -138,7 +138,10 @@
+         "vendor/abseil-cpp",
+       ],
+       "xcode_settings": {
+-        "MACOSX_DEPLOYMENT_TARGET": "10.15",
++        # LeapMux: inherit MACOSX_DEPLOYMENT_TARGET from Node's common.gypi,
++        # which states the oldest macOS that the Node loading this addon runs
++        # on. The libc++ of current macOS SDKs no longer supports the
++        # original 10.15, so it printed a warning for every source file.
+         "CLANG_CXX_LANGUAGE_STANDARD": "c++2a",
+         "CLANG_CXX_LIBRARY": "libc++",
+         "OTHER_CFLAGS": [

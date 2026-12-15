@@ -78,11 +78,11 @@ describe('singleton installs', () => {
 
   it('keys every patch file and applies each patch to the version installed', () => {
     // `patchedDependencies` keys on an exact `name@version`. When the resolved
-    // version moves past the key, bun applies nothing and says nothing --
-    // verified against bun 1.3.14: a patch keyed at 3.0.0 against a resolved
-    // 3.0.1 installs clean, exit 0, no warning, patch absent. Pin a patched
-    // dependency exactly; this catches the other direction -- a deliberate
-    // bump that forgets to re-key the patch.
+    // version moves past the key, bun applies nothing and only prints a
+    // warning -- verified against bun 1.4.5: a patch keyed at 1.27.1 against a
+    // resolved 1.27.2 installs with exit 0, even with --frozen-lockfile, and
+    // the patch is absent. Pin a patched dependency exactly; this catches the
+    // other direction -- a deliberate bump that forgets to re-key the patch.
     const pkg = JSON.parse(readFileSync(join(frontendRoot, 'package.json'), 'utf-8'))
     const patched: Record<string, string> = pkg.patchedDependencies ?? {}
 
@@ -113,7 +113,7 @@ describe('singleton installs', () => {
       expect(
         installed,
         `patchedDependencies is keyed at ${key} but ${name} resolved to ${installed}, `
-        + `so ${patched[key]} is silently not applied. Re-key the patch and re-pin the dependency.`,
+        + `so bun skips ${patched[key]}. Re-key the patch and re-pin the dependency.`,
       ).toBe(wanted)
     }
   })

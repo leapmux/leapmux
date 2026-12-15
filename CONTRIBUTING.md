@@ -850,7 +850,7 @@ Update and security rules:
 - PR bodies hold the update table; warnings, advisories, and release notes go into bot-owned PR comments (`task publish-renovate-details -- --dry-run` previews comments from a publishing run; dry runs capture none).
 - Keep the GitHub dependency graph and Dependabot alerts enabled (read by `dependency-age` via `vulnerability-alerts: read`), and keep Dependabot's automatic security-update PRs disabled. See [Renovate's vulnerabilityAlerts docs](https://docs.renovatebot.com/configuration-options/#vulnerabilityalerts).
 
-**Pinned runtime:** `.github/renovate/` pins Renovate and its entire dependency tree. `task install-renovate` installs with `--frozen-lockfile --ignore-scripts` and compiles Renovate's RE2 native module on macOS and Linux (so `task lint`, `task test-scripts`, and `task test` require a C++ compiler and Python 3 for `node-gyp`). Run Renovate targets with the Node.js and Bun versions from `versions.env`. Runs fail after 50 minutes or on unrecoverable errors and upload logs and timings as the `renovate-diagnostics` artifact.
+**Pinned runtime:** `.github/renovate/` pins Renovate and its entire dependency tree. `task install-renovate` installs with `--frozen-lockfile --ignore-scripts` and compiles Renovate's RE2 native module on macOS and Linux (so `task lint`, `task test-scripts`, and `task test` require a C++ compiler and Python 3 for `node-gyp`). `.github/renovate/patches/` holds the Bun patches of that tree. The RE2 patch removes the macOS deployment target of 10.15 from RE2's `binding.gyp`, because the libc++ of the macOS SDK warns for each file that it compiles for a target below 11.0. RE2 then inherits the target from Node's `common.gypi`. When a patch key no longer matches the installed version, Bun only prints a warning and skips the patch, so `scripts/renovate-install.test.mjs` fails instead. Run Renovate targets with the Node.js and Bun versions from `versions.env`. Runs fail after 50 minutes or on unrecoverable errors and upload logs and timings as the `renovate-diagnostics` artifact.
 
 #### Credentials
 
@@ -905,7 +905,7 @@ To resume after a suspension:
 3. Set `RENOVATE_PUBLISH_READY=true` and dispatch one publishing run (`-f mode=publish`).
 4. Verify the dashboard, PRs, and CI, then set `RENOVATE_ENABLED=true`.
 
-When an update fails, inspect the PR's artifact error and `renovate-diagnostics`, fix the dependency or generator, and rerun a dry run. For frontend install patch failures, reuse `frontend/src/test-support/singletonInstalls.test.ts`.
+When an update fails, inspect the PR's artifact error and `renovate-diagnostics`, fix the dependency or generator, and rerun a dry run. For install patch failures, reuse `frontend/src/test-support/singletonInstalls.test.ts` for the frontend and `scripts/renovate-install.test.mjs` for Renovate's tree.
 
 #### Local Validation of Renovate Changes
 
