@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process'
 import type { FSWatcher } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
@@ -13,6 +14,14 @@ const SCRATCH_ROOT = resolve(process.cwd(), '../.tmp')
 // Real process startup can exceed the default unit deadline under full-suite load.
 // Release signals end each held stage. This deadline does not size that stage.
 const NATIVE_OUTPUT_TEST_TIMEOUT_MS = 30_000
+
+// Wait for `close`, not `exit`, so stdout flushes every buffered byte before assertions run.
+function waitForChildClose(child: ChildProcess): Promise<number | null> {
+  return new Promise<number | null>((resolve, reject) => {
+    child.once('close', code => resolve(code))
+    child.once('error', reject)
+  })
+}
 
 describe('waitForFileSignal', () => {
   let directory: string
@@ -88,10 +97,7 @@ describe('createToolOutputControl', { timeout: NATIVE_OUTPUT_TEST_TIMEOUT_MS }, 
     const child = spawn(globalThis.process.execPath, [control.scriptPath])
     const output: string[] = []
     child.stdout.on('data', chunk => output.push(String(chunk)))
-    const exited = new Promise<number | null>((resolve, reject) => {
-      child.once('exit', resolve)
-      child.once('error', reject)
-    })
+    const exited = waitForChildClose(child)
     try {
       await control.waitForFirstOutput()
       await expect.poll(() => output.join('')).toContain(control.firstMarker)
@@ -132,10 +138,7 @@ fs.watch = () => {
     const child = spawn(globalThis.process.execPath, ['--require', preload, control.scriptPath])
     const output: string[] = []
     child.stdout.on('data', chunk => output.push(String(chunk)))
-    const exited = new Promise<number | null>((resolve, reject) => {
-      child.once('exit', resolve)
-      child.once('error', reject)
-    })
+    const exited = waitForChildClose(child)
     try {
       await control.waitForFirstOutput()
       await control.releaseFirstOutput()
@@ -174,10 +177,7 @@ fs.existsSync = (path) => {
     const child = spawn(globalThis.process.execPath, ['--require', preload, control.scriptPath])
     const output: string[] = []
     child.stdout.on('data', chunk => output.push(String(chunk)))
-    const exited = new Promise<number | null>((resolve, reject) => {
-      child.once('exit', resolve)
-      child.once('error', reject)
-    })
+    const exited = waitForChildClose(child)
     try {
       await waitForFileSignal(checked)
       expect(existsSync(join(directory, 'first-ready')), 'the command held its first output').toBe(false)
@@ -211,10 +211,7 @@ fs.existsSync = (path) => {
     const output: string[] = []
     child.stdout.on('data', chunk => output.push(String(chunk)))
     try {
-      const exitCode = await new Promise<number | null>((resolve, reject) => {
-        child.once('exit', resolve)
-        child.once('error', reject)
-      })
+      const exitCode = await waitForChildClose(child)
       expect(exitCode).toBe(0)
       const text = output.join('')
       expect(text).toContain(control.firstMarker)
@@ -236,10 +233,7 @@ fs.existsSync = (path) => {
     const output: string[] = []
     child.stdout.on('data', chunk => output.push(String(chunk)))
     try {
-      const exitCode = await new Promise<number | null>((resolve, reject) => {
-        child.once('exit', resolve)
-        child.once('error', reject)
-      })
+      const exitCode = await waitForChildClose(child)
       expect(exitCode).toBe(0)
       expect(output.join('')).toContain(control.firstMarker)
       expect(output.join('')).toContain(control.secondMarker)
@@ -310,10 +304,7 @@ fs.existsSync = (path) => {
     const output: string[] = []
     child.stdout.on('data', chunk => output.push(String(chunk)))
     try {
-      const code = await new Promise<number | null>((resolve, reject) => {
-        child.once('exit', resolve)
-        child.once('error', reject)
-      })
+      const code = await waitForChildClose(child)
       expect(code).toBe(0)
       expect(output.join('')).toContain(`${markers.first}\n`)
       expect(output.join('')).toContain(`${markers.second}\n`)
