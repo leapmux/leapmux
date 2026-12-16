@@ -340,7 +340,7 @@ export interface DropdownMenuCheckableItemProps {
   'highlight'?: string | undefined
   /** Render the trailing detail in monospace font (e.g. language ids, `SSH` badges). */
   'detailMono'?: boolean | undefined
-  /** Mark this radio row as the active keyboard-highlighted option while focus stays in a search input. */
+  /** Mark this row as the active keyboard-highlighted option while focus stays in a search input. */
   'highlighted'?: boolean | undefined
   /** Optional mouse-enter handler to sync keyboard highlight with pointer hover. */
   'onMouseEnter'?: (() => void) | undefined
@@ -387,7 +387,7 @@ export interface DropdownMenuCheckableItemProps {
    * Show the whole `label` in a tooltip once the row clips it.
    *
    * OFF by default, and the default is not caution about the cost. An item
-   * whose CALLER wraps it in a `Tooltip` -- `~/components/chat/settingsShared`
+   * whose CALLER wraps it in a `Tooltip` -- `~/components/common/SelectMenu`
    * puts the option's description, or the reason the group is read-only, on the
    * whole button -- can hold only one open tooltip at a time, so a second one
    * that repeats the label verbatim would dismiss the description that explains
@@ -452,7 +452,7 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
       data-selected={isRadio() && props.checked
         ? 'true'
         : undefined}
-      data-highlighted={isRadio() && props.highlighted
+      data-highlighted={props.highlighted
         ? 'true'
         : undefined}
       onMouseEnter={() => props.onMouseEnter?.()}

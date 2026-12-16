@@ -1291,4 +1291,57 @@ describe('SelectMenuPanel', () => {
     expect(input.value).toBe('')
     expect(menuOptions(MENU)).toEqual(['Alpha', 'Beta'])
   })
+
+  it('scrolls the highlighted row into view in O(1) by element id without calling list.querySelectorAll', () => {
+    const callbacks: FrameRequestCallback[] = []
+    const origRaf = globalThis.requestAnimationFrame
+    const origCancel = globalThis.cancelAnimationFrame
+    globalThis.requestAnimationFrame = (cb) => {
+      callbacks.push(cb)
+      return callbacks.length
+    }
+    globalThis.cancelAnimationFrame = vi.fn()
+    try {
+      const many = Array.from({ length: 10 }, (_, i) => ({ value: `opt-${i}`, label: `Option ${i}` }))
+      const { unmount } = renderMenu({ options: many, value: 'opt-0' })
+      openMenu(MENU)
+      callbacks.splice(0).forEach(cb => cb(0))
+
+      const list = within(screen.getByTestId(MENU)).getByRole('menu')
+      const queryAllSpy = vi.spyOn(list, 'querySelectorAll')
+      const row1 = screen.getByTestId('loading-menu-option-opt-1')
+      const scrollSpy = vi.fn()
+      row1.scrollIntoView = scrollSpy
+
+      fireEvent.keyDown(screen.getByRole('combobox', { name: 'Filter Thing' }), { key: 'ArrowDown' })
+      callbacks.splice(0).forEach(cb => cb(0))
+      expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' })
+      expect(queryAllSpy).not.toHaveBeenCalled()
+      unmount()
+
+      // Also verify non-filtered panel opening with selected > 0 uses O(1) lookup.
+      renderMenu({
+        filter: false,
+        value: 'opt-2',
+        options: [
+          { value: 'opt-0', label: 'Option 0' },
+          { value: 'opt-1', label: 'Option 1' },
+          { value: 'opt-2', label: 'Option 2' },
+        ],
+      })
+      openMenu(MENU)
+      const shortList = within(screen.getByTestId(MENU)).getByRole('menu')
+      const shortQuerySpy = vi.spyOn(shortList, 'querySelectorAll')
+      const row2 = screen.getByTestId('loading-menu-option-opt-2')
+      const scrollSpy2 = vi.fn()
+      row2.scrollIntoView = scrollSpy2
+      callbacks.splice(0).forEach(cb => cb(0))
+      expect(scrollSpy2).toHaveBeenCalledWith({ block: 'nearest' })
+      expect(shortQuerySpy).not.toHaveBeenCalled()
+    }
+    finally {
+      globalThis.requestAnimationFrame = origRaf
+      globalThis.cancelAnimationFrame = origCancel
+    }
+  })
 })

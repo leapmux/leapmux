@@ -5,8 +5,8 @@ import { AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_p
 // Pure, render-free helpers over the generic option-group catalog. Kept in a `.ts`
 // module (not the `.tsx` component file) so non-rendering consumers -- tab.helpers,
 // useAgentOperations, useWorkspaceConnection, registerACPProvider -- can import them
-// without transitively pulling in Solid components and lucide icons. The UI widgets and
-// icon helpers live in ./settingsShared.
+// without transitively pulling in Solid components and lucide icons. The UI popover
+// lives in ./composer/OptionGroupPopover.
 
 /** Well-known option-group ids shared with the backend. */
 export const OPTION_ID_MODEL = 'model' as const

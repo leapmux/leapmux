@@ -669,7 +669,7 @@ globalStyle('[role="menuitemradio"][data-selected="true"]', {
   },
 })
 
-globalStyle('[role="menuitemradio"][data-highlighted="true"]:not(:disabled, [aria-disabled="true"])', {
+globalStyle('[role^="menuitem"][data-highlighted="true"]:not(:disabled, [aria-disabled="true"])', {
   '@layer': {
     [oatOverride]: {
       background: 'var(--muted)',

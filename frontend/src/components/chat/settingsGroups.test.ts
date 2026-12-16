@@ -1,6 +1,21 @@
 import type { AvailableOption, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
-import { describe, expect, it } from 'vitest'
-import { groupHasOptions, hasOptions, optionSideEffectText, unsetEffortLabel } from './settingsGroups'
+import { create } from '@bufbuild/protobuf'
+import { describe, expect, it, vi } from 'vitest'
+import { AvailableOptionGroupSchema, AvailableOptionSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import {
+  buildPlanMode,
+  currentModeFor,
+  currentValueOrDefault,
+  effectiveCurrent,
+  groupHasOptions,
+  hasOptions,
+  mergeStableOptionGroupRefs,
+  optionGroupDefaultValue,
+  optionSideEffectText,
+  resolvedCurrent,
+  unsetEffortLabel,
+  valueValidForGroup,
+} from './settingsGroups'
 
 function group(id: string, optionIds: string[]): AvailableOptionGroup {
   return {
@@ -135,5 +150,306 @@ describe('unsetEffortLabel', () => {
       { id: 'low', name: 'Low' },
     ]))).toBe('Configured')
     expect(unsetEffortLabel(undefined)).toBe('Configured')
+  })
+})
+
+function effortGroup(effortIds: string[], defaultValue = 'auto'): AvailableOptionGroup {
+  return {
+    id: 'effort',
+    label: 'Effort',
+    options: effortIds.map(id => ({ id })),
+    defaultValue,
+  } as unknown as AvailableOptionGroup
+}
+
+const effortGroups = [
+  effortGroup(['auto', 'max', 'high', 'medium', 'low']),
+]
+
+describe('valueValidForGroup', () => {
+  it('returns true when the effort is one of the group tiers', () => {
+    expect(valueValidForGroup(effortGroups, 'effort', 'max')).toBe(true)
+    expect(valueValidForGroup(effortGroups, 'effort', 'high')).toBe(true)
+  })
+
+  it('returns false when the effort is not offered by the group', () => {
+    // "ultracode"/"xhigh" left over after switching to a model that drops them.
+    expect(valueValidForGroup(effortGroups, 'effort', 'ultracode')).toBe(false)
+    expect(valueValidForGroup(effortGroups, 'effort', 'xhigh')).toBe(false)
+  })
+
+  it('returns false for a group that offers no efforts', () => {
+    expect(valueValidForGroup([
+      effortGroup([]),
+    ], 'effort', 'auto')).toBe(false)
+  })
+
+  it('returns false for an unknown group id', () => {
+    expect(valueValidForGroup(effortGroups, 'not-a-group', 'auto')).toBe(false)
+  })
+
+  it('returns false when the group list is empty or undefined', () => {
+    expect(valueValidForGroup(undefined, 'effort', 'auto')).toBe(false)
+    expect(valueValidForGroup([], 'effort', 'auto')).toBe(false)
+  })
+})
+
+describe('currentValueOrDefault', () => {
+  it('returns the current effort when the group still offers it', () => {
+    expect(currentValueOrDefault(effortGroups, 'effort', 'max')).toBe('max')
+    expect(currentValueOrDefault(effortGroups, 'effort', 'high')).toBe('high')
+  })
+
+  it('resolves an effort that the group does not offer to no selection', () => {
+    expect(currentValueOrDefault(effortGroups, 'effort', 'ultracode')).toBe('')
+    expect(currentValueOrDefault(effortGroups, 'effort', 'xhigh')).toBe('')
+  })
+
+  it('resolves an effort that nobody chose to no selection', () => {
+    expect(currentValueOrDefault(effortGroups, 'effort', '')).toBe('')
+  })
+
+  it('falls back to the default for an unknown group or empty list', () => {
+    expect(currentValueOrDefault(effortGroups, 'not-a-group', 'high')).toBe('')
+    expect(currentValueOrDefault(undefined, 'effort', 'high')).toBe('')
+    expect(currentValueOrDefault([], 'effort', 'high')).toBe('')
+  })
+
+  it('never falls back to auto for an effort, even when the group offers it', () => {
+    const g = [
+      effortGroup(['auto', 'high', 'low'], ''),
+    ]
+    expect(currentValueOrDefault(g, 'effort', 'xhigh')).toBe('')
+    expect(currentValueOrDefault(g, 'effort', '')).toBe('')
+  })
+
+  it('returns empty for an effort group with an empty default that does NOT offer auto', () => {
+    const g = [
+      effortGroup(['high', 'low'], ''),
+    ]
+    expect(currentValueOrDefault(g, 'effort', 'xhigh')).toBe('')
+  })
+
+  it('does not apply the auto fallback to a non-effort group', () => {
+    const g = [
+      {
+        id: 'reasoning',
+        options: [
+          { id: 'auto' },
+          { id: 'on' },
+        ],
+        defaultValue: '',
+      } as unknown as AvailableOptionGroup,
+    ]
+    expect(currentValueOrDefault(g, 'reasoning', 'off')).toBe('')
+  })
+
+  const modelGroup = (defaultValue = '') => [
+    {
+      id: 'model',
+      options: [
+        { id: 'gpt-5' },
+        { id: 'gpt-4' },
+      ],
+      defaultValue,
+    } as unknown as AvailableOptionGroup,
+  ]
+
+  it('falls back to the first model when the model group has no default and the value is invalid', () => {
+    expect(currentValueOrDefault(modelGroup(), 'model', '')).toBe('gpt-5')
+    expect(currentValueOrDefault(modelGroup(), 'model', 'not-a-model')).toBe('gpt-5')
+  })
+
+  it('prefers a valid current and a declared default over the model first-option fallback', () => {
+    expect(currentValueOrDefault(modelGroup('gpt-4'), 'model', 'gpt-5')).toBe('gpt-5')
+    expect(currentValueOrDefault(modelGroup('gpt-4'), 'model', 'bogus')).toBe('gpt-4')
+  })
+
+  it('returns empty for a model group with no options', () => {
+    const empty = [
+      { id: 'model', options: [], defaultValue: '' } as unknown as AvailableOptionGroup,
+    ]
+    expect(currentValueOrDefault(empty, 'model', '')).toBe('')
+  })
+})
+
+describe('effectiveCurrent', () => {
+  const grp = { id: 'effort', currentValue: 'high' } as unknown as AvailableOptionGroup
+
+  it('prefers the optimistic optionValues entry over the catalog currentValue', () => {
+    expect(effectiveCurrent({ effort: 'low' }, grp)).toBe('low')
+  })
+
+  it('falls back to the catalog currentValue when no optimistic value is set', () => {
+    expect(effectiveCurrent({}, grp)).toBe('high')
+    expect(effectiveCurrent(undefined, grp)).toBe('high')
+  })
+
+  it('returns empty string when neither is set or the group is missing', () => {
+    expect(effectiveCurrent(undefined, undefined)).toBe('')
+    expect(effectiveCurrent({}, { id: 'effort', currentValue: '' } as unknown as AvailableOptionGroup)).toBe('')
+  })
+
+  it('warns and falls through to the catalog current when a stored value is empty', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(effectiveCurrent({ effort: '' }, grp)).toBe('high')
+    expect(warn).toHaveBeenCalledOnce()
+    warn.mockRestore()
+  })
+
+  it('does not warn when the option key is simply absent', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(effectiveCurrent({}, grp)).toBe('high')
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+})
+
+describe('currentModeFor', () => {
+  const read = currentModeFor('permissionMode', 'default')
+
+  it('reads the agent optionValues entry for the group key', () => {
+    expect(read({
+      optionValues: { permissionMode: 'plan' },
+    })).toBe('plan')
+  })
+
+  it('falls back to the default when the key is absent or optionValues is undefined', () => {
+    expect(read({ optionValues: {} })).toBe('default')
+    expect(read({})).toBe('default')
+  })
+})
+
+describe('buildPlanMode', () => {
+  it('assembles the 4-field planMode shape with currentMode derived from the same key/default', () => {
+    const pm = buildPlanMode('collaboration_mode', 'plan', 'collaborate')
+    expect(pm.groupKey).toBe('collaboration_mode')
+    expect(pm.planValue).toBe('plan')
+    expect(pm.defaultValue).toBe('collaborate')
+    expect(pm.currentMode({
+      optionValues: { collaboration_mode: 'plan' },
+    })).toBe('plan')
+    expect(pm.currentMode({ optionValues: {} })).toBe('collaborate')
+    expect(pm.currentMode({})).toBe('collaborate')
+  })
+})
+
+describe('optionGroupDefaultValue', () => {
+  it('returns the backend-declared default', () => {
+    expect(optionGroupDefaultValue(effortGroups, 'effort')).toBe('auto')
+  })
+
+  it('returns empty (not the strongest tier) when the backend reports no default', () => {
+    const noDefault = effortGroup(['xhigh', 'high', 'medium', 'low'], '')
+    expect(optionGroupDefaultValue([noDefault], 'effort')).toBe('')
+    expect(currentValueOrDefault([noDefault], 'effort', 'ultracode')).toBe('')
+  })
+
+  it('returns empty for an unknown group or no options', () => {
+    expect(optionGroupDefaultValue(effortGroups, 'not-a-group')).toBe('')
+    expect(optionGroupDefaultValue([
+      effortGroup([]),
+    ], 'effort')).toBe('')
+  })
+})
+
+describe('mergeStableOptionGroupRefs', () => {
+  function protoGroup(id: string, currentValue: string): AvailableOptionGroup {
+    return create(AvailableOptionGroupSchema, {
+      id,
+      label: id,
+      order: 10,
+      currentValue,
+      options: [
+        create(AvailableOptionSchema, { id: 'x', name: 'x' }),
+      ],
+    })
+  }
+
+  it('returns the previous array when every group is unchanged', () => {
+    const prev = [
+      protoGroup('model', 'sonnet'),
+      protoGroup('effort', 'high'),
+    ]
+    const next = [
+      protoGroup('model', 'sonnet'),
+      protoGroup('effort', 'high'),
+    ]
+    expect(mergeStableOptionGroupRefs(next, prev)).toBe(prev)
+  })
+
+  it('reuses an unchanged group reference when a sibling changes', () => {
+    const prev = [
+      protoGroup('model', 'sonnet'),
+      protoGroup('effort', 'high'),
+    ]
+    const next = [
+      protoGroup('model', 'sonnet'),
+      protoGroup('effort', 'xhigh'),
+    ]
+    const out = mergeStableOptionGroupRefs(next, prev)
+    expect(out).not.toBe(prev)
+    expect(out[0]).toBe(prev[0])
+    expect(out[1]).toBe(next[1])
+    expect(out[1]?.currentValue).toBe('xhigh')
+  })
+
+  it('keeps the new reference for an added group', () => {
+    const prev = [
+      protoGroup('model', 'sonnet'),
+    ]
+    const next = [
+      protoGroup('model', 'sonnet'),
+      protoGroup('effort', 'high'),
+    ]
+    const out = mergeStableOptionGroupRefs(next, prev)
+    expect(out[0]).toBe(prev[0])
+    expect(out[1]).toBe(next[1])
+  })
+})
+
+describe('resolvedCurrent', () => {
+  const catalog = [
+    effortGroup(['auto', 'max', 'high', 'low'], 'high'),
+  ]
+
+  it('prefers the optimistic value over the catalog current value', () => {
+    const grps = [
+      { ...catalog[0]!, currentValue: 'low' } as AvailableOptionGroup,
+    ]
+    expect(resolvedCurrent(grps, { effort: 'max' }, 'effort')).toBe('max')
+  })
+
+  it('falls back to the catalog current value when nothing is optimistic', () => {
+    const grps = [
+      { ...catalog[0]!, currentValue: 'low' } as AvailableOptionGroup,
+    ]
+    expect(resolvedCurrent(grps, {}, 'effort')).toBe('low')
+  })
+
+  it('resolves an effort the group no longer offers to no selection', () => {
+    expect(resolvedCurrent(catalog, { effort: 'xhigh' }, 'effort')).toBe('')
+  })
+
+  it('clamps a value that another group no longer offers to the group default', () => {
+    const modes = [
+      {
+        id: 'permissionMode',
+        options: [
+          { id: 'default' },
+          { id: 'plan' },
+        ],
+        defaultValue: 'default',
+      } as unknown as AvailableOptionGroup,
+    ]
+    expect(resolvedCurrent(modes, { permissionMode: 'retired' }, 'permissionMode')).toBe('default')
+  })
+
+  it('returns an empty string for an unknown group', () => {
+    expect(resolvedCurrent(catalog, { effort: 'max' }, 'not-a-group')).toBe('')
+  })
+
+  it('returns an empty string for an undefined catalog', () => {
+    expect(resolvedCurrent(undefined, {}, 'effort')).toBe('')
   })
 })

@@ -1589,7 +1589,7 @@ export async function toggleModeWithShortcut(page: Page, expectedChip: string): 
 /**
  * The option-group id encoded in an option's test id.
  *
- * `OptionGroupMenuItems` emits `<groupId>-<value>` for every option. A group id
+ * `OptionGroupPopover` emits `<groupId>-<value>` for every option. A group id
  * never contains a hyphen while a value can ("danger-full-access"), so the
  * split is on the FIRST hyphen.
  */

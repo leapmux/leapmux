@@ -11,7 +11,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { fieldTriggerChevron } from '~/styles/shared.css'
+import { fieldTriggerChevron, fullWidthFieldTrigger } from '~/styles/shared.css'
 import * as styles from './TabParentPicker.css'
 
 const placementOptions = [
@@ -283,7 +283,7 @@ export const TabParentPicker: Component<{
                   ? `Parent tab, ${tabDisplayLabel(props.draft.parent()!)}`
                   : 'Choose parent tab'}
                 {...trigger}
-                class={styles.trigger}
+                class={fullWidthFieldTrigger}
                 disabled={props.disabled ?? false}
               >
                 <ClippedText text={props.draft.parent()

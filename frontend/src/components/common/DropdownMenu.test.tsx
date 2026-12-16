@@ -947,7 +947,7 @@ describe('DropdownMenuCheckableItem', () => {
   // on the button, where a reason long enough to be worth reading BECAME the
   // item's accessible name. The caller wraps the item in a <Tooltip>, which
   // works on a disabled control and leaves the name alone -- see
-  // `settingsShared`, the one caller that has a reason to give.
+  // `SelectMenuPanel`, which wraps disabled rows with `disabledReason`.
   it('keeps its own accessible name when a caller explains why it is disabled', () => {
     render(() => (
       <Tooltip text="This setting is controlled by the agent">
@@ -974,6 +974,18 @@ describe('DropdownMenuCheckableItem', () => {
 
     const checkbox = screen.getByRole('checkbox', { hidden: true }) as HTMLInputElement
     expect(checkbox.style.pointerEvents).toBe('none')
+  })
+
+  it('applies data-highlighted on both radio and checkbox items when highlighted is true', () => {
+    render(() => (
+      <>
+        <DropdownMenuCheckableItem kind="radio" label="Radio opt" checked={false} highlighted onSelect={() => {}} />
+        <DropdownMenuCheckableItem kind="checkbox" label="Checkbox opt" checked={false} highlighted onSelect={() => {}} />
+      </>
+    ))
+
+    expect(screen.getByRole('menuitemradio')).toHaveAttribute('data-highlighted', 'true')
+    expect(screen.getByRole('menuitemcheckbox')).toHaveAttribute('data-highlighted', 'true')
   })
 
   // The reason `detail` is a slot rather than text a caller appends to the

@@ -285,8 +285,9 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       const idx = highlightedIndex()
       if (idx < 0)
         return
-      const el = listRef?.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[idx]
-      el?.scrollIntoView?.({ block: 'nearest' })
+      const el = document.getElementById(rowDomId(idx))
+      if (el && listRef?.contains(el))
+        el.scrollIntoView?.({ block: 'nearest' })
     })
   }
 
@@ -475,9 +476,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
             const rowButton = () => (
               <DropdownMenuCheckableItem
                 kind="radio"
-                id={filtering()
-                  ? rowDomId(index())
-                  : undefined}
+                id={rowDomId(index())}
                 label={option.label}
                 tag={option.tag}
                 leading={option.leading?.()}

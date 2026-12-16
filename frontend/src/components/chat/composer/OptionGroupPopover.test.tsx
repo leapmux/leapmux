@@ -16,7 +16,7 @@ vi.mock('~/components/chat/settingsGroups', async (importOriginal) => {
   }
 })
 
-function group(overrides: Partial<Omit<AvailableOptionGroup, 'options'>> & { options: { id: string, name?: string }[] }): AvailableOptionGroup {
+function group(overrides: Partial<Omit<AvailableOptionGroup, 'options'>> & { options: { id: string, name?: string, description?: string }[] }): AvailableOptionGroup {
   return {
     id: 'model',
     label: 'Model',
@@ -735,5 +735,61 @@ describe('OptionGroupPopover', () => {
     const fallback = screen.getByText('Model 2')
     expect(fallback.tagName).toBe('DIV')
     expect(fallback.className).not.toBe('')
+    expect(fallback).not.toHaveAttribute('title')
+    expect(fallback.parentElement!.style.display).toBe('contents')
+  })
+
+  it('falls back to the group label when disabled with >7 options and current is absent from the list', async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}` }))
+    render(() => (
+      <OptionGroupPopover
+        groupId="customAxis"
+        optionGroups={[
+          group({
+            id: 'customAxis',
+            label: 'Reasoning',
+            options: ten,
+            currentValue: 'gone',
+            defaultValue: '',
+            mutable: false,
+          }),
+        ]}
+        optionValues={{}}
+        popoverTestId="axis-popover"
+        trigger={triggerProps => <button data-testid="trigger" {...triggerProps} />}
+      />
+    ))
+
+    await fireEvent.click(screen.getByTestId('trigger'))
+    const fallback = screen.getByText('Reasoning')
+    expect(fallback.tagName).toBe('DIV')
+    expect(fallback).not.toHaveAttribute('title')
+    expect(fallback.parentElement!.style.display).toBe('contents')
+  })
+
+  it('wraps a radio option in a Tooltip only when it has description text', () => {
+    render(() => (
+      <OptionGroupPopover
+        groupId="effort"
+        optionGroups={[
+          group({
+            id: 'effort',
+            label: 'Effort',
+            currentValue: 'high',
+            options: [
+              { id: 'high', name: 'High', description: 'Comprehensive' },
+              { id: 'low', name: 'Low' },
+            ],
+          }),
+        ]}
+        optionValues={{}}
+        trigger={triggerProps => <button data-testid="trigger" {...triggerProps} />}
+      />
+    ))
+
+    const withTip = screen.getByTestId('effort-high').parentElement!
+    expect(withTip.tagName).toBe('SPAN')
+    expect((withTip as HTMLElement).style.display).toBe('contents')
+    expect(screen.getByTestId('effort-low').parentElement!.tagName).not.toBe('SPAN')
   })
 })

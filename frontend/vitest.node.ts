@@ -1507,7 +1507,6 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/chat/rowRenderers.test.tsx',
   'src/components/chat/savedControlAnswerRow.test.ts',
   'src/components/chat/savedDecisionCorpus.test.ts',
-  'src/components/chat/settingsShared.test.tsx',
   'src/components/chat/syntaxHighlight.test.tsx',
   'src/components/chat/timeline/ChatOutline.test.tsx',
   'src/components/chat/timeline/EpisodeHeader.test.tsx',

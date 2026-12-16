@@ -3,11 +3,11 @@ import type { ProviderSettingChangeHandler } from '~/components/chat/providerSet
 import type { SettingsItem } from '~/components/chat/settingsGroups'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
-import { createMemo, createSignal } from 'solid-js'
+import { createMemo, createSignal, Show } from 'solid-js'
 import { OPTION_ID_EFFORT, optionGroup, optionSideEffectText, resolvedCurrent, unsetEffortLabel } from '~/components/chat/settingsGroups'
-import { OptionGroupMenuItems } from '~/components/chat/settingsShared'
-import { DropdownMenu } from '~/components/common/DropdownMenu'
-import { SELECT_MENU_FILTER_THRESHOLD } from '~/components/common/SelectMenu'
+import { DropdownMenu, DropdownMenuEmpty } from '~/components/common/DropdownMenu'
+import { SELECT_MENU_FILTER_THRESHOLD, SelectMenuPanel } from '~/components/common/SelectMenu'
+import { Tooltip } from '~/components/common/Tooltip'
 import { shallowEqualArraysDeep } from '~/lib/shallowEqual'
 
 /** What the trigger render-prop receives beyond the dropdown's own props. */
@@ -222,6 +222,9 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
     get mutable() { return !readOnly() },
   }
 
+  const useFilterable = () => shownItems().length > SELECT_MENU_FILTER_THRESHOLD
+  const testIdPrefix = () => props.itemTestIdPrefix ?? props.groupId
+
   return (
     <DropdownMenu
       as="div"
@@ -243,18 +246,33 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
           props.onClose?.()
       }}
     >
-      <OptionGroupMenuItems
-        label={label()}
-        items={shownItems()}
-        testIdPrefix={props.itemTestIdPrefix ?? props.groupId}
-        current={current()}
-        onChange={value => applyIfStillOffered(value)}
-        disabled={readOnly()}
-        disabledReason={readOnlyReason()}
-        rowsMounted={shownItems().length <= SELECT_MENU_FILTER_THRESHOLD || everOpened()}
-        openKey={open}
-        onEscape={closePopover}
-      />
+      <Show
+        when={!(useFilterable() && readOnly())}
+        fallback={(
+          <Tooltip text={readOnlyReason() ?? ''}>
+            <DropdownMenuEmpty>
+              {shownItems().find(i => i.value === current())?.label || label()}
+            </DropdownMenuEmpty>
+          </Tooltip>
+        )}
+      >
+        <SelectMenuPanel
+          options={shownItems()}
+          value={current()}
+          onSelect={value => applyIfStillOffered(value)}
+          ariaLabel={label()}
+          filter={useFilterable()}
+          filterTestId={`${testIdPrefix()}-filter`}
+          optionTestIdPrefix={testIdPrefix()}
+          revealClippedLabel={false}
+          disabled={readOnly()}
+          disabledReason={readOnlyReason()}
+          rowsMounted={!useFilterable() || everOpened()}
+          autoFocus={useFilterable()}
+          open={open}
+          onEscape={closePopover}
+        />
+      </Show>
     </DropdownMenu>
   )
 }
