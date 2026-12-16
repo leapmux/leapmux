@@ -159,7 +159,7 @@ describe('createTabParentDraft', () => {
 
     const trigger = screen.getByRole('button', { name: 'Choose parent tab' })
     fireEvent.click(trigger)
-    const filter = screen.getByRole('textbox', { name: 'Filter tabs' })
+    const filter = screen.getByRole('combobox', { name: 'Filter tabs' })
 
     fireEvent.input(filter, {
       target: { value: 'does-not-exist' },

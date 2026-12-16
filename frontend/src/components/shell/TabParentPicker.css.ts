@@ -21,11 +21,6 @@ export const label = style({
 
 export const trigger = fullWidthFieldTrigger
 
-export const menu = style({
-  minWidth: 0,
-  maxHeight: 'min(22rem, 45dvh)',
-})
-
 export const empty = style({
   margin: 0,
   fontSize: 'var(--text-8)',

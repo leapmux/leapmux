@@ -475,9 +475,9 @@ test.describe('menu item appearance', () => {
     // `transition: background-color var(--transition-fast)`, so the fill is
     // still mid-interpolation for a frame or two after the pointer arrives and
     // a single read races it.
-    const accent = await resolvedColor(page, 'var(--accent)')
+    const muted = await resolvedColor(page, 'var(--muted)')
     const backgroundColor = () => item.evaluate(el => getComputedStyle(el).backgroundColor)
-    await expect.poll(backgroundColor).toBe(accent)
+    await expect.poll(backgroundColor).toBe(muted)
   })
 })
 

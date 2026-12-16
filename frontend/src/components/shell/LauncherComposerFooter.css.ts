@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { clippedText } from '~/styles/shared.css'
 
 export const bar = style({
   display: 'flex',
@@ -118,7 +119,7 @@ export const shortcutHint = style({
 
 export const moreMenu = style({
   minWidth: '220px',
-  maxWidth: '300px',
+  maxWidth: 'min(300px, calc(100vw - var(--space-4) * 2))',
 })
 
 export const moreSubmenuRight = style({
@@ -127,4 +128,13 @@ export const moreSubmenuRight = style({
   gap: 'var(--space-1)',
   marginLeft: 'auto',
   flexShrink: 0,
+  minWidth: 0,
+  maxWidth: '120px',
 })
+
+export const moreSubmenuValue = style([
+  clippedText,
+  {
+    flexShrink: 1,
+  },
+])

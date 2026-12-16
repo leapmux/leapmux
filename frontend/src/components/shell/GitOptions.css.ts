@@ -15,10 +15,6 @@ export const chipBranch = style({
   },
 })
 
-export const modeMenu = style({
-  minWidth: '210px',
-})
-
 export const modeTriggerLabel = style({
   overflow: 'hidden',
   textOverflow: 'ellipsis',

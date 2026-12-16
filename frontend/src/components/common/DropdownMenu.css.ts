@@ -1,7 +1,7 @@
 import { style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { touchScrollContain } from '~/styles/popover.css'
-import { overlineProperties } from '~/styles/shared.css'
+import { clippedText, menuItemDetail, overlineProperties } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const checkIcon = style({
@@ -32,16 +32,8 @@ export const itemRight = style({
   flexShrink: 0,
 })
 
-export const itemDetail = style({
-  color: 'var(--muted-foreground)',
-  opacity: 0.8,
-  fontSize: 'var(--text-8)',
-  whiteSpace: 'nowrap',
-  flexShrink: 0,
-})
-
 export const itemDetailMono = style([
-  itemDetail,
+  menuItemDetail,
   {
     fontFamily: 'var(--font-mono)',
   },
@@ -57,14 +49,13 @@ export const menuHeader = style({
   flexShrink: 0,
 })
 
-export const menuHeaderTitle = style({
-  ...overlineProperties,
-  padding: '0 var(--space-1)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  minWidth: 0,
-})
+export const menuHeaderTitle = style([
+  clippedText,
+  {
+    ...overlineProperties,
+    padding: '0 var(--space-1)',
+  },
+])
 
 export const menuSearchInput = style({
   'flex': 1,
@@ -101,17 +92,11 @@ export const menuList = style([
     flexDirection: 'column',
     flex: '1 1 auto',
     minHeight: 0,
-    overflowY: 'auto',
-    overflowX: 'hidden',
+    overflow: 'auto',
     touchAction: 'pan-y',
     padding: 'var(--space-1) 0',
   },
 ])
-
-export const menuSectionHeader = style({
-  ...overlineProperties,
-  padding: 'var(--space-1) var(--space-3) 2px',
-})
 
 export const menuDivider = style({
   height: '1px',

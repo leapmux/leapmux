@@ -76,7 +76,6 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
           options={options()}
           emptyLabel={emptyLabel()}
           placeholder="Select an agent provider"
-          triggerClass={styles.trigger}
           data-testid="agent-provider-selector-menu"
           triggerTestId="agent-provider-selector-trigger"
           optionTestIdPrefix="agent-provider-option"

@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { fieldTrigger, menuSectionHeader, overlineProperties } from '~/styles/shared.css'
+import { fullWidthFieldTrigger, menuSectionHeader, overlineProperties } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 /**
@@ -77,14 +77,10 @@ export const nav = style({
 
 /** Phone-band section picker: oat-styled trigger (mirrors form select chrome). */
 export const navSelect = style([
-  fieldTrigger,
+  fullWidthFieldTrigger,
   {
-    width: '100%',
     marginBottom: 'var(--space-1)',
-    padding: 'var(--space-2) var(--space-3)',
-    justifyContent: 'space-between',
     gap: 'var(--space-3)',
-    textAlign: 'left',
   },
 ])
 

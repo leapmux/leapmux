@@ -179,7 +179,7 @@ test.describe('Branch context menu', () => {
       await pickMenuOption(dialog, 'worker-select-menu', worker.workerId)
       await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
       const picker = dialog.getByTestId('launcher-model-picker-trigger')
-      const options = page.locator('[data-testid="launcher-model-picker-menu"]:visible [data-testid^="agent-provider-option-"]')
+      const options = page.locator('[data-testid="launcher-model-picker-menu"]:visible [role="menuitemradio"][data-testid^="agent-provider-option-"]')
       // Switching Workers closes the folder popover, discards the unconfirmed path
       // from the previous Worker, and defaults to the new Worker's home directory.
       const newWorkerHome = realpathSync(agentEnv.HOME!)

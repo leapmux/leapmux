@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { PillOptions } from '~/components/common/pillOptions'
-import { Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
 import { SelectMenu } from '~/components/common/SelectMenu'
@@ -30,7 +30,7 @@ function fixedPillOptions(options: readonly EnumOption[]): PillOptions<string> |
 
 /**
  * Render a short option list as a PillGroup with radio semantics.
- * Render a longer list through SelectMenu, as the AGENTS.md dropdown rule requires.
+ * Render a longer list through SelectMenu, as the CONTRIBUTING.md dropdown rule requires.
  * The Show expression selects its branch again when the option count changes.
  *
  * Both branches derive selection from props.value.
@@ -45,6 +45,7 @@ export const EnumControl: Component<EnumControlProps> = (props) => {
     props.options.find(o => o.value === props.value)?.help
 
   const pills = () => fixedPillOptions(props.options)
+  const menuOptions = createMemo(() => props.options.map(o => ({ value: o.value, label: o.label })))
   return (
     <>
       <Show
@@ -61,7 +62,7 @@ export const EnumControl: Component<EnumControlProps> = (props) => {
             // A fresh installation or an unset enum value can reach this state.
             // The emptyLabel describes an absent option list and must not describe this populated menu.
             placeholder="Select an option..."
-            options={props.options.map(o => ({ value: o.value, label: o.label }))}
+            options={menuOptions()}
             data-testid="enum-control-menu"
           />
         )}

@@ -17,7 +17,7 @@ interface RefreshButtonProps {
   'iconSize'?: IconSizeName
   /** Container size token. Default: 'sm' */
   'size'?: IconButtonSize
-  'data-testid'?: string
+  'data-testid'?: string | undefined
 }
 
 function prefersReducedMotion(): boolean {

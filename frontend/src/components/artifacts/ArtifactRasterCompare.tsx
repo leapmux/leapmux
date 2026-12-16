@@ -294,6 +294,11 @@ export function ArtifactRasterCompare(props: {
     }
   }
 
+  const baseOptions = createMemo(() => candidateBases().map(item => ({
+    value: item.revision?.ref?.revisionId ?? '',
+    label: formatRevisionOption(item),
+  })))
+
   const currentAlt = () => `v${currentOrdinal()} ${props.body.revision.title}`
   const baseAlt = () => `v${baseView()?.revision?.ordinal ?? 0n} ${baseView()?.revision?.title ?? ''}`
 
@@ -305,14 +310,11 @@ export function ArtifactRasterCompare(props: {
           <SelectMenu
             variant="chip"
             ariaLabel="Base revision"
+            data-testid="artifact-compare-base-menu"
             triggerTestId="artifact-compare-base-select"
             value={effectiveBaseId()}
-            options={candidateBases().map(item => ({
-              value: item.revision?.ref?.revisionId ?? '',
-              label: formatRevisionOption(item),
-            }))}
+            options={baseOptions()}
             emptyLabel="No other revisions"
-            filter={false}
             onChange={setSelectedBaseId}
           />
           <span>{`vs v${currentOrdinal()}`}</span>

@@ -52,6 +52,15 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
     return current
   }
 
+  // Keep already-loaded shells visible while a manual chip Refresh runs; only
+  // show the loading placeholder inside the menu when no options exist yet.
+  const chipLoadingLabel = () => (props.state.loading() && options().length === 0
+    ? 'Loading shells…'
+    : undefined)
+  const fieldLoadingLabel = () => (props.state.loading()
+    ? 'Loading shells...'
+    : undefined)
+
   return (
     <Show
       when={props.variant === 'chip'}
@@ -71,9 +80,7 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
             ariaLabel="Shell"
             value={props.state.shell()}
             onChange={props.state.setShell}
-            {...(props.state.loading()
-              ? { loadingLabel: 'Loading shells...' }
-              : {})}
+            loadingLabel={fieldLoadingLabel()}
             emptyLabel="No shells available"
             options={options()}
             data-testid="shell-select-menu"
@@ -90,9 +97,7 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
           triggerLabel={chipLabel()}
           value={props.state.shell()}
           options={options()}
-          {...(props.state.loading()
-            ? { loadingLabel: 'Loading shells…' }
-            : {})}
+          loadingLabel={chipLoadingLabel()}
           emptyLabel="No shells available"
           onChange={props.state.setShell}
           onRefresh={() => void props.state.refresh()}
@@ -100,9 +105,7 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
           refreshTitle="Refresh shells"
           refreshTestId="shell-selector-refresh"
           data-testid="shell-select-menu"
-          {...(props.onClose
-            ? { onClose: props.onClose }
-            : {})}
+          onClose={props.onClose}
         />
       </div>
     </Show>

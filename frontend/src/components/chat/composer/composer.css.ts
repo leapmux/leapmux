@@ -98,7 +98,7 @@ export const axisChipBar = style([
       },
       '&:focus-visible': {
         outline: '2px solid var(--ring)',
-        outlineOffset: '1px',
+        outlineOffset: '-2px',
       },
     },
   },

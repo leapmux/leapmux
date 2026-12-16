@@ -33,7 +33,7 @@ import {
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
-import { menuItemDetail, menuSubTrigger } from '~/styles/shared.css'
+import { menuItemDetail, menuSubTrigger, menuSubTriggerLabel } from '~/styles/shared.css'
 import * as styles from './LauncherComposerFooter.css'
 import { LauncherModelPicker } from './LauncherModelPicker'
 
@@ -241,27 +241,33 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
     />
   )
 
-  const renderMoreOptionSubmenu = (groupId: string, testIdPrefix: string) => (
+  const handleMoreOptionChange = (change: { sets: Record<string, string> }) => {
+    handleOptionChipChange(change)
+    if (moreMenuEl?.isConnected && moreMenuEl.matches(':popover-open'))
+      moreMenuEl.hidePopover()
+  }
+
+  const renderMoreOptionSubmenu = (groupId: string, testIdPrefix: () => string) => (
     <OptionGroupPopover
       groupId={groupId}
       optionGroups={props.optionGroups()}
       optionValues={props.optionValues()}
-      onChange={handleOptionChipChange}
+      onChange={handleMoreOptionChange}
       popoverClass={composerStyles.subPopover}
-      popoverTestId={`${testIdPrefix}-popover`}
-      itemTestIdPrefix={testIdPrefix}
+      popoverTestId={`${testIdPrefix()}-popover`}
+      itemTestIdPrefix={testIdPrefix()}
       trigger={(triggerProps, view) => (
         <button
           type="button"
           role="menuitem"
           class={menuSubTrigger}
-          data-testid={`${testIdPrefix}-trigger`}
+          data-testid={`${testIdPrefix()}-trigger`}
           {...triggerProps}
         >
-          <span>{view.label}</span>
+          <span class={menuSubTriggerLabel}>{view.label}</span>
           <span class={styles.moreSubmenuRight}>
             <Show when={view.currentLabel}>
-              {val => <span class={menuItemDetail}>{val()}</span>}
+              {val => <span class={`${menuItemDetail} ${styles.moreSubmenuValue}`}>{val()}</span>}
             </Show>
             <Icon icon={ChevronRight} size="xs" />
           </span>
@@ -349,7 +355,7 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
 
         <Show when={hasMoreMenu()}>
           <DropdownMenu
-            as="div"
+            aria-label="More agent options"
             class={styles.moreMenu}
             data-testid="launcher-more-options-menu"
             popoverRef={(el) => { moreMenuEl = el }}
@@ -373,45 +379,39 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
               </Tooltip>
             )}
           >
-            <div role="menu" aria-label="More agent options">
-              <Show when={usablePresets().length > 0}>
-                <DropdownMenuSectionHeader>Permissions</DropdownMenuSectionHeader>
-                <For each={usablePresets()}>
-                  {(item) => {
-                    const active = () => currentActivePreset() === item.specKind
-                    return (
-                      <DropdownMenuCheckableItem
-                        kind="radio"
-                        label={item.label}
-                        checked={active()}
-                        data-testid={`launcher-preset-${item.kind}`}
-                        onSelect={() => {
-                          props.onApplyPermissionPreset(item.proto)
-                          if (moreMenuEl?.isConnected && moreMenuEl.matches(':popover-open'))
-                            moreMenuEl.hidePopover()
-                        }}
-                      />
-                    )
-                  }}
-                </For>
-              </Show>
-              <Show when={usablePresets().length > 0 && collapsedAndExtraGroups().length > 0}>
-                <DropdownMenuDivider />
-              </Show>
-              <Show when={collapsedAndExtraGroups().length > 0}>
-                <DropdownMenuSectionHeader>Settings</DropdownMenuSectionHeader>
-                <For each={collapsedAndExtraGroups()}>
-                  {group => renderMoreOptionSubmenu(
-                    group.id,
-                    group.id === effortGroupKey()
-                      ? 'launcher-effort'
-                      : group.id === modeGroupKey()
-                        ? 'launcher-mode'
-                        : `launcher-opt-${group.id}`,
-                  )}
-                </For>
-              </Show>
-            </div>
+            <Show when={usablePresets().length > 0}>
+              <DropdownMenuSectionHeader>Permissions</DropdownMenuSectionHeader>
+              <For each={usablePresets()}>
+                {(item) => {
+                  const active = () => currentActivePreset() === item.specKind
+                  return (
+                    <DropdownMenuCheckableItem
+                      kind="radio"
+                      label={item.label}
+                      checked={active()}
+                      data-testid={`launcher-preset-${item.kind}`}
+                      onSelect={() => props.onApplyPermissionPreset(item.proto)}
+                    />
+                  )
+                }}
+              </For>
+            </Show>
+            <Show when={usablePresets().length > 0 && collapsedAndExtraGroups().length > 0}>
+              <DropdownMenuDivider />
+            </Show>
+            <Show when={collapsedAndExtraGroups().length > 0}>
+              <DropdownMenuSectionHeader>Settings</DropdownMenuSectionHeader>
+              <For each={collapsedAndExtraGroups()}>
+                {group => renderMoreOptionSubmenu(
+                  group.id,
+                  () => (group.id === effortGroupKey()
+                    ? 'launcher-effort'
+                    : group.id === modeGroupKey()
+                      ? 'launcher-mode'
+                      : `launcher-opt-${group.id}`),
+                )}
+              </For>
+            </Show>
           </DropdownMenu>
         </Show>
       </div>

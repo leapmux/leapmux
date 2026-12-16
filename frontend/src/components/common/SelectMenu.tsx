@@ -1,9 +1,22 @@
 import type { LucideIcon } from 'lucide-solid'
 import type { Accessor, Component, JSX } from 'solid-js'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
-import type { PopoverAnchor, PopoverPositionOptions } from '~/lib/popoverPosition'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
+import {
+  children,
+  createEffect,
+  createMemo,
+  createSelector,
+  createSignal,
+  createUniqueId,
+  For,
+  Match,
+  onCleanup,
+  Show,
+  Switch,
+  untrack,
+  useContext,
+} from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import {
   DropdownMenu,
@@ -13,13 +26,15 @@ import {
   DropdownMenuFooter,
   DropdownMenuHeader,
   DropdownMenuList,
+  DropdownMenuOpen,
   DropdownMenuSectionHeader,
 } from '~/components/common/DropdownMenu'
+import { itemDetailMono } from '~/components/common/DropdownMenu.css'
 import { Icon } from '~/components/common/Icon'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Tooltip } from '~/components/common/Tooltip'
 import { pluralize } from '~/lib/plural'
-import { menuItemDetail } from '~/styles/shared.css'
+import { clippedText, menuItemDetail } from '~/styles/shared.css'
 import * as styles from './SelectMenu.css'
 
 /**
@@ -99,19 +114,37 @@ function detailRenderer(detail: SelectMenuOptionDetail | undefined): (() => JSX.
     : detail.text())
 }
 
+function findFirstEnabledIndex(options: readonly SelectMenuOption[]): number {
+  return options.findIndex(o => !o.disabled)
+}
+
 function findNextEnabledIndex(options: readonly SelectMenuOption[], from: number, step: 1 | -1): number {
   const len = options.length
   if (len === 0)
     return -1
-  let idx = from + step
-  while (idx >= 0 && idx < len) {
+  const start = from >= 0 && from < len
+    ? from
+    : (step === 1
+        ? -1
+        : 0)
+  for (let offset = 1; offset <= len; offset++) {
+    const idx = (((start + step * offset) % len) + len) % len
     if (!options[idx]!.disabled)
       return idx
-    idx += step
   }
-  return from >= 0 && from < len && !options[from]!.disabled
-    ? from
-    : -1
+  return -1
+}
+
+function sameOptionList(a: readonly SelectMenuOption[], b: readonly SelectMenuOption[]): boolean {
+  if (a === b)
+    return true
+  if (a.length !== b.length)
+    return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i])
+      return false
+  }
+  return true
 }
 
 export interface SelectMenuPanelProps {
@@ -119,43 +152,38 @@ export interface SelectMenuPanelProps {
   value: string
   onSelect: (value: string) => void
   ariaLabel: string
-  loadingLabel?: string
-  emptyLabel?: string
-  noMatchesLabel?: string
+  loadingLabel?: string | undefined
+  emptyLabel?: string | undefined
+  noMatchesLabel?: string | undefined
   /** Explicit filter override. Defaults to `options.length > SELECT_MENU_FILTER_THRESHOLD`. */
-  filter?: boolean
-  filterPlaceholder?: string
-  filterAriaLabel?: string
-  filterTestId?: string
+  filter?: boolean | undefined
+  filterPlaceholder?: string | undefined
+  filterAriaLabel?: string | undefined
+  filterTestId?: string | undefined
   /** Prefix for option `data-testid` (`${prefix}-${value}`). Defaults to `loading-menu-option`. */
-  optionTestIdPrefix?: string
+  optionTestIdPrefix?: string | undefined
   /** Optional header title shown when no search input is active. */
-  headerTitle?: string
-  onRefresh?: () => void
-  refreshing?: boolean
-  refreshTitle?: string
-  refreshTestId?: string
+  headerTitle?: string | undefined
+  onRefresh?: (() => void) | undefined
+  refreshing?: boolean | undefined
+  refreshTitle?: string | undefined
+  refreshTestId?: string | undefined
   footer?: JSX.Element | undefined
-  disabled?: boolean
-  disabledReason?: string
-  revealClippedLabel?: boolean
-  /** Gate mounting option rows until the popover opens for the first time. */
-  rowsMounted?: boolean
-  /**
-   * Wrap rows in a scrollable `DropdownMenuList` with `role="menu"`.
-   * Defaults to true when a header or footer is present (an `as="div"` popover);
-   * flat `as="menu"` popovers render rows directly inside `<menu>`.
-   */
-  wrapList?: boolean
-  onEscape?: () => void
-  /** Focus the top search input when `resetKey` updates (or on mount if omitted). */
-  autoFocus?: boolean
+  disabled?: boolean | undefined
+  disabledReason?: string | undefined
+  revealClippedLabel?: boolean | undefined
+  /** Defer mounting option rows until the popover opens for the first time. */
+  rowsMounted?: boolean | undefined
+  onEscape?: (() => void) | undefined
+  /** Focus the top search input when the panel opens or `resetKey` updates. */
+  autoFocus?: boolean | undefined
+  /** Explicit open state for panels mounted outside `DropdownMenu`. */
+  open?: Accessor<boolean> | undefined
   /** Trigger that resets internal query, re-centers selection highlight, and focuses search. */
-  resetKey?: Accessor<unknown>
+  resetKey?: Accessor<unknown> | undefined
   /** Controlled filter text (provide both or neither). */
-  query?: Accessor<string>
-  setQuery?: (value: string) => void
-  listClass?: string
+  query?: Accessor<string> | undefined
+  setQuery?: ((value: string) => void) | undefined
 }
 
 /**
@@ -164,30 +192,41 @@ export interface SelectMenuPanelProps {
  * checkmark, uppercase overline section headers, and optional footer.
  */
 export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
+  const menuOpen = useContext(DropdownMenuOpen)
+  const listId = createUniqueId()
   const [internalQuery, setInternalQuery] = createSignal('')
   const query = () => (props.query
     ? props.query()
     : internalQuery())
   const setQuery = (value: string) => (props.setQuery ?? setInternalQuery)(value)
-  const [highlightedIndex, setHighlightedIndex] = createSignal(0)
+  const [highlightedIndex, setHighlightedIndex] = createSignal(-1)
   let listRef: HTMLDivElement | undefined
   let inputRef: HTMLInputElement | undefined
 
+  const openAccessor = () => props.open ?? menuOpen
+  const isPanelOpen = () => openAccessor()?.() ?? true
   const filtering = () => props.filter ?? props.options.length > SELECT_MENU_FILTER_THRESHOLD
   const showHeader = () => filtering() || Boolean(props.headerTitle) || Boolean(props.onRefresh)
-  const wrapList = () => props.wrapList ?? (showHeader() || Boolean(props.footer))
   const isEmpty = () => props.options.length === 0
   const rowsMounted = () => props.rowsMounted ?? true
   const optionPrefix = () => props.optionTestIdPrefix ?? 'loading-menu-option'
+  const moreTestId = () => (optionPrefix() === 'loading-menu-option'
+    ? 'loading-menu-more'
+    : `${optionPrefix()}-more`)
+  const resolvedFooter = children(() => props.footer)
 
-  const visible = createMemo(() => {
-    const q = query().trim().toLowerCase()
+  const trimmedQuery = createMemo(() => query().trim())
+  const lowerQuery = createMemo(() => trimmedQuery().toLowerCase())
+
+  const visible = createMemo<readonly SelectMenuOption[]>((prev) => {
+    if (!rowsMounted())
+      return prev ?? []
+    const q = lowerQuery()
     if (!filtering() || q === '')
       return props.options
     return props.options.filter(o =>
       o.pinned === true
       || o.label.toLowerCase().includes(q)
-      || o.value.toLowerCase().includes(q)
       || (o.detail?.text().toLowerCase().includes(q) ?? false)
       || (o.searchText?.toLowerCase().includes(q) ?? false),
     )
@@ -195,13 +234,37 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
 
   const alwaysDrawn = (option: SelectMenuOption) => option.pinned === true || option.value === props.value
 
-  const drawn = createMemo(() => limitDrawnOptions(
-    visible(),
-    filtering()
-      ? MAX_DRAWN_OPTIONS
-      : Number.POSITIVE_INFINITY,
-    alwaysDrawn,
-  ))
+  const drawn = createMemo<{ options: readonly SelectMenuOption[], hidden: number }>(
+    () => {
+      if (!rowsMounted())
+        return { options: [], hidden: 0 }
+      return limitDrawnOptions(
+        visible(),
+        filtering()
+          ? MAX_DRAWN_OPTIONS
+          : Number.POSITIVE_INFINITY,
+        alwaysDrawn,
+      )
+    },
+    { options: [], hidden: 0 },
+    {
+      equals: (a, b) => a.hidden === b.hidden && sameOptionList(a.options, b.options),
+    },
+  )
+
+  const isSelected = createSelector<string>(() => props.value)
+  const isHighlighted = createSelector<number>(highlightedIndex)
+
+  const rowDomId = (index: number) => `${listId}-opt-${index}`
+  const activeDescendantId = () => {
+    if (!filtering())
+      return undefined
+    const idx = highlightedIndex()
+    const row = drawn().options[idx]
+    return row && !row.disabled && !props.disabled
+      ? rowDomId(idx)
+      : undefined
+  }
 
   let focusRafId: number | undefined
   let scrollRafId: number | undefined
@@ -217,22 +280,48 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       cancelAnimationFrame(scrollRafId)
     scrollRafId = requestAnimationFrame(() => {
       scrollRafId = undefined
-      if (props.resetKey !== undefined && !props.resetKey())
+      if (!isPanelOpen())
         return
-      const el = listRef?.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[highlightedIndex()]
+      const idx = highlightedIndex()
+      if (idx < 0)
+        return
+      const el = listRef?.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[idx]
       el?.scrollIntoView?.({ block: 'nearest' })
     })
   }
 
   createEffect(() => {
-    const len = drawn().options.length
-    setHighlightedIndex(i => (i > len - 1
-      ? Math.max(len - 1, 0)
-      : i))
+    if (!rowsMounted())
+      return
+    const rows = drawn().options
+    const len = rows.length
+    setHighlightedIndex((current) => {
+      if (len === 0)
+        return -1
+      if (current >= 0 && current < len && !rows[current]!.disabled)
+        return current
+      const clamped = Math.min(Math.max(current, 0), len - 1)
+      for (let i = clamped; i >= 0; i--) {
+        if (!rows[i]!.disabled)
+          return i
+      }
+      return findFirstEnabledIndex(rows)
+    })
   })
 
+  let wasOpen = false
+  let needsResetOnOpen = false
+  let prevResetKey: unknown
+  let hasPrevResetKey = false
   createEffect(() => {
-    const key = props.resetKey?.()
+    const open = openAccessor()?.()
+    const hasResetKey = props.resetKey !== undefined
+    const resetKeyVal = props.resetKey?.()
+    const resetKeyChanged = hasResetKey && hasPrevResetKey && !Object.is(resetKeyVal, prevResetKey)
+    if (hasResetKey) {
+      prevResetKey = resetKeyVal
+      hasPrevResetKey = true
+    }
     if (focusRafId !== undefined) {
       cancelAnimationFrame(focusRafId)
       focusRafId = undefined
@@ -241,19 +330,24 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       cancelAnimationFrame(scrollRafId)
       scrollRafId = undefined
     }
+    if (open === false) {
+      if (wasOpen)
+        needsResetOnOpen = true
+      wasOpen = false
+      return
+    }
+    wasOpen = true
     untrack(() => {
-      if (!props.query)
+      if (!props.query && (needsResetOnOpen || resetKeyChanged)) {
         setInternalQuery('')
-      if (props.resetKey !== undefined && !key)
-        return
+        needsResetOnOpen = false
+      }
       const rows = drawn().options
       const selected = rows.findIndex(o => o.value === props.value && !o.disabled)
-      const firstEnabled = rows.findIndex(o => !o.disabled)
+      const firstEnabled = findFirstEnabledIndex(rows)
       const initialIdx = selected >= 0
         ? selected
-        : (firstEnabled >= 0
-            ? firstEnabled
-            : 0)
+        : firstEnabled
       setHighlightedIndex(initialIdx)
       if (listRef)
         listRef.scrollTop = 0
@@ -262,7 +356,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       if (props.autoFocus && filtering()) {
         focusRafId = requestAnimationFrame(() => {
           focusRafId = undefined
-          if (props.resetKey !== undefined && !props.resetKey())
+          if (!isPanelOpen())
             return
           inputRef?.focus()
           inputRef?.select()
@@ -272,6 +366,13 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
   })
 
   const handleSearchKeyDown = (e: KeyboardEvent) => {
+    // Ignore keys once the enclosing popover is closed: during Oat's 250ms
+    // `display allow-discrete` transition, focus can remain on the search input
+    // inside a closed nested submenu, so swallowing Escape would block the
+    // still-open parent menu and Enter could select on a closed menu.
+    const hostPopover = (e.currentTarget as HTMLElement | null)?.closest<HTMLElement>('[popover]')
+    if ((hostPopover && !hostPopover.matches(':popover-open')) || !isPanelOpen())
+      return
     const rows = drawn().options
     switch (e.key) {
       case 'ArrowDown': {
@@ -297,9 +398,14 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       case 'Enter': {
         e.preventDefault()
         e.stopPropagation()
+        if (props.loadingLabel !== undefined || props.disabled)
+          return
         const item = rows[highlightedIndex()]
-        if (item && !item.disabled && !props.disabled)
+        if (item && !item.disabled) {
           props.onSelect(item.value)
+          if (!props.query)
+            setInternalQuery('')
+        }
         break
       }
       case 'Escape':
@@ -318,12 +424,32 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
         onClick={() => props.onRefresh?.()}
         loading={props.refreshing ?? false}
         title={props.refreshTitle ?? `Refresh ${props.ariaLabel.toLowerCase()}`}
-        {...(props.refreshTestId
-          ? { 'data-testid': props.refreshTestId }
-          : {})}
+        data-testid={props.refreshTestId}
       />
     </Show>
   )
+
+  const searchConfig = createMemo(() => {
+    if (!filtering())
+      return undefined
+    return {
+      'value': query,
+      'role': 'combobox' as const,
+      'aria-controls': listId,
+      'aria-activedescendant': activeDescendantId,
+      'aria-autocomplete': 'list' as const,
+      'aria-expanded': isPanelOpen(),
+      'placeholder': props.filterPlaceholder ?? 'Filter…',
+      'ariaLabel': props.filterAriaLabel ?? `Filter ${props.ariaLabel}`,
+      'data-testid': props.filterTestId ?? 'loading-menu-filter',
+      'inputRef': (el: HTMLInputElement) => { inputRef = el },
+      'onInput': (val: string) => {
+        setQuery(val)
+        setHighlightedIndex(findFirstEnabledIndex(drawn().options))
+      },
+      'onKeyDown': handleSearchKeyDown,
+    }
+  })
 
   const renderRows = () => (
     <Switch>
@@ -339,52 +465,46 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       <Match when={visible().length > 0}>
         <For each={drawn().options}>
           {(option, index) => {
-            const detailProps = () => {
-              const detail = detailRenderer(option.detail)
-              return detail !== undefined
-                ? {
-                    detail,
-                    ...(option.detail?.mono
-                      ? { detailMono: true }
-                      : {}),
-                  }
-                : {}
-            }
+            const detail = detailRenderer(option.detail)
+            const detailMono = option.detail?.mono
             const rowDisabled = () => Boolean(props.disabled || option.disabled)
-            const tip = () => (rowDisabled() && props.disabledReason
-              ? props.disabledReason
+            const tip = () => (rowDisabled()
+              ? (props.disabledReason || undefined)
               : option.tooltip)
             const shouldRevealClipped = () => props.revealClippedLabel !== false && !tip()
             const rowButton = () => (
               <DropdownMenuCheckableItem
                 kind="radio"
+                id={filtering()
+                  ? rowDomId(index())
+                  : undefined}
                 label={option.label}
-                {...(option.tag !== undefined
-                  ? { tag: option.tag }
-                  : {})}
-                {...(option.leading !== undefined
-                  ? {
-                      leading: option.leading(),
-                    }
-                  : {})}
-                {...(filtering()
-                  ? {
-                      highlight: query(),
-                    }
-                  : {})}
-                {...detailProps()}
-                checked={option.value === props.value}
-                highlighted={filtering() && index() === highlightedIndex()}
+                tag={option.tag}
+                leading={option.leading?.()}
+                highlight={filtering()
+                  ? trimmedQuery()
+                  : undefined}
+                detail={detail}
+                detailMono={detailMono}
+                checked={isSelected(option.value)}
+                highlighted={filtering() && !rowDisabled() && isHighlighted(index())}
                 disabled={rowDisabled()}
                 revealClippedLabel={shouldRevealClipped()}
                 data-testid={`${optionPrefix()}-${option.value}`}
                 onMouseEnter={() => {
-                  if (filtering())
+                  if (filtering() && !rowDisabled())
+                    setHighlightedIndex(index())
+                }}
+                onFocus={() => {
+                  if (filtering() && !rowDisabled())
                     setHighlightedIndex(index())
                 }}
                 onSelect={() => {
-                  if (!rowDisabled())
+                  if (!rowDisabled()) {
                     props.onSelect(option.value)
+                    if (!props.query)
+                      setInternalQuery('')
+                  }
                 }}
               />
             )
@@ -404,10 +524,10 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
           }}
         </For>
         <Show when={drawn().hidden > 0}>
-          <DropdownMenuEmpty data-testid="loading-menu-more">
+          <DropdownMenuEmpty data-testid={moreTestId()}>
             {`${pluralize(drawn().hidden, 'more option')} ${drawn().hidden === 1
               ? 'is'
-              : 'are'} not shown. ${query().trim() === ''
+              : 'are'} not shown. ${trimmedQuery() === ''
               ? 'Type to filter the list.'
               : 'Type more to narrow the list.'}`}
           </DropdownMenuEmpty>
@@ -420,109 +540,84 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
     <>
       <Show when={showHeader()}>
         <DropdownMenuHeader
-          {...(filtering()
-            ? {
-                search: {
-                  'value': query(),
-                  'placeholder': props.filterPlaceholder ?? 'Filter…',
-                  'ariaLabel': props.filterAriaLabel ?? `Filter ${props.ariaLabel}`,
-                  'data-testid': props.filterTestId ?? 'loading-menu-filter',
-                  'inputRef': (el: HTMLInputElement) => { inputRef = el },
-                  'onInput': (val: string) => {
-                    setQuery(val)
-                    setHighlightedIndex(0)
-                  },
-                  'onKeyDown': handleSearchKeyDown,
-                },
-              }
-            : {
-                title: props.headerTitle ?? props.ariaLabel,
-              })}
+          search={searchConfig()}
+          title={filtering()
+            ? undefined
+            : (props.headerTitle ?? props.ariaLabel)}
           actions={refreshAction()}
         />
       </Show>
       <Show when={rowsMounted()}>
-        <Show
-          when={wrapList()}
-          fallback={renderRows()}
+        <DropdownMenuList
+          id={listId}
+          role="menu"
+          aria-label={props.ariaLabel}
+          class={styles.list}
+          listRef={(el) => { listRef = el }}
         >
-          <DropdownMenuList
-            role="menu"
-            aria-label={props.ariaLabel}
-            class={props.listClass
-              ? `${styles.list} ${props.listClass}`
-              : styles.list}
-            listRef={(el) => { listRef = el }}
-          >
-            {renderRows()}
-          </DropdownMenuList>
-        </Show>
+          {renderRows()}
+        </DropdownMenuList>
       </Show>
-      <Show when={props.footer}>
-        <DropdownMenuFooter>{props.footer}</DropdownMenuFooter>
+      <Show when={resolvedFooter()}>
+        {node => <DropdownMenuFooter>{node()}</DropdownMenuFooter>}
       </Show>
     </>
   )
 }
 
-export interface SelectMenuProps {
-  'value': string
+type SharedPanelProps = Omit<
+  SelectMenuPanelProps,
+  'onSelect' | 'emptyLabel' | 'rowsMounted' | 'onEscape' | 'autoFocus' | 'open' | 'resetKey'
+>
+
+interface SelectMenuBaseProps extends SharedPanelProps {
   'onChange': (value: string) => void
-  'options': readonly SelectMenuOption[]
-  'ariaLabel': string
-  'loadingLabel'?: string
   'emptyLabel': string
-  'noMatchesLabel'?: string
-  'disabled'?: boolean
-  'disabledReason'?: string
-  'ariaInvalid'?: boolean
-  'ariaDescribedBy'?: string
-  'placeholder'?: string
-  'filter'?: boolean
-  'filterPlaceholder'?: string
-  'filterAriaLabel'?: string
-  'filterTestId'?: string
-  'optionTestIdPrefix'?: string
-  /** Controlled search query (for server-backed search like ArtifactRevisionPicker). */
-  'query'?: Accessor<string>
-  'setQuery'?: (value: string) => void
   /** Trigger visual style. Defaults to `'field'`. */
-  'variant'?: 'field' | 'chip' | 'ghost'
-  /** Size for `variant="ghost"` (`'bar'` = 28px Draft Tab, `'compact'` = status bar). */
-  'size'?: 'bar' | 'compact'
-  /** Optional leading icon on chip/ghost triggers. */
-  'icon'?: LucideIcon
-  /** Custom label shown on chip/ghost trigger (defaults to resolved option label). */
-  'triggerLabel'?: string
-  /** Custom rich content rendered inside a chip/ghost trigger before the chevron. */
-  'triggerContent'?: () => JSX.Element
-  /** Optional tooltip shown on the trigger. */
-  'triggerTooltip'?: string
-  /** Highlight a chip trigger when a non-default option is active. */
-  'customized'?: boolean
-  /** Custom trigger render-prop overriding built-in trigger variants. */
-  'trigger'?: (props: DropdownTriggerProps) => JSX.Element
-  /** Programmatic anchor when no trigger is rendered. */
-  'anchorRef'?: Accessor<PopoverAnchor | undefined>
-  /** Programmatic open signal when no trigger is rendered. */
-  'open'?: Accessor<boolean>
+  'variant'?: 'field' | 'chip' | undefined
   /** Match popover width to trigger width. Defaults to `true` for `variant="field"`. */
-  'matchTriggerWidth'?: boolean
-  /** Sticky header title when non-searchable. */
-  'headerTitle'?: string
-  'onRefresh'?: () => void
-  'refreshing'?: boolean
-  'refreshTitle'?: string
-  'refreshTestId'?: string
-  'footer'?: JSX.Element | undefined
-  'placement'?: PopoverPositionOptions
-  'menuClass'?: string
-  'triggerClass'?: string
-  'triggerTestId'?: string
-  'onOpen'?: () => void
-  'onClose'?: () => void
-  'data-testid'?: string
+  'matchTriggerWidth'?: boolean | undefined
+  'menuClass'?: string | undefined
+  'onOpen'?: (() => void) | undefined
+  'onClose'?: (() => void) | undefined
+  'data-testid'?: string | undefined
 }
+
+export interface SelectMenuBuiltInTriggerProps extends SelectMenuBaseProps {
+  trigger?: undefined
+  ariaInvalid?: boolean | undefined
+  ariaDescribedBy?: string | undefined
+  placeholder?: string | undefined
+  /** Optional leading icon on chip triggers. */
+  icon?: LucideIcon | undefined
+  /** Custom label shown on built-in field or chip trigger (defaults to resolved option label). */
+  triggerLabel?: string | undefined
+  /** Custom rich content rendered inside a chip trigger before the chevron. */
+  triggerContent?: (() => JSX.Element) | undefined
+  /** Optional tooltip shown on the trigger. */
+  triggerTooltip?: string | undefined
+  /** Highlight a chip trigger when a non-default option is active. */
+  customized?: boolean | undefined
+  triggerClass?: string | undefined
+  triggerTestId?: string | undefined
+}
+
+export interface SelectMenuCustomTriggerProps extends SelectMenuBaseProps {
+  /** Custom trigger render-prop overriding built-in trigger variants. */
+  trigger: (props: DropdownTriggerProps) => JSX.Element
+  ariaInvalid?: undefined
+  ariaDescribedBy?: undefined
+  placeholder?: undefined
+  icon?: undefined
+  triggerLabel?: undefined
+  triggerContent?: undefined
+  triggerTooltip?: undefined
+  customized?: undefined
+  triggerClass?: undefined
+  triggerTestId?: undefined
+}
+
+export type SelectMenuProps = SelectMenuBuiltInTriggerProps | SelectMenuCustomTriggerProps
 
 /**
  * Warm Precision one-of-N selection dropdown for LeapMux: full-bleed rows,
@@ -534,11 +629,6 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
   const [everOpened, setEverOpened] = createSignal(false)
   const [openSignal, setOpenSignal] = createSignal(false)
   const [popoverEl, setPopoverEl] = createSignal<HTMLElement>()
-  const [internalQuery, setInternalQuery] = createSignal('')
-  const query = () => (props.query
-    ? props.query()
-    : internalQuery())
-  const setQuery = (value: string) => (props.setQuery ?? setInternalQuery)(value)
 
   const testId = createMemo(() => props['data-testid'] ?? 'loading-menu')
   const variant = createMemo(() => props.variant ?? 'field')
@@ -546,32 +636,23 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
   const loading = () => props.loadingLabel !== undefined
   const isEmpty = () => props.options.length === 0
   const matchWidth = createMemo(() => props.matchTriggerWidth ?? (variant() === 'field'))
-  const hasPlacement = createMemo(() => props.placement !== undefined)
-  const hasAnchorRef = createMemo(() => props.anchorRef !== undefined)
-  const hasOpen = createMemo(() => props.open !== undefined)
-  const triggerMode = createMemo<'custom' | 'none' | 'builtin'>(() => {
-    if (props.trigger)
-      return 'custom'
-    if (props.anchorRef !== undefined)
-      return 'none'
-    return 'builtin'
-  })
+  const hasCustomTrigger = createMemo(() => props.trigger !== undefined)
 
-  // For chip triggers with a refresh button, keep the trigger clickable even when
-  // empty/loading so the user can still open the popover and click Refresh
-  // (e.g. WorkerSelector and ShellSelector).
-  const canOpenWhenEmpty = () => variant() === 'chip' && Boolean(props.onRefresh)
+  // Keep refreshable triggers clickable even when empty/loading so the user
+  // can still open the popover and click Refresh (e.g. WorkerSelector, ShellSelector).
+  const canOpenWhenEmpty = () => Boolean(props.onRefresh)
   const disabled = () => (props.disabled ?? false) || (!canOpenWhenEmpty() && (loading() || isEmpty()))
 
   createEffect(() => {
     const popover = popoverEl()
+    openSignal()
     if (props.disabled && popover?.matches(':popover-open'))
       popover.hidePopover()
   })
 
-  const selected = () => props.options.find(o => o.value === props.value)
+  const selected = createMemo(() => props.options.find(o => o.value === props.value))
 
-  const triggerState = (): { label: string, leading?: () => JSX.Element, detail?: SelectMenuOptionDetail } => {
+  const triggerState = createMemo<{ label: string, leading?: () => JSX.Element, detail?: SelectMenuOptionDetail }>(() => {
     const loadingLabel = props.loadingLabel
     if (loadingLabel !== undefined)
       return { label: loadingLabel }
@@ -592,7 +673,7 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
     if (props.value === '')
       return { label: props.placeholder ?? props.emptyLabel }
     return { label: props.value }
-  }
+  })
 
   const closePopover = () => {
     const el = popoverEl()
@@ -601,45 +682,31 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
   }
 
   const handleSelect = (value: string) => {
-    if (props.disabled)
-      return
-    if (!canOpenWhenEmpty() && (loading() || isEmpty()))
+    if (props.disabled || loading() || isEmpty())
       return
     props.onChange(value)
     closePopover()
-    if (!props.query)
-      setInternalQuery('')
   }
 
   const renderBuiltInTrigger = (triggerProps: DropdownTriggerProps) => {
     const v = variant()
 
-    if (v === 'chip' || v === 'ghost') {
+    if (v === 'chip') {
       const displayLabel = () => props.triggerLabel ?? triggerState().label
-      const btn = (
+      const renderChipBtn = () => (
         <button
           {...triggerProps}
           type="button"
-          class={[
-            v === 'chip'
-              ? styles.chipTrigger
-              : styles.ghostTrigger,
-            props.triggerClass,
-          ].filter(Boolean).join(' ')}
+          class={[styles.chipTrigger, props.triggerClass].filter(Boolean).join(' ')}
           aria-label={props.ariaLabel}
           aria-invalid={props.ariaInvalid ? 'true' : undefined}
-          aria-describedby={props.ariaInvalid && props.ariaDescribedBy
-            ? props.ariaDescribedBy
-            : undefined}
+          aria-describedby={props.ariaDescribedBy}
           data-testid={trigTestId()}
           data-value={props.value}
           data-customized={props.customized === undefined
             ? undefined
             : (props.customized ? 'true' : 'false')}
           data-error={props.ariaInvalid ? 'true' : undefined}
-          data-size={v === 'ghost'
-            ? (props.size ?? 'bar')
-            : undefined}
           disabled={disabled()}
         >
           <Show
@@ -652,7 +719,7 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
                 <Show when={!props.icon && triggerState().leading}>
                   {leading => <span aria-hidden="true" style={{ display: 'contents' }}>{leading()()}</span>}
                 </Show>
-                <span class={styles.triggerLabel}>{displayLabel()}</span>
+                <span class={clippedText}>{displayLabel()}</span>
               </>
             )}
           >
@@ -661,17 +728,13 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
           <Icon icon={ChevronDown} size="xs" class={styles.triggerChevron} aria-hidden="true" />
         </button>
       )
-      const tip = () => props.triggerTooltip ?? (v === 'chip'
-        ? `${props.ariaLabel}: ${displayLabel()}`
-        : undefined)
-      return (
-        <Show when={tip()} fallback={btn}>
-          {text => <Tooltip text={text()}>{btn}</Tooltip>}
-        </Show>
-      )
+      const tip = () => (props.disabled && props.disabledReason
+        ? props.disabledReason
+        : (props.triggerTooltip ?? `${props.ariaLabel}: ${displayLabel()}`))
+      return <Tooltip text={tip()}>{renderChipBtn()}</Tooltip>
     }
 
-    return (
+    const renderFieldBtn = () => (
       <button
         {...triggerProps}
         type="button"
@@ -688,10 +751,25 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
         </Show>
         <ClippedText text={props.triggerLabel ?? triggerState().label} class={styles.fieldTriggerLabel} />
         <Show when={triggerState().detail}>
-          {detail => <span class={menuItemDetail}>{detailRenderer(detail())?.()}</span>}
+          {detail => (
+            <span class={detail().mono
+              ? itemDetailMono
+              : menuItemDetail}
+            >
+              {detailRenderer(detail())?.()}
+            </span>
+          )}
         </Show>
         <Icon icon={ChevronDown} size="xs" class={styles.triggerChevron} aria-hidden="true" />
       </button>
+    )
+    const fieldTip = () => (props.disabled && props.disabledReason
+      ? props.disabledReason
+      : props.triggerTooltip)
+    return (
+      <Show when={fieldTip()} fallback={renderFieldBtn()}>
+        {text => <Tooltip text={text()}>{renderFieldBtn()}</Tooltip>}
+      </Show>
     )
   }
 
@@ -710,15 +788,6 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
       matchTriggerWidth={matchWidth()}
       popoverRef={setPopoverEl}
       class={popoverClassName()}
-      {...(hasPlacement()
-        ? { placement: props.placement! }
-        : {})}
-      {...(hasAnchorRef()
-        ? { anchorRef: props.anchorRef! }
-        : {})}
-      {...(hasOpen()
-        ? { open: props.open! }
-        : {})}
       onBeforeToggle={(opening) => {
         if (opening)
           setEverOpened(true)
@@ -726,82 +795,49 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
       onToggle={(open) => {
         setOpenSignal(open)
         if (open) {
+          if (props.disabled) {
+            closePopover()
+            return
+          }
           props.onOpen?.()
         }
         else {
-          if (!props.query)
-            setInternalQuery('')
           props.onClose?.()
         }
       }}
       data-testid={testId()}
-      {...(triggerMode() === 'none'
-        ? {}
-        : {
-            trigger: (triggerProps: DropdownTriggerProps) =>
-              triggerMode() === 'custom'
-                ? props.trigger!(triggerProps)
-                : renderBuiltInTrigger(triggerProps),
-          })}
+      trigger={(triggerProps: DropdownTriggerProps) =>
+        hasCustomTrigger()
+          ? props.trigger!(triggerProps)
+          : renderBuiltInTrigger(triggerProps)}
     >
       <SelectMenuPanel
         options={props.options}
         value={props.value}
         onSelect={handleSelect}
         ariaLabel={props.ariaLabel}
-        {...(props.loadingLabel !== undefined
-          ? { loadingLabel: props.loadingLabel }
-          : {})}
+        loadingLabel={props.loadingLabel}
         emptyLabel={props.emptyLabel}
-        {...(props.noMatchesLabel !== undefined
-          ? { noMatchesLabel: props.noMatchesLabel }
-          : {})}
-        {...(props.filter !== undefined
-          ? { filter: props.filter }
-          : {})}
-        {...(props.filterPlaceholder !== undefined
-          ? { filterPlaceholder: props.filterPlaceholder }
-          : {})}
-        {...(props.filterAriaLabel !== undefined
-          ? { filterAriaLabel: props.filterAriaLabel }
-          : {})}
-        {...(props.filterTestId !== undefined
-          ? { filterTestId: props.filterTestId }
-          : {})}
-        {...(props.optionTestIdPrefix !== undefined
-          ? { optionTestIdPrefix: props.optionTestIdPrefix }
-          : {})}
-        {...(props.headerTitle !== undefined
-          ? { headerTitle: props.headerTitle }
-          : {})}
-        {...(props.onRefresh !== undefined
-          ? { onRefresh: props.onRefresh }
-          : {})}
-        {...(props.refreshing !== undefined
-          ? { refreshing: props.refreshing }
-          : {})}
-        {...(props.refreshTitle !== undefined
-          ? { refreshTitle: props.refreshTitle }
-          : {})}
-        {...(props.refreshTestId !== undefined
-          ? { refreshTestId: props.refreshTestId }
-          : {})}
-        {...(props.footer !== undefined
-          ? { footer: props.footer }
-          : {})}
-        {...(props.disabled !== undefined
-          ? { disabled: props.disabled }
-          : {})}
-        {...(props.disabledReason !== undefined
-          ? { disabledReason: props.disabledReason }
-          : {})}
+        noMatchesLabel={props.noMatchesLabel}
+        filter={props.filter}
+        filterPlaceholder={props.filterPlaceholder}
+        filterAriaLabel={props.filterAriaLabel}
+        filterTestId={props.filterTestId}
+        optionTestIdPrefix={props.optionTestIdPrefix}
+        headerTitle={props.headerTitle}
+        onRefresh={props.onRefresh}
+        refreshing={props.refreshing}
+        refreshTitle={props.refreshTitle}
+        refreshTestId={props.refreshTestId}
+        footer={props.footer}
+        disabled={props.disabled}
+        disabledReason={props.disabledReason}
         rowsMounted={everOpened()}
-        wrapList
         autoFocus
-        resetKey={openSignal}
+        open={openSignal}
         onEscape={closePopover}
-        query={query}
-        setQuery={setQuery}
+        query={props.query}
+        setQuery={props.setQuery}
       />
     </DropdownMenu>
   )

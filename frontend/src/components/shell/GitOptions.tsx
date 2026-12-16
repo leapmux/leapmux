@@ -507,7 +507,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     ? checkoutGroups()
     : branchIndex()
   const renderBranchSelect = (selectProps: {
-    value: string
+    value: () => string
     onChange: (v: string) => void
     showCurrent?: boolean
   }) => (
@@ -515,7 +515,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       {...(activeMode() === GitMode.SwitchBranch
         ? {}
         : { baseLocalNames: branchIndex().localNames })}
-      value={selectProps.value}
+      value={selectProps.value()}
       onChange={selectProps.onChange}
       local={pickerGroups().local}
       remote={pickerGroups().remote}
@@ -559,7 +559,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       </LabeledField>
       <LabeledField label="Base Branch">
         {renderBranchSelect({
-          value: selectedBaseBranch(),
+          value: selectedBaseBranch,
           onChange: setExplicitBase,
           showCurrent: true,
         })}
@@ -603,14 +603,11 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       customized={activeMode() !== GitMode.Current}
       triggerTestId="git-mode-trigger"
       data-testid="git-mode-menu"
-      menuClass={styles.modeMenu}
       triggerTooltip={branchDisplay()
         ? `${branchDisplay()} · ${GIT_MODE_LABELS[activeMode()]}`
         : GIT_MODE_LABELS[activeMode()]}
       onChange={mode => setRawMode(Number(mode) as GitMode)}
-      {...(props.onClose
-        ? { onClose: props.onClose }
-        : {})}
+      onClose={props.onClose}
       triggerContent={() => (
         <>
           <Icon icon={GitBranch} size="xs" class={contextCss.chipIcon} />
@@ -641,7 +638,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
         <div class={styles.subContentInline}>
           {renderDirtyWarning(GitMode.SwitchBranch)}
           {renderBranchSelect({
-            value: checkoutSelection.value(),
+            value: checkoutSelection.value,
             onChange: checkoutSelection.select,
             // Label the current branch with `(current)` so the user
             // can see which one is the no-op pick — paired with the

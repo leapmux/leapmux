@@ -76,6 +76,10 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                       return []
                     }
                   })
+                  const selectOptions = createMemo(() => [
+                    { value: '', label: 'Select an option', pinned: true },
+                    ...field.options,
+                  ])
                   return (
                     <div>
                       <Show when={field.type === 'select'} fallback={<label for={id}>{label}</label>}>
@@ -87,14 +91,10 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                           <SelectMenu
                             ariaLabel={label}
                             value={value()}
-                            options={[
-                              { value: '', label: 'Select an option', pinned: true },
-                              ...field.options,
-                            ]}
+                            options={selectOptions()}
                             emptyLabel="No options"
-                            {...(props.optionsDisabled === undefined
-                              ? {}
-                              : { disabled: props.optionsDisabled })}
+                            disabled={props.optionsDisabled}
+                            data-testid={`elicitation-select-${field.key}`}
                             onChange={value => setValue(field.key, value)}
                           />
                         </Match>

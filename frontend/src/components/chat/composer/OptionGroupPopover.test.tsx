@@ -1,5 +1,5 @@
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { resolvedCurrent } from '~/components/chat/settingsGroups'
@@ -360,11 +360,13 @@ describe('OptionGroupPopover', () => {
     expect(screen.getAllByRole('menuitemradio', { hidden: true })).toHaveLength(7)
   })
 
-  it('gives the popover the group name, so its items announce which axis they set', () => {
-    // A bare <menu> of menuitemradio children carries no accessible name, and
+  it('gives the menu the group name, so its items announce which axis they set', () => {
+    // A bare menu of menuitemradio children carries no accessible name, and
     // the values alone ("default", "plan") do not say what they configure.
     renderPopover({ popoverTestId: 'model-popover' })
-    expect(screen.getByTestId('model-popover')).toHaveAttribute('aria-label', 'Model')
+    const popover = screen.getByTestId('model-popover')
+    expect(popover).not.toHaveAttribute('aria-label')
+    expect(within(popover).getByRole('menu', { hidden: true })).toHaveAttribute('aria-label', 'Model')
   })
 
   it('keeps each option row\'s DOM stable across a catalog re-broadcast', async () => {

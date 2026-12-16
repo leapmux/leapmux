@@ -1,9 +1,9 @@
 import type { Accessor, JSX } from 'solid-js'
 import type { SettingsItem } from './settingsGroups'
 import { Show } from 'solid-js'
-import { SelectMenuPanel } from '~/components/common/SelectMenu'
+import { DropdownMenuEmpty } from '~/components/common/DropdownMenu'
+import { SELECT_MENU_FILTER_THRESHOLD, SelectMenuPanel } from '~/components/common/SelectMenu'
 import { Tooltip } from '~/components/common/Tooltip'
-import { OPTION_GROUP_SEARCHABLE_THRESHOLD } from './settingsGroups'
 
 /**
  * Props for {@link OptionGroupMenuItems}.
@@ -20,36 +20,38 @@ export interface OptionGroupMenuItemsProps {
   /** Called when the user selects a value. */
   onChange: (value: string) => void
   /** When true, items are disabled and clicks don't fire onChange. */
-  disabled?: boolean
+  disabled?: boolean | undefined
   /** Tooltip explaining why the group is read-only. */
-  disabledReason?: string
+  disabledReason?: string | undefined
+  /** Defer mounting option rows until the popover opens. */
+  rowsMounted?: boolean | undefined
   /**
    * The host popover's open accessor. A popover keeps its children mounted
    * across a close, so the searchable panel resets its filter and takes focus
    * on each open.
    */
-  openKey?: Accessor<unknown>
+  openKey?: Accessor<boolean> | undefined
   /** Optional Escape handler to dismiss the enclosing popover from the filter input. */
-  onEscape?: () => void
+  onEscape?: (() => void) | undefined
 }
 
 /**
  * Menu items for a single option group rendered inside `DropdownMenu`
  * (submenu or composer axis chip). Uses the unified `SelectMenuPanel` for both
- * short (≤ 7) and searchable (> 7) lists, keeping the read-only summary span
- * when a large (> 7) group is disabled.
+ * short (≤ 7) and searchable (> 7) lists, keeping the read-only summary when a
+ * large (> 7) group is disabled.
  */
 export function OptionGroupMenuItems(props: OptionGroupMenuItemsProps): JSX.Element {
-  const useFilterable = () => props.items.length > OPTION_GROUP_SEARCHABLE_THRESHOLD
+  const useFilterable = () => props.items.length > SELECT_MENU_FILTER_THRESHOLD
 
   return (
     <Show
       when={!(useFilterable() && props.disabled)}
       fallback={(
         <Tooltip text={props.disabledReason ?? ''}>
-          <span>
+          <DropdownMenuEmpty>
             {props.items.find(i => i.value === props.current)?.label || props.label}
-          </span>
+          </DropdownMenuEmpty>
         </Tooltip>
       )}
     >
@@ -59,23 +61,15 @@ export function OptionGroupMenuItems(props: OptionGroupMenuItemsProps): JSX.Elem
         onSelect={props.onChange}
         ariaLabel={props.label}
         filter={useFilterable()}
-        wrapList={useFilterable()}
         filterTestId={`${props.testIdPrefix}-filter`}
         optionTestIdPrefix={props.testIdPrefix}
         revealClippedLabel={false}
-        {...(props.disabled !== undefined
-          ? { disabled: props.disabled }
-          : {})}
-        {...(props.disabledReason !== undefined
-          ? { disabledReason: props.disabledReason }
-          : {})}
+        disabled={props.disabled}
+        disabledReason={props.disabledReason}
+        rowsMounted={props.rowsMounted}
         autoFocus={useFilterable()}
-        {...(props.openKey !== undefined
-          ? { resetKey: props.openKey }
-          : {})}
-        {...(props.onEscape !== undefined
-          ? { onEscape: props.onEscape }
-          : {})}
+        open={props.openKey}
+        onEscape={props.onEscape}
       />
     </Show>
   )

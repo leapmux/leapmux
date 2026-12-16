@@ -143,7 +143,7 @@ test('filters library choices in Add as version… after turning a table into an
   await last.getByRole('button', { name: 'Add as version…' }).click()
   const picker = page.getByRole('dialog', { name: 'Save as revision' })
   await picker.getByRole('button', { name: 'Choose a base revision' }).click()
-  await picker.getByRole('textbox', { name: 'Filter artifact revisions' }).fill('CSV table v1')
+  await picker.getByRole('combobox', { name: 'Filter artifact revisions' }).fill('CSV table v1')
   await picker.getByRole('menuitemradio', {
     name: new RegExp(`^CSV table v1 · message \\d+(?: · revision ${firstRevisionId})?$`, 'u'),
   }).first().click()

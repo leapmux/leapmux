@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import { createMemo } from 'solid-js'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { tildify } from '~/lib/paths'
 
@@ -17,25 +18,25 @@ interface WorktreeSelectProps {
   onClose?: () => void
 }
 
-export const WorktreeSelect: Component<WorktreeSelectProps> = props => (
-  <SelectMenu
-    ariaLabel="Worktree"
-    value={props.value}
-    onChange={props.onChange}
-    {...(props.loading
-      ? { loadingLabel: 'Loading worktrees...' }
-      : {})}
-    {...(props.onClose
-      ? { onClose: props.onClose }
-      : {})}
-    emptyLabel="No worktrees found"
-    placeholder="Select a worktree..."
-    options={props.worktrees.map(wt => ({
-      value: wt.path,
-      label: `${wt.branch
-        ? `${wt.branch} — `
-        : ''}${tildify(wt.path, props.homeDir)}`,
-    }))}
-    data-testid="worktree-select-menu"
-  />
-)
+export const WorktreeSelect: Component<WorktreeSelectProps> = (props) => {
+  const options = createMemo(() => props.worktrees.map(wt => ({
+    value: wt.path,
+    label: `${wt.branch
+      ? `${wt.branch} — `
+      : ''}${tildify(wt.path, props.homeDir)}`,
+  })))
+
+  return (
+    <SelectMenu
+      ariaLabel="Worktree"
+      value={props.value}
+      onChange={props.onChange}
+      loadingLabel={props.loading ? 'Loading worktrees...' : undefined}
+      onClose={props.onClose}
+      emptyLabel="No worktrees found"
+      placeholder="Select a worktree..."
+      options={options()}
+      data-testid="worktree-select-menu"
+    />
+  )
+}

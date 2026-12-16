@@ -120,7 +120,7 @@ describe('ArtifactRevisionPicker', () => {
     expect(await screen.findByRole('menuitemradio', { name: 'The first report v1 · message 1' })).toBeVisible()
     expect(listSpy).toHaveBeenCalledTimes(2)
 
-    fireEvent.input(screen.getByRole('textbox', { name: 'Filter artifact revisions' }), {
+    fireEvent.input(screen.getByRole('combobox', { name: 'Filter artifact revisions' }), {
       target: { value: 'The first report' },
     })
     expect(await screen.findByRole('menuitemradio', { name: 'The first report v1 · message 1' })).toBeVisible()
@@ -471,7 +471,7 @@ describe('ArtifactRevisionPicker', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
     expect(await screen.findByRole('menuitemradio', { name: 'CSV table v1 · message 2' })).toBeVisible()
 
-    fireEvent.input(screen.getByRole('textbox', { name: 'Filter artifact revisions' }), {
+    fireEvent.input(screen.getByRole('combobox', { name: 'Filter artifact revisions' }), {
       target: { value: 'CSV table v1' },
     })
     await vi.waitFor(() => {
@@ -539,7 +539,7 @@ describe('ArtifactRevisionPicker', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
     expect(await screen.findByRole('menuitemradio', { name: 'Recent Plan v1' })).toBeVisible()
 
-    const searchbox = screen.getByRole('textbox', { name: 'Filter artifact revisions' })
+    const searchbox = screen.getByRole('combobox', { name: 'Filter artifact revisions' })
     fireEvent.input(searchbox, {
       target: { value: 'Archived Design' },
     })

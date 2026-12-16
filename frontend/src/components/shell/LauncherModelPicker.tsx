@@ -4,7 +4,7 @@ import Bot from 'lucide-solid/icons/bot'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { batch, createMemo, createSignal, For, Show } from 'solid-js'
+import { batch, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import {
@@ -18,6 +18,7 @@ import {
 import * as sharedMenuCss from '~/components/common/DropdownMenu.css'
 import { Icon } from '~/components/common/Icon'
 import { RefreshButton } from '~/components/common/RefreshButton'
+import { MAX_DRAWN_OPTIONS } from '~/components/common/SelectMenu'
 import { Tooltip } from '~/components/common/Tooltip'
 import { sortAgentProvidersByName } from '~/lib/agentProviders'
 import {
@@ -131,6 +132,7 @@ const ProviderModelSection: Component<{
   onToggleExpand: (provider: AgentProvider) => void
   onEnsureExpanded: (provider: AgentProvider) => void
   onToggleShowAll: (provider: AgentProvider) => void
+  onHoverRow: () => void
   onChoose: (provider: AgentProvider, modelId: string | undefined) => void
 }> = (props) => {
   const provider = () => props.section().provider
@@ -152,8 +154,11 @@ const ProviderModelSection: Component<{
     if (!isExpanded())
       return []
     const sec = props.section()
-    if (showingAll())
-      return sec.models
+    if (showingAll()) {
+      return sec.models.length > MAX_DRAWN_OPTIONS
+        ? sec.models.slice(0, MAX_DRAWN_OPTIONS)
+        : sec.models
+    }
     return selectPreviewModels(
       sec.models,
       effectiveModelId(),
@@ -187,6 +192,7 @@ const ProviderModelSection: Component<{
           class={styles.providerHeader}
           highlight={props.query()}
           data-testid={`agent-provider-option-${provider()}`}
+          onMouseEnter={props.onHoverRow}
           onSelect={() => props.onChoose(provider(), undefined)}
         />
         <Show when={showHeaderActions()}>
@@ -243,13 +249,14 @@ const ProviderModelSection: Component<{
             <DropdownMenuCheckableItem
               kind="radio"
               label={opt.name || opt.id}
-              {...(opt.id === props.section().defaultModelId
-                ? { tag: 'default' }
-                : {})}
+              tag={opt.id === props.section().defaultModelId
+                ? 'default'
+                : undefined}
               highlight={props.query()}
               checked={isSelected()}
               class={styles.modelItem}
               data-testid={`launcher-model-option-${provider()}-${opt.id}`}
+              onMouseEnter={props.onHoverRow}
               onSelect={() => props.onChoose(provider(), opt.id)}
             />
           )
@@ -284,6 +291,12 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
   let listRef: HTMLDivElement | undefined
   let searchInputRef: HTMLInputElement | undefined
   let highlightedEl: HTMLElement | undefined
+  let focusRafId: number | undefined
+
+  onCleanup(() => {
+    if (focusRafId !== undefined)
+      cancelAnimationFrame(focusRafId)
+  })
 
   const clearHighlight = () => {
     highlightedEl?.removeAttribute('data-highlighted')
@@ -318,6 +331,8 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
   }
 
   const handleSearchKeyDown = (e: KeyboardEvent) => {
+    if (menuRef && !menuRef.matches(':popover-open'))
+      return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -344,11 +359,11 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
       return
     }
     if (e.key === 'Enter') {
+      e.preventDefault()
+      e.stopPropagation()
       const rows = radioRows()
       if (rows.length === 0)
         return
-      e.preventDefault()
-      e.stopPropagation()
       const target = (highlightedEl && rows.includes(highlightedEl))
         ? highlightedEl
         : (rows.find(el => el.getAttribute('data-testid')?.startsWith('launcher-model-option-')) ?? rows[0])
@@ -455,8 +470,14 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
     closeMenu()
   }
 
-  const toggleProviderExpanded = (provider: AgentProvider) => toggleSetMember(setExpandedProviders, provider)
-  const toggleShowAllModels = (provider: AgentProvider) => toggleSetMember(setShowAllModelsFor, provider)
+  const toggleProviderExpanded = (provider: AgentProvider) => {
+    clearHighlight()
+    toggleSetMember(setExpandedProviders, provider)
+  }
+  const toggleShowAllModels = (provider: AgentProvider) => {
+    clearHighlight()
+    toggleSetMember(setShowAllModelsFor, provider)
+  }
   const ensureProviderExpanded = (provider: AgentProvider) => {
     if (expandedProviders().has(provider))
       return
@@ -566,10 +587,20 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
               setQuery('')
             }
           })
-          if (open)
-            queueMicrotask(() => searchInputRef?.focus())
-          else
+          if (focusRafId !== undefined) {
+            cancelAnimationFrame(focusRafId)
+            focusRafId = undefined
+          }
+          if (open) {
+            focusRafId = requestAnimationFrame(() => {
+              focusRafId = undefined
+              if (menuOpen() && menuRef?.matches(':popover-open'))
+                searchInputRef?.focus()
+            })
+          }
+          else {
             props.onClose?.()
+          }
         }}
         trigger={triggerProps => (
           <Tooltip text={tooltipText()}>
@@ -594,7 +625,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
       >
         <DropdownMenuHeader
           search={{
-            'value': query(),
+            'value': query,
             'placeholder': 'Search agent or model…',
             'ariaLabel': 'Search agent or model',
             'data-testid': 'launcher-model-picker-search',
@@ -650,6 +681,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                             ? 'true'
                             : undefined}
                           data-testid={`launcher-recent-model-${item.provider}-${item.modelId}`}
+                          onMouseEnter={clearHighlight}
                           onClick={() => choose(item.provider, item.modelId)}
                         >
                           <span class={styles.recentItemLeft}>
@@ -689,6 +721,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                           onToggleExpand={toggleProviderExpanded}
                           onEnsureExpanded={ensureProviderExpanded}
                           onToggleShowAll={toggleShowAllModels}
+                          onHoverRow={clearHighlight}
                           onChoose={choose}
                         />
                       )}

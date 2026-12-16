@@ -231,13 +231,18 @@ export const TabParentPicker: Component<{
 }> = (props) => {
   const details = createMemo(() => parentDetails(props.draft.parents()))
   const options = createMemo(() =>
-    props.draft.parents().map(tab => ({
-      value: tab.id,
-      label: tabDisplayLabel(tab),
-      detail: {
-        text: () => details().get(tab.id) ?? '',
-      },
-    })),
+    props.draft.parents().map((tab) => {
+      const label = tabDisplayLabel(tab)
+      const detailText = details().get(tab.id) ?? ''
+      return {
+        value: tab.id,
+        label,
+        searchText: `${label} ${detailText} ${tab.id}`,
+        detail: {
+          text: () => details().get(tab.id) ?? '',
+        },
+      }
+    }),
   )
 
   return (
@@ -269,9 +274,8 @@ export const TabParentPicker: Component<{
             filterAriaLabel="Filter tabs"
             emptyLabel="No matching tabs"
             noMatchesLabel="No matching tabs"
-            placeholder="Choose a tab"
             disabled={props.disabled ?? false}
-            menuClass={styles.menu}
+            data-testid="tab-parent-picker-menu"
             trigger={trigger => (
               <button
                 type="button"

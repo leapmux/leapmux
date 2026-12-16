@@ -43,7 +43,7 @@ import { generateSlug } from '~/lib/wordSlugs'
 import { syncRemoteWorkerName } from '~/lib/workerRename'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { errorText } from '~/styles/shared.css'
+import { errorText, srOnly } from '~/styles/shared.css'
 import { createSshConnectController } from './createSshConnectController'
 import { createSshTestController } from './createSshTestController'
 import { SshConfigDiscoverySection } from './SshConfigDiscoverySection'
@@ -789,6 +789,11 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     setDisplayName(next)
   }
 
+  const gatewayOptions = createMemo(() => gatewayWorkers().map(gw => ({
+    value: gw.id,
+    label: formatGatewayOptionLabel(gw),
+  })))
+
   const title = () => (isEdit()
     ? 'Edit SSH host'
     : 'Connect SSH host')
@@ -802,7 +807,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
         data-testid="ssh-host-dialog"
         onClose={handleClose}
       >
-        <span class={styles.srOnly} role="status" aria-live="polite" data-testid="ssh-host-live-announcement">
+        <span class={srOnly} role="status" aria-live="polite" data-testid="ssh-host-live-announcement">
           {gatewayAnnouncement()}
         </span>
         <Show
@@ -888,16 +893,11 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                       variant="field"
                       ariaLabel="Connect via Worker"
                       value={activeGatewayId()}
-                      options={gatewayWorkers().map(gw => ({
-                        value: gw.id,
-                        label: formatGatewayOptionLabel(gw),
-                      }))}
+                      options={gatewayOptions()}
                       emptyLabel="No Workers available"
                       placeholder="Select a Worker"
                       disabled={saving() || isConnecting() || testController.testing() || activeHostId() !== null}
-                      menuClass={styles.gatewayMenu}
                       data-testid="ssh-gateway-picker"
-                      triggerTestId="ssh-gateway-picker-trigger"
                       optionTestIdPrefix="ssh-gateway-option"
                       onChange={(gwId) => {
                         if (testController.testing() || saving() || isConnecting() || activeHostId() !== null || gwId === activeGatewayId())

@@ -324,21 +324,24 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
     // a tree that is already on screen.
     <div class={styles.wrapper} data-working-dir={props.workingDir}>
       <Show when={props.roots}>
-        {roots => (
-          <SelectMenu
-            emptyLabel="No working folders"
-            ariaLabel="Inspect working folder"
-            data-testid="files-root"
-            value={props.workingDir}
-            options={roots().paths.map((path, index) => ({
-              value: path,
-              label: index === 0
-                ? `${path} · Primary`
-                : path,
-            }))}
-            onChange={path => roots().choose(path)}
-          />
-        )}
+        {(roots) => {
+          const rootOptions = createMemo(() => roots().paths.map((path, index) => ({
+            value: path,
+            label: index === 0
+              ? `${path} · Primary`
+              : path,
+          })))
+          return (
+            <SelectMenu
+              emptyLabel="No working folders"
+              ariaLabel="Inspect working folder"
+              data-testid="files-root"
+              value={props.workingDir}
+              options={rootOptions()}
+              onChange={path => roots().choose(path)}
+            />
+          )
+        }}
       </Show>
       <Show when={gitErrorHint()}>
         <div class={`${warningText} ${styles.gitErrorHint}`} data-testid="files-git-error-hint">

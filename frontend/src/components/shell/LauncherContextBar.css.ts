@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { body as dialogBody } from '~/components/common/Dialog.css'
+import { chipTrigger, triggerChevron, triggerIcon } from '~/components/common/SelectMenu.css'
 import { chipBase } from '~/styles/shared.css'
 import { bodyHeight } from '~/styles/tokens'
 
@@ -24,44 +25,12 @@ export const chipItem = style({
 })
 
 export const chip = style([
-  chipBase,
+  chipTrigger,
   {
-    'display': 'inline-flex',
-    'alignItems': 'center',
-    'gap': 'var(--space-1)',
-    'minHeight': '28px',
-    'maxWidth': '240px',
-    'minWidth': 0,
-    'padding': '2px var(--space-2)',
-    'borderRadius': 'var(--radius-medium)',
-    'border': '1px solid var(--border)',
-    'backgroundColor': 'var(--card)',
-    'color': 'var(--foreground)',
-    'fontSize': 'var(--text-8)',
-    'fontWeight': 'var(--font-medium)',
-    'lineHeight': 1.35,
-    'cursor': 'pointer',
-    'transition': 'border-color var(--transition-fast), background-color var(--transition-fast)',
-    ':hover': {
-      borderColor: 'var(--muted-foreground)',
-    },
-    ':focus-visible': {
-      outline: '2px solid var(--ring)',
-      outlineOffset: '2px',
-    },
-    ':disabled': {
-      opacity: 0.6,
-      cursor: 'default',
-    },
-    'selectors': {
-      '&[data-active="true"], &[data-customized="true"]': {
+    selectors: {
+      '&[data-active="true"]': {
         borderColor: 'color-mix(in oklab, var(--primary) 45%, var(--border))',
         backgroundColor: 'color-mix(in oklab, var(--primary) 9%, var(--card))',
-      },
-      '&[data-error="true"]': {
-        borderColor: 'color-mix(in oklab, var(--danger) 55%, var(--border))',
-        backgroundColor: 'color-mix(in oklab, var(--danger) 10%, var(--card))',
-        color: 'var(--danger-text)',
       },
     },
   },
@@ -105,10 +74,7 @@ export const chipIconAddon = style([
   },
 ])
 
-export const chipIcon = style({
-  color: 'var(--muted-foreground)',
-  flexShrink: 0,
-})
+export const chipIcon = triggerIcon
 
 export const chipLabel = style({
   overflow: 'hidden',
@@ -126,11 +92,7 @@ export const chipMeta = style({
   maxWidth: '140px',
 })
 
-export const chipChevron = style({
-  color: 'var(--muted-foreground)',
-  flexShrink: 0,
-  opacity: 0.75,
-})
+export const chipChevron = triggerChevron
 
 // Never set bare `display: flex` on a `[popover]` panel: it beats the UA
 // `[popover]:not(:popover-open) { display: none }` rule. `popoverBase` in

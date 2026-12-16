@@ -432,7 +432,11 @@ export const artifactVersionTrigger = style([
 
 export const artifactVersionMenu = style({
   minWidth: '16rem',
-  maxWidth: '22rem',
+  maxWidth: 'min(22rem, calc(100vw - var(--space-4) * 2))',
+})
+
+export const artifactVersionList = style({
+  maxHeight: '16rem',
 })
 
 export const artifactVersionOption = style([
@@ -467,32 +471,6 @@ export const artifactVersionOption = style([
   },
 ])
 
-export const artifactVersionAction = style([
-  controlReset,
-  {
-    boxSizing: 'border-box',
-    display: 'flex',
-    alignItems: 'center',
-    width: '100%',
-    minHeight: '28px',
-    padding: 'var(--space-1) var(--space-3)',
-    borderRadius: 0,
-    fontSize: 'var(--text-8)',
-    color: 'var(--foreground)',
-    textAlign: 'left',
-    cursor: 'pointer',
-    selectors: {
-      '&:hover:not(:disabled)': {
-        backgroundColor: 'var(--muted)',
-      },
-      '&:disabled': {
-        opacity: 0.5,
-        cursor: 'default',
-      },
-    },
-  },
-])
-
 export const artifactVersionOptionHeader = style({
   display: 'flex',
   alignItems: 'center',
@@ -514,11 +492,6 @@ export const artifactVersionOptionMeta = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-2)',
-  flexShrink: 0,
-})
-
-export const artifactVersionCheck = style({
-  color: 'var(--primary)',
   flexShrink: 0,
 })
 

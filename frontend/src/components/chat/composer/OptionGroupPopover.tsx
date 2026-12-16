@@ -4,9 +4,10 @@ import type { SettingsItem } from '~/components/chat/settingsGroups'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createMemo, createSignal } from 'solid-js'
-import { OPTION_GROUP_SEARCHABLE_THRESHOLD, OPTION_ID_EFFORT, optionGroup, optionSideEffectText, resolvedCurrent, unsetEffortLabel } from '~/components/chat/settingsGroups'
+import { OPTION_ID_EFFORT, optionGroup, optionSideEffectText, resolvedCurrent, unsetEffortLabel } from '~/components/chat/settingsGroups'
 import { OptionGroupMenuItems } from '~/components/chat/settingsShared'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { SELECT_MENU_FILTER_THRESHOLD } from '~/components/common/SelectMenu'
 import { shallowEqualArraysDeep } from '~/lib/shallowEqual'
 
 /** What the trigger render-prop receives beyond the dropdown's own props. */
@@ -77,6 +78,7 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
   // without it: it would keep the filter text the user typed last time, and its
   // focus would have landed on a `display: none` input.
   const [open, setOpen] = createSignal(false)
+  const [everOpened, setEverOpened] = createSignal(false)
   let popoverEl: HTMLElement | undefined
 
   // A memo, not a plain thunk. `mergeStableOptionGroupRefs` keeps each group's
@@ -214,40 +216,27 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
     // on that reason where the generic one says nothing.
     return shown?.readOnlyReason || 'This setting is controlled by the agent'
   })
-  // Set only when there is a reason: exactOptionalPropertyTypes rejects an
-  // explicit `undefined` for the items' optional `disabledReason`. One read of
-  // `readOnlyReason`, so the branch keeps the narrowed type.
-  const readOnlyReasonProps = () => {
-    const reason = readOnlyReason()
-    return reason === undefined
-      ? {}
-      : { disabledReason: reason }
+  const triggerView: OptionGroupTriggerView = {
+    get label() { return label() },
+    get currentLabel() { return currentLabel() },
+    get mutable() { return !readOnly() },
   }
-
-  const isFilterable = () => shownItems().length > OPTION_GROUP_SEARCHABLE_THRESHOLD && !readOnly()
 
   return (
     <DropdownMenu
-      as={isFilterable()
-        ? 'div'
-        : 'menu'}
-      structured={isFilterable()}
+      as="div"
+      structured
       popoverRef={(el) => { popoverEl = el }}
-      trigger={triggerProps => props.trigger(triggerProps, {
-        label: label(),
-        currentLabel: currentLabel(),
-        mutable: !readOnly(),
-      })}
-      {...(props.popoverClass === undefined
-        ? {}
-        : { class: props.popoverClass })}
-      {...(props.popoverTestId === undefined
-        ? {}
-        : { 'data-testid': props.popoverTestId })}
-      // The menu holds one named group of radio items, so it needs the group's
-      // name. Without it assistive technology announces the values with nothing
-      // that says which axis they set.
+      trigger={triggerProps => props.trigger(triggerProps, triggerView)}
+      class={props.popoverClass}
+      data-testid={props.popoverTestId}
+      // The inner `DropdownMenuList` carries `role="menu" aria-label={label()}`
+      // so assistive technology announces which axis the radio items configure.
       aria-label={label()}
+      onBeforeToggle={(opening) => {
+        if (opening)
+          setEverOpened(true)
+      }}
       onToggle={(next) => {
         setOpen(next)
         if (!next)
@@ -261,7 +250,8 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
         current={current()}
         onChange={value => applyIfStillOffered(value)}
         disabled={readOnly()}
-        {...readOnlyReasonProps()}
+        disabledReason={readOnlyReason()}
+        rowsMounted={shownItems().length <= SELECT_MENU_FILTER_THRESHOLD || everOpened()}
         openKey={open}
         onEscape={closePopover}
       />

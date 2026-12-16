@@ -302,16 +302,6 @@ describe('SelectMenu', () => {
       expect(trigger).toHaveAttribute('aria-expanded', 'true')
     })
 
-    it('renders ghost variant with configurable size', () => {
-      renderMenu({
-        variant: 'ghost',
-        size: 'bar',
-        value: 'a',
-      })
-      expect(menuTrigger(MENU)).toHaveAttribute('data-size', 'bar')
-      expect(menuTriggerText(MENU)).toContain('Alpha')
-    })
-
     it('renders an optional footer without closing the menu on footer clicks', () => {
       const onFooterAction = vi.fn()
       renderMenu({

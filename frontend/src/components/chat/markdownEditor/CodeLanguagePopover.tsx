@@ -1,6 +1,6 @@
 import type { Accessor, Component, Setter } from 'solid-js'
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
-import { createEffect } from 'solid-js'
+import { createSignal } from 'solid-js'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { SelectMenuPanel } from '~/components/common/SelectMenu'
 import { LANGUAGES } from '~/lib/languages'
@@ -29,29 +29,10 @@ const LANGUAGE_OPTIONS: readonly SelectMenuOption[] = LANGUAGES.map(lang => ({
 
 export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) => {
   let popoverRef: HTMLElement | undefined
-
-  // The panel stays mounted (NOT gated on `open`) so the popover always has its
-  // content in the DOM. That removes the race where the popover was shown/measured
-  // before the (open-gated) list had rendered -- which positioned an empty/wrong-
-  // sized box that only corrected on a later event, showing as an empty/misplaced
-  // popover or one that "appeared" only after a mouse move. Because it no longer
-  // remounts per open, reset the filter and focus the input on open here instead of
-  // via mount-time autofocus.
-  createEffect(() => {
-    if (!props.open())
-      return
-    props.setFilter('')
-    requestAnimationFrame(() => {
-      // Bail if the popover closed again before this frame (rapid open->close): the
-      // panel stays mounted, so the input still resolves, and focusing it would pull
-      // focus/caret onto a now-hidden popover.
-      if (!props.open())
-        return
-      const input = popoverRef?.querySelector<HTMLInputElement>('input')
-      input?.focus()
-      input?.select()
-    })
-  })
+  // Defer mounting the language list until the first open so closed editors pay
+  // zero row-creation cost, then keep it mounted once opened so subsequent
+  // opens measure and position synchronously without an empty-frame flash.
+  const [everOpened, setEverOpened] = createSignal(false)
 
   return (
     <DropdownMenu
@@ -62,7 +43,15 @@ export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) 
       popoverRef={(el) => { popoverRef = el }}
       class={styles.codeLangPopoverContent}
       data-testid="code-lang-popover"
+      onBeforeToggle={(opening) => {
+        if (opening) {
+          setEverOpened(true)
+          props.setFilter('')
+        }
+      }}
       onToggle={(open) => {
+        if (open)
+          setEverOpened(true)
         // Sync the open signal to the NATIVE popover state in both directions, so a
         // native light-dismiss (click-outside) keeps the signal accurate and the
         // pointerdown-captured "was open" check (toggle-on-reclick) stays reliable.
@@ -82,13 +71,18 @@ export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) 
         filterTestId="code-lang-filter"
         optionTestIdPrefix="code-lang"
         revealClippedLabel={false}
+        rowsMounted={everOpened() || props.open()}
+        open={props.open}
+        autoFocus
         onSelect={langId => props.onApply(langId === 'plaintext'
           ? ''
           : langId)}
-        onEscape={() => popoverRef?.hidePopover()}
+        onEscape={() => {
+          if (popoverRef?.matches(':popover-open'))
+            popoverRef.hidePopover()
+        }}
         query={props.filter}
         setQuery={props.setFilter}
-        resetKey={props.open}
       />
     </DropdownMenu>
   )

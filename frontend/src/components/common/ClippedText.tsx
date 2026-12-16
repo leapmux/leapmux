@@ -28,9 +28,11 @@ export interface ClippedTextProps {
   /** Extra classes for the span: the font face, the colour, the flex sizing. */
   class?: string
   /** `data-testid` for the span, so a test can select the label itself. */
-  testId?: string
+  testId?: string | undefined
   /** Let keyboard users reveal truncated text outside a focusable control. */
   focusWhenClipped?: boolean
+  /** Optional formatted content (e.g. search-highlighted text) rendered inside the span while `text` supplies the plain tooltip. */
+  children?: JSX.Element
 }
 
 /**
@@ -104,7 +106,7 @@ export function ClippedText(props: ClippedTextProps) {
         : 'clipped')}
     >
       <span ref={el => watchClipping(el)} class={spanClass()} data-testid={props.testId}>
-        {props.text}
+        {props.children ?? props.text}
       </span>
     </Tooltip>
   )

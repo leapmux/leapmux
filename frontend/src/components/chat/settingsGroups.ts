@@ -40,14 +40,11 @@ export function unsetEffortLabel(group: AvailableOptionGroup | undefined): strin
   return `${name} (${UNSET_EFFORT_LABEL.toLowerCase()})`
 }
 
-/** Threshold above which an option group renders as a searchable list instead of radios. */
-export const OPTION_GROUP_SEARCHABLE_THRESHOLD = 7
-
 /** Shared item type used by the option-group menu items and settings helpers. */
 export interface SettingsItem {
   label: string
   value: string
-  /** Hover text shown by the menu items and the filterable listbox. */
+  /** Hover text shown by the menu items. */
   tooltip?: string
 }
 

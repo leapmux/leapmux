@@ -735,32 +735,37 @@ export function Tooltip(props: TooltipProps) {
     if (!target)
       return
 
-    const originalDescribedBy = target.getAttribute('aria-describedby')
-    const baseIds = (originalDescribedBy ?? '')
-      .split(WHITESPACE_RE)
-      .filter(Boolean)
-      .filter(id => id !== `tooltip-${tooltipId}`)
+    let ownIds: string[] = []
+    const syncDescribedBy = (nextOwn: string[]) => {
+      const prevSet = new Set(ownIds)
+      const current = (target.getAttribute('aria-describedby') ?? '')
+        .split(WHITESPACE_RE)
+        .filter(id => Boolean(id) && !prevSet.has(id))
+      for (const id of nextOwn) {
+        if (!current.includes(id))
+          current.push(id)
+      }
+      ownIds = nextOwn
+      if (current.length > 0)
+        target.setAttribute('aria-describedby', current.join(' '))
+      else
+        target.removeAttribute('aria-describedby')
+    }
 
     createEffect(() => {
-      const nextIds = [...baseIds]
+      const nextOwn: string[] = []
       // The offscreen description, for as long as the control is disabled. It
       // is the only route to a screen-reader user there, so it does NOT wait
       // for the tooltip to open -- nothing can open it without a pointer.
       if (describedAsDisabled() && descriptionAddsMeaning())
-        nextIds.push(descriptionId())
+        nextOwn.push(descriptionId())
       if (visible() && hasTooltipContent())
-        nextIds.push(`tooltip-${tooltipId}`)
-      if (nextIds.length > 0)
-        target.setAttribute('aria-describedby', nextIds.join(' '))
-      else
-        target.removeAttribute('aria-describedby')
+        nextOwn.push(`tooltip-${tooltipId}`)
+      syncDescribedBy(nextOwn)
     })
 
     onCleanup(() => {
-      if (originalDescribedBy != null)
-        target.setAttribute('aria-describedby', originalDescribedBy)
-      else
-        target.removeAttribute('aria-describedby')
+      syncDescribedBy([])
     })
   })
 

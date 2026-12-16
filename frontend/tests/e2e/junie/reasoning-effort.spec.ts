@@ -119,7 +119,7 @@ junieTest.describe('Junie settings', () => {
     // The restore keeps the proxy model, not only the effort. An open picker keeps the list that it showed when it
     // opened, so the picker opens on the live catalog.
     await waitForNativeSettingsHydrated(page)
-    await expect((await openModelPicker(page)).getByTestId(proxyModelOptionID)).toHaveAttribute('aria-selected', 'true')
+    await expect((await openModelPicker(page)).getByTestId(proxyModelOptionID)).toHaveAttribute('aria-checked', 'true')
     await closeComposerMenus(page)
   })
 })

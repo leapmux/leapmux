@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { chipBase, clippedText, fullWidthFieldTrigger } from '~/styles/shared.css'
+import { chipBase, fullWidthFieldTrigger } from '~/styles/shared.css'
 
 export const menu = style({
   minWidth: '220px',
@@ -63,7 +63,7 @@ export const chipTrigger = style([
       cursor: 'default',
     },
     'selectors': {
-      '&[data-active="true"], &[data-customized="true"]': {
+      '&[data-customized="true"]': {
         borderColor: 'color-mix(in oklab, var(--primary) 45%, var(--border))',
         backgroundColor: 'color-mix(in oklab, var(--primary) 9%, var(--card))',
       },
@@ -76,60 +76,13 @@ export const chipTrigger = style([
   },
 ])
 
-/** Borderless ghost trigger for composer bars (bar = 28px Draft Tab, compact = slim status bar). */
-export const ghostTrigger = style([
-  chipBase,
-  {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 'var(--space-1)',
-    height: '28px',
-    padding: '2px var(--space-1)',
-    borderRadius: 'var(--radius-medium)',
-    color: 'var(--foreground)',
-    fontFamily: 'var(--font-sans)',
-    fontSize: 'var(--text-8)',
-    fontWeight: 'var(--font-medium)',
-    lineHeight: 1,
-    whiteSpace: 'nowrap',
-    userSelect: 'none',
-    transition: 'background-color var(--transition-fast), color var(--transition-fast)',
-    selectors: {
-      '&:hover:not(:disabled)': {
-        backgroundColor: 'var(--muted)',
-        color: 'var(--foreground)',
-      },
-      '&:focus-visible': {
-        outline: '2px solid var(--ring)',
-        outlineOffset: '1px',
-      },
-      '&:disabled': {
-        opacity: 0.6,
-        cursor: 'default',
-      },
-      '&[data-size="compact"]': {
-        height: 'auto',
-        color: 'var(--muted-foreground)',
-        fontWeight: 'var(--font-normal)',
-      },
-    },
-  },
-])
-
 export const triggerIcon = style({
   color: 'var(--muted-foreground)',
   flexShrink: 0,
 })
 
-export const triggerLabel = style([
-  clippedText,
-  {
-    minWidth: 0,
-  },
-])
-
 export const triggerChevron = style({
   color: 'var(--muted-foreground)',
   flexShrink: 0,
-  opacity: 0.8,
+  opacity: 0.75,
 })

@@ -512,16 +512,18 @@ claudeTest.describe('session picker in the Agent launcher', () => {
     // popover and state nothing. The caps are the thing under test: they are
     // what a fifty-session list and a title wider than the field run into.
     const menu = sessionMenu(dialog)
+    const menuList = menu.getByRole('menu')
     const triggerBox = await trigger.boundingBox()
     const dialogBox = await dialog.boundingBox()
     const caps = await menu.evaluate((el) => {
       const s = getComputedStyle(el)
-      return { maxWidth: s.maxWidth, maxHeight: s.maxHeight, overflow: s.overflowY }
+      return { maxWidth: s.maxWidth, maxHeight: s.maxHeight }
     })
+    const listOverflow = await menuList.evaluate(el => getComputedStyle(el).overflowY)
     expect(Number.parseFloat(caps.maxWidth)).toBeLessThanOrEqual(triggerBox!.width + 1)
     expect(Number.parseFloat(caps.maxHeight)).toBeLessThanOrEqual(dialogBox!.height + 1)
-    // The cap only makes the rows past it UNREACHABLE unless the box scrolls.
-    expect(caps.overflow).toBe('auto')
+    // The cap only makes the rows past it UNREACHABLE unless the inner list scrolls.
+    expect(listOverflow).toBe('auto')
 
     const menuBox = await menu.boundingBox()
     expect(menuBox!.width).toBeLessThanOrEqual(triggerBox!.width + 1)

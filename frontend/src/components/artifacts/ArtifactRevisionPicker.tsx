@@ -452,6 +452,7 @@ export function ArtifactRevisionPicker(props: {
           >
             <SelectMenu
               variant="field"
+              data-testid="artifact-revision-picker-menu"
               ariaLabel="Artifact revisions"
               value={selectedId() ?? ''}
               options={menuOptions()}
