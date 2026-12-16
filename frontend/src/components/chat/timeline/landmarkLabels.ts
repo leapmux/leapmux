@@ -177,6 +177,17 @@ function rowPreviewText(extraction: ChatRowExtraction): string | null {
         if (text || label)
           return text || label
       }
+      else if (block.kind === 'command-output') {
+        const title = block.title?.trim() ?? ''
+        const command = block.command?.trim() ?? ''
+        const output = block.result.output.trim()
+        if (title)
+          return title
+        if (command)
+          return command
+        if (output)
+          return output
+      }
       else if (block.kind === 'auto-review') {
         const title = block.title.trim()
         if (title)

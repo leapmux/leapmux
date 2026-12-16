@@ -7124,7 +7124,7 @@ export const PROVIDER_PROTOCOLS = [
     tsPrefix: 'ANTIGRAVITY',
     title: 'Antigravity CLI',
     preamble: [
-      'Antigravity owns the language-server step types, step statuses, permission actions, tool names, and swarm actions.',
+      'Antigravity owns the language-server step types, step statuses, system-message event types, permission actions, tool names, and swarm actions.',
       'LeapMux owns the persisted frame kinds, the plan-review control, and the permission modes.',
       'The Worker and browser read these values from one contract.',
     ].join('\n// '),
@@ -7209,6 +7209,14 @@ export const PROVIDER_PROTOCOLS = [
         tsType: 'AntigravitySwarmAction',
         readers: ['go', 'ts'],
         doc: 'actions of the swarm tool',
+      },
+      {
+        key: 'systemMessageEventTypes',
+        goTable: 'SystemMessageEventType',
+        tsTable: 'SYSTEM_MESSAGE_EVENT_TYPE',
+        tsType: 'AntigravitySystemMessageEventType',
+        readers: ['go', 'ts'],
+        doc: 'event types of a system message step',
       },
     ],
   },

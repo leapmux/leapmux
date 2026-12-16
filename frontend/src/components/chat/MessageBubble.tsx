@@ -44,6 +44,7 @@ import { bubbleRunsToRightEdge, isMirroredMessageRow, messageBubbleClass, messag
 import * as chatStyles from './messageStyles.css'
 import { expandedUiKeyFor, MESSAGE_UI_KEY, messageUiDefault } from './messageUiKeys'
 import { rowDrawsResult } from './model/derivations'
+import { notificationCopyableContent } from './notificationEntries'
 import { imageActionsFrom, reviewActionsFrom, subagentsFrom } from './renderContext'
 import { useRequestReadiness } from './renderReadiness'
 import { quotableTextForRow } from './results/rowText'
@@ -527,11 +528,17 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
       || props.message.spanId === ''
       || props.host?.pendingRowOpen?.() === true
   }
-  const hasCopyableResult = () => toolMeta()?.hasCopyable ?? false
+  const notificationCopyable = createMemo(() => {
+    const current = row()
+    return current?.kind === 'notification'
+      ? notificationCopyableContent(current.thread.entries)
+      : null
+  })
+  const hasCopyableResult = () => (toolMeta()?.hasCopyable ?? false) || notificationCopyable() !== null
 
   const { copied: resultCopied, copy: copyResultContent } = useCopyButton(() => props.premeasureMode
     ? undefined
-    : toolMeta()?.copyableContent() ?? undefined)
+    : toolMeta()?.copyableContent() ?? notificationCopyable() ?? undefined)
 
   const diffView = () => props.host?.localDiffView ?? prefs.diffView()
   const toggleDiffView = () => props.host?.onSetLocalDiffView?.(diffView() === 'unified'
@@ -696,7 +703,7 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
    * under the message ceiling the channel negotiates. A cap must also TELL the reader
    * where it cut, which puts a marker in their draft for them to remove.
    */
-  const quotableText = createMemo(() => proseText() ?? toolMeta()?.copyableContent() ?? null)
+  const quotableText = createMemo(() => proseText() ?? toolMeta()?.copyableContent() ?? notificationCopyable() ?? null)
 
   const { copied: markdownCopied, copy: copyMarkdown } = useCopyButton(() => props.premeasureMode
     ? undefined

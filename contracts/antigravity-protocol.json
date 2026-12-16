@@ -1,5 +1,5 @@
 {
-  "_readme": "Antigravity owns the language-server step types, step statuses, permission actions, tool names, and the swarm tool's action words. LeapMux owns the persisted frame kinds, the plan-review control, and the permission modes. The Worker and browser read these values from one contract.",
+  "_readme": "Antigravity owns the language-server step types, step statuses, system-message event types, permission actions, tool names, and the swarm tool's action words. LeapMux owns the persisted frame kinds, the plan-review control, and the permission modes. The Worker and browser read these values from one contract.",
   "frameKinds": {
     "Step": "antigravity_step",
     "Interaction": "antigravity_interaction",
@@ -77,5 +77,8 @@
     "Add": "add",
     "Kill": "kill",
     "Title": "title"
+  },
+  "systemMessageEventTypes": {
+    "TaskNotification": "task_notification"
   }
 }

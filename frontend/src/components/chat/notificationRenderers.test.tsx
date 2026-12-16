@@ -1260,3 +1260,131 @@ describe('renderNotificationBlocks auto-review', () => {
       .toBe('Bypass permissions approved 1 pending request.')
   })
 })
+
+describe('renderNotificationBlocks command-output', () => {
+  it('renders title, command, working directory, and monospaced output without Markdown parsing', () => {
+    const onExpandableChange = vi.fn()
+    const { container } = render(() => renderNotificationBlocks([
+      {
+        kind: 'command-output',
+        title: 'Run Vitest finished',
+        command: 'cd frontend && bunx vitest run',
+        cwd: '/Users/trustin/Workspaces/leapmux',
+        result: {
+          output: ' ✓ |node| src/plan.test.ts (6 tests) 0ms\r\n\u001B[32mEXIT: 0\u001B[0m\r\n',
+          exitCode: 0,
+        },
+      },
+    ], {
+      workingDir: '/Users/trustin/Workspaces/leapmux',
+      onExpandableChange,
+    }))
+    const card = container.querySelector('[data-testid="command-notification"]')
+    expect(card).not.toBeNull()
+    expect(card?.textContent).toContain('Run Vitest finished')
+    expect(card?.textContent).toContain('cd frontend && bunx vitest run')
+    expect(card?.textContent).toContain('Working directory:')
+    expect(card?.textContent).toContain('.')
+    expect(card?.querySelector('table')).toBeNull()
+    const outputEl = card?.querySelector('[data-tool-output-preview]')
+    expect(outputEl).not.toBeNull()
+    expect(outputEl?.textContent).toContain('|node| src/plan.test.ts (6 tests) 0ms')
+    expect(outputEl?.textContent).toContain('EXIT: 0')
+    expect(outputEl?.textContent).not.toContain('\u001B[')
+    expect(onExpandableChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('shows a failure status header when the command exited non-zero', () => {
+    const { container } = render(() => renderNotificationBlocks([
+      {
+        kind: 'command-output',
+        title: 'Build finished',
+        command: 'make build',
+        result: {
+          output: 'compile error\n',
+          exitCode: 2,
+        },
+      },
+    ]))
+    expect(container.textContent).toContain('Error (exit 2)')
+    expect(container.textContent).toContain('compile error')
+  })
+
+  it('reports expandable for long output, toggles collapse with TOOL_RESULT_EXPANDED, and resets on unmount', () => {
+    const [expanded, setExpanded] = createSignal(false)
+    const onExpandableChange = vi.fn()
+    const lines = Array.from({ length: 20 }, (_, i) => `line-${i + 1}`).join('\n')
+    const { container, unmount } = render(() => renderNotificationBlocks([
+      {
+        kind: 'command-output',
+        title: 'Long command finished',
+        result: { output: lines, exitCode: 0 },
+      },
+    ], {
+      getMessageUiState: key => key === 'tool-result-expanded'
+        ? expanded()
+        : undefined,
+      onExpandableChange,
+    }))
+    expect(onExpandableChange).toHaveBeenLastCalledWith(true)
+    const preview = () => container.querySelector('[data-tool-output-preview]')?.textContent ?? ''
+    expect(preview()).not.toContain('line-20')
+
+    setExpanded(true)
+    expect(preview()).toContain('line-20')
+
+    unmount()
+    expect(onExpandableChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('reports expandable for a multi-line command with short output and expands the command summary', () => {
+    const [expanded, setExpanded] = createSignal(false)
+    const onExpandableChange = vi.fn()
+    const multiLineCommand = [
+      'set -e',
+      'cd frontend',
+      'bunx vitest run',
+      'echo done',
+    ].join('\n')
+    const { container } = render(() => renderNotificationBlocks([
+      {
+        kind: 'command-output',
+        title: 'Multi-line command finished',
+        command: multiLineCommand,
+        result: { output: 'ok\n', exitCode: 0 },
+      },
+    ], {
+      getMessageUiState: key => key === 'tool-result-expanded'
+        ? expanded()
+        : undefined,
+      onExpandableChange,
+    }))
+    expect(onExpandableChange).toHaveBeenLastCalledWith(true)
+    expect(container.querySelector('[data-command-input-collapsed]')).not.toBeNull()
+
+    setExpanded(true)
+    expect(container.querySelector('[data-command-input-collapsed]')).toBeNull()
+  })
+
+  it('renders empty-output notice and preserves expandability across sibling blocks', () => {
+    const onExpandableChange = vi.fn()
+    const longOutput = Array.from({ length: 20 }, (_, i) => `row-${i + 1}`).join('\n')
+    const { container } = render(() => renderNotificationBlocks([
+      { kind: 'text', text: 'Before' },
+      {
+        kind: 'command-output',
+        title: 'Silent command',
+        result: { output: '', exitCode: 0 },
+      },
+      {
+        kind: 'command-output',
+        result: { output: longOutput, exitCode: 0 },
+      },
+    ], {
+      onExpandableChange,
+    }))
+    expect(container.textContent).toContain('Before')
+    expect(container.textContent).toContain('[no output]')
+    expect(onExpandableChange).toHaveBeenLastCalledWith(true)
+  })
+})

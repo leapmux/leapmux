@@ -241,4 +241,45 @@ describe('antigravity metadata extraction', () => {
       },
     } as never).kind).toBe('user_content')
   })
+
+  it('classifies a task_notification with terminal renderInfo as a notification and respects hideFromUser', () => {
+    const taskNotification = {
+      type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+      systemMessage: {
+        eventType: 'task_notification',
+        renderInfo: {
+          title: 'Tests finished',
+          contentBlocks: [
+            {
+              terminal: {
+                command: 'bun test',
+                cwd: '/repo',
+                exitCode: 0,
+                output: 'ok\n',
+              },
+            },
+          ],
+        },
+      },
+    }
+    expect(classifyAntigravityMessage(input(taskNotification))).toEqual({
+      kind: 'notification',
+      entries: [
+        {
+          kind: 'command-output',
+          title: 'Tests finished',
+          command: 'bun test',
+          cwd: '/repo',
+          result: { output: 'ok\n', exitCode: 0 },
+        },
+      ],
+    })
+    expect(classifyAntigravityMessage(input({
+      ...taskNotification,
+      systemMessage: {
+        ...taskNotification.systemMessage,
+        agentMessage: { hideFromUser: true, content: 'hidden' },
+      },
+    }))).toEqual({ kind: 'hidden' })
+  })
 })

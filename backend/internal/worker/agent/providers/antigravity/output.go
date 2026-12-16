@@ -258,7 +258,8 @@ func (a *Agent) persistStep(state *cascadeState, index int, step antigravityStep
 			a.consumeStep(state, index)
 			return nil
 		}
-		if message.SourceMetadata.Tool.ToolCall.Name != contracts.AntigravityToolInvokeSubagent {
+		if message.SourceMetadata.Tool.ToolCall.Name != contracts.AntigravityToolInvokeSubagent &&
+			step.SystemMessage.EventType != contracts.AntigravitySystemMessageEventTypeTaskNotification {
 			landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT
 		}
 	case contracts.AntigravityStepTypeErrorMessage:

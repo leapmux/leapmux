@@ -1,3 +1,4 @@
+import type { CommandResult } from './commandResult'
 import type { RateLimitInfo } from '~/models/agentSession'
 import { assignDefined } from '~/lib/jsonPick'
 
@@ -68,6 +69,7 @@ export interface CompactionDetails {
 export type NotificationEntry
   = | { kind: 'text', text: string }
     | { kind: 'subagent-report', label?: string, text: string, status?: string }
+    | CommandOutputNotificationEntry
   /**
    * A statement that COALESCES with its neighbours under one prefix. A run of
    * entries with the same `groupKey` collapses into `Prefix: a, b, c`.
@@ -110,6 +112,17 @@ export type NotificationEntry
     /** A transient progress notice: Goose's `status_message`, Reasonix's phase changes. */
     | { kind: 'status', text: string }
     | AutoReviewEntry
+
+/**
+ * Command output delivered inside a notification, such as a completed background command.
+ */
+export interface CommandOutputNotificationEntry {
+  kind: 'command-output'
+  title?: string
+  command?: string
+  cwd?: string
+  result: CommandResult
+}
 
 /** Which end of a context rewrite one compaction row states. */
 export type CompactionPhase = 'start' | 'end'
