@@ -64,17 +64,10 @@ export const quakeClip = style({
  * the block does not matter. Each carries the shadow's reach on top of its own
  * `100%`; see `SLIDE_PANEL_EDGE_SHADOW_REACH_PX`.
  *
- * The background is translucent, and the TEXT is not: the alpha lives on this
- * surface's own colour rather than on an `opacity` that would fade the terminal
- * with it. For that to show, the xterm underneath must paint nothing -- see
- * `transparentBackground` in `~/lib/terminal`, which is what makes both the DOM
- * and the WebGL renderer leave this background alone.
- *
- * `--quake-background` is the resolved TERMINAL theme background. It is not
- * the app's `--background`, because the user can select different palettes for
- * the app and the terminal. An ordinary terminal gets the same value from
- * xterm's opaque theme. The slide, the border, and the shadow identify the
- * panel as a floating surface.
+ * The background itself stays transparent here because `TerminalView` paints
+ * the resolved terminal background and configured opacity on its own container,
+ * which fills `.quakeBody` (100% of this panel). The slide, the border, and the
+ * shadow identify the panel as a floating surface.
  */
 export const quakePanel = style({
   'position': 'absolute',
@@ -83,7 +76,6 @@ export const quakePanel = style({
   'overflow': 'hidden',
   'pointerEvents': 'auto',
   'outline': 'none',
-  'backgroundColor': 'color-mix(in srgb, var(--quake-background) var(--quake-opacity), transparent)',
   'transform': 'none',
   'transition': slidePanelTransition(`var(--quake-duration, ${SLIDE_PANEL_DURATION_MS}ms)`),
   'selectors': {

@@ -633,4 +633,5 @@ export const premeasureRow = style({
 
 export const editorPanelWrapper = style({
   flexShrink: 0,
+  backgroundColor: 'var(--background)',
 })

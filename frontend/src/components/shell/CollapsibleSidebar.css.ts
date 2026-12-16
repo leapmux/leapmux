@@ -2,7 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { dragHandleBase } from '~/styles/dragHandle.css'
 import { resizeHandleSelectors } from '~/styles/resizeHandle'
 import { clippedText, overlineProperties } from '~/styles/shared.css'
-import { headerHeight, iconSize } from '~/styles/tokens'
+import { headerHeight, iconSize, sidebarHeaderChevronSizePx, sidebarHeaderPaddingRight } from '~/styles/tokens'
 
 /** Inner flex-column wrapper for the expanded sidebar. */
 export const sidebarInner = style({
@@ -85,7 +85,7 @@ export const collapsibleTrigger = style({
   'display': 'flex',
   'alignItems': 'center',
   'gap': 'var(--space-1)',
-  'padding': '0 var(--space-3) 0 var(--space-4)',
+  'padding': `0 ${sidebarHeaderPaddingRight} 0 var(--space-4)`,
   'minHeight': headerHeight,
   'borderBottom': '1px solid var(--border)',
   'flexShrink': 0,
@@ -97,8 +97,8 @@ export const collapsibleTrigger = style({
   },
   '::after': {
     content: '""',
-    width: '1em',
-    height: '1em',
+    width: `${sidebarHeaderChevronSizePx}px`,
+    height: `${sidebarHeaderChevronSizePx}px`,
     flexShrink: 0,
     backgroundColor: 'currentColor',
     maskImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`,

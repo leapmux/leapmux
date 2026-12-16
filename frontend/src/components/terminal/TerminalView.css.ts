@@ -18,28 +18,24 @@ export const container = style({
   flexDirection: 'column',
   flex: 1,
   overflow: 'hidden',
+  // Every terminal paints its configured background and opacity here while
+  // xterm leaves its own canvas transparent (`allowTransparency: true` and
+  // `#00000000`), so text stays fully opaque:
+  // - In a floating window or Quake panel, the surface behind this container is
+  //   transparent and whatever sits underneath shows through.
+  // - In a non-floating tile, `Tile`'s `.tileContent` paints the app's opaque
+  //   `--background` directly underneath, so nothing behind the tile shows
+  //   through while the blended background color matches floating and Quake
+  //   terminals over the app background.
+  backgroundColor: 'color-mix(in srgb, var(--terminal-background) var(--terminal-opacity), transparent)',
 })
 
 export const terminalWrapper = style({
   position: 'absolute',
   inset: 0,
   overflow: 'hidden',
-  backgroundColor: 'var(--background)',
-  fontVariantLigatures: 'none',
-})
-
-/**
- * For a terminal whose SURFACE owns the background -- the quake panel, which
- * paints the user's opacity on itself.
- *
- * The wrapper is the last opaque layer between that surface and the user: xterm
- * itself paints nothing once its theme background is transparent (see
- * `transparentBackground` in `~/lib/terminal`), and xterm.css hardcodes its one
- * opaque viewport background only for terminals that did not ask for
- * transparency.
- */
-export const terminalWrapperTransparent = style({
   backgroundColor: 'transparent',
+  fontVariantLigatures: 'none',
 })
 
 /**
@@ -62,9 +58,8 @@ export const xtermHost = style({
  * "Starting terminal…" overlay layered on top of xterm. The overlay stays
  * visible until the shell paints its first non-whitespace character.
  *
- * The overlay inherits the wrapper background. A normal wrapper supplies the
- * opaque app background. A Quake wrapper supplies transparency, which exposes
- * the panel's configured terminal background and opacity.
+ * The overlay inherits the wrapper's transparent background so the container's
+ * configured terminal background and opacity show through without double-tinting.
  */
 export const startupOverlay = style({
   position: 'absolute',

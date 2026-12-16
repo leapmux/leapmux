@@ -79,15 +79,6 @@ export const tabLabel = style([
   },
 ])
 
-export const provenanceLabel = style([
-  clippedText,
-  {
-    flex: '0 1 auto',
-    color: 'var(--muted-foreground)',
-    fontSize: 'var(--text-8)',
-  },
-])
-
 export const childContextPill = style({
   display: 'inline-flex',
   alignItems: 'center',

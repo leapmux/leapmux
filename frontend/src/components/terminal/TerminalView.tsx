@@ -55,14 +55,15 @@ interface TerminalViewProps {
   /** Called once the terminal has painted any non-whitespace content. */
   onContentReady: (id: string) => void
   /**
-   * Whether these terminals leave their background to the surface behind them.
-   * True for the quake panel, whose own background carries the user's opacity.
-   *
-   * It must be decided BEFORE the instance exists -- xterm reads
-   * `allowTransparency` at `open()` -- so it is a prop rather than something
-   * the theme effect can switch on later.
+   * Whether this client currently holds user presence for terminal PTY sizing.
+   * Defaults to true when omitted (standalone/unit-test callers).
    */
-  transparentBackground?: boolean
+  presenceActive?: boolean
+  /**
+   * Monotonic epoch bumped whenever this client yields presence or disconnects
+   * after being live. Defaults to 0 when omitted.
+   */
+  presenceEpoch?: number
 }
 
 const instances = new Map<string, TerminalInstance>()
@@ -87,6 +88,10 @@ const inputLogs = new Map<string, string>()
 // local-to-onMount latch would reset on every re-mount and re-apply the
 // snapshot on top of live data.
 const screenApplied = new Set<string>()
+// Last presence epoch whose dimensions each terminal reported to the Worker.
+// Cleared on disposal so a terminal remounted after another client held
+// presence (e.g. after switching workspaces) re-syncs its PTY size once shown.
+const syncedPresenceEpoch = new Map<string, number>()
 let lastActiveTerminalId: string | null = null
 
 /**
@@ -163,6 +168,7 @@ export function disposeTerminalInstance(id: string, opts?: { captureScreen?: boo
   instance.dispose()
   instances.delete(id)
   screenApplied.delete(id)
+  syncedPresenceEpoch.delete(id)
   inputLogs.delete(id)
 }
 
@@ -391,8 +397,6 @@ interface TerminalContainerProps {
   tileFocused: boolean
   /** See TerminalViewProps.tabEditing. */
   tabEditing?: () => boolean
-  /** See TerminalViewProps.transparentBackground. */
-  transparentBackground?: boolean
   screen?: Uint8Array
   lastOffset?: number
   cols?: number
@@ -406,13 +410,15 @@ interface TerminalContainerProps {
   onInput: (id: string, data: Uint8Array) => void
   onResize: (id: string, cols: number, rows: number) => void
   onContentReady: (id: string) => void
+  presenceActive: boolean
+  presenceEpoch: number
 }
 
 const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const confirmLink = useUntrustedLinkConfirm()
   let ref: HTMLDivElement | undefined
 
-  const fitAndReportResize = (instance: TerminalInstance) => {
+  const fitAndReportResize = (instance: TerminalInstance, opts?: { forceReport?: boolean }) => {
     const host = ref
     if (host === undefined || !host.isConnected
       || instances.get(props.terminalId) !== instance || instance.terminal.element?.parentElement !== host
@@ -423,11 +429,31 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     const { cols, rows } = instance.terminal
     refreshTerminalFontMetrics(instance.terminal)
     instance.fitAddon.fit()
+    // When another client holds user presence, keep the local xterm fitted to
+    // this viewport without overwriting the active client's PTY dimensions.
+    if (!props.presenceActive) {
+      return true
+    }
     // A redundant resize can send SIGWINCH and redraw the prompt during snapshot restore.
-    if (instance.terminal.cols !== cols || instance.terminal.rows !== rows) {
+    if (opts?.forceReport || instance.terminal.cols !== cols || instance.terminal.rows !== rows) {
       props.onResize(props.terminalId, instance.terminal.cols, instance.terminal.rows)
     }
     return true
+  }
+
+  /**
+   * Fit the terminal and, if this client regained presence since the last
+   * report for this terminal, unconditionally report the fitted dimensions to
+   * the Worker even when local cols/rows did not change.
+   */
+  const syncTerminalSize = (instance: TerminalInstance) => {
+    const active = props.presenceActive
+    const epoch = props.presenceEpoch
+    const needsPresenceSync = active && syncedPresenceEpoch.get(props.terminalId) !== epoch
+    const fitted = fitAndReportResize(instance, { forceReport: needsPresenceSync })
+    if (fitted && active)
+      syncedPresenceEpoch.set(props.terminalId, epoch)
+    return fitted
   }
 
   onMount(() => {
@@ -435,6 +461,10 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       return
 
     const id = props.terminalId
+    // On a single-client cold mount (epoch 0 while active), avoid forcing a
+    // redundant ResizeTerminal when fit() matches the initial hydrated size.
+    if (props.presenceActive && props.presenceEpoch === 0 && !syncedPresenceEpoch.has(id))
+      syncedPresenceEpoch.set(id, 0)
     let fresh = false
     let instance = instances.get(id)
     if (!instance) {
@@ -449,9 +479,6 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
           ? { rows: props.rows }
           : {}),
         theme: props.theme,
-        ...(props.transparentBackground !== undefined
-          ? { transparentBackground: props.transparentBackground }
-          : {}),
       })
       instances.set(id, instance)
     }
@@ -572,16 +599,16 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     // Hidden terminals update their font now and refit when they become visible.
     createEffect(on(() => [props.fontFamily, props.fontSize] as const, ([family, size]) => {
       if (refreshTerminalFont(instance, family, size))
-        fitAndReportResize(instance)
+        syncTerminalSize(instance)
     }))
 
     const resizeObserver = createRafResizeObserver(() => {
-      fitAndReportResize(instance)
+      syncTerminalSize(instance)
     })
     resizeObserver?.observe(ref)
     const hostDocument = ref.ownerDocument
     const handleDocumentVisibility = () => {
-      fitAndReportResize(instance)
+      syncTerminalSize(instance)
     }
     hostDocument.addEventListener('visibilitychange', handleDocumentVisibility)
 
@@ -590,7 +617,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       cancelGeometryFit?.()
       cancelGeometryFit = scheduleDeferredFrame(() => {
         cancelGeometryFit = undefined
-        fitAndReportResize(instance)
+        syncTerminalSize(instance)
       })
     })
 
@@ -647,10 +674,33 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
 
     onCleanup(scheduleDeferredFrame(() => {
       // A rename can open after this frame is scheduled. Taking focus would commit it.
-      if (fitAndReportResize(instance) && !handedOff && tileFocused() && !props.tabEditing?.())
+      if (syncTerminalSize(instance) && !handedOff && tileFocused() && !props.tabEditing?.())
         instance.terminal.focus()
     }))
   }))
+
+  // When this client regains user presence (or a terminal comes on screen after
+  // another client held presence), push this viewport's dimensions back to the
+  // Worker even if the local xterm's own cols/rows did not change.
+  createEffect(on(
+    [
+      onScreen,
+      () => props.presenceActive,
+      () => props.presenceEpoch,
+    ],
+    ([visible, presenceActive, presenceEpoch]) => {
+      if (!visible || !presenceActive)
+        return
+      if (syncedPresenceEpoch.get(props.terminalId) === presenceEpoch)
+        return
+      const instance = instances.get(props.terminalId)
+      if (instance === undefined)
+        return
+      onCleanup(scheduleDeferredFrame(() => {
+        syncTerminalSize(instance)
+      }))
+    },
+  ))
 
   // Grant or relinquish a pooled WebGL context as this terminal moves on and
   // off screen. Only the visible terminal in a tile (`active && visible`)
@@ -686,7 +736,6 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       class={styles.terminalWrapper}
       classList={{
         [styles.terminalWrapperHidden]: !props.active,
-        [styles.terminalWrapperTransparent]: props.transparentBackground === true,
       }}
       data-terminal-id={props.terminalId}
       data-active={props.active ? 'true' : 'false'}
@@ -727,18 +776,17 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
   // LIVE instances, and the row below hands it to a container being mounted.
   // Two copies of the same three arguments could drift into painting one thing
   // and seeding another.
+  // The opaque palette supplies `--terminal-background` for the container's
+  // `color-mix`, while xterm itself always receives the transparent-background
+  // variant (`#00000000`) so the container owns the configured opacity without
+  // fading terminal text. `terminalThemeFor` memoizes both, so the second
+  // resolve costs a map lookup.
   const terminalTheme = createMemo(() => resolveTerminalTheme(
     preferences.terminalTheme(),
     preferences.theme(),
     themeStore.systemMode() === 'dark',
   ))
-  // The same palette with the background dropped, for the instances whose
-  // surface owns it. Built beside the opaque one because the effect below walks
-  // the MODULE-level instance map -- every mounted view sees every terminal --
-  // so an effect that knew only one theme would repaint a quake terminal opaque
-  // whenever any tile's view re-ran. `terminalThemeFor` memoizes both, so the
-  // second resolve costs a map lookup.
-  const transparentTerminalTheme = createMemo(() => resolveTerminalTheme(
+  const xtermTheme = createMemo(() => resolveTerminalTheme(
     preferences.terminalTheme(),
     preferences.theme(),
     themeStore.systemMode() === 'dark',
@@ -747,8 +795,7 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
 
   let lastTheme: ITheme | undefined
   createEffect(() => {
-    const theme = terminalTheme()
-    const transparentTheme = transparentTerminalTheme()
+    const theme = xtermTheme()
     if (theme === lastTheme)
       return
     lastTheme = theme
@@ -760,9 +807,8 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
       // each write recomputes xterm's color table. `options.theme` returns the
       // stored reference and `resolveTerminalTheme` yields stable constants, so
       // the compare is exact.
-      const want = instance.transparentBackground ? transparentTheme : theme
-      if (instance.terminal.options.theme !== want)
-        instance.terminal.options.theme = want
+      if (instance.terminal.options.theme !== theme)
+        instance.terminal.options.theme = theme
     }
   })
 
@@ -802,7 +848,15 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
   const { keys: terminalIds, byKey: terminalById } = createKeyedRows(() => props.terminals, t => t.id)
 
   return (
-    <div class={styles.container} data-theme={terminalThemeMode()}>
+    <div
+      class={styles.container}
+      data-testid="terminal-view"
+      data-theme={terminalThemeMode()}
+      style={{
+        '--terminal-background': terminalTheme().background,
+        '--terminal-opacity': `${Math.round(preferences.terminalBackgroundOpacity() * 10000) / 100}%`,
+      }}
+    >
       <div class={styles.terminalInner}>
         <For each={terminalIds()}>
           {(id) => {
@@ -837,8 +891,6 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
                 optional.cols = tab.cols
               if (tab?.rows !== undefined)
                 optional.rows = tab.rows
-              if (props.transparentBackground !== undefined)
-                optional.transparentBackground = props.transparentBackground
               if (tab?.startupMessage !== undefined)
                 optional.startupMessage = tab.startupMessage
               return optional
@@ -854,9 +906,7 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
                     {...rowOptionalProps()}
                     fontFamily={preferences.monoFontFamily()}
                     fontSize={preferences.terminalFontSize()}
-                    theme={props.transparentBackground
-                      ? transparentTerminalTheme()
-                      : terminalTheme()}
+                    theme={xtermTheme()}
                     contentReady={(terminal()?.contentReady ?? false)
                       || displayStatus() === TerminalStatus.EXITED
                       || displayStatus() === TERMINAL_DISCONNECTED}
@@ -864,6 +914,8 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
                     onInput={props.onInput}
                     onResize={props.onResize}
                     onContentReady={props.onContentReady}
+                    presenceActive={props.presenceActive ?? true}
+                    presenceEpoch={props.presenceEpoch ?? 0}
                   />
                 )}
               >

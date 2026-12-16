@@ -88,7 +88,7 @@ A **Quake terminal** slides over the center canvas without changing your tile la
 - **Toggle:** Press ``⌃` `` / ``Ctrl+` `` (using `Control` on macOS as well, since macOS reserves ``⌘` `` for app windows). The binding follows the physical key below `Esc` across keyboard layouts; on Japanese (JIS) keyboards where that key triggers input-method switching, remap it in **Preferences → Keyboard Shortcuts**. Unbound **Open Quake Terminal** and **Close Quake Terminal** actions are also available to bind separately.
 - **Shared shell, per-device visibility:** Every device signed in to your account attaches to the same running shell and scrollback for that directory, while whether the panel is currently slid open stays local to each screen.
 - **Lifecycle:** The shell keeps running while hidden and survives page refreshes. It closes only when you exit the shell (`exit` or `Ctrl+D`) or when no active (non-archived) tabs remain in that directory across all workspaces. When it ends, the panel retracts and the next toggle starts a fresh shell.
-- **Position, size, animation, and opacity:** Configure all four Quake settings under **Preferences → Terminal** (see [Settings & Preferences](/docs/using/settings/#terminal)).
+- **Position, size, and animation:** Configure Quake panel placement, size, and slide duration — along with shared terminal font size and background opacity — under **Preferences → Terminal** (see [Settings & Preferences](/docs/using/settings/#terminal)).
 - **CLI control:** Run `leapmux terminal quake open`, `close`, or `toggle` to control the panel from scripts (`--dir` defaults to `$LEAPMUX_CONTROL_WORKING_DIR`).
 
 ## Persistence, exit, and restart

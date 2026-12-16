@@ -28,6 +28,7 @@ import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ImperativeRef } from '~/lib/imperativeRef'
 import type { TabCloseTopology } from '~/lib/layout'
 import type { PathFlavor } from '~/lib/paths'
+import type { TerminalPresence } from '~/lib/presence/terminalPresence'
 import type { InputRecoveryTarget } from '~/models/agentInputRecovery'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
@@ -217,6 +218,8 @@ interface TileRendererOpts {
   }
   /** Settings-loading signal used by the empty-tile placeholder. */
   settingsLoading: ReturnType<typeof createLoadingSignal>
+  /** User-wide presence state governing when visible terminals claim PTY dimensions. */
+  terminalPresence?: TerminalPresence
   /**
    * Open a subagent tab from a background-task row (shared by the sidebar
    * section and the ThinkingIndicator chip popover). Omit to keep rows/chips
@@ -1279,6 +1282,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           onInput={termOps.handleTerminalInput}
           onResize={termOps.handleTerminalResize}
           onContentReady={id => metadata.patch(id, { contentReady: true })}
+          presenceActive={opts.terminalPresence?.active() ?? true}
+          presenceEpoch={opts.terminalPresence?.epoch() ?? 0}
         />
       </div>
     )
@@ -2537,6 +2542,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         tabBar={tabBar}
         onFocus={() => activateTile(tileId)}
         pop={pop()}
+        transparentContent={getWindowIdForTile(tileId) !== null && activeTab()?.type === TabType.TERMINAL}
       >
         {renderTileContent(tileId)}
       </Tile>

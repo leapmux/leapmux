@@ -133,6 +133,19 @@
     ]
   },
   {
+    "key": "terminal_background_opacity",
+    "category": "terminal",
+    "title": "Terminal background opacity",
+    "fields": [
+      {
+        "name": "",
+        "kind": "float",
+        "minF": 0.05,
+        "maxF": 1
+      }
+    ]
+  },
+  {
     "key": "quake_orientation",
     "category": "terminal",
     "title": "Quake terminal position",
@@ -182,19 +195,6 @@
         "min": 0,
         "max": 2000,
         "unit": "ms"
-      }
-    ]
-  },
-  {
-    "key": "quake_background_opacity",
-    "category": "terminal",
-    "title": "Quake terminal background opacity",
-    "fields": [
-      {
-        "name": "",
-        "kind": "float",
-        "minF": 0.05,
-        "maxF": 1
       }
     ]
   },

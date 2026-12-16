@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
+import { sidebarActionRight } from '~/styles/tokens'
 
 export const list = style({
   display: 'flex',
@@ -14,9 +15,9 @@ export const row = style({
   'gridTemplateColumns': 'auto minmax(0, 1fr) auto',
   'gridTemplateRows': 'auto auto',
   'columnGap': 'var(--space-2)',
-  'padding': 'var(--space-1) var(--space-2)',
-  'margin': '0 var(--space-1)',
-  'borderRadius': 'var(--radius-small)',
+  'padding': `var(--space-1) ${sidebarActionRight} var(--space-1) var(--space-3)`,
+  'margin': 0,
+  'borderRadius': 0,
   'cursor': 'pointer',
   'minWidth': 0,
   'textAlign': 'left',

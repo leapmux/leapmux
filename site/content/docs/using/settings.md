@@ -100,16 +100,16 @@ If a change fails, LeapMux tries to restore the affected files. If restoration f
 ## Terminal
 
 {{< tip-of-the-day >}}
-Move the Quake terminal to any screen edge and adjust its size, opacity, or font size under Preferences → Terminal.
+Adjust terminal font size and background opacity across tiled tabs, floating windows, and the Quake terminal under Preferences → Terminal.
 {{< /tip-of-the-day >}}
 
 | Setting | Scope | Default | What it does |
 | --- | --- | --- | --- |
 | **Terminal font size** | Dual-tier | 14 px | Changes text size in terminal tabs and the Quake terminal. |
+| **Terminal background opacity** | Dual-tier | 0.9 | Background opacity across terminal tabs, floating windows, and the Quake terminal (text stays fully opaque). |
 | **Quake terminal position** | Dual-tier | Top | Edge the Quake terminal slides from: **Top**, **Bottom**, **Left**, or **Right**. |
 | **Quake terminal size** | Dual-tier | 65% | Share of the center canvas covered by the Quake terminal. |
 | **Quake terminal animation** | Dual-tier | 200 ms | Slide duration (disabled automatically when OS reduced motion is active). |
-| **Quake terminal background opacity** | Dual-tier | 0.9 | Panel background opacity (terminal text remains fully opaque). |
 | **Terminal renderer** | This device | Auto | Picks Auto, WebGL, or Canvas rendering (Auto avoids WebGL on Linux desktop). |
 
 ## Desktop

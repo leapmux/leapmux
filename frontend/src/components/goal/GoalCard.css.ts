@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { overlineProperties } from '~/styles/shared.css'
+import { sidebarActionRight } from '~/styles/tokens'
 
 /**
  * The goal card: a header, the objective, its status, and its counters.
@@ -15,7 +16,7 @@ export const card = style({
   // the separator owns the space on both sides. See GoalsAndTodos.separator.
   // Padding here would be a second contributor to one gap, which is what forced
   // the rule's own margin to be stated asymmetrically to compensate.
-  padding: 'var(--space-2) var(--space-2) 0',
+  padding: `var(--space-2) ${sidebarActionRight} 0 var(--space-2)`,
 })
 
 /**

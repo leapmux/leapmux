@@ -3,6 +3,7 @@ import { globalStyle, style } from '@vanilla-extract/css'
 export const tabBarRow = style({
   display: 'flex',
   alignItems: 'stretch',
+  backgroundColor: 'var(--background)',
   borderBottom: '1px solid var(--border)',
 })
 
@@ -31,11 +32,25 @@ export const tileContent = style({
   flexDirection: 'column',
   flex: 1,
   overflow: 'hidden',
+  // Opaque app background for every non-terminal tab (including inside
+  // floating windows) and behind non-floating terminal tabs so terminal
+  // background opacity blends consistently against `--background` without
+  // revealing anything behind the tile.
+  backgroundColor: 'var(--background)',
   // Positioning context for `tilePane` (in AppShell.css). Tile content
   // panes (agent / terminal / file) absolutely fill this container so
   // multiple panes can share the same slot and toggle via
   // `visibility: hidden` rather than collapsing the layout to zero.
   position: 'relative',
+})
+
+/**
+ * Applied to `tileContent` when a floating-window tile shows a terminal tab,
+ * letting the terminal container's configured background opacity reveal the
+ * workspace underneath.
+ */
+export const tileContentTransparent = style({
+  backgroundColor: 'transparent',
 })
 
 export const splitActions = style({

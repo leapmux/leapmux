@@ -520,16 +520,20 @@ test.describe('Quake-mode terminal', () => {
    */
   test('paints its background at the configured opacity', async ({ page, quakeServer }) => {
     const { workspaceId } = await openAgentTab(page, quakeServer)
-    await withQuakePref(page, quakeServer, 'quakeBackgroundOpacity', 0.5, workspaceId)
+    await withQuakePref(page, quakeServer, 'terminalBackgroundOpacity', 0.5, workspaceId)
 
     await toggleQuake(page)
     await expect(panel(page)).toBeInViewport()
 
+    const view = panel(page).getByTestId('terminal-view')
     await expect
-      .poll(async () => clipOf(page).evaluate(el => getComputedStyle(el).getPropertyValue('--quake-opacity').trim()))
+      .poll(async () => view.evaluate(el => getComputedStyle(el).getPropertyValue('--terminal-opacity').trim()))
       .toBe('50%')
 
-    const alpha = await panel(page).evaluate((el) => {
+    // The panel shell stays transparent so only TerminalView paints the translucent background.
+    expect((await backgroundPixel(panel(page)))[3]).toBe(0)
+
+    const alpha = await view.evaluate((el) => {
       const bg = getComputedStyle(el).backgroundColor
       const rgba = bg.match(/^rgba?\(([^)]*)\)$/)
       if (rgba) {
@@ -551,7 +555,7 @@ test.describe('Quake-mode terminal', () => {
 
   test('keeps the configured opacity while the terminal starts', async ({ page, quakeServer }) => {
     const { workspaceId } = await openAgentTab(page, quakeServer)
-    await withQuakePref(page, quakeServer, 'quakeBackgroundOpacity', 0.5, workspaceId)
+    await withQuakePref(page, quakeServer, 'terminalBackgroundOpacity', 0.5, workspaceId)
 
     await page.evaluate(() => {
       const recordStartupAlpha = () => {
@@ -595,7 +599,7 @@ test.describe('Quake-mode terminal', () => {
     const { workspaceId } = await openAgentTab(page, quakeServer)
     await setInitialBrowserPref(page, quakeServer.adminUserId, 'theme', { name: 'catppuccin', mode: 'light' })
     await setInitialBrowserPref(page, quakeServer.adminUserId, 'terminalTheme', { name: 'nord', mode: 'dark' })
-    await setInitialBrowserPref(page, quakeServer.adminUserId, 'quakeBackgroundOpacity', 1)
+    await setInitialBrowserPref(page, quakeServer.adminUserId, 'terminalBackgroundOpacity', 1)
     await page.reload()
     await openWorkspace(page, workspaceId)
     await expect(visibleOnly(agentTabs(page)).first()).toBeVisible()
@@ -604,12 +608,12 @@ test.describe('Quake-mode terminal', () => {
     await expect(visibleOnly(terminalTabs(page))).toHaveCount(1)
     await waitForTerminalReady(page)
     const ordinaryBackground = await backgroundPixel(
-      page.locator('[data-terminal-id][data-active="true"] .xterm-scrollable-element'),
+      page.locator('[data-testid="tile"] [data-testid="terminal-view"]'),
     )
 
     await toggleQuake(page)
     await expect(panel(page)).toBeInViewport()
-    await expect.poll(() => backgroundPixel(panel(page)))
+    await expect.poll(() => backgroundPixel(panel(page).getByTestId('terminal-view')))
       .toEqual(ordinaryBackground)
   })
 

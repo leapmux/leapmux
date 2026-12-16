@@ -14,12 +14,12 @@ import {
   SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
   SETTING_KEY_EXPAND_AGENT_THOUGHTS,
   SETTING_KEY_QUAKE_ANIMATION_MS,
-  SETTING_KEY_QUAKE_BACKGROUND_OPACITY,
   SETTING_KEY_QUAKE_ORIENTATION,
   SETTING_KEY_QUAKE_SIZE_PERCENT,
   SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
   SETTING_KEY_SHOW_HIDDEN_MESSAGES,
   SETTING_KEY_STEER_ON_SEND,
+  SETTING_KEY_TERMINAL_BACKGROUND_OPACITY,
   SETTING_KEY_TERMINAL_FONT_SIZE,
 } from '~/generated/contracts/user-settings'
 import { DEVTOOLS_HELP } from '~/lib/devtoolsRepair'
@@ -511,6 +511,25 @@ export const browserSettings: BrowserSettingDecl[] = [
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.terminalFontSize),
   },
+  {
+    id: 'terminal.backgroundOpacity',
+    protoKey: SETTING_KEY_TERMINAL_BACKGROUND_OPACITY,
+    label: 'Terminal background opacity',
+    help: 'Opacity of the terminal background across terminal tabs, floating windows, and the Quake terminal. Text stays fully opaque.',
+    keywords: [
+      'terminal',
+      'quake',
+      'floating',
+      'transparency',
+      'translucent',
+      'alpha',
+      'opacity',
+      'background',
+    ],
+    scope: 'dual',
+    sentinel: 'nullable',
+    bind: prefs => dualScalar(prefs.dual.terminalBackgroundOpacity),
+  },
   // The quake rows declare no `category` and no `control`: the hub's descriptor
   // supplies both, and dualScalar's clearOverride supplies the reset. Only what
   // the wire cannot carry lives here.
@@ -568,22 +587,6 @@ export const browserSettings: BrowserSettingDecl[] = [
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.quakeAnimationMs),
-  },
-  {
-    id: 'terminal.quakeBackgroundOpacity',
-    protoKey: SETTING_KEY_QUAKE_BACKGROUND_OPACITY,
-    label: 'Quake terminal background opacity',
-    help: 'Opacity of the quake terminal background. The text stays fully opaque.',
-    keywords: [
-      'quake',
-      'transparency',
-      'translucent',
-      'alpha',
-      'overlay',
-    ],
-    scope: 'dual',
-    sentinel: 'nullable',
-    bind: prefs => dualScalar(prefs.dual.quakeBackgroundOpacity),
   },
   {
     id: 'terminal.renderer',

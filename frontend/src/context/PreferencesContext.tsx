@@ -30,7 +30,6 @@ import {
   SETTING_KEY_KEYBINDINGS,
   SETTING_KEY_MONO_FONTS,
   SETTING_KEY_QUAKE_ANIMATION_MS,
-  SETTING_KEY_QUAKE_BACKGROUND_OPACITY,
   SETTING_KEY_QUAKE_ORIENTATION,
   SETTING_KEY_QUAKE_SIZE_PERCENT,
   SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
@@ -39,6 +38,7 @@ import {
   SETTING_KEY_START_ON_LOGIN,
   SETTING_KEY_STEER_ON_SEND,
   SETTING_KEY_SYNTAX_THEME,
+  SETTING_KEY_TERMINAL_BACKGROUND_OPACITY,
   SETTING_KEY_TERMINAL_FONT_SIZE,
   SETTING_KEY_TERMINAL_THEME,
   SETTING_KEY_THEME,
@@ -51,9 +51,6 @@ import {
   SETTING_QUAKE_ANIMATION_MS_DEFAULT,
   SETTING_QUAKE_ANIMATION_MS_MAX,
   SETTING_QUAKE_ANIMATION_MS_MIN,
-  SETTING_QUAKE_BACKGROUND_OPACITY_DEFAULT,
-  SETTING_QUAKE_BACKGROUND_OPACITY_MAX,
-  SETTING_QUAKE_BACKGROUND_OPACITY_MIN,
   SETTING_QUAKE_ORIENTATION_DEFAULT,
   SETTING_QUAKE_ORIENTATION_VALUES,
   SETTING_QUAKE_SIZE_PERCENT_DEFAULT,
@@ -62,6 +59,9 @@ import {
   SETTING_SHOW_COMPOSER_STATUS_BAR_DEFAULT,
   SETTING_SHOW_HIDDEN_MESSAGES_DEFAULT,
   SETTING_STEER_ON_SEND_DEFAULT,
+  SETTING_TERMINAL_BACKGROUND_OPACITY_DEFAULT,
+  SETTING_TERMINAL_BACKGROUND_OPACITY_MAX,
+  SETTING_TERMINAL_BACKGROUND_OPACITY_MIN,
   SETTING_TERMINAL_FONT_SIZE_DECIMAL_PLACES,
   SETTING_TERMINAL_FONT_SIZE_DEFAULT,
   SETTING_TERMINAL_FONT_SIZE_MAX,
@@ -151,8 +151,8 @@ export interface PreferencesState {
   quakeSizePercent: () => number
   /** Resolved quake slide duration in milliseconds (0-2000). */
   quakeAnimationMs: () => number
-  /** Resolved quake background opacity (0.05-1). */
-  quakeBackgroundOpacity: () => number
+  /** Resolved terminal background opacity (0.05-1). */
+  terminalBackgroundOpacity: () => number
   /** Resolved debug logging preference. */
   debugLogging: () => boolean
   /** Resolved "show a tray / menu-bar icon" preference (desktop app only). */
@@ -240,10 +240,10 @@ export interface PreferencesState {
     turnEndSound: DualPreference<TurnEndSoundPreference>
     turnEndSoundVolume: DualPreference<number>
     terminalFontSize: DualPreference<number>
+    terminalBackgroundOpacity: DualPreference<number>
     quakeOrientation: DualPreference<QuakeOrientation>
     quakeSizePercent: DualPreference<number>
     quakeAnimationMs: DualPreference<number>
-    quakeBackgroundOpacity: DualPreference<number>
     debugLogging: DualPreference<boolean>
     trayEnabled: DualPreference<boolean>
     trayOnClose: DualPreference<TrayOnClosePreference>
@@ -1201,11 +1201,11 @@ export const PreferencesProvider: ParentComponent = (props) => {
       fallback: SETTING_QUAKE_ANIMATION_MS_DEFAULT,
       parse: numberInRange(SETTING_QUAKE_ANIMATION_MS_MIN, SETTING_QUAKE_ANIMATION_MS_MAX),
     }),
-    quakeBackgroundOpacity: createDualSetting<number>({
-      protoKey: SETTING_KEY_QUAKE_BACKGROUND_OPACITY,
-      browserPrefKey: 'quakeBackgroundOpacity',
-      fallback: SETTING_QUAKE_BACKGROUND_OPACITY_DEFAULT,
-      parse: numberInRange(SETTING_QUAKE_BACKGROUND_OPACITY_MIN, SETTING_QUAKE_BACKGROUND_OPACITY_MAX),
+    terminalBackgroundOpacity: createDualSetting<number>({
+      protoKey: SETTING_KEY_TERMINAL_BACKGROUND_OPACITY,
+      browserPrefKey: 'terminalBackgroundOpacity',
+      fallback: SETTING_TERMINAL_BACKGROUND_OPACITY_DEFAULT,
+      parse: numberInRange(SETTING_TERMINAL_BACKGROUND_OPACITY_MIN, SETTING_TERMINAL_BACKGROUND_OPACITY_MAX),
     }),
     debugLogging: createDualSetting<boolean>({
       protoKey: SETTING_KEY_DEBUG_LOGGING,
@@ -1483,7 +1483,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
       quakeOrientation: dualSettings.quakeOrientation.resolved,
       quakeSizePercent: dualSettings.quakeSizePercent.resolved,
       quakeAnimationMs: dualSettings.quakeAnimationMs.resolved,
-      quakeBackgroundOpacity: dualSettings.quakeBackgroundOpacity.resolved,
+      terminalBackgroundOpacity: dualSettings.terminalBackgroundOpacity.resolved,
       debugLogging: dualSettings.debugLogging.resolved,
       trayEnabled: dualSettings.trayEnabled.resolved,
       trayOnClose: dualSettings.trayOnClose.resolved,

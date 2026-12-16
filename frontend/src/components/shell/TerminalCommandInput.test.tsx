@@ -60,6 +60,7 @@ describe('TerminalCommandInput', () => {
     expect(box.style.getPropertyValue('--term-cmd-fg')).toBe(expected.foreground)
     expect(box.style.getPropertyValue('--term-cmd-cursor')).toBe(expected.cursor)
     expect(box.style.getPropertyValue('--term-cmd-selection')).toBe(expected.selectionBackground)
+    expect(box.style.getPropertyValue('--term-cmd-selection-fg')).toBe(expected.selectionForeground)
 
     // Switching terminal theme to light updates polarity and palette vars.
     capturedPrefs.dual.terminalTheme.setBrowser({ name: 'github', mode: 'light' })

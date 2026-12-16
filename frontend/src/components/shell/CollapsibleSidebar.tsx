@@ -5,6 +5,7 @@ import GripVertical from 'lucide-solid/icons/grip-vertical'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { attachDragActivators } from '~/lib/dragActivators'
+import { attachScrollbarWidthObserver } from '~/lib/scrollbarWidth'
 import * as styles from './CollapsibleSidebar.css'
 import { useOptionalSectionDrag } from './SectionDragContext'
 import { SECTION_DRAG_PREFIX, SIDEBAR_ZONE_PREFIX } from './sectionDragUtils'
@@ -284,6 +285,9 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
             // The grip element, for the reactive activator binding below. A
             // signal so the binding follows the grip through its `<Show>`.
             const [gripEl, setGripEl] = createSignal<HTMLDivElement | undefined>()
+            const [contentEl, setContentEl] = createSignal<HTMLDivElement | undefined>()
+            // eslint-disable-next-line solid/reactivity -- contentEl is read inside attachScrollbarWidthObserver's effect
+            attachScrollbarWidthObserver(contentEl)
             // Raw activators on the grip (touch included) — the one place a
             // touch drag of a section may start. Bound reactively, not via a
             // one-shot JSX spread: a spread evaluated at element creation
@@ -441,7 +445,7 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
                     : ''}`}
                   >
                     <div class={styles.collapsibleContentInner}>
-                      <div class={styles.sidebarContent}>
+                      <div class={styles.sidebarContent} ref={setContentEl}>
                         {renderedContent}
                       </div>
                     </div>

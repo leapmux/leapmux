@@ -621,12 +621,33 @@ var (
 			}},
 		})
 
+	// Opacity of the terminal BACKGROUND alone; the terminal text stays fully
+	// opaque, which is why this is not the whole-element opacity a floating
+	// window carries. Applies to terminal tabs, floating windows, and the Quake
+	// terminal.
+	//
+	// The floor refuses a terminal surface that is invisible but still takes
+	// clicks. It also sits on the 0.05 step the client renders with, so every
+	// value the control can reach is a value this accepts.
+	KeyTerminalBackgroundOpacity = settings.NewKey[float64](contracts.SettingKeyTerminalBackgroundOpacity).
+					WithDefault(contracts.SettingTerminalBackgroundOpacityDefault).
+					WithValidate(validateRange[float64]("terminal background opacity", "", contracts.SettingTerminalBackgroundOpacityMin, contracts.SettingTerminalBackgroundOpacityMax)).
+					WithUI(settings.UIMeta{
+			Category: "terminal",
+			Title:    "Terminal background opacity",
+			Summary:  "opacity of the terminal background across terminal tabs, floating windows, and the Quake terminal",
+			Fields: []settings.Field{{
+				Name: "", Kind: settings.FieldFloat,
+				MinF: ptrconv.Ptr[float64](contracts.SettingTerminalBackgroundOpacityMin), MaxF: ptrconv.Ptr[float64](contracts.SettingTerminalBackgroundOpacityMax),
+			}},
+		})
+
 	// --- Quake terminal ---
 	//
 	// The quake panel is the shell that slides over the centre area for one
-	// agent tab. Four knobs, all account-tier with a device override, because a
-	// user who works on a laptop and an external display wants one preference
-	// and the freedom to differ on the small screen.
+	// working directory. Three knobs, all account-tier with a device override,
+	// because a user who works on a laptop and an external display wants one
+	// preference and the freedom to differ on the small screen.
 	//
 	// The panel is the browser's concept and the worker never hears these
 	// values, so they need no contract file: Go validates them and the browser
@@ -672,26 +693,6 @@ var (
 			Fields: []settings.Field{{
 				Name: "", Kind: settings.FieldInt,
 				Min: ptrconv.Ptr[int64](contracts.SettingQuakeAnimationMsMin), Max: ptrconv.Ptr[int64](contracts.SettingQuakeAnimationMsMax), Unit: "ms",
-			}},
-		})
-
-	// Opacity of the panel's BACKGROUND alone; the terminal text stays fully
-	// opaque, which is why this is not the whole-element opacity a floating
-	// window carries.
-	//
-	// The floor refuses a panel that is invisible but still takes clicks. It
-	// also sits on the 0.05 step the client renders with, so every value the
-	// control can reach is a value this accepts.
-	KeyQuakeBackgroundOpacity = settings.NewKey[float64](contracts.SettingKeyQuakeBackgroundOpacity).
-					WithDefault(contracts.SettingQuakeBackgroundOpacityDefault).
-					WithValidate(validateRange[float64]("quake background opacity", "", contracts.SettingQuakeBackgroundOpacityMin, contracts.SettingQuakeBackgroundOpacityMax)).
-					WithUI(settings.UIMeta{
-			Category: "terminal",
-			Title:    "Quake terminal background opacity",
-			Summary:  "opacity of the quake terminal's background",
-			Fields: []settings.Field{{
-				Name: "", Kind: settings.FieldFloat,
-				MinF: ptrconv.Ptr[float64](contracts.SettingQuakeBackgroundOpacityMin), MaxF: ptrconv.Ptr[float64](contracts.SettingQuakeBackgroundOpacityMax),
 			}},
 		})
 
@@ -843,10 +844,10 @@ func descriptors() []settings.Descriptor {
 		KeyTurnEndSound,
 		KeyTurnEndSoundVolume,
 		KeyTerminalFontSize,
+		KeyTerminalBackgroundOpacity,
 		KeyQuakeOrientation,
 		KeyQuakeSizePercent,
 		KeyQuakeAnimationMs,
-		KeyQuakeBackgroundOpacity,
 		KeyTrayEnabled,
 		KeyTrayOnClose,
 		KeyTrayOnMinimize,

@@ -6,7 +6,11 @@ export const floatingWindow = style({
   flexDirection: 'column',
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-large)',
-  backgroundColor: 'var(--background)',
+  // Leave the shell background transparent so a terminal tab inside a floating
+  // window can show the workspace underneath at the configured terminal
+  // background opacity. Non-terminal chrome (`titleBar`, `tabBarRow`,
+  // `tileContent` for non-terminal tabs, and `editorPanelWrapper`) each paint
+  // their own opaque surface.
   boxShadow: 'var(--shadow-large)',
   overflow: 'hidden',
   pointerEvents: 'auto',

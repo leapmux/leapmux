@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { iconSize } from '~/styles/tokens'
+import { iconSize, sidebarActionRight } from '~/styles/tokens'
 
 /**
  * Container for hover-revealed row action buttons (primary action, three-dot
@@ -10,12 +10,29 @@ export const sidebarActions = style({
   position: 'absolute',
   top: 0,
   bottom: 0,
-  right: 'var(--space-2)',
+  right: sidebarActionRight,
   display: 'flex',
   alignItems: 'center',
   backgroundColor: 'transparent',
   pointerEvents: 'none',
 })
+
+/**
+ * First-line floating action tray for multi-line sidebar rows (such as
+ * `ArtifactsSection`'s two-line entries). Keeps the tray compact at one icon
+ * button height (`iconSize.container.md`) and centers it vertically on the
+ * first text line (`var(--text-8) * var(--leading-normal)` below
+ * `var(--space-1)` top padding) instead of stretching across the whole row.
+ */
+export const sidebarActionsTop = style([
+  sidebarActions,
+  {
+    top: `calc(var(--space-1) + (var(--text-8) * var(--leading-normal) - ${iconSize.container.md}) / 2)`,
+    bottom: 'auto',
+    height: iconSize.container.md,
+    borderRadius: 'var(--radius-small)',
+  },
+])
 
 /**
  * Floating action tray on fine pointers that becomes an in-flow right-aligned
@@ -133,17 +150,19 @@ globalStyle(`${sidebarActions} ${menuTrigger}`, {
 })
 
 /**
- * A compact right-edge slot where a resting indicator (`StatusDot` or spinner)
- * stays in flow and the row's `menuTrigger` floats centered over it on hover.
- * Sizing the slot to the resting indicator (14px) instead of the 24px trigger
- * avoids reserving extra width for the invisible button.
+ * A right-edge slot where a resting indicator (`StatusDot` or spinner) stays
+ * in flow and the row's `menuTrigger` floats centered over it on hover.
+ *
+ * Sized to `iconSize.container.md` (24px) so both the resting indicator and
+ * the 24px trigger center on the same horizontal column as `sidebarActions`
+ * rows and the section header's collapse/expand chevron.
  */
 export const actionSlot = style({
   position: 'relative',
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
-  minWidth: '14px',
+  width: iconSize.container.md,
   height: iconSize.container.md,
   backgroundColor: 'inherit',
 })

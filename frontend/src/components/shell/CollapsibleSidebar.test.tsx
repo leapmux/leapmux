@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import Folder from 'lucide-solid/icons/folder'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { SIDEBAR_SCROLLBAR_WIDTH_VAR } from '~/styles/tokens'
 import { CollapsibleSidebar } from './CollapsibleSidebar'
 
 /** Helper to build a minimal section definition. */
@@ -322,5 +323,19 @@ describe('CollapsibleSidebar', () => {
 
     // Sidebar inner container should be hidden (content stays mounted)
     expect(screen.getByTestId('sidebar-left')).toHaveStyle({ display: 'none' })
+  })
+
+  it('publishes --sidebar-scrollbar-width on each section scroll container and removes it on unmount', () => {
+    const { unmount } = renderSidebar({
+      sections: [
+        makeSection({ id: 'a', title: 'Section A' }),
+      ],
+    })
+
+    const scroller = screen.getByTestId('content-a').parentElement!
+    expect(scroller.style.getPropertyValue(SIDEBAR_SCROLLBAR_WIDTH_VAR)).toBe('0px')
+
+    unmount()
+    expect(scroller.style.getPropertyValue(SIDEBAR_SCROLLBAR_WIDTH_VAR)).toBe('')
   })
 })

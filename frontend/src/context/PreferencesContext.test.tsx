@@ -9,9 +9,9 @@ import { START_MINIMIZED_MINIMIZED, START_MINIMIZED_WINDOW, TRAY_ON_CLOSE_QUIT, 
 import {
   SETTING_DIFF_VIEW_DEFAULT,
   SETTING_QUAKE_ANIMATION_MS_DEFAULT,
-  SETTING_QUAKE_BACKGROUND_OPACITY_DEFAULT,
   SETTING_QUAKE_ORIENTATION_DEFAULT,
   SETTING_QUAKE_SIZE_PERCENT_DEFAULT,
+  SETTING_TERMINAL_BACKGROUND_OPACITY_DEFAULT,
   SETTING_TERMINAL_FONT_SIZE_DEFAULT,
   SETTING_TURN_END_SOUND_DEFAULT,
   SETTING_TURN_END_SOUND_VOLUME_DEFAULT,
@@ -1234,9 +1234,9 @@ describe('PreferencesContext — parses exactly what the hub declares', () => {
       read: p => p.dual.quakeAnimationMs.account(),
       fallback: SETTING_QUAKE_ANIMATION_MS_DEFAULT,
     },
-    quake_background_opacity: {
-      read: p => p.dual.quakeBackgroundOpacity.account(),
-      fallback: SETTING_QUAKE_BACKGROUND_OPACITY_DEFAULT,
+    terminal_background_opacity: {
+      read: p => p.dual.terminalBackgroundOpacity.account(),
+      fallback: SETTING_TERMINAL_BACKGROUND_OPACITY_DEFAULT,
     },
   }
 

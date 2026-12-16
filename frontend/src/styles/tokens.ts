@@ -183,3 +183,23 @@ export const scrollbarThumb = {
 export const scrollbarThumbHover = {
   backgroundColor: 'var(--scrollbar-thumb-hover)',
 } as const
+
+// Horizontal alignment rail shared by every sidebar section header chevron and
+// every sidebar row's trailing action button (`...`, `x`, `+`, dismiss).
+//
+// Each 24px (`iconSize.container.md`) row action button sits `var(--space-2)`
+// (8px) from the sidebar's right edge, placing its center at
+// `var(--space-2) + 12px` (20px). The section header collapse/expand chevron is
+// `iconSize.md` (16px) wide, so its right padding adds half the size difference
+// (`(24px - 16px) / 2 = 4px`), locking both icons onto the same center line at
+// every root font size.
+//
+// Scrollable sidebar panes publish their live vertical scrollbar width in
+// `--sidebar-scrollbar-width` (0px when idle or on overlay scrollbars, 8px when
+// a classic styled scrollbar is visible). Subtracting it from `var(--space-2)`
+// keeps scrolling rows aligned on the same 20px center line without overlapping
+// the 8px scrollbar track.
+export const SIDEBAR_SCROLLBAR_WIDTH_VAR = '--sidebar-scrollbar-width'
+export const sidebarActionRight = `max(0px, calc(var(--space-2) - var(${SIDEBAR_SCROLLBAR_WIDTH_VAR}, 0px)))`
+export const sidebarHeaderChevronSizePx = iconSize.md
+export const sidebarHeaderPaddingRight = `calc(var(--space-2) + (${iconSize.container.md} - ${sidebarHeaderChevronSizePx}px) / 2)`

@@ -2408,7 +2408,7 @@ describe('WorkspaceTabTree unified flat places', () => {
     expect(screen.getByRole('menuitem', { name: 'Copy path', hidden: true })).toBeInTheDocument()
   })
 
-  it('renders ViewersPlaceRow with soft provenance and Jump to source agent', async () => {
+  it('renders ViewersPlaceRow without inline agent provenance for artifact and image tabs while keeping Jump to source agent', async () => {
     const onTabClick = vi.fn()
     renderTree(() => (
       <WorkspaceTabTree
@@ -2423,6 +2423,10 @@ describe('WorkspaceTabTree unified flat places', () => {
             ...makeTab(TabType.ARTIFACT, 'art1', 'plan.md'),
             artifactOriginAgentId: 'a1',
           } as Tab,
+          {
+            ...makeTab(TabType.IMAGE, 'img1', 'diagram.png'),
+            imageAgentId: 'a1',
+          } as Tab,
         ]}
         activeTabKey={null}
         onTabClick={onTabClick}
@@ -2433,29 +2437,42 @@ describe('WorkspaceTabTree unified flat places', () => {
     ))
 
     expect(screen.getByTestId('tab-tree-viewers-group')).toBeInTheDocument()
-    expect(screen.getByTestId('tab-tree-provenance')).toHaveTextContent('· Planner')
+    expect(screen.queryByTestId('tab-tree-provenance')).toBeNull()
 
     const artifactLeaf = screen.getAllByTestId('tab-tree-leaf').find(el => el.getAttribute('data-tab-id') === 'art1')!
+    const imageLeaf = screen.getAllByTestId('tab-tree-leaf').find(el => el.getAttribute('data-tab-id') === 'img1')!
+    expect(artifactLeaf).toHaveTextContent('plan.md')
+    expect(artifactLeaf).not.toHaveTextContent('Planner')
+    expect(imageLeaf).toHaveTextContent('diagram.png')
+    expect(imageLeaf).not.toHaveTextContent('Planner')
+
     vi.useFakeTimers()
     try {
-      artifactLeaf.dispatchEvent(new MouseEvent('contextmenu', {
-        clientX: 10,
-        clientY: 10,
-        bubbles: true,
-        cancelable: true,
-      }))
-      vi.runAllTimers()
-      const jumpBtn = screen.getByTestId('tab-menu-jump-source-agent')
-      await fireEvent.click(jumpBtn)
+      for (const leaf of [
+        artifactLeaf,
+        imageLeaf,
+      ]) {
+        leaf.dispatchEvent(new MouseEvent('contextmenu', {
+          clientX: 10,
+          clientY: 10,
+          bubbles: true,
+          cancelable: true,
+        }))
+        vi.runAllTimers()
+        const jumpBtn = within(leaf).getByTestId('tab-menu-jump-source-agent')
+        await fireEvent.click(jumpBtn)
+      }
     }
     finally {
       vi.useRealTimers()
     }
 
-    expect(onTabClick).toHaveBeenCalledWith(TabType.AGENT, 'a1')
+    expect(onTabClick).toHaveBeenCalledTimes(2)
+    expect(onTabClick).toHaveBeenNthCalledWith(1, TabType.AGENT, 'a1')
+    expect(onTabClick).toHaveBeenNthCalledWith(2, TabType.AGENT, 'a1')
   })
 
-  it('suppresses redundant provenance when an artifact tab is nested under its own source agent and supports Close all viewers', async () => {
+  it('omits inline agent provenance for both top-level and nested artifact tabs and supports Close all viewers', async () => {
     const onCloseTabs = vi.fn()
     renderTree(() => (
       <WorkspaceTabTree
@@ -2485,10 +2502,7 @@ describe('WorkspaceTabTree unified flat places', () => {
       />
     ))
 
-    // Only the top-level artifact in Viewers renders provenance; the direct child under Planner omits it.
-    const provenances = screen.getAllByTestId('tab-tree-provenance')
-    expect(provenances).toHaveLength(1)
-    expect(provenances[0]).toHaveTextContent('· Planner')
+    expect(screen.queryByTestId('tab-tree-provenance')).toBeNull()
 
     // Viewers place header exposes Close all viewers action.
     fireEvent.click(screen.getByTestId('viewers-row-menu-trigger'))
