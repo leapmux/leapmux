@@ -541,8 +541,6 @@ test('degrades narrow launcher to icon-only mode pills and overflow menu while k
   await expect(effortPopover).toBeVisible()
   await effortPopover.getByRole('menuitemradio').first().click()
   await expect(effortPopover).toBeHidden()
-  if (await moreMenu.isVisible())
-    await moreTrigger.click()
   await expect(moreMenu).toBeHidden()
 
   // Switching to Terminal focuses the initial command input so bare Enter launches directly.
