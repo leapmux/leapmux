@@ -44,14 +44,15 @@ message WatchUserEvent {
 message UserSyncBootstrap {
   string user_id = 1;
   string subscriber_client_id = 2;
-  uint64 rev = 3;
-  map<string, uint64> acked_client_seqs = 4;
+  string active_client_id = 3;
+  uint64 rev = 4;
+  map<string, uint64> acked_client_seqs = 5;
   // Each optional domain wrapper is populated when authorized and included in topics.
-  optional WorkspacesDelta workspaces = 5;
-  optional SectionsDelta sections = 6;
-  optional LayoutStateSnapshot layout = 7;
-  optional UserSettingsDelta user_settings = 8;
-  optional WorkersDelta workers = 9;
+  optional WorkspacesDelta workspaces = 6;
+  optional SectionsDelta sections = 7;
+  optional LayoutStateSnapshot layout = 8;
+  optional UserSettingsDelta user_settings = 9;
+  optional WorkersDelta workers = 10;
 }
 
 message UserSyncDelta {
@@ -87,7 +88,6 @@ message AccountStateChanged {
 }
 
 message PresenceUpdate {
-  string workspace_id = 1;
-  string active_client_id = 2;
-  google.protobuf.Timestamp updated_at = 3;
+  string active_client_id = 1;
+  google.protobuf.Timestamp updated_at = 2;
 }

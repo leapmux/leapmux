@@ -67,6 +67,7 @@ export const IconButton: Component<IconButtonProps> = (props) => {
     'style',
     'onClick',
     'title',
+    'aria-label',
     'children',
   ])
 
@@ -92,8 +93,10 @@ export const IconButton: Component<IconButtonProps> = (props) => {
   return (
     // `''` rather than undefined: `Tooltip` decides by truthiness, so the
     // empty string is its documented spelling for "nothing to show" and the
-    // reactive read inside the JSX stays.
-    <Tooltip text={local.title ?? ''} ariaLabel>
+    // reactive read inside the JSX stays. Forward an explicit `aria-label` so
+    // `Tooltip` preserves it when `title` differs (such as a shortcut hint or
+    // disabled reason) instead of overwriting it with `title`.
+    <Tooltip text={local.title ?? ''} ariaLabel={local['aria-label'] ?? true}>
       <button
         type="button"
         class={classes()}

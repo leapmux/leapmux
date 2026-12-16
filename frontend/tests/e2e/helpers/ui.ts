@@ -1264,17 +1264,18 @@ export async function loginViaUI(page: Page, username = TEST_ADMIN_USERNAME, pas
 }
 
 /**
- * Open a new agent in the currently selected workspace.
- * Clicks the agent button in the tab bar which directly creates an agent.
+ * Open a new agent in the currently selected workspace via the tab bar's
+ * dropdown quick-launch provider icon.
  */
 export async function openAgentViaUI(page: Page) {
-  // Wait for the active tab directory before clicking. The agent handler reads workerId and workingDir synchronously.
+  // Wait for the active tab directory before opening the menu. The agent handler reads workerId and workingDir synchronously.
   // If either is absent, it opens the directory dialog and does not retry.
   // An early click therefore creates no tab and would leave the later count check waiting until timeout.
   await waitForActiveTabContext(page)
   // Count existing agent tabs so we can wait for the new one to appear.
   const tabsBefore = await agentTabs(page).count()
-  await page.locator('[data-testid^="new-agent-button"]').first().click()
+  await page.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first().click()
+  await page.locator('menu[popover]:visible [data-testid^="menu-new-agent-"]').first().click()
   // Wait for the new agent tab to appear (the API call is async)
   await expectAgentTabCount(page, tabsBefore + 1)
   // Wait for the new tab to become selected and its editor to be ready
@@ -1309,7 +1310,8 @@ export async function openTerminalViaUI(page: Page): Promise<string> {
   await waitForActiveTabContext(page)
   const tabIds = () => terminalTabs(page).evaluateAll(tabs => tabs.map(tab => tab.getAttribute('data-tab-id') ?? ''))
   const before = new Set(await tabIds())
-  await page.locator('[data-testid="new-terminal-button"]').click()
+  await page.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first().click()
+  await page.locator('menu[popover]:visible [data-testid="menu-new-terminal-shell"]').first().click()
   let opened = ''
   await expect.poll(async () => {
     opened = (await tabIds()).find(id => id !== '' && !before.has(id)) ?? ''

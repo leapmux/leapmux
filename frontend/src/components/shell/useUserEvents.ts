@@ -129,6 +129,7 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
       bridgeCleanup = undefined
     }
     setBootstrapped(false)
+    opts.activeClient.clear()
   }
 
   const tearDown = () => {
@@ -158,6 +159,7 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
         batch(() => {
           if (e.value.subscriberClientId)
             safeCallListener('subscriberClientId', () => opts.onSubscriberClientId?.(e.value.subscriberClientId))
+          opts.activeClient.update(e.value.activeClientId)
           safeCallListener('bootstrap', () => opts.onSyncBootstrap?.(e.value))
           setBootstrapped(true)
         })
@@ -178,7 +180,7 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
         return 'ok'
       }
       case 'presence':
-        opts.activeClient.update(e.value.workspaceId, e.value.activeClientId)
+        opts.activeClient.update(e.value.activeClientId)
         return 'ok'
       case 'accountStateChanged':
         safeCallListener('accountStateChanged', () => opts.onAccountStateChanged?.(e.value))
@@ -241,6 +243,7 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
 
     const handleClose = (code: number, reason: string) => {
       setBootstrapped(false)
+      opts.activeClient.clear()
       if (isFinalCloseCode(code)) {
         lastObservedRev = null
         activeScope = ''

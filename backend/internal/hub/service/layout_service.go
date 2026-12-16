@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
@@ -113,11 +114,12 @@ func (s *LayoutService) GetLayoutSnapshot(
 	}
 	return &leapmuxv1.GetLayoutSnapshotResponse{
 		Snapshot:           snap,
-		SubscriberClientId: presenceClientID(user),
+		SubscriberClientId: presenceClientID(user, ""),
 	}, nil
 }
 
-// UpdatePresence records an ephemeral active-client heartbeat for a workspace.
+// UpdatePresence records an ephemeral user-wide active-client claim for the
+// authenticated client instance.
 func (s *LayoutService) UpdatePresence(
 	ctx context.Context,
 	req *leapmuxv1.UpdatePresenceRequest,
@@ -126,14 +128,10 @@ func (s *LayoutService) UpdatePresence(
 	if err != nil {
 		return nil, err
 	}
-	allowed, err := auth.WorkspaceCanAccess(ctx, s.store, req.GetWorkspaceId(), user.ID)
-	if err != nil {
-		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("authorize presence workspace: %w", err))
+	if err := channelwire.ValidateUserEventsClientID(req.GetClientId()); err != nil {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "%v", err)
 	}
-	if !allowed {
-		return nil, connect.Errorf(connect.CodePermissionDenied, "workspace access denied")
-	}
-	s.engine.Presence().Heartbeat(user.ID, req.GetWorkspaceId(), presenceClientID(user))
+	s.engine.Presence().Heartbeat(user.ID, presenceClientID(user, req.GetClientId()))
 	return &leapmuxv1.UpdatePresenceResponse{}, nil
 }
 
@@ -179,17 +177,22 @@ func (s *LayoutService) tabWorkerRetired(ctx context.Context, tx store.Store, wo
 	return false, err
 }
 
-// presenceClientID derives the hub-side identity for an authenticated user.
-// Each credential maps to its principal key (shared across tabs of the same
-// cookie session, or per bearer token), with the user ID as last-resort fallback.
-func presenceClientID(user *auth.UserInfo) string {
+// presenceClientID derives the hub-side identity for an authenticated client
+// instance. When instanceID (the per-tab/window client_id validated without
+// ':' or NUL) is present, it is appended to the credential principal so tabs
+// sharing a browser session cookie or local solo IPC get distinct identities.
+func presenceClientID(user *auth.UserInfo, instanceID string) string {
 	if user == nil {
 		return ""
 	}
-	if principal := user.Credential.PrincipalKey(); principal != "" {
-		return principal
+	base := user.Credential.PrincipalKey()
+	if base == "" {
+		base = "user:" + user.ID.String()
 	}
-	return "user:" + user.ID.String()
+	if instanceID == "" {
+		return base
+	}
+	return base + ":" + instanceID
 }
 
 func resolveAllowedWorkspacesForUser(ctx context.Context, st store.Store, requested []string, user *auth.UserInfo) ([]string, error) {

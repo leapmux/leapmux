@@ -9,7 +9,7 @@ import (
 )
 
 // PresenceClearGrace is how long the tracker waits after a client's last
-// WebSocket disconnects before evicting its presence entries.
+// WebSocket disconnects abnormally before evicting its presence entry.
 const PresenceClearGrace = 60 * time.Second
 
 // PresenceOption customizes a PresenceTracker.
@@ -24,61 +24,69 @@ func WithPresenceClearGrace(d time.Duration) PresenceOption {
 
 type presenceEntry struct {
 	clientID   string
+	seq        uint64
 	receivedAt time.Time
 }
 
 type userPresence struct {
-	owner userid.UserID
-	// workspace_id -> client_id -> entry
-	rows        map[string]map[string]*presenceEntry
-	lastActive  map[string]string
-	connCounts  map[string]int
-	clearTimers map[string]*time.Timer
-	clearGen    map[string]uint64
+	owner        userid.UserID
+	entries      map[string]*presenceEntry
+	lastActive   string
+	nextSeq      uint64
+	connCounts   map[string]int
+	connectedSeq map[string]uint64
+	clearTimers  map[string]*time.Timer
+	clearGen     map[string]uint64
 }
 
 func newUserPresence(owner userid.UserID) *userPresence {
 	return &userPresence{
-		owner:       owner,
-		rows:        make(map[string]map[string]*presenceEntry),
-		lastActive:  make(map[string]string),
-		connCounts:  make(map[string]int),
-		clearTimers: make(map[string]*time.Timer),
-		clearGen:    make(map[string]uint64),
+		owner:        owner,
+		entries:      make(map[string]*presenceEntry),
+		connCounts:   make(map[string]int),
+		connectedSeq: make(map[string]uint64),
+		clearTimers:  make(map[string]*time.Timer),
+		clearGen:     make(map[string]uint64),
 	}
 }
 
 func (u *userPresence) empty() bool {
-	return len(u.rows) == 0 && len(u.lastActive) == 0 && len(u.connCounts) == 0 && len(u.clearTimers) == 0
+	return len(u.entries) == 0 && u.lastActive == "" && len(u.connCounts) == 0 && len(u.clearTimers) == 0
 }
 
-func (u *userPresence) activeLocked(workspaceID string) string {
-	row := u.rows[workspaceID]
+// activeLocked picks the single unambiguous active client for this user.
+// Claimed entries (ordered by monotonic seq) take precedence over unclaimed
+// live connections; if all claimed clients leave while another subscriber is
+// still connected, the most recently connected subscriber becomes leader so a
+// single remaining client never falls silent.
+func (u *userPresence) activeLocked() string {
 	var leader *presenceEntry
-	var runnerUpAt time.Time
-	for _, e := range row {
-		switch {
-		case leader == nil || e.receivedAt.After(leader.receivedAt):
-			if leader != nil {
-				runnerUpAt = leader.receivedAt
-			}
+	for _, e := range u.entries {
+		if leader == nil || e.seq > leader.seq {
 			leader = e
-		case e.receivedAt.After(runnerUpAt):
-			runnerUpAt = e.receivedAt
 		}
 	}
-	if leader == nil {
-		return ""
+	if leader != nil {
+		return leader.clientID
 	}
-	if !leader.receivedAt.After(runnerUpAt) && len(row) > 1 {
-		return ""
+	var fallbackID string
+	var fallbackSeq uint64
+	for clientID, count := range u.connCounts {
+		if count <= 0 {
+			continue
+		}
+		seq := u.connectedSeq[clientID]
+		if fallbackID == "" || seq > fallbackSeq {
+			fallbackID = clientID
+			fallbackSeq = seq
+		}
 	}
-	return leader.clientID
+	return fallbackID
 }
 
-// PresenceTracker maintains ephemeral per-(user, workspace, client) heartbeats
-// and emits PresenceNotification updates through SyncBroadcaster whenever a
-// workspace's active client changes.
+// PresenceTracker maintains ephemeral user-wide per-client heartbeats and
+// emits PresenceNotification updates through SyncBroadcaster whenever a user's
+// active client changes.
 type PresenceTracker struct {
 	mu          sync.Mutex
 	users       map[string]*userPresence
@@ -124,45 +132,48 @@ func (p *PresenceTracker) maybeDeleteUserLocked(owner userid.UserID) {
 	}
 }
 
-// Heartbeat records a presence event for (owner, workspaceID, clientID),
-// returning the new active client ID and whether the active client changed.
-func (p *PresenceTracker) Heartbeat(owner userid.UserID, workspaceID, clientID string) (active string, changed bool) {
-	if owner.IsZero() || workspaceID == "" || clientID == "" {
+func (p *PresenceTracker) reconcileLeaderLocked(u *userPresence, now time.Time) (active string, changed bool, note syncbus.PresenceNotification) {
+	active = u.activeLocked()
+	if active == u.lastActive {
+		return active, false, syncbus.PresenceNotification{}
+	}
+	u.lastActive = active
+	u.nextSeq++
+	return active, true, syncbus.PresenceNotification{
+		ActiveClientID:     active,
+		Seq:                u.nextSeq,
+		UpdatedAtUnixMilli: now.UnixMilli(),
+	}
+}
+
+// Heartbeat records a presence claim for (owner, clientID), returning the new
+// active client ID and whether the active client changed.
+func (p *PresenceTracker) Heartbeat(owner userid.UserID, clientID string) (active string, changed bool) {
+	if owner.IsZero() || clientID == "" {
 		return "", false
 	}
 	now := p.now()
 	p.mu.Lock()
 	u := p.getOrCreateLocked(owner)
-	row, ok := u.rows[workspaceID]
-	if !ok {
-		row = make(map[string]*presenceEntry)
-		u.rows[workspaceID] = row
+	u.nextSeq++
+	u.entries[clientID] = &presenceEntry{
+		clientID:   clientID,
+		seq:        u.nextSeq,
+		receivedAt: now,
 	}
-	row[clientID] = &presenceEntry{clientID: clientID, receivedAt: now}
-	active = u.activeLocked(workspaceID)
-	if active != u.lastActive[workspaceID] {
-		if active == "" {
-			delete(u.lastActive, workspaceID)
-		} else {
-			u.lastActive[workspaceID] = active
-		}
-		changed = true
-	}
+	var note syncbus.PresenceNotification
+	active, changed, note = p.reconcileLeaderLocked(u, now)
 	p.mu.Unlock()
 
 	if changed && p.broadcaster != nil {
-		p.broadcaster.PublishPresence(owner, syncbus.PresenceNotification{
-			WorkspaceID:        workspaceID,
-			ActiveClientID:     active,
-			UpdatedAtUnixMilli: now.UnixMilli(),
-		})
+		p.broadcaster.PublishPresence(owner, note)
 	}
 	return active, changed
 }
 
-// Active returns the currently active client for (owner, workspaceID).
-func (p *PresenceTracker) Active(owner userid.UserID, workspaceID string) string {
-	if owner.IsZero() || workspaceID == "" {
+// Active returns the currently active client for owner, or "" when none.
+func (p *PresenceTracker) Active(owner userid.UserID) string {
+	if owner.IsZero() {
 		return ""
 	}
 	p.mu.Lock()
@@ -171,58 +182,58 @@ func (p *PresenceTracker) Active(owner userid.UserID, workspaceID string) string
 	if u == nil {
 		return ""
 	}
-	return u.activeLocked(workspaceID)
+	return u.activeLocked()
 }
 
-// ActiveForWorkspaces returns the current active client ID for each requested
-// workspace that has a non-empty leader.
-func (p *PresenceTracker) ActiveForWorkspaces(owner userid.UserID, workspaceIDs []string) map[string]string {
-	if owner.IsZero() || len(workspaceIDs) == 0 {
-		return nil
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	u := p.users[owner.String()]
-	if u == nil {
-		return nil
-	}
-	var out map[string]string
-	for _, wsID := range workspaceIDs {
-		if active := u.activeLocked(wsID); active != "" {
-			if out == nil {
-				out = make(map[string]string)
-			}
-			out[wsID] = active
-		}
-	}
-	return out
-}
-
-// OnConnect increments the live subscription count for (owner, clientID) and
-// cancels any pending deferred-clear timer.
+// OnConnect increments the live subscription count for (owner, clientID),
+// cancels any pending deferred-clear timer, and elects clientID immediately
+// when the user has no current leader.
 func (p *PresenceTracker) OnConnect(owner userid.UserID, clientID string) {
 	if owner.IsZero() || clientID == "" {
 		return
 	}
+	now := p.now()
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed {
+		p.mu.Unlock()
 		return
 	}
 	u := p.getOrCreateLocked(owner)
 	u.connCounts[clientID]++
+	u.nextSeq++
+	u.connectedSeq[clientID] = u.nextSeq
 	if t, ok := u.clearTimers[clientID]; ok {
 		t.Stop()
 		delete(u.clearTimers, clientID)
 	}
+	// Auto-elect the first connected client when no claimed entry exists yet,
+	// so a newly opened tab leads immediately without stealing from an already
+	// active client when a background tab connects later.
+	if len(u.entries) == 0 {
+		u.nextSeq++
+		u.entries[clientID] = &presenceEntry{
+			clientID:   clientID,
+			seq:        u.nextSeq,
+			receivedAt: now,
+		}
+	}
+	_, changed, note := p.reconcileLeaderLocked(u, now)
+	p.mu.Unlock()
+
+	if changed && p.broadcaster != nil {
+		p.broadcaster.PublishPresence(owner, note)
+	}
 }
 
 // OnDisconnect decrements the live subscription count for (owner, clientID).
-// When the count reaches zero, a deferred clear runs after clearGrace.
-func (p *PresenceTracker) OnDisconnect(owner userid.UserID, clientID string) {
+// When the count reaches zero, immediate=true (a clean WebSocket close, such
+// as closing or reloading a tab) evicts clientID right away; otherwise a
+// deferred clear runs after clearGrace.
+func (p *PresenceTracker) OnDisconnect(owner userid.UserID, clientID string, immediate bool) {
 	if owner.IsZero() || clientID == "" {
 		return
 	}
+	now := p.now()
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -239,16 +250,20 @@ func (p *PresenceTracker) OnDisconnect(owner userid.UserID, clientID string) {
 		return
 	}
 	delete(u.connCounts, clientID)
+	delete(u.connectedSeq, clientID)
 	if t, ok := u.clearTimers[clientID]; ok {
 		t.Stop()
 	}
-	if p.clearGrace <= 0 {
+	if immediate || p.clearGrace <= 0 {
 		delete(u.clearTimers, clientID)
-		changes := p.removeClientLocked(u, clientID)
+		delete(u.clearGen, clientID)
+		delete(u.entries, clientID)
+		_, changed, note := p.reconcileLeaderLocked(u, now)
 		p.maybeDeleteUserLocked(owner)
-		nowMS := p.now().UnixMilli()
 		p.mu.Unlock()
-		p.publishChanges(owner, changes, nowMS)
+		if changed && p.broadcaster != nil {
+			p.broadcaster.PublishPresence(owner, note)
+		}
 		return
 	}
 	u.clearGen[clientID]++
@@ -260,6 +275,7 @@ func (p *PresenceTracker) OnDisconnect(owner userid.UserID, clientID string) {
 }
 
 func (p *PresenceTracker) processClear(owner userid.UserID, clientID string, expectedGen uint64) {
+	now := p.now()
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -280,82 +296,36 @@ func (p *PresenceTracker) processClear(owner userid.UserID, clientID string, exp
 		p.mu.Unlock()
 		return
 	}
-	changes := p.removeClientLocked(u, clientID)
+	delete(u.entries, clientID)
+	_, changed, note := p.reconcileLeaderLocked(u, now)
 	p.maybeDeleteUserLocked(owner)
-	nowMS := p.now().UnixMilli()
 	p.mu.Unlock()
 
-	p.publishChanges(owner, changes, nowMS)
-}
-
-func (p *PresenceTracker) removeClientLocked(u *userPresence, clientID string) map[string]string {
-	var changes map[string]string
-	for wsID, row := range u.rows {
-		if _, ok := row[clientID]; !ok {
-			continue
-		}
-		delete(row, clientID)
-		if len(row) == 0 {
-			delete(u.rows, wsID)
-		}
-		active := u.activeLocked(wsID)
-		if active != u.lastActive[wsID] {
-			if active == "" {
-				delete(u.lastActive, wsID)
-			} else {
-				u.lastActive[wsID] = active
-			}
-			if changes == nil {
-				changes = make(map[string]string)
-			}
-			changes[wsID] = active
-		}
+	if changed && p.broadcaster != nil {
+		p.broadcaster.PublishPresence(owner, note)
 	}
-	return changes
 }
 
 // SweepInactive drops presence entries older than cutoff for clients without
 // an active WebSocket subscription and publishes any resulting leader changes.
 // Connected subscribers keep their presence for the lifetime of the stream.
 func (p *PresenceTracker) SweepInactive(cutoff time.Time) {
-	type userChanges struct {
-		owner   userid.UserID
-		changes map[string]string
+	type userChange struct {
+		owner userid.UserID
+		note  syncbus.PresenceNotification
 	}
-	var all []userChanges
-	nowMS := p.now().UnixMilli()
+	var all []userChange
+	now := p.now()
 
 	p.mu.Lock()
 	for key, u := range p.users {
-		var changes map[string]string
-		for wsID, row := range u.rows {
-			for clientID, entry := range row {
-				if u.connCounts[clientID] == 0 && entry.receivedAt.Before(cutoff) {
-					delete(row, clientID)
-				}
+		for clientID, entry := range u.entries {
+			if u.connCounts[clientID] == 0 && entry.receivedAt.Before(cutoff) {
+				delete(u.entries, clientID)
 			}
-			if len(row) == 0 {
-				delete(u.rows, wsID)
-			}
-			active := u.activeLocked(wsID)
-			if active == u.lastActive[wsID] {
-				if active == "" {
-					delete(u.lastActive, wsID)
-				}
-				continue
-			}
-			if active == "" {
-				delete(u.lastActive, wsID)
-			} else {
-				u.lastActive[wsID] = active
-			}
-			if changes == nil {
-				changes = make(map[string]string)
-			}
-			changes[wsID] = active
 		}
-		if len(changes) > 0 {
-			all = append(all, userChanges{owner: u.owner, changes: changes})
+		if _, changed, note := p.reconcileLeaderLocked(u, now); changed {
+			all = append(all, userChange{owner: u.owner, note: note})
 		}
 		if u.empty() {
 			delete(p.users, key)
@@ -363,21 +333,11 @@ func (p *PresenceTracker) SweepInactive(cutoff time.Time) {
 	}
 	p.mu.Unlock()
 
-	for _, uc := range all {
-		p.publishChanges(uc.owner, uc.changes, nowMS)
-	}
-}
-
-func (p *PresenceTracker) publishChanges(owner userid.UserID, changes map[string]string, nowMS int64) {
-	if p.broadcaster == nil || len(changes) == 0 {
+	if p.broadcaster == nil {
 		return
 	}
-	for wsID, active := range changes {
-		p.broadcaster.PublishPresence(owner, syncbus.PresenceNotification{
-			WorkspaceID:        wsID,
-			ActiveClientID:     active,
-			UpdatedAtUnixMilli: nowMS,
-		})
+	for _, uc := range all {
+		p.broadcaster.PublishPresence(uc.owner, uc.note)
 	}
 }
 

@@ -7,7 +7,6 @@ package syncbus
 
 import (
 	"context"
-	"maps"
 
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -34,34 +33,41 @@ const (
 	AccountDomainAdminSettings
 )
 
-// PresenceNotification carries the latest workspace active-client presence state.
+// PresenceNotification carries the latest user-wide active-client presence state.
 type PresenceNotification struct {
-	WorkspaceID        string
 	ActiveClientID     string
+	Seq                uint64
 	UpdatedAtUnixMilli int64
+}
+
+func presenceNewer(next, cur PresenceNotification) bool {
+	if next.Seq > 0 || cur.Seq > 0 {
+		return next.Seq >= cur.Seq
+	}
+	return next.UpdatedAtUnixMilli >= cur.UpdatedAtUnixMilli
 }
 
 // Notification is a strictly serializable post-commit wakeup signal delivered
 // to `/ws/userevents` subscribers.
 type Notification struct {
-	Rev             uint64
-	Domains         DomainMask
-	AccountDomains  AccountDomainMask
-	PresenceUpdates map[string]PresenceNotification
+	Rev            uint64
+	Domains        DomainMask
+	AccountDomains AccountDomainMask
+	Presence       *PresenceNotification
 }
 
 // Clone returns a deep copy safe to hand across goroutine boundaries.
 func (n Notification) Clone() Notification {
 	out := n
-	if len(n.PresenceUpdates) > 0 {
-		out.PresenceUpdates = make(map[string]PresenceNotification, len(n.PresenceUpdates))
-		maps.Copy(out.PresenceUpdates, n.PresenceUpdates)
+	if n.Presence != nil {
+		p := *n.Presence
+		out.Presence = &p
 	}
 	return out
 }
 
 // Merge folds other into n in place, keeping the maximum rev, unioned domains,
-// and latest presence per workspace.
+// and latest user-wide presence update.
 func (n *Notification) Merge(other Notification) {
 	if other.Rev > n.Rev {
 		n.Rev = other.Rev
@@ -69,15 +75,10 @@ func (n *Notification) Merge(other Notification) {
 	n.Domains |= other.Domains
 	n.AccountDomains |= other.AccountDomains
 
-	if len(other.PresenceUpdates) > 0 {
-		if n.PresenceUpdates == nil {
-			n.PresenceUpdates = make(map[string]PresenceNotification, len(other.PresenceUpdates))
-		}
-		for wsID, upd := range other.PresenceUpdates {
-			existing, ok := n.PresenceUpdates[wsID]
-			if !ok || upd.UpdatedAtUnixMilli >= existing.UpdatedAtUnixMilli {
-				n.PresenceUpdates[wsID] = upd
-			}
+	if other.Presence != nil {
+		if n.Presence == nil || presenceNewer(*other.Presence, *n.Presence) {
+			p := *other.Presence
+			n.Presence = &p
 		}
 	}
 }

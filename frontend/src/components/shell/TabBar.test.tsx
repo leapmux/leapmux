@@ -255,7 +255,6 @@ const defaultProps = {
   newTab: {
     showAddButton: true,
     onNewAgent: noop,
-    onNewTerminal: noop,
   },
 }
 
@@ -323,9 +322,8 @@ describe('tabBar archived prop', () => {
   })
 
   // The Agents and Terminals sections come from the shared NewTabMenuItems
-  // block, which the branch context menu renders too. What is TabBar's own is
-  // the routing: a glyph in the menu opens on the CURRENT tab context, and it
-  // records the MRU that orders the strip's own two buttons.
+  // block, which the branch context menu renders too. A provider glyph in the
+  // more-menu opens an agent on the current tab context.
   it('opens the clicked provider from the more-menu on the current context', async () => {
     const onNewAgent = vi.fn()
     render(() => (
@@ -348,7 +346,10 @@ describe('tabBar archived prop', () => {
     expect(onNewAgent).toHaveBeenCalledWith(AgentProvider.CODEX)
   })
 
-  it('gives both available and loading quick providers their action names', () => {
+  it('renders draft buttons for agent, terminal, and browser plus the more-menu dropdown', () => {
+    const onNewAgentAdvanced = vi.fn()
+    const onNewTerminalAdvanced = vi.fn()
+    const onNewBrowser = vi.fn()
     render(() => (
       <PreferencesProvider>
         <TabBar
@@ -356,13 +357,112 @@ describe('tabBar archived prop', () => {
           newTab={{
             ...defaultProps.newTab,
             availableProviders: [AgentProvider.CLAUDE_CODE, AgentProvider.CODEX],
+            onNewAgentAdvanced,
+            onNewTerminalAdvanced,
+            onNewBrowser,
+          }}
+        />
+      </PreferencesProvider>
+    ))
+
+    expect(screen.queryByTestId(`new-agent-button-${AgentProvider.CLAUDE_CODE}`)).not.toBeInTheDocument()
+    expect(screen.queryByTestId(`new-agent-button-${AgentProvider.CODEX}`)).not.toBeInTheDocument()
+
+    const agentBtn = screen.getAllByTestId('new-tab-button')[0]!
+    const terminalBtn = screen.getByTestId('new-terminal-button')
+    const browserBtn = screen.getByTestId('new-browser-button')
+
+    fireEvent.click(agentBtn)
+    fireEvent.click(terminalBtn)
+    fireEvent.click(browserBtn)
+
+    expect(onNewAgentAdvanced).toHaveBeenCalledOnce()
+    expect(onNewTerminalAdvanced).toHaveBeenCalledOnce()
+    expect(onNewBrowser).toHaveBeenCalledOnce()
+  })
+
+  it('disables the browser draft button with the unavailable reason while preserving its accessible name', () => {
+    const onNewBrowser = vi.fn()
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          newTab={{
+            ...defaultProps.newTab,
+            onNewBrowser,
+            browserInfo: {
+              browserAvailable: false,
+              browserEnabled: true,
+              browserReason: 'Chrome for Testing needs libnss3.so.',
+            },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+
+    const browserBtn = screen.getByTestId('new-browser-button')
+    expect(browserBtn).toBeDisabled()
+    expect(browserBtn).toHaveAccessibleName('New browser')
+    expect(document.getElementById(browserBtn.getAttribute('aria-describedby')!)?.textContent).toBe('Chrome for Testing needs libnss3.so.')
+    fireEvent.click(browserBtn)
+    expect(onNewBrowser).not.toHaveBeenCalled()
+  })
+
+  it('uses the default disabled reason on the browser draft button when browser tabs are turned off', () => {
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          newTab={{
+            ...defaultProps.newTab,
+            browserInfo: {
+              browserAvailable: true,
+              browserEnabled: false,
+              browserReason: '',
+            },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+
+    const browserBtn = screen.getByTestId('new-browser-button')
+    expect(browserBtn).toBeDisabled()
+    expect(browserBtn).toHaveAccessibleName('New browser')
+    expect(document.getElementById(browserBtn.getAttribute('aria-describedby')!)?.textContent)
+      .toContain('--browser-enabled=false')
+  })
+
+  it('disables all more-menu triggers while a menu quick-launch agent or shell is loading', () => {
+    const first = render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          newTab={{
+            ...defaultProps.newTab,
             newAgentLoadingProvider: AgentProvider.CLAUDE_CODE,
           }}
         />
       </PreferencesProvider>
     ))
-    expect(screen.getByTestId(`new-agent-button-${AgentProvider.CLAUDE_CODE}`)).toHaveAccessibleName('New Claude Code agent')
-    expect(screen.getByTestId(`new-agent-button-${AgentProvider.CODEX}`)).toHaveAccessibleName('New Codex agent')
+    expect(screen.getByTestId('tab-more-menu')).toBeDisabled()
+    expect(screen.getByTestId('collapsed-new-tab-button')).toBeDisabled()
+    expect(screen.getByTestId('collapsed-overflow-button')).toBeDisabled()
+    first.unmount()
+
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          newTab={{
+            ...defaultProps.newTab,
+            newShellLoading: true,
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    expect(screen.getByTestId('tab-more-menu')).toBeDisabled()
+    expect(screen.getByTestId('collapsed-new-tab-button')).toBeDisabled()
+    expect(screen.getByTestId('collapsed-overflow-button')).toBeDisabled()
   })
 
   it('lists the worker\'s shells in the more-menu and opens the clicked one', async () => {
@@ -457,8 +557,10 @@ describe('tabBar archived prop', () => {
         />
       </PreferencesProvider>
     ))
-    expect(screen.queryByTestId('new-agent-button')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('new-tab-button')).not.toBeInTheDocument()
     expect(screen.queryByTestId('new-terminal-button')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('new-browser-button')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('tab-more-menu')).not.toBeInTheDocument()
   })
 
   it('scrolls the tab list horizontally on vertical wheel input when overflowing', () => {

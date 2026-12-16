@@ -75,7 +75,7 @@ func (e layoutWatchEvent) TextLine() string {
 		}
 		return fmt.Sprintf("delta rev=%d (%s)", ev.Delta.GetRev(), strings.Join(domains, ", "))
 	case *leapmuxv1.WatchUserEvent_Presence:
-		return fmt.Sprintf("presence workspace=%s client=%s", cli.ShortID(ev.Presence.GetWorkspaceId()), cli.ShortID(ev.Presence.GetActiveClientId()))
+		return fmt.Sprintf("presence client=%s", cli.ShortID(ev.Presence.GetActiveClientId()))
 	case *leapmuxv1.WatchUserEvent_AccountStateChanged:
 		return fmt.Sprintf("account_state_changed domain=%s", enumToken(ev.AccountStateChanged.GetDomain()))
 	case *leapmuxv1.WatchUserEvent_LayoutEvents:
@@ -120,7 +120,6 @@ func eventToJSON(evt *leapmuxv1.WatchUserEvent) map[string]any {
 	case *leapmuxv1.WatchUserEvent_Presence:
 		return map[string]any{
 			"kind":             "presence",
-			"workspace_id":     e.Presence.GetWorkspaceId(),
 			"active_client_id": e.Presence.GetActiveClientId(),
 		}
 	case *leapmuxv1.WatchUserEvent_AccountStateChanged:

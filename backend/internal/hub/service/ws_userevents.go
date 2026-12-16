@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -213,29 +213,31 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Subscribe to SyncBroadcaster BEFORE upgrading/snapshotting so mutations
-	// committing between snapshot reads and live streaming are never missed.
+	conn, ok := openUserEventsConn(w, r, h, userID, user)
+	if !ok {
+		return
+	}
+	defer conn.close()
+
+	presenceID := presenceClientID(user, req.clientID)
+	if h.layoutEngine != nil && h.layoutEngine.Presence() != nil {
+		h.layoutEngine.Presence().OnConnect(user.ID, presenceID)
+		conn.addCloseHook(func() {
+			h.layoutEngine.Presence().OnDisconnect(user.ID, presenceID, conn.cleanClose.Load())
+		})
+	}
+
+	// Subscribe to SyncBroadcaster BEFORE snapshotting so mutations committing
+	// between snapshot reads and live streaming are never missed, and AFTER
+	// Presence.OnConnect so this connection receives its initial leader inside
+	// UserSyncBootstrap without a duplicate PresenceUpdate echo.
 	var syncCh <-chan syncbus.Notification
 	releaseSync := func() {}
 	if h.broadcaster != nil {
 		syncCh, releaseSync = h.broadcaster.Subscribe(r.Context(), user.ID, user.IsAdmin)
 		defer releaseSync()
 	}
-
-	conn, ok := openUserEventsConn(w, r, h, userID, user)
-	if !ok {
-		return
-	}
-	defer conn.close()
 	conn.addCloseHook(releaseSync)
-
-	presenceID := presenceClientID(user)
-	if h.layoutEngine != nil && h.layoutEngine.Presence() != nil {
-		h.layoutEngine.Presence().OnConnect(user.ID, presenceID)
-		conn.addCloseHook(func() {
-			h.layoutEngine.Presence().OnDisconnect(user.ID, presenceID)
-		})
-	}
 
 	var evictOnce sync.Once
 	queue := newSubscriberQueue(h.queuePool, func(err error) bool {
@@ -322,42 +324,6 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.clampRev(bootstrapProto.GetBootstrap().GetRev())
 
-	// Seed initial workspace active-client presence immediately after bootstrap
-	// so newly connected subscribers learn current leaders without waiting for
-	// another client's next heartbeat transition.
-	if h.layoutEngine != nil {
-		if layoutSnap := bootstrapProto.GetBootstrap().GetLayout(); layoutSnap != nil && len(layoutSnap.GetWorkspaces()) > 0 {
-			wsIDs := make([]string, 0, len(layoutSnap.GetWorkspaces()))
-			for _, ws := range layoutSnap.GetWorkspaces() {
-				wsIDs = append(wsIDs, ws.GetWorkspaceId())
-			}
-			activeByWS := h.layoutEngine.Presence().ActiveForWorkspaces(user.ID, wsIDs)
-			if len(activeByWS) > 0 {
-				activeWSIDs := make([]string, 0, len(activeByWS))
-				for wsID := range activeByWS {
-					activeWSIDs = append(activeWSIDs, wsID)
-				}
-				slices.Sort(activeWSIDs)
-				nowTS := timestamppb.Now()
-				for _, wsID := range activeWSIDs {
-					presEvt := newMarshaledUserEvent(&leapmuxv1.WatchUserEvent{
-						Event: &leapmuxv1.WatchUserEvent_Presence{
-							Presence: &leapmuxv1.PresenceUpdate{
-								WorkspaceId:    wsID,
-								ActiveClientId: activeByWS[wsID],
-								UpdatedAt:      nowTS,
-							},
-						},
-					})
-					if err := conn.writeFramed(presEvt); err != nil {
-						slog.Debug("userevents: write initial presence failed", "user_id", user.ID, "error", err)
-						return
-					}
-				}
-			}
-		}
-	}
-
 	conn.startKeepalive(h, userID)
 
 	var layoutJournalWake chan struct{}
@@ -404,6 +370,7 @@ type userEventsConn struct {
 	wg         sync.WaitGroup
 	closeHooks []func()
 	closeOnce  sync.Once
+	cleanClose atomic.Bool
 }
 
 func (c *userEventsConn) clampRev(rev uint64) uint64 {
@@ -452,7 +419,13 @@ func (c *userEventsConn) startKeepalive(h *UserEventsHandler, userID string) {
 	h.keepalive.StartDrainingReads(c.readCtx, wskeepalive.Probe{
 		Conn:   c.ws,
 		Cancel: c.cancel,
-		Attrs:  userSubject(userID).logAttrs(endpointUserEvents),
+		OnReadError: func(err error) {
+			status := websocket.CloseStatus(err)
+			if status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
+				c.cleanClose.Store(true)
+			}
+		},
+		Attrs: userSubject(userID).logAttrs(endpointUserEvents),
 	})
 }
 
@@ -780,6 +753,9 @@ func (h *UserEventsHandler) buildSyncBootstrap(ctx context.Context, user *auth.U
 				Rev:                rev,
 				AckedClientSeqs:    acked,
 			}
+			if h.layoutEngine != nil && h.layoutEngine.Presence() != nil && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) {
+				b.ActiveClientId = h.layoutEngine.Presence().Active(user.ID)
+			}
 			if user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) {
 				wsDelta, allowedWorkspaces, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
 				if err != nil {
@@ -987,28 +963,16 @@ func (h *UserEventsHandler) handleSyncNotification(
 		}
 	}
 
-	if len(note.PresenceUpdates) > 0 && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) {
-		wsIDs := make([]string, 0, len(note.PresenceUpdates))
-		for wsID := range note.PresenceUpdates {
-			if len(req.requested) > 0 && !req.requested[wsID] {
-				continue
-			}
-			wsIDs = append(wsIDs, wsID)
-		}
-		slices.Sort(wsIDs)
-		for _, wsID := range wsIDs {
-			upd := note.PresenceUpdates[wsID]
-			if err := h.enqueueUserEvent(conn, user, queue, &leapmuxv1.WatchUserEvent{
-				Event: &leapmuxv1.WatchUserEvent_Presence{
-					Presence: &leapmuxv1.PresenceUpdate{
-						WorkspaceId:    upd.WorkspaceID,
-						ActiveClientId: upd.ActiveClientID,
-						UpdatedAt:      timestamppb.New(time.UnixMilli(upd.UpdatedAtUnixMilli)),
-					},
+	if note.Presence != nil && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) {
+		if err := h.enqueueUserEvent(conn, user, queue, &leapmuxv1.WatchUserEvent{
+			Event: &leapmuxv1.WatchUserEvent_Presence{
+				Presence: &leapmuxv1.PresenceUpdate{
+					ActiveClientId: note.Presence.ActiveClientID,
+					UpdatedAt:      timestamppb.New(time.UnixMilli(note.Presence.UpdatedAtUnixMilli)),
 				},
-			}); err != nil {
-				return err
-			}
+			},
+		}); err != nil {
+			return err
 		}
 	}
 

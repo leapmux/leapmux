@@ -19,13 +19,13 @@ function frame(event: MessageInitShape<typeof WatchUserEventSchema>): Buffer {
 const BOOTSTRAP = {
   event: {
     case: 'bootstrap',
-    value: { subscriberClientId: 'session:a' },
+    value: { subscriberClientId: 'session:a:tab-1', activeClientId: 'session:a:tab-1' },
   },
 } as const
 const BOOTSTRAP_B = {
   event: {
     case: 'bootstrap',
-    value: { subscriberClientId: 'session:b' },
+    value: { subscriberClientId: 'session:b:tab-2', activeClientId: 'session:a:tab-1' },
   },
 } as const
 const WORKERS_CHANGED = {
@@ -35,11 +35,11 @@ const WORKERS_CHANGED = {
   },
 } as const
 
-function presence(workspaceId: string, activeClientId: string) {
+function presence(activeClientId: string) {
   return {
     event: {
       case: 'presence',
-      value: { workspaceId, activeClientId },
+      value: { activeClientId },
     },
   } as const
 }
@@ -47,7 +47,7 @@ function presence(workspaceId: string, activeClientId: string) {
 function emptyState(): UserEventsState {
   return {
     subscriberClientId: '',
-    activeClients: new Map(),
+    activeClientId: '',
     workersChanged: 0,
   }
 }
@@ -60,9 +60,9 @@ afterEach(() => {
 
 describe('decodeUserEventsFrame', () => {
   it('decodes one framed event', () => {
-    expect(decodeUserEventsFrame(frame(presence('ws-1', 'session:a')))?.event).toEqual({
+    expect(decodeUserEventsFrame(frame(presence('session:a:tab-1')))?.event).toEqual({
       case: 'presence',
-      value: expect.objectContaining({ workspaceId: 'ws-1', activeClientId: 'session:a' }),
+      value: expect.objectContaining({ activeClientId: 'session:a:tab-1' }),
     })
   })
 
@@ -95,36 +95,34 @@ describe('decodeUserEventsFrame', () => {
 })
 
 describe('applyUserEvent', () => {
-  it('takes the identity from the bootstrap frame', () => {
+  it('takes the identity and initial active client from the bootstrap frame', () => {
     const state = emptyState()
     applyUserEvent(state, create(WatchUserEventSchema, BOOTSTRAP))
-    expect(state.subscriberClientId).toBe('session:a')
+    expect(state.subscriberClientId).toBe('session:a:tab-1')
+    expect(state.activeClientId).toBe('session:a:tab-1')
     applyUserEvent(state, create(WatchUserEventSchema, BOOTSTRAP_B))
-    expect(state.subscriberClientId).toBe('session:b')
+    expect(state.subscriberClientId).toBe('session:b:tab-2')
+    expect(state.activeClientId).toBe('session:a:tab-1')
   })
 
-  it('keeps the identity when a bootstrap frame names none', () => {
+  it('keeps the identity when a bootstrap frame omits one', () => {
     const state = emptyState()
     applyUserEvent(state, create(WatchUserEventSchema, BOOTSTRAP))
     applyUserEvent(state, create(WatchUserEventSchema, {
       event: { case: 'bootstrap', value: {} },
     }))
-    expect(state.subscriberClientId).toBe('session:a')
+    expect(state.subscriberClientId).toBe('session:a:tab-1')
+    expect(state.activeClientId).toBe('')
   })
 
-  it('keeps the newest active client of each workspace, and forgets a workspace that no client leads', () => {
+  it('keeps the newest user-wide active client and clears it when empty', () => {
     const state = emptyState()
-    applyUserEvent(state, create(WatchUserEventSchema, presence('ws-1', 'session:a')))
-    applyUserEvent(state, create(WatchUserEventSchema, presence('ws-2', 'session:b')))
-    applyUserEvent(state, create(WatchUserEventSchema, presence('ws-1', 'session:b')))
-    expect(state.activeClients).toEqual(new Map([
-      ['ws-1', 'session:b'],
-      ['ws-2', 'session:b'],
-    ]))
-    applyUserEvent(state, create(WatchUserEventSchema, presence('ws-1', '')))
-    expect(state.activeClients).toEqual(new Map([
-      ['ws-2', 'session:b'],
-    ]))
+    applyUserEvent(state, create(WatchUserEventSchema, presence('session:a:tab-1')))
+    expect(state.activeClientId).toBe('session:a:tab-1')
+    applyUserEvent(state, create(WatchUserEventSchema, presence('session:b:tab-2')))
+    expect(state.activeClientId).toBe('session:b:tab-2')
+    applyUserEvent(state, create(WatchUserEventSchema, presence('')))
+    expect(state.activeClientId).toBe('')
   })
 
   it('counts each workers delta event', () => {
@@ -132,7 +130,7 @@ describe('applyUserEvent', () => {
     applyUserEvent(state, create(WatchUserEventSchema, WORKERS_CHANGED))
     applyUserEvent(state, create(WatchUserEventSchema, WORKERS_CHANGED))
     expect(state.workersChanged).toBe(2)
-    expect(state.activeClients).toEqual(new Map())
+    expect(state.activeClientId).toBe('')
   })
 
   it('ignores the other events', () => {
@@ -187,11 +185,10 @@ describe('watchUserEvents', () => {
     const events = openSocket(WS_USER_EVENTS_ROUTE)
     events(frame(BOOTSTRAP))
     events('a text frame')
-    events(frame(presence('ws-1', 'session:a')))
+    events(frame(presence('session:b:tab-2')))
     events(frame(WORKERS_CHANGED))
-    expect(watch.subscriberClientId()).toBe('session:a')
-    expect(watch.activeClient('ws-1')).toBe('session:a')
-    expect(watch.activeClient('ws-2')).toBe('')
+    expect(watch.subscriberClientId()).toBe('session:a:tab-1')
+    expect(watch.activeClient()).toBe('session:b:tab-2')
     expect(watch.workersChangedCount()).toBe(1)
   })
 
@@ -200,16 +197,16 @@ describe('watchUserEvents', () => {
     const watch = watchUserEvents(page)
     const events = openSocket(WS_USER_EVENTS_ROUTE)
     events(frame(BOOTSTRAP))
-    events(frame(presence('ws-1', 'session:a')))
+    events(frame(presence('session:a:tab-1')))
     events(frame(WORKERS_CHANGED))
     const childFrame = {}
     requestDocument(childFrame)
     emitter.emit('framenavigated', childFrame)
-    expect(watch.activeClient('ws-1'), 'a child frame keeps the state').toBe('session:a')
+    expect(watch.activeClient(), 'a child frame keeps the state').toBe('session:a:tab-1')
     requestDocument(mainFrame)
     emitter.emit('framenavigated', mainFrame)
     expect(watch.subscriberClientId()).toBe('')
-    expect(watch.activeClient('ws-1')).toBe('')
+    expect(watch.activeClient()).toBe('')
     expect(watch.workersChangedCount()).toBe(0)
   })
 
@@ -220,21 +217,21 @@ describe('watchUserEvents', () => {
     const watch = watchUserEvents(page)
     const events = openSocket(WS_USER_EVENTS_ROUTE)
     events(frame(BOOTSTRAP))
-    events(frame(presence('ws-1', 'session:a')))
+    events(frame(presence('session:a:tab-1')))
     emitter.emit('framenavigated', mainFrame)
-    expect(watch.subscriberClientId()).toBe('session:a')
-    expect(watch.activeClient('ws-1')).toBe('session:a')
+    expect(watch.subscriberClientId()).toBe('session:a:tab-1')
+    expect(watch.activeClient()).toBe('session:a:tab-1')
     // A document request of a child frame starts no new state of the main document.
     requestDocument({})
     emitter.emit('framenavigated', mainFrame)
-    expect(watch.activeClient('ws-1')).toBe('session:a')
+    expect(watch.activeClient()).toBe('session:a:tab-1')
   })
 })
 
 describe('waitForActiveClient', () => {
   function watching(active: string): UserEventsWatch {
     return {
-      subscriberClientId: () => 'session:a',
+      subscriberClientId: () => 'session:a:tab-1',
       activeClient: () => active,
       workersChangedCount: () => 0,
     }
@@ -242,28 +239,28 @@ describe('waitForActiveClient', () => {
 
   it('returns once every watch received the update', async () => {
     await expect(waitForActiveClient([
-      watching('session:a'),
-      watching('session:a'),
-    ], 'ws-1', 'session:a')).resolves.toBeUndefined()
+      watching('session:a:tab-1'),
+      watching('session:a:tab-1'),
+    ], 'session:a:tab-1')).resolves.toBeUndefined()
   })
 
-  it('names the client that did not receive the update', async () => {
+  it('reports the client that did not receive the update', async () => {
     endWaitLimit = startWaitLimitForTests(300)
     await expect(waitForActiveClient([
-      watching('session:a'),
+      watching('session:a:tab-1'),
       watching(''),
-    ], 'ws-1', 'session:a')).rejects.toThrow('client 2 received the presence update')
+    ], 'session:a:tab-1')).rejects.toThrow('client 2 received the presence update')
   })
 
   it('refuses an empty client ID before it reads a watch', async () => {
-    const activeClient = vi.fn(() => 'session:a')
+    const activeClient = vi.fn(() => 'session:a:tab-1')
     await expect(waitForActiveClient([
       {
         subscriberClientId: () => '',
         activeClient,
         workersChangedCount: () => 0,
       },
-    ], 'ws-1', '')).rejects.toThrow('needs a client ID')
+    ], '')).rejects.toThrow('needs a client ID')
     expect(activeClient).not.toHaveBeenCalled()
   })
 })
@@ -271,10 +268,10 @@ describe('waitForActiveClient', () => {
 describe('waitForSubscriberClientId', () => {
   it('returns the identity that the hub gave the page', async () => {
     await expect(waitForSubscriberClientId({
-      subscriberClientId: () => 'session:a',
+      subscriberClientId: () => 'session:a:tab-1',
       activeClient: () => '',
       workersChangedCount: () => 0,
-    })).resolves.toBe('session:a')
+    })).resolves.toBe('session:a:tab-1')
   })
 
   it('fails when no first frame arrives', async () => {
@@ -283,6 +280,6 @@ describe('waitForSubscriberClientId', () => {
       subscriberClientId: () => '',
       activeClient: () => '',
       workersChangedCount: () => 0,
-    })).rejects.toThrow('the hub names the identity of the page')
+    })).rejects.toThrow('the hub identifies the page')
   })
 })

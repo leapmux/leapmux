@@ -82,42 +82,105 @@ test.describe('TabBar Improvements', () => {
   })
 
   /**
-   * The bar draws one new-agent button per available provider it tracks. Each
-   * button must open an agent OF THAT provider: a click grows the tab count and
-   * the new tab's info card names the button's own provider. The assertions
-   * moved from the Codex startup spec, which proved them for its button alone.
+   * The tab bar renders draft-tab buttons for Agent, Terminal, and Browser plus
+   * the dropdown menu. Each draft button opens a local draft tab in that mode,
+   * and each provider glyph inside the dropdown menu opens an agent of that
+   * provider.
    */
-  test('the new-agent button of each available provider opens an agent of that provider', async ({ page, authenticatedWorkspace }) => {
+  test('tab bar buttons open agent, terminal, and browser drafts and menu provider glyphs open each provider', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
-    // The bar draws one button per available provider it tracks, after the
-    // worker's provider scan settles. The disabled fallback button carries no
-    // provider suffix, so keep only the ids that name a provider.
-    const readProviders = () => page.locator('[data-testid^="new-agent-button-"]').evaluateAll(
+
+    // Draft-tab buttons on the wide tab bar: Agent, Terminal, Browser.
+    const launcher = page.locator('[data-testid="tab-launcher"]:visible')
+    await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+    await expect(page.getByTestId('draft-tab')).toBeVisible()
+    await expect(launcher.getByRole('radio', { name: 'Agent' })).toHaveAttribute('aria-checked', 'true')
+    await page.getByRole('button', { name: 'Close local draft' }).click()
+    await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+
+    await page.locator('[data-testid="new-terminal-button"]:visible').first().click()
+    await expect(page.getByTestId('draft-tab')).toBeVisible()
+    await expect(launcher.getByRole('radio', { name: 'Terminal' })).toHaveAttribute('aria-checked', 'true')
+    await page.getByRole('button', { name: 'Close local draft' }).click()
+    await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+
+    const browserBtn = page.locator('[data-testid="new-browser-button"]:visible').first()
+    await expect(browserBtn).toBeVisible()
+    if (!await browserBtn.isDisabled()) {
+      await browserBtn.click()
+      await expect(page.getByTestId('draft-tab')).toBeVisible()
+      await expect(launcher.getByRole('radio', { name: 'Browser' })).toHaveAttribute('aria-checked', 'true')
+      await page.getByRole('button', { name: 'Close local draft' }).click()
+      await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+    }
+
+    // Quick-launch provider glyphs live in the dropdown menu.
+    await page.locator('[data-testid="tab-more-menu"]:visible').first().click()
+    const readProviders = () => page.locator('menu[popover]:visible [data-testid^="menu-new-agent-"]').evaluateAll(
       buttons => buttons
         .map(button => button.getAttribute('data-testid') ?? '')
-        .filter(id => /^new-agent-button-\d+$/.test(id))
-        .map(id => Number(id.replace(/^new-agent-button-/, ''))),
+        .filter(id => /^menu-new-agent-\d+$/.test(id))
+        .map(id => Number(id.replace(/^menu-new-agent-/, ''))),
     )
-    await expect.poll(readProviders, 'the tab bar offers at least one new-agent button').not.toHaveLength(0)
+    await expect.poll(readProviders, 'the dropdown menu offers at least one provider button').not.toHaveLength(0)
     const providers = await readProviders()
+    await page.keyboard.press('Escape')
 
-    for (const provider of providers) {
-      expect(provider in AgentProvider, `the button's test id states a known provider: ${provider}`).toBe(true)
-      const button = page.getByTestId(`new-agent-button-${provider}`).filter({ visible: true }).first()
+    // The dropdown lists every provider CLI installed on the host, while the
+    // mock-chromium project only wires mock model servers for Claude Code and
+    // Codex (the two providers previously exposed on the bar). Exercise those
+    // when available, falling back to the first two menu providers.
+    const mockBacked = [AgentProvider.CLAUDE_CODE, AgentProvider.CODEX].filter(p => providers.includes(p))
+    const providersToExercise = mockBacked.length > 0
+      ? mockBacked
+      : providers.slice(0, 2)
 
+    for (const provider of providersToExercise) {
+      expect(provider in AgentProvider, `the menu button's test id states a known provider: ${provider}`).toBe(true)
       const tabsBefore = await page.locator('[data-testid="tab"]:visible').count()
-      await button.click()
+      await page.locator('[data-testid="tab-more-menu"]:visible').first().click()
+      await page.locator(`menu[popover]:visible [data-testid="menu-new-agent-${provider}"]`).click()
       await expectAgentTabCount(page, tabsBefore + 1)
 
-      // The new tab is active, so its info card states the agent the button opened.
-      // The row's last span is its value; the first is the row label. The display
-      // name comes from the same generated contract the picker renders.
       const popover = await openAgentInfoCard(page)
       await expect(popover.locator('[data-testid="info-row-agent-type"] span').last())
         .toContainText(PROVIDER_DISPLAY_NAME[provider as AgentProvider] ?? 'Unknown')
       await page.keyboard.press('Escape')
       await expect(popover).not.toBeVisible()
     }
+  })
+
+  test('narrow tile collapses the three draft buttons into a compact + and dropdown pair', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+
+    // Keep desktop layout (>=768px) while making a 2-way vertical split land
+    // each tile below the 480px `full` threshold.
+    await page.setViewportSize({ width: 1000, height: 720 })
+    await page.locator('[data-testid="split-vertical"]:visible').first().click()
+
+    const narrowTile = page.locator('[data-tile-size="narrow"], [data-tile-size="compact"], [data-tile-size="minimal"]').first()
+    await expect(narrowTile).toBeVisible()
+    await expect(narrowTile.getByTestId('new-terminal-button')).toBeHidden()
+    await expect(narrowTile.getByTestId('new-browser-button')).toBeHidden()
+    await expect(narrowTile.getByTestId('tab-more-menu')).toBeHidden()
+
+    const compactAdd = narrowTile.locator('[data-testid="new-tab-button"]:visible')
+    const compactMore = narrowTile.locator('[data-testid="collapsed-new-tab-button"]:visible')
+    await expect(compactAdd).toBeVisible()
+    await expect(compactMore).toBeVisible()
+
+    // The compact dropdown exposes quick-launch providers and shells.
+    await compactMore.click()
+    await expect(page.locator('menu[popover]:visible [data-testid^="menu-new-agent-"]').first()).toBeVisible()
+    await expect(page.locator('menu[popover]:visible [data-testid="menu-new-terminal-shell"]').first()).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    // Clicking the compact `+` button still opens an Agent draft tab.
+    await compactAdd.click()
+    await expect(narrowTile.getByTestId('draft-tab')).toBeVisible()
+    await expect(
+      narrowTile.locator('[data-testid="tab-launcher"]:visible').getByRole('radio', { name: 'Agent' }),
+    ).toHaveAttribute('aria-checked', 'true')
   })
 
   // AgentInfo carries no worker name. The card reads it from the worker store, which the Worker itself fills through

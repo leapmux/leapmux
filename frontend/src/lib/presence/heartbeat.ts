@@ -1,92 +1,92 @@
 import { createEffect, onCleanup, untrack } from 'solid-js'
 import { layoutClient } from '~/api/clients'
 import { monotonicNow } from '~/lib/monotonicNow'
+import { getTabInstanceId } from '~/lib/sync/clientId'
 
 /**
- * HEARTBEAT_THROTTLE_MS bounds how often input events translate into
- * UpdatePresence RPCs. The hub keeps a client's presence entry alive
- * for the lifetime of the `/ws/userevents` subscription (with a short
- * grace period on disconnect), so the throttle exists purely to avoid
- * flooding the wire while a user is typing — not to satisfy an
- * inactivity window.
+ * Throttle window for input-driven presence claims when `isActiveLeader` is not
+ * supplied, and a shorter burst guard when reclaiming leadership after another
+ * client took over.
  */
 const HEARTBEAT_THROTTLE_MS = 5_000
+const RECLAIM_THROTTLE_MS = 1_000
 
-interface HeartbeatOpts {
+export interface HeartbeatOpts {
   /**
-   * Reactive accessor for the workspace currently in view; "" or null
-   * disables heartbeats. The hub tracks presence per-workspace, so
-   * this MUST be the active workspace.
+   * Whether presence claims are enabled (e.g. `/ws/userevents` is bootstrapped).
+   * Returning false suppresses all outgoing `UpdatePresence` RPCs.
    */
-  workspaceId: () => string | null
+  enabled: () => boolean
   /**
-   * Optional override for sending the UpdatePresence RPC; injected
-   * by tests so they don't need a transport stack.
+   * Whether this client is already the hub-reported active leader. When true,
+   * routine input, focus, and visibility events skip redundant RPCs; when
+   * false, input events reclaim leadership without waiting for the 5s window.
    */
-  sender?: (workspaceId: string) => Promise<void> | void
+  isActiveLeader?: () => boolean
+  /** Per-tab client instance ID. Defaults to `getTabInstanceId()`. */
+  clientId?: () => string
+  /** Optional override for sending the UpdatePresence RPC (tests). */
+  sender?: (clientId: string) => Promise<void> | void
 }
 
 /**
- * Handle returned by `mountPresenceHeartbeat`. Callers invoke
- * `pingNow()` on `/ws/userevents` (re)connect — the hub-side presence
- * broadcast only reaches a client that's already subscribed, so a
- * heartbeat sent before the WS handshake completes never returns its
- * own `PresenceUpdate` event and the client never learns it's active.
- * Stream mount / reconnect is the moment to claim presence.
+ * Handle returned by `mountPresenceHeartbeat`. Callers invoke `pingNow()` on
+ * `/ws/userevents` bootstrap when this client is visible and focused.
  */
 export interface HeartbeatHandle {
-  /**
-   * Force an immediate heartbeat, bypassing the input-throttle. Used
-   * by the WS subscription effect on bootstrap so the hub stamps
-   * `received_at` AFTER this client is subscribed to receive the
-   * resulting broadcast.
-   */
+  /** Force an immediate presence claim, bypassing throttle and leader checks. */
   pingNow: () => void
-  /** Detach listeners. */
+  /** Detach DOM listeners. */
   stop: () => void
 }
 
 /**
- * mountPresenceHeartbeat wires document-level input listeners
- * (keydown / pointerdown / wheel) and a visibility-change listener.
- * Returns a handle exposing `pingNow()` and a `stop()` cleanup.
+ * mountPresenceHeartbeat wires document input listeners (`keydown`,
+ * `pointerdown`, `wheel`), `visibilitychange`, and `window` `focus`.
  *
- * No inactivity keepalive is needed: the hub holds the presence entry
- * for the lifetime of the `/ws/userevents` subscription (plus a short
- * grace window on disconnect), so an idle-but-connected tab remains
- * the active client without sending periodic pings.
- *
- * The reactive plumbing is deliberately Solid-flavored: callers wrap
- * `stop` in `onCleanup` (default behavior when called inside a Solid
- * root). When called outside a Solid root, the caller is responsible
- * for invoking `stop` themselves.
- *
- * `pingNow` should be called whenever a fresh `/ws/userevents`
- * subscription bootstraps (initial connect, reconnect) — heartbeats
- * sent before the subscription is live race the hub's broadcast and
- * the client misses its own `PresenceUpdate`.
+ * No periodic keepalive is needed: the hub holds the client's presence for the
+ * lifetime of its `/ws/userevents` connection (plus a grace window on abnormal
+ * disconnect). While this client already leads, input events send nothing;
+ * when another client has taken over, focus, visibility, or input reclaims
+ * leadership promptly.
  */
 export function mountPresenceHeartbeat(opts: HeartbeatOpts): HeartbeatHandle {
   // undefined = never sent. A numeric zero would throttle the first input
-  // for ~5s after page load because performance.now() starts near 0.
+  // after page load because performance.now() starts near 0.
   let lastSent: number | undefined
 
-  const send = (immediate = false) => {
-    const workspaceId = opts.workspaceId() ?? ''
-    if (!workspaceId)
+  const send = (force = false) => {
+    if (!opts.enabled())
+      return
+    const clientId = (opts.clientId ?? getTabInstanceId)()
+    if (!clientId)
       return
     const now = monotonicNow()
-    if (!immediate && lastSent !== undefined && now - lastSent < HEARTBEAT_THROTTLE_MS)
-      return
+    if (!force) {
+      if (opts.isActiveLeader?.())
+        return
+      const throttleMs = opts.isActiveLeader
+        ? RECLAIM_THROTTLE_MS
+        : HEARTBEAT_THROTTLE_MS
+      if (lastSent !== undefined && now - lastSent < throttleMs)
+        return
+    }
     lastSent = now
     const sender = opts.sender ?? defaultSender
-    void Promise.resolve(sender(workspaceId)).catch(() => {})
+    void Promise.resolve(sender(clientId)).catch(() => {})
+  }
+
+  const reclaimNow = () => {
+    if (opts.isActiveLeader?.())
+      return
+    send(true)
   }
 
   const onInput = () => send(false)
+  const onFocus = () => reclaimNow()
   const onVisibilityChange = () => {
     if (document.visibilityState === 'visible')
-      send(true)
+      reclaimNow()
   }
 
   if (typeof document !== 'undefined') {
@@ -95,12 +95,9 @@ export function mountPresenceHeartbeat(opts: HeartbeatOpts): HeartbeatHandle {
     document.addEventListener('wheel', onInput, { passive: true })
     document.addEventListener('visibilitychange', onVisibilityChange)
   }
-
-  // Module-mount fire is intentionally NOT done here — the hub
-  // broadcasts `PresenceUpdate` to current subscribers, and a
-  // heartbeat sent before `/ws/userevents` is connected never reaches
-  // this client. `pingNow()` is the stream-mount-driven entry point
-  // the caller wires once bootstrap completes.
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', onFocus)
+  }
 
   const stop = () => {
     if (typeof document !== 'undefined') {
@@ -108,6 +105,9 @@ export function mountPresenceHeartbeat(opts: HeartbeatOpts): HeartbeatHandle {
       document.removeEventListener('pointerdown', onInput)
       document.removeEventListener('wheel', onInput)
       document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', onFocus)
     }
   }
 
@@ -129,39 +129,48 @@ export function mountPresenceHeartbeat(opts: HeartbeatOpts): HeartbeatHandle {
 export interface PresenceClaimOpts {
   /** Whether the `/ws/userevents` stream completed its bootstrap. */
   bootstrapped: () => boolean
-  /** The workspace in view, or '' while none is. */
-  workspaceId: () => string
-  /** Send the claim for the workspace in view, as `HeartbeatHandle.pingNow` does. */
+  /** Send the claim for this client, as `HeartbeatHandle.pingNow` does. */
   pingNow: () => void
+  /** Override for visibility check (tests). */
+  isVisible?: () => boolean
+  /** Override for focus check (tests). */
+  isFocused?: () => boolean
+}
+
+function defaultIsVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState === 'visible'
+}
+
+function defaultIsFocused(): boolean {
+  return typeof document === 'undefined' || typeof document.hasFocus !== 'function' || document.hasFocus()
 }
 
 /**
- * Claim presence whenever the `/ws/userevents` stream is bootstrapped and a workspace is in view: on the bootstrap of
- * each stream, and when the workspace in view changes while the stream is live. Run it inside a Solid root.
+ * Claim presence whenever `/ws/userevents` finishes bootstrapping AND this
+ * document is currently visible and focused.
  *
- * A claim on the bootstrap alone is not enough, for two reasons:
- * - `pingNow` sends nothing while no workspace is in view, and a reload restores that workspace from browser storage,
- *   which can finish after the stream bootstraps. The claim was then lost until the next input, so the reloaded tab
- *   did not become the active client.
- * - The pointer event of the click that switches the workspace sends its heartbeat for the workspace that the click
- *   leaves, so the workspace that it opens needs a claim of its own.
+ * Background or unfocused tabs that reconnect after a network blip or laptop
+ * wake must not steal leadership from the client the user is actively using;
+ * when no client leads at all, the Hub's `OnConnect` auto-elects the
+ * connecting client without requiring a client-side claim.
  */
 export function claimPresenceWhenReady(opts: PresenceClaimOpts): void {
-  // The workspace that the current stream claimed, or undefined before its first claim.
-  let claimed: string | undefined
+  let claimedForStream = false
+  const isVisible = opts.isVisible ?? defaultIsVisible
+  const isFocused = opts.isFocused ?? defaultIsFocused
   createEffect(() => {
     if (!opts.bootstrapped()) {
-      claimed = undefined
+      claimedForStream = false
       return
     }
-    const workspaceId = opts.workspaceId()
-    if (workspaceId === '' || workspaceId === claimed)
+    if (claimedForStream)
       return
-    claimed = workspaceId
-    untrack(() => opts.pingNow())
+    claimedForStream = true
+    if (isVisible() && isFocused())
+      untrack(() => opts.pingNow())
   })
 }
 
-async function defaultSender(workspaceId: string): Promise<void> {
-  await layoutClient.updatePresence({ workspaceId })
+async function defaultSender(clientId: string): Promise<void> {
+  await layoutClient.updatePresence({ clientId })
 }

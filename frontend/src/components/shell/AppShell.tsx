@@ -202,10 +202,11 @@ export const AppShell: Component = () => {
   onCleanup(auth.onAccountEnd(sectionStore.reset))
   onCleanup(sectionStore.reset)
 
-  // Per-(workspace_id) active-client tracker fed by PresenceUpdate events off
-  // the `/ws/userevents` WebSocket. Created here because the CRDT runtime feeds
-  // it and `handleAgentSettled` reads it, so only the active client dings.
+  // User-wide active-client tracker fed by PresenceUpdate events off
+  // `/ws/userevents`. `useUserEvents` feeds it and `handleAgentSettled` reads
+  // it so only one client plays the turn-end ding-dong sound.
   const activeClient = createActiveClientStore()
+  onCleanup(auth.onAccountEnd(activeClient.clear))
 
   // Above the CRDT runtime, which calls the worker section and the loaders from
   // its user events. Neither one reads anything that the runtime creates.
@@ -485,7 +486,6 @@ export const AppShell: Component = () => {
   // it only says the wait is over, never that the workspace arrived.
   const [bootstrapTimedOut, setBootstrapTimedOut] = createSignal(false)
   const [newAgentLoadingProvider, setNewAgentLoadingProvider] = createSignal<AgentProvider | null>(null)
-  const [newTerminalLoading, setNewTerminalLoading] = createSignal(false)
   const [newShellLoading, setNewShellLoading] = createSignal(false)
   const settingsLoading = createLoadingSignal(workspaceBootstrapTimeoutMs())
   // Dialog handles owned by AppShell. `lastTabConfirm` is owned by
@@ -593,23 +593,20 @@ export const AppShell: Component = () => {
     settingsPendingAxes: agentId => settingsLoading.pendingAxes(agentId),
   })
 
-  // Mount the input-driven heartbeat for the active workspace. The
-  // returned `pingNow` is wired below to fire whenever the
-  // `/ws/userevents` subscription completes its bootstrap — the hub's
-  // PresenceUpdate broadcast only reaches subscribers, so a
-  // heartbeat sent before the WS is connected never makes it back to
-  // this client and the active-client gate stays empty.
+  // Mount input, focus, and visibility listeners that reclaim user-wide
+  // presence when another client took over. `claimPresenceWhenReady` sends an
+  // initial claim on `/ws/userevents` bootstrap only when this tab is visible
+  // and focused, so background reconnects never steal leadership.
   const heartbeat = mountPresenceHeartbeat({
-    workspaceId: () => workspace.activeWorkspaceId() ?? '',
+    enabled: userEvents.bootstrapped,
+    isActiveLeader: () => {
+      const effective = effectiveClientId()
+      return effective !== '' && activeClient.active() === effective
+    },
   })
 
-  // Claim presence once the stream can receive the resulting broadcast and a
-  // workspace is in view, and again for each new stream and each workspace
-  // switch. `claimPresenceWhenReady` states why the bootstrap alone is not
-  // enough.
   claimPresenceWhenReady({
     bootstrapped: userEvents.bootstrapped,
-    workspaceId: () => workspace.activeWorkspaceId() ?? '',
     pingNow: heartbeat.pingNow,
   })
 
@@ -664,7 +661,7 @@ export const AppShell: Component = () => {
     },
     activeClient,
     effectiveClientId,
-    getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
+    isPresenceConnected: userEvents.bootstrapped,
     ownClientId,
     isAgentClosing: agentId => isAgentClosing(agentId),
     isSubagent: agentId => !canNotifyOnCompletion(agentId),
@@ -1366,7 +1363,7 @@ export const AppShell: Component = () => {
     getCurrentTabContext,
     isWorkerAvailableForLaunch,
     openTerminalDraft,
-    setNewTerminalLoading,
+    setNewTerminalLoading: () => {},
     setNewShellLoading,
     isQuakeTerminal: terminalId => quakeStore.isQuakeTerminal(terminalId),
     isWorkerStreamOnline: workerOnline.isOnline,
@@ -2778,7 +2775,6 @@ export const AppShell: Component = () => {
     },
     newTab: {
       newAgentLoadingProvider,
-      newTerminalLoading,
       newShellLoading,
       openAgentDraft,
       openTerminalDraft,

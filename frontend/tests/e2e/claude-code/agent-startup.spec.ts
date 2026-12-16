@@ -108,13 +108,17 @@ timingTest.describe('agent open timing for Claude Code', () => {
         const logsBefore = srv.logLines.length
         const tabsBefore = await agentTabs(page).count()
 
+        await page.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first().click()
+        const menuProvider = page.locator(`menu[popover]:visible [data-testid="menu-new-agent-${AgentProvider.CLAUDE_CODE}"]`)
+        await expect(menuProvider).toBeVisible()
+
         const clockAnchor = await page.evaluate(() => ({
           perf: performance.now(),
           wall: Date.now(),
         }))
         const tClickMs = clockAnchor.perf
         const clockAnchorWallMs = clockAnchor.wall
-        await page.getByTestId(`new-agent-button-${AgentProvider.CLAUDE_CODE}`).filter({ visible: true }).first().click()
+        await menuProvider.click()
 
         await expectAgentTabCount(page, tabsBefore + 1)
         await expect(composerEditor(page)).toBeVisible()

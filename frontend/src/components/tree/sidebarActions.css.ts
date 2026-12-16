@@ -2,9 +2,9 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { iconSize } from '~/styles/tokens'
 
 /**
- * Container for hover-revealed row action buttons (three-dot context menu,
- * tab close button) that floats over the right edge of the row without taking
- * flex layout width away from the row title.
+ * Container for hover-revealed row action buttons (primary action, three-dot
+ * context menu, tab close button) that floats over the right edge of the row
+ * without taking flex layout width away from the row title.
  */
 export const sidebarActions = style({
   position: 'absolute',
@@ -14,7 +14,30 @@ export const sidebarActions = style({
   display: 'flex',
   alignItems: 'center',
   backgroundColor: 'transparent',
+  pointerEvents: 'none',
 })
+
+/**
+ * Floating action tray on fine pointers that becomes an in-flow right-aligned
+ * slot on coarse pointers so a row's persistent primary action (e.g. `+` on
+ * branch/folder rows) stays visible and tappable while `menuTrigger` hides.
+ */
+export const sidebarActionsCluster = style([
+  sidebarActions,
+  {
+    '@media': {
+      '(pointer: coarse)': {
+        position: 'static',
+        top: 'auto',
+        bottom: 'auto',
+        right: 'auto',
+        marginLeft: 'auto',
+        flexShrink: 0,
+        pointerEvents: 'auto',
+      },
+    },
+  },
+])
 
 /**
  * Sticky variant for horizontally scrolling trees (`DirectoryTree`, where
@@ -53,13 +76,39 @@ export const sidebarActionsSlot = style([
 /** Menu trigger button — hidden until parent hover, keyboard focus, or menu open. */
 export const menuTrigger = style({
   opacity: 0,
+  pointerEvents: 'none',
   transition: 'opacity var(--transition)',
   selectors: {
     '&[aria-expanded="true"]': {
       opacity: 1,
+      pointerEvents: 'auto',
     },
     '&:focus-visible': {
       opacity: 1,
+      pointerEvents: 'auto',
+    },
+  },
+})
+
+/**
+ * Primary row action button (e.g. `+` "New tab here") that reveals alongside
+ * `menuTrigger` on fine pointers and stays visible on coarse pointers where
+ * hover is unavailable and `menuTrigger` is hidden.
+ */
+export const primaryAction = style({
+  'opacity': 0,
+  'pointerEvents': 'none',
+  'transition': 'opacity var(--transition)',
+  'selectors': {
+    '&:focus-visible': {
+      opacity: 1,
+      pointerEvents: 'auto',
+    },
+  },
+  '@media': {
+    '(pointer: coarse)': {
+      opacity: 1,
+      pointerEvents: 'auto',
     },
   },
 })
@@ -139,29 +188,48 @@ globalStyle(`${actionSlot}:has([aria-expanded="true"]) ${actionSlotResting}, ${a
   opacity: 0,
 })
 
-// Cover underlying clipped text when the trigger is shown without a row hover
-// (e.g., menu open after pointer leaves, or keyboard focus on the trigger).
-globalStyle(`${sidebarActions}:has([aria-expanded="true"]), ${sidebarActions}:has(${menuTrigger}:focus-visible)`, {
-  backgroundColor: 'var(--card)',
-})
+// Cover underlying clipped text when any button in the tray is shown without a
+// row hover (e.g., menu open after pointer leaves, or keyboard focus inside).
+globalStyle(
+  `${sidebarActions}:has([aria-expanded="true"]), ${sidebarActions}:has(${menuTrigger}:focus-visible), ${sidebarActions}:has(${primaryAction}:focus-visible)`,
+  {
+    backgroundColor: 'var(--card)',
+    pointerEvents: 'auto',
+  },
+)
 
-globalStyle(`[data-active="true"] > ${sidebarActions}:has([aria-expanded="true"]), [data-active="true"] > ${sidebarActions}:has(${menuTrigger}:focus-visible)`, {
-  backgroundColor: 'inherit',
-})
+// Keep sibling actions in the tray visible together when one of them holds
+// focus or an open menu so the opaque tray never paints an empty gap beside it.
+globalStyle(
+  `${sidebarActions}:has([aria-expanded="true"]) ${primaryAction}, ${sidebarActions}:has(${menuTrigger}:focus-visible) ${primaryAction}, ${sidebarActions}:has(${primaryAction}:focus-visible) ${menuTrigger}`,
+  {
+    opacity: 1,
+    pointerEvents: 'auto',
+  },
+)
 
-/** Give sidebarActions a background on hover so it covers text underneath. */
+globalStyle(
+  `[data-active="true"] > ${sidebarActions}:has([aria-expanded="true"]), [data-active="true"] > ${sidebarActions}:has(${menuTrigger}:focus-visible), [data-active="true"] > ${sidebarActions}:has(${primaryAction}:focus-visible)`,
+  {
+    backgroundColor: 'inherit',
+  },
+)
+
+/** Give sidebarActions a background and hit-testing on hover so it covers text underneath. */
 globalStyle(`:hover > ${sidebarActions}`, {
   '@media': {
     '(hover: hover)': {
       backgroundColor: 'inherit',
+      pointerEvents: 'auto',
     },
   },
 })
 
-globalStyle(`:hover > ${sidebarActions} ${menuTrigger}`, {
+globalStyle(`:hover > ${sidebarActions} ${menuTrigger}, :hover > ${sidebarActions} ${primaryAction}`, {
   '@media': {
     '(hover: hover)': {
       opacity: 1,
+      pointerEvents: 'auto',
     },
   },
 })

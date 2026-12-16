@@ -353,7 +353,7 @@ message LayoutCommandRejected {
 }
 
 message UpdatePresenceRequest {
-  string workspace_id = 1;
+  string client_id = 1;
 }
 
 message UpdatePresenceResponse {}

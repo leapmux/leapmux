@@ -457,7 +457,7 @@ describe('useUserEvents (websocket dispatch)', () => {
     })
   })
 
-  it('routes PresenceUpdate into activeClient.update', async () => {
+  it('routes bootstrap activeClientId and PresenceUpdate into activeClient and clears on close', async () => {
     await createRoot(async (dispose) => {
       const [userId] = createSignal('user-1')
       const ac = createActiveClientStore()
@@ -469,12 +469,27 @@ describe('useUserEvents (websocket dispatch)', () => {
       await flushEffects()
       const sock = FakeSocket.instances[0]!
 
-      const pres = create(PresenceUpdateSchema, { workspaceId: 'w1', activeClientId: 'client-a' })
+      sock.sendEvent(create(WatchUserEventSchema, {
+        event: {
+          case: 'bootstrap',
+          value: {
+            userId: 'user-1',
+            subscriberClientId: 'client-a',
+            activeClientId: 'client-a',
+            rev: 1n,
+          },
+        },
+      }))
+      expect(ac.active()).toBe('client-a')
+
+      const pres = create(PresenceUpdateSchema, { activeClientId: 'client-b' })
       sock.sendEvent(create(WatchUserEventSchema, {
         event: { case: 'presence', value: pres },
       }))
+      expect(ac.active()).toBe('client-b')
 
-      expect(ac.activeFor('w1')).toBe('client-a')
+      sock.emit('close', { code: 1006, reason: 'network lost' } as unknown as Event)
+      expect(ac.active()).toBe('')
       dispose()
     })
   })

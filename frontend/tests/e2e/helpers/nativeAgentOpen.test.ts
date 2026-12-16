@@ -249,18 +249,13 @@ describe('newNativeWorkingDir', () => {
 
 describe('exerciseProviderAgentButtons', () => {
   function buttonContext(): ManagedNativeScenarioContext {
-    const button = {
-      filter: () => button,
-      first: () => button,
-      click: async () => { buttons.stage = 2 },
-    }
-    buttons.button = button
     const page = {
-      getByTestId: (id: string) => id === 'tab-more-menu'
-        ? {
-            click: async () => {},
-          }
-        : button,
+      getByTestId: (id: string) => {
+        expect(id).toBe('tab-more-menu')
+        return {
+          click: async () => {},
+        }
+      },
       locator: () => ({
         click: async () => { buttons.stage = 1 },
       }),
@@ -268,29 +263,21 @@ describe('exerciseProviderAgentButtons', () => {
     return { ...context, page }
   }
 
-  it('requires separate selected agents from the menu and button', async () => {
+  it('requires a new selected agent from the more-menu provider button', async () => {
     await exerciseProviderAgentButtons(buttonContext())
-    expect(buttons.counts).toEqual([2, 3])
-    expect(buttons.stage).toBe(2)
+    expect(buttons.counts).toEqual([2])
+    expect(buttons.stage).toBe(1)
   })
 
-  it.each([1, 2])('waits for selected metadata after the tab count advances at step %s', async (stage) => {
-    buttons.selectionLag[stage] = 1
+  it('waits for selected metadata after the tab count advances', async () => {
+    buttons.selectionLag[1] = 1
     await exerciseProviderAgentButtons(buttonContext())
-    expect(buttons.counts).toEqual([2, 3])
-    expect(buttons.selectionReads).toEqual(stage === 1
-      ? [
-          'original',
-          'original',
-          'from-menu',
-          'from-button',
-        ]
-      : [
-          'original',
-          'from-menu',
-          'from-menu',
-          'from-button',
-        ])
+    expect(buttons.counts).toEqual([2])
+    expect(buttons.selectionReads).toEqual([
+      'original',
+      'original',
+      'from-menu',
+    ])
   })
 
   it('rejects the original selected agent after menu creation', async () => {
@@ -299,19 +286,13 @@ describe('exerciseProviderAgentButtons', () => {
     expect(buttons.stage).toBe(1)
   })
 
-  it.each(['original', 'from-menu'])('rejects an existing selected agent after button creation: %s', async (id) => {
-    buttons.ids[2] = id
-    await expect(exerciseProviderAgentButtons(buttonContext())).rejects.toThrow('the button selects another new Worker agent')
-    expect(buttons.counts).toEqual([2, 3])
-  })
-
-  it.each([1, 2])('rejects a selected agent from another provider at creation step %s', async (stage) => {
-    buttons.providers[stage] = AgentProvider.CLINE
+  it('rejects a selected agent from another provider', async () => {
+    buttons.providers[1] = AgentProvider.CLINE
     await expect(exerciseProviderAgentButtons(buttonContext())).rejects.toThrow('the selected Worker agent uses the requested provider')
-    expect(buttons.stage).toBe(stage)
+    expect(buttons.stage).toBe(1)
   })
 
-  it('refuses the wrong provider rule before either creation control runs', async () => {
+  it('refuses the wrong provider rule before opening the menu', async () => {
     const native = buttonContext()
     native.providerAgent = { provider: AgentProvider.CLINE, prefix: 'wrong-provider' }
     await expect(exerciseProviderAgentButtons(native)).rejects.toThrow('not by the rule of provider')

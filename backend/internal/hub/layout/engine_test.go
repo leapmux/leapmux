@@ -2288,23 +2288,122 @@ func TestPresenceTracker(t *testing.T) {
 	sub, unsub := broadcaster.Subscribe(ctx, owner, false)
 	defer unsub()
 
+	// First connected client auto-elects as leader immediately.
 	tracker.OnConnect(owner, "c1")
-	active, changed := tracker.Heartbeat(owner, "ws1", "c1")
-	assert.Equal(t, "c1", active)
-	assert.True(t, changed)
-
 	note := <-sub
-	assert.Equal(t, "c1", note.PresenceUpdates["ws1"].ActiveClientID)
+	require.NotNil(t, note.Presence)
+	assert.Equal(t, "c1", note.Presence.ActiveClientID)
+	assert.Equal(t, "c1", tracker.Active(owner))
 
-	// Disconnect triggers deferred clear after grace.
-	tracker.OnDisconnect(owner, "c1")
+	// A second background connection does not steal leadership from c1.
+	tracker.OnConnect(owner, "c2")
+	assert.Equal(t, "c1", tracker.Active(owner))
+
+	// Explicit heartbeat from c2 promotes c2 even at the exact same timestamp (no ties).
+	active, changed := tracker.Heartbeat(owner, "c2")
+	assert.Equal(t, "c2", active)
+	assert.True(t, changed)
+	note = <-sub
+	require.NotNil(t, note.Presence)
+	assert.Equal(t, "c2", note.Presence.ActiveClientID)
+
+	// Clean disconnect (immediate=true) evicts c2 immediately and falls back to c1.
+	tracker.OnDisconnect(owner, "c2", true)
+	note = <-sub
+	require.NotNil(t, note.Presence)
+	assert.Equal(t, "c1", note.Presence.ActiveClientID)
+	assert.Equal(t, "c1", tracker.Active(owner))
+
+	// Abnormal disconnect (immediate=false) triggers deferred clear after grace.
+	tracker.OnDisconnect(owner, "c1", false)
 	select {
 	case note = <-sub:
-		assert.Equal(t, "", note.PresenceUpdates["ws1"].ActiveClientID)
+		require.NotNil(t, note.Presence)
+		assert.Equal(t, "", note.Presence.ActiveClientID)
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for presence clear notification")
 	}
-	assert.Equal(t, "", tracker.Active(owner, "ws1"))
+	assert.Equal(t, "", tracker.Active(owner))
+}
+
+func TestPresenceTracker_EdgeCases(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("reconnect cancels deferred clear and multi-connection client stays active until last disconnect", func(t *testing.T) {
+		t.Parallel()
+		now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+		broadcaster := syncbus.NewMemoryBroadcaster()
+		defer broadcaster.Close()
+
+		owner := userid.MustNew("u-presence-reconnect")
+		tracker := layout.NewPresenceTracker(broadcaster, func() time.Time { return now }, layout.WithPresenceClearGrace(40*time.Millisecond))
+		defer tracker.Close()
+
+		sub, unsub := broadcaster.Subscribe(ctx, owner, false)
+		defer unsub()
+
+		// Two simultaneous streams for the same client ID.
+		tracker.OnConnect(owner, "c1")
+		note := <-sub
+		require.NotNil(t, note.Presence)
+		assert.Equal(t, "c1", note.Presence.ActiveClientID)
+
+		tracker.OnConnect(owner, "c1")
+		// Closing one of two streams keeps c1 active even with immediate=true.
+		tracker.OnDisconnect(owner, "c1", true)
+		assert.Equal(t, "c1", tracker.Active(owner))
+
+		// Abnormal disconnect starts the grace timer; reconnecting before grace expires cancels it.
+		tracker.OnDisconnect(owner, "c1", false)
+		tracker.OnConnect(owner, "c1")
+		select {
+		case unexpected := <-sub:
+			t.Fatalf("unexpected presence update after timely reconnect: %+v", unexpected.Presence)
+		case <-time.After(80 * time.Millisecond):
+		}
+		assert.Equal(t, "c1", tracker.Active(owner))
+	})
+
+	t.Run("fallback to unclaimed connected subscriber and SweepInactive keeps connected subscribers", func(t *testing.T) {
+		t.Parallel()
+		now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+		broadcaster := syncbus.NewMemoryBroadcaster()
+		defer broadcaster.Close()
+
+		owner := userid.MustNew("u-presence-fallback")
+		tracker := layout.NewPresenceTracker(broadcaster, func() time.Time { return now }, layout.WithPresenceClearGrace(25*time.Millisecond))
+		defer tracker.Close()
+
+		sub, unsub := broadcaster.Subscribe(ctx, owner, false)
+		defer unsub()
+
+		tracker.OnConnect(owner, "c1")
+		<-sub
+		// c2 and c3 connect without claiming leadership (c3 connects most recently).
+		tracker.OnConnect(owner, "c2")
+		tracker.OnConnect(owner, "c3")
+		assert.Equal(t, "c1", tracker.Active(owner))
+
+		// When the only claimed leader disconnects cleanly, fallback picks the most recently connected subscriber (c3).
+		tracker.OnDisconnect(owner, "c1", true)
+		note := <-sub
+		require.NotNil(t, note.Presence)
+		assert.Equal(t, "c3", note.Presence.ActiveClientID)
+		assert.Equal(t, "c3", tracker.Active(owner))
+
+		// Claim c3 and a disconnected client c-orphan; SweepInactive drops c-orphan but keeps connected c3.
+		tracker.Heartbeat(owner, "c3")
+		tracker.Heartbeat(owner, "c-orphan")
+		note = <-sub
+		assert.Equal(t, "c-orphan", note.Presence.ActiveClientID)
+
+		tracker.SweepInactive(now.Add(time.Minute))
+		note = <-sub
+		require.NotNil(t, note.Presence)
+		assert.Equal(t, "c3", note.Presence.ActiveClientID)
+		assert.Equal(t, "c3", tracker.Active(owner))
+	})
 }
 
 func TestEngine_Wave4BugReproductions(t *testing.T) {
@@ -2517,7 +2616,7 @@ func TestEngine_Wave4BugReproductions(t *testing.T) {
 		assert.Contains(t, logged, "worker_id=lost-worker")
 	})
 
-	t.Run("PresenceTracker sweep preserves connected clients and cleans tied unconnected entries", func(t *testing.T) {
+	t.Run("PresenceTracker sweep preserves connected clients and uses monotonic seq without ties", func(t *testing.T) {
 		t.Parallel()
 		now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 		broadcaster := syncbus.NewMemoryBroadcaster()
@@ -2529,23 +2628,25 @@ func TestEngine_Wave4BugReproductions(t *testing.T) {
 
 		// Connected client stays alive across SweepInactive even when its heartbeat is old.
 		tracker.OnConnect(owner, "connected-c")
-		tracker.Heartbeat(owner, "ws-live", "connected-c")
+		tracker.Heartbeat(owner, "connected-c")
 
-		// Two unconnected clients tie at the exact same timestamp -> active is "" (must not leak lastActive).
-		tracker.Heartbeat(owner, "ws-tie", "unconn-1")
-		tracker.Heartbeat(owner, "ws-tie", "unconn-2")
-		assert.Equal(t, "", tracker.Active(owner, "ws-tie"))
+		// Two heartbeats at the exact same timestamp pick the later call via monotonic seq (never "").
+		tracker.Heartbeat(owner, "unconn-1")
+		tracker.Heartbeat(owner, "unconn-2")
+		assert.Equal(t, "unconn-2", tracker.Active(owner))
 
+		// Sweep drops old unconnected entries and restores the connected subscriber as leader.
 		tracker.SweepInactive(now.Add(time.Minute))
-		assert.Equal(t, "connected-c", tracker.Active(owner, "ws-live"), "connected subscriber must survive SweepInactive")
-		assert.Equal(t, "", tracker.Active(owner, "ws-tie"))
+		assert.Equal(t, "connected-c", tracker.Active(owner), "connected subscriber must survive SweepInactive")
 
-		// ActiveForWorkspaces reports live leader only.
-		activeMap := tracker.ActiveForWorkspaces(owner, []string{"ws-live", "ws-tie"})
-		assert.Equal(t, map[string]string{"ws-live": "connected-c"}, activeMap)
+		// Surviving background subscriber is promoted when the active client disconnects cleanly.
+		tracker.OnConnect(owner, "bg-c")
+		assert.Equal(t, "connected-c", tracker.Active(owner))
+		tracker.OnDisconnect(owner, "connected-c", true)
+		assert.Equal(t, "bg-c", tracker.Active(owner))
 
-		// Immediate OnDisconnect (clearGrace=0) removes connected client cleanly without mutex panic.
-		tracker.OnDisconnect(owner, "connected-c")
-		assert.Equal(t, "", tracker.Active(owner, "ws-live"))
+		// Immediate OnDisconnect removes the last connected client cleanly.
+		tracker.OnDisconnect(owner, "bg-c", true)
+		assert.Equal(t, "", tracker.Active(owner))
 	})
 }

@@ -250,11 +250,15 @@ func TestLayoutService_ExecuteAndPresence(t *testing.T) {
 	require.NotNil(t, execResp.GetResults()[0].GetCommitted())
 	assert.Equal(t, uint64(1), execResp.GetAckedClientSeq())
 
-	// UpdatePresence requires workspace access and publishes active client.
-	_, err = env.svc.UpdatePresence(ctx, &leapmuxv1.UpdatePresenceRequest{WorkspaceId: env.otherWS})
-	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	// UpdatePresence validates client_id and scopes active-client presence per (credential, client_id).
+	_, err = env.svc.UpdatePresence(ctx, &leapmuxv1.UpdatePresenceRequest{ClientId: "bad:id"})
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 
-	_, err = env.svc.UpdatePresence(ctx, &leapmuxv1.UpdatePresenceRequest{WorkspaceId: env.ws1})
+	_, err = env.svc.UpdatePresence(ctx, &leapmuxv1.UpdatePresenceRequest{ClientId: "tab-a"})
 	require.NoError(t, err)
-	assert.Equal(t, "session:sess-2", env.engine.Presence().Active(env.owner, env.ws1))
+	assert.Equal(t, "session:sess-2:tab-a", env.engine.Presence().Active(env.owner))
+
+	_, err = env.svc.UpdatePresence(ctx, &leapmuxv1.UpdatePresenceRequest{ClientId: "tab-b"})
+	require.NoError(t, err)
+	assert.Equal(t, "session:sess-2:tab-b", env.engine.Presence().Active(env.owner))
 }

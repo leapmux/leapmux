@@ -71,7 +71,7 @@ var delegationProcedureScope = map[string]string{
 	leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure: "ExecuteLayoutCommands applies the token's DelegationWorkerScope to every worker id its commands reference",
 	// Owner-only snapshot: same set a session gets for that user.
 	leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure: "resolveAllowedWorkspacesForUser narrows to the bearer's user's workspaces",
-	leapmuxv1connect.LayoutServiceUpdatePresenceProcedure:    "WorkspaceCanAccess is owner-only against the bearer's user",
+	leapmuxv1connect.LayoutServiceUpdatePresenceProcedure:    "Heartbeat is owner-only against the bearer's user and validates client_id",
 }
 
 // maximalDelegationBearer is the widest credential a delegation row could ever

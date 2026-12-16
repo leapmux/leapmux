@@ -2232,12 +2232,23 @@ describe('openTerminalViaUI', () => {
               : ['t-1']) as unknown as PlaywrightLocator['evaluateAll'],
           })
         }
-        if (selector === '[data-testid="new-terminal-button"]') {
+        if (selector === '[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible') {
           return opaqueHandle<PlaywrightLocator>({
-            click: async () => {
-              log.push('click')
-              clicked = true
-            },
+            first: () => opaqueHandle<PlaywrightLocator>({
+              click: async () => {
+                log.push('open menu')
+              },
+            }),
+          })
+        }
+        if (selector === 'menu[popover]:visible [data-testid="menu-new-terminal-shell"]') {
+          return opaqueHandle<PlaywrightLocator>({
+            first: () => opaqueHandle<PlaywrightLocator>({
+              click: async () => {
+                log.push('click')
+                clicked = true
+              },
+            }),
           })
         }
         if (selector.endsWith('[data-testid="terminal-startup-overlay"]'))
@@ -2253,6 +2264,7 @@ describe('openTerminalViaUI', () => {
     await expect(openTerminalViaUI(terminalPage(log, ['t-1', 't-2']))).resolves.toBe('t-2')
     expect(log).toEqual([
       'directory known',
+      'open menu',
       'click',
       'xterm of [data-terminal-id="t-2"] .xterm',
       'xterm:to.be.visible',

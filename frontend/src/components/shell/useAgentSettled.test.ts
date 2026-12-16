@@ -34,17 +34,19 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const ACTIVE_WORKSPACE = 'w-1'
-
 function makeHandler(overrides: Partial<UseAgentSettledOpts> = {}) {
+  const activeClient = overrides.activeClient ?? createActiveClientStore()
+  if (!overrides.activeClient)
+    activeClient.update('client-a')
   return useAgentSettled({
     preferences: {
       turnEndSound: () => 'ding-dong',
       turnEndSoundVolume: () => 50,
     },
-    activeClient: createActiveClientStore(),
+    activeClient,
     effectiveClientId: () => 'client-a',
-    getActiveWorkspaceId: () => ACTIVE_WORKSPACE,
+    isPresenceConnected: () => true,
+    isDocumentFocused: () => true,
     ownClientId: () => 'client-a',
     isAgentClosing: () => false,
     isSubagent: () => false,
@@ -202,58 +204,67 @@ describe('useAgentSettled', () => {
     })
   })
 
-  describe('active-client gate', () => {
+  describe('active-client check', () => {
     it('suppresses the ding when another client is active', () => {
       const activeClient = createActiveClientStore()
-      activeClient.update(ACTIVE_WORKSPACE, 'client-b')
+      activeClient.update('client-b')
       makeHandler({ activeClient })('a-1')
 
       expect(play).not.toHaveBeenCalled()
     })
 
-    it('rings when this client is the active one', () => {
+    it('rings when this client is the active leader even if the OS window is unfocused', () => {
       const activeClient = createActiveClientStore()
-      activeClient.update(ACTIVE_WORKSPACE, 'client-a')
-      makeHandler({ activeClient })('a-1')
+      activeClient.update('client-a')
+      makeHandler({
+        activeClient,
+        isDocumentFocused: () => false,
+      })('a-1')
 
       expect(play).toHaveBeenCalledTimes(1)
     })
 
-    it('rings when no client leads, rather than swallowing the settle', () => {
+    it('suppresses the ding when /ws/userevents presence is disconnected', () => {
       const activeClient = createActiveClientStore()
-      activeClient.update(ACTIVE_WORKSPACE, 'client-b')
+      activeClient.update('client-a')
+      makeHandler({
+        activeClient,
+        isPresenceConnected: () => false,
+      })('a-1')
+
+      expect(play).not.toHaveBeenCalled()
+    })
+
+    it('rings only when focused if no active client has arrived yet', () => {
+      const activeClient = createActiveClientStore()
+      makeHandler({
+        activeClient,
+        isDocumentFocused: () => false,
+      })('a-1')
+      expect(play).not.toHaveBeenCalled()
+
+      makeHandler({
+        activeClient,
+        isDocumentFocused: () => true,
+      })('a-1')
+      expect(play).toHaveBeenCalledTimes(1)
+    })
+
+    it('rings only when focused if effectiveClientId is not set yet', () => {
+      const activeClient = createActiveClientStore()
+      activeClient.update('client-b')
       makeHandler({
         activeClient,
         effectiveClientId: () => '',
+        isDocumentFocused: () => false,
       })('a-1')
+      expect(play).not.toHaveBeenCalled()
 
-      expect(play).toHaveBeenCalledTimes(1)
-    })
-
-    it('rings before a workspace is active, rather than swallowing the settle', () => {
-      // activeWorkspaceId() is null until the bootstrap lands and across a
-      // workspace switch. The gate needs a workspace to ask about a leader, so
-      // it does not run at all there -- the same degraded-plays rule the two
-      // cases above state.
-      const activeClient = createActiveClientStore()
-      activeClient.update(ACTIVE_WORKSPACE, 'client-b')
       makeHandler({
         activeClient,
-        getActiveWorkspaceId: () => null,
+        effectiveClientId: () => '',
+        isDocumentFocused: () => true,
       })('a-1')
-
-      expect(play).toHaveBeenCalledTimes(1)
-      expect(rang.map(e => e.detail.agentId)).toEqual(['a-1'])
-    })
-
-    it('rings when the active workspace is undefined too', () => {
-      const activeClient = createActiveClientStore()
-      activeClient.update(ACTIVE_WORKSPACE, 'client-b')
-      makeHandler({
-        activeClient,
-        getActiveWorkspaceId: () => undefined,
-      })('a-1')
-
       expect(play).toHaveBeenCalledTimes(1)
     })
   })
