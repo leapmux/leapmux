@@ -258,20 +258,9 @@ export const linkPopoverInput = style({
   },
 })
 
-export const codeLangPopoverContent = style([
-  popoverBase,
-  {
-  // popoverBase supplies the UA-reset (position:fixed; margin:0 -- so calcPopoverPosition's
-  // top/left place the popover at the trigger instead of margin:auto re-centering it) and
-  // the `display: flex` that `:popover-open` controls. This adds the picker's box.
-    flexDirection: 'column',
-    backgroundColor: 'var(--background)',
-    border: '1px solid var(--border)',
-    borderRadius: 'var(--radius-medium)',
-    boxShadow: 'var(--shadow-large)',
-    width: '280px',
-  },
-])
+export const codeLangPopoverContent = style({
+  width: '280px',
+})
 
 export const editorWrapper = style({
   display: 'flex',

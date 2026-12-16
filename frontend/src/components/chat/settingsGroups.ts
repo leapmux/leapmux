@@ -5,8 +5,8 @@ import { AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_p
 // Pure, render-free helpers over the generic option-group catalog. Kept in a `.ts`
 // module (not the `.tsx` component file) so non-rendering consumers -- tab.helpers,
 // useAgentOperations, useWorkspaceConnection, registerACPProvider -- can import them
-// without transitively pulling in Solid components and lucide icons. The UI widgets and
-// icon helpers live in ./settingsShared.
+// without transitively pulling in Solid components and lucide icons. The UI popover
+// lives in ./composer/OptionGroupPopover.
 
 /** Well-known option-group ids shared with the backend. */
 export const OPTION_ID_MODEL = 'model' as const
@@ -40,14 +40,11 @@ export function unsetEffortLabel(group: AvailableOptionGroup | undefined): strin
   return `${name} (${UNSET_EFFORT_LABEL.toLowerCase()})`
 }
 
-/** Threshold above which an option group renders as a searchable list instead of radios. */
-export const OPTION_GROUP_SEARCHABLE_THRESHOLD = 7
-
 /** Shared item type used by the option-group menu items and settings helpers. */
 export interface SettingsItem {
   label: string
   value: string
-  /** Hover text shown by the menu items and the filterable listbox. */
+  /** Hover text shown by the menu items. */
   tooltip?: string
 }
 

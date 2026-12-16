@@ -6,11 +6,10 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
 import type { SshKeyLifecycleState } from '~/lib/sshKeyLifecycle'
 import type { HubWorkerLookupOptions } from '~/lib/waitForHubWorkerOnline'
-import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import CircleCheck from 'lucide-solid/icons/circle-check'
 import Settings from 'lucide-solid/icons/settings'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { getCapabilities, localWorkerId, platformBridge } from '~/api/platformBridge'
 import {
   connectSshHost,
@@ -21,11 +20,11 @@ import {
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
-import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { LabeledField } from '~/components/common/LabeledField'
 import { PillGroup } from '~/components/common/PillGroup'
 import { RefreshButton } from '~/components/common/RefreshButton'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
 import { openPreferences } from '~/components/shell/UserMenuState'
@@ -44,7 +43,7 @@ import { generateSlug } from '~/lib/wordSlugs'
 import { syncRemoteWorkerName } from '~/lib/workerRename'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { errorText, fieldTriggerChevron } from '~/styles/shared.css'
+import { errorText, srOnly } from '~/styles/shared.css'
 import { createSshConnectController } from './createSshConnectController'
 import { createSshTestController } from './createSshTestController'
 import { SshConfigDiscoverySection } from './SshConfigDiscoverySection'
@@ -790,6 +789,11 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     setDisplayName(next)
   }
 
+  const gatewayOptions = createMemo(() => gatewayWorkers().map(gw => ({
+    value: gw.id,
+    label: formatGatewayOptionLabel(gw),
+  })))
+
   const title = () => (isEdit()
     ? 'Edit SSH host'
     : 'Connect SSH host')
@@ -803,7 +807,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
         data-testid="ssh-host-dialog"
         onClose={handleClose}
       >
-        <span class={styles.srOnly} role="status" aria-live="polite" data-testid="ssh-host-live-announcement">
+        <span class={srOnly} role="status" aria-live="polite" data-testid="ssh-host-live-announcement">
           {gatewayAnnouncement()}
         </span>
         <Show
@@ -885,51 +889,29 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                 </Show>
                 <Show when={!isEdit() && (gatewayWorkers().length > 1 || lostGatewayName() !== null)}>
                   <LabeledField label="Connect via Worker *">
-                    <DropdownMenu
-                      class={styles.gatewayMenu}
-                      aria-label="Connect via Worker"
+                    <SelectMenu
+                      variant="field"
+                      ariaLabel="Connect via Worker"
+                      value={activeGatewayId()}
+                      options={gatewayOptions()}
+                      emptyLabel="No Workers available"
+                      placeholder="Select a Worker"
+                      disabled={saving() || isConnecting() || testController.testing() || activeHostId() !== null}
                       data-testid="ssh-gateway-picker"
-                      trigger={triggerProps => (
-                        <button
-                          type="button"
-                          class={styles.gatewayTrigger}
-                          aria-label="Connect via Worker"
-                          aria-expanded={triggerProps['aria-expanded']}
-                          disabled={saving() || isConnecting() || testController.testing() || activeHostId() !== null}
-                          data-testid="ssh-gateway-picker-trigger"
-                          ref={triggerProps.ref}
-                          onPointerDown={triggerProps.onPointerDown}
-                          onClick={triggerProps.onClick}
-                        >
-                          <span class={styles.gatewayTriggerLabel}>
-                            {activeGateway()
-                              ? formatGatewayOptionLabel(activeGateway()!)
-                              : 'Select a Worker'}
-                          </span>
-                          <ChevronDown size={16} class={fieldTriggerChevron} aria-hidden="true" />
-                        </button>
-                      )}
-                    >
-                      <For each={gatewayWorkers()}>
-                        {gw => (
-                          <DropdownMenuCheckableItem
-                            kind="radio"
-                            label={formatGatewayOptionLabel(gw)}
-                            checked={gw.id === activeGatewayId()}
-                            data-testid={`ssh-gateway-option-${gw.id}`}
-                            onSelect={() => {
-                              if (testController.testing() || saving() || isConnecting() || activeHostId() !== null || gw.id === activeGatewayId())
-                                return
-                              testController.resetTestState()
-                              setSelectedGatewayId(gw.id)
-                              lastSelectedGatewayName = gw.name
-                              setLostGatewayName(null)
-                              setFormError(null)
-                            }}
-                          />
-                        )}
-                      </For>
-                    </DropdownMenu>
+                      optionTestIdPrefix="ssh-gateway-option"
+                      onChange={(gwId) => {
+                        if (testController.testing() || saving() || isConnecting() || activeHostId() !== null || gwId === activeGatewayId())
+                          return
+                        const gw = gatewayWorkers().find(item => item.id === gwId)
+                        if (!gw)
+                          return
+                        testController.resetTestState()
+                        setSelectedGatewayId(gw.id)
+                        lastSelectedGatewayName = gw.name
+                        setLostGatewayName(null)
+                        setFormError(null)
+                      }}
+                    />
                     <div class={styles.helperText}>
                       Uses ~/.ssh/config and SSH keys on this Worker
                     </div>

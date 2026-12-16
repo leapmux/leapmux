@@ -3,10 +3,11 @@ import type { ProviderSettingChangeHandler } from '~/components/chat/providerSet
 import type { SettingsItem } from '~/components/chat/settingsGroups'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
-import { createMemo, createSignal } from 'solid-js'
+import { createMemo, createSignal, Show } from 'solid-js'
 import { OPTION_ID_EFFORT, optionGroup, optionSideEffectText, resolvedCurrent, unsetEffortLabel } from '~/components/chat/settingsGroups'
-import { OptionGroupMenuItems } from '~/components/chat/settingsShared'
-import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { DropdownMenu, DropdownMenuEmpty } from '~/components/common/DropdownMenu'
+import { SELECT_MENU_FILTER_THRESHOLD, SelectMenuPanel } from '~/components/common/SelectMenu'
+import { Tooltip } from '~/components/common/Tooltip'
 import { shallowEqualArraysDeep } from '~/lib/shallowEqual'
 
 /** What the trigger render-prop receives beyond the dropdown's own props. */
@@ -43,7 +44,7 @@ export interface OptionGroupPopoverProps {
    * and each settings submenu -- instead of each inventing its own wording for
    * the same condition.
    */
-  disabledReason?: string
+  disabledReason?: string | undefined
   /** Renders the button that opens the popover. */
   trigger: (triggerProps: DropdownTriggerProps, view: OptionGroupTriggerView) => JSX.Element
   /** Class for the popover panel. */
@@ -77,6 +78,8 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
   // without it: it would keep the filter text the user typed last time, and its
   // focus would have landed on a `display: none` input.
   const [open, setOpen] = createSignal(false)
+  const [everOpened, setEverOpened] = createSignal(false)
+  let popoverEl: HTMLElement | undefined
 
   // A memo, not a plain thunk. `mergeStableOptionGroupRefs` keeps each group's
   // object identity but hands out a fresh ARRAY whenever any one group changes,
@@ -160,12 +163,20 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
    * A click that lands on a withdrawn option therefore does nothing but close
    * the menu, and the next open shows the list without it.
    */
+  const closePopover = () => {
+    if (popoverEl?.matches(':popover-open'))
+      popoverEl.hidePopover()
+  }
+
   const applyIfStillOffered = (value: string) => {
-    if (!items().some(it => it.value === value))
+    if (!items().some(it => it.value === value)) {
+      closePopover()
       return
+    }
     props.onChange?.({
       sets: { [props.groupId]: value },
     })
+    closePopover()
   }
 
   // A memo, not a thunk: each option row reads it to mark itself selected, and a resolution scans the whole option
@@ -193,8 +204,8 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
   // both render the options read-only, and the reasons differ, so the tooltip does.
   // The composer-wide reason comes from the caller, which resolved it once for
   // every surface; only the per-group reason is this component's to write.
-  const readOnly = () => !!props.disabledReason || !group()?.mutable
-  const readOnlyReason = () => {
+  const readOnly = createMemo(() => !!props.disabledReason || !group()?.mutable)
+  const readOnlyReason = createMemo(() => {
     if (props.disabledReason)
       return props.disabledReason
     const shown = group()
@@ -204,50 +215,63 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
     // fixes the mode when a thread gets its first message, and the reader can act
     // on that reason where the generic one says nothing.
     return shown?.readOnlyReason || 'This setting is controlled by the agent'
+  })
+  const triggerView: OptionGroupTriggerView = {
+    get label() { return label() },
+    get currentLabel() { return currentLabel() },
+    get mutable() { return !readOnly() },
   }
-  // Set only when there is a reason: exactOptionalPropertyTypes rejects an
-  // explicit `undefined` for the items' optional `disabledReason`. One read of
-  // `readOnlyReason`, so the branch keeps the narrowed type.
-  const readOnlyReasonProps = () => {
-    const reason = readOnlyReason()
-    return reason === undefined
-      ? {}
-      : { disabledReason: reason }
-  }
+
+  const useFilterable = () => shownItems().length > SELECT_MENU_FILTER_THRESHOLD
+  const testIdPrefix = () => props.itemTestIdPrefix ?? props.groupId
 
   return (
     <DropdownMenu
-      trigger={triggerProps => props.trigger(triggerProps, {
-        label: label(),
-        currentLabel: currentLabel(),
-        mutable: !readOnly(),
-      })}
-      {...(props.popoverClass === undefined
-        ? {}
-        : { class: props.popoverClass })}
-      {...(props.popoverTestId === undefined
-        ? {}
-        : { 'data-testid': props.popoverTestId })}
-      // The menu holds one named group of radio items, so it needs the group's
-      // name. Without it assistive technology announces the values with nothing
-      // that says which axis they set.
+      as="div"
+      structured
+      popoverRef={(el) => { popoverEl = el }}
+      trigger={triggerProps => props.trigger(triggerProps, triggerView)}
+      class={props.popoverClass}
+      data-testid={props.popoverTestId}
+      // The inner `DropdownMenuList` carries `role="menu" aria-label={label()}`
+      // so assistive technology announces which axis the radio items configure.
       aria-label={label()}
+      onBeforeToggle={(opening) => {
+        if (opening)
+          setEverOpened(true)
+      }}
       onToggle={(next) => {
         setOpen(next)
         if (!next)
           props.onClose?.()
       }}
     >
-      <OptionGroupMenuItems
-        label={label()}
-        items={shownItems()}
-        testIdPrefix={props.itemTestIdPrefix ?? props.groupId}
-        current={current()}
-        onChange={value => applyIfStillOffered(value)}
-        disabled={readOnly()}
-        {...readOnlyReasonProps()}
-        openKey={open}
-      />
+      <Show
+        when={!(useFilterable() && readOnly())}
+        fallback={(
+          <Tooltip text={readOnlyReason() ?? ''}>
+            <DropdownMenuEmpty>
+              {shownItems().find(i => i.value === current())?.label || label()}
+            </DropdownMenuEmpty>
+          </Tooltip>
+        )}
+      >
+        <SelectMenuPanel
+          options={shownItems()}
+          value={current()}
+          onSelect={value => applyIfStillOffered(value)}
+          ariaLabel={label()}
+          filter={useFilterable()}
+          filterTestId={`${testIdPrefix()}-filter`}
+          optionTestIdPrefix={testIdPrefix()}
+          revealClippedLabel={false}
+          disabled={readOnly()}
+          disabledReason={readOnlyReason()}
+          rowsMounted={!useFilterable() || everOpened()}
+          autoFocus={useFilterable()}
+          open={open}
+        />
+      </Show>
     </DropdownMenu>
   )
 }

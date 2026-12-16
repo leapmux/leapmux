@@ -1,11 +1,11 @@
 import type { Accessor, Component } from 'solid-js'
-import type { LoadingMenuOption } from '~/components/common/LoadingMenu'
+import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { LaunchBinding } from '~/components/shell/useLauncher'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { LabeledField } from '~/components/common/LabeledField'
-import { LoadingMenu } from '~/components/common/LoadingMenu'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { useActionRef } from '~/components/shell/launcherHelpers'
 import * as launcherStyles from '~/components/shell/TabLauncher.css'
 import { WorkerSetupFallback } from '~/components/shell/WorkerLaunchPanel'
@@ -97,7 +97,7 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
 
   const workerName = (id: string) => workerInfoStore.getName(id) || id
 
-  const options = createMemo((): LoadingMenuOption[] =>
+  const options = createMemo((): SelectMenuOption[] =>
     props.workers().map(w => ({
       value: w.id,
       label: workerName(w.id),
@@ -226,7 +226,7 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
           </div>
           <div class={styles.endpointRow}>
             <LabeledField label="Run the browser on">
-              <LoadingMenu
+              <SelectMenu
                 ariaLabel="Run the browser on"
                 value={hostWorkerId()}
                 onChange={(id) => {
@@ -244,7 +244,7 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
               />
             </LabeledField>
             <LabeledField label="Reach the network of">
-              <LoadingMenu
+              <SelectMenu
                 ariaLabel="Reach the network of"
                 value={networkWorkerId()}
                 onChange={id => edit({ networkWorkerId: id })}

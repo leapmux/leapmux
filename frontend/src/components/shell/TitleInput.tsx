@@ -28,7 +28,7 @@ const TITLE_PLACEHOLDER = 'Type a name'
  *
  * LabeledField draws the frame and states why the label is a plain `div`. That
  * div gives the input no accessible name, so it carries an explicit
- * `aria-label` -- the same answer LoadingMenu's `ariaLabel` gives for the menus
+ * `aria-label` -- the same answer SelectMenu's `ariaLabel` gives for the menus
  * beside it.
  *
  * An invalid title disables submission. The link to the error lets a screen

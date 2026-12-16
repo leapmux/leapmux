@@ -273,7 +273,7 @@ test('corrects the File parent with the keyboard after it moves to another works
     const open = launcher.getByRole('button', { name: 'Open file', exact: true })
     await expect(open).toBeDisabled()
     await launcher.getByRole('button', { name: 'Choose parent tab' }).press('Enter')
-    const search = page.getByRole('searchbox', { name: 'Filter tabs' })
+    const search = page.getByRole('combobox', { name: 'Filter tabs' })
     await expect(search).toBeFocused()
     await page.keyboard.type('Replacement parent')
     await page.keyboard.press('ArrowDown')
@@ -541,8 +541,6 @@ test('degrades narrow launcher to icon-only mode pills and overflow menu while k
   await expect(effortPopover).toBeVisible()
   await effortPopover.getByRole('menuitemradio').first().click()
   await expect(effortPopover).toBeHidden()
-  if (await moreMenu.isVisible())
-    await moreTrigger.click()
   await expect(moreMenu).toBeHidden()
 
   // Switching to Terminal focuses the initial command input so bare Enter launches directly.

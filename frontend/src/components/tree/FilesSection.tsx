@@ -17,8 +17,8 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show, 
 import { FilterTabBar } from '~/components/common/FilterTabBar'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
-import { LoadingMenu } from '~/components/common/LoadingMenu'
 import { RefreshButton } from '~/components/common/RefreshButton'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { PREFIX_FILES_SHOW_HIDDEN, PREFIX_FILES_SORT_ORDER } from '~/lib/browserStorage'
 import { createPersistedSignal, persistedBoolean } from '~/lib/createPersistedSignal'
 import { DEFAULT_FILE_SORT_ORDER, makeFileComparator, parseFileSortOrder } from '~/lib/fileSort'
@@ -324,21 +324,24 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
     // a tree that is already on screen.
     <div class={styles.wrapper} data-working-dir={props.workingDir}>
       <Show when={props.roots}>
-        {roots => (
-          <LoadingMenu
-            emptyLabel="No working folders"
-            ariaLabel="Inspect working folder"
-            data-testid="files-root"
-            value={props.workingDir}
-            options={roots().paths.map((path, index) => ({
-              value: path,
-              label: index === 0
-                ? `${path} · Primary`
-                : path,
-            }))}
-            onChange={path => roots().choose(path)}
-          />
-        )}
+        {(roots) => {
+          const rootOptions = createMemo(() => roots().paths.map((path, index) => ({
+            value: path,
+            label: index === 0
+              ? `${path} · Primary`
+              : path,
+          })))
+          return (
+            <SelectMenu
+              emptyLabel="No working folders"
+              ariaLabel="Inspect working folder"
+              data-testid="files-root"
+              value={props.workingDir}
+              options={rootOptions()}
+              onChange={path => roots().choose(path)}
+            />
+          )
+        }}
       </Show>
       <Show when={gitErrorHint()}>
         <div class={`${warningText} ${styles.gitErrorHint}`} data-testid="files-git-error-hint">

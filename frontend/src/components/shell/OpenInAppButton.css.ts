@@ -66,20 +66,7 @@ export const chevronFace = style({
   },
 })
 
-// Menu visual language mirrors `./AgentProviderSelector.css.ts`. We don't import
-// from there — the trigger styling above is bespoke to the split-button — but
-// the popover / item look is intentionally identical so the two selectors
-// feel like the same family. The ROWS inside now live with the shared list
-// that renders them, in `~/components/common/ExternalAppMenuItems.css.ts`.
+// Width override only; surface chrome comes from `popoverMenuClamp`.
 export const menu = style({
-  margin: 0,
   minWidth: '12rem',
-  padding: 'var(--space-1)',
-  backgroundColor: 'var(--background)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  boxShadow: 'var(--shadow-medium)',
-  // Override browser defaults for <menu>, which would otherwise apply
-  // `padding-inline-start: 40px` and disc list-style.
-  listStyle: 'none',
 })

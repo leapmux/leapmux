@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
-import { controlReset, fieldTrigger } from '~/styles/shared.css'
+import { controlReset } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const dialog = style({
@@ -26,42 +26,6 @@ export const helperText = style({
   marginTop: 'var(--space-1)',
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
-})
-
-export const gatewayTrigger = style([
-  controlReset,
-  fieldTrigger,
-  {
-    boxSizing: 'border-box',
-    width: '100%',
-    justifyContent: 'space-between',
-    gap: 'var(--space-2)',
-    padding: 'var(--space-2) var(--space-3)',
-    cursor: 'pointer',
-    textAlign: 'left',
-    selectors: {
-      '&:hover:not(:disabled)': {
-        borderColor: 'var(--muted-foreground)',
-      },
-      '&:disabled': {
-        cursor: 'default',
-        opacity: 0.6,
-      },
-    },
-  },
-])
-
-export const gatewayTriggerLabel = style({
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
-
-export const gatewayMenu = style({
-  minWidth: '16rem',
-  padding: 'var(--space-1)',
-  boxShadow: 'var(--shadow-medium)',
 })
 
 export const discoverySection = style({
@@ -155,7 +119,6 @@ export const discoveryMeta = style({
   color: 'var(--muted-foreground)',
   fontFamily: 'var(--font-mono)',
   overflow: 'hidden',
-  textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
 })
 
@@ -186,18 +149,6 @@ export const footerLeft = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-2)',
-})
-
-export const srOnly = style({
-  position: 'absolute',
-  width: '1px',
-  height: '1px',
-  padding: 0,
-  margin: '-1px',
-  overflow: 'hidden',
-  clip: 'rect(0, 0, 0, 0)',
-  whiteSpace: 'nowrap',
-  border: 0,
 })
 
 export const advancedToggle = style([

@@ -2,19 +2,23 @@ import type { Accessor, JSX, JSXElement } from 'solid-js'
 import type { ContextMenuPress } from './contextMenuGesture'
 import type { PopoverAnchor, PopoverPositionOptions } from '~/lib/popoverPosition'
 import type { VisualViewportChange } from '~/lib/visualViewport'
+import Check from 'lucide-solid/icons/check'
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { createStableContext } from '~/lib/createStableContext'
 import { calcPopoverPosition } from '~/lib/popoverPosition'
 import { createRafCoalescer } from '~/lib/rafCoalesce'
 import { subscribeVisualViewport } from '~/lib/visualViewport'
-import { DIALOG_HEIGHT_VAR, popoverCard, popoverFieldMenuClamp, popoverMenuClamp, TRIGGER_WIDTH_VAR } from '~/styles/popover.css'
-import { clippedText, menuItemContent, menuItemDetail } from '~/styles/shared.css'
+import { DIALOG_HEIGHT_VAR, popoverCard, popoverFieldMenuClamp, popoverMenuClamp, popoverStructuredMenu, TRIGGER_WIDTH_VAR } from '~/styles/popover.css'
+import { clippedText, menuItemContent, menuItemDetail, menuSectionHeader } from '~/styles/shared.css'
 import { ClippedText } from './ClippedText'
 import { attachContextMenuGesture, holdIsOverMenu, pressAnchorRect } from './contextMenuGesture'
+import * as menuStyles from './DropdownMenu.css'
+import { Icon } from './Icon'
 import { dismissActiveTooltip } from './Tooltip'
 
 export const DropdownMenuOpen = createStableContext<Accessor<boolean> | undefined>('common/DropdownMenuOpen')
+export const DropdownMenuClose = createStableContext<(() => void) | undefined>('common/DropdownMenuClose')
 
 /**
  * Marks a dropdown's trigger element. An enclosing popover's dismiss handler
@@ -22,6 +26,12 @@ export const DropdownMenuOpen = createStableContext<Accessor<boolean> | undefine
  * item", which are otherwise the same click on one of its own descendants.
  */
 const TRIGGER_ATTR = 'data-dropdown-trigger'
+
+/**
+ * Marks non-menu header/footer chrome inside a structured popover so keyboard
+ * roving focus skips header actions (such as RefreshButton) and footer buttons.
+ */
+const CHROME_ATTR = 'data-dropdown-chrome'
 
 /**
  * Every focusable command inside a menu popover.
@@ -95,6 +105,7 @@ function showMenuPopover(popover: HTMLElement): boolean {
     popover.setAttribute('popover', 'manual')
     popover.setAttribute('data-ctx-hold-inert', '')
   }
+  popover.inert = false
   popover.showPopover()
   return manual
 }
@@ -148,19 +159,19 @@ export interface DropdownMenuProps {
    *
    * Omit when using `anchorRef` + `open` for programmatic control.
    */
-  'trigger'?: JSX.Element | ((props: DropdownTriggerProps) => JSX.Element)
+  'trigger'?: JSX.Element | ((props: DropdownTriggerProps) => JSX.Element) | undefined
 
   /**
    * Anchor for positioning when the caller gives no trigger.
    * Used for programmatic popovers (e.g. CodeLanguagePopover).
    */
-  'anchorRef'?: Accessor<PopoverAnchor | undefined>
+  'anchorRef'?: Accessor<PopoverAnchor | undefined> | undefined
 
   /**
    * Programmatic open/close control. When provided without a trigger,
    * the component calls showPopover()/hidePopover() reactively.
    */
-  'open'?: Accessor<boolean>
+  'open'?: Accessor<boolean> | undefined
 
   /**
    * The element whose RIGHT-CLICK or touch LONG-PRESS opens this menu -- normally
@@ -203,17 +214,30 @@ export interface DropdownMenuProps {
    */
   'as'?: 'menu' | 'div' | 'card'
 
+  /**
+   * Whether an ordinary click inside the popover dismisses it.
+   * Defaults to `true` when `as` is `'menu'` (or omitted) and `false` for `'div'` or `'card'`.
+   */
+  'dismissOnClick'?: boolean | undefined
+
   /** Positioning options. Default: { placement: 'auto' }. */
-  'placement'?: PopoverPositionOptions
+  'placement'?: PopoverPositionOptions | undefined
 
   /** Optional popover ID (auto-generated if omitted). */
-  'id'?: string
+  'id'?: string | undefined
 
   /** Ref callback for programmatic hidePopover(). */
-  'popoverRef'?: (el: HTMLElement) => void
+  'popoverRef'?: ((el: HTMLElement) => void) | undefined
 
   /** CSS class on the popover element. */
-  'class'?: string
+  'class'?: string | undefined
+
+  /**
+   * When true on a menu/div popover, removes outer menu padding and sets
+   * `overflow: hidden` so a sticky `DropdownMenuHeader` and scrollable
+   * `DropdownMenuList` compose edge-to-edge without double scrollbars.
+   */
+  'structured'?: boolean | undefined
 
   /**
    * The trigger is a FIELD, so the menu is capped at its width.
@@ -225,14 +249,14 @@ export interface DropdownMenuProps {
    * Opt-in, because a trigger is not always a field. A kebab is a 24px icon
    * button, and a menu capped at that leaves a column too narrow to read a
    * single row. Only a caller that knows the shape of its own trigger asks --
-   * `LoadingMenu` does, and nothing else should without being one.
+   * `SelectMenu` does, and nothing else should without being one.
    *
    * Height follows the enclosing dialog or inline menu container.
    */
-  'matchTriggerWidth'?: boolean
+  'matchTriggerWidth'?: boolean | undefined
 
   /** data-testid on the popover element. */
-  'data-testid'?: string
+  'data-testid'?: string | undefined
 
   /**
    * Accessible name for the popover element.
@@ -241,10 +265,10 @@ export interface DropdownMenuProps {
    * technology announces the options with nothing that says which axis they
    * belong to. Set this whenever the items are one named group.
    */
-  'aria-label'?: string
+  'aria-label'?: string | undefined
 
   /** Callback when the popover opens or closes. */
-  'onToggle'?: (open: boolean) => void
+  'onToggle'?: ((open: boolean) => void) | undefined
   /**
    * Callback before the popover opens or closes, from its `beforetoggle` event.
    *
@@ -252,7 +276,7 @@ export interface DropdownMenuProps {
    * caller mounts in `onToggle` paints a frame after the popover does. Content
    * mounted here is in place before the first paint.
    */
-  'onBeforeToggle'?: (opening: boolean) => void
+  'onBeforeToggle'?: ((opening: boolean) => void) | undefined
 }
 
 export interface DropdownMenuItemContentProps {
@@ -290,16 +314,50 @@ export function DropdownMenuItemContent(props: DropdownMenuItemContentProps) {
   )
 }
 
+/** Highlight the first case-insensitive match of `query` in `text`. */
+function highlightMatchText(text: string, query: string): string | JSX.Element {
+  const trimmed = query.trim()
+  if (!trimmed)
+    return text
+  const idx = text.toLowerCase().indexOf(trimmed.toLowerCase())
+  if (idx < 0)
+    return text
+  return (
+    <>
+      {text.slice(0, idx)}
+      <strong>{text.slice(idx, idx + trimmed.length)}</strong>
+      {text.slice(idx + trimmed.length)}
+    </>
+  )
+}
+
 export interface DropdownMenuCheckableItemProps {
   /** `checkbox` for an independent toggle, `radio` for one choice of a set. */
   'kind': 'checkbox' | 'radio'
   'label': string
   'checked': boolean
-  'disabled'?: boolean
+  'disabled'?: boolean | undefined
   'aria-description'?: string | undefined
-  'data-testid'?: string
+  'data-testid'?: string | undefined
+  /** Optional DOM id used by `aria-activedescendant` in searchable combobox menus. */
+  'id'?: string | undefined
+  'class'?: string | undefined
+  /** Optional inline muted monospace tag shown right after the label (e.g. `default`). */
+  'tag'?: string | undefined
+  /** Optional search query substring to highlight inside the label and plain-text detail. */
+  'highlight'?: string | undefined
+  /** Render the trailing detail in monospace font (e.g. language ids, `SSH` badges). */
+  'detailMono'?: boolean | undefined
+  /** Mark this row as the active keyboard-highlighted option while focus stays in a search input. */
+  'highlighted'?: boolean | undefined
+  /** Optional mouse-enter handler to sync keyboard highlight with pointer hover. */
+  'onMouseEnter'?: (() => void) | undefined
+  /** Optional focus handler to sync keyboard highlight when DOM focus moves onto this row. */
+  'onFocus'?: (() => void) | undefined
   /**
-   * Rendered inside the button, between the checked indicator and the label.
+   * Rendered inside the button immediately before the label (and after the
+   * checkbox indicator when `kind="checkbox"`; `kind="radio"` places its check
+   * icon at the trailing right cluster).
    *
    * For an option whose identity is not fully carried by its name -- a theme's
    * colour swatch. It goes through this component rather than around it because
@@ -310,7 +368,7 @@ export interface DropdownMenuCheckableItemProps {
    * Decorative by contract: the label carries the accessible name, so a swatch
    * passed here sets `aria-hidden`.
    */
-  'leading'?: JSXElement
+  'leading'?: JSXElement | undefined
   /**
    * A short note at the RIGHT end of the row -- the age of a session, the
    * shortcut of a command.
@@ -332,33 +390,33 @@ export interface DropdownMenuCheckableItemProps {
    * That also lets a detail be a legitimately falsy `0` or `''`, which a
    * truthiness gate would have dropped.
    */
-  'detail'?: () => JSXElement
+  'detail'?: (() => JSXElement) | undefined
   /**
    * Show the whole `label` in a tooltip once the row clips it.
    *
    * OFF by default, and the default is not caution about the cost. An item
-   * whose CALLER wraps it in a `Tooltip` -- `~/components/chat/settingsShared`
+   * whose CALLER wraps it in a `Tooltip` -- `~/components/common/SelectMenu`
    * puts the option's description, or the reason the group is read-only, on the
    * whole button -- can hold only one open tooltip at a time, so a second one
    * that repeats the label verbatim would dismiss the description that explains
    * the option. A caller that wraps no tooltip of its own sets this, and its
    * clipped labels keep a route back.
    */
-  'revealClippedLabel'?: boolean
+  'revealClippedLabel'?: boolean | undefined
   /** Invoked on activation. Not called while `disabled`. */
   'onSelect': () => void
 }
 
 /**
- * A menu item carrying a checked state: an OAT checkbox or radio showing that
- * state, followed by the label.
+ * A menu item carrying a checked state:
  *
- * The component renders the whole item — the button, its ARIA role, and
- * `aria-checked` — rather than the indicator alone. The indicator is
- * display-only (`disabled`, `aria-hidden`, no `onChange`) and therefore invisible
- * to assistive technology, so a caller that supplied its own `role="menuitem"`
- * button announced the item with no on/off state at all. Owning the button makes
- * that mistake impossible.
+ * - `kind="radio"` renders a full-bleed selectable row (`data-selected`,
+ *   `var(--secondary)` fill, medium weight) with a trailing teal check icon,
+ *   never a native radio circle.
+ * - `kind="checkbox"` renders a compact display-only checkbox beside the label
+ *   so independent boolean toggles stay distinct from one-of-N pickers.
+ *
+ * The component owns the `<button>`, its ARIA role, and `aria-checked`.
  */
 export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps) {
   // Derived from the item's own test id, so a test can address the LABEL rather
@@ -371,13 +429,16 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
       : `${testId}-label`
   }
 
-  // Spread-ready `testId`, read ONCE: a second `labelTestId()` call beside the
-  // first cannot be narrowed, so presence and value are decided together here.
-  const labelTestIdProps = () => {
-    const testId = labelTestId()
-    return testId !== undefined
-      ? { testId }
-      : {}
+  const isRadio = () => props.kind === 'radio'
+  const showRightCluster = () => props.detail !== undefined || (isRadio() && props.checked)
+  const renderedLabel = () => (props.highlight
+    ? highlightMatchText(props.label, props.highlight)
+    : props.label)
+  const renderedDetail = () => {
+    const content = props.detail?.()
+    if (typeof content === 'string' && props.highlight)
+      return highlightMatchText(content, props.highlight)
+    return content
   }
 
   return (
@@ -387,13 +448,23 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
       // called preventDefault() for that reason; declaring the type removes the
       // default action instead of cancelling it at every call site.
       type="button"
-      role={props.kind === 'checkbox'
-        ? 'menuitemcheckbox'
-        : 'menuitemradio'}
+      id={props.id}
+      class={props.class}
+      role={isRadio()
+        ? 'menuitemradio'
+        : 'menuitemcheckbox'}
       aria-checked={props.checked}
       aria-description={props['aria-description']}
       disabled={props.disabled}
       data-testid={props['data-testid']}
+      data-selected={isRadio() && props.checked
+        ? 'true'
+        : undefined}
+      data-highlighted={props.highlighted
+        ? 'true'
+        : undefined}
+      onMouseEnter={() => props.onMouseEnter?.()}
+      onFocus={() => props.onFocus?.()}
       // The guard is unreachable while the button carries the native `disabled`
       // attribute above -- no engine dispatches a click on a disabled element,
       // and Solid's delegated handler skips disabled nodes as well. It stays
@@ -407,7 +478,16 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
       }}
     >
       <span class={menuItemContent}>
-        <input type={props.kind} checked={props.checked} disabled aria-hidden="true" style={{ 'pointer-events': 'none' }} />
+        <Show when={!isRadio()}>
+          <input
+            type="checkbox"
+            class={menuStyles.checkboxInput}
+            checked={props.checked}
+            disabled
+            aria-hidden="true"
+            style={{ 'pointer-events': 'none' }}
+          />
+        </Show>
         {/* `aria-hidden` HERE, not at each caller. `leading` is decorative by
             contract, and a contract each caller restates is one a caller can
             forget -- the same reason this component owns the button rather than
@@ -416,27 +496,190 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
         <span aria-hidden="true" style={{ display: 'contents' }}>{props.leading}</span>
         {/* Two spellings of one label, and the caller picks. `ClippedText`
             pairs the ellipsis with the tooltip that reads the rest, which is
-            what a row of unbounded titles needs. The raw style is for the
-            caller that wraps this whole button in a `Tooltip` of its own: a
-            second tooltip would dismiss that one -- `Tooltip` keeps at most one
-            open -- and replace the option's DESCRIPTION with a verbatim repeat
-            of the label. See `revealClippedLabel`. */}
+            what a row of unbounded titles needs. Passing `renderedLabel()` as
+            children keeps `<Tooltip showWhen="clipped">` mounted across filter
+            keystrokes instead of tearing it down when a highlight starts. */}
         <Show
           when={props.revealClippedLabel}
-          fallback={<span class={clippedText} data-testid={labelTestId()}>{props.label}</span>}
+          fallback={(
+            <span class={clippedText} data-testid={labelTestId()}>
+              {renderedLabel()}
+            </span>
+          )}
         >
-          {/* `testId` spreads in only when derived, so an unlabeled row adds
-              no empty `data-testid` attribute to the span. */}
-          <ClippedText text={props.label} {...labelTestIdProps()} />
+          <ClippedText text={props.label} testId={labelTestId()}>
+            {renderedLabel()}
+          </ClippedText>
         </Show>
-        {/* `props.detail` is a renderer accessor (`() => JSX.Element`) passed
-            only when the row has a detail. Checking `!== undefined` mounts one
-            reactive slot and invokes the accessor once inside the `<span>`. */}
-        <Show when={props.detail !== undefined}>
-          <span class={menuItemDetail}>{props.detail?.()}</span>
+        <Show when={props.tag}>
+          {tag => <span class={menuStyles.itemTag}>{tag()}</span>}
+        </Show>
+        <Show when={showRightCluster()}>
+          <span class={menuStyles.itemRight}>
+            {/* `props.detail` is a renderer accessor (`() => JSX.Element`) passed
+                only when the row has a detail. Checking `!== undefined` mounts one
+                reactive slot and invokes the accessor once inside the `<span>`. */}
+            <Show when={props.detail !== undefined}>
+              <span class={props.detailMono ? menuStyles.itemDetailMono : menuItemDetail}>
+                {renderedDetail()}
+              </span>
+            </Show>
+            <Show when={isRadio() && props.checked}>
+              <Icon icon={Check} size="xs" class={menuStyles.checkIcon} aria-hidden="true" />
+            </Show>
+          </span>
         </Show>
       </span>
     </button>
+  )
+}
+
+export interface DropdownMenuHeaderProps {
+  /** Optional title rendered when no search input is shown. */
+  title?: string | undefined
+  /** Optional search input configuration pinned at the top of the menu. */
+  search?: {
+    'value': string | Accessor<string>
+    'placeholder'?: string | undefined
+    'ariaLabel': string
+    'role'?: 'combobox' | undefined
+    'aria-controls'?: string | undefined
+    'aria-activedescendant'?: (() => string | undefined) | string | undefined
+    'aria-autocomplete'?: 'list' | undefined
+    'aria-expanded'?: boolean | undefined
+    'onInput': (value: string) => void
+    'onKeyDown'?: ((e: KeyboardEvent) => void) | undefined
+    'inputRef'?: ((el: HTMLInputElement) => void) | undefined
+    'data-testid'?: string | undefined
+  } | undefined
+  /** Optional trailing header actions (such as a RefreshButton). */
+  actions?: JSXElement | undefined
+  class?: string | undefined
+}
+
+export function DropdownMenuHeader(props: DropdownMenuHeaderProps) {
+  const resolveSearchValue = (value: string | Accessor<string>) => (typeof value === 'function'
+    ? value()
+    : value)
+  const resolveActiveDescendant = (value: (() => string | undefined) | string | undefined) => (typeof value === 'function'
+    ? value()
+    : value)
+  return (
+    <div
+      data-dropdown-chrome=""
+      class={props.class
+        ? `${menuStyles.menuHeader} ${props.class}`
+        : menuStyles.menuHeader}
+      onClick={e => e.stopPropagation()}
+    >
+      <Show
+        when={props.search}
+        fallback={(
+          <Show when={props.title}>
+            {title => <span class={menuStyles.menuHeaderTitle}>{title()}</span>}
+          </Show>
+        )}
+      >
+        {search => (
+          <input
+            type="text"
+            class={menuStyles.menuSearchInput}
+            role={search().role}
+            aria-controls={search()['aria-controls']}
+            aria-activedescendant={resolveActiveDescendant(search()['aria-activedescendant'])}
+            aria-autocomplete={search()['aria-autocomplete']}
+            aria-expanded={search()['aria-expanded']}
+            placeholder={search().placeholder ?? 'Filter…'}
+            aria-label={search().ariaLabel}
+            data-testid={search()['data-testid']}
+            value={resolveSearchValue(search().value)}
+            ref={el => search().inputRef?.(el)}
+            onInput={e => search().onInput(e.currentTarget.value)}
+            onKeyDown={e => search().onKeyDown?.(e)}
+          />
+        )}
+      </Show>
+      {props.actions}
+    </div>
+  )
+}
+
+export function DropdownMenuList(props: {
+  'id'?: string | undefined
+  'children': JSX.Element
+  'class'?: string | undefined
+  'style'?: JSX.CSSProperties | undefined
+  'role'?: 'menu' | undefined
+  'aria-label'?: string | undefined
+  'aria-busy'?: boolean | undefined
+  'listRef'?: ((el: HTMLDivElement) => void) | undefined
+}) {
+  return (
+    <div
+      id={props.id}
+      ref={el => props.listRef?.(el)}
+      role={props.role}
+      aria-label={props['aria-label']}
+      aria-busy={props['aria-busy']}
+      style={props.style}
+      class={props.class
+        ? `${menuStyles.menuList} ${props.class}`
+        : menuStyles.menuList}
+    >
+      {props.children}
+    </div>
+  )
+}
+
+export function DropdownMenuSectionHeader(props: {
+  'children': JSX.Element
+  'class'?: string | undefined
+  'aria-hidden'?: 'true' | 'false' | undefined
+  'data-testid'?: string | undefined
+}) {
+  return (
+    <div
+      class={props.class
+        ? `${menuSectionHeader} ${props.class}`
+        : menuSectionHeader}
+      aria-hidden={props['aria-hidden']}
+      data-testid={props['data-testid']}
+    >
+      {props.children}
+    </div>
+  )
+}
+
+export function DropdownMenuDivider() {
+  return <div class={menuStyles.menuDivider} role="separator" />
+}
+
+export function DropdownMenuEmpty(props: {
+  'children': JSX.Element
+  'role'?: 'status' | undefined
+  'data-testid'?: string | undefined
+}) {
+  return (
+    <div class={menuStyles.menuEmpty} role={props.role} data-testid={props['data-testid']}>
+      {props.children}
+    </div>
+  )
+}
+
+export function DropdownMenuFooter(props: {
+  children: JSX.Element
+  class?: string | undefined
+}) {
+  return (
+    <div
+      data-dropdown-chrome=""
+      class={props.class
+        ? `${menuStyles.menuFooter} ${props.class}`
+        : menuStyles.menuFooter}
+      onClick={e => e.stopPropagation()}
+    >
+      {props.children}
+    </div>
   )
 }
 
@@ -547,7 +790,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
 
   const reposition = () => {
     const anchor = getAnchor()
-    if (!anchor || !popoverEl)
+    if (!anchor || !popoverEl || !popoverEl.isConnected || !popoverEl.matches(':popover-open'))
       return
 
     const opts = props.placement ?? { placement: 'auto' }
@@ -689,7 +932,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
   // A native `<select>` supplied all of this for free, and its removal took all
   // of it: arrow keys, Home/End, and type-ahead. A keyboard user had to Tab
   // through every option, which on a twelve-shell machine is twelve presses to
-  // reach the last one. It lives HERE rather than in `LoadingMenu` because
+  // reach the last one. It lives HERE rather than in `SelectMenu` because
   // every menu popover has items, not just the ones that wrap a list.
   //
   // OAT's own `ot-dropdown` roving-focus code cannot serve: it stops when there
@@ -721,7 +964,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
       ? [
           ...popoverEl.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR),
         ]
-          .filter(el => !insideClosedSubPopover(el))
+          .filter(el => !insideClosedSubPopover(el) && !el.closest(`[${CHROME_ATTR}]`))
       : []
 
   /**
@@ -784,12 +1027,16 @@ export function DropdownMenu(props: DropdownMenuProps) {
   }
 
   const handleMenuKeyDown = (e: KeyboardEvent) => {
-    if (e.defaultPrevented)
+    // Ignore keys once this popover is already closed: during Oat's 250ms
+    // `display allow-discrete` close transition, focus can remain on a clicked
+    // row inside a closed nested submenu. Swallowing Escape or arrow keys here
+    // would stop them from bubbling to the still-open parent menu.
+    if (e.defaultPrevented || !popoverEl?.matches(':popover-open'))
       return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      popoverEl?.hidePopover()
+      popoverEl.hidePopover()
       return
     }
     // A panel of content is not a set of commands, so it takes no roving focus
@@ -803,11 +1050,15 @@ export function DropdownMenu(props: DropdownMenuProps) {
 
     switch (e.key) {
       case 'ArrowDown':
+        if (typingIntoAField)
+          return
         e.preventDefault()
         e.stopPropagation()
         focusItemAt(focusedItemIndex() + 1)
         return
       case 'ArrowUp':
+        if (typingIntoAField)
+          return
         e.preventDefault()
         e.stopPropagation()
         focusItemAt(focusedItemIndex() - 1)
@@ -851,6 +1102,20 @@ export function DropdownMenu(props: DropdownMenuProps) {
    * The finger that OPENED the menu never reaches this: its `pointerdown`
    * happened before the menu existed, and its release is a `pointerup`.
    */
+  let openFocusRafId: number | undefined
+  let repositionTimerId: ReturnType<typeof setTimeout> | undefined
+
+  const cancelOpenTimers = () => {
+    if (openFocusRafId !== undefined) {
+      cancelAnimationFrame(openFocusRafId)
+      openFocusRafId = undefined
+    }
+    if (repositionTimerId !== undefined) {
+      clearTimeout(repositionTimerId)
+      repositionTimerId = undefined
+    }
+  }
+
   let disarmPressDismiss: (() => void) | undefined
 
   const armPressDismiss = () => {
@@ -871,6 +1136,22 @@ export function DropdownMenu(props: DropdownMenuProps) {
     }
   }
 
+  const resolveTriggerFocusTarget = (): HTMLElement | undefined => {
+    if (!(triggerEl instanceof HTMLElement))
+      return undefined
+    if (triggerEl.style.display === 'contents') {
+      return triggerEl.querySelector<HTMLElement>(
+        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ) ?? undefined
+    }
+    return triggerEl
+  }
+
+  const close = () => {
+    if (popoverEl?.matches(':popover-open'))
+      popoverEl.hidePopover()
+  }
+
   const handleToggle = (_e: Event) => {
     // Read the post-transition state from the popover element rather than
     // ToggleEvent.newState. Spec-wise both are equivalent (the toggle event
@@ -885,6 +1166,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
     setIsOpen(opening)
 
     if (opening) {
+      if (popoverEl)
+        popoverEl.inert = false
       attachOpenListeners()
       applyCaps()
 
@@ -918,12 +1201,14 @@ export function DropdownMenu(props: DropdownMenuProps) {
       //
       // The POPOVER, not the first item: focusing an item would announce it as
       // selected and, in a radio menu, read as a change the user did not make.
-      // A caller that wants a specific element focused (LoadingMenu's filter
+      // A caller that wants a specific element focused (SelectMenu's filter
       // box) does it in its own `onToggle`, which runs after this.
       //
       // Deferred one frame, because the popover is not yet visible when
       // `toggle` fires and `focus()` on a hidden element does nothing.
-      requestAnimationFrame(() => {
+      cancelOpenTimers()
+      openFocusRafId = requestAnimationFrame(() => {
+        openFocusRafId = undefined
         if (holdIsOverMenu())
           return
         if (popoverEl?.matches(':popover-open') && !popoverEl.contains(document.activeElement))
@@ -935,6 +1220,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
       // resume a search the user abandoned.
       clearTimeout(typeAheadTimer)
       typeAheadBuffer = ''
+      cancelOpenTimers()
       detachOpenListeners()
 
       getAnchorElement()?.setAttribute('aria-expanded', 'false')
@@ -948,16 +1234,43 @@ export function DropdownMenu(props: DropdownMenuProps) {
       // can only be swapped while it is closed -- which it now is.
       disarmPressDismiss?.()
       popoverEl?.setAttribute('popover', 'auto')
+      // Make the closing popover inert and exit focus immediately so Oat's
+      // 250ms `display allow-discrete` transition cannot retain focus or
+      // intercept keyboard input meant for the parent menu or page.
+      if (popoverEl) {
+        const active = document.activeElement
+        const hadFocusInside = active instanceof HTMLElement && popoverEl.contains(active)
+        popoverEl.inert = true
+        if (hadFocusInside) {
+          active.blur()
+          const focusTarget = resolveTriggerFocusTarget()
+          if (
+            focusTarget
+            && focusTarget.isConnected
+            && !focusTarget.hasAttribute('disabled')
+            && !focusTarget.closest('[inert]')
+            && !focusTarget.closest('[popover]:not(:popover-open)')
+          ) {
+            focusTarget.focus({ preventScroll: true })
+          }
+        }
+      }
     }
 
     props.onToggle?.(opening)
   }
 
   const handleBeforeToggle = (e: ToggleEvent) => {
+    if (e.newState === 'open' && popoverEl)
+      popoverEl.inert = false
     props.onBeforeToggle?.(e.newState === 'open')
   }
 
   const popoverRefCallback = (el: HTMLElement) => {
+    if (popoverEl && popoverEl !== el) {
+      popoverEl.removeEventListener('beforetoggle', handleBeforeToggle)
+      popoverEl.removeEventListener('toggle', handleToggle)
+    }
     popoverEl = el
     props.popoverRef?.(el)
 
@@ -1000,12 +1313,14 @@ export function DropdownMenu(props: DropdownMenuProps) {
         // content is already in the DOM (rendered before this effect), so it
         // measures at its real size here. The rAF reposition in handleToggle + the
         // ResizeObserver then refine it for any late layout.
+        applyCaps()
         reposition()
       }
       else if (shouldOpen && nativeOpen) {
         // Open the whole time, anchor moved: re-anchor with no teardown. The
         // ResizeObserver from the first open re-refines once swapped content
         // settles its size, same as it does after a scroll.
+        applyCaps()
         reposition()
       }
       else if (!shouldOpen && nativeOpen) {
@@ -1033,8 +1348,13 @@ export function DropdownMenu(props: DropdownMenuProps) {
         }
         if (showMenuPopover(popoverEl))
           armPressDismiss()
+        applyCaps()
         reposition()
-        setTimeout(reposition, 0)
+        cancelOpenTimers()
+        repositionTimerId = setTimeout(() => {
+          repositionTimerId = undefined
+          reposition()
+        }, 0)
       },
       onCancel: () => {
         popoverEl?.hidePopover()
@@ -1046,6 +1366,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
   onCleanup(() => {
     popoverEl?.removeEventListener('beforetoggle', handleBeforeToggle)
     popoverEl?.removeEventListener('toggle', handleToggle)
+    clearTimeout(typeAheadTimer)
+    cancelOpenTimers()
     clearPointerDownReset?.()
     detachOpenListeners()
     // A menu unmounted while open never fires its closing `toggle`, so this
@@ -1066,8 +1388,16 @@ export function DropdownMenu(props: DropdownMenuProps) {
     const actuallyOpen = popoverEl?.matches(':popover-open') ?? false
     if (isOpen() !== actuallyOpen) {
       setIsOpen(actuallyOpen)
-      if (!actuallyOpen)
+      if (!actuallyOpen) {
+        if (popoverEl)
+          popoverEl.inert = true
+        clearTimeout(typeAheadTimer)
+        typeAheadBuffer = ''
+        cancelOpenTimers()
         detachOpenListeners()
+        getAnchorElement()?.setAttribute('aria-expanded', 'false')
+        props.onToggle?.(false)
+      }
     }
     wasOpenOnPointerDown = actuallyOpen
     if (actuallyOpen) {
@@ -1106,6 +1436,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
       wasOpenOnPointerDown = false
       return
     }
+    if (popoverEl && !popoverEl.matches(':popover-open'))
+      popoverEl.inert = false
     popoverEl?.togglePopover()
   }
 
@@ -1156,9 +1488,12 @@ export function DropdownMenu(props: DropdownMenuProps) {
     const shape = props.as === 'card'
       ? popoverCard
       : (props.matchTriggerWidth ? popoverFieldMenuClamp : popoverMenuClamp)
-    return props.class
-      ? `${shape} ${props.class}`
-      : shape
+    const parts = [shape]
+    if (props.structured && props.as !== 'card')
+      parts.push(popoverStructuredMenu)
+    if (props.class)
+      parts.push(props.class)
+    return parts.join(' ')
   }
 
   // The host adds NO box of its own, with a trigger or without one: every
@@ -1184,7 +1519,9 @@ export function DropdownMenu(props: DropdownMenuProps) {
         // the card branch was clamped at all.
         class={popoverClass()}
         data-testid={props['data-testid']}
-        aria-label={props['aria-label']}
+        aria-label={props.as === 'div' && props.structured
+          ? undefined
+          : props['aria-label']}
         // `tabIndex` so the popover itself can hold focus. That is what makes
         // arrow keys and type-ahead work WITHOUT the user first Tabbing into
         // the list: `popover="auto"` moves focus nowhere on its own, so on open
@@ -1196,11 +1533,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
         onKeyDown={handleMenuKeyDown}
         onClick={(e: MouseEvent) => {
           e.stopPropagation()
-          // A `div` popover is a panel of content, not a set of commands, so no
-          // click inside it dismisses it -- see `as`. A panel that dismissed on
-          // a click could not hold selectable text: the press starts the
-          // selection and the release closes the popover under it.
-          if (props.as === 'div' || props.as === 'card')
+          const shouldDismiss = props.dismissOnClick ?? (props.as === undefined || props.as === 'menu')
+          if (!shouldDismiss)
             return
           // A click on a nested dropdown's trigger opens that submenu; it must
           // not also dismiss this popover, which would close the submenu with
@@ -1211,12 +1545,13 @@ export function DropdownMenu(props: DropdownMenuProps) {
           // The item's own handler runs first and may have closed this popover
           // already. `hidePopover()` on a popover that is not showing throws
           // InvalidStateError, so read the native state before the call.
-          if (popoverEl?.matches(':popover-open'))
-            popoverEl.hidePopover()
+          close()
         }}
       >
         <DropdownMenuOpen.Provider value={isOpen}>
-          {props.children}
+          <DropdownMenuClose.Provider value={close}>
+            {props.children}
+          </DropdownMenuClose.Provider>
         </DropdownMenuOpen.Provider>
       </Dynamic>
     </ot-dropdown>

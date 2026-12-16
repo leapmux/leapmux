@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { fieldTrigger, menuSectionHeader, overlineProperties } from '~/styles/shared.css'
+import { clippedText, fullWidthFieldTrigger, menuSectionHeader, overlineProperties } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 /**
@@ -77,34 +77,19 @@ export const nav = style({
 
 /** Phone-band section picker: oat-styled trigger (mirrors form select chrome). */
 export const navSelect = style([
-  fieldTrigger,
+  fullWidthFieldTrigger,
   {
-    width: '100%',
     marginBottom: 'var(--space-1)',
-    padding: 'var(--space-2) var(--space-3)',
-    justifyContent: 'space-between',
     gap: 'var(--space-3)',
-    textAlign: 'left',
   },
 ])
 
-export const navSelectValue = style({
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const navSelectValue = clippedText
 
-/** Compact section menu: themed popover, not the OS native picker. */
+/** Compact section menu width limits; surface chrome comes from `popoverMenuClamp`. */
 export const navMenu = style({
-  margin: 0,
   minWidth: '16rem',
   maxWidth: 'min(24rem, calc(100vw - 2rem))',
-  padding: 'var(--space-1)',
-  backgroundColor: 'var(--background)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  boxShadow: 'var(--shadow-medium)',
 })
 
 export const navButton = style({

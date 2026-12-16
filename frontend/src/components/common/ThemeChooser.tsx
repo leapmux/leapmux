@@ -5,7 +5,7 @@ import Monitor from 'lucide-solid/icons/monitor'
 import Moon from 'lucide-solid/icons/moon'
 import Sun from 'lucide-solid/icons/sun'
 import { createMemo, createSignal, For, on, Show } from 'solid-js'
-import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
+import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuSectionHeader } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
 import { ThemeSwatch } from '~/components/common/ThemeSwatch'
@@ -314,7 +314,7 @@ export function ThemeChooser<T extends ThemeValue | TerminalThemeValue>(
               // The group name lets a screen reader identify the intended side.
               <div role="group" aria-label={group.label} data-testid={`variant-group-${group.polarity}`}>
                 <Show when={variantGroups().length > 1}>
-                  <div class={styles.variantGroup}>{group.label}</div>
+                  <DropdownMenuSectionHeader>{group.label}</DropdownMenuSectionHeader>
                 </Show>
                 <For each={group.items}>
                   {option => (

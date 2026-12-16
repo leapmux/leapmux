@@ -307,8 +307,8 @@ describe('LauncherComposerFooter', () => {
       />
     ))
 
-    expect(screen.getByTestId(`launcher-preset-${PermissionPresetKind.BYPASS}`)).toHaveAttribute('data-active', 'true')
-    expect(screen.getByTestId(`launcher-preset-${PermissionPresetKind.SMART}`)).not.toHaveAttribute('data-active')
+    expect(screen.getByTestId(`launcher-preset-${PermissionPresetKind.BYPASS}`)).toHaveAttribute('data-selected', 'true')
+    expect(screen.getByTestId(`launcher-preset-${PermissionPresetKind.SMART}`)).not.toHaveAttribute('data-selected')
   })
 
   it('dismisses the more-options menu when selecting Smart permissions or Bypass permissions', () => {

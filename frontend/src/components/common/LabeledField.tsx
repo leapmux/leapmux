@@ -47,7 +47,7 @@ interface LabeledFieldProps {
  * reaching for `<label>` again.
  *
  * A plain div is not a label, so it gives the control no accessible name. Each
- * control supplies its own (`aria-label`, or LoadingMenu's `ariaLabel`).
+ * control supplies its own (`aria-label`, or SelectMenu's `ariaLabel`).
  */
 export const LabeledField: Component<LabeledFieldProps> = props => (
   <div class={props.class}>

@@ -194,14 +194,14 @@ describe('shared elicitation control', () => {
     // JSDOM keeps popover children outside its accessibility tree. Browser tests check visibility.
     const trigger = screen.getByRole('button', { name: 'Color' })
     fireEvent.click(trigger)
-    fireEvent.input(screen.getByRole('textbox', { name: 'Filter Color', hidden: true }), {
+    fireEvent.input(screen.getByRole('combobox', { name: 'Filter Color', hidden: true }), {
       target: { value: 'green' },
     })
     expect(screen.queryByRole('menuitemradio', { name: 'red', hidden: true })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'green', hidden: true }))
     expect(trigger).toHaveTextContent('green')
     fireEvent.click(trigger)
-    fireEvent.input(screen.getByRole('textbox', { name: 'Filter Color', hidden: true }), {
+    fireEvent.input(screen.getByRole('combobox', { name: 'Filter Color', hidden: true }), {
       target: { value: 'no match' },
     })
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Select an option', hidden: true }))

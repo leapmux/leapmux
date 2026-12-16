@@ -1,6 +1,6 @@
 /// <reference types="vitest/globals" />
 import { cleanup, fireEvent, render, renderHook, screen } from '@solidjs/testing-library'
-import { createSignal, mergeProps } from 'solid-js'
+import { createSignal, mergeProps, useContext } from 'solid-js'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { DIALOG_HEIGHT_VAR, popoverCard, popoverFieldMenuClamp, popoverMenuClamp, TRIGGER_WIDTH_VAR } from '~/styles/popover.css'
@@ -11,8 +11,16 @@ import { createManualFrames } from '~/test-support/manualFrames'
 import { pointerEvent } from '~/test-support/pointer'
 import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { createMockVisualViewport } from '~/test-support/visualViewportStub'
-import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from './DropdownMenu'
-import { FilterableListbox } from './FilterableListbox'
+import {
+  DropdownMenu,
+  DropdownMenuCheckableItem,
+  DropdownMenuClose,
+  DropdownMenuFooter,
+  DropdownMenuHeader,
+  DropdownMenuItemContent,
+  DropdownMenuList,
+} from './DropdownMenu'
+import { SelectMenuPanel } from './SelectMenu'
 import { Tooltip } from './Tooltip'
 
 // The jsdom popover stubs (showPopover/hidePopover/togglePopover plus the
@@ -206,6 +214,7 @@ describe('DropdownMenu', () => {
     ))
     const popover = screen.getByTestId('dyn-div')
     expect(popover.tagName).toBe('DIV')
+    popover.showPopover()
 
     popover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(hide).toHaveBeenCalled()
@@ -873,15 +882,34 @@ describe('DropdownMenuCheckableItem', () => {
     expect((screen.getByRole('checkbox', { hidden: true }) as HTMLInputElement).checked).toBe(false)
   })
 
-  it('renders a menuitemradio for kind="radio"', () => {
+  it('renders a menuitemradio with data-selected and trailing check icon, without a native radio input', () => {
     render(() => <DropdownMenuCheckableItem kind="radio" label="Extra High" checked onSelect={() => {}} />)
 
     const item = screen.getByRole('menuitemradio')
     expect(item).toHaveAttribute('aria-checked', 'true')
-    const radio = document.querySelector('input[type="radio"]') as HTMLInputElement
-    expect(radio.checked).toBe(true)
-    expect(radio).toBeDisabled()
+    expect(item).toHaveAttribute('data-selected', 'true')
+    expect(item.querySelector('input[type="radio"]')).toBeNull()
+    expect(item.querySelector('svg')).not.toBeNull()
     expect(screen.getByText('Extra High')).toBeInTheDocument()
+  })
+
+  it('renders both detail text and the trailing check icon on a selected radio item', () => {
+    render(() => (
+      <DropdownMenuCheckableItem
+        kind="radio"
+        label="gpu-box-01"
+        detail={() => 'SSH'}
+        detailMono
+        checked
+        data-testid="worker-row"
+        onSelect={() => {}}
+      />
+    ))
+
+    const item = screen.getByRole('menuitemradio')
+    expect(item).toHaveAttribute('data-selected', 'true')
+    expect(screen.getByText('SSH')).toBeInTheDocument()
+    expect(item.querySelector('svg')).not.toBeNull()
   })
 
   it('calls onSelect when activated', () => {
@@ -920,7 +948,7 @@ describe('DropdownMenuCheckableItem', () => {
   // on the button, where a reason long enough to be worth reading BECAME the
   // item's accessible name. The caller wraps the item in a <Tooltip>, which
   // works on a disabled control and leaves the name alone -- see
-  // `settingsShared`, the one caller that has a reason to give.
+  // `SelectMenuPanel`, which wraps disabled rows with `disabledReason`.
   it('keeps its own accessible name when a caller explains why it is disabled', () => {
     render(() => (
       <Tooltip text="This setting is controlled by the agent">
@@ -947,6 +975,18 @@ describe('DropdownMenuCheckableItem', () => {
 
     const checkbox = screen.getByRole('checkbox', { hidden: true }) as HTMLInputElement
     expect(checkbox.style.pointerEvents).toBe('none')
+  })
+
+  it('applies data-highlighted on both radio and checkbox items when highlighted is true', () => {
+    render(() => (
+      <>
+        <DropdownMenuCheckableItem kind="radio" label="Radio opt" checked={false} highlighted onSelect={() => {}} />
+        <DropdownMenuCheckableItem kind="checkbox" label="Checkbox opt" checked={false} highlighted onSelect={() => {}} />
+      </>
+    ))
+
+    expect(screen.getByRole('menuitemradio')).toHaveAttribute('data-highlighted', 'true')
+    expect(screen.getByRole('menuitemcheckbox')).toHaveAttribute('data-highlighted', 'true')
   })
 
   // The reason `detail` is a slot rather than text a caller appends to the
@@ -1006,7 +1046,7 @@ describe('DropdownMenuCheckableItem', () => {
   })
 
   // A caller that wraps no tooltip of its own sets the flag, and its clipped
-  // labels keep a route back. `LoadingMenu` is that caller.
+  // labels keep a route back. `SelectMenu` is that caller.
   it('reveals the whole label on hover once the caller asks for it', () => {
     vi.useFakeTimers()
     try {
@@ -1564,6 +1604,24 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
     expect(outer.matches(':popover-open')).toBe(true)
   })
 
+  it('lets Escape bubble to the open parent menu when focus remains inside an already-closed inner submenu', () => {
+    const outer = renderNested()
+    fireEvent.click(screen.getByTestId('sub-trigger'))
+    const inner = screen.getByTestId('inner-popover')
+    const innerItem = screen.getByTestId('hidden-item')
+
+    // Simulate clicking an inner item: focus lands on it and the inner popover
+    // closes immediately, while Oat's 250ms allow-discrete transition keeps the
+    // button rendered and focused until the transition ends.
+    innerItem.focus()
+    inner.hidePopover()
+    expect(inner.matches(':popover-open')).toBe(false)
+    expect(outer.matches(':popover-open')).toBe(true)
+
+    fireEvent.keyDown(innerItem, { key: 'Escape' })
+    expect(outer.matches(':popover-open')).toBe(false)
+  })
+
   it('advances focus by one item on ArrowDown inside an open submenu without bubbling to the outer menu', () => {
     render(() => (
       <DropdownMenu
@@ -1595,7 +1653,7 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
     expect(inner.matches(':popover-open')).toBe(true)
   })
 
-  it('keeps focus inside a nested FilterableListbox filter input on ArrowDown and Home', () => {
+  it('keeps focus inside a nested SelectMenuPanel filter input on ArrowDown and Home', () => {
     HTMLElement.prototype.scrollIntoView = vi.fn()
     render(() => (
       <DropdownMenu
@@ -1608,12 +1666,16 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
           id="inner-listbox"
           data-testid="inner-listbox-popover"
           as="div"
+          structured
           trigger={p => <button role="menuitem" data-testid="inner-listbox-trigger" {...p}>Model</button>}
         >
-          <FilterableListbox
+          <SelectMenuPanel
             ariaLabel="Models"
-            testIdPrefix="nested-lb"
-            items={[
+            filter
+            filterTestId="nested-lb-filter"
+            optionTestIdPrefix="nested-lb"
+            value=""
+            options={[
               { label: 'Model A', value: 'a' },
               { label: 'Model B', value: 'b' },
             ]}
@@ -1631,5 +1693,178 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
     expect(document.activeElement).toBe(input)
     fireEvent.keyDown(input, { key: 'Home' })
     expect(document.activeElement).toBe(input)
+  })
+
+  it('skips DropdownMenuHeader and DropdownMenuFooter chrome buttons during arrow navigation', () => {
+    render(() => (
+      <DropdownMenu
+        id="chrome-skip"
+        as="div"
+        structured
+        data-testid="chrome-skip-popover"
+        trigger={p => <button data-testid="chrome-skip-trigger" {...p}>Open</button>}
+      >
+        <DropdownMenuHeader
+          title="Workers"
+          actions={<button type="button" data-testid="header-refresh">Refresh</button>}
+        />
+        <DropdownMenuList role="menu" aria-label="Workers">
+          <button type="button" role="menuitemradio" data-testid="opt-1">One</button>
+          <button type="button" role="menuitemradio" data-testid="opt-2">Two</button>
+        </DropdownMenuList>
+        <DropdownMenuFooter>
+          <button type="button" data-testid="footer-more">Load more</button>
+        </DropdownMenuFooter>
+      </DropdownMenu>
+    ))
+
+    fireEvent.click(screen.getByTestId('chrome-skip-trigger'))
+    const popover = screen.getByTestId('chrome-skip-popover')
+    fireEvent.keyDown(popover, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByTestId('opt-1'))
+    fireEvent.keyDown(popover, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByTestId('opt-2'))
+    fireEvent.keyDown(popover, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByTestId('opt-1'))
+  })
+
+  it('does not steal focus from a plain input inside a structured popover on ArrowDown or ArrowUp', () => {
+    render(() => (
+      <DropdownMenu
+        id="input-arrows"
+        as="div"
+        structured
+        data-testid="input-arrows-popover"
+        trigger={p => <button data-testid="input-arrows-trigger" {...p}>Open</button>}
+      >
+        <input type="text" data-testid="plain-input" />
+        <button type="button" role="menuitem" data-testid="plain-item">Item</button>
+      </DropdownMenu>
+    ))
+
+    fireEvent.click(screen.getByTestId('input-arrows-trigger'))
+    const input = screen.getByTestId('plain-input')
+    input.focus()
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(input)
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('notifies onToggle(false) and clears aria-expanded on pointerDown after silent modal auto-dismiss', () => {
+    const onToggle = vi.fn()
+    render(() => (
+      <DropdownMenu
+        id="silent-dismiss"
+        data-testid="silent-dismiss-popover"
+        onToggle={onToggle}
+        trigger={p => <button data-testid="silent-dismiss-trigger" {...p}>Open</button>}
+      >
+        <button type="button" role="menuitem">Alpha</button>
+      </DropdownMenu>
+    ))
+
+    const trigger = screen.getByTestId('silent-dismiss-trigger')
+    const popover = screen.getByTestId('silent-dismiss-popover')
+    fireEvent.click(trigger)
+    expect(onToggle).toHaveBeenLastCalledWith(true)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+    const matchesSpy = vi.spyOn(popover, 'matches').mockImplementation(sel =>
+      sel === ':popover-open'
+        ? false
+        : HTMLElement.prototype.matches.call(popover, sel),
+    )
+    onTestFinished(() => matchesSpy.mockRestore())
+
+    fireEvent.pointerDown(trigger)
+    expect(onToggle).toHaveBeenLastCalledWith(false)
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('sets inert on close, restores focus to trigger when focus was inside, and clears inert on reopen', () => {
+    render(() => (
+      <>
+        <button type="button" data-testid="outside-btn">Outside</button>
+        <DropdownMenu
+          id="inert-menu"
+          data-testid="inert-popover"
+          trigger={p => <button type="button" data-testid="inert-trigger" {...p}>Open</button>}
+        >
+          <button type="button" role="menuitem" data-testid="inert-item">Item</button>
+        </DropdownMenu>
+      </>
+    ))
+
+    const trigger = screen.getByTestId('inert-trigger')
+    const popover = screen.getByTestId('inert-popover')
+    const item = screen.getByTestId('inert-item')
+    const outside = screen.getByTestId('outside-btn')
+
+    fireEvent.click(trigger)
+    expect(popover.inert).toBe(false)
+    item.focus()
+    expect(document.activeElement).toBe(item)
+
+    // Closing while focus is inside sets inert and returns focus to the trigger.
+    popover.hidePopover()
+    expect(popover.inert).toBe(true)
+    expect(document.activeElement).toBe(trigger)
+
+    // Reopening clears inert.
+    fireEvent.click(trigger)
+    expect(popover.inert).toBe(false)
+
+    // Closing after focus already moved to an outside control does NOT steal focus back.
+    outside.focus()
+    popover.hidePopover()
+    expect(popover.inert).toBe(true)
+    expect(document.activeElement).toBe(outside)
+  })
+
+  it('decouples click-dismissal via dismissOnClick and exposes DropdownMenuClose context', () => {
+    function CloseTrigger() {
+      const close = useContext(DropdownMenuClose)
+      return <button type="button" data-testid="ctx-close" onClick={() => close?.()}>Close via context</button>
+    }
+    render(() => (
+      <>
+        <DropdownMenu
+          id="div-dismiss"
+          as="div"
+          dismissOnClick
+          data-testid="div-dismiss-popover"
+          trigger={p => <button type="button" data-testid="div-dismiss-trigger" {...p}>Open Div</button>}
+        >
+          <button type="button" data-testid="div-dismiss-btn">Action</button>
+        </DropdownMenu>
+        <DropdownMenu
+          id="menu-stay"
+          as="menu"
+          dismissOnClick={false}
+          data-testid="menu-stay-popover"
+          trigger={p => <button type="button" data-testid="menu-stay-trigger" {...p}>Open Menu</button>}
+        >
+          <button type="button" data-testid="menu-stay-btn">Stay</button>
+          <CloseTrigger />
+        </DropdownMenu>
+      </>
+    ))
+
+    // `as="div" dismissOnClick` closes on ordinary interior clicks.
+    fireEvent.click(screen.getByTestId('div-dismiss-trigger'))
+    const divPopover = screen.getByTestId('div-dismiss-popover')
+    expect(divPopover.matches(':popover-open')).toBe(true)
+    fireEvent.click(screen.getByTestId('div-dismiss-btn'))
+    expect(divPopover.matches(':popover-open')).toBe(false)
+
+    // `as="menu" dismissOnClick={false}` stays open on ordinary clicks, and closes via DropdownMenuClose.
+    fireEvent.click(screen.getByTestId('menu-stay-trigger'))
+    const menuPopover = screen.getByTestId('menu-stay-popover')
+    expect(menuPopover.matches(':popover-open')).toBe(true)
+    fireEvent.click(screen.getByTestId('menu-stay-btn'))
+    expect(menuPopover.matches(':popover-open')).toBe(true)
+    fireEvent.click(screen.getByTestId('ctx-close'))
+    expect(menuPopover.matches(':popover-open')).toBe(false)
   })
 })

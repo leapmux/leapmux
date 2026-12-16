@@ -3,8 +3,8 @@ import type { ActionsProps, ContentProps } from './types'
 import type { ElicitationRequest } from '~/components/chat/model/controlPrompt'
 import type { McpElicitationAction } from '~/generated/contracts/mcp-elicitation'
 import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from 'solid-js'
-import { LoadingMenu } from '~/components/common/LoadingMenu'
 import { isPillOptions } from '~/components/common/pillOptions'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { MCP_ELICITATION_ACTION, MCP_ELICITATION_MODE } from '~/generated/contracts/mcp-elicitation'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import * as styles from '../ControlRequestBanner.css'
@@ -76,6 +76,10 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                       return []
                     }
                   })
+                  const selectOptions = createMemo(() => [
+                    { value: '', label: 'Select an option', pinned: true },
+                    ...field.options,
+                  ])
                   return (
                     <div>
                       <Show when={field.type === 'select'} fallback={<label for={id}>{label}</label>}>
@@ -84,17 +88,13 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                       <Show when={field.description}><MarkdownText text={field.description} /></Show>
                       <Switch>
                         <Match when={field.type === 'select'}>
-                          <LoadingMenu
+                          <SelectMenu
                             ariaLabel={label}
                             value={value()}
-                            options={[
-                              { value: '', label: 'Select an option', pinned: true },
-                              ...field.options,
-                            ]}
+                            options={selectOptions()}
                             emptyLabel="No options"
-                            {...(props.optionsDisabled === undefined
-                              ? {}
-                              : { disabled: props.optionsDisabled })}
+                            disabled={props.optionsDisabled}
+                            data-testid={`elicitation-select-${field.key}`}
                             onChange={value => setValue(field.key, value)}
                           />
                         </Match>

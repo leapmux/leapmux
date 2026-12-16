@@ -128,4 +128,23 @@ describe('ShellSelector label row', () => {
     screen.getByTestId(REFRESH).click()
     expect(refresh).toHaveBeenCalledOnce()
   })
+
+  it('keeps loaded shells visible in chip variant while refreshing', () => {
+    render(() => (
+      <ShellSelector
+        variant="chip"
+        state={{
+          shells: () => ['/bin/zsh', '/bin/bash'],
+          defaultShell: () => '',
+          shell: () => '/bin/zsh',
+          setShell: vi.fn(),
+          loading: () => true,
+          refresh: vi.fn(),
+        }}
+      />
+    ))
+    expect(menuTriggerText(MENU)).toContain('/bin/zsh')
+    expect(menuTriggerText(MENU)).not.toContain('Loading shells...')
+    expect(menuOptions(MENU)).toEqual(['/bin/zsh', '/bin/bash'])
+  })
 })

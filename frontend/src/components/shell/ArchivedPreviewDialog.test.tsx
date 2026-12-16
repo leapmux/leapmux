@@ -185,8 +185,8 @@ describe('ArchivedPreviewDialog', () => {
     await waitFor(() => expect(getSpy).toHaveBeenCalledWith('w-1', expect.objectContaining({ address: rev2 }), expect.anything()))
 
     // Switch revision to v1 in-place via ArtifactVersionMenu without closing the modal.
-    fireEvent.click(await screen.findByText('Version 2'))
-    fireEvent.click(await screen.findByRole('button', { name: /Version 1/u }))
+    fireEvent.click(await screen.findByTestId('artifact-version-trigger'))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Version 1/u }))
     await waitFor(() => expect(getSpy).toHaveBeenCalledWith('w-1', expect.objectContaining({ address: rev1 }), expect.anything()))
     await screen.findAllByRole('heading', { name: 'Plan v1' })
     expect(onClose).not.toHaveBeenCalled()

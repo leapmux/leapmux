@@ -1,5 +1,4 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { popoverColumnClamp } from '~/styles/popover.css'
 import { chipBase, clippedText } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
@@ -67,6 +66,41 @@ export const axisChip = style([
     lineHeight: 1,
     whiteSpace: 'nowrap',
     userSelect: 'none',
+    selectors: {
+      '&:hover': {
+        backgroundColor: 'var(--muted)',
+        color: 'var(--foreground)',
+      },
+    },
+  },
+])
+
+/** 28px composer-bar chip matching `LauncherModelPicker`'s trigger metrics in Draft Tab. */
+export const axisChipBar = style([
+  chipBase,
+  {
+    gap: 'var(--space-1)',
+    height: '28px',
+    padding: '2px var(--space-2)',
+    borderRadius: 'var(--radius-medium)',
+    color: 'var(--foreground)',
+    fontFamily: 'var(--font-sans)',
+    fontSize: 'var(--text-8)',
+    fontWeight: 'var(--font-medium)',
+    lineHeight: 1,
+    whiteSpace: 'nowrap',
+    userSelect: 'none',
+    transition: 'background-color var(--transition-fast), color var(--transition-fast)',
+    selectors: {
+      '&:hover:not(:disabled)': {
+        backgroundColor: 'var(--muted)',
+        color: 'var(--foreground)',
+      },
+      '&:focus-visible': {
+        outline: '2px solid var(--ring)',
+        outlineOffset: '-2px',
+      },
+    },
   },
 ])
 
@@ -82,42 +116,15 @@ export const axisChipLabel = style([
 ])
 
 // --- Popovers ---
+//
+// Surface, border, radius, elevation, padding, and viewport clamping all come
+// from `popoverMenuClamp` (and `popoverStructuredMenu`) in `~/styles/popover.css.ts`.
+// Each composer popover declares only its stacking order and minimum width.
 
-/**
- * The shared surface for every composer MENU popover: its own background,
- * border, radius and shadow, over the positioning reset and viewport clamp that
- * `popoverColumnClamp` in `~/styles/popover.css.ts` supplies. The clamp lives
- * there because the card popovers need the identical one, and two copies of it
- * drift.
- *
- * Each popover below composes this and adds only what genuinely differs — its
- * stacking order and its minimum width. Each one pads by `--space-1`, the gutter
- * around items that carry their own padding.
- *
- * A popover whose content is a CARD does not belong here. It uses the shared
- * `popoverCard` class from `~/styles/popover.css.ts`, which carries Oat's card
- * surface and the compact inset every floating card shares.
- */
-const composerMenuPopover = style([
-  popoverColumnClamp,
-  {
-    backgroundColor: 'var(--background)',
-    border: '1px solid var(--border)',
-    borderRadius: 'var(--radius-medium)',
-    boxShadow: 'var(--shadow-large)',
-  },
-])
-
-// A chip's popover hosts OptionGroupMenuItems (radio menu items, or a
-// filterable listbox once the group exceeds the searchable threshold).
-export const axisPopover = style([
-  composerMenuPopover,
-  {
-    padding: 'var(--space-1)',
-    zIndex: 300,
-    minWidth: '200px',
-  },
-])
+export const axisPopover = style({
+  zIndex: 300,
+  minWidth: '200px',
+})
 
 // --- `[+]` button ---
 
@@ -141,31 +148,15 @@ export const plusButton = style({
   },
 })
 
-export const plusPopover = style([
-  composerMenuPopover,
-  {
-    padding: 'var(--space-1)',
-    zIndex: 300,
-    minWidth: '220px',
-  },
-])
+export const plusPopover = style({
+  zIndex: 300,
+  minWidth: '220px',
+})
 
-// --- Submenu (nested DropdownMenu for each option group under `[+]` ▸ settings) ---
-//
-// The trigger row and its label live in `~/styles/shared.css.ts` as
-// `menuSubTrigger` / `menuSubTriggerLabel`: every submenu trigger in the app is
-// that shape, and this is not the composer's own vocabulary. Only the popover
-// below is composer-specific, because it stacks against the composer's own
-// z-index band.
-
-export const subPopover = style([
-  composerMenuPopover,
-  {
-    padding: 'var(--space-1)',
-    zIndex: 310,
-    minWidth: '200px',
-  },
-])
+export const subPopover = style({
+  zIndex: 310,
+  minWidth: '200px',
+})
 
 // The `[+]` menu's "Agent info" submenu has no style here. Its content is a card
 // of labelled rows rather than a list of menu items, so it uses the shared

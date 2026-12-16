@@ -475,9 +475,9 @@ test.describe('menu item appearance', () => {
     // `transition: background-color var(--transition-fast)`, so the fill is
     // still mid-interpolation for a frame or two after the pointer arrives and
     // a single read races it.
-    const accent = await resolvedColor(page, 'var(--accent)')
+    const muted = await resolvedColor(page, 'var(--muted)')
     const backgroundColor = () => item.evaluate(el => getComputedStyle(el).backgroundColor)
-    await expect.poll(backgroundColor).toBe(accent)
+    await expect.poll(backgroundColor).toBe(muted)
   })
 })
 
@@ -523,12 +523,21 @@ test.describe('nested popovers', () => {
     await expect(infoCard).toBeVisible()
     await expect(plusMenu).toBeVisible()
 
-    // And a dismiss still reaches BOTH, so the nesting does not strand the
-    // outer menu open behind the inner one.
+    // And a dismiss still reaches BOTH, marking each closed popover inert and
+    // exiting focus back to its trigger so the outer menu stays keyboard-active
+    // during Oat's 250ms exit transition.
     await page.keyboard.press('Escape')
+    await expect(infoCard).toHaveAttribute('inert', '')
     await expect(infoCard).toBeHidden()
     await page.keyboard.press('Escape')
+    await expect(plusMenu).toHaveAttribute('inert', '')
     await expect(plusMenu).toBeHidden()
+
+    // Reopening clears `inert` so the menu is interactive again.
+    const reopened = await openPlusMenu(page)
+    await expect(reopened).not.toHaveAttribute('inert', '')
+    await page.keyboard.press('Escape')
+    await expect(reopened).toBeHidden()
   })
 })
 

@@ -35,7 +35,7 @@ describe('EnumControl menu branch', () => {
   })
 
   /**
-   * The trigger has four states, and `LoadingMenu` falls back to `emptyLabel`
+   * The trigger has four states, and `SelectMenu` falls back to `emptyLabel`
    * for the empty value when no `placeholder` is given. Without one, a setting
    * that is genuinely unset -- a fresh install before the first write -- read
    * "No options" above a menu the user can see holds five, which states the

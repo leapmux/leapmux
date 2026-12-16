@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { clippedText } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 import { compactControlHeight } from './CompactControl.css'
 
@@ -70,24 +71,16 @@ export const triggerCompact = style({
 })
 
 /** The trigger's name. Clipped rather than wrapped, so the row stays one line. */
-export const triggerText = style({
-  'overflow': 'hidden',
-  'textOverflow': 'ellipsis',
-  'whiteSpace': 'nowrap',
-  // Enough for the longest label the picker carries ("Default (Dimidium)")
-  // without letting a future one stretch the row.
-  'maxWidth': '11rem',
-  '@media': {
-    [`(max-width: ${breakpoints.sm - 1}px)`]: {
-      maxWidth: '7rem',
+export const triggerText = style([
+  clippedText,
+  {
+    // Enough for the longest label the picker carries ("Default (Dimidium)")
+    // without letting a future one stretch the row.
+    'maxWidth': '11rem',
+    '@media': {
+      [`(max-width: ${breakpoints.sm - 1}px)`]: {
+        maxWidth: '7rem',
+      },
     },
   },
-})
-
-/** Heads the light and dark halves of the variant menu when both offer a pick. */
-export const variantGroup = style({
-  padding: 'var(--space-2) var(--space-3) var(--space-1)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-bold)',
-  color: 'var(--muted-foreground)',
-})
+])

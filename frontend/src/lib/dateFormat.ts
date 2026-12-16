@@ -40,7 +40,7 @@ export const WIDEST_COMPACT_AGE = `00${AGE_UNITS.reduce<string>((longest, unit) 
  *
  * Lives here rather than inside `~/components/chat/RelativeTime`, which used to
  * own it, because two callers need the same rule in different forms. The
- * component renders it as an element that ticks; a `LoadingMenu` option label
+ * component renders it as an element that ticks; a `SelectMenu` option label
  * is a plain STRING and its filter runs a substring match over that string, so
  * a menu row has to have the text itself.
  *

@@ -7,18 +7,21 @@ import type {
   ArtifactSummary,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { Code } from '@connectrpc/connect'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
+import { ClippedText } from '~/components/common/ClippedText'
 import { Dialog } from '~/components/common/Dialog'
-import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ChannelError } from '~/lib/channelError'
+import { fieldTriggerChevron, fullWidthFieldTrigger } from '~/styles/shared.css'
 import { libraryArtifactAddress, mergeArtifactSummaries } from './artifactCatalog'
 import { invalidateArtifactHistory } from './artifactHistory'
 import {
   artifactActionOutline,
   artifactActionPrimary,
-  artifactScroll,
   artifactStack,
   artifactToolbar,
 } from './artifacts.css'
@@ -138,7 +141,6 @@ export function ArtifactRevisionPicker(props: {
       : undefined
 
   const controller = new AbortController()
-  let menu: HTMLElement | undefined
   let baseRequest: AbortController | undefined
   let listRequest: AbortController | undefined
   onCleanup(() => {
@@ -262,12 +264,12 @@ export function ArtifactRevisionPicker(props: {
       : description
   }
 
-  const matches = createMemo(() => {
-    const query = search().trim().toLocaleLowerCase()
-    if (!query)
-      return choices()
-    return choices().filter(choice => label(choice).toLocaleLowerCase().includes(query))
-  })
+  const menuOptions = createMemo(() =>
+    choices().map(choice => ({
+      value: choice.revisionId,
+      label: label(choice),
+    })),
+  )
 
   const selection = () => choices().find(choice => choice.revisionId === selectedId())
 
@@ -301,7 +303,6 @@ export function ArtifactRevisionPicker(props: {
 
   async function choose(choice: PickerChoice) {
     setSelectedId(choice.revisionId)
-    menu?.hidePopover()
     setError('')
     if (props.target.kind === 'base')
       return
@@ -426,56 +427,69 @@ export function ArtifactRevisionPicker(props: {
           <Show
             when={choices().length > 0 || Boolean(search().trim())}
             fallback={(
-              <Show when={!error()}>
-                <p>
-                  {props.target.kind === 'base'
-                    ? 'No other message-backed artifacts of this kind are available to link.'
-                    : 'No existing artifacts of this kind were found in the library. Save as a new artifact first.'}
-                </p>
-              </Show>
+              <>
+                <Show when={!error()}>
+                  <p>
+                    {props.target.kind === 'base'
+                      ? 'No other message-backed artifacts of this kind are available to link.'
+                      : 'No existing artifacts of this kind were found in the library. Save as a new artifact first.'}
+                  </p>
+                </Show>
+                <Show when={nextCursor()}>
+                  <button
+                    type="button"
+                    class={artifactActionOutline}
+                    disabled={loadingMore()}
+                    onClick={() => void loadPage(nextCursor(), true)}
+                  >
+                    {loadingMore()
+                      ? 'Loading…'
+                      : 'Load more'}
+                  </button>
+                </Show>
+              </>
             )}
           >
-            <DropdownMenu
-              as="div"
-              popoverRef={(element) => { menu = element }}
-              trigger={trigger => (
-                <button type="button" class="outline" disabled={saving()} {...trigger}>
-                  {selectedLabel()}
+            <SelectMenu
+              variant="field"
+              data-testid="artifact-revision-picker-menu"
+              ariaLabel="Artifact revisions"
+              value={selectedId() ?? ''}
+              options={menuOptions()}
+              filter
+              filterAriaLabel="Filter artifact revisions"
+              filterPlaceholder="Filter revisions…"
+              query={search}
+              setQuery={setSearch}
+              emptyLabel="No revisions match."
+              noMatchesLabel="No revisions match."
+              disabled={saving()}
+              onChange={(revId) => {
+                const choice = choices().find(item => item.revisionId === revId)
+                if (choice)
+                  void choose(choice)
+              }}
+              trigger={triggerProps => (
+                <button type="button" class={fullWidthFieldTrigger} disabled={saving()} {...triggerProps}>
+                  <ClippedText text={selectedLabel()} />
+                  <Icon icon={ChevronDown} size="xs" class={fieldTriggerChevron} aria-hidden="true" />
                 </button>
               )}
-            >
-              <input
-                type="search"
-                aria-label="Filter artifact revisions"
-                value={search()}
-                onInput={event => setSearch(event.currentTarget.value)}
-              />
-              <div class={artifactScroll}>
-                <For each={matches()} fallback={<p>No revisions match.</p>}>
-                  {choice => (
-                    <DropdownMenuCheckableItem
-                      kind="radio"
-                      label={label(choice)}
-                      revealClippedLabel
-                      checked={selectedId() === choice.revisionId}
-                      onSelect={() => void choose(choice)}
-                    />
-                  )}
-                </For>
-              </div>
-            </DropdownMenu>
-          </Show>
-          <Show when={nextCursor()}>
-            <button
-              type="button"
-              class={artifactActionOutline}
-              disabled={loadingMore()}
-              onClick={() => void loadPage(nextCursor(), true)}
-            >
-              {loadingMore()
-                ? 'Loading…'
-                : 'Load more'}
-            </button>
+              footer={nextCursor()
+                ? (
+                    <button
+                      type="button"
+                      class={artifactActionOutline}
+                      disabled={loadingMore()}
+                      onClick={() => void loadPage(nextCursor(), true)}
+                    >
+                      {loadingMore()
+                        ? 'Loading…'
+                        : 'Load more'}
+                    </button>
+                  )
+                : undefined}
+            />
           </Show>
         </Show>
         <Show when={loadingBase()}><p role="status">Loading the current base revision…</p></Show>

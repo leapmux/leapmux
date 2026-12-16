@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { overlineProperties } from '~/styles/shared.css'
+import { clippedText, overlineProperties } from '~/styles/shared.css'
 
 // One stylesheet for every part of a Browser tab's pane: the toolbar, the
 // control banner, the viewport, the activity drawer, the
@@ -73,25 +73,21 @@ export const bindTrigger = style({
   minWidth: 0,
 })
 
-export const bindLabel = style({
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  minWidth: 0,
-})
+export const bindLabel = clippedText
 
 /**
  * A branch's heading in the To: menu. Not an overline: a branch name keeps
  * the case that git gives it.
  */
-export const branchHeading = style({
-  padding: 'var(--space-1) var(--space-3)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  color: 'var(--muted-foreground)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const branchHeading = style([
+  clippedText,
+  {
+    padding: 'var(--space-1) var(--space-3)',
+    fontFamily: 'var(--font-mono)',
+    fontSize: 'var(--text-8)',
+    color: 'var(--muted-foreground)',
+  },
+])
 
 /** A line of a menu that states a fact and does nothing. */
 export const menuNote = style({
@@ -415,22 +411,20 @@ export const devServerAddress = style({
   color: 'var(--foreground)',
 })
 
-export const artifactTitle = style({
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  fontSize: 'var(--text-7)',
-  color: 'var(--foreground)',
-})
+export const artifactTitle = style([
+  clippedText,
+  {
+    fontSize: 'var(--text-7)',
+    color: 'var(--foreground)',
+  },
+])
 
-export const devServerOwner = style({
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  color: 'var(--muted-foreground)',
-})
+export const devServerOwner = style([
+  clippedText,
+  {
+    color: 'var(--muted-foreground)',
+  },
+])
 
 // --- The activity drawer ---
 
@@ -530,12 +524,7 @@ export const activityTime = style({
   color: 'var(--muted-foreground)',
 })
 
-export const activityAgent = style({
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const activityAgent = clippedText
 
 export const activityVerb = style({
   flexShrink: 0,
@@ -715,20 +704,20 @@ export const chooserArtifactMeta = style({
   flex: 1,
 })
 
-export const chooserArtifactTitle = style({
-  fontWeight: 500,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const chooserArtifactTitle = style([
+  clippedText,
+  {
+    fontWeight: 500,
+  },
+])
 
-export const chooserArtifactSub = style({
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const chooserArtifactSub = style([
+  clippedText,
+  {
+    color: 'var(--muted-foreground)',
+    fontSize: 'var(--text-8)',
+  },
+])
 
 export const chooserMatchBadge = style({
   padding: '1px 6px',

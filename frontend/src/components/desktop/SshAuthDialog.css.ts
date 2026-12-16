@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { controlReset } from '~/styles/shared.css'
+import { clippedText, controlReset } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const dialog = style({
@@ -43,14 +43,14 @@ export const contextLabel = style({
   flexShrink: 0,
 })
 
-export const contextValue = style({
-  color: 'var(--foreground)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const contextValue = style([
+  clippedText,
+  {
+    color: 'var(--foreground)',
+    fontFamily: 'var(--font-mono)',
+    fontSize: 'var(--text-8)',
+  },
+])
 
 export const remoteNoticeBox = style({
   display: 'flex',

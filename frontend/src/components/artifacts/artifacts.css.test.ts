@@ -98,17 +98,12 @@ describe('artifacts.css', () => {
     expect(versionOptionTitle).not.toContain('textOverflow')
     expect(versionOptionTitle).not.toContain('whiteSpace')
 
-    const versionDetails = extractStyleCallBlock(source, 'artifactVersionDetails')
-    expect(versionDetails).toContain(`display: 'flex'`)
-    expect(versionDetails).toContain(`alignItems: 'center'`)
-
     const versionMenu = extractStyleCallBlock(source, 'artifactVersionMenu')
-    expect(versionMenu).toContain(`position: 'absolute'`)
-    expect(versionMenu).toContain('margin: 0')
-    expect(versionMenu).toContain(`animation: 'none'`)
+    expect(versionMenu).toContain(`minWidth: '16rem'`)
+    expect(versionMenu).not.toContain(`position: 'absolute'`)
 
     const versionOption = extractStyleCallBlock(source, 'artifactVersionOption')
-    expect(versionOption).toContain(`'boxSizing': 'border-box'`)
+    expect(versionOption).toContain(`boxSizing: 'border-box'`)
 
     const body = extractStyleCallBlock(source, 'artifactReaderBody')
     expect(body).toContain('flex: 1')

@@ -1,14 +1,14 @@
 import type { Accessor, Component } from 'solid-js'
 import type { ManagedSshHost } from '~/api/sshHosts'
-import type { LoadingMenuOption } from '~/components/common/LoadingMenu'
+import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
 import Monitor from 'lucide-solid/icons/monitor'
 import { createMemo, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { LabeledField } from '~/components/common/LabeledField'
-import { LoadingMenu } from '~/components/common/LoadingMenu'
 import { RefreshButton } from '~/components/common/RefreshButton'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { Spinner } from '~/components/common/Spinner'
 import { createSshConnectController } from '~/components/workers/createSshConnectController'
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
@@ -30,7 +30,6 @@ import {
 } from '~/lib/sshGateways'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { ContextChipMenu } from './ContextChipMenu'
 import * as contextCss from './LauncherContextBar.css'
 
 const SSH_CONNECT_NEW = '__ssh_connect_new__'
@@ -173,9 +172,9 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
   })
 
   // Stabilize option object identity across `workerInfoStore` and `SshHostsChanged`
-  // progress ticks so `LoadingMenu`'s `<For>` does not tear down unchanged rows
+  // progress ticks so `SelectMenu`'s `<For>` does not tear down unchanged rows
   // or drop focus/hover while the menu is open.
-  const optionIdentity = createIdentityCache<LoadingMenuOption>({
+  const optionIdentity = createIdentityCache<SelectMenuOption>({
     keyOf: o => o.value,
     equals: (cached, fresh) =>
       cached.label === fresh.label
@@ -202,12 +201,12 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
   // array of fresh objects each time, and `<For>` reconciles by reference, so
   // every row was torn down and rebuilt on each reply: the row under the pointer
   // moved, and a focused row lost focus with the node it sat on.
-  const options = createMemo((): LoadingMenuOption[] => {
+  const options = createMemo((): SelectMenuOption[] => {
     const online = props.state.workers()
     const onlineIds = new Set(online.map(w => w.id))
     const byWorker = sshHostByWorkerId()
 
-    const list: LoadingMenuOption[] = online.map((b) => {
+    const list: SelectMenuOption[] = online.map((b) => {
       const info = workerInfoStore.workerInfo(b.id)
       const sshEntry = byWorker.get(b.id)
       const sshHost = sshEntry?.host
@@ -229,6 +228,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
           ? {
               detail: {
                 text: () => 'SSH',
+                mono: true,
               },
             }
           : {}),
@@ -319,6 +319,20 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     return sshHost?.config?.displayName || workerInfoStore.getName(id) || sshHost?.config?.target || id
   })
 
+  const connectingMessage = (host: Parameters<typeof sshHostDisplayName>[0]) =>
+    sshConnect.waitingHubOnline()
+      ? 'Waiting for remote Worker to come online...'
+      : formatSshProgress(host, `Connecting to ${sshHostDisplayName(host)}...`)
+
+  // Only show the loading placeholder inside the menu when no options exist yet
+  // (e.g. saved offline SSH hosts stay visible while hub worker discovery runs).
+  const chipLoadingLabel = () => (!workersLoaded() && options().length === 0
+    ? 'Loading workers…'
+    : undefined)
+  const fieldLoadingLabel = () => (!workersLoaded()
+    ? 'Loading workers...'
+    : undefined)
+
   return (
     <>
       <Show
@@ -330,13 +344,11 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
             error={sshError()}
             errorId={sshErrorId}
           >
-            <LoadingMenu
+            <SelectMenu
               ariaLabel="Worker"
               value={props.state.workerId()}
               onChange={handleChange}
-              {...(!workersLoaded()
-                ? { loadingLabel: 'Loading workers...' }
-                : {})}
+              loadingLabel={fieldLoadingLabel()}
               emptyLabel="No workers online"
               placeholder="Select a worker"
               options={options()}
@@ -348,9 +360,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
                 <div data-testid="worker-selector-ssh-connecting">
                   <Spinner size="xs" />
                   {' '}
-                  {sshConnect.waitingHubOnline()
-                    ? 'Waiting for remote Worker to come online...'
-                    : formatSshProgress(entry().host, `Connecting to ${sshHostDisplayName(entry().host)}...`)}
+                  {connectingMessage(entry().host)}
                 </div>
               )}
             </Show>
@@ -358,36 +368,35 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
         )}
       >
         <div class={contextCss.chipSection}>
-          <ContextChipMenu
-            label="Worker"
-            icon={Monitor}
-            chipLabel={chipLabel()}
-            value={props.state.workerId()}
-            options={options()}
-            emptyLabel={workersLoaded()
-              ? 'No workers online'
-              : 'Loading workers…'}
-            onChange={handleChange}
-            onRefresh={props.state.refreshWorkers}
-            refreshing={props.state.workersRefreshing()}
-            refreshTitle="Refresh workers"
-            testId="worker-select-menu"
-            onOpen={() => props.state.prefetchOnlineWorkerInfos()}
-            invalid={Boolean(sshError())}
-            describedBy={sshErrorId}
-            {...(props.onClose
-              ? { onClose: props.onClose }
-              : {})}
-          />
+          <div class={contextCss.chipItem}>
+            <SelectMenu
+              variant="chip"
+              ariaLabel="Worker"
+              headerTitle="Worker"
+              icon={Monitor}
+              triggerLabel={chipLabel()}
+              value={props.state.workerId()}
+              options={options()}
+              loadingLabel={chipLoadingLabel()}
+              emptyLabel="No workers online"
+              onChange={handleChange}
+              onRefresh={() => void props.state.refreshWorkers()}
+              refreshing={props.state.workersRefreshing()}
+              refreshTitle="Refresh workers"
+              data-testid="worker-select-menu"
+              onOpen={() => props.state.prefetchOnlineWorkerInfos()}
+              ariaInvalid={Boolean(sshError())}
+              ariaDescribedBy={sshError()
+                ? sshErrorId
+                : undefined}
+              onClose={props.onClose}
+            />
+          </div>
           <Show when={connectingEntry()}>
             {entry => (
               <div class={contextCss.inlineStatusChip} data-testid="worker-selector-ssh-connecting">
                 <Spinner size="xs" />
-                <span>
-                  {sshConnect.waitingHubOnline()
-                    ? 'Waiting for remote Worker to come online...'
-                    : formatSshProgress(entry().host, `Connecting to ${sshHostDisplayName(entry().host)}...`)}
-                </span>
+                <span>{connectingMessage(entry().host)}</span>
               </div>
             )}
           </Show>

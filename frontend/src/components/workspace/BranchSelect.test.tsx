@@ -119,7 +119,7 @@ describe('BranchSelect', () => {
   // The prompt is the TRIGGER's, not a row. It used to be injected into the
   // options as well, so the same string showed twice -- and the extra row made
   // the list one entry long in a repository with no branches, which is what
-  // stopped `LoadingMenu` deriving its own empty state.
+  // stopped `SelectMenu` deriving its own empty state.
   it('shows the prompt on the trigger and never as an option', () => {
     renderBranchSelect({
       local: [

@@ -9,33 +9,11 @@ import { clippedText } from '~/styles/shared.css'
 import { hoverForTooltip, stubClipped } from '~/test-support/clipStub'
 import { classSelector } from '~/test-support/composedClass'
 
-vi.mock('~/components/common/DropdownMenu', () => ({
-  DropdownMenu: (props: any) => (
-    <>
-      {props.trigger({
-        'aria-expanded': false,
-        'ref': () => {},
-        'onPointerDown': () => {},
-        'onClick': () => {},
-      })}
-      <div>{props.children}</div>
-    </>
-  ),
-  DropdownMenuCheckableItem: (props: any) => (
-    <button
-      type="button"
-      role={props.kind === 'radio'
-        ? 'menuitemradio'
-        : 'menuitemcheckbox'}
-      aria-checked={props.checked ? 'true' : 'false'}
-      data-testid={props['data-testid']}
-      onClick={() => props.onSelect()}
-    >
-      {props.leading}
-      <span>{props.label}</span>
-    </button>
-  ),
-}))
+function openProviderMenu() {
+  const trigger = screen.getByTestId('agent-provider-selector-trigger')
+  if (trigger.getAttribute('aria-expanded') !== 'true')
+    fireEvent.click(trigger)
+}
 
 describe('AgentProviderSelector', () => {
   it('sorts providers alphabetically by label', () => {
@@ -139,6 +117,7 @@ describe('AgentProviderSelector', () => {
 
     expect(screen.getByTestId('agent-provider-selector-trigger')).toHaveTextContent('Codex')
 
+    openProviderMenu()
     await fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`))
 
     expect(onChange).toHaveBeenCalledWith(AgentProvider.CLAUDE_CODE)
@@ -169,6 +148,7 @@ describe('AgentProviderSelector', () => {
         />
       ))
 
+      openProviderMenu()
       const option = screen.getByTestId(`agent-provider-option-${provider}`)
       expect(option).toHaveTextContent(label)
     },
@@ -184,6 +164,7 @@ describe('AgentProviderSelector', () => {
       />
     ))
 
+    openProviderMenu()
     expect(screen.queryByTestId(`agent-provider-option-${AgentProvider.OPENCODE}`)).toBeNull()
     expect(screen.queryByTestId(`agent-provider-option-${AgentProvider.GITHUB_COPILOT}`)).toBeNull()
   })
@@ -199,6 +180,7 @@ describe('AgentProviderSelector', () => {
     ))
     const trigger = screen.getByTestId('agent-provider-selector-trigger')
     expect(trigger).toHaveAttribute('aria-label', 'Agent Provider')
+    openProviderMenu()
     const codexOpt = screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`)
     expect(codexOpt).toHaveAttribute('role', 'menuitemradio')
     expect(codexOpt).toHaveAttribute('aria-checked', 'true')

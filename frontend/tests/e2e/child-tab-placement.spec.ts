@@ -48,7 +48,7 @@ async function openFileFormFrom(page: Page, sourceId: string, path: string): Pro
 
 async function pickParent(page: Page, file: Locator, title: string) {
   await file.getByRole('button', { name: /Parent tab|Choose parent tab/ }).click()
-  await page.getByRole('searchbox', { name: 'Filter tabs' }).fill(title)
+  await page.getByRole('combobox', { name: 'Filter tabs' }).fill(title)
   await page.getByRole('menuitemradio', {
     name: new RegExp(title),
   }).click()
@@ -340,7 +340,7 @@ test('places a child in a different repository and changes its parent without re
   await page.setViewportSize({ width: 390, height: 844 })
   const chooseParent = disposableForm.getByRole('button', { name: 'Choose parent tab' })
   await chooseParent.press('Enter')
-  const filter = page.getByRole('searchbox', { name: 'Filter tabs' })
+  const filter = page.getByRole('combobox', { name: 'Filter tabs' })
   await expect(filter).toBeFocused()
   await filter.fill('Parent shell')
   await filter.press('ArrowDown')

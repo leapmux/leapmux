@@ -1003,6 +1003,8 @@ describe('SshHostDialog', () => {
     fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
       target: { value: 'gpu-box' },
     })
+    // Open the gateway menu once so its rows mount, then start testing.
+    fireEvent.click(screen.getByTestId('ssh-gateway-picker-trigger'))
     fireEvent.click(screen.getByTestId('ssh-host-test-button'))
 
     // Gateway picker must be disabled while testing() is true.

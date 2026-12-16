@@ -1,12 +1,9 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactCatalogWorkerTarget } from './artifactCatalog'
-import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { For } from 'solid-js'
-import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
-import { Icon } from '~/components/common/Icon'
+import { createMemo } from 'solid-js'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ARTIFACT_FILTER_KINDS, artifactKindLabel } from './artifactCatalog'
-import * as styles from './artifactsLibrary.css'
 
 interface ArtifactFilterOption<T> {
   value: T
@@ -14,45 +11,49 @@ interface ArtifactFilterOption<T> {
 }
 
 function ArtifactFilterMenu<T>(props: {
+  testId: string
   ariaLabel: string
-  currentLabel: string
   allLabel: string
   allValue: T
   options: readonly ArtifactFilterOption<T>[]
   value: T
   onChange: (value: T) => void
 }): JSX.Element {
+  const menuOptions = createMemo(() => [
+    {
+      value: String(props.allValue),
+      label: props.allLabel,
+    },
+    ...props.options.map(option => ({
+      value: String(option.value),
+      label: option.label,
+    })),
+  ])
+
+  const handleChange = (raw: string) => {
+    if (raw === String(props.allValue)) {
+      props.onChange(props.allValue)
+      return
+    }
+    const match = props.options.find(option => String(option.value) === raw)
+    if (match)
+      props.onChange(match.value)
+  }
+
   return (
-    <DropdownMenu
-      trigger={trigger => (
-        <button
-          type="button"
-          class={styles.librarySelect}
-          aria-label={props.ariaLabel}
-          {...trigger}
-        >
-          <span>{props.currentLabel}</span>
-          <Icon icon={ChevronDown} size="xs" aria-hidden="true" />
-        </button>
-      )}
-    >
-      <DropdownMenuCheckableItem
-        kind="radio"
-        label={props.allLabel}
-        checked={props.value === props.allValue}
-        onSelect={() => props.onChange(props.allValue)}
-      />
-      <For each={props.options}>
-        {option => (
-          <DropdownMenuCheckableItem
-            kind="radio"
-            label={option.label}
-            checked={props.value === option.value}
-            onSelect={() => props.onChange(option.value)}
-          />
-        )}
-      </For>
-    </DropdownMenu>
+    <SelectMenu
+      variant="chip"
+      data-testid={props.testId}
+      ariaLabel={props.ariaLabel}
+      value={String(props.value)}
+      options={menuOptions()}
+      emptyLabel={props.allLabel}
+      placeholder={props.value !== props.allValue
+        ? String(props.value)
+        : undefined}
+      customized={props.value !== props.allValue}
+      onChange={handleChange}
+    />
   )
 }
 
@@ -67,14 +68,10 @@ export interface ArtifactKindFilterMenuProps {
 }
 
 export function ArtifactKindFilterMenu(props: ArtifactKindFilterMenuProps): JSX.Element {
-  const currentLabel = () => props.value === ArtifactKind.UNSPECIFIED
-    ? 'All kinds'
-    : artifactKindLabel(props.value)
-
   return (
     <ArtifactFilterMenu
+      testId="artifact-kind-filter-menu"
       ariaLabel="Filter by kind"
-      currentLabel={currentLabel()}
       allLabel="All kinds"
       allValue={ArtifactKind.UNSPECIFIED}
       options={KIND_OPTIONS}
@@ -91,21 +88,15 @@ export interface ArtifactWorkerFilterMenuProps {
 }
 
 export function ArtifactWorkerFilterMenu(props: ArtifactWorkerFilterMenuProps): JSX.Element {
-  const currentLabel = () => {
-    if (!props.value)
-      return 'All workers'
-    const match = props.workers.find(w => w.workerId === props.value)
-    return match?.workerName || props.value
-  }
-  const options = () => props.workers.map(worker => ({
+  const options = createMemo(() => props.workers.map(worker => ({
     value: worker.workerId,
     label: worker.workerName || worker.workerId,
-  }))
+  })))
 
   return (
     <ArtifactFilterMenu
+      testId="artifact-worker-filter-menu"
       ariaLabel="Filter by worker"
-      currentLabel={currentLabel()}
       allLabel="All workers"
       allValue=""
       options={options()}

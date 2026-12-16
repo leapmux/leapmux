@@ -3,15 +3,15 @@ import type { CheckoutLaunchBinding } from './useLauncher'
 import type { ParentChoice, TabPlacement } from '~/stores/draftTabs.store'
 import type { Tab } from '~/stores/tab.types'
 import { ChevronDown } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
-import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { PillGroup } from '~/components/common/PillGroup'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { fieldTriggerChevron } from '~/styles/shared.css'
+import { fieldTriggerChevron, fullWidthFieldTrigger } from '~/styles/shared.css'
 import * as styles from './TabParentPicker.css'
 
 const placementOptions = [
@@ -229,16 +229,21 @@ export const TabParentPicker: Component<{
   hidePlacement?: boolean | undefined
   hideIssue?: boolean | undefined
 }> = (props) => {
-  const [query, setQuery] = createSignal('')
-  let panel: HTMLElement | undefined
-  let search: HTMLInputElement | undefined
   const details = createMemo(() => parentDetails(props.draft.parents()))
-  const matches = createMemo(() => {
-    const term = query().trim().toLocaleLowerCase()
-    return props.draft.parents().filter(tab =>
-      `${tabDisplayLabel(tab)} ${details().get(tab.id)} ${tab.id}`.toLocaleLowerCase().includes(term),
-    )
-  })
+  const options = createMemo(() =>
+    props.draft.parents().map((tab) => {
+      const label = tabDisplayLabel(tab)
+      const detailText = details().get(tab.id) ?? ''
+      return {
+        value: tab.id,
+        label,
+        searchText: `${label} ${detailText} ${tab.id}`,
+        detail: {
+          text: () => details().get(tab.id) ?? '',
+        },
+      }
+    }),
+  )
 
   return (
     <div class={styles.fields}>
@@ -258,12 +263,19 @@ export const TabParentPicker: Component<{
       <Show when={props.draft.placement() === 'child'}>
         <div class={styles.field}>
           <span class={styles.label}>Parent tab</span>
-          <DropdownMenu
-            as="div"
-            aria-label="Parent tab choices"
-            class={styles.menu}
-            matchTriggerWidth
-            popoverRef={(value) => { panel = value }}
+          <SelectMenu
+            variant="field"
+            ariaLabel="Parent tab choices"
+            value={props.draft.selected()}
+            onChange={props.draft.choose}
+            options={options()}
+            filter
+            filterPlaceholder="Filter tabs"
+            filterAriaLabel="Filter tabs"
+            emptyLabel="No matching tabs"
+            noMatchesLabel="No matching tabs"
+            disabled={props.disabled ?? false}
+            data-testid="tab-parent-picker-menu"
             trigger={trigger => (
               <button
                 type="button"
@@ -271,13 +283,8 @@ export const TabParentPicker: Component<{
                   ? `Parent tab, ${tabDisplayLabel(props.draft.parent()!)}`
                   : 'Choose parent tab'}
                 {...trigger}
-                class={styles.trigger}
+                class={fullWidthFieldTrigger}
                 disabled={props.disabled ?? false}
-                onClick={() => {
-                  trigger.onClick()
-                  setQuery('')
-                  queueMicrotask(() => search?.focus())
-                }}
               >
                 <ClippedText text={props.draft.parent()
                   ? tabDisplayLabel(props.draft.parent()!)
@@ -286,36 +293,7 @@ export const TabParentPicker: Component<{
                 <ChevronDown size={16} class={fieldTriggerChevron} aria-hidden="true" />
               </button>
             )}
-          >
-            <input
-              ref={(element) => { search = element }}
-              type="search"
-              aria-label="Filter tabs"
-              placeholder="Filter tabs"
-              value={query()}
-              onInput={event => setQuery(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowDown') {
-                  event.preventDefault()
-                  panel?.querySelector<HTMLElement>('[role="menuitemradio"]')?.focus()
-                }
-              }}
-            />
-            <For each={matches()} fallback={<p class={styles.empty}>No matching tabs</p>}>
-              {tab => (
-                <DropdownMenuCheckableItem
-                  kind="radio"
-                  label={tabDisplayLabel(tab)}
-                  detail={() => details().get(tab.id) ?? ''}
-                  checked={props.draft.selected() === tab.id}
-                  onSelect={() => {
-                    props.draft.choose(tab.id)
-                    panel?.hidePopover()
-                  }}
-                />
-              )}
-            </For>
-          </DropdownMenu>
+          />
         </div>
         <Show when={!props.hideIssue && props.draft.issue()}>
           <p class={styles.empty} role="status">{props.draft.issue()}</p>

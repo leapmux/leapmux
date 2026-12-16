@@ -1,8 +1,9 @@
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { resolvedCurrent } from '~/components/chat/settingsGroups'
+import { MAX_DRAWN_OPTIONS } from '~/components/common/SelectMenu'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { OptionGroupPopover } from './OptionGroupPopover'
 
@@ -15,7 +16,7 @@ vi.mock('~/components/chat/settingsGroups', async (importOriginal) => {
   }
 })
 
-function group(overrides: Partial<Omit<AvailableOptionGroup, 'options'>> & { options: { id: string, name?: string }[] }): AvailableOptionGroup {
+function group(overrides: Partial<Omit<AvailableOptionGroup, 'options'>> & { options: { id: string, name?: string, description?: string }[] }): AvailableOptionGroup {
   return {
     id: 'model',
     label: 'Model',
@@ -338,7 +339,7 @@ describe('OptionGroupPopover', () => {
     expect(screen.queryByRole('menuitemradio', { hidden: true })).toBeNull()
   })
 
-  it('switches to a filterable listbox past the searchable threshold', () => {
+  it('switches to a searchable menu past the searchable threshold while keeping menuitemradio roles', () => {
     const many = Array.from({ length: 8 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}` }))
     renderPopover({
       groups: [
@@ -346,7 +347,7 @@ describe('OptionGroupPopover', () => {
       ],
     })
     expect(screen.getByTestId('model-filter')).toBeInTheDocument()
-    expect(screen.queryByRole('menuitemradio', { hidden: true })).toBeNull()
+    expect(screen.getAllByRole('menuitemradio', { hidden: true })).toHaveLength(8)
   })
 
   it('keeps radio items at exactly the threshold', () => {
@@ -360,11 +361,13 @@ describe('OptionGroupPopover', () => {
     expect(screen.getAllByRole('menuitemradio', { hidden: true })).toHaveLength(7)
   })
 
-  it('gives the popover the group name, so its items announce which axis they set', () => {
-    // A bare <menu> of menuitemradio children carries no accessible name, and
+  it('gives the menu the group name, so its items announce which axis they set', () => {
+    // A bare menu of menuitemradio children carries no accessible name, and
     // the values alone ("default", "plan") do not say what they configure.
     renderPopover({ popoverTestId: 'model-popover' })
-    expect(screen.getByTestId('model-popover')).toHaveAttribute('aria-label', 'Model')
+    const popover = screen.getByTestId('model-popover')
+    expect(popover).not.toHaveAttribute('aria-label')
+    expect(within(popover).getByRole('menu', { hidden: true })).toHaveAttribute('aria-label', 'Model')
   })
 
   it('keeps each option row\'s DOM stable across a catalog re-broadcast', async () => {
@@ -374,11 +377,10 @@ describe('OptionGroupPopover', () => {
     // pointerdown and their click and the pick is lost -- the model picker goes
     // effectively unclickable under load.
     //
-    // Two guards hold this today and either one alone is sufficient: `<Index>`
-    // in OptionGroupMenuItems keys rows by position, and the `items` memo's
-    // value comparator hands back the previous array. This test asserts the
-    // OUTCOME, so it survives a change to either mechanism and fails once both
-    // are gone -- which is the state the invariant actually cares about.
+    // The `items` memo's value comparator hands back the previous array whenever
+    // option ids and labels are unchanged, so `<For>` inside `SelectMenuPanel`
+    // reuses every row DOM node across broadcasts. This test asserts the
+    // OUTCOME directly so it catches any regression that rebuilds rows.
     const options = [
       { id: 'opus', name: 'Opus' },
       { id: 'sonnet', name: 'Sonnet' },
@@ -579,14 +581,14 @@ describe('OptionGroupPopover', () => {
       />
     ))
     await fireEvent.click(screen.getByTestId('trigger'))
-    expect(screen.getAllByRole('option', { hidden: true })).toHaveLength(400)
+    expect(screen.getAllByRole('menuitemradio', { hidden: true }).length).toBeLessThanOrEqual(MAX_DRAWN_OPTIONS + 1)
 
     vi.mocked(resolvedCurrent).mockClear()
     setValues({ model: 'model-399' })
     await Promise.resolve()
 
     expect(screen.getByTestId('trigger')).toHaveTextContent('Model 399')
-    expect(screen.getByTestId('model-model-399')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('model-model-399')).toHaveAttribute('aria-checked', 'true')
     expect(vi.mocked(resolvedCurrent).mock.calls.length).toBeLessThanOrEqual(1)
   })
 
@@ -632,5 +634,162 @@ describe('OptionGroupPopover', () => {
     expect(screen.getByTestId('trigger')).toHaveTextContent('Opus (1M context)')
     // ...and the frozen menu still shows the rows the user opened.
     expect(screen.queryByTestId('model-opus[1m]')).toBeNull()
+  })
+
+  it('closes a searchable popover without firing onChange when clicking a withdrawn frozen option', async () => {
+    const initialOptions = Array.from({ length: 10 }, (_, i) => ({
+      id: `model-${i}`,
+      name: `Model ${i}`,
+    }))
+    const [groups, setGroups] = createSignal([
+      group({ options: initialOptions, currentValue: 'model-0' }),
+    ])
+    const onChange = vi.fn()
+    render(() => (
+      <OptionGroupPopover
+        groupId="model"
+        optionGroups={groups()}
+        optionValues={{}}
+        onChange={onChange}
+        popoverTestId="model-popover"
+        trigger={triggerProps => <button data-testid="trigger" {...triggerProps} />}
+      />
+    ))
+
+    await fireEvent.click(screen.getByTestId('trigger'))
+    const popover = screen.getByTestId('model-popover')
+    expect(popover.matches(':popover-open')).toBe(true)
+
+    // Replace catalog while open, withdrawing model-9.
+    setGroups([
+      group({
+        options: initialOptions.slice(0, 9),
+        currentValue: 'model-0',
+      }),
+    ])
+    await Promise.resolve()
+
+    // Clicking the frozen withdrawn option must not apply it and must close the popover.
+    await fireEvent.click(screen.getByTestId('model-model-9'))
+    expect(onChange).not.toHaveBeenCalled()
+    expect(popover.matches(':popover-open')).toBe(false)
+  })
+
+  it('keeps the popover open and trigger DOM stable when catalog size crosses the filter threshold or currentLabel updates', async () => {
+    const seven = Array.from({ length: 7 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}` }))
+    const eight = [
+      ...seven,
+      { id: 'm7', name: 'Model 7' },
+    ]
+    const [groups, setGroups] = createSignal([
+      group({ options: seven, currentValue: 'm0' }),
+    ])
+    const [disabledReason, setDisabledReason] = createSignal<string | undefined>(undefined)
+    render(() => (
+      <OptionGroupPopover
+        groupId="model"
+        optionGroups={groups()}
+        optionValues={{}}
+        onChange={() => {}}
+        disabledReason={disabledReason()}
+        popoverTestId="model-popover"
+        trigger={(triggerProps, view) => (
+          <button data-testid="trigger" {...triggerProps}>{view.currentLabel}</button>
+        )}
+      />
+    ))
+
+    const triggerBefore = screen.getByTestId('trigger')
+    await fireEvent.click(triggerBefore)
+    const popoverBefore = screen.getByTestId('model-popover')
+    expect(popoverBefore.matches(':popover-open')).toBe(true)
+
+    // Growing past the filter threshold and toggling disabledReason must not remount the open popover or trigger.
+    setGroups([
+      group({ options: eight, currentValue: 'm1' }),
+    ])
+    setDisabledReason('Agent is busy')
+    await Promise.resolve()
+
+    expect(screen.getByTestId('trigger')).toBe(triggerBefore)
+    expect(triggerBefore).toHaveTextContent('Model 1')
+    expect(screen.getByTestId('model-popover')).toBe(popoverBefore)
+    expect(popoverBefore.matches(':popover-open')).toBe(true)
+  })
+
+  it('renders the read-only searchable fallback inside a styled empty block', async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}` }))
+    render(() => (
+      <OptionGroupPopover
+        groupId="model"
+        optionGroups={[
+          group({ options: ten, currentValue: 'm2', mutable: false }),
+        ]}
+        optionValues={{}}
+        popoverTestId="model-popover"
+        trigger={triggerProps => <button data-testid="trigger" {...triggerProps} />}
+      />
+    ))
+
+    await fireEvent.click(screen.getByTestId('trigger'))
+    const fallback = screen.getByText('Model 2')
+    expect(fallback.tagName).toBe('DIV')
+    expect(fallback.className).not.toBe('')
+    expect(fallback).not.toHaveAttribute('title')
+    expect(fallback.parentElement!.style.display).toBe('contents')
+  })
+
+  it('falls back to the group label when disabled with >7 options and current is absent from the list', async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}` }))
+    render(() => (
+      <OptionGroupPopover
+        groupId="customAxis"
+        optionGroups={[
+          group({
+            id: 'customAxis',
+            label: 'Reasoning',
+            options: ten,
+            currentValue: 'gone',
+            defaultValue: '',
+            mutable: false,
+          }),
+        ]}
+        optionValues={{}}
+        popoverTestId="axis-popover"
+        trigger={triggerProps => <button data-testid="trigger" {...triggerProps} />}
+      />
+    ))
+
+    await fireEvent.click(screen.getByTestId('trigger'))
+    const fallback = screen.getByText('Reasoning')
+    expect(fallback.tagName).toBe('DIV')
+    expect(fallback).not.toHaveAttribute('title')
+    expect(fallback.parentElement!.style.display).toBe('contents')
+  })
+
+  it('wraps a radio option in a Tooltip only when it has description text', () => {
+    render(() => (
+      <OptionGroupPopover
+        groupId="effort"
+        optionGroups={[
+          group({
+            id: 'effort',
+            label: 'Effort',
+            currentValue: 'high',
+            options: [
+              { id: 'high', name: 'High', description: 'Comprehensive' },
+              { id: 'low', name: 'Low' },
+            ],
+          }),
+        ]}
+        optionValues={{}}
+        trigger={triggerProps => <button data-testid="trigger" {...triggerProps} />}
+      />
+    ))
+
+    const withTip = screen.getByTestId('effort-high').parentElement!
+    expect(withTip.tagName).toBe('SPAN')
+    expect((withTip as HTMLElement).style.display).toBe('contents')
+    expect(screen.getByTestId('effort-low').parentElement!.tagName).not.toBe('SPAN')
   })
 })

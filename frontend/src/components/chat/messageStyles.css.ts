@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { codeTypography, codeWrap } from '~/styles/codeBlock'
+import { clippedText } from '~/styles/shared.css'
 import { CHAT_PAD_LEFT_VAR, CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR } from './chatChromeVars'
 import { BAND_BORDER_PX } from './chatRowGeometry'
 import { codeSurface } from './syntaxTokenColors.css'
@@ -602,9 +603,4 @@ export const agentMessageSender = style({
   marginBottom: 'var(--space-2)',
 })
 
-export const agentMessageSenderText = style({
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const agentMessageSenderText = clippedText

@@ -1589,7 +1589,7 @@ export async function toggleModeWithShortcut(page: Page, expectedChip: string): 
 /**
  * The option-group id encoded in an option's test id.
  *
- * `OptionGroupMenuItems` emits `<groupId>-<value>` for every option. A group id
+ * `OptionGroupPopover` emits `<groupId>-<value>` for every option. A group id
  * never contains a hyphen while a value can ("danger-full-access"), so the
  * split is on the FIRST hyphen.
  */
@@ -1733,10 +1733,7 @@ export async function applyPermissionPreset(page: Page, kind: 'smart' | 'bypass'
       const groupMenu = await openSettingsMenu(page, groupId)
       const selected = groupMenu.getByTestId(`${groupId}-${value}`)
       await expect(selected).toBeEnabled()
-      const selectedAttribute = (await selected.getAttribute('role')) === 'option'
-        ? 'aria-selected'
-        : 'aria-checked'
-      await expect(selected).toHaveAttribute(selectedAttribute, 'true')
+      await expect(selected).toHaveAttribute('aria-checked', 'true')
     }
     await closeComposerMenus(page)
     return
@@ -1872,11 +1869,11 @@ export async function chooseSettingsOption(page: Page, testId: string) {
 }
 
 /**
- * The option rows of an open settings menu. The menu draws up to seven options as radio items and a longer list as a
- * filterable list box. Both carry the test ID `<groupId>-<value>`. A row's label element and the filter box carry test
- * IDs with the same prefix, so the selector reads the rows by their role alone.
+ * The option rows of an open settings menu. Both short and searchable menus draw radio items carrying the test ID
+ * `<groupId>-<value>`. A row's label element and the filter box carry test IDs with the same prefix, so the selector
+ * reads the rows by their role alone.
  */
-const SETTINGS_OPTION_ROWS = '[role="menuitemradio"], [role="option"]'
+const SETTINGS_OPTION_ROWS = '[role="menuitemradio"]'
 
 /**
  * Return the values that the settings menu offers for one option group, in menu order.
@@ -1907,10 +1904,7 @@ export async function expectSettingsOptionChosen(page: Page, testId: string) {
   await expect(async () => {
     const menu = await openSettingsMenu(page, settingsGroupIdOf(testId))
     const option = menu.locator(`[data-testid="${testId}"]`)
-    const selectedAttribute = (await option.getAttribute('role')) === 'option'
-      ? 'aria-selected'
-      : 'aria-checked'
-    await expect(option).toHaveAttribute(selectedAttribute, 'true')
+    await expect(option).toHaveAttribute('aria-checked', 'true')
   }).toPass()
   await closeComposerMenus(page)
 }
@@ -1923,7 +1917,7 @@ export async function expectNoSettingsOptionChosen(page: Page, groupId: string) 
   await expect(async () => {
     const menu = await openSettingsMenu(page, groupId)
     await expect(menu.locator(SETTINGS_OPTION_ROWS)).not.toHaveCount(0)
-    await expect(menu.locator('[role="menuitemradio"][aria-checked="true"], [role="option"][aria-selected="true"]')).toHaveCount(0)
+    await expect(menu.locator('[role="menuitemradio"][aria-checked="true"]')).toHaveCount(0)
   }).toPass()
   await closeComposerMenus(page)
 }
@@ -2545,7 +2539,7 @@ export async function boxOf(locator: Locator): Promise<{ x: number, y: number, w
  * its first open and keeps them mounted, so this helper opens the menu and
  * scopes the click to the row that owns them.
  */
-// `~/components/common/LoadingMenu` writes these test IDs. `src/test-support/menu.ts` holds the equivalent Vitest query templates.
+// `~/components/common/SelectMenu` writes these test IDs. `src/test-support/menu.ts` holds the equivalent Vitest query templates.
 // DOM queries and Playwright locators use different APIs, so they cannot share query code. Apply test-ID changes in all three files.
 export async function pickMenuOption(scope: Locator, base: string, value: string): Promise<void> {
   await openMenu(scope, base)
@@ -2553,7 +2547,7 @@ export async function pickMenuOption(scope: Locator, base: string, value: string
 }
 
 /**
- * Open `LoadingMenu` only when it is closed.
+ * Open `SelectMenu` only when it is closed.
  * A caller can then read its options and select one without closing the menu between those operations.
  * An unconditional toggle would hide the item from the accessibility tree before the click.
  */
@@ -2590,7 +2584,7 @@ export async function pickTheme(scope: Locator, themeId: string): Promise<void> 
 }
 
 /**
- * Open `LoadingMenu` before reading its option labels. A closed popover is absent from the accessibility tree.
+ * Open `SelectMenu` before reading its option labels. A closed popover is absent from the accessibility tree.
  * A role query cannot distinguish that closed menu from an empty list, so an assertion can wait until the test deadline.
  * The previous native `<select>` exposed its `<option>` values while closed.
  */

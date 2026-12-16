@@ -1,6 +1,9 @@
 import { globalStyle, style } from '@vanilla-extract/css'
+import { declareAppLayers } from '~/styles/layers'
 import { POPOVER_CARD_PADDING } from '~/styles/popoverTokens'
 import { bodyHeight } from '~/styles/tokens'
+
+const { oatOverride } = declareAppLayers()
 
 /**
  * A dropdown host produces NO BOX OF ITS OWN, whether or not it has a trigger.
@@ -103,12 +106,12 @@ export const touchScrollContain = style({
  * overflow instead.
  *
  * Deliberately NOT folded into `popoverBase`, although every consumer of this
- * class composes that one. `popoverBase` also carries the link and code-language
- * popovers in `~/components/chat/markdownEditor/MarkdownEditor.css.ts`, and that
- * file records why `overflow-y` must not reach them: with `overflow-y` inherited
+ * class composes that one. `popoverBase` also carries the link popover in
+ * `~/components/chat/markdownEditor/MarkdownEditor.css.ts`, and that file
+ * records why `overflow-y` must not reach it: with `overflow-y` inherited
  * from the popover chrome, CSS computes `overflow-x` to `auto` as well, and the
  * link card grew a horizontal scrollbar that pushed its remove button out of
- * view. One of them also sets a competing `max-width` of its own.
+ * view. It also sets a competing `max-width` of its own.
  */
 export const popoverColumnClamp = style([
   popoverBase,
@@ -156,10 +159,33 @@ const dialogHeight = `var(${DIALOG_HEIGHT_VAR}, ${bodyHeight})`
 export const popoverMenuClamp = style([
   popoverColumnClamp,
   {
-    maxHeight: `min(${dialogHeight}, ${VIEWPORT_MAX_HEIGHT})`,
-    overflow: 'auto',
+    'maxHeight': `min(${dialogHeight}, ${VIEWPORT_MAX_HEIGHT})`,
+    // Surface, padding, and overflow defaults live in `oatOverride` so they
+    // beat Oat's `base`/`components` layers while losing deterministically to
+    // unlayered consumer classes (LinkPopover, GridSizePopover, folderPopover,
+    // popoverStructuredMenu) regardless of bundler chunk order.
+    '@layer': {
+      [oatOverride]: {
+        overflow: 'auto',
+        backgroundColor: 'var(--background)',
+        border: '1px solid var(--border)',
+        boxShadow: 'var(--shadow-medium)',
+        padding: 'var(--space-1) 0',
+        listStyle: 'none',
+      },
+    },
   },
 ])
+
+/**
+ * Applied on top of `popoverMenuClamp` when a menu manages its own sticky header
+ * and inner scrollable list (`DropdownMenuHeader` + `DropdownMenuList`). Zero
+ * padding and hidden overflow keep the header edge-to-edge without double scrollbars.
+ */
+export const popoverStructuredMenu = style({
+  padding: 0,
+  overflow: 'hidden',
+})
 
 /**
  * The extra clamp a FIELD-shaped menu takes: never wider than its own trigger.
@@ -172,7 +198,7 @@ export const popoverMenuClamp = style([
  * always a field: a kebab is a 24px icon button, and capping its menu at its
  * trigger leaves a 24px column with every row unreadable. Only a caller that
  * knows its trigger is field-shaped asks for this -- `DropdownMenu`'s
- * `matchTriggerWidth`, which `LoadingMenu` sets and nothing else does.
+ * `matchTriggerWidth`, which `SelectMenu` sets for field triggers.
  *
  * `min-width` is restated because Oat's own `ot-dropdown [popover]` rule sets
  * `min-width: 12rem`, and a min-width ALWAYS beats a max-width -- a trigger

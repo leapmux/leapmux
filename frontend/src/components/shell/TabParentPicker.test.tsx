@@ -2,10 +2,11 @@ import type { Tab } from '~/stores/tab.types'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { fullWidthFieldTrigger } from '~/styles/shared.css'
 import { extractStyleCallBlock } from '~/test-support/styleSource'
 import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
 
@@ -126,11 +127,68 @@ describe('createTabParentDraft', () => {
     expect(screen.getByRole('button', { name: 'Parent tab, vim main.go' })).toBeInTheDocument()
   })
 
-  it('styles the parent picker trigger as a neutral field trigger rather than a primary button', () => {
-    const pickerDir = dirname(fileURLToPath(import.meta.url))
-    const cssSource = readFileSync(join(pickerDir, 'TabParentPicker.css.ts'), 'utf8')
-    expect(cssSource).toContain('export const trigger = fullWidthFieldTrigger')
+  it('filters parent tabs via SelectMenu, commits the chosen parent, and shows No matching tabs on empty search', () => {
+    const tabs: Tab[] = [
+      {
+        id: 'agent-1',
+        type: TabType.AGENT,
+        workspaceId: 'ws-1',
+        parentTabId: '',
+        title: 'Backend Agent',
+      },
+      {
+        id: 'term-2',
+        type: TabType.TERMINAL,
+        workspaceId: 'ws-1',
+        parentTabId: '',
+        title: 'Build Shell',
+      },
+    ]
 
+    let chosenId = ''
+    render(() => {
+      const draft = createTabParentDraft(() => ({
+        tabs: () => tabs,
+        initialPlacement: 'child',
+        onChoiceChange: (choice) => {
+          if (choice.placement === 'child' && choice.status === 'selected')
+            chosenId = choice.tabId
+        },
+      }))
+      return <TabParentPicker draft={draft} />
+    })
+
+    const trigger = screen.getByRole('button', { name: 'Choose parent tab' })
+    fireEvent.click(trigger)
+    const filter = screen.getByRole('combobox', { name: 'Filter tabs' })
+
+    fireEvent.input(filter, {
+      target: { value: 'does-not-exist' },
+    })
+    expect(screen.getByText('No matching tabs')).toBeInTheDocument()
+
+    fireEvent.input(filter, {
+      target: { value: 'Build Shell Terminal' },
+    })
+    const option = screen.getByRole('menuitemradio', { name: /Build Shell/ })
+    fireEvent.click(option)
+
+    expect(chosenId).toBe('term-2')
+    expect(screen.getByRole('button', { name: 'Parent tab, Build Shell' })).toBeInTheDocument()
+  })
+
+  it('styles the parent picker trigger as a neutral field trigger rather than a primary button', () => {
+    render(() => {
+      const draft = createTabParentDraft(() => ({
+        tabs: () => [],
+        initialPlacement: 'child',
+      }))
+      return <TabParentPicker draft={draft} />
+    })
+    const trigger = screen.getByRole('button', { name: 'Choose parent tab' })
+    expect(trigger.className.split(' ')).toEqual(expect.arrayContaining(fullWidthFieldTrigger.split(' ')))
+
+    const pickerDir = dirname(fileURLToPath(import.meta.url))
     const sharedSource = readFileSync(join(pickerDir, '../../styles/shared.css.ts'), 'utf8')
     const triggerStyle = extractStyleCallBlock(sharedSource, 'fullWidthFieldTrigger')
     expect(triggerStyle).toContain('fieldTrigger')

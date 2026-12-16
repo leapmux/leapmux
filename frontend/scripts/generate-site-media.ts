@@ -787,7 +787,7 @@ async function captureDialogsAndMenus(
     const gitTrigger = launcher.getByTestId('git-mode-trigger')
     await gitTrigger.waitFor({ state: 'visible', timeout: 10_000 })
     await gitTrigger.click()
-    const gitMenu = page.locator('[popover][aria-label="Git options"]:visible').first()
+    const gitMenu = page.locator('[data-testid="git-mode-menu"]:visible').first()
     await gitMenu.waitFor({ state: 'visible', timeout: 10_000 })
     await page.waitForTimeout(150)
     await snap(page, 'launcher-git-options', theme, () => launcherClip({ locator: gitMenu, name: 'git mode menu' }), recorded)

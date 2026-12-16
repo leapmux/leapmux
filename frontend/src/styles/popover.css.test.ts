@@ -4,8 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { rows as backgroundTaskRows } from '~/components/backgroundtasks/BackgroundTaskPanel.css'
 import { lensCard } from '~/components/chat/timeline/RailLens.css'
-import { comboboxListbox } from '~/components/common/FilterableListbox.css'
-import { filteredList } from '~/components/common/LoadingMenu.css'
+import { menuList } from '~/components/common/DropdownMenu.css'
 import { tooltip } from '~/components/common/Tooltip.css'
 import { floatingCardSurface, popoverBase, popoverCard, popoverCardPadding, popoverColumnClamp, touchScrollContain } from '~/styles/popover.css'
 import { POPOVER_CARD_PADDING } from '~/styles/popoverTokens'
@@ -99,8 +98,7 @@ describe('popover viewport clamp', () => {
     expect(block).toMatch(/WebkitOverflowScrolling:\s*'touch'/)
 
     expect(popoverColumnClamp.split(' ')).toContain(touchScrollContain)
-    expect(comboboxListbox.split(' ')).toContain(touchScrollContain)
-    expect(filteredList.split(' ')).toContain(touchScrollContain)
+    expect(menuList.split(' ')).toContain(touchScrollContain)
     expect(backgroundTaskRows.split(' ')).toContain(touchScrollContain)
   })
 })

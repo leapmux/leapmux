@@ -66,7 +66,7 @@ export function BrowserPickCard(props: BrowserPickCardProps): JSX.Element {
       <div class={styles.pickCardHeader}>
         <span class={styles.pickElementBadge}>
           <Icon icon={Crosshair} size="xs" />
-          <span>{elementLabel()}</span>
+          <span class={styles.pickElementLabel}>{elementLabel()}</span>
         </span>
         <span class={styles.pickRefChip}>{`@${props.pick.ref}`}</span>
         <Show when={displayUrl()}>

@@ -1,6 +1,6 @@
 import type { PillOptionSpec } from './pillOptions'
 import { describe, expect, it } from 'vitest'
-import { disambiguateLabels, isPillOptions } from './pillOptions'
+import { disambiguateLabels, isPillOptions, toPillOptions } from './pillOptions'
 
 function options(count: number): PillOptionSpec<string>[] {
   return Array.from({ length: count }, (_, index) => ({ key: `option-${index}`, label: `Option ${index}` }))
@@ -83,5 +83,28 @@ describe('disambiguateLabels', () => {
 
   it('gives an empty list back unchanged', () => {
     expect(disambiguateLabels([], label, distinct)).toEqual([])
+  })
+})
+
+describe('toPillOptions', () => {
+  it('maps 1 to 4 value/label options into PillOptions', () => {
+    expect(toPillOptions([
+      { value: 'fast', label: 'Fast' },
+      { value: 'balanced', label: 'Balanced' },
+    ])).toEqual([
+      { key: 'fast', label: 'Fast' },
+      { key: 'balanced', label: 'Balanced' },
+    ])
+  })
+
+  it('returns undefined when empty or exceeding the pill limit', () => {
+    expect(toPillOptions([])).toBeUndefined()
+    expect(toPillOptions([
+      { value: 'a', label: 'A' },
+      { value: 'b', label: 'B' },
+      { value: 'c', label: 'C' },
+      { value: 'd', label: 'D' },
+      { value: 'e', label: 'E' },
+    ])).toBeUndefined()
   })
 })

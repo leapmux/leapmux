@@ -149,13 +149,21 @@ function renderGitOptions(overrides: Partial<Parameters<typeof GitOptions>[0]> =
   ))
 }
 
+function ensureModeMenuMounted() {
+  const menu = screen.getByTestId('git-mode-menu')
+  if (menu.querySelector('[role="menuitemradio"]'))
+    return
+  fireEvent.click(screen.getByTestId('git-mode-trigger'))
+}
+
 function modeOption(label: string) {
+  ensureModeMenuMounted()
   return screen.getByRole('menuitemradio', { name: label, hidden: true })
 }
 
 function selectMode(label: string) {
   fireEvent.click(screen.getByTestId('git-mode-trigger'))
-  fireEvent.click(modeOption(label))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: label, hidden: true }))
 }
 
 describe('GitOptions activeMode ownership', () => {
@@ -1511,6 +1519,8 @@ describe('GitOptions automatic base selection', () => {
         />
       </>
     ))
+    for (const trigger of screen.getAllByTestId('git-mode-trigger'))
+      fireEvent.click(trigger)
     const radios = screen.getAllByRole('menuitemradio', { name: 'Use current state', hidden: true })
     expect(radios[0]!.closest('[role="menu"]')).not.toBeNull()
 
@@ -1573,15 +1583,16 @@ describe('GitOptions automatic base selection', () => {
     expect(trigger).toHaveTextContent('Use current state')
     expect(screen.queryByLabelText('Branch Name')).toBeNull()
 
+    fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Create new branch', hidden: true }))
     expect(trigger).toHaveTextContent('Create new branch')
     expect(screen.getByLabelText('Branch Name')).toBeInTheDocument()
 
     // Closing the mode popover notifies onClose for focus restoration.
-    const menu = document.querySelector<HTMLElement>('[popover]')
-    expect(menu).not.toBeNull()
-    menu!.showPopover()
-    menu!.hidePopover()
+    onClose.mockClear()
+    const menu = screen.getByTestId('git-mode-menu')
+    menu.showPopover()
+    menu.hidePopover()
     expect(onClose).toHaveBeenCalledOnce()
   })
 
@@ -1638,12 +1649,13 @@ describe('GitOptions automatic base selection', () => {
     branchPanel!.hidePopover()
     expect(onClose).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use existing worktree', hidden: true }))
+    selectMode('Use existing worktree')
     await waitFor(() => expect(document.querySelector('[data-testid="worktree-select-menu"]')).not.toBeNull())
+    onClose.mockClear()
     const wtPanel = document.querySelector<HTMLElement>('[data-testid="worktree-select-menu"]')
     wtPanel!.showPopover()
     wtPanel!.hidePopover()
-    expect(onClose).toHaveBeenCalledTimes(2)
+    expect(onClose).toHaveBeenCalledOnce()
   })
 
   it('refreshes the active mode via refreshRef and invalidates cached inactive-mode lists', async () => {
@@ -1711,9 +1723,9 @@ describe('GitOptions automatic base selection', () => {
 
     await waitFor(() => expect(workerGit.listGitBranches).toHaveBeenCalledTimes(1))
     // Switch to existing-worktree so worktrees get cached, then back to switch-branch.
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use existing worktree', hidden: true }))
+    selectMode('Use existing worktree')
     await waitFor(() => expect(workerGit.listGitWorktrees).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Switch to branch', hidden: true }))
+    selectMode('Switch to branch')
 
     // Refresh while in SwitchBranch refreshes branches immediately and invalidates cached worktrees.
     await refresh?.()
@@ -1721,7 +1733,7 @@ describe('GitOptions automatic base selection', () => {
     expect(workerGit.listGitWorktrees).toHaveBeenCalledTimes(1)
 
     // Returning to UseWorktree fetches fresh worktrees instead of serving the stale cache.
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use existing worktree', hidden: true }))
+    selectMode('Use existing worktree')
     await waitFor(() => expect(workerGit.listGitWorktrees).toHaveBeenCalledTimes(2))
   })
 })

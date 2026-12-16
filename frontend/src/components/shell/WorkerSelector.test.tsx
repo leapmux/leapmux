@@ -539,7 +539,7 @@ describe('WorkerSelector', () => {
     expect(call.knownHubWorkerIds?.has('w-offline-known')).toBe(true)
   })
 
-  it('keeps LoadingMenu row DOM nodes and focus stable across SshHostsChanged progress ticks', async () => {
+  it('keeps SelectMenu row DOM nodes and focus stable across SshHostsChanged progress ticks', async () => {
     const host = makeSshHost({
       id: 'ssh-tick',
       target: 'tick-box',
@@ -755,6 +755,30 @@ describe('WorkerSelector', () => {
     expect(refreshWorkers).toHaveBeenCalledOnce()
     pickMenuValue('worker-select-menu', 'w-2')
     expect(setWorkerId).toHaveBeenCalledWith('w-2')
+  })
+
+  it('keeps loaded worker options visible in chip variant while refreshing', () => {
+    render(() => (
+      <WorkerSelector
+        variant="chip"
+        state={{
+          workerId: () => 'w-1',
+          setWorkerId: vi.fn(),
+          workers: () => [
+            makeWorker('w-1'),
+            makeWorker('w-2'),
+          ],
+          workersRefreshing: () => true,
+          refreshWorkers: vi.fn(),
+          prefetchOnlineWorkerInfos: vi.fn(),
+        }}
+      />
+    ))
+    const trigger = screen.getByTestId('worker-select-menu-trigger')
+    expect(trigger).not.toHaveTextContent('Loading workers...')
+    openMenu('worker-select-menu')
+    expect(screen.getByTestId('loading-menu-option-w-1')).toBeInTheDocument()
+    expect(screen.getByTestId('loading-menu-option-w-2')).toBeInTheDocument()
   })
 })
 

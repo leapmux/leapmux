@@ -1,6 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { touchScrollContain } from '~/styles/popover.css'
-import { chipBase, controlReset, overlineProperties } from '~/styles/shared.css'
+import { chipBase, clippedText, controlReset, overlineProperties } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const narrowLauncher = '(width < 560px)'
@@ -548,16 +548,16 @@ export const suggestionText = style({
   flex: '1 1 0',
 })
 
-export const suggestionName = style({
-  fontFamily: 'var(--font-sans)',
-  fontSize: 'var(--text-7)',
-  fontWeight: 'var(--font-medium)',
-  color: 'var(--foreground)',
-  lineHeight: 1.3,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const suggestionName = style([
+  clippedText,
+  {
+    fontFamily: 'var(--font-sans)',
+    fontSize: 'var(--text-7)',
+    fontWeight: 'var(--font-medium)',
+    color: 'var(--foreground)',
+    lineHeight: 1.3,
+  },
+])
 
 export const suggestionPath = style({
   fontFamily: 'var(--font-mono)',
@@ -984,12 +984,7 @@ export const restoreChipIcon = style({
   flexShrink: 0,
 })
 
-export const restoreChipText = style({
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  minWidth: 0,
-})
+export const restoreChipText = clippedText
 
 export const restoreChipDismiss = style([
   chipBase,
