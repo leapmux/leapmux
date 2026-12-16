@@ -671,20 +671,25 @@ func readWorkspacesDeltaFromTx(ctx context.Context, tx store.Store, user *auth.U
 	}, rows, nil
 }
 
+// ensureDefaultSections backfills any missing built-in default sections outside
+// a SQL transaction. Calling sections.EnsureDefaults inside RunInTransaction
+// aborts PostgreSQL transactions (SQLSTATE 25P02) when a concurrent caller wins
+// idx_workspace_sections_user_default_type and returns store.ErrConflict.
+func (h *UserEventsHandler) ensureDefaultSections(ctx context.Context, userID userid.UserID) error {
+	existing, err := h.store.WorkspaceSections().ListByUserID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("list sections: %w", err)
+	}
+	if _, err := sections.EnsureDefaults(ctx, h.store, userID, existing); err != nil {
+		return fmt.Errorf("ensure default sections: %w", err)
+	}
+	return nil
+}
+
 func readSectionsDeltaFromTx(ctx context.Context, tx store.Store, user *auth.UserInfo, requested map[string]bool) (*leapmuxv1.SectionsDelta, error) {
 	userSections, err := tx.WorkspaceSections().ListByUserID(ctx, user.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list sections: %w", err)
-	}
-	backfilled, err := sections.EnsureDefaults(ctx, tx, user.ID, userSections)
-	if err != nil {
-		return nil, fmt.Errorf("ensure default sections: %w", err)
-	}
-	if backfilled {
-		userSections, err = tx.WorkspaceSections().ListByUserID(ctx, user.ID)
-		if err != nil {
-			return nil, fmt.Errorf("list sections after backfill: %w", err)
-		}
 	}
 	items, err := tx.WorkspaceSectionItems().ListByUser(ctx, user.ID)
 	if err != nil {
@@ -767,6 +772,11 @@ func (h *UserEventsHandler) readWorkersDelta(ctx context.Context, user *auth.Use
 }
 
 func (h *UserEventsHandler) buildSyncBootstrap(ctx context.Context, user *auth.UserInfo, presenceID string, req userEventsRequest) (*leapmuxv1.WatchUserEvent, error) {
+	if user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) {
+		if err := h.ensureDefaultSections(ctx, user.ID); err != nil {
+			return nil, err
+		}
+	}
 	var bootstrap *leapmuxv1.UserSyncBootstrap
 	err := h.store.RunInTransaction(ctx, func(tx store.Store) error {
 		rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID)
@@ -873,6 +883,11 @@ func (h *UserEventsHandler) handleSyncNotification(
 		}
 
 		if wantSQLDomains != 0 {
+			if wantSQLDomains&syncbus.DomainSections != 0 {
+				if err := h.ensureDefaultSections(ctx, user.ID); err != nil {
+					return err
+				}
+			}
 			err := h.store.RunInTransaction(ctx, func(tx store.Store) error {
 				rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID)
 				if err != nil {

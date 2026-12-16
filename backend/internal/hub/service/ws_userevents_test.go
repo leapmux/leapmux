@@ -2,10 +2,12 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,10 +30,12 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/password"
+	"github.com/leapmux/leapmux/internal/hub/sections"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
@@ -1518,4 +1522,213 @@ func TestUserEvents_WorkerSocketReplacementBroadcastsPresence(t *testing.T) {
 		workers := readWorkersDelta(c)
 		assert.Empty(t, workers, "admin deregister must push updated WorkersDelta removing the worker")
 	}
+}
+
+type postgresTxAbortStore struct {
+	store.Store
+	inTx            bool
+	mu              *sync.Mutex
+	aborted         bool
+	txSectionWrites *atomic.Int64
+	raceConflict    *atomic.Bool
+}
+
+func (s *postgresTxAbortStore) RunInTransaction(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
+		wrapped := &postgresTxAbortStore{
+			Store:           tx,
+			inTx:            true,
+			mu:              &sync.Mutex{},
+			txSectionWrites: s.txSectionWrites,
+			raceConflict:    s.raceConflict,
+		}
+		return fn(wrapped)
+	})
+}
+
+func (s *postgresTxAbortStore) isAborted() bool {
+	if !s.inTx || s.mu == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.aborted
+}
+
+func (s *postgresTxAbortStore) markAborted() {
+	if !s.inTx || s.mu == nil {
+		return
+	}
+	s.mu.Lock()
+	s.aborted = true
+	s.mu.Unlock()
+}
+
+func (s *postgresTxAbortStore) WorkspaceSections() store.WorkspaceSectionStore {
+	return &postgresTxAbortSectionStore{
+		WorkspaceSectionStore: s.Store.WorkspaceSections(),
+		parent:                s,
+	}
+}
+
+func (s *postgresTxAbortStore) WorkspaceSectionItems() store.WorkspaceSectionItemStore {
+	return &postgresTxAbortSectionItemStore{
+		WorkspaceSectionItemStore: s.Store.WorkspaceSectionItems(),
+		parent:                    s,
+	}
+}
+
+type postgresTxAbortSectionStore struct {
+	store.WorkspaceSectionStore
+	parent *postgresTxAbortStore
+}
+
+var errSimulatedPostgresTxAborted = errors.New("ERROR: current transaction is aborted, commands ignored until end of transaction block (SQLSTATE 25P02)")
+
+func (s *postgresTxAbortSectionStore) Create(ctx context.Context, p store.CreateWorkspaceSectionParams) error {
+	if s.parent.inTx {
+		s.parent.txSectionWrites.Add(1)
+	}
+	if s.parent.isAborted() {
+		return errSimulatedPostgresTxAborted
+	}
+	// Simulate a concurrent peer inserting the exact same default section first so
+	// the caller's Create hits idx_workspace_sections_user_default_type and returns
+	// store.ErrConflict. On PostgreSQL, that 23505 inside a transaction poisons the
+	// transaction (25P02) even when Go ignores store.ErrConflict.
+	if s.parent.raceConflict.CompareAndSwap(true, false) {
+		peerParams := p
+		peerParams.ID = id.Generate()
+		if err := s.WorkspaceSectionStore.Create(ctx, peerParams); err != nil {
+			return err
+		}
+	}
+	err := s.WorkspaceSectionStore.Create(ctx, p)
+	if err != nil {
+		s.parent.markAborted()
+	}
+	return err
+}
+
+func (s *postgresTxAbortSectionStore) UpdateDefaultName(ctx context.Context, p store.RenameWorkspaceSectionParams) error {
+	if s.parent.inTx {
+		s.parent.txSectionWrites.Add(1)
+	}
+	if s.parent.isAborted() {
+		return errSimulatedPostgresTxAborted
+	}
+	err := s.WorkspaceSectionStore.UpdateDefaultName(ctx, p)
+	if err != nil {
+		s.parent.markAborted()
+	}
+	return err
+}
+
+func (s *postgresTxAbortSectionStore) ListByUserID(ctx context.Context, userID userid.UserID) ([]store.WorkspaceSection, error) {
+	if s.parent.isAborted() {
+		return nil, errSimulatedPostgresTxAborted
+	}
+	rows, err := s.WorkspaceSectionStore.ListByUserID(ctx, userID)
+	if err != nil {
+		s.parent.markAborted()
+	}
+	return rows, err
+}
+
+type postgresTxAbortSectionItemStore struct {
+	store.WorkspaceSectionItemStore
+	parent *postgresTxAbortStore
+}
+
+func (s *postgresTxAbortSectionItemStore) ListByUser(ctx context.Context, userID userid.UserID) ([]store.WorkspaceSectionItem, error) {
+	if s.parent.isAborted() {
+		return nil, errSimulatedPostgresTxAborted
+	}
+	rows, err := s.WorkspaceSectionItemStore.ListByUser(ctx, userID)
+	if err != nil {
+		s.parent.markAborted()
+	}
+	return rows, err
+}
+
+func TestUserEvents_SectionDefaultsBackfillRunsOutsideTransaction(t *testing.T) {
+	t.Parallel()
+	// Open a bare SQLite store (without storetest.NewDoubleRunStore) so a
+	// simulated PostgreSQL 25P02 transaction abort on the first attempt fails
+	// RunInTransaction directly instead of being masked by a rollback-and-retry.
+	rawStore, err := sqlite.OpenTestable(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rawStore.Close()) })
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	user := storetest.SeedUser(t, rawStore, "pg-section-backfill-owner")
+	ownerUID := userid.MustNew(user.ID)
+
+	var txSectionWrites atomic.Int64
+	var raceConflict atomic.Bool
+	raceConflict.Store(true)
+
+	wrappedStore := &postgresTxAbortStore{
+		Store:           rawStore,
+		txSectionWrites: &txSectionWrites,
+		raceConflict:    &raceConflict,
+	}
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(wrappedStore, broadcaster, service.NewLayoutAuthChecker(wrappedStore))
+	t.Cleanup(engine.Close)
+
+	bearer := newScopedAPIBearer(t, rawStore, user.ID, "workspace:read")
+	handler := service.NewUserEventsHandler(
+		wrappedStore, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	// 1. Bootstrap must backfill default sections outside RunInTransaction so a
+	// concurrent duplicate default-section insert does not abort the read tx.
+	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
+		ClientID: "tab-pg-backfill-1",
+	})
+	first := readWatchUserEvent(t, ctx, conn)
+	boot := first.GetBootstrap()
+	require.NotNil(t, boot)
+	require.NotNil(t, boot.GetSections())
+	require.Len(t, boot.GetSections().GetSections(), sections.Count)
+	assert.Zero(t, txSectionWrites.Load(), "bootstrap must backfill default sections outside RunInTransaction")
+	assert.False(t, raceConflict.Load(), "expected concurrent default-section conflict race to be exercised during bootstrap")
+
+	// 2. A live DomainSections delta when a built-in default section label has
+	// drifted must also sync defaults outside RunInTransaction.
+	var archivedID string
+	for _, sec := range boot.GetSections().GetSections() {
+		if sec.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED {
+			archivedID = sec.GetId()
+			break
+		}
+	}
+	require.NotEmpty(t, archivedID)
+	require.NoError(t, rawStore.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+		ID:     archivedID,
+		UserID: ownerUID,
+		Name:   "Stale Archived Label",
+	}))
+
+	broadcaster.Publish(ownerUID, syncbus.Notification{Domains: syncbus.DomainSections})
+
+	deltaEvt := readWatchUserEvent(t, ctx, conn)
+	require.NotNil(t, deltaEvt.GetDelta())
+	require.NotNil(t, deltaEvt.GetDelta().GetSections())
+	assert.Len(t, deltaEvt.GetDelta().GetSections().GetSections(), sections.Count)
+	var restoredArchivedName string
+	for _, sec := range deltaEvt.GetDelta().GetSections().GetSections() {
+		if sec.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED {
+			restoredArchivedName = sec.GetName()
+			break
+		}
+	}
+	assert.Equal(t, "Archived", restoredArchivedName, "DomainSections delta must reconcile drifted default section labels")
+	assert.Zero(t, txSectionWrites.Load(), "DomainSections delta must reconcile default sections outside RunInTransaction")
 }
