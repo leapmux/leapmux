@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { stubRect } from '~/test-support/clipStub'
 import { createMockVisualViewport } from '~/test-support/visualViewportStub'
 import * as gesture from './contextMenuGesture'
-import { createAnchoredTooltip, dismissActiveTooltip, HIDE_DELAY_MS, SHOW_DELAY_MS, Tooltip } from './Tooltip'
+import { createAnchoredTooltip, dismissActiveTooltip, focusWithoutTooltip, HIDE_DELAY_MS, SHOW_DELAY_MS, Tooltip } from './Tooltip'
 
 describe('tooltip', () => {
   beforeEach(() => {
@@ -1465,6 +1465,48 @@ describe('createAnchoredTooltip', () => {
       fireEvent.mouseLeave(btn)
       vi.advanceTimersByTime(HIDE_DELAY_MS)
       expect(btn.getAttribute('aria-describedby')).toBe('dynamic-error-id')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('suppresses focusin tooltips during focusWithoutTooltip and restores suppression on throw', () => {
+    vi.useFakeTimers()
+    try {
+      render(() => (
+        <Tooltip text="Restore target">
+          <button type="button">Restore</button>
+        </Tooltip>
+      ))
+
+      const btn = screen.getByRole('button', { name: 'Restore' })
+      focusWithoutTooltip(btn)
+      expect(document.activeElement).toBe(btn)
+      expect(vi.getTimerCount()).toBe(0)
+      vi.advanceTimersByTime(SHOW_DELAY_MS + 50)
+      expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+
+      // Pointer hover still works after programmatic focus restoration.
+      fireEvent.mouseEnter(btn)
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Restore target')
+      fireEvent.mouseLeave(btn)
+      vi.advanceTimersByTime(HIDE_DELAY_MS)
+      expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+
+      // A throwing focus() must still release the suppression flag so later focusin works.
+      const broken = {
+        focus: () => {
+          throw new Error('focus failed')
+        },
+      } as unknown as HTMLElement
+      expect(() => focusWithoutTooltip(broken)).toThrow('focus failed')
+
+      btn.blur()
+      btn.focus()
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Restore target')
     }
     finally {
       vi.useRealTimers()

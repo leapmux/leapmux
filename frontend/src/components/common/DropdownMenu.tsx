@@ -15,7 +15,7 @@ import { ClippedText } from './ClippedText'
 import { attachContextMenuGesture, holdIsOverMenu, pressAnchorRect } from './contextMenuGesture'
 import * as menuStyles from './DropdownMenu.css'
 import { Icon } from './Icon'
-import { dismissActiveTooltip } from './Tooltip'
+import { dismissActiveTooltip, focusWithoutTooltip } from './Tooltip'
 
 export const DropdownMenuOpen = createStableContext<Accessor<boolean> | undefined>('common/DropdownMenuOpen')
 export const DropdownMenuClose = createStableContext<(() => void) | undefined>('common/DropdownMenuClose')
@@ -1207,13 +1207,18 @@ export function DropdownMenu(props: DropdownMenuProps) {
       // Deferred one frame, because the popover is not yet visible when
       // `toggle` fires and `focus()` on a hidden element does nothing.
       cancelOpenTimers()
-      openFocusRafId = requestAnimationFrame(() => {
-        openFocusRafId = undefined
-        if (holdIsOverMenu())
-          return
-        if (popoverEl?.matches(':popover-open') && !popoverEl.contains(document.activeElement))
-          popoverEl.focus({ preventScroll: true })
-      })
+      // Card popovers carry no tabIndex and let their own form controls manage
+      // focus; calling `.focus()` on a card container is a no-op in browsers
+      // and wrongly focuses the unfocusable `<div>` in happy-dom.
+      if (props.as !== 'card') {
+        openFocusRafId = requestAnimationFrame(() => {
+          openFocusRafId = undefined
+          if (holdIsOverMenu())
+            return
+          if (popoverEl?.matches(':popover-open') && !popoverEl.contains(document.activeElement))
+            popoverEl.focus({ preventScroll: true })
+        })
+      }
     }
     else {
       // Drop a half-typed type-ahead buffer, so reopening the menu does not
@@ -1251,7 +1256,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
             && !focusTarget.closest('[inert]')
             && !focusTarget.closest('[popover]:not(:popover-open)')
           ) {
-            focusTarget.focus({ preventScroll: true })
+            focusWithoutTooltip(focusTarget, { preventScroll: true })
           }
         }
       }

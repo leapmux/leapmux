@@ -20,9 +20,31 @@ const WHITESPACE_RE = /\s+/
 /** Dismiss callback of the currently visible tooltip (at most one). */
 let activeHide: (() => void) | undefined
 
+/** True while programmatic focus restoration suppresses focus-triggered tooltips. */
+let suppressFocusTooltip = false
+
 /** Hide the visible tooltip, if any. A menu that is about to open calls this. */
 export function dismissActiveTooltip(): void {
   activeHide?.()
+}
+
+/**
+ * Move focus to `el` without scheduling a `<Tooltip>` from the resulting
+ * synchronous `focusin` event.
+ *
+ * Used when returning focus to a popover trigger on close: keyboard focus
+ * stays on the trigger instead of falling to `document.body`, without popping
+ * up the trigger's tooltip after the user finishes with the popover.
+ */
+export function focusWithoutTooltip(el: HTMLElement, options?: FocusOptions): void {
+  const prev = suppressFocusTooltip
+  suppressFocusTooltip = true
+  try {
+    el.focus(options)
+  }
+  finally {
+    suppressFocusTooltip = prev
+  }
 }
 
 interface TooltipPos {
@@ -704,7 +726,13 @@ export function Tooltip(props: TooltipProps) {
         return
       show()
     }
+    const showOnFocus = () => {
+      if (suppressFocusTooltip)
+        return
+      showUnlessMenuOwnsPress()
+    }
     const handleShow = wrapInOwner(showUnlessMenuOwnsPress)
+    const handleFocusIn = wrapInOwner(showOnFocus)
     const handleHide = wrapInOwner(hide)
     // Clicking (or activating via Space/Enter) means that the user takes an
     // action — dismiss immediately so the tooltip doesn't linger over a
@@ -714,7 +742,7 @@ export function Tooltip(props: TooltipProps) {
     for (const el of listenEls) {
       el.addEventListener('mouseenter', handleShow)
       el.addEventListener('mouseleave', handleHide)
-      el.addEventListener('focusin', handleShow)
+      el.addEventListener('focusin', handleFocusIn)
       el.addEventListener('focusout', handleHide)
       el.addEventListener('click', handleDismiss)
     }
@@ -723,7 +751,7 @@ export function Tooltip(props: TooltipProps) {
       for (const el of listenEls) {
         el.removeEventListener('mouseenter', handleShow)
         el.removeEventListener('mouseleave', handleHide)
-        el.removeEventListener('focusin', handleShow)
+        el.removeEventListener('focusin', handleFocusIn)
         el.removeEventListener('focusout', handleHide)
         el.removeEventListener('click', handleDismiss)
       }

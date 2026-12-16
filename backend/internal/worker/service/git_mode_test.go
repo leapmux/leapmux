@@ -395,6 +395,11 @@ func TestCloseTerminalKeepsTheReplacementForASelectedWorktree(t *testing.T) {
 			clock := testutil.NewQuartzMock(t)
 			resizeStart, resizeStop := testutil.NewTimerTraps(t, clock, startupPendingResizeTimerTag)
 			svc, dispatcher, writer := setupTestService(t, withClock(clock))
+			// OpenTerminal schedules an async real-clock GitRepos probe in
+			// original; on Windows, an in-flight git subprocess with CWD in
+			// original makes the test's `git worktree move` fail with
+			// Permission denied.
+			svc.GitRepos.Stop()
 			spawned := make(chan struct{}, 1)
 			svc.startTerminalFn = func(context.Context, terminal.Options, terminal.OutputHandler, terminal.ExitHandler) error {
 				spawned <- struct{}{}

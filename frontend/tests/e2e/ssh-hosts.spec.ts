@@ -786,7 +786,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await expect(row.locator('[data-status="connected"]')).toBeVisible()
   })
 
-  test('exercises all 10 leapmux ssh CLI leaf commands and global --ssh / --worker ssh: selectors', async ({ server }) => {
+  test('exercises all 11 leapmux ssh CLI leaf commands and global --ssh / --worker ssh: selectors', async ({ server }) => {
     const cli = await mintCLITokenForAdmin(server)
     const sshEnv = {
       LEAPMUX_SSH_CONFIG: server.sshConfigPath,
@@ -910,7 +910,17 @@ test.describe('SSH hosts (UI and CLI)', () => {
       expect(reconnected.state).toBe('connected')
       expect(reconnected.worker_id).toBe(connected.worker_id)
 
-      // 9. ssh bridge (short-lived foreground bridge smoke test against secondary alias)
+      // 9. ssh update (restart + binary refresh, keeping the linked Worker ID)
+      const updated = await runCLI(cli, ['ssh', 'update', server.alias], { env: sshEnv }) as {
+        id: string
+        state: string
+        worker_id: string
+      }
+      expect(updated.id).toBe(connected.id)
+      expect(updated.state).toBe('connected')
+      expect(updated.worker_id).toBe(connected.worker_id)
+
+      // 10. ssh bridge (short-lived foreground bridge smoke test against secondary alias)
       const bridgeProc = spawnCLILive(cli, [
         'ssh',
         'bridge',
@@ -934,7 +944,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
         await bridgeProc.stop()
       }
 
-      // 10. ssh remove
+      // 11. ssh remove
       const removed = await runCLI(cli, [
         'ssh',
         'remove',

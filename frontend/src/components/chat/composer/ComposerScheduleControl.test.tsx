@@ -248,6 +248,7 @@ describe('ComposerScheduleControl', () => {
     const idle = vi.getTimerCount()
     open()
     expect(vi.getTimerCount()).toBe(idle + 1)
+    fieldInput().focus()
     fireEvent.click(screen.getByTestId('schedule-send-cancel'))
     expect(vi.getTimerCount()).toBe(idle)
     open()

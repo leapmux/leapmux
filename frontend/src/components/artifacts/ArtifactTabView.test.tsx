@@ -1586,6 +1586,7 @@ describe('ArtifactTabView', () => {
 
     await screen.findByRole('heading', { level: 2, name: title })
     const titleSpan = screen.getByText(title)
+    fireEvent.click(screen.getByTestId('artifact-version-trigger'))
     const renamedSpan = screen.getByText(oldTitle)
 
     vi.useFakeTimers()
@@ -1824,7 +1825,7 @@ describe('ArtifactTabView', () => {
     await screen.findByRole('heading', { level: 2, name: 'Architecture v1' })
     const content = screen.getByTestId('artifact-tab-content')
     await waitFor(() => expect(content).toHaveTextContent('Original section content.'))
-    await screen.findByText('Version 1', { selector: 'summary' })
+    await screen.findByRole('button', { name: 'Version 1' })
 
     content.scrollTop = 310
     fireEvent.scroll(content)
@@ -1840,7 +1841,7 @@ describe('ArtifactTabView', () => {
     expect(content).toHaveAttribute('aria-busy', 'true')
     expect(content.scrollTop).toBe(310)
     expect(screen.getByRole('heading', { level: 2, name: 'Architecture v2' })).toBeVisible()
-    expect(screen.getByText('Version 2', { selector: 'summary' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Version 2' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Download original' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Save as revision' })).toBeDisabled()
 

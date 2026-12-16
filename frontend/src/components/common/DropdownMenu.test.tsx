@@ -21,7 +21,7 @@ import {
   DropdownMenuList,
 } from './DropdownMenu'
 import { SelectMenuPanel } from './SelectMenu'
-import { Tooltip } from './Tooltip'
+import { SHOW_DELAY_MS, Tooltip } from './Tooltip'
 
 // The jsdom popover stubs (showPopover/hidePopover/togglePopover plus the
 // `:popover-open` matches interceptor) come from vitest.setup.ts, which runs
@@ -1866,5 +1866,66 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
     expect(menuPopover.matches(':popover-open')).toBe(true)
     fireEvent.click(screen.getByTestId('ctx-close'))
     expect(menuPopover.matches(':popover-open')).toBe(false)
+  })
+
+  it('returns focus to a tooltip-wrapped trigger on close without scheduling its tooltip', () => {
+    vi.useFakeTimers()
+    try {
+      render(() => (
+        <DropdownMenu
+          id="tooltip-restore-menu"
+          data-testid="tooltip-restore-popover"
+          trigger={p => (
+            <Tooltip text="Schedule send" ariaLabel>
+              <button type="button" data-testid="tooltip-restore-trigger" {...p}>Open</button>
+            </Tooltip>
+          )}
+        >
+          <button type="button" role="menuitem" data-testid="tooltip-restore-item">Item</button>
+        </DropdownMenu>
+      ))
+
+      const trigger = screen.getByTestId('tooltip-restore-trigger')
+      const popover = screen.getByTestId('tooltip-restore-popover')
+      const item = screen.getByTestId('tooltip-restore-item')
+
+      fireEvent.click(trigger)
+      item.focus()
+      expect(document.activeElement).toBe(item)
+
+      popover.hidePopover()
+      expect(document.activeElement).toBe(trigger)
+      expect(vi.getTimerCount()).toBe(0)
+      vi.advanceTimersByTime(SHOW_DELAY_MS + 50)
+      expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+
+      // Subsequent keyboard navigation onto the trigger still opens its tooltip.
+      trigger.blur()
+      trigger.focus()
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Schedule send')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not focus an as="card" popover container on open', () => {
+    render(() => (
+      <DropdownMenu
+        id="card-no-focus"
+        as="card"
+        data-testid="card-no-focus-popover"
+        trigger={p => <button type="button" data-testid="card-no-focus-trigger" {...p}>Open</button>}
+      >
+        <input type="text" data-testid="card-no-focus-input" />
+      </DropdownMenu>
+    ))
+
+    const trigger = screen.getByTestId('card-no-focus-trigger')
+    const popover = screen.getByTestId('card-no-focus-popover')
+    fireEvent.click(trigger)
+    expect(popover.matches(':popover-open')).toBe(true)
+    expect(document.activeElement).not.toBe(popover)
   })
 })

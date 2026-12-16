@@ -728,7 +728,7 @@ describe('AgentLaunchFields resume session', () => {
     const optionsButton = screen.getByTestId('launcher-options')
     fireEvent.click(optionsButton)
     expect(optionsButton).toHaveAttribute('aria-expanded', 'true')
-    const input = await screen.findByLabelText(RESUME_SESSION_LABEL)
+    const input = await screen.findByLabelText(RESUME_SESSION_LABEL, { selector: 'input' })
     fireEvent.input(input, {
       target: { value: 'saved-id' },
     })
@@ -742,7 +742,7 @@ describe('AgentLaunchFields resume session', () => {
   it('sends a trimmed session ID in sessionSource.resumeSessionId', async () => {
     renderDialog()
 
-    const sessionInput = await screen.findByLabelText(RESUME_SESSION_LABEL)
+    const sessionInput = await screen.findByLabelText(RESUME_SESSION_LABEL, { selector: 'input' })
     fireEvent.input(sessionInput, {
       target: { value: '  sess-resume-1  ' },
     })
