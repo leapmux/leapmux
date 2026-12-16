@@ -90,6 +90,8 @@ export interface MarkdownRenderContext {
   onContentApplied?: (() => void) | undefined
   /** Top clearance in pixels kept above an anchor target when scrolling inside a container with a floating toolbar. */
   anchorScrollClearancePx?: number | undefined
+  /** Keep the previously rendered Markdown document visible while the worker renders replacement text (for in-place artifact revision switches). */
+  keepPreviousWhileRendering?: boolean | undefined
 }
 
 /** Document-scoped MarkdownRenderContext hooks that must not leak into isolated carousel slides. */
@@ -98,6 +100,7 @@ export const ISOLATED_DOCUMENT_CONTEXT_OVERRIDES: Partial<MarkdownRenderContext>
   onAnchorJump: undefined,
   onUnresolvedFragment: undefined,
   anchorScrollClearancePx: undefined,
+  keepPreviousWhileRendering: undefined,
 }
 
 /**

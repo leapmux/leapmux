@@ -710,6 +710,9 @@ describe('CarouselBlock', () => {
     Object.defineProperty(track, 'clientWidth', { configurable: true, value: 400 })
     setStored('2')
     expect(track.scrollLeft).toBe(800)
+    // Clearing external stored state (e.g. switching to a revision with no stored slide) resets back to slide 0.
+    setStored(undefined)
+    expect(track.scrollLeft).toBe(0)
     syncView.unmount()
 
     // 3. WRAPPERS-2 + WRAPPERS-3: non-initial slide draws its own Mermaid skeleton (not blank),

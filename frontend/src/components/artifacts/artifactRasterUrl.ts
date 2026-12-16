@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { batch, createEffect, createSignal, onCleanup } from 'solid-js'
 import { withinRasterLimits } from './artifactRasterSource'
 
 /**
@@ -73,49 +73,83 @@ export function useManagedImageUrl(
   const [url, setUrl] = createSignal<string>()
   const [loading, setLoading] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
+  let currentOwnedURL: string | undefined
+  let currentOwnedPosterOnly = false
+
+  const replaceOwnedURL = (nextURL: string | undefined, posterOnly = false) => {
+    const previousURL = currentOwnedURL
+    currentOwnedURL = nextURL
+    currentOwnedPosterOnly = posterOnly
+    setUrl(nextURL)
+    if (previousURL !== undefined && previousURL !== nextURL)
+      URL.revokeObjectURL(previousURL)
+  }
+
+  onCleanup(() => {
+    if (currentOwnedURL !== undefined) {
+      URL.revokeObjectURL(currentOwnedURL)
+      currentOwnedURL = undefined
+    }
+  })
 
   createEffect(() => {
     const next = request()
-    setUrl(undefined)
-    setLoading(false)
-    setFailed(false)
     if (!next) {
-      if (opts?.emptyFailed?.())
-        setFailed(true)
+      batch(() => {
+        replaceOwnedURL(undefined)
+        setLoading(false)
+        setFailed(Boolean(opts?.emptyFailed?.()))
+      })
       return
     }
-    let ownedURL: string | undefined
-    let active = true
-    const paint = (result: Blob) => {
-      if (active) {
-        ownedURL = URL.createObjectURL(result)
-        setUrl(ownedURL)
-      }
-    }
-    onCleanup(() => {
-      active = false
-      if (ownedURL !== undefined)
-        URL.revokeObjectURL(ownedURL)
-    })
 
     if (!next.posterOnly) {
-      paint(next.blob)
+      const nextURL = URL.createObjectURL(next.blob)
+      batch(() => {
+        replaceOwnedURL(nextURL, false)
+        setLoading(false)
+        setFailed(false)
+      })
       return
     }
 
     if (typeof createImageBitmap !== 'function') {
-      setFailed(true)
+      batch(() => {
+        replaceOwnedURL(undefined)
+        setLoading(false)
+        setFailed(true)
+      })
       return
     }
-    setLoading(true)
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
+    batch(() => {
+      // Stop an active animation immediately when pausing or honoring reduced motion,
+      // while keeping an existing static/poster frame visible across revision switches.
+      if (currentOwnedURL !== undefined && !currentOwnedPosterOnly)
+        replaceOwnedURL(undefined)
+      setLoading(true)
+      setFailed(false)
+    })
     void renderRasterPosterBlob(next.blob).then((poster) => {
       if (!active)
         return
-      setLoading(false)
-      if (poster === null)
-        setFailed(true)
-      else
-        paint(poster)
+      if (poster === null) {
+        batch(() => {
+          replaceOwnedURL(undefined)
+          setLoading(false)
+          setFailed(true)
+        })
+        return
+      }
+      const nextURL = URL.createObjectURL(poster)
+      batch(() => {
+        replaceOwnedURL(nextURL, true)
+        setLoading(false)
+        setFailed(false)
+      })
     })
   })
 

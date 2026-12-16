@@ -66,12 +66,13 @@ export interface MarkdownBodyDocument {
   /** The rendered document that the body shows now for the exact same text, if any. */
   displayed: RenderedMarkdown | undefined
   /**
-   * Optional shorter prefix document kept on screen while the worker renders a
-   * streaming extension of the body, so rich blocks stay mounted instead of
-   * flashing a skeleton on each token. Never held by `isDisplayHeld` and
-   * paired with `useReplacingReadiness` in `MarkdownText`.
+   * Optional previous document kept on screen while the worker renders
+   * replacement text (streaming prefix extensions or in-place artifact
+   * revision switches), so mounted blocks stay visible instead of flashing a
+   * skeleton. Never held by `isDisplayHeld` and paired with
+   * `useReplacingReadiness` in `MarkdownText`.
    */
-  streamingFallback?: RenderedMarkdown | undefined
+  replacingFallback?: RenderedMarkdown | undefined
   /** The row cache's document of the same text under the current theme: {@link rowCachedMarkdownDocument}. */
   rowCached: RenderedMarkdown | undefined
 }
@@ -87,10 +88,10 @@ export interface MarkdownBodyDocument {
  * - While a theme change renders the new document, so the body keeps its old
  *   colours instead of disappearing. A theme changes colours only, never geometry.
  *
- * While streaming extends an already-shown prefix (`streamingFallback`), the
- * worker render still dispatches even when display is held, returning the
- * previous prefix until the new render lands so mounted rich blocks survive
- * without losing readiness tracking.
+ * When a caller supplies `replacingFallback` (for streaming prefix extensions
+ * or in-place artifact revision switches), the worker render still dispatches
+ * even when display is held, returning the previous document until the new
+ * render lands so mounted blocks survive without losing readiness tracking.
  *
  * A body that shows nothing yet dispatches its render in every case, the hidden
  * premeasure pass included: premeasure is where a row completes its Markdown, and
@@ -99,7 +100,7 @@ export interface MarkdownBodyDocument {
 export function markdownDocumentForContext(
   text: string,
   context: MarkdownRenderContext | undefined,
-  { displayed, streamingFallback, rowCached }: MarkdownBodyDocument,
+  { displayed, replacingFallback, rowCached }: MarkdownBodyDocument,
 ): RenderedMarkdown | undefined {
   if (displayed !== undefined && isDisplayHeld(context))
     return displayed
@@ -111,5 +112,5 @@ export function markdownDocumentForContext(
   const requested = requestMarkdownDocument(text, context?.rowOffscreen, context)
   if (requested !== undefined)
     return rowCacheMarkdownDocument(context, text, requested)
-  return displayed ?? streamingFallback
+  return displayed ?? replacingFallback
 }

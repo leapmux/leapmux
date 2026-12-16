@@ -1,5 +1,5 @@
 import type { ManagedBlobRequest } from './artifactRasterUrl'
-import { createRoot, createSignal } from 'solid-js'
+import { createEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { blobBytes, renderRasterPosterBlob, useManagedImageUrl } from './artifactRasterUrl'
 
@@ -194,5 +194,170 @@ describe('useManagedImageUrl', () => {
 
     expect(createObjectURL).not.toHaveBeenCalled()
     expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the previous poster URL visible while decoding the next revision poster and swaps cleanly', async () => {
+    const resolvers: Array<(value: ImageBitmap) => void> = []
+    vi.stubGlobal('createImageBitmap', vi.fn(() => new Promise<ImageBitmap>((resolve) => {
+      resolvers.push(resolve)
+    })))
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL')
+      .mockReturnValueOnce('blob:poster-1')
+      .mockReturnValueOnce('blob:poster-2')
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    const origCreateElement = document.createElement.bind(document)
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const el = origCreateElement(tagName)
+      if (tagName === 'canvas') {
+        const canvas = el as HTMLCanvasElement
+        vi.spyOn(canvas, 'getContext').mockReturnValue({
+          drawImage: vi.fn(),
+        } as unknown as CanvasRenderingContext2D)
+        vi.spyOn(canvas, 'toBlob').mockImplementation(cb => cb(new Blob([
+          new Uint8Array([1]),
+        ])))
+      }
+      return el
+    })
+
+    const [req, setReq] = createSignal<ManagedBlobRequest | undefined>({
+      blob: new Blob([
+        new Uint8Array([1]),
+      ], { type: 'image/gif' }),
+      posterOnly: true,
+    })
+    let dispose!: () => void
+    let readUrl!: () => string | undefined
+    let readLoading!: () => boolean
+    createRoot((d) => {
+      dispose = d
+      const state = useManagedImageUrl(req)
+      readUrl = state.url
+      readLoading = state.loading
+    })
+
+    resolvers[0]!({
+      width: 16,
+      height: 16,
+      close: vi.fn(),
+    } as unknown as ImageBitmap)
+    await vi.waitFor(() => expect(readUrl()).toBe('blob:poster-1'))
+
+    // Switching to another poster keeps blob:poster-1 mounted until blob:poster-2 is decoded.
+    setReq({
+      blob: new Blob([
+        new Uint8Array([2]),
+      ], { type: 'image/gif' }),
+      posterOnly: true,
+    })
+    expect(readLoading()).toBe(true)
+    expect(readUrl()).toBe('blob:poster-1')
+    expect(revokeObjectURL).not.toHaveBeenCalled()
+
+    resolvers[1]!({
+      width: 16,
+      height: 16,
+      close: vi.fn(),
+    } as unknown as ImageBitmap)
+    await vi.waitFor(() => expect(readUrl()).toBe('blob:poster-2'))
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:poster-1')
+    expect(createObjectURL).toHaveBeenCalledTimes(2)
+
+    dispose()
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:poster-2')
+  })
+
+  it('swaps static blob URLs without an undefined gap, immediately revokes playing animations when pausing, and clears stale URLs on poster decode failure', async () => {
+    const resolvers: Array<{ resolve: (value: ImageBitmap) => void, reject: (err: unknown) => void }> = []
+    vi.stubGlobal('createImageBitmap', vi.fn(() => new Promise<ImageBitmap>((resolve, reject) => {
+      resolvers.push({ resolve, reject })
+    })))
+    vi.spyOn(URL, 'createObjectURL')
+      .mockReturnValueOnce('blob:static-1')
+      .mockReturnValueOnce('blob:static-2')
+      .mockReturnValueOnce('blob:poster-after-pause')
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    const origCreateElement = document.createElement.bind(document)
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const el = origCreateElement(tagName)
+      if (tagName === 'canvas') {
+        const canvas = el as HTMLCanvasElement
+        vi.spyOn(canvas, 'getContext').mockReturnValue({
+          drawImage: vi.fn(),
+        } as unknown as CanvasRenderingContext2D)
+        vi.spyOn(canvas, 'toBlob').mockImplementation(cb => cb(new Blob([
+          new Uint8Array([1]),
+        ])))
+      }
+      return el
+    })
+
+    const [req, setReq] = createSignal<ManagedBlobRequest | undefined>({
+      blob: new Blob([
+        new Uint8Array([1]),
+      ], { type: 'image/png' }),
+      posterOnly: false,
+    })
+    const observedUrls: Array<string | undefined> = []
+    let dispose!: () => void
+    let readUrl!: () => string | undefined
+    let readFailed!: () => boolean
+    createRoot((d) => {
+      dispose = d
+      const state = useManagedImageUrl(req)
+      readUrl = state.url
+      readFailed = state.failed
+      // Record every URL emission to prove static->static never emits undefined in between.
+      createEffect(() => {
+        observedUrls.push(state.url())
+      })
+    })
+
+    expect(readUrl()).toBe('blob:static-1')
+
+    // Static -> static swaps directly without emitting undefined.
+    setReq({
+      blob: new Blob([
+        new Uint8Array([2]),
+      ], { type: 'image/png' }),
+      posterOnly: false,
+    })
+    expect(readUrl()).toBe('blob:static-2')
+    expect(observedUrls).toEqual(['blob:static-1', 'blob:static-2'])
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:static-1')
+
+    // Playing (posterOnly: false) -> paused (posterOnly: true) revokes the playing URL immediately.
+    setReq({
+      blob: new Blob([
+        new Uint8Array([3]),
+      ], { type: 'image/gif' }),
+      posterOnly: true,
+    })
+    expect(readUrl()).toBeUndefined()
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:static-2')
+
+    resolvers[0]!.resolve({
+      width: 16,
+      height: 16,
+      close: vi.fn(),
+    } as unknown as ImageBitmap)
+    await vi.waitFor(() => expect(readUrl()).toBe('blob:poster-after-pause'))
+
+    // Poster -> poster where decoding fails clears and revokes the stale previous poster.
+    setReq({
+      blob: new Blob([
+        new Uint8Array([4]),
+      ], { type: 'image/gif' }),
+      posterOnly: true,
+    })
+    expect(readUrl()).toBe('blob:poster-after-pause')
+    resolvers[1]!.reject(new Error('corrupt frame'))
+    await vi.waitFor(() => expect(readFailed()).toBe(true))
+    expect(readUrl()).toBeUndefined()
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:poster-after-pause')
+
+    dispose()
   })
 })

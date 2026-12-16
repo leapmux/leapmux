@@ -1,6 +1,35 @@
 import { describe, expect, it } from 'vitest'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
-import { peekInlinePreviewHeight, rememberInlinePreviewHeight } from './artifactViewState'
+import {
+  artifactFamilyViewState,
+  peekArtifactFamilyViewState,
+  peekInlinePreviewHeight,
+  rememberInlinePreviewHeight,
+} from './artifactViewState'
+
+describe('artifactFamilyViewState', () => {
+  it('shares scroll, PDF, and raster zoom state per artifact family and clears on account change', () => {
+    setStorageAccountForTests('acct-family-a')
+    expect(peekArtifactFamilyViewState('', 'art-1')).toBeUndefined()
+    expect(peekArtifactFamilyViewState('worker-1', '')).toBeUndefined()
+    expect(peekArtifactFamilyViewState('worker-1', 'art-1')).toBeUndefined()
+
+    const first = artifactFamilyViewState('worker-1', 'art-1')
+    first.scroll.preview = { top: 420, left: 10 }
+    first.pdf.pageNumber = 3
+    first.setState('rasterZoom', 1.5)
+
+    const same = peekArtifactFamilyViewState('worker-1', 'art-1')
+    expect(same).toBe(first)
+    expect(same?.scroll.preview).toEqual({ top: 420, left: 10 })
+    expect(same?.pdf.pageNumber).toBe(3)
+    expect(same?.state.rasterZoom).toBe(1.5)
+    expect(peekArtifactFamilyViewState('worker-1', 'art-2')).toBeUndefined()
+
+    setStorageAccountForTests('acct-family-b')
+    expect(peekArtifactFamilyViewState('worker-1', 'art-1')).toBeUndefined()
+  })
+})
 
 describe('peekInlinePreviewHeight', () => {
   it('stores and reads heights separated by rounded container width', () => {

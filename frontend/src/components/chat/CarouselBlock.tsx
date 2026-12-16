@@ -738,8 +738,8 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
       props.blockKey,
       props.context?.getBlockUiState?.(props.blockKey),
     ] as const,
-    ([, stored]) => {
-      if (stored === undefined)
+    ([blockKey, stored], previous) => {
+      if (stored === undefined && previous?.[1] === undefined && previous?.[0] === blockKey)
         return
       const parsed = parseStoredSlideIndex(stored)
       if (parsed === untrack(localIndex))

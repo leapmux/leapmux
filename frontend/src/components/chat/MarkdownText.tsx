@@ -112,9 +112,10 @@ export function MarkdownText(props: {
   // The document this body shows, and the text it renders. markdownDocumentForContext
   // keeps it while the reader selects or scrolls, and while a theme change renders the
   // SAME text again, so the body keeps its old colours instead of turning into a skeleton.
-  // When streaming extends `shown.text`, it also serves as a temporary `streamingFallback`
-  // paired with `useReplacingReadiness` so rich blocks stay mounted without committing a
-  // stale shorter row height.
+  // When streaming extends `shown.text` (or the host opts into `keepPreviousWhileRendering`
+  // for in-place revision switches), it also serves as a temporary `replacingFallback`
+  // paired with `useReplacingReadiness` so mounted blocks stay visible without committing
+  // a stale height or resetting scroll early.
   let shown: { text: string, artifactBlocks: boolean, sourceLines: boolean, doc: RenderedMarkdown } | undefined
   // A memo of its own, so that the lookup, which hashes the whole text, does not run
   // again at each worker completion that re-runs the memo below. The memo does not see
@@ -125,6 +126,7 @@ export function MarkdownText(props: {
     const text = props.text
     const artifactBlocks = props.context?.artifactBlocks === true
     const sourceLines = props.context?.sourceLines === true
+    const keepPrevious = props.context?.keepPreviousWhileRendering === true
     const sameMode = shown !== undefined
       && shown.artifactBlocks === artifactBlocks
       && shown.sourceLines === sourceLines
@@ -132,15 +134,16 @@ export function MarkdownText(props: {
     const displayed = sameText
       ? shown?.doc
       : undefined
-    const streamingFallback = sameMode && !sameText && shown !== undefined && shown.text !== '' && text.startsWith(shown.text)
+    const replacingFallback = sameMode && !sameText && shown !== undefined && shown.text !== ''
+      && (keepPrevious || text.startsWith(shown.text))
       ? shown.doc
       : undefined
     const next = markdownDocumentForContext(text, props.context, {
       displayed,
-      streamingFallback,
+      replacingFallback,
       rowCached: rowCached(),
     })
-    const replacing = streamingFallback !== undefined && next === streamingFallback
+    const replacing = replacingFallback !== undefined && next === replacingFallback
     if (next !== undefined && !replacing) {
       shown = {
         text,

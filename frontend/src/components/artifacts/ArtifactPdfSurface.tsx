@@ -1,6 +1,6 @@
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist/types/src/display/api'
 import type { JSX } from 'solid-js'
-import type { ArtifactScrollPosition, createArtifactViewState } from './artifactViewState'
+import type { ArtifactPdfViewState, ArtifactScrollPosition } from './artifactViewState'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ZoomIn from 'lucide-solid/icons/zoom-in'
@@ -53,7 +53,7 @@ export interface ArtifactPdfSurfaceProps {
   bytes: Uint8Array
   title: string
   visible: boolean
-  view?: ReturnType<typeof createArtifactViewState> | undefined
+  view?: { pdf: ArtifactPdfViewState } | undefined
 }
 
 export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element {
@@ -116,7 +116,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
 
   createEffect(() => {
     const view = props.view
-    if (!view || numPages() <= 0)
+    if (!view || !pdfDoc() || numPages() <= 0)
       return
     view.pdf.pageNumber = pageNumber()
     view.pdf.scale = scale()
@@ -138,6 +138,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
     const bytes = props.bytes
     const active = activated()
     const persisted = props.view?.pdf
+    const hadPainted = untrack(numPages) > 0
     savedStageScroll = persisted?.scroll
       ? { ...persisted.scroll }
       : undefined
@@ -154,9 +155,13 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
     setPageNumber(persisted?.pageNumber ?? 1)
     setScale(persisted?.scale ?? 1)
     setFitMode(persisted?.fitMode ?? false)
-    setNumPages(0)
     setError('')
-    setLoading(active)
+    // Keep the previously painted canvas and toolbar visible across in-place
+    // revision reloads so the PDF surface does not flash a loading placeholder.
+    if (!hadPainted || !active) {
+      setNumPages(0)
+      setLoading(active)
+    }
     if (!active)
       return
 
@@ -180,6 +185,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
     }
     catch {
       worker?.terminate()
+      setNumPages(0)
       setLoading(false)
       setError('The PDF preview is unavailable on this surface.')
       return
@@ -202,6 +208,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       const name = typeof err === 'object' && err !== null && 'name' in err
         ? String((err as { name?: unknown }).name)
         : ''
+      setNumPages(0)
       setLoading(false)
       setError(name === 'PasswordException'
         ? 'Encrypted PDF files cannot be previewed. Use Download original to open it locally.'

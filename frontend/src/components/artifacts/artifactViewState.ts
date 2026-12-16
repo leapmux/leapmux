@@ -56,18 +56,42 @@ export function createArtifactViewState() {
   }
 }
 
+interface FamilyViewState {
+  rasterZoom: ZoomMode
+}
+
+export function createArtifactFamilyViewState() {
+  const [state, setState] = createStore<FamilyViewState>({
+    rasterZoom: 'fit',
+  })
+  const scroll: Partial<Record<ArtifactViewMode, ArtifactScrollPosition>> = {}
+  const pdf: ArtifactPdfViewState = {}
+  return {
+    state,
+    setState,
+    scroll,
+    pdf,
+  }
+}
+
 const MAX_VIEW_STATES = 256
 const MAX_INLINE_PREVIEW_HEIGHTS = 256
 const states = new Map<string, ReturnType<typeof createArtifactViewState>>()
+const familyStates = new Map<string, ReturnType<typeof createArtifactFamilyViewState>>()
 const inlinePreviewHeights = new Map<string, number>()
 
 const viewStateAccount = createAccountScopedCache(() => {
   states.clear()
+  familyStates.clear()
   inlinePreviewHeights.clear()
 })
 
 function viewStateKey(workerId: string, revisionId: string): string {
   return JSON.stringify([workerId, revisionId])
+}
+
+function familyViewStateKey(workerId: string, artifactId: string): string {
+  return JSON.stringify([workerId, artifactId])
 }
 
 function inlinePreviewHeightKey(workerId: string, revisionId: string, widthPx?: number): string {
@@ -92,6 +116,26 @@ export function artifactViewState(workerId: string, revisionId: string) {
     return existing
   const view = createArtifactViewState()
   lruSet(states, key, view, MAX_VIEW_STATES)
+  return view
+}
+
+/** Read shared viewport state (scroll, PDF page/zoom/scroll, raster zoom) for an artifact family without allocating. */
+export function peekArtifactFamilyViewState(workerId: string, artifactId: string) {
+  viewStateAccount.sync()
+  if (!workerId || !artifactId)
+    return undefined
+  return lruGet(familyStates, familyViewStateKey(workerId, artifactId))
+}
+
+/** Read or create shared viewport state across revisions of one artifact family. */
+export function artifactFamilyViewState(workerId: string, artifactId: string) {
+  viewStateAccount.sync()
+  const key = familyViewStateKey(workerId, artifactId)
+  const existing = lruGet(familyStates, key)
+  if (existing !== undefined)
+    return existing
+  const view = createArtifactFamilyViewState()
+  lruSet(familyStates, key, view, MAX_VIEW_STATES)
   return view
 }
 

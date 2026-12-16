@@ -1,6 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
+import type { ZoomMode } from '~/components/common/panZoomMath'
 import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { createMemo, Match, Show, Switch } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
@@ -16,7 +17,7 @@ import { ArtifactPdf } from './ArtifactPdf'
 import { ArtifactRaster } from './ArtifactRaster'
 import { inspectArtifactRaster } from './artifactRasterSource'
 import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
-import { artifactViewState } from './artifactViewState'
+import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
@@ -107,95 +108,132 @@ export function ArtifactDocument(props: {
   onOpenInOfflineBrowserTab?: (() => void) | undefined
 }): JSX.Element {
   const revisionId = () => props.body.revision.ref?.revisionId ?? ''
+  const artifactId = () => props.body.revision.ref?.artifactId ?? ''
   const view = () => artifactViewState(props.workerId, revisionId())
+  const familyView = () => {
+    const id = artifactId()
+    return !props.inline && id
+      ? artifactFamilyViewState(props.workerId, id)
+      : undefined
+  }
+  const setRasterZoom = (mode: ZoomMode) => {
+    const family = familyView()
+    if (family)
+      family.setState('rasterZoom', mode)
+    else
+      view().setState('rasterZoom', mode)
+  }
+  const rasterView = createMemo(() => {
+    const family = familyView()
+    const revision = view()
+    if (!family)
+      return revision
+    return {
+      state: family.state,
+      setState: (_key: 'rasterZoom', value: ZoomMode) => setRasterZoom(value),
+      playback: revision.playback,
+    }
+  })
   const raster = createMemo(() => props.visible && props.body.revision.kind === ArtifactKind.IMAGE
     ? inspectArtifactRaster(props.body.bytes, props.body.revision.mediaType)
     : undefined)
+  const chartDocument = () => {
+    const current = props.document
+    return current?.kind === 'chart'
+      ? current.value
+      : undefined
+  }
+  const tableDocument = () => {
+    const current = props.document
+    return current?.kind === 'table'
+      ? current.value
+      : undefined
+  }
+  const markdownDocument = () => {
+    const current = props.document
+    return current?.kind === 'markdown'
+      ? current.value
+      : undefined
+  }
   return (
-    <Show when={props.document} keyed fallback={<p role="status">The saved artifact could not be read.</p>}>
-      {document => (
-        <Switch>
-          <Match when={document.kind === 'chart' && document.value}>
-            {chart => <ChartResultBody source={chart()} sectionTitle={props.body.revision.title} dataOnly={props.dataOnly} />}
-          </Match>
-          <Match when={document.kind === 'table' && document.value}>
-            {table => (
-              <ArtifactDelimitedTable table={table()} workerId={props.workerId} revisionId={revisionId()} inline={props.inline} />
-            )}
-          </Match>
-          <Match when={document.kind === 'markdown'
-            ? document
-            : undefined}
-          >
-            {markdown => (
-              <MarkdownText
-                text={markdown().value}
-                context={{
-                  blockKeyPrefix: 'document:',
-                  getBlockUiState: key => view().getMarkdownBlockState(key),
-                  setBlockUiState: (key, value) => view().setMarkdownBlockState(key, value),
-                  readiness: props.readiness,
-                  sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
-                }}
-              />
-            )}
-          </Match>
-          <Match when={document.kind === 'html'}>
-            <ArtifactHtmlPreview
-              bytes={props.body.bytes}
-              visible={props.visible}
-              readiness={props.readiness}
-              onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}
-            />
-          </Match>
-          <Match when={document.kind === 'image'}>
-            <ArtifactRaster
-              source={raster()}
-              title={props.body.revision.title}
-              visible={props.visible}
-              inline={props.inline}
-              view={view()}
-              readiness={props.readiness}
-            />
-          </Match>
-          <Match when={document.kind === 'svg'}>
-            <PanZoomImage
-              content={props.body.bytes}
-              mimeType="image/svg+xml"
-              name={props.body.revision.title}
-              zoom={view().state.rasterZoom}
-              onZoomChange={mode => view().setState('rasterZoom', mode)}
-              inline={props.inline}
-              class={props.inline
-                ? artifactPanZoomInline
-                : artifactPanZoomTab}
-            />
-          </Match>
-          <Match when={document.kind === 'pdf'}>
-            <ArtifactPdf
-              bytes={props.body.bytes}
-              title={props.body.revision.title}
-              visible={props.visible}
-              view={props.inline
-                ? undefined
-                : view()}
-            />
-          </Match>
-          <Match when={document.kind === 'binary'}>
-            <p>
-              {props.body.revision.fileName || props.body.revision.title}
-              {' '}
-              ·
-              {' '}
-              {props.body.revision.mediaType}
-              {' '}
-              ·
-              {' '}
-              {formatBytes(props.body.bytes.byteLength)}
-            </p>
-          </Match>
-        </Switch>
-      )}
+    <Show when={props.document !== undefined} fallback={<p role="status">The saved artifact could not be read.</p>}>
+      <Switch>
+        <Match when={chartDocument()}>
+          {chart => <ChartResultBody source={chart()} sectionTitle={props.body.revision.title} dataOnly={props.dataOnly} />}
+        </Match>
+        <Match when={tableDocument()}>
+          {table => (
+            <ArtifactDelimitedTable table={table()} workerId={props.workerId} revisionId={revisionId()} inline={props.inline} />
+          )}
+        </Match>
+        <Match when={markdownDocument() !== undefined}>
+          <MarkdownText
+            text={markdownDocument() ?? ''}
+            context={{
+              blockKeyPrefix: 'document:',
+              getBlockUiState: key => view().getMarkdownBlockState(key),
+              setBlockUiState: (key, value) => view().setMarkdownBlockState(key, value),
+              readiness: props.readiness,
+              sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
+              keepPreviousWhileRendering: props.inline !== true,
+            }}
+          />
+        </Match>
+        <Match when={props.document?.kind === 'html'}>
+          <ArtifactHtmlPreview
+            bytes={props.body.bytes}
+            visible={props.visible}
+            readiness={props.readiness}
+            onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}
+          />
+        </Match>
+        <Match when={props.document?.kind === 'image'}>
+          <ArtifactRaster
+            source={raster()}
+            title={props.body.revision.title}
+            visible={props.visible}
+            inline={props.inline}
+            view={rasterView()}
+            readiness={props.readiness}
+          />
+        </Match>
+        <Match when={props.document?.kind === 'svg'}>
+          <PanZoomImage
+            content={props.body.bytes}
+            mimeType="image/svg+xml"
+            name={props.body.revision.title}
+            zoom={(familyView() ?? view()).state.rasterZoom}
+            onZoomChange={setRasterZoom}
+            inline={props.inline}
+            class={props.inline
+              ? artifactPanZoomInline
+              : artifactPanZoomTab}
+          />
+        </Match>
+        <Match when={props.document?.kind === 'pdf'}>
+          <ArtifactPdf
+            bytes={props.body.bytes}
+            title={props.body.revision.title}
+            visible={props.visible}
+            view={props.inline
+              ? undefined
+              : (familyView() ?? view())}
+          />
+        </Match>
+        <Match when={props.document?.kind === 'binary'}>
+          <p>
+            {props.body.revision.fileName || props.body.revision.title}
+            {' '}
+            ·
+            {' '}
+            {props.body.revision.mediaType}
+            {' '}
+            ·
+            {' '}
+            {formatBytes(props.body.bytes.byteLength)}
+          </p>
+        </Match>
+      </Switch>
     </Show>
   )
 }

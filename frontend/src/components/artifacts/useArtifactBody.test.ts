@@ -295,4 +295,161 @@ describe('useArtifactBody', () => {
     expect(request).toHaveBeenCalledTimes(4)
     hook.cleanup()
   })
+
+  it('retains displayedBody across same-family revision switches while clearing on representation, family, or error transitions', async () => {
+    const makeAddr = (artifactId: string, revisionId: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId, revisionId },
+      source: {
+        reference: { case: 'tabId', value: 'tab-stale' },
+      },
+    })
+    const makeReply = (artifactId: string, revisionId: string, rep = ArtifactRepresentation.SOURCE) => {
+      const bytes = new TextEncoder().encode(`# ${artifactId} ${revisionId}`)
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: { artifactId, revisionId },
+            title: `${artifactId}-${revisionId}`,
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 1n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: {
+            reference: { case: 'tabId', value: 'tab-stale' },
+          },
+        },
+        chunk: bytes,
+        totalSize: BigInt(bytes.length),
+        representation: rep,
+      })
+    }
+
+    const r2Pending = deferred<GetArtifactResponse>()
+    const r3Pending = deferred<GetArtifactResponse>()
+    const otherFamilyPending = deferred<GetArtifactResponse>()
+    const sourcePending = deferred<GetArtifactResponse>()
+    const r4Pending = deferred<GetArtifactResponse>()
+    const request = vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(makeReply('art-a', 'r1'))
+      .mockReturnValueOnce(r2Pending.promise)
+      .mockReturnValueOnce(r3Pending.promise)
+      .mockReturnValueOnce(sourcePending.promise)
+      .mockReturnValueOnce(otherFamilyPending.promise)
+      .mockReturnValueOnce(r4Pending.promise)
+
+    const [addr, setAddr] = createSignal(makeAddr('art-a', 'r1'))
+    const [rep, setRep] = createSignal(ArtifactRepresentation.PREVIEW)
+    const hook = renderHook(() => useArtifactBody(addr, () => 'worker-1', rep, undefined, {
+      keepPreviousOnSameArtifact: true,
+    }))
+
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('art-a-r1'))
+    expect(hook.result.displayedBody()?.revision.title).toBe('art-a-r1')
+
+    // Switching to r2 in the same family and representation keeps r1 in displayedBody while loading.
+    setAddr(makeAddr('art-a', 'r2'))
+    expect(hook.result.loading()).toBe(true)
+    expect(hook.result.body()).toBeUndefined()
+    expect(hook.result.displayedBody()?.revision.title).toBe('art-a-r1')
+
+    // Switching back to the already-loaded r1 cancels r2 without a new RPC.
+    setAddr(makeAddr('art-a', 'r1'))
+    expect(hook.result.loading()).toBe(false)
+    expect(hook.result.body()?.revision.title).toBe('art-a-r1')
+    expect(request).toHaveBeenCalledTimes(2)
+
+    // Switching to r3 keeps r1 visible until r3 resolves.
+    setAddr(makeAddr('art-a', 'r3'))
+    expect(hook.result.loading()).toBe(true)
+    expect(hook.result.body()).toBeUndefined()
+    expect(hook.result.displayedBody()?.revision.title).toBe('art-a-r1')
+    r3Pending.resolve(makeReply('art-a', 'r3'))
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('art-a-r3'))
+    expect(hook.result.displayedBody()?.revision.title).toBe('art-a-r3')
+
+    // Changing representation clears displayedBody so Preview bytes are never shown as Source.
+    setRep(ArtifactRepresentation.SOURCE)
+    expect(hook.result.body()).toBeUndefined()
+    expect(hook.result.displayedBody()).toBeUndefined()
+    sourcePending.resolve(makeReply('art-a', 'r3'))
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('art-a-r3'))
+
+    // Switching to a different artifact family clears displayedBody immediately.
+    setAddr(makeAddr('art-b', 'b1'))
+    expect(hook.result.body()).toBeUndefined()
+    expect(hook.result.displayedBody()).toBeUndefined()
+    otherFamilyPending.resolve(makeReply('art-b', 'b1'))
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('art-b-b1'))
+
+    // A failed same-family switch clears displayedBody and exposes the error.
+    setAddr(makeAddr('art-b', 'b2'))
+    expect(hook.result.displayedBody()?.revision.title).toBe('art-b-b1')
+    r4Pending.reject(new Error('not found'))
+    await vi.waitFor(() => expect(hook.result.error()).toBeInstanceOf(Error))
+    expect(hook.result.displayedBody()).toBeUndefined()
+    hook.cleanup()
+  })
+
+  it('bypasses stale-body retention on explicit retry and rejects empty artifactId as a shared family', async () => {
+    const makeAddr = (artifactId: string, revisionId: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId, revisionId },
+      source: {
+        reference: { case: 'tabId', value: 'tab-edge' },
+      },
+    })
+    const makeReply = (artifactId: string, revisionId: string, title: string) => {
+      const bytes = new TextEncoder().encode(`# ${title}`)
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: { artifactId, revisionId },
+            title,
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 1n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: {
+            reference: { case: 'tabId', value: 'tab-edge' },
+          },
+        },
+        chunk: bytes,
+        totalSize: BigInt(bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      })
+    }
+
+    const retryPending = deferred<GetArtifactResponse>()
+    const emptyPending = deferred<GetArtifactResponse>()
+    const request = vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(makeReply('art-retry', 'r1', 'Initial'))
+      .mockReturnValueOnce(retryPending.promise)
+      .mockResolvedValueOnce(makeReply('', 'empty-1', 'Empty One'))
+      .mockReturnValueOnce(emptyPending.promise)
+
+    const [addr, setAddr] = createSignal(makeAddr('art-retry', 'r1'))
+    const hook = renderHook(() => useArtifactBody(addr, () => 'worker-1', () => ArtifactRepresentation.PREVIEW, undefined, {
+      keepPreviousOnSameArtifact: true,
+    }))
+
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('Initial'))
+
+    // Explicit retry bypasses both the same-read short-circuit and stale retention.
+    hook.result.retry()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(hook.result.loading()).toBe(true)
+    expect(hook.result.body()).toBeUndefined()
+    expect(hook.result.displayedBody()).toBeUndefined()
+    retryPending.resolve(makeReply('art-retry', 'r1', 'Refreshed'))
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('Refreshed'))
+
+    // Empty artifactId must never match another empty artifactId as the same family.
+    setAddr(makeAddr('', 'empty-1'))
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('Empty One'))
+    setAddr(makeAddr('', 'empty-2'))
+    expect(hook.result.loading()).toBe(true)
+    expect(hook.result.displayedBody()).toBeUndefined()
+    emptyPending.resolve(makeReply('', 'empty-2', 'Empty Two'))
+    await vi.waitFor(() => expect(hook.result.body()?.revision.title).toBe('Empty Two'))
+    hook.cleanup()
+  })
 })
