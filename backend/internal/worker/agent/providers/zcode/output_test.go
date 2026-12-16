@@ -2351,10 +2351,14 @@ func TestZCodeLiveModelAPIRetryOrdersCallbacksWithProcessExit(t *testing.T) {
 		if dispatchFree {
 			a.dispatchMu.Unlock()
 		}
-		stateFree := a.Mu.TryLock()
-		if stateFree {
-			a.Mu.Unlock()
-		}
+		// Lock instead of TryLock: when SimulateExitForTest closes ProcessDone,
+		// the per-turn recovery watcher exits concurrently through
+		// finishZCodeTurnWatcher and briefly takes a.Mu. A blocking Lock waits
+		// out that unrelated goroutine while still deadlocking (and failing on
+		// ctx.Done) if the callback caller itself holds a.Mu.
+		a.Mu.Lock()
+		stateFree := true
+		a.Mu.Unlock()
 		observed <- callbackLocks{dispatchHeld: !dispatchFree, stateFree: stateFree}
 		if state, active := value.(map[string]any); active && state != nil {
 			close(waiting)
