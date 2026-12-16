@@ -46,6 +46,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/components/chat/diff/plainDiffLayout.test.ts',
   'src/components/chat/diff/unifiedDiffParser.test.ts',
   'src/components/chat/disabledReason.test.ts',
+  'src/components/chat/markdownEditor/MarkdownEditor.css.test.ts',
   'src/components/chat/markdownEditor/editorCommands.test.ts',
   'src/components/chat/markdownEditor/pasteDecision.test.ts',
   'src/components/chat/markdownEditor/sendFocus.test.ts',

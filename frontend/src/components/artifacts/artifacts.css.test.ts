@@ -133,9 +133,10 @@ describe('artifacts.css', () => {
 
     const row = extractStyleCallBlock(librarySource, 'sectionRow')
     expect(row).not.toContain('borderRadius')
+    expect(row).toContain(`'position': 'relative'`)
 
     const active = extractStyleCallBlock(librarySource, 'catalogRowActive')
-    expect(active).toContain(`backgroundColor: 'var(--secondary)'`)
+    expect(active).toMatch(/'?backgroundColor'?:\s*'var\(--secondary\)'/)
     expect(active).not.toContain('boxShadow')
     expect(active).not.toContain('borderLeft')
     expect(active).not.toContain('borderInlineStart')

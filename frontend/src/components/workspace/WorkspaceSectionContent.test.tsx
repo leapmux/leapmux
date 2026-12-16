@@ -13,7 +13,9 @@ import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutP
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, settle } from '~/test-support/async'
 import { withTestBridge } from '~/test-support/crdtBridge'
+import { sidebarActions } from '../tree/sidebarActions.css'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
+import * as listStyles from './workspaceList.css'
 import { WorkspaceSectionContent } from './WorkspaceSectionContent'
 
 const showWarnToast = vi.hoisted(() => vi.fn())
@@ -198,12 +200,23 @@ describe('WorkspaceSectionContent', () => {
       isWorkspaceLoading: () => !loaded(),
       workspaceIds: [workspaceId],
     })
+    const row = screen.getByTestId(`workspace-item-${workspaceId}`)
     expect(screen.queryByText('Empty', { exact: true })).not.toBeInTheDocument()
     expect(screen.queryByTestId(`workspace-chevron-${workspaceId}`)).not.toBeInTheDocument()
+    // While loading, the spinner sits in flow inside trailingMeta and the floating menu is omitted.
+    expect(row.querySelector(`.${listStyles.trailingMeta}`)).not.toBeNull()
+    expect(row.querySelector(`.${sidebarActions}`)).toBeNull()
     setLoaded(true)
-    expect(screen.getByText('Empty', { exact: true })).toBeInTheDocument()
+    const emptyHint = screen.getByText('Empty', { exact: true })
+    expect(emptyHint).toBeInTheDocument()
+    expect(emptyHint.closest(`.${listStyles.trailingMeta}`)).not.toBeNull()
+    expect(emptyHint.closest(`.${sidebarActions}`)).toBeNull()
+    expect(row.querySelector(`.${sidebarActions}`)).not.toBeNull()
     setPin(true)
-    expect(screen.getByText('No tabs', { exact: true })).toBeInTheDocument()
+    const noTabs = screen.getByText('No tabs', { exact: true })
+    expect(noTabs).toBeInTheDocument()
+    expect(noTabs.closest(`.${listStyles.trailingMeta}`)).not.toBeNull()
+    expect(noTabs.closest(`.${sidebarActions}`)).toBeNull()
     expect(screen.getByTestId(`workspace-chevron-${workspaceId}`)).toHaveAttribute('aria-expanded', 'false')
     const title = screen.getByTestId('workspace-title').closest('button')!
     title.focus()

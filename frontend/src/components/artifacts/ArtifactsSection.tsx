@@ -5,13 +5,13 @@ import type {
   OpenArtifactTabInfo,
 } from './artifactCatalog'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import Ellipsis from 'lucide-solid/icons/ellipsis'
 import { createEffect, createMemo, createSelector, createSignal, For, onCleanup, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
-import { IconButton } from '~/components/common/IconButton'
+import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
+import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
 import { ArtifactKind, ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { createOwnedTimers } from '~/lib/ownedTimers'
 import { browserLinkOrigin } from '~/lib/systemInfo'
@@ -311,60 +311,58 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                   </span>
                   <ClippedText class={styles.sectionRowMeta} text={meta()} />
                 </button>
-                <DropdownMenu
-                  contextMenuFor={rowEl}
-                  trigger={trigger => (
-                    <IconButton
-                      {...trigger}
-                      icon={Ellipsis}
-                      size="sm"
-                      title={`Actions for ${info().title}`}
-                    />
-                  )}
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
+                <div class={sidebarActions}>
+                  <DropdownMenu
+                    contextMenuFor={rowEl}
+                    trigger={moreHorizontalTrigger({
+                      class: menuTrigger,
+                      title: `Actions for ${info().title}`,
+                    })}
                   >
-                    {primaryActionLabel()}
-                  </button>
-                  <Show when={!props.workspaceArchived && props.onOpenArtifactAsChild}>
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => openCatalogEntryAsChild(entry, info().title, props.onOpenArtifactAsChild)}
+                      onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                     >
-                      Open as child tab…
+                      {primaryActionLabel()}
                     </button>
-                  </Show>
-                  <Show when={info().origin?.agentId && props.onRevealOrigin}>
+                    <Show when={!props.workspaceArchived && props.onOpenArtifactAsChild}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => openCatalogEntryAsChild(entry, info().title, props.onOpenArtifactAsChild)}
+                      >
+                        Open as child tab…
+                      </button>
+                    </Show>
+                    <Show when={info().origin?.agentId && props.onRevealOrigin}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => revealCatalogEntryOrigin(entry, info().origin, props.onRevealOrigin)}
+                      >
+                        Back to message
+                      </button>
+                    </Show>
+                    <Show when={linkOrigin()}>
+                      <button type="button" role="menuitem" onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}>
+                        Copy revision link
+                      </button>
+                    </Show>
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => revealCatalogEntryOrigin(entry, info().origin, props.onRevealOrigin)}
+                      onClick={() => void downloadCatalogArtifact(entry.workerId, entry.summary)}
                     >
-                      Back to message
+                      Download
                     </button>
-                  </Show>
-                  <Show when={linkOrigin()}>
-                    <button type="button" role="menuitem" onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}>
-                      Copy revision link
-                    </button>
-                  </Show>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void downloadCatalogArtifact(entry.workerId, entry.summary)}
-                  >
-                    Download
-                  </button>
-                  <Show when={!props.workspaceArchived}>
-                    <button type="button" role="menuitem" onClick={() => void hideOne(entry)}>
-                      Hide
-                    </button>
-                  </Show>
-                </DropdownMenu>
+                    <Show when={!props.workspaceArchived}>
+                      <button type="button" role="menuitem" onClick={() => void hideOne(entry)}>
+                        Hide
+                      </button>
+                    </Show>
+                  </DropdownMenu>
+                </div>
               </div>
             )
           }}

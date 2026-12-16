@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test'
+import { PermissionPresetKind } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
 import { visibleLauncher, waitForWorker } from './helpers/ui'
 
@@ -47,4 +48,60 @@ test('keeps the typed Browser address after canceling a launch and changing mode
   await expect(launcher.locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Keep this prompt')
   await launcher.getByRole('radio', { name: 'Browser' }).click()
   await expect(url).toHaveValue(' 5173 ')
+})
+
+test('stretches the draft prompt editor to fill editorWrapper and dismisses the permission menu on preset click', async ({ page, authenticatedEmptyWorkspace }) => {
+  void authenticatedEmptyWorkspace
+  const launcher = visibleLauncher(page)
+  await waitForWorker(page)
+
+  const editorWrapper = launcher.getByTestId('launcher-editor')
+  const proseMirror = editorWrapper.locator('.ProseMirror')
+  await expect(proseMirror).toBeVisible()
+
+  // Move focus outside the editor first so clicking the lower area of editorWrapper
+  // must actively focus ProseMirror.
+  const optionsToggle = launcher.getByTestId('launcher-options')
+  await optionsToggle.focus()
+  await expect(proseMirror).not.toBeFocused()
+
+  const [wrapperBox, proseBox] = await Promise.all([
+    editorWrapper.boundingBox(),
+    proseMirror.boundingBox(),
+  ])
+  expect(wrapperBox).not.toBeNull()
+  expect(proseBox).not.toBeNull()
+  expect(wrapperBox!.height).toBeGreaterThanOrEqual(100)
+  expect(Math.abs(proseBox!.height - wrapperBox!.height)).toBeLessThanOrEqual(2)
+
+  // Click near the bottom of editorWrapper (well below the first text line).
+  // Use locator.click with relative position so Playwright waits for layout
+  // stability and scrolls editorWrapper into view if the folder picker expands.
+  await editorWrapper.click({
+    position: {
+      x: wrapperBox!.width / 2,
+      y: wrapperBox!.height - 8,
+    },
+  })
+  await expect(proseMirror).toBeFocused()
+
+  // Permission presets in the [...] menu dismiss the menu automatically on click.
+  const moreTrigger = launcher.getByTestId('launcher-more-options-trigger')
+  const moreMenu = launcher.getByTestId('launcher-more-options-menu')
+  await expect(moreTrigger).toBeVisible()
+
+  let clicked = 0
+  for (const kind of [PermissionPresetKind.SMART, PermissionPresetKind.BYPASS]) {
+    const presetBtn = moreMenu.getByTestId(`launcher-preset-${kind}`)
+    await moreTrigger.click()
+    await expect(moreMenu).toBeVisible()
+    if (await presetBtn.count() === 0) {
+      await page.keyboard.press('Escape')
+      continue
+    }
+    await presetBtn.click()
+    await expect(moreMenu).toBeHidden()
+    clicked += 1
+  }
+  expect(clicked).toBeGreaterThan(0)
 })

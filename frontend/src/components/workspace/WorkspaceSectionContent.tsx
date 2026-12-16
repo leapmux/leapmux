@@ -442,48 +442,50 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     </For>
                     <DragHandle activators={dragRow.gripActivators} testId="workspace-drag-handle" />
 
-                    <div class={sidebarActions}>
-                      <Show when={pins?.known(id) && !tabsFor(id).length}>
-                        <span class={styles.emptyHint}>
-                          {expandable()
-                            ? 'No tabs'
-                            : 'Empty'}
-                        </span>
-                      </Show>
-                      <Show
-                        when={!isLoading()}
-                        fallback={<Spinner size="xs" />}
-                      >
-                        <Show when={!isRenaming()}>
-                          <WorkspaceContextMenu
-                            contextMenuFor={rowEl}
-                            workspaceId={id}
-                            workspaceTitle={title()}
-                            sectionName={props.sectionName}
-                            isArchived={props.isArchived(id)}
-                            sections={props.sections}
-                            currentSectionId={props.sectionId}
-                            getTabs={() => tabsFor(id)}
-                            repoGitStore={props.repoGitStore}
-                            {...(props.workerInfoFn !== undefined
-                              ? { workerInfoFn: props.workerInfoFn }
-                              : {})}
-                            {...(props.isWorkerKnownOnline !== undefined
-                              ? { isWorkerOnline: props.isWorkerKnownOnline }
-                              : {})}
-                            isLocalWorkerFn={props.isLocalWorkerFn}
-                            {...(props.startActions !== undefined
-                              ? { startActions: props.startActions }
-                              : {})}
-                            onRename={() => props.onRename(workspace())}
-                            onMoveTo={targetSectionId => props.onMoveTo(id, targetSectionId)}
-                            onArchive={() => props.onArchive(id)}
-                            onUnarchive={() => props.onUnarchive(id)}
-                            onDelete={() => props.onDelete(id)}
-                          />
+                    <Show when={(pins?.known(id) && !tabsFor(id).length) || isLoading()}>
+                      <div class={styles.trailingMeta}>
+                        <Show when={pins?.known(id) && !tabsFor(id).length}>
+                          <span class={styles.emptyHint}>
+                            {expandable()
+                              ? 'No tabs'
+                              : 'Empty'}
+                          </span>
                         </Show>
-                      </Show>
-                    </div>
+                        <Show when={isLoading()}>
+                          <Spinner size="xs" />
+                        </Show>
+                      </div>
+                    </Show>
+                    <Show when={!isLoading() && !isRenaming()}>
+                      <div class={sidebarActions}>
+                        <WorkspaceContextMenu
+                          contextMenuFor={rowEl}
+                          workspaceId={id}
+                          workspaceTitle={title()}
+                          sectionName={props.sectionName}
+                          isArchived={props.isArchived(id)}
+                          sections={props.sections}
+                          currentSectionId={props.sectionId}
+                          getTabs={() => tabsFor(id)}
+                          repoGitStore={props.repoGitStore}
+                          {...(props.workerInfoFn !== undefined
+                            ? { workerInfoFn: props.workerInfoFn }
+                            : {})}
+                          {...(props.isWorkerKnownOnline !== undefined
+                            ? { isWorkerOnline: props.isWorkerKnownOnline }
+                            : {})}
+                          isLocalWorkerFn={props.isLocalWorkerFn}
+                          {...(props.startActions !== undefined
+                            ? { startActions: props.startActions }
+                            : {})}
+                          onRename={() => props.onRename(workspace())}
+                          onMoveTo={targetSectionId => props.onMoveTo(id, targetSectionId)}
+                          onArchive={() => props.onArchive(id)}
+                          onUnarchive={() => props.onUnarchive(id)}
+                          onDelete={() => props.onDelete(id)}
+                        />
+                      </div>
+                    </Show>
                   </div>
                   <div
                     onKeyDown={(e) => {

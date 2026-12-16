@@ -25,7 +25,7 @@ import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
 import { openDevtools } from '~/components/shell/UserMenuState'
 import * as shared from '~/components/tree/sharedTree.css'
-import { actionSlot, actionSlotResting, sidebarActions } from '~/components/tree/sidebarActions.css'
+import { actionSlot, actionSlotResting, sidebarActionsSlot } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { useAuth } from '~/context/AuthContext'
 import { useTabTunnels } from '~/context/TabTunnelContext'
@@ -819,7 +819,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   <Show when={linkedSsh()}>
                     <span class={styles.sshBadge} data-testid="worker-ssh-badge">SSH</span>
                   </Show>
-                  <div class={sidebarActions}>
+                  <div class={sidebarActionsSlot}>
                     {/* The dot and the three-dot trigger share one cell: the
                         dot rests at the row's right edge and the trigger takes
                         its place on hover, so the row's width never shifts. */}
@@ -1028,7 +1028,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   />
                   {renderTitleOrRename(renameRowKey, label, 'ssh-host-name', commitSshRename)}
                   <span class={styles.sshBadge} data-testid="worker-ssh-badge">SSH</span>
-                  <div class={sidebarActions}>
+                  <div class={sidebarActionsSlot}>
                     <div class={actionSlot}>
                       <Show
                         when={inProgress() || (sshAction()?.busy && !sshAction()?.inlineLabel)}

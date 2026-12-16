@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
+import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
 import {
   ArtifactAddressSchema,
   ArtifactKind,
@@ -79,7 +80,10 @@ describe('ArtifactsSection', () => {
     expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything(), 'Design Spec')
 
     // Row actions menu: Open, Open as child tab…, Back to message, Copy revision link, Download, and Hide.
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
+    const actionsBtn = screen.getByRole('button', { name: 'Actions for Design Spec' })
+    expect(actionsBtn.className).toContain(menuTrigger)
+    expect(actionsBtn.closest(`.${sidebarActions}`)).not.toBeNull()
+    fireEvent.click(actionsBtn)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }))
     expect(onOpenArtifact).toHaveBeenCalledTimes(2)
 

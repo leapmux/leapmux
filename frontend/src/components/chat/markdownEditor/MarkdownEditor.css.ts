@@ -274,7 +274,10 @@ export const codeLangPopoverContent = style([
 ])
 
 export const editorWrapper = style({
+  display: 'flex',
+  flexDirection: 'column',
   flex: 1,
+  minWidth: 0,
   // Min-height matches one line of text (font-size * line-height) plus the
   // ProseMirror's top/bottom padding (space-1 * 2), so the editor wrapper is
   // exactly as tall as its content — no extra space to misalign the placeholder.
@@ -314,6 +317,19 @@ globalStyle(`${container}[data-expanded][data-footer] ${editorSeparator}`, {
   backgroundColor: 'var(--border)',
 })
 
+// Stretch Milkdown's root wrapper and ProseMirror surface across the full
+// height of `editorWrapper` (for example in the draft launcher or goal dialog
+// where `minHeight` makes the wrapper taller than one line), so clicking
+// anywhere inside `editorWrapper` hits the editable `.ProseMirror` box and
+// focuses it. `flex: 1 0 auto` grows to fill shorter wrappers without shrinking
+// below content height when `editorWrapper` scrolls.
+globalStyle(`${editorWrapper} > .milkdown`, {
+  display: 'flex',
+  flexDirection: 'column',
+  flex: '1 0 auto',
+  minWidth: 0,
+})
+
 // ProseMirror editor layout. In the collapsed (single-line) state the left
 // padding reserves room for the `[+]` button overlay (button width + its left
 // offset + a gap) and the right padding reserves room for the action cluster
@@ -321,6 +337,7 @@ globalStyle(`${container}[data-expanded][data-footer] ${editorSeparator}`, {
 // state the `[+]` and actions sit on their own bottom row, so the text area
 // drops to the normal small padding and uses the box's full width.
 globalStyle(`${editorWrapper} .ProseMirror`, {
+  'flex': '1 0 auto',
   'padding': 'var(--space-1) var(--editor-right-pad, 96px) var(--space-1) var(--editor-left-pad)',
   'outline': 'none',
   'minHeight': '20px',

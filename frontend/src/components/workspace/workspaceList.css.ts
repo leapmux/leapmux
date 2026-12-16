@@ -101,7 +101,6 @@ export const item = style([
 
 export const itemActive = style({
   'backgroundColor': 'var(--secondary)',
-  'paddingRight': 0,
   '@media': {
     '(hover: hover)': {
       ':hover': {
@@ -113,13 +112,13 @@ export const itemActive = style({
 
 globalStyle(`${item}${itemActive}::after`, {
   content: '""',
-  position: 'sticky',
+  position: 'absolute',
+  top: 0,
+  bottom: 0,
   right: 0,
   width: '2px',
-  alignSelf: 'stretch',
-  margin: 'calc(-1 * var(--space-1)) 0',
   backgroundColor: 'var(--primary)',
-  flexShrink: 0,
+  pointerEvents: 'none',
 })
 
 // Wraps the workspace title, shared-badge, and diff-stats-badge together so
@@ -252,12 +251,32 @@ export const disclosure = style([
     minHeight: 0,
   },
 ])
+export const trailingMeta = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  marginLeft: 'auto',
+  flexShrink: 0,
+})
+
 export const emptyHint = style({
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-8)',
   whiteSpace: 'nowrap',
   flexShrink: 0,
-  paddingRight: 'var(--space-1)',
+  transition: 'opacity var(--transition)',
+})
+
+globalStyle(`${item}:not(${itemDropTarget}):has(> ${sidebarActions}):hover > ${trailingMeta} ${emptyHint}`, {
+  '@media': {
+    '(hover: hover)': {
+      opacity: 0,
+    },
+  },
+})
+
+globalStyle(`${item}:has(> ${sidebarActions} [aria-expanded="true"]) > ${trailingMeta} ${emptyHint}`, {
+  opacity: 0,
 })
 
 export const retryPinButton = style({

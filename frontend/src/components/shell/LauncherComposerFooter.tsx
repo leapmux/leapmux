@@ -79,6 +79,7 @@ export interface LauncherComposerFooterProps {
 export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (props) => {
   let barRef: HTMLDivElement | undefined
   let fileInputRef: HTMLInputElement | undefined
+  let moreMenuEl: HTMLElement | undefined
   const [tier, setTier] = createSignal<FooterOverflowTier>(0)
 
   onMount(() => {
@@ -281,6 +282,7 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
             as="div"
             class={styles.moreMenu}
             data-testid="launcher-more-options-menu"
+            popoverRef={(el) => { moreMenuEl = el }}
             onToggle={(open) => {
               if (!open)
                 props.onPickerClose?.()
@@ -315,7 +317,11 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
                         data-active={active()
                           ? 'true'
                           : undefined}
-                        onClick={() => props.onApplyPermissionPreset(item.proto)}
+                        onClick={() => {
+                          props.onApplyPermissionPreset(item.proto)
+                          if (moreMenuEl?.isConnected && moreMenuEl.matches(':popover-open'))
+                            moreMenuEl.hidePopover()
+                        }}
                       >
                         <span>{item.label}</span>
                         <Show when={active()}>

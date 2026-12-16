@@ -356,14 +356,19 @@ export const sectionList = style({
 })
 
 export const sectionRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  padding: 'var(--space-1) var(--space-2)',
-  minWidth: 0,
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--card)',
+  'position': 'relative',
+  'display': 'flex',
+  'alignItems': 'center',
+  'gap': 'var(--space-1)',
+  'padding': 'var(--space-1) var(--space-2)',
+  'minWidth': 0,
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        '&:hover': {
+          backgroundColor: 'var(--card)',
+        },
+      },
     },
   },
 })
@@ -403,10 +408,14 @@ export const sectionRowTitleRow = style({
 // Declared after both `libraryMobileCard` and `sectionRow` so active fill wins
 // at equal specificity across table rows, mobile cards, and sidebar rows.
 export const catalogRowActive = style({
-  backgroundColor: 'var(--secondary)',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--muted)',
+  'backgroundColor': 'var(--secondary)',
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        '&:hover': {
+          backgroundColor: 'var(--muted)',
+        },
+      },
     },
   },
 })
@@ -416,12 +425,18 @@ export const sectionRowActive = catalogRowActive
 
 // Declared after `catalogRowActive` and `sectionRow` with matching `:hover`
 // so locating a row keeps its highlight even while the pointer rests on it.
+// Mixed against `--card` (the sidebar surface) so the background stays opaque
+// when `sidebarActions` inherits it to cover text under the floating trigger.
 export const sectionRowLocated = style({
-  backgroundColor: 'color-mix(in srgb, var(--primary) 16%, transparent)',
-  boxShadow: 'inset 0 0 0 1.5px var(--primary)',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'color-mix(in srgb, var(--primary) 16%, transparent)',
+  'backgroundColor': 'color-mix(in srgb, var(--primary) 16%, var(--card))',
+  'boxShadow': 'inset 0 0 0 1.5px var(--primary)',
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        '&:hover': {
+          backgroundColor: 'color-mix(in srgb, var(--primary) 16%, var(--card))',
+        },
+      },
     },
   },
 })

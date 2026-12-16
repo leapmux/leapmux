@@ -483,6 +483,21 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, Undo restor
   await expect(notesRow).toContainText('Open')
   await expect(visibleOnly(page.getByTestId('sidebar-artifacts-locate')).first()).toBeVisible()
 
+  // The Artifacts sidebar three-dot button floats out of flex flow and reveals only on hover.
+  const notesActionsBtn = notesRow.getByRole('button', { name: 'Actions for Sidebar Notes' })
+  await page.mouse.move(0, 0)
+  await expect(notesActionsBtn).toHaveCSS('opacity', '0')
+  const [notesRowBox, notesMainBox] = await Promise.all([
+    notesRow.boundingBox(),
+    notesRow.getByRole('button', { name: /^Sidebar Notes/u }).boundingBox(),
+  ])
+  expect(notesRowBox).not.toBeNull()
+  expect(notesMainBox).not.toBeNull()
+  // Only row horizontal padding (16px) separates the row width from the title button.
+  expect(notesRowBox!.width - notesMainBox!.width).toBeLessThanOrEqual(20)
+  await notesRow.hover()
+  await expect(notesActionsBtn).toHaveCSS('opacity', '1')
+
   // Switch back to Artifacts Library to test soft-hide and Undo restore.
   await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
   await expect(libraryTab).toBeVisible()

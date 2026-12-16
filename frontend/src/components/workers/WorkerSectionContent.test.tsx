@@ -15,7 +15,7 @@ import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platfo
 import { compactControl } from '~/components/common/CompactControl.css'
 import { createWorkerReconnect } from '~/components/shell/createWorkerReconnect'
 import { openDevtools } from '~/components/shell/UserMenuState'
-import { actionSlot, actionSlotResting } from '~/components/tree/sidebarActions.css'
+import { actionSlot, actionSlotResting, sidebarActionsSlot } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
@@ -371,6 +371,8 @@ describe('WorkerSectionContent', () => {
 
     const slot = container.querySelector(`.${actionSlot}`)
     expect(slot).toBeTruthy()
+    expect(slot!.closest(`.${sidebarActionsSlot.split(' ')[0]!}`)).toBeTruthy()
+    expect(slot!.parentElement!.className).toBe(sidebarActionsSlot)
 
     const dot = slot!.querySelector('[data-status]')
     expect(dot).toBeTruthy()

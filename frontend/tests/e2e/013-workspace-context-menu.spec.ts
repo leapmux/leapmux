@@ -1,8 +1,8 @@
-import type { Locator } from '@playwright/test'
 import { expect } from '@playwright/test'
+import { motion } from '../../src/styles/tokens'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
-import { COARSE_POINTER_METRICS, touchDown, touchTap } from './helpers/touch'
+import { COARSE_POINTER_METRICS, touchDown, touchHold, touchTap } from './helpers/touch'
 import { clickWorkspaceMenuItem, deleteWorkspaceViaUI, loginViaToken, openWorkspace, openWorkspaceRowMenu, sidebarLeaves, stableBox, workspaceRow } from './helpers/ui'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
 
@@ -48,6 +48,14 @@ test.describe('Workspace Context Menu', () => {
     const closeButton = tabRow.getByTestId('workspace-tab-close')
     await expect(closeButton).toHaveCSS('width', '24px')
     await expect(closeButton).toHaveCSS('height', '24px')
+
+    // Row actions float over the right edge instead of taking flex width away
+    // from the row title. `<DropdownMenu>` wraps the kebab in `<ot-dropdown>`
+    // (`display: contents`), so inspect the enclosing `sidebarActions` `<div>`.
+    const workspaceActionsPos = await menuButton.evaluate(el => getComputedStyle(el.closest('div')!).position)
+    const tabActionsPos = await closeButton.evaluate(el => getComputedStyle(el.closest('div')!).position)
+    expect(workspaceActionsPos).toBe('absolute')
+    expect(tabActionsPos).toBe('absolute')
 
     // A leaf that cannot close draws no action button, so its height states
     // whether the row reserves one. Every sidebar row must measure the same.
@@ -279,14 +287,14 @@ test.describe('Workspace Context Menu', () => {
   })
 
   test.describe('coarse pointer', () => {
-    // The kebab reveal is a `(pointer: coarse)` media rule, and Blink derives the
-    // primary pointer type from the MOBILE VIEWPORT, not from `hasTouch` -- so the
-    // full device metrics are what make this test test anything.
+    // Hiding row action buttons is a `(pointer: coarse)` media rule, and Blink
+    // derives the primary pointer type from the MOBILE VIEWPORT, not from
+    // `hasTouch` -- so the full device metrics are what make this test test
+    // anything.
     test.use(COARSE_POINTER_METRICS)
 
-    test('only the selected row shows its kebab', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
-      // A SECOND workspace, so the "not selected" half of the rule has something
-      // to be true about. With one row the comparison would be vacuous.
+    test('hides row action buttons on mobile and opens the workspace menu on long press', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+      // A SECOND workspace, so both selected and unselected rows are checked.
       const otherId = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Unselected')
       // The mobile layout keeps the sidebar in a drawer.
       await page.getByRole('button', { name: 'Toggle workspaces' }).click()
@@ -298,35 +306,30 @@ test.describe('Workspace Context Menu', () => {
       await expect(selected).toHaveAttribute('data-active', 'true')
       await expect(unselected).toHaveAttribute('data-active', 'false')
 
-      const kebabState = (row: Locator) =>
-        row.locator('[aria-expanded]').first().evaluate(el => ({
-          opacity: Number.parseFloat(getComputedStyle(el).opacity),
-          pointerEvents: getComputedStyle(el).pointerEvents,
-        }))
+      // Neither selected nor unselected workspace rows show the three-dot button on mobile.
+      await expect(selected.getByTestId('workspace-row-menu-trigger')).toBeHidden()
+      await expect(unselected.getByTestId('workspace-row-menu-trigger')).toBeHidden()
 
-      // Painted and interactive on the selected row; hidden and non-interactive
-      // on unselected rows so trailing-edge taps select the row instead of
-      // opening an invisible menu.
-      await expect.poll(() => kebabState(selected)).toEqual({
-        opacity: 1,
-        pointerEvents: 'auto',
-      })
-      await expect.poll(() => kebabState(unselected)).toEqual({
-        opacity: 0,
-        pointerEvents: 'none',
-      })
-
-      // Tapping the unselected row's trailing edge where the hidden kebab sits
-      // must select the workspace rather than opening its context menu. Wait
-      // for the drawer's slide-in transform to settle before reading coordinates.
+      // Tap-and-hold opens the workspace context menu on mobile without selecting the row.
       await expect(unselected).toBeInViewport()
       const unselectedBox = await stableBox(unselected)
+      await touchHold(page, { x: unselectedBox.x + unselectedBox.width / 2, y: unselectedBox.y + unselectedBox.height / 2 }, motion.longPress + 100)
+      const renameItem = unselected.getByRole('menuitem', { name: 'Rename', exact: true })
+      await expect(renameItem).toBeVisible()
+      // Dismiss the touch-opened manual popover by tapping empty drawer space.
+      const drawerBox = await stableBox(page.getByTestId('mobile-drawer-left'))
+      await touchTap(page, { x: drawerBox.x + 12, y: drawerBox.y + drawerBox.height - 12 })
+      await expect(renameItem).toBeHidden()
+
+      // Tapping the unselected row's trailing edge where the desktop kebab sits
+      // must select the workspace rather than opening its context menu.
       await touchTap(page, {
         x: unselectedBox.x + unselectedBox.width - 12,
         y: unselectedBox.y + unselectedBox.height / 2,
       })
       await expect(unselected.locator('menu:popover-open')).toHaveCount(0)
       await expect(unselected).toHaveAttribute('data-active', 'true')
+      await expect(unselected.getByTestId('workspace-row-menu-trigger')).toBeHidden()
     })
   })
 })

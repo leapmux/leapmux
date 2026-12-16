@@ -3,6 +3,7 @@ import { clippedText } from '~/styles/shared.css'
 import { iconSize } from '~/styles/tokens'
 
 export const node = style({
+  'position': 'relative',
   'display': 'flex',
   'alignItems': 'center',
   'gap': 'var(--space-1)',

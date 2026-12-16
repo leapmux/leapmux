@@ -7,7 +7,6 @@ export const treeWrapper = style({
 })
 
 export const leafNode = style({
-  'paddingRight': 'var(--space-1)',
   '@media': {
     '(hover: hover)': {
       selectors: {

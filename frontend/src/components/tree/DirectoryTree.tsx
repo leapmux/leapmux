@@ -57,7 +57,7 @@ import {
 } from './directoryTreeState'
 import { getGitFileIconClass, RowLabelWithStats } from './gitStatusUtils'
 import { CHILDREN_TRANSITION_MS } from './sharedTree.css'
-import { menuTrigger, sidebarActions } from './sidebarActions.css'
+import { menuTrigger, sidebarActionsSticky } from './sidebarActions.css'
 
 /**
  * The longest a tree state waits for an idle period before its write runs
@@ -726,9 +726,9 @@ const TreeNode: Component<{
           [styles.nodeSelected]: isSelected(),
           [styles.nodeRevealCue]: isRevealCued(),
         }}
-        // The row's own statement of selection, so the coarse-pointer kebab
-        // reveal (~/components/tree/sidebarActions.css.ts) keys on ONE marker
-        // for every row type, not on each type's style class.
+        // The row's own statement of selection, so shared row-action rules
+        // (~/components/tree/sidebarActions.css.ts) key on ONE marker for every
+        // row type instead of each type's style class.
         data-active={isSelected()
           ? 'true'
           : 'false'}
@@ -786,7 +786,7 @@ const TreeNode: Component<{
           tooltipLabel={props.node.displayName}
           stats={diffStats()}
         />
-        <div class={sidebarActions}>
+        <div class={sidebarActionsSticky}>
           <TreeContextMenu
             contextMenuFor={nodeEl}
             path={props.node.path}
@@ -1659,7 +1659,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
                   tooltipLabel={rootDisplayName()}
                   stats={rootDiffStats()}
                 />
-                <div class={sidebarActions}>
+                <div class={sidebarActionsSticky}>
                   <TreeContextMenu
                     contextMenuFor={rootNodeEl}
                     path={rootPath()}

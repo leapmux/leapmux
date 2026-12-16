@@ -297,4 +297,104 @@ describe('LauncherComposerFooter', () => {
     expect(screen.getByTestId(`launcher-preset-${PermissionPresetKind.BYPASS}`)).toHaveAttribute('data-active', 'true')
     expect(screen.getByTestId(`launcher-preset-${PermissionPresetKind.SMART}`)).not.toHaveAttribute('data-active')
   })
+
+  it('dismisses the more-options menu when selecting Smart permissions or Bypass permissions', () => {
+    const groups = claudeOptionGroups()
+    const presets = [
+      create(PermissionPresetSchema, {
+        kind: PermissionPresetKind.SMART,
+        options: { permissionMode: 'default' },
+      }),
+      create(PermissionPresetSchema, {
+        kind: PermissionPresetKind.BYPASS,
+        options: { permissionMode: 'bypassPermissions' },
+      }),
+    ]
+    const onApplyPreset = vi.fn()
+    const onPickerClose = vi.fn()
+
+    render(() => (
+      <LauncherComposerFooter
+        provider={() => AgentProvider.CLAUDE_CODE}
+        modelPicker={{
+          catalogs: () => [],
+          availableProviders: () => [AgentProvider.CLAUDE_CODE],
+          onSelect: vi.fn(),
+        }}
+        optionGroups={() => groups}
+        optionValues={() => ({ model: 'opus', permissionMode: 'plan' })}
+        permissionPresets={() => presets}
+        onOptionChange={vi.fn()}
+        onApplyPermissionPreset={onApplyPreset}
+        hasContent={false}
+        submitDisabled={false}
+        submitting={false}
+        onSubmit={vi.fn()}
+        onPickerClose={onPickerClose}
+      />
+    ))
+
+    const trigger = screen.getByTestId('launcher-more-options-trigger')
+    const menu = screen.getByTestId('launcher-more-options-menu')
+
+    for (const kind of [PermissionPresetKind.SMART, PermissionPresetKind.BYPASS]) {
+      fireEvent.pointerDown(trigger)
+      fireEvent.click(trigger)
+      expect(menu.matches(':popover-open')).toBe(true)
+
+      fireEvent.click(screen.getByTestId(`launcher-preset-${kind}`))
+      expect(menu.matches(':popover-open')).toBe(false)
+    }
+
+    expect(onApplyPreset).toHaveBeenCalledTimes(2)
+    expect(onPickerClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the more-options menu open when interacting with collapsed settings chips inside it', async () => {
+    const groups = claudeOptionGroups()
+    const presets = [
+      create(PermissionPresetSchema, {
+        kind: PermissionPresetKind.BYPASS,
+        options: { permissionMode: 'bypassPermissions' },
+      }),
+    ]
+    const onPickerClose = vi.fn()
+
+    render(() => (
+      <LauncherComposerFooter
+        provider={() => AgentProvider.CLAUDE_CODE}
+        modelPicker={{
+          catalogs: () => [],
+          availableProviders: () => [AgentProvider.CLAUDE_CODE],
+          onSelect: vi.fn(),
+        }}
+        optionGroups={() => groups}
+        optionValues={() => ({ model: 'opus', permissionMode: 'default' })}
+        permissionPresets={() => presets}
+        onOptionChange={vi.fn()}
+        onApplyPermissionPreset={vi.fn()}
+        hasContent={false}
+        submitDisabled={false}
+        submitting={false}
+        onSubmit={vi.fn()}
+        onPickerClose={onPickerClose}
+      />
+    ))
+
+    // Narrow to Tier 1 so Mode collapses into [...].
+    await setWidth(screen.getByTestId('launcher-composer-footer'), 480)
+
+    const trigger = screen.getByTestId('launcher-more-options-trigger')
+    const menu = screen.getByTestId('launcher-more-options-menu')
+    fireEvent.pointerDown(trigger)
+    fireEvent.click(trigger)
+    expect(menu.matches(':popover-open')).toBe(true)
+
+    // Clicking the nested Settings chip trigger inside the div popover must not dismiss the outer menu.
+    const modeTrigger = screen.getByTestId('launcher-mode-trigger')
+    fireEvent.pointerDown(modeTrigger)
+    fireEvent.click(modeTrigger)
+    expect(menu.matches(':popover-open')).toBe(true)
+    expect(onPickerClose).not.toHaveBeenCalled()
+  })
 })
