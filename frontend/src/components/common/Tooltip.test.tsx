@@ -54,6 +54,71 @@ describe('tooltip', () => {
     expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Rich details')
   })
 
+  it('re-clamps a flipped tooltip when its content resizes asynchronously', () => {
+    let resizeCallback: ResizeObserverCallback | undefined
+    const disconnectSpy = vi.fn()
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb
+      }
+
+      observe = vi.fn()
+      unobserve = vi.fn()
+      disconnect = disconnectSpy
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+
+    render(() => (
+      <Tooltip contentFactory={() => <div>Async body</div>}>
+        <button type="button">Top trigger</button>
+      </Tooltip>
+    ))
+    const button = screen.getByRole('button', { name: 'Top trigger' })
+    stubRect(button, {
+      left: 100,
+      top: 8,
+      right: 180,
+      bottom: 32,
+      width: 80,
+      height: 24,
+    })
+
+    fireEvent.mouseEnter(button)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    const popover = screen.getByRole('tooltip', { hidden: true })
+    stubRect(popover, {
+      left: 90,
+      top: 0,
+      right: 190,
+      bottom: 20,
+      width: 100,
+      height: 20,
+    })
+    vi.advanceTimersByTime(32)
+    // Flipped below trigger: bottom (32) + 6 + height (20) = 58.
+    expect(popover.style.top).toBe('58px')
+
+    // Async Markdown finishes and grows the tooltip to 72px tall: re-clamps to 32 + 6 + 72 = 110.
+    stubRect(popover, {
+      left: 90,
+      top: 0,
+      right: 190,
+      bottom: 72,
+      width: 100,
+      height: 72,
+    })
+    resizeCallback?.([], {} as ResizeObserver)
+    expect(popover.style.top).toBe('110px')
+
+    // Dismissing disconnects the ResizeObserver cleanly.
+    fireEvent.mouseLeave(button)
+    vi.advanceTimersByTime(HIDE_DELAY_MS)
+    expect(disconnectSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('dismisses immediately on click so it does not linger over a triggered menu', () => {
     render(() => (
       <Tooltip text="Tooltip text">

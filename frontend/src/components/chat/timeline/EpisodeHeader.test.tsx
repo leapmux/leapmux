@@ -5,9 +5,12 @@ import { cleanup, fireEvent, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { LandmarkKind, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { _resetMarkdownCache } from '~/lib/renderMarkdown'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { localMs } from '~/test-support/localTime'
 import { EpisodeHeader, episodeTurnAt } from './EpisodeHeader'
 import * as styles from './EpisodeHeader.css'
@@ -330,5 +333,60 @@ describe('EpisodeHeader', () => {
     view.unmount()
     expect(toggleRef).toHaveBeenCalledTimes(2)
     expect(toggleRef).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('shows a multi-line Markdown tooltip for multi-line or clipped episode prompt labels', async () => {
+    vi.useFakeTimers()
+    HTMLElement.prototype.showPopover = vi.fn()
+    _resetMarkdownCache()
+    try {
+      const multi = renderEpisodeHeader({
+        promptLabel: 'First line prompt\n\nSecond **line** details\n\n- Third item',
+      })
+      const multiLabel = multi.getByTestId('chat-episode-header-label')
+      expect(multiLabel.textContent).toBe('First line prompt')
+      stubFitting(multiLabel)
+      const multiTooltip = hoverForTooltip(multiLabel)
+      expect(multiTooltip).not.toBeNull()
+      await settleWorkerReplies()
+      expect(multiTooltip?.textContent).toContain('First line prompt')
+      expect(multiTooltip?.querySelector('strong')?.textContent).toBe('line')
+      expect(multiTooltip?.querySelector('li')?.textContent).toBe('Third item')
+      unhoverTooltip(multiLabel)
+      multi.unmount()
+
+      const single = renderEpisodeHeader({
+        promptLabel: 'Single **line** prompt',
+      })
+      const singleLabel = single.getByTestId('chat-episode-header-label')
+      stubFitting(singleLabel)
+      expect(hoverForTooltip(singleLabel)).toBeNull()
+      unhoverTooltip(singleLabel)
+
+      stubClipped(singleLabel)
+      const singleTooltip = hoverForTooltip(singleLabel)
+      expect(singleTooltip).not.toBeNull()
+      await settleWorkerReplies()
+      expect(singleTooltip?.querySelector('strong')?.textContent).toBe('line')
+      unhoverTooltip(singleLabel)
+      single.unmount()
+
+      // Fallback labels (unresolved / startless) show plain tooltips only when clipped.
+      const fallbackView = renderEpisodeHeader({ promptLabel: undefined })
+      const fallbackLabel = fallbackView.getByTestId('chat-episode-header-label')
+      expect(fallbackLabel.textContent).toBe('Your message')
+      stubFitting(fallbackLabel)
+      expect(hoverForTooltip(fallbackLabel)).toBeNull()
+      unhoverTooltip(fallbackLabel)
+      stubClipped(fallbackLabel)
+      expect(hoverForTooltip(fallbackLabel)?.textContent).toBe('Your message')
+      unhoverTooltip(fallbackLabel)
+      fallbackView.unmount()
+    }
+    finally {
+      cleanup()
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    }
   })
 })

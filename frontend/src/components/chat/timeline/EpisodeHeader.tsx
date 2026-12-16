@@ -8,15 +8,16 @@ import ChevronUp from 'lucide-solid/icons/chevron-up'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
 import { onCleanup, Show } from 'solid-js'
-import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { shortcutHint } from '~/lib/shortcuts/display'
+import { ClippedMarkdownPreview } from '../ClippedMarkdownPreview'
 import * as styles from './EpisodeHeader.css'
 import {
   EPISODE_STATE_PRESENTATION,
-  episodePromptLabel,
+  EPISODE_WITHOUT_PROMPT_LABEL,
+  LANDMARK_PRESENTATION,
 } from './landmarkPresentation'
 import { formatLandmarkTime, formatNewSinceLabel } from './landmarkTime'
 
@@ -100,8 +101,7 @@ function NavPillButton(props: NavPillButtonProps) {
 export function EpisodeHeader(props: EpisodeHeaderProps) {
   const statePresentation = () => EPISODE_STATE_PRESENTATION[props.episode.state]
 
-  const displayLabel = () =>
-    episodePromptLabel(props.episode.start !== undefined, props.promptLabel)
+  const hasStart = () => props.episode.start !== undefined
 
   const turnText = () => (
     props.turn !== undefined && props.episode.turns > 1
@@ -137,7 +137,16 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
         <span class={styles.stateIcon} style={{ color: `var(${statePresentation().tone})` }}>
           <Icon icon={statePresentation().icon} size="xs" />
         </span>
-        <ClippedText text={displayLabel()} class={styles.label} />
+        <ClippedMarkdownPreview
+          text={hasStart()
+            ? props.promptLabel
+            : undefined}
+          fallback={hasStart()
+            ? LANDMARK_PRESENTATION.prompt.label
+            : EPISODE_WITHOUT_PROMPT_LABEL}
+          class={styles.label}
+          testId="chat-episode-header-label"
+        />
         <Show when={turnText() || timeText()}>
           <span class={styles.meta}>
             <Show when={turnText()}>
