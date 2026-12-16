@@ -14,6 +14,7 @@ import {
   MARKDOWN_LINE_END_ATTRIBUTE,
   MARKDOWN_LINE_START_ATTRIBUTE,
   markdownAnchorLookupKeys,
+  openAncestorDetails,
   parseColonLineSuffix,
   parseLineFragment,
   resolveNavigationLineRange,
@@ -276,5 +277,35 @@ describe('scrollElementIntoViewWithClearance', () => {
     finally {
       outer.remove()
     }
+  })
+})
+
+describe('openAncestorDetails', () => {
+  it('opens closed ancestor <details> while leaving already-open or direct-<summary> enclosures unchanged', () => {
+    const outer = document.createElement('details')
+    const outerSummary = document.createElement('summary')
+    outerSummary.textContent = 'Outer'
+    const inner = document.createElement('details')
+    const innerSummary = document.createElement('summary')
+    const summarySpan = document.createElement('span')
+    summarySpan.textContent = 'Inner'
+    innerSummary.appendChild(summarySpan)
+    const bodyTarget = document.createElement('p')
+    bodyTarget.textContent = 'Hidden'
+    inner.append(innerSummary, bodyTarget)
+    outer.append(outerSummary, inner)
+
+    // Target inside `inner`'s direct `<summary>` opens `outer` (which hid `inner`) but keeps `inner` closed.
+    expect(openAncestorDetails(summarySpan)).toBe(true)
+    expect(outer.open).toBe(true)
+    expect(inner.open).toBe(false)
+
+    // Second call on the same summary target makes no further changes.
+    expect(openAncestorDetails(summarySpan)).toBe(false)
+
+    // Target inside `inner`'s body opens `inner`.
+    expect(openAncestorDetails(bodyTarget)).toBe(true)
+    expect(inner.open).toBe(true)
+    expect(openAncestorDetails(bodyTarget)).toBe(false)
   })
 })

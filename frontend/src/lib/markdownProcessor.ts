@@ -30,10 +30,16 @@ import {
 } from './linkFragments'
 import { isLocalLinkHref, LOCAL_LINK_ATTRIBUTE } from './localLinks'
 import { createMarkdownParser } from './markdownParse'
-import { CAROUSEL_MAX_DEPTH, plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from './markdownSegments'
+import {
+  CAROUSEL_MAX_DEPTH,
+  MARKDOWN_DETAILS_ATTRIBUTE,
+  plainRenderedMarkdown,
+  RICH_SLOT_ATTRIBUTE,
+} from './markdownSegments'
 import { markdownSourceFallbackHtml } from './markdownSourceFallback'
 import { BLOCKED_IMAGE_LABEL_CLASS, rehypeBlockRemoteImages } from './rehypeBlockRemoteImages'
 import { isCodeFenceClosed, splitCarouselSlides } from './remarkCarousel'
+import { remarkDetails } from './remarkDetails'
 import { mergeLineTokens, toCachedTokens } from './tokenLines'
 import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
 
@@ -71,6 +77,7 @@ const SOURCE_LINE_BLOCK_TAGS = new Set([
   'p',
   'li',
   'blockquote',
+  'details',
   'pre',
   'table',
   'tr',
@@ -920,6 +927,26 @@ function rehypeCollectRichSegments() {
  * exfiltrate conversation content and the user's IP. A future third render path
  * cannot forget it as long as it ends with this helper.
  */
+/**
+ * Stamp a monotonic document-scoped `data-md-details` index on every `<details>`
+ * element so the main thread can persist toggle state across remounts, streaming
+ * updates, and `html` <-> `rich` segment transitions.
+ */
+function rehypeDetailsIds() {
+  return (tree: Root) => {
+    let nextId = 0
+    visit(tree, 'element', (node) => {
+      if (isHighlightedPre(node))
+        return SKIP
+      if (node.tagName === 'details') {
+        node.properties ??= {}
+        node.properties[MARKDOWN_DETAILS_ATTRIBUTE] = String(nextId++)
+      }
+      return undefined
+    })
+  }
+}
+
 function withHardeningTail<P extends Processor<any, any, Root, any, any>>(pipeline: P) {
   return pipeline
     .use(rehypeBlockRemoteImages)
@@ -927,6 +954,7 @@ function withHardeningTail<P extends Processor<any, any, Root, any, any>>(pipeli
     .use(rehypeMarkdownLinks)
     .use(rehypeSourceLines)
     .use(rehypeStripNativeTitles)
+    .use(rehypeDetailsIds)
     .use(rehypeCollectRichSegments)
     .use(rehypeStringify)
 }
@@ -934,6 +962,7 @@ function withHardeningTail<P extends Processor<any, any, Root, any, any>>(pipeli
 function buildMarkdownProcessor(themes?: { light: Theme, dark: Theme }) {
   let processor!: ReturnType<typeof withHardeningTail>
   const base = createMarkdownParser()
+    .use(remarkDetails)
     .use(remarkRichBlocks, {
       getProcessor: () => processor,
     })

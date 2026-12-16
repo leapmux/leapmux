@@ -37,7 +37,7 @@ import {
   peekLocalMarkdownImage,
   probeLocalMarkdownImageDimensions,
 } from '~/lib/localMarkdownImages'
-import { RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
+import { MARKDOWN_DETAILS_ATTRIBUTE, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { syncMarkdownLinkIcon } from './markdownLinkIcons'
 import { createMarkdownLinkTooltip } from './markdownLinkTooltip'
@@ -110,6 +110,10 @@ export function createDelegatedLinkHandlers<T extends Element>(opts: {
     const target = opts.findTarget(event.target, el)
     if (!target)
       return
+    // Activating a local/fragment link span inside `<summary>` should not also
+    // toggle the enclosing `<details>` element.
+    if (target.closest('summary') !== null)
+      event.preventDefault()
     opts.onActivate(target)
   }
 
@@ -859,6 +863,8 @@ export interface MarkdownHtmlBodyProps {
   class?: string | undefined
   outputPreview?: boolean | undefined
   context?: MarkdownRenderContext | undefined
+  /** Prefix for persisted `<details>` toggle keys (`${detailsKeyPrefix}d:${index}`). Defaults to `context.blockKeyPrefix`. */
+  detailsKeyPrefix?: string | undefined
   disableLinkTooltips?: boolean | undefined
   nonInteractive?: boolean | undefined
   isDocumentRoot?: boolean | undefined
@@ -867,14 +873,68 @@ export interface MarkdownHtmlBodyProps {
   onHostCleanup?: (() => void) | undefined
 }
 
+type PersistedDetailsState = 'open' | 'closed'
+
+function parseDetailsState(value: string | undefined): PersistedDetailsState | undefined {
+  if (value === 'open' || value === 'closed')
+    return value
+  return undefined
+}
+
+function syncDetailsOpenState(
+  root: HTMLElement,
+  prefix: string,
+  readState: (key: string) => PersistedDetailsState | undefined,
+): void {
+  for (const detailsEl of root.querySelectorAll<HTMLDetailsElement>(`details[${MARKDOWN_DETAILS_ATTRIBUTE}]`)) {
+    if (isInsideNestedRichBlock(detailsEl, root))
+      continue
+    const id = detailsEl.getAttribute(MARKDOWN_DETAILS_ATTRIBUTE)
+    if (!id)
+      continue
+    const stored = readState(`${prefix}d:${id}`)
+    if (stored === 'open' && !detailsEl.open)
+      detailsEl.open = true
+    else if (stored === 'closed' && detailsEl.open)
+      detailsEl.open = false
+  }
+}
+
 /**
  * Shared HTML Markdown host element wiring parsed-fragment application,
- * `data-local-links-active`, delegated click/keyboard/tooltip handlers, and
- * E2EE local-image hydration for both flat fast-path bodies and rich segments.
+ * `data-local-links-active`, delegated click/keyboard/tooltip handlers,
+ * persisted `<details>` toggle state, and E2EE local-image hydration for both
+ * flat fast-path bodies and rich segments.
  */
 export function MarkdownHtmlBody(props: MarkdownHtmlBodyProps): JSX.Element {
   const [bodyEl, setBodyEl] = createSignal<HTMLDivElement | undefined>(undefined)
   const html = createMemo(() => props.html())
+  const hasDetails = createMemo(() => html().includes(MARKDOWN_DETAILS_ATTRIBUTE))
+  const detailsKeyPrefix = () => props.detailsKeyPrefix ?? props.context?.blockKeyPrefix ?? ''
+  // Component-local fallback so `<details>` toggle state survives theme/streaming
+  // DOM replacements even in hosts that supply no `getBlockUiState` store.
+  const localDetailsState = new Map<string, PersistedDetailsState>()
+
+  const readDetailsState = (key: string): PersistedDetailsState | undefined => {
+    const getState = props.context?.getBlockUiState
+    if (getState)
+      return parseDetailsState(getState(key))
+    return localDetailsState.get(key)
+  }
+
+  const writeDetailsState = (key: string, open: boolean): void => {
+    if (props.context?.premeasureMode === true || props.nonInteractive === true)
+      return
+    const next: PersistedDetailsState = open
+      ? 'open'
+      : 'closed'
+    const setState = props.context?.setBlockUiState
+    if (setState)
+      setState(key, next)
+    else
+      localDetailsState.set(key, next)
+  }
+
   const behaviors = useMarkdownHtmlBehaviors({
     bodyEl,
     html,
@@ -882,6 +942,33 @@ export function MarkdownHtmlBody(props: MarkdownHtmlBodyProps): JSX.Element {
     disableLinkTooltips: () => props.disableLinkTooltips === true,
     nonInteractive: () => props.nonInteractive === true,
     imageHydrationMode: () => props.imageHydrationMode?.(),
+  })
+
+  // Keep DOM `<details open>` in sync with external `getBlockUiState` changes.
+  createEffect(() => {
+    const el = bodyEl()
+    if (!el || !hasDetails() || !props.context?.getBlockUiState)
+      return
+    syncDetailsOpenState(el, detailsKeyPrefix(), readDetailsState)
+  })
+
+  // Persist user (and anchor-jump) `<details>` toggles via capture-phase
+  // `toggle` listener because native `toggle` events do not bubble.
+  createEffect(() => {
+    const el = bodyEl()
+    if (!el || !hasDetails() || props.context?.premeasureMode === true || props.nonInteractive === true)
+      return
+    const handleToggle = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof HTMLDetailsElement) || !el.contains(target) || isInsideNestedRichBlock(target, el))
+        return
+      const id = target.getAttribute(MARKDOWN_DETAILS_ATTRIBUTE)
+      if (!id)
+        return
+      writeDetailsState(`${detailsKeyPrefix()}d:${id}`, target.open)
+    }
+    el.addEventListener('toggle', handleToggle, true)
+    onCleanup(() => el.removeEventListener('toggle', handleToggle, true))
   })
 
   return (
@@ -905,6 +992,8 @@ export function MarkdownHtmlBody(props: MarkdownHtmlBodyProps): JSX.Element {
               return
             applied = next
             applyCachedHtml(el, next)
+            if (next.includes(MARKDOWN_DETAILS_ATTRIBUTE))
+              untrack(() => syncDetailsOpenState(el, detailsKeyPrefix(), readDetailsState))
             props.onHtmlApplied?.(el, next)
           })
           setBodyEl(el)
@@ -936,13 +1025,15 @@ export interface MarkdownHtmlSegmentViewProps<TSlot extends MarkdownRichSlot = M
   nonInteractive?: boolean | undefined
   imageHydrationMode?: (() => MarkdownImageHydrationMode) | undefined
   blockKeyPrefix: string
+  /** Document-scoped prefix for `<details>` UI state keys (stable across flat/rich segment splits). */
+  detailsKeyPrefix?: string | undefined
   renderNestedSlot?: ((slot: () => TSlot, blockKey: string) => JSX.Element) | undefined
 }
 
 /**
  * Render one `MarkdownHtmlSegment` through the parsed-fragment cache, wiring
  * shared link/image behaviors and synchronously mounting any `nestedSlots`
- * (`mermaid` / `carousel` blocks nested inside `<li>` / `<blockquote>`) into
+ * (`mermaid` / `carousel` blocks nested inside `<li>` / `<blockquote>` / `<details>`) into
  * their `<div data-md-rich-slot="i">` anchors via SolidJS `<Portal>`.
  */
 export function MarkdownHtmlSegmentView<TSlot extends MarkdownRichSlot = MarkdownRichSlot>(
@@ -962,6 +1053,7 @@ export function MarkdownHtmlSegmentView<TSlot extends MarkdownRichSlot = Markdow
         html={() => props.segment.html}
         class={props.class}
         context={props.context}
+        detailsKeyPrefix={props.detailsKeyPrefix}
         disableLinkTooltips={props.disableLinkTooltips}
         nonInteractive={props.nonInteractive}
         imageHydrationMode={props.imageHydrationMode}

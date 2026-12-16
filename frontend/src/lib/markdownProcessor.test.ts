@@ -15,7 +15,12 @@ import {
 } from '~/lib/linkFragments'
 import { LOCAL_IMAGE_ATTRIBUTE, LOCAL_IMAGE_CLASS, LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { createMarkdownProcessor, plainMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from '~/lib/markdownProcessor'
-import { collectRenderedMarkdownHtml, plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
+import {
+  collectRenderedMarkdownHtml,
+  MARKDOWN_DETAILS_ATTRIBUTE,
+  plainRenderedMarkdown,
+  RICH_SLOT_ATTRIBUTE,
+} from '~/lib/markdownSegments'
 import { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE, MARKDOWN_SOURCE_FALLBACK_NOTICE } from '~/lib/markdownSourceFallback'
 import { BLOCKED_IMAGE_CHIP_TEXT } from '~/lib/rehypeBlockRemoteImages'
 import { _collectSyntaxStylesForTest } from '~/lib/syntaxStyleClass'
@@ -1308,6 +1313,266 @@ describe('heading anchors and source lines', () => {
       expect(htmlSeg?.kind).toBe('html')
       if (htmlSeg?.kind === 'html')
         expect(htmlSeg.html).not.toMatch(new RegExp(`data-md-rich-slot="[^"]+"[^>]*${MARKDOWN_LINE_START_ATTRIBUTE}`))
+    }
+  })
+})
+
+describe('<details> and <summary> rendering', () => {
+  it('renders blank-line separated, compact, single-line, and open <details> blocks', async () => {
+    for (const [name, render] of await processors()) {
+      const withBlankLine = render([
+        '<details>',
+        '<summary>See **summary** with `code`</summary>',
+        '',
+        'Body **text** and a list:',
+        '',
+        '- item 1',
+        '',
+        '</details>',
+      ].join('\n'))
+      expect(withBlankLine, name).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
+      expect(withBlankLine, name).toContain('<summary>See <strong>summary</strong> with <code>code</code></summary>')
+      expect(withBlankLine, name).toContain('<p>Body <strong>text</strong> and a list:</p>')
+      expect(withBlankLine, name).toContain('<li>item 1</li>')
+
+      const compact = render([
+        '<details open>',
+        '<summary>Compact</summary>',
+        'Body **bold** without blank line',
+        '</details>',
+      ].join('\n'))
+      expect(compact, name).toContain(`<details open ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
+      expect(compact, name).toContain('<summary>Compact</summary>')
+      expect(compact, name).toContain('<p>Body <strong>bold</strong> without blank line</p>')
+
+      const singleLine = render('<details><summary>One</summary>Inline **body**</details>')
+      expect(singleLine, name).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
+      expect(singleLine, name).toContain('<summary>One</summary>')
+      expect(singleLine, name).toContain('<p>Inline <strong>body</strong></p>')
+
+      const noSummary = render('<details>\n\nBody only\n\n</details>')
+      expect(noSummary, name).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
+      expect(noSummary, name).not.toContain('<summary>')
+      expect(noSummary, name).toContain('<p>Body only</p>')
+    }
+  })
+
+  it('keeps unclosed <details>, stray tags, and inline prose mentions as literal text', async () => {
+    for (const [name, render] of await processors()) {
+      const unclosed = render('<details>\n<summary>Streaming</summary>\n\nHalf-written **body**')
+      expect(unclosed, name).not.toContain('<details')
+      expect(unclosed, name).not.toContain('<summary')
+      expect(unclosed, name).toContain('&#x3C;details>')
+      expect(unclosed, name).toContain('&#x3C;summary>Streaming&#x3C;/summary>')
+      expect(unclosed, name).toContain('<strong>body</strong>')
+
+      const strayClose = render('</details>')
+      expect(strayClose, name).not.toContain('<details')
+      expect(strayClose, name).toContain('&#x3C;/details>')
+
+      const straySummary = render('<summary>Orphan</summary>')
+      expect(straySummary, name).not.toContain('<summary')
+      expect(straySummary, name).toContain('&#x3C;summary>Orphan&#x3C;/summary>')
+
+      const inlineProse = render('Currently, we render <details> and <summary> tags in messages.')
+      expect(inlineProse, name).not.toContain('<details')
+      expect(inlineProse, name).not.toContain('<summary')
+      expect(inlineProse, name).toContain('&#x3C;details>')
+      expect(inlineProse, name).toContain('&#x3C;summary>')
+    }
+  })
+
+  it('strips disallowed attributes and keeps raw HTML inside <details> and <summary> escaped', async () => {
+    const hostile = [
+      '<details open onclick="alert(1)" style="color:red" id="evil" class="x" title="spoof">',
+      '<summary onclick="alert(2)" title="spoof"><img src="https://evil.example/a.png">Safe</summary>',
+      '<script>alert(3)</script>',
+      '<video src="https://evil.example/v.mp4"></video>',
+      '![remote](https://evil.example/b.png)',
+      '</details>',
+    ].join('\n')
+
+    for (const [name, render] of await processors()) {
+      const html = render(hostile)
+      expect(html, name).toContain(`<details open ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
+      expect(html, name).not.toMatch(/onclick|style=|id="evil"|class="x"|title="spoof"/i)
+      expect(html, name).not.toMatch(/<(?:img|script|video)\b/i)
+      expect(html, name).toContain('&#x3C;img src="https://evil.example/a.png">Safe</summary>')
+      expect(html, name).toContain('&#x3C;script>alert(3)&#x3C;/script>')
+      expect(html, name).toContain(BLOCKED_IMAGE_CHIP_TEXT)
+    }
+  })
+
+  it('ignores </details> inside fenced code blocks and inline code spans within compact <details>', () => {
+    const md = [
+      '<details>',
+      '<summary>Code example</summary>',
+      'Mention `</details>` inline.',
+      '```html',
+      '<details><summary>Inside fence</summary></details>',
+      '```',
+      'After fence.',
+      '</details>',
+    ].join('\n')
+    const html = expectHtmlDoc(renderPlainOrSource(md))
+    expect(html).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
+    expect(html).toContain('<code>&#x3C;/details></code>')
+    expect(html).toContain('<code class="language-html">&#x3C;details>&#x3C;summary>Inside fence&#x3C;/summary>&#x3C;/details>\n</code>')
+    expect(html).toContain('<p>After fence.</p>')
+  })
+
+  it('supports nested <details>, consecutive blocks, containers, rich slots, and source lines', () => {
+    const nested = [
+      '<details>',
+      '<summary>Outer</summary>',
+      '',
+      '<details open>',
+      '<summary>Inner</summary>',
+      '',
+      '## Hidden Heading',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '',
+      '</details>',
+      '',
+      '</details>',
+      '',
+      '> <details>',
+      '> <summary>Quoted</summary>',
+      '> Quoted body',
+      '> </details>',
+    ].join('\n')
+
+    const doc = renderPlainOrSource(nested, { sourceLines: true }).document
+    expect(doc.kind).toBe('rich')
+    expect(doc.anchors).toEqual({ 'hidden-heading': 7 })
+    if (doc.kind === 'rich') {
+      const htmlSeg = doc.segments.find(seg => seg.kind === 'html')
+      expect(htmlSeg?.kind).toBe('html')
+      if (htmlSeg?.kind === 'html') {
+        expect(htmlSeg.html).toMatch(new RegExp(`<details[^>]*${MARKDOWN_DETAILS_ATTRIBUTE}="0"`))
+        expect(htmlSeg.html).toMatch(new RegExp(`<details[^>]*open[^>]*${MARKDOWN_DETAILS_ATTRIBUTE}="1"`))
+        expect(htmlSeg.html).toMatch(new RegExp(`<details[^>]*${MARKDOWN_DETAILS_ATTRIBUTE}="2"`))
+        expect(htmlSeg.html).toContain(`${MARKDOWN_LINE_START_ATTRIBUTE}="1"`)
+        expect(htmlSeg.html).toContain(`${MARKDOWN_LINE_END_ATTRIBUTE}="16"`)
+        expect(htmlSeg.html).toContain('<blockquote')
+        expect(htmlSeg.html).toContain(RICH_SLOT_ATTRIBUTE)
+        expect(Object.values(htmlSeg.nestedSlots ?? {}).some(slot => slot.kind === 'mermaid')).toBe(true)
+      }
+    }
+
+    // Consecutive blocks with no blank line between them render as two sibling `<details>`.
+    const consecutive = [
+      '<details><summary>First</summary>One</details>',
+      '<details open><summary>Second</summary>Two</details>',
+    ].join('\n')
+    const consecutiveHtml = expectHtmlDoc(renderPlainOrSource(consecutive))
+    expect(consecutiveHtml).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0"><summary>First</summary><p>One</p></details>`)
+    expect(consecutiveHtml).toContain(`<details open ${MARKDOWN_DETAILS_ATTRIBUTE}="1"><summary>Second</summary><p>Two</p></details>`)
+  })
+
+  it('caps deep <details> nesting without overflowing the stack', () => {
+    const depth = 40
+    const deep = `${'<details><summary>L</summary>\n'.repeat(depth)}leaf\n${'</details>\n'.repeat(depth)}`
+    const html = expectHtmlDoc(renderPlainOrSource(deep))
+    expect(html).toContain('<details ')
+    expect(html).toContain('leaf')
+  })
+
+  it('handles attribute variants, self-closing or malformed tags, and summary edge cases', () => {
+    // Uppercase, valued open attribute, multi-line opening tag, and whitespace in closing tag.
+    const variants = [
+      '<DETAILS OPEN="open"><SUMMARY>Upper</SUMMARY>Body</DETAILS >',
+      '',
+      '<details\n  open\n  data-extra="drop"\n><summary data-x=\'1\'>Multi</summary>Body</details>',
+    ].join('\n')
+    const variantsHtml = expectHtmlDoc(renderPlainOrSource(variants))
+    expect(variantsHtml).toContain(`<details open ${MARKDOWN_DETAILS_ATTRIBUTE}="0"><summary>Upper</summary><p>Body</p></details>`)
+    expect(variantsHtml).toContain(`<details open ${MARKDOWN_DETAILS_ATTRIBUTE}="1"><summary>Multi</summary><p>Body</p></details>`)
+    expect(variantsHtml).not.toContain('data-extra')
+    expect(variantsHtml).not.toContain('data-x')
+
+    // Self-closing and malformed tags remain literal text.
+    const selfClosing = expectHtmlDoc(renderPlainOrSource('<details/><summary/>'))
+    expect(selfClosing).not.toContain('<details')
+    expect(selfClosing).toContain('&#x3C;details/>&#x3C;summary/>')
+
+    const malformed = expectHtmlDoc(renderPlainOrSource('<details attr="unterminated>Body</details>'))
+    expect(malformed).not.toContain('<details')
+    expect(malformed).toContain('&#x3C;details attr="unterminated>Body&#x3C;/details>')
+
+    // Unclosed `<summary>` stays literal text in the body; a second `<summary>` stays literal text.
+    const unclosedSummary = expectHtmlDoc(renderPlainOrSource('<details>\n<summary>No close\n\nBody\n</details>'))
+    expect(unclosedSummary).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
+    expect(unclosedSummary).not.toContain('<summary>')
+    expect(unclosedSummary).toContain('&#x3C;summary>No close')
+    expect(unclosedSummary).toContain('<p>Body</p>')
+
+    const duplicateSummary = expectHtmlDoc(renderPlainOrSource('<details><summary>First</summary><summary>Second</summary>Body</details>'))
+    expect(duplicateSummary).toContain('<summary>First</summary>')
+    expect(duplicateSummary).toContain('&#x3C;summary>Second&#x3C;/summary>Body')
+
+    // Blank lines inside `<summary>` flatten into phrasing content without wrapping `<p>`.
+    const spacedSummary = expectHtmlDoc(renderPlainOrSource('<details>\n<summary>\n\n**Bold** title\n\n</summary>\n\nBody\n</details>'))
+    expect(spacedSummary).toContain('<summary><strong>Bold</strong> title</summary><p>Body</p>')
+  })
+
+  it('handles tilde fences, multi-line backtick spans, list items, unclosed outer + closed inner, trailing Markdown, and tables inside <details>', () => {
+    const tildeAndCodeSpan = expectHtmlDoc(renderPlainOrSource([
+      '<details>',
+      '<summary>Fences</summary>',
+      'Span `line1',
+      'foo </details>',
+      'line2` end.',
+      '~~~html',
+      '</details>',
+      '~~~',
+      '</details>',
+    ].join('\n')))
+    expect(tildeAndCodeSpan).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
+    expect(tildeAndCodeSpan).toContain('<code>line1 foo &#x3C;/details> line2</code>')
+    expect(tildeAndCodeSpan).toContain('<code class="language-html">&#x3C;/details>\n</code>')
+
+    // Unclosed outer `<details>` unwinds to literal text while the matched inner `<details>` still renders.
+    const partialNest = expectHtmlDoc(renderPlainOrSource([
+      '<details>',
+      '<summary>Unclosed outer</summary>',
+      '<details>',
+      '<summary>Closed inner</summary>',
+      'Inner body',
+      '</details>',
+    ].join('\n')))
+    expect(partialNest).toContain('&#x3C;details>\n&#x3C;summary>Unclosed outer&#x3C;/summary>')
+    expect(partialNest).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0"><summary>Closed inner</summary><p>Inner body</p></details>`)
+
+    // Trailing Markdown immediately after `</details>` without a blank line parses as Markdown.
+    const trailing = expectHtmlDoc(renderPlainOrSource('<details><summary>A</summary>B</details>\nFollow-up **text**'))
+    expect(trailing).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0"><summary>A</summary><p>B</p></details>`)
+    expect(trailing).toContain('<p>Follow-up <strong>text</strong></p>')
+
+    // `<details>` inside a list item containing a GFM table produces a nested table slot when `artifactBlocks` is enabled.
+    const listWithTable = renderPlainOrSource([
+      '- <details>',
+      '  <summary>Metrics</summary>',
+      '',
+      '  | Key | Val |',
+      '  | --- | --- |',
+      '  | a | 1 |',
+      '',
+      '  </details>',
+    ].join('\n'), { artifactBlocks: true }).document
+    expect(listWithTable.kind).toBe('rich')
+    if (listWithTable.kind === 'rich') {
+      const htmlSeg = listWithTable.segments.find(seg => seg.kind === 'html')
+      expect(htmlSeg?.kind).toBe('html')
+      if (htmlSeg?.kind === 'html') {
+        expect(htmlSeg.html).toContain('<li>')
+        expect(htmlSeg.html).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
+        expect(Object.values(htmlSeg.nestedSlots ?? {}).some(slot => slot.kind === 'table')).toBe(true)
+      }
     }
   })
 })

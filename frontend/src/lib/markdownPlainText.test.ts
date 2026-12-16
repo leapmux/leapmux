@@ -56,4 +56,29 @@ describe('markdownToPlainText', () => {
   it('reads a table row by row', () => {
     expect(markdownToPlainText('| a | b |\n| - | - |\n| 1 | 2 |')).toBe('a b 1 2')
   })
+
+  it('strips matched <details> and <summary> wrapper tags while keeping their text', () => {
+    expect(markdownToPlainText('<details>\n<summary>More **info**</summary>\n\nBody **text**\n\n</details>'))
+      .toBe('More info Body text')
+    expect(markdownToPlainText('<details open><summary>Title</summary>Compact **body**</details>'))
+      .toBe('Title Compact body')
+  })
+
+  it('keeps unclosed <details> and inline prose mentions as literal text', () => {
+    expect(markdownToPlainText('<details>\n<summary>Unclosed</summary>\n\nBody'))
+      .toBe('<details> <summary>Unclosed</summary> Body')
+    expect(markdownToPlainText('Use <details> and <summary> tags'))
+      .toBe('Use <details> and <summary> tags')
+    expect(markdownToPlainText('<details/>'))
+      .toBe('<details/>')
+  })
+
+  it('handles nested <details>, blockquoted <details>, and partially closed nesting', () => {
+    expect(markdownToPlainText('<details><summary>Outer</summary><details><summary>Inner</summary>Leaf</details></details>'))
+      .toBe('Outer Inner Leaf')
+    expect(markdownToPlainText('> <details><summary>Quoted</summary>Body</details>'))
+      .toBe('Quoted Body')
+    expect(markdownToPlainText('<details>\n<summary>Outer</summary>\n<details><summary>Inner</summary>Leaf</details>'))
+      .toBe('<details> <summary>Outer</summary> Inner Leaf')
+  })
 })

@@ -56,6 +56,7 @@ export function MarkdownFileView(props: {
   const [scrollToLine, setScrollToLine] = createSignal<{ line: number, nonce: number } | undefined>(undefined)
   const [renderedRevision, setRenderedRevision] = createSignal(0)
   const [localTarget, setLocalTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
+  const [blockUiState, setBlockUiState] = createSignal<ReadonlyMap<string, string>>(new Map())
   let nextLocalNonce = 1
   let nextScrollNonce = 1
   let lastConsumedExternalNonce: number | undefined
@@ -109,6 +110,11 @@ export function MarkdownFileView(props: {
     if (activeTarget() === undefined)
       setScrollToLine(undefined)
   }))
+
+  // Reset per-block UI state (details/mermaid/carousel) when viewing a different file.
+  createEffect(on(() => props.filePath, () => {
+    setBlockUiState(new Map())
+  }, { defer: true }))
 
   // Clear stale selections when file text reloads with no pending navigation target.
   createEffect(on(text, () => {
@@ -164,6 +170,16 @@ export function MarkdownFileView(props: {
     textSelectionActive: renderedSelectionActive,
     sourceLines: true,
     anchorScrollClearancePx: floatingToolbarClearancePx,
+    getBlockUiState: key => blockUiState().get(key),
+    setBlockUiState: (key, value) => {
+      setBlockUiState((prev) => {
+        if (prev.get(key) === value)
+          return prev
+        const next = new Map(prev)
+        next.set(key, value)
+        return next
+      })
+    },
     onContentApplied: () => setRenderedRevision(n => n + 1),
     onAnchorJump: (anchor) => {
       if (modeValue() === 'split') {

@@ -206,6 +206,27 @@ blockquote {
   border-left: 3px solid var(--border);
   color: var(--muted-foreground);
 }
+details {
+  margin: 0.75rem 0;
+  border: 1px solid var(--border);
+  border-radius: ${DESIGN_TOKENS.radii.medium};
+  background: var(--card);
+  overflow: hidden;
+}
+details > summary {
+  padding: 0.5rem 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+details[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+details > :not(summary) {
+  margin-inline: 0.75rem;
+}
+details > :not(summary):last-child {
+  margin-bottom: 0.75rem;
+}
 .export-diagram, .export-figure {
   margin: 0;
   padding: 0.75rem;

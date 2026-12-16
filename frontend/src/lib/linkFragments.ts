@@ -423,10 +423,38 @@ export function findScrollableAncestor(el: Element): HTMLElement | null {
 }
 
 /**
+ * Expand every closed ancestor `<details>` that hides `el` (skipping a
+ * `<details>` when `el` sits inside its direct `<summary>` child, which is
+ * already visible while closed). Returns `true` when at least one `<details>`
+ * was opened.
+ */
+export function openAncestorDetails(el: Element): boolean {
+  let opened = false
+  let prev: Element = el
+  let current: Element | null = el.parentElement
+  while (current !== null) {
+    if (
+      current.tagName === 'DETAILS'
+      && !(prev.tagName === 'SUMMARY' && prev.parentElement === current)
+    ) {
+      const details = current as HTMLDetailsElement
+      if (!details.open) {
+        details.open = true
+        opened = true
+      }
+    }
+    prev = current
+    current = current.parentElement
+  }
+  return opened
+}
+
+/**
  * Scroll the nearest vertically scrollable ancestor (crossing ShadowRoot boundaries)
  * so `el` sits comfortably below `clearancePx` from the container's top edge.
  */
 export function scrollElementIntoViewWithClearance(el: Element, clearancePx = 0): void {
+  openAncestorDetails(el)
   const { scrollable, hasFittedVerticalBox } = walkAncestors(el)
   if (scrollable !== null) {
     const containerRect = scrollable.getBoundingClientRect()

@@ -260,6 +260,15 @@ describe('nodeToMarkdown', () => {
     ))).toBe('> Quote intro\n> \n> - point A\n> - point B\n')
   })
 
+  it('converts <details> and <summary> with clean block separation', () => {
+    expect(nodeToMarkdown(html('<details open><summary>More <strong>info</strong></summary><p>Line one</p></details>')))
+      .toBe('More **info**\n\nLine one\n\n')
+    expect(nodeToMarkdown(html('<details><p>No summary body</p></details>')))
+      .toBe('No summary body\n\n')
+    expect(nodeToMarkdown(html('<details><summary>Outer</summary><details><summary>Inner</summary><p>Leaf</p></details></details>')))
+      .toBe('Outer\n\nInner\n\nLeaf\n\n')
+  })
+
   it('skips style, svg, gutter, separator, and no-newline nodes inside Pierre fragments', () => {
     expect(nodeToMarkdown(html(
       '<style data-theme-css>.tok { color: red; }</style>'

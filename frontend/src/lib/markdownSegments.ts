@@ -12,6 +12,9 @@
 /** Attribute marking a worker-emitted nested rich-block portal placeholder `<div>`. */
 export const RICH_SLOT_ATTRIBUTE = 'data-md-rich-slot'
 
+/** Attribute stamping a document-scoped 0-based index onto worker-emitted `<details>` elements. */
+export const MARKDOWN_DETAILS_ATTRIBUTE = 'data-md-details'
+
 /** Maximum carousel nesting depth; a carousel fence inside a slide stays a plain code block. */
 export const CAROUSEL_MAX_DEPTH = 1
 

@@ -117,6 +117,7 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
                 nonInteractive={props.nonInteractive}
                 imageHydrationMode={props.imageHydrationMode}
                 blockKeyPrefix={`${props.blockKeyPrefix}h:${index}:`}
+                detailsKeyPrefix={props.blockKeyPrefix}
                 renderNestedSlot={(slot, nestedKey) => (
                   <Switch>
                     <Match when={slot().kind === 'mermaid'
