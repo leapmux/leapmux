@@ -822,12 +822,25 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       </Show>
 
       <Show when={versionMismatchWorkerId()} keyed>
-        {workerId => (
-          <WorkerVersionMismatchDialog
-            workerId={workerId}
-            onClose={() => setVersionMismatchWorkerId(null)}
-          />
-        )}
+        {(workerId) => {
+          const sshHost = () => sshHostsStore.hosts().find(entry => entry.host.workerId === workerId)
+          const gatewayName = () => {
+            const gatewayId = sshHost()?.gatewayWorkerId ?? lostGateways().get(workerId)
+            if (!gatewayId)
+              return undefined
+            return workerInfoStore.workerInfo(gatewayId)?.name
+              || workerInfoStore.getName(gatewayId)
+              || gatewayId
+          }
+          return (
+            <WorkerVersionMismatchDialog
+              workerId={workerId}
+              sshHost={sshHost()}
+              gatewayName={gatewayName()}
+              onClose={() => setVersionMismatchWorkerId(null)}
+            />
+          )
+        }}
       </Show>
     </>
   )

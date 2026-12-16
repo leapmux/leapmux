@@ -390,6 +390,7 @@ export function createWorkerInfoStore(opts?: {
           buildTime: resp.build?.buildTime ?? '',
           sshHostsEnabled: resp.sshHostsEnabled,
           sshAvailable: resp.sshAvailable,
+          sshManaged: resp.sshManaged,
           updatedAt: Date.now(),
         }
         return next

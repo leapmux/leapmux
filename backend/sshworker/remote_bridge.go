@@ -1369,7 +1369,7 @@ func wakeOrSpawnDetachedWorker(
 	if env.Ephemeral {
 		ephemeralSetup = "1"
 	}
-	cmd.Env = append(cmd.Environ(), EphemeralSetupEnv+"="+ephemeralSetup)
+	cmd.Env = append(cmd.Environ(), EphemeralSetupEnv+"="+ephemeralSetup, SshManagedEnv+"=1")
 	logPath := filepath.Join(stateDir, "worker.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -1513,3 +1513,6 @@ func sleepContext(ctx context.Context, d time.Duration) bool {
 
 // EphemeralSetupEnv identifies a bridge-owned registration with a session lifetime.
 const EphemeralSetupEnv = "LEAPMUX_SSH_EPHEMERAL_WORKER"
+
+// SshManagedEnv identifies a remote Worker process spawned by `_ssh-bridge`.
+const SshManagedEnv = "LEAPMUX_SSH_MANAGED_WORKER"

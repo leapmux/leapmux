@@ -2355,6 +2355,24 @@ describe('useWorkerSection', () => {
           document.body.querySelector<HTMLButtonElement>('[data-testid="close-version-mismatch-dialog"]')?.click()
           await flush()
           expect(document.body.querySelector('[data-testid="worker-version-mismatch-dialog"]')).toBeNull()
+
+          // SSH Worker whose gateway goes offline routes to the SSH-specific version mismatch details dialog.
+          s.applyWorkersDelta([
+            worker('gw-1', false),
+            worker('w-ssh', true),
+          ])
+          await flush()
+          expect(s.canUpdateSshWorker('w-ssh')).toBe(false)
+          s.openWorkerRemediation('w-ssh')
+          await flush()
+          const sshDetailsDialog = document.body.querySelector('[data-testid="worker-version-mismatch-dialog"]')
+          expect(sshDetailsDialog).not.toBeNull()
+          expect(sshDetailsDialog?.textContent).toContain('managed over SSH via Local GW')
+          expect(sshDetailsDialog?.textContent).toContain('leapmux ssh update devbox')
+          expect(sshDetailsDialog?.textContent).not.toContain('leapmux daemon worker restart')
+          document.body.querySelector<HTMLButtonElement>('[data-testid="close-version-mismatch-dialog"]')?.click()
+          await flush()
+          expect(document.body.querySelector('[data-testid="worker-version-mismatch-dialog"]')).toBeNull()
         }
         finally {
           disposeRender?.()

@@ -65,6 +65,11 @@ func TestHelperRemoteBridgeWorker(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if path := os.Getenv("LEAPMUX_TEST_BRIDGE_HELPER_SSH_MANAGED_FILE"); path != "" {
+		if err := atomicfile.WriteFile(path, []byte(os.Getenv(SshManagedEnv)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rt, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{
 		Mode:      lifecycle.RoleWorker,
 		DataDir:   dataDir,
@@ -120,10 +125,16 @@ func TestDetachedWorkerGetsItsOwnRegistrationLifetime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(EphemeralSetupEnv, tc.inherited)
+			t.Setenv(SshManagedEnv, "")
 			dir := t.TempDir()
 			record := filepath.Join(dir, "ephemeral")
+			managedRecord := filepath.Join(dir, "ssh-managed")
 			options := RemoteBridgeOptions{
-				WorkerCommand:         helperWorkerCommand(t, "LEAPMUX_TEST_BRIDGE_HELPER_EPHEMERAL_FILE="+record),
+				WorkerCommand: helperWorkerCommand(
+					t,
+					"LEAPMUX_TEST_BRIDGE_HELPER_EPHEMERAL_FILE="+record,
+					"LEAPMUX_TEST_BRIDGE_HELPER_SSH_MANAGED_FILE="+managedRecord,
+				),
 				StartupObserveTimeout: 10 * time.Second,
 			}
 			paths, err := lifecycle.PathsFor(dir)
@@ -135,6 +146,9 @@ func TestDetachedWorkerGetsItsOwnRegistrationLifetime(t *testing.T) {
 			actual, err := os.ReadFile(record)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, string(actual))
+			managedActual, err := os.ReadFile(managedRecord)
+			require.NoError(t, err)
+			assert.Equal(t, "1", string(managedActual))
 		})
 	}
 }

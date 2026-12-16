@@ -91,12 +91,13 @@ describe('workerInfoStore', () => {
     })
   })
 
-  it('hydrates sshHostsEnabled and sshAvailable from GetWorkerSystemInfoResponse', async () => {
+  it('hydrates sshHostsEnabled, sshAvailable, and sshManaged from GetWorkerSystemInfoResponse', async () => {
     await createRoot(async (dispose) => {
       const id = uniqueWorkerId()
       mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, {
         sshHostsEnabled: true,
         sshAvailable: true,
+        sshManaged: true,
       }))
 
       const store = createWorkerInfoStore()
@@ -104,10 +105,13 @@ describe('workerInfoStore', () => {
 
       expect(info?.sshHostsEnabled).toBe(true)
       expect(info?.sshAvailable).toBe(true)
+      expect(info?.sshManaged).toBe(true)
       expect(store.workerInfo(id)?.sshHostsEnabled).toBe(true)
       expect(store.workerInfo(id)?.sshAvailable).toBe(true)
+      expect(store.workerInfo(id)?.sshManaged).toBe(true)
       expect((await getWorkerInfo(id))?.sshHostsEnabled).toBe(true)
       expect((await getWorkerInfo(id))?.sshAvailable).toBe(true)
+      expect((await getWorkerInfo(id))?.sshManaged).toBe(true)
       dispose()
     })
   })

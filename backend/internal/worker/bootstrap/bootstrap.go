@@ -325,6 +325,7 @@ func Wire(p Params) *Wiring {
 		SetupAccount:        p.SetupAccount,
 		SetupCommandSource:  devtools.StableWorkerCLI(p.ControlCLI, p.DataDir),
 		EphemeralSetup:      os.Getenv(sshworker.EphemeralSetupEnv) == "1",
+		SshManaged:          os.Getenv(sshworker.SshManagedEnv) == "1",
 		HubEndpoint:         p.Client.Endpoint(),
 		EncryptionMode:      encryptionModeString(p.EncryptionMode),
 		SeedRegisteredBy:    p.SeedRegisteredBy,

@@ -59,6 +59,8 @@ message GetWorkerSystemInfoResponse {
   bool ssh_hosts_enabled = 6;
   // Whether an OpenSSH client executable was found on PATH at probe time.
   bool ssh_available = 7;
+  // Whether this Worker was launched by `_ssh-bridge` as a remote SSH Worker.
+  bool ssh_managed = 8;
 }
 
 message RenameWorkerRequest {

@@ -31,6 +31,7 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 			Build:           version.BuildInfoProto(),
 			SshHostsEnabled: svc.SshEnabled,
 			SshAvailable:    sshErr == nil,
+			SshManaged:      svc.SshManaged,
 		})
 	})
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, dispatchPlain, svc.handleGetBrowserAvailability)

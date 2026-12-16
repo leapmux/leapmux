@@ -123,6 +123,22 @@ func TestGetWorkerSystemInfoReportsSshCapabilities(t *testing.T) {
 	}
 }
 
+func TestGetWorkerSystemInfoReportsSshManaged(t *testing.T) {
+	t.Parallel()
+	for _, managed := range []bool{false, true} {
+		svc, d, w := setupTestService(t)
+		svc.SshManaged = managed
+
+		dispatch(d, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, w)
+		require.Empty(t, w.errors)
+		require.Len(t, w.responses, 1)
+
+		var resp leapmuxv1.GetWorkerSystemInfoResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+		assert.Equal(t, managed, resp.GetSshManaged())
+	}
+}
+
 func TestGetBrowserAvailabilityReportsTheBrowser(t *testing.T) {
 	t.Parallel()
 	for _, enabled := range []bool{true, false} {

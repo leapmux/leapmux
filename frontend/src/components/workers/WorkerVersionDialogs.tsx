@@ -13,6 +13,25 @@ import * as workerStyles from './workerSection.css'
 import { CopyableCliLine } from './WorkerSetupPanel'
 
 const RESTART_WORKER_CMD = 'leapmux daemon worker restart'
+const SAFE_CLI_ARG_RE = /^[\w.@:/+-]+$/
+
+function formatCliArg(arg: string): string {
+  if (SAFE_CLI_ARG_RE.test(arg))
+    return arg
+  return `'${arg.replaceAll('\'', '\'\\\'\'')}'`
+}
+
+function sshUpdateCommand(sshHost: ManagedSshHost | undefined): string {
+  const target = sshHost?.host.config?.target?.trim()
+  if (target)
+    return `leapmux ssh update ${formatCliArg(target)}`
+  const name = sshHost
+    ? sshHostDisplayName(sshHost.host).trim()
+    : ''
+  if (name)
+    return `leapmux ssh update ${formatCliArg(name)}`
+  return 'leapmux ssh update <host>'
+}
 
 const BuildComparisonGrid: Component<{ comparison: BuildComparisonResult }> = props => (
   <Show when={props.comparison.workerLabel || props.comparison.hubLabel}>
@@ -76,18 +95,29 @@ export const UpdateSshWorkerDialog: Component<UpdateSshWorkerDialogProps> = (pro
 
 export interface WorkerVersionMismatchDialogProps {
   workerId: string
+  /** Linked SSH host when known from a gateway (even while that gateway is unavailable). */
+  sshHost?: ManagedSshHost | undefined
+  /** Display name of the gateway Worker managing this SSH host, when known. */
+  gatewayName?: string | undefined
   onClose: () => void
 }
 
 export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogProps> = (props) => {
+  const info = createMemo(() => workerInfoStore.workerInfo(props.workerId))
   const comparison = createMemo(() =>
-    compareWorkerBuild(workerInfoStore.workerInfo(props.workerId), getBackendBuildInfo()),
+    compareWorkerBuild(info(), getBackendBuildInfo()),
   )
   const workerName = createMemo(() =>
-    workerInfoStore.workerInfo(props.workerId)?.name
+    info()?.name
     || workerInfoStore.getName(props.workerId)
     || props.workerId,
   )
+  const isSshWorker = createMemo(() =>
+    Boolean(props.sshHost || props.gatewayName || info()?.sshManaged),
+  )
+  const remediationCommand = createMemo(() => (isSshWorker()
+    ? sshUpdateCommand(props.sshHost)
+    : RESTART_WORKER_CMD))
 
   return (
     <Dialog
@@ -101,11 +131,35 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
           {' is running a different LeapMux build than this Hub, which can prevent tabs from restoring.'}
         </p>
         <BuildComparisonGrid comparison={comparison()} />
-        <p>Update the LeapMux binary on that host, then restart the Worker daemon:</p>
+        <Show
+          when={isSshWorker()}
+          fallback={<p>Update the LeapMux binary on that host, then restart the Worker daemon:</p>}
+        >
+          <Show
+            when={props.gatewayName}
+            fallback={(
+              <p>
+                This Worker is managed over SSH. Bring its gateway Worker back online and click Update on this Worker, or run:
+              </p>
+            )}
+          >
+            {gateway => (
+              <p>
+                {'This Worker is managed over SSH via '}
+                <strong>{gateway()}</strong>
+                {', which is currently unavailable. Bring '}
+                <strong>{gateway()}</strong>
+                {' back online and click Update on this Worker, or run:'}
+              </p>
+            )}
+          </Show>
+        </Show>
         <CopyableCliLine
           class={workerStyles.mismatchCliRow}
-          command={RESTART_WORKER_CMD}
-          tooltip="Copy restart command"
+          command={remediationCommand()}
+          tooltip={isSshWorker()
+            ? 'Copy update command'
+            : 'Copy restart command'}
           testId="version-mismatch-restart-cmd"
           copyTestId="version-mismatch-copy-cmd"
         />

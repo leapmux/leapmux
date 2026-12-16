@@ -19,6 +19,7 @@ export interface WorkerInfo {
   buildTime: string
   sshHostsEnabled?: boolean
   sshAvailable?: boolean
+  sshManaged?: boolean
   updatedAt: number // Date.now()
 }
 

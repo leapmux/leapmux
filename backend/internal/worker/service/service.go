@@ -802,6 +802,8 @@ type Config struct {
 	EncryptionMode string
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
+	// SshManaged reports that this Worker was launched by `_ssh-bridge` as a remote SSH Worker.
+	SshManaged bool
 	// SshAuthBroker, when non-nil, supplies Desktop interactive SSH sign-in
 	// grants, local askpass IPC, conditional HostAgentProxy, and session/OS
 	// keyring credentials. Nil on headless/remote Workers (strict BatchMode=yes).
