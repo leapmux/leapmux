@@ -2542,11 +2542,23 @@ func diffStatsForPath(ctx context.Context, dir string) (added, deleted, untracke
 	if hasChanges && len(entries) == 0 {
 		return 0, 0, 0, false, shortstatErr
 	}
+	var added64, deleted64 int64
 	for _, f := range entries {
-		added += f.GetLinesAdded() + f.GetStagedLinesAdded()
-		deleted += f.GetLinesDeleted() + f.GetStagedLinesDeleted()
+		added64 += int64(f.GetLinesAdded()) + int64(f.GetStagedLinesAdded())
+		deleted64 += int64(f.GetLinesDeleted()) + int64(f.GetStagedLinesDeleted())
 	}
-	return added, deleted, untracked, hasChanges, nil
+	return clampNonNegativeInt32(added64), clampNonNegativeInt32(deleted64), untracked, hasChanges, nil
+}
+
+// clampNonNegativeInt32 clamps a signed int64 count into [0, math.MaxInt32].
+func clampNonNegativeInt32(n int64) int32 {
+	if n <= 0 {
+		return 0
+	}
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(n)
 }
 
 // parseNonNegativeInt32 parses a decimal line count into a non-negative int32,
@@ -2559,13 +2571,7 @@ func parseNonNegativeInt32(raw string) int32 {
 		}
 		return 0
 	}
-	if n <= 0 {
-		return 0
-	}
-	if n > math.MaxInt32 {
-		return math.MaxInt32
-	}
-	return int32(n)
+	return clampNonNegativeInt32(n)
 }
 
 // parseDiffShortstat extracts (added, deleted) line counts from

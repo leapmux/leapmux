@@ -33,6 +33,18 @@ interface PendingWorkspaceMove {
   position: string
 }
 
+function prunePendingMoves<T extends { clientSeq: bigint }>(list: T[], ackedClientSeq: number | undefined): void {
+  if (ackedClientSeq === undefined || list.length === 0)
+    return
+  const acked = BigInt(ackedClientSeq)
+  let write = 0
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]!.clientSeq > acked)
+      list[write++] = list[i]!
+  }
+  list.length = write
+}
+
 interface UseWorkspaceLoaderOpts {
   userId: () => string | undefined
   workspaceStore: ReturnType<typeof createWorkspaceStore>
@@ -71,8 +83,6 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
   // load stamps itself and only writes back if it is still the newest.
   let workspaceSeq = 0
   let sectionSeq = 0
-  let lastWorkspacesRev: bigint | null = null
-  let lastSectionsRev: bigint | null = null
   const pendingSectionMoves: PendingSectionMove[] = []
   const pendingWorkspaceMoves: PendingWorkspaceMove[] = []
 
@@ -81,8 +91,6 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
   createComputed(() => {
     opts.userId()
     generation++
-    lastWorkspacesRev = null
-    lastSectionsRev = null
     pendingSectionMoves.length = 0
     pendingWorkspaceMoves.length = 0
     untrack(() => {
@@ -180,18 +188,6 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     }
   }
 
-  const prunePendingWorkspaceMoves = (ackedClientSeq: number | undefined) => {
-    if (ackedClientSeq === undefined || pendingWorkspaceMoves.length === 0)
-      return
-    const acked = BigInt(ackedClientSeq)
-    let write = 0
-    for (let i = 0; i < pendingWorkspaceMoves.length; i++) {
-      if (pendingWorkspaceMoves[i]!.clientSeq > acked)
-        pendingWorkspaceMoves[write++] = pendingWorkspaceMoves[i]!
-    }
-    pendingWorkspaceMoves.length = write
-  }
-
   const recordPendingWorkspaceMove = (
     clientSeq: bigint,
     workspaceId: string,
@@ -212,16 +208,11 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
       pendingWorkspaceMoves.splice(idx, 1)
   }
 
-  const applyWorkspacesDelta = (workspaces: readonly Workspace[], ackedClientSeq?: number, rev?: bigint) => {
+  const applyWorkspacesDelta = (workspaces: readonly Workspace[], ackedClientSeq?: number) => {
     if (disposed || !untrack(opts.userId))
       return
-    if (rev !== undefined) {
-      if (lastWorkspacesRev !== null && rev < lastWorkspacesRev)
-        return
-      lastWorkspacesRev = rev
-    }
     ++workspaceSeq
-    prunePendingWorkspaceMoves(ackedClientSeq)
+    prunePendingMoves(pendingWorkspaceMoves, ackedClientSeq)
     batch(() => {
       workspaceStore.setError(null)
       workspaceStore.setWorkspaces(workspaceIdentity.stabilize(workspaces))
@@ -235,27 +226,13 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     items: readonly SectionItem[],
     ackedClientSeq?: number,
     workspacesAckedClientSeq?: number,
-    rev?: bigint,
   ) => {
     if (disposed || !untrack(opts.userId))
       return
-    if (rev !== undefined) {
-      if (lastSectionsRev !== null && rev < lastSectionsRev)
-        return
-      lastSectionsRev = rev
-    }
     ++sectionSeq
     latestSectionLoad = Promise.resolve()
-    if (ackedClientSeq !== undefined && pendingSectionMoves.length > 0) {
-      const acked = BigInt(ackedClientSeq)
-      let write = 0
-      for (let i = 0; i < pendingSectionMoves.length; i++) {
-        if (pendingSectionMoves[i]!.clientSeq > acked)
-          pendingSectionMoves[write++] = pendingSectionMoves[i]!
-      }
-      pendingSectionMoves.length = write
-    }
-    prunePendingWorkspaceMoves(workspacesAckedClientSeq)
+    prunePendingMoves(pendingSectionMoves, ackedClientSeq)
+    prunePendingMoves(pendingWorkspaceMoves, workspacesAckedClientSeq)
     const stableSections = sectionIdentity.stabilize(sections)
     const displaySections = pendingSectionMoves.length === 0
       ? stableSections

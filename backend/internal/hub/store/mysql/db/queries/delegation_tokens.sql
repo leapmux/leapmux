@@ -116,11 +116,13 @@ WHERE id = sqlc.arg(id) AND revoked_at IS NULL;
 -- name: DeleteRevokedDelegationTokensBefore :execresult
 DELETE FROM delegation_tokens
 WHERE revoked_at IS NOT NULL AND revoked_at < ?
+ORDER BY revoked_at ASC, id ASC
 LIMIT 1000;
 
 -- name: DeleteExpiredDelegationTokensBefore :execresult
 DELETE FROM delegation_tokens
 WHERE expires_at < ? AND revoked_at IS NULL
+ORDER BY expires_at ASC, id ASC
 LIMIT 1000;
 
 -- name: ListAllDelegationTokensByExactID :many

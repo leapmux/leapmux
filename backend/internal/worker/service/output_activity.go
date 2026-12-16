@@ -1326,9 +1326,10 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 		settleCause: settleCause,
 		toolUses:    toolUses,
 	}
-	// A finished child can retire after its event enters the FIFO.
-	// Read this decision under the mutex that protects its activity fields.
-	// Retirement runs after the drain call and repeats the retention checks.
+	// A finished child can retire after its activity event is published
+	// synchronously under agentEvents.run. Read this decision under the mutex
+	// that protects its activity fields; retirement runs after the publish call
+	// returns and repeats the retention checks.
 	retire := in.childID != "" && state != working && in.activeTasks == 0
 	// The client learns the state below, so nothing is pending any more --
 	// whether this publish delivers a held settle or supersedes one.
@@ -1343,7 +1344,7 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 	// An activity publication retires no stop attempt. It does not confirm native delivery.
 	// A changed turn publication retires the previous scope in setTurnActive.
 	decision.retire = retire && st.retirableLocked()
-	h.watcher.EnqueueAgentFact(agentID, semanticevents.AgentFactInput{
+	h.watcher.RecordAgentFact(agentID, semanticevents.AgentFactInput{
 		Activity: &semanticevents.AgentActivityFact{
 			State:     state,
 			ToolCalls: toolUses,

@@ -680,35 +680,4 @@ describe('createSyncEngine', () => {
 
     engine.dispose()
   })
-
-  it('ignores strictly older authoritative revs while accepting equal revs and resetting on reset or boot change', () => {
-    const engine = createSyncEngine<CounterState, CounterCmd>({
-      lane: 'layout',
-      initialState: { value: 0, label: 'init' },
-      reducer: reduceCounter,
-      send: async () => [],
-    })
-
-    engine.applyAuthoritative({ value: 5, label: 'v5' }, 1, { rev: 5n, bootId: 'boot-1' })
-    expect(engine.confirmed()).toEqual({ value: 5, label: 'v5' })
-
-    // Strictly lower rev must be dropped.
-    engine.applyAuthoritative({ value: 3, label: 'stale' }, 0, { rev: 3n, bootId: 'boot-1' })
-    expect(engine.confirmed()).toEqual({ value: 5, label: 'v5' })
-
-    // Equal rev is accepted (e.g., same-rev worker/sentinel update).
-    engine.applyAuthoritative({ value: 6, label: 'v5-eq' }, 1, { rev: 5n, bootId: 'boot-1' })
-    expect(engine.confirmed()).toEqual({ value: 6, label: 'v5-eq' })
-
-    // Boot change resets the rev floor.
-    engine.applyAuthoritative({ value: 2, label: 'boot2' }, 0, { rev: 2n, bootId: 'boot-2' })
-    expect(engine.confirmed()).toEqual({ value: 2, label: 'boot2' })
-
-    // Engine reset clears the rev floor.
-    engine.reset({ value: 0, label: 'empty' })
-    engine.applyAuthoritative({ value: 1, label: 'v1' }, 0, { rev: 1n })
-    expect(engine.confirmed()).toEqual({ value: 1, label: 'v1' })
-
-    engine.dispose()
-  })
 })

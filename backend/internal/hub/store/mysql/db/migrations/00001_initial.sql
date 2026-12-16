@@ -64,6 +64,11 @@ CREATE TABLE users (
     -- a brand-new burned code as cooled down and re-mint inside the
     -- cooldown.
     pending_email_unblocked_at    DATETIME(3),
+    -- When pending_email was last written or had its code cleared.
+    -- ClearStalePendingEmails compares this column (not users.updated_at) to
+    -- reap abandoned codeless addresses, so unrelated user writes such as
+    -- UpdatePrefs cannot reset the retention clock.
+    pending_email_updated_at      DATETIME(3),
     -- Account-recovery break-glass: token stored hashed (SHA-256 hex).
     pending_recovery_token      VARCHAR(64) NOT NULL DEFAULT '',
     pending_recovery_expires_at DATETIME(3),
@@ -302,7 +307,7 @@ CREATE UNIQUE INDEX idx_workspace_sections_user_default_type
 
 -- Workspaces (hub-owned registry) -- must come before workspace_section_items
 CREATE TABLE workspaces (
-    id            VARCHAR(255) PRIMARY KEY,
+    id            VARCHAR(255) PRIMARY KEY CHECK (id <> ''),
     owner_user_id VARCHAR(255) NOT NULL,
     title         BLOB NOT NULL,
     root_node_id  VARCHAR(255) NOT NULL CHECK (root_node_id <> ''),
@@ -390,8 +395,9 @@ CREATE TABLE user_command_receipts (
 CREATE INDEX idx_user_command_receipts_expires_at ON user_command_receipts(expires_at);
 
 -- TiDB (Error 3823) forbids CHECK constraints on child foreign-key columns
--- referenced by ON DELETE CASCADE. Non-empty workspace_id, root_node_id, and
--- tile_id values are enforced by the parent tables and the Go store layer.
+-- that carry ON DELETE CASCADE. Parent table CHECK constraints (workspaces.id
+-- and layout_nodes.node_id) and the Go store layer enforce non-empty
+-- workspace_id, root_node_id, and tile_id values.
 CREATE TABLE layout_nodes (
     user_id         VARCHAR(255) NOT NULL,
     node_id         VARCHAR(255) NOT NULL CHECK (node_id <> ''),
@@ -512,10 +518,11 @@ CREATE TABLE revocation_events (
     -- idx_revocation_events_session_revoked leads with kind instead and spells
     -- no literal of its own. SessionRevokedEventExists still spells the 2, and
     -- TestRevocationEventKindNumbering pins it.
-    kind       SMALLINT NOT NULL CHECK (kind BETWEEN 1 AND 8),
+    kind       SMALLINT NOT NULL CHECK (kind BETWEEN 1 AND 9),
     subject_id VARCHAR(255) NOT NULL,
     user_id    VARCHAR(255) NOT NULL,
     user_auth_generation BIGINT NOT NULL DEFAULT 0,
+    policy_generation BIGINT NOT NULL DEFAULT 0,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     seq BIGINT UNIQUE CHECK (seq IS NULL OR seq > 0),
     published_at DATETIME(6),
@@ -534,9 +541,10 @@ INSERT INTO revocation_event_sequence (id, last_seq) VALUES (1, 0);
 -- Singleton lock row that serializes concurrent initial-admin /setup writes
 -- across Hub replicas when the users table is still empty.
 CREATE TABLE initial_setup_lock (
-    id INT PRIMARY KEY CHECK (id = 1)
+    id  INT PRIMARY KEY CHECK (id = 1),
+    seq BIGINT NOT NULL DEFAULT 0
 ) COLLATE=utf8mb4_bin;
-INSERT INTO initial_setup_lock (id) VALUES (1);
+INSERT INTO initial_setup_lock (id, seq) VALUES (1, 0);
 
 CREATE TABLE hub_runtime_lease (
     singleton_id     TINYINT PRIMARY KEY CHECK (singleton_id = 1),
@@ -567,6 +575,7 @@ CREATE TABLE oauth_clients (
     scopes                BLOB NOT NULL,
     grant_types           BLOB NOT NULL,
     elevation_allowed     BOOLEAN NOT NULL DEFAULT FALSE,
+    policy_generation     BIGINT NOT NULL DEFAULT 0 CHECK (policy_generation >= 0),
     -- Whether an authorization for this app mints a Hub session rather than
     -- an app credential. A constant of the build; see the sqlite twin.
     -- An AppRegistrationSource ordinal: who put this registration in the table.

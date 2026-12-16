@@ -976,7 +976,7 @@ func (publication *controlPublication) enqueueCancellation(handler *OutputHandle
 func (h *OutputHandler) enqueueControlCancel(agentID, requestID, claimToken string) (bool, error) {
 	changed := h.recordControlRequestsRemoved(agentID, "", controlRequestInstance{RequestID: requestID, ClaimToken: claimToken})
 	state, err := controlResponseState(bgCtx(), h, agentID, requestID, claimToken)
-	h.watcher.EnqueueAgentFact(agentID, semanticevents.AgentFactInput{
+	h.watcher.RecordAgentFact(agentID, semanticevents.AgentFactInput{
 		ControlCancel: &semanticevents.AgentControlCancelFact{
 			RequestID:     requestID,
 			ClaimToken:    claimToken,
@@ -1519,7 +1519,7 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 		}
 		s.sessionInfoMu.Unlock()
 		owner.activity.acceptTurnEndLocked(count, countKnown)
-		s.h.watcher.EnqueueAgentFact(s.agentID, turnEndFact)
+		s.h.watcher.RecordAgentFact(s.agentID, turnEndFact)
 		published = true
 	} else if _, stored := content.WriteReceipt.StoredMessageSequence(); (stored || content.IdempotencyKey != "") && s.h.watcher.recordAgentFact != nil {
 		// The stored row or native claim proves a completion of the older turn.
@@ -2027,7 +2027,7 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 		publication.recordFailure("could not read the control response state", "agent_id", s.agentID, "request_id", requestID, "error", stateErr)
 	}
 	if isNewClaim {
-		s.h.watcher.EnqueueAgentFact(s.agentID, semanticevents.AgentFactInput{
+		s.h.watcher.RecordAgentFact(s.agentID, semanticevents.AgentFactInput{
 			ControlRequest: prepared,
 		})
 	}

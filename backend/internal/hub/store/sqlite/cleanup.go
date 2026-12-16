@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
-	gendb "github.com/leapmux/leapmux/internal/hub/store/sqlite/generated/db"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 )
 
@@ -17,6 +16,10 @@ var _ store.CleanupStore = (*cleanupStore)(nil)
 
 func (s *cleanupStore) HardDeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
 	return s.conn.rowsAffected(s.conn.q.DeleteExpiredUserSessions(ctx, sqltime.NewSQLiteTime(now)))
+}
+
+func (s *cleanupStore) ExpirePinReservations(ctx context.Context, cutoffMS int64) (int64, error) {
+	return s.conn.rowsAffected(s.conn.q.ExpirePinReservations(ctx, cutoffMS))
 }
 
 func (s *cleanupStore) HardDeleteWorkspacesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
@@ -32,10 +35,7 @@ func (s *cleanupStore) HardDeleteExpiredRegistrationKeysBefore(ctx context.Conte
 }
 
 func (s *cleanupStore) ClearStalePendingEmails(ctx context.Context, cutoff time.Time) (int64, error) {
-	return s.conn.rowsAffected(s.conn.q.ClearStalePendingEmails(ctx, gendb.ClearStalePendingEmailsParams{
-		Cutoff:         sqltime.SQLiteNullTimeOf(cutoff),
-		CodelessCutoff: sqltime.NewSQLiteTime(cutoff),
-	}))
+	return s.conn.rowsAffected(s.conn.q.ClearStalePendingEmails(ctx, sqltime.SQLiteNullTimeOf(cutoff)))
 }
 
 func (s *cleanupStore) HardDeleteUsersBefore(ctx context.Context, cutoff time.Time) (int64, error) {

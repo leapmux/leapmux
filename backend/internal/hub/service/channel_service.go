@@ -415,6 +415,12 @@ func (s *ChannelService) CloseChannelsByBearer(ref auth.BearerRef) int {
 	return s.finishChannelClose(s.channelMgr.CloseByBearer(ref))
 }
 
+// CloseChannelsByBearerPolicyGeneration force-closes open channels
+// authenticated by ref whose ClientPolicyGeneration predates policyGeneration.
+func (s *ChannelService) CloseChannelsByBearerPolicyGeneration(ref auth.BearerRef, policyGeneration int64) int {
+	return s.finishChannelClose(s.channelMgr.CloseByBearerPolicyGeneration(ref, policyGeneration))
+}
+
 func (s *ChannelService) CloseChannelsBySession(sessionID string) int {
 	return s.finishChannelClose(s.channelMgr.CloseBySession(sessionID))
 }

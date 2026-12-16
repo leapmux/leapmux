@@ -127,13 +127,18 @@ WITH to_delete AS (
 DELETE FROM delegation_tokens WHERE id IN (SELECT id FROM to_delete);
 
 -- name: DeleteExpiredDelegationTokensBefore :execrows
--- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility,
+-- and repeat mutable predicates on the outer DELETE for PostgreSQL EvalPlanQual.
 WITH to_delete AS (
     SELECT t.id FROM delegation_tokens t
     WHERE t.expires_at < sqlc.arg(now) AND t.revoked_at IS NULL
     LIMIT 1000
 )
-DELETE FROM delegation_tokens WHERE id IN (SELECT id FROM to_delete);
+DELETE FROM delegation_tokens t
+USING to_delete d
+WHERE t.id = d.id
+  AND t.expires_at < sqlc.arg(now)
+  AND t.revoked_at IS NULL;
 
 -- name: ListAllDelegationTokensByIDExact :many
 SELECT sqlc.embed(t), COALESCE(u.username, '') AS owner_username, (u.id IS NULL)::boolean AS owner_deleted

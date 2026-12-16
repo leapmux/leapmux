@@ -5,9 +5,7 @@ import (
 	"testing"
 	"time"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/authscope"
-
+	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,10 +14,16 @@ import (
 type recordingCredentialCloser struct {
 	sessions            []string
 	bearers             []BearerRef
+	narrowedBearers     []bearerNarrowCall
 	users               []userRevocationCall
 	rescheduledBearers  []bearerRescheduleCall
 	rescheduledSessions []sessionRescheduleCall
 	restampedSessions   []sessionRestampCall
+}
+
+type bearerNarrowCall struct {
+	ref              BearerRef
+	policyGeneration int64
 }
 
 type userRevocationCall struct {
@@ -49,6 +53,11 @@ func (c *recordingCredentialCloser) CloseChannelsBySession(sessionID string) int
 
 func (c *recordingCredentialCloser) CloseChannelsByBearer(ref BearerRef) int {
 	c.bearers = append(c.bearers, ref)
+	return 1
+}
+
+func (c *recordingCredentialCloser) CloseChannelsByBearerPolicyGeneration(ref BearerRef, policyGen int64) int {
+	c.narrowedBearers = append(c.narrowedBearers, bearerNarrowCall{ref: ref, policyGeneration: policyGen})
 	return 1
 }
 
@@ -114,10 +123,59 @@ func TestCredentialLifecycleEffectsEventMatrix(t *testing.T) {
 	}, policyCancel)
 	require.Equal(t, LeaseGranted, outcome)
 	t.Cleanup(policyRelease)
+	policyCacheKey := bearerCacheKey(BearerKindAPI, "api-policy", []byte("secret-hash"))
+	policyCached := cachedSession{
+		user:     &UserInfo{ID: userid.MustNew("policy-user"), Credential: APICredential("api-policy")},
+		cachedAt: time.Now(),
+		gen:      registry.state.revocationGen.Load(),
+	}
+	registry.state.bearers.Store(policyCacheKey, policyCached)
+	registry.state.indexBearerCacheEntry(policyCacheKey, policyCached)
 	effects.BearerPolicyInvalidated(BearerKindAPI, "api-policy")
+	_, stillCached := registry.state.bearers.Load(policyCacheKey)
+	assert.False(t, stillCached, "policy invalidation must evict cached bearer UserInfo")
 	assert.NoError(t, policyCtx.Err(), "policy invalidation must preserve authenticated leases")
 	assert.Len(t, closer.bearers, 1, "policy invalidation must not close bearer channels")
 	assert.Len(t, closer.rescheduledBearers, 1, "policy invalidation must not reschedule bearer expiry")
+
+	// Policy narrowing is policy-generation-selective: evicts pre-narrowing
+	// cache/leases and spares post-narrowing holders at ClientPolicyGeneration >= eventGen.
+	oldNarrowCtx, oldNarrowCancel := context.WithCancel(context.Background())
+	_, outcome = registry.RegisterAuthenticatedLease(context.Background(), &UserInfo{
+		ID: userid.MustNew("narrow-user"), Credential: APICredential("api-narrow"), ClientPolicyGeneration: 1,
+	}, oldNarrowCancel)
+	require.Equal(t, LeaseGranted, outcome)
+	newNarrowCtx, newNarrowCancel := context.WithCancel(context.Background())
+	newNarrowRel, outcome := registry.RegisterAuthenticatedLease(context.Background(), &UserInfo{
+		ID: userid.MustNew("narrow-user"), Credential: APICredential("api-narrow"), ClientPolicyGeneration: 2,
+	}, newNarrowCancel)
+	require.Equal(t, LeaseGranted, outcome)
+	t.Cleanup(newNarrowRel)
+	oldNarrowKey := bearerCacheKey(BearerKindAPI, "api-narrow", []byte("old-secret"))
+	oldNarrowCached := cachedSession{
+		user:     &UserInfo{ID: userid.MustNew("narrow-user"), Credential: APICredential("api-narrow"), ClientPolicyGeneration: 1},
+		cachedAt: time.Now(),
+		gen:      registry.state.revocationGen.Load(),
+	}
+	registry.state.bearers.Store(oldNarrowKey, oldNarrowCached)
+	registry.state.indexBearerCacheEntry(oldNarrowKey, oldNarrowCached)
+	newNarrowKey := bearerCacheKey(BearerKindAPI, "api-narrow", []byte("new-secret"))
+	newNarrowCached := cachedSession{
+		user:     &UserInfo{ID: userid.MustNew("narrow-user"), Credential: APICredential("api-narrow"), ClientPolicyGeneration: 2},
+		cachedAt: time.Now(),
+		gen:      registry.state.revocationGen.Load(),
+	}
+	registry.state.bearers.Store(newNarrowKey, newNarrowCached)
+	registry.state.indexBearerCacheEntry(newNarrowKey, newNarrowCached)
+
+	effects.BearerPolicyNarrowed(BearerKindAPI, "api-narrow", 2)
+	_, oldStillCached := registry.state.bearers.Load(oldNarrowKey)
+	_, newStillCached := registry.state.bearers.Load(newNarrowKey)
+	assert.False(t, oldStillCached, "pre-narrowing cache entry must be evicted")
+	assert.True(t, newStillCached, "post-narrowing cache entry must survive")
+	assert.ErrorIs(t, oldNarrowCtx.Err(), context.Canceled, "pre-narrowing lease must be canceled")
+	assert.NoError(t, newNarrowCtx.Err(), "post-narrowing lease must survive")
+	assert.Equal(t, []bearerNarrowCall{{ref: NewBearerRef(BearerKindAPI, "api-narrow"), policyGeneration: 2}}, closer.narrowedBearers)
 
 	oldCtx, oldCancel := context.WithCancel(context.Background())
 	_, outcome = registry.RegisterAuthenticatedLease(context.Background(), &UserInfo{
@@ -147,12 +205,11 @@ func TestCredentialLifecycleEffectsRejectsIncompleteEventKeys(t *testing.T) {
 	effects.BearerRotatedCacheOnly(BearerKindAPI, "token")                // cache-only: never reschedules
 	effects.BearerRotatedCacheOnly(0, "token")                            // invalid kind: no effect
 	effects.BearerRotatedCacheOnly(BearerKindAPI, "")                     // empty token id: no effect
-	effects.BearerElevationPolicyChanged(BearerKindAPI, "token")          // cache-only: closes nothing
-	effects.BearerElevationPolicyChanged(0, "token")                      // invalid kind: no effect
-	effects.BearerElevationPolicyChanged(BearerKindAPI, "")               // empty token id: no effect
 	effects.BearerPolicyInvalidated(BearerKindAPI, "token")               // cache-only: closes nothing
 	effects.BearerPolicyInvalidated(0, "token")                           // invalid kind: no effect
 	effects.BearerPolicyInvalidated(BearerKindAPI, "")                    // empty token id: no effect
+	effects.BearerPolicyNarrowed(0, "token", 1)                           // invalid kind: no effect
+	effects.BearerPolicyNarrowed(BearerKindAPI, "", 1)                    // empty token id: no effect
 	effects.UserRevoked("", 1)
 	// UserRevoked("user", 0) is intentionally NOT here: a non-positive generation
 	// with a real userID is no longer an "incomplete key" -- it fails SAFE and
@@ -168,6 +225,7 @@ func TestCredentialLifecycleEffectsRejectsIncompleteEventKeys(t *testing.T) {
 
 	assert.Empty(t, closer.sessions)
 	assert.Empty(t, closer.bearers)
+	assert.Empty(t, closer.narrowedBearers)
 	assert.Empty(t, closer.users)
 	assert.Empty(t, closer.rescheduledBearers, "zero/invalid rotations must not reschedule channels")
 	assert.Empty(t, closer.restampedSessions, "invalid restamps must be ignored")
@@ -368,6 +426,7 @@ func TestCredentialLifecycleEffectsUserInfoInvalidationDoesNotCloseChannels(t *t
 	assert.False(t, exists)
 	assert.Empty(t, closer.sessions)
 	assert.Empty(t, closer.bearers)
+	assert.Empty(t, closer.narrowedBearers)
 	assert.Empty(t, closer.users)
 }
 
@@ -529,41 +588,65 @@ func TestBearerRotatedNarrowingTearsDownRatherThanExtends(t *testing.T) {
 		"a narrowing rotation must not EXTEND anything; the authority is being withdrawn")
 }
 
-// TestBearerRescopedPicksItsEffectFromBothSets pins why BearerRescoped takes
-// the pair rather than the new set alone: whether a change withdraws authority
-// is a property of BOTH, and a method that took only `after` would make every
-// caller re-derive it.
-func TestBearerRescopedPicksItsEffectFromBothSets(t *testing.T) {
-	narrow := authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKSPACE_READ)
-	wide := authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKSPACE_READ, leapmuxv1.Scope_SCOPE_FILE_READ)
+// TestApplyBearerEventsDispatchesByKindAndPolicyGeneration pins how
+// ApplyBearerEvents partitions committed store events into their in-process
+// effects: revocations tear down unconditionally, narrowed events group by
+// PolicyGeneration for selective teardown, policy events invalidate cache only,
+// and blank subjects or unsupported kinds are ignored safely.
+func TestApplyBearerEventsDispatchesByKindAndPolicyGeneration(t *testing.T) {
+	t.Parallel()
 
-	t.Run("widening is cache-only", func(t *testing.T) {
-		closer := &recordingCredentialCloser{}
-		_, registry := NewInterceptor(InterceptorOptions{SessionHasher: testSecretHasher(), ServingCtx: context.Background()})
-		t.Cleanup(registry.Stop)
-		effects := NewCredentialLifecycleEffects(registry, closer, closer)
+	closer := &recordingCredentialCloser{}
+	_, registry := NewInterceptor(InterceptorOptions{SessionHasher: testSecretHasher(), ServingCtx: context.Background()})
+	t.Cleanup(registry.Stop)
+	effects := NewCredentialLifecycleEffects(registry, closer, closer)
 
-		effects.BearerRescoped(BearerKindAPI, "api-widen", narrow, wide)
-		assert.Empty(t, closer.bearers, "nothing already running exceeds the wider grant")
+	// Nil receiver and empty slice are safe no-ops.
+	var nilEffects *CredentialLifecycleEffects
+	nilEffects.ApplyBearerEvents([]store.CredentialEvent{
+		{Kind: store.RevocationEventKindAPIToken, SubjectID: "ignored"},
+	})
+	effects.ApplyBearerEvents(nil)
+
+	registerLease := func(tokenID string, policyGen int64) context.Context {
+		t.Helper()
+		leaseCtx, cancel := context.WithCancel(context.Background())
+		rel, outcome := registry.RegisterAuthenticatedLease(context.Background(), &UserInfo{
+			ID:                     userid.MustNew("u-1"),
+			Credential:             APICredential(tokenID),
+			ClientPolicyGeneration: policyGen,
+		}, cancel)
+		require.Equal(t, LeaseGranted, outcome)
+		t.Cleanup(rel)
+		return leaseCtx
+	}
+
+	revokedLease := registerLease("api-revoked", 1)
+	narrowOldLease := registerLease("api-narrow-g2", 1)
+	narrowNewLease := registerLease("api-narrow-g2", 2)
+	policyLease := registerLease("api-policy", 1)
+
+	effects.ApplyBearerEvents([]store.CredentialEvent{
+		{Kind: store.RevocationEventKindAPIToken, SubjectID: "api-revoked"},
+		{Kind: store.RevocationEventKindDelegationToken, SubjectID: "del-revoked"},
+		{Kind: store.RevocationEventKindAPITokenNarrowed, SubjectID: "api-narrow-g2", PolicyGeneration: 2},
+		{Kind: store.RevocationEventKindAPITokenNarrowed, SubjectID: "api-narrow-g3", PolicyGeneration: 3},
+		{Kind: store.RevocationEventKindAPITokenPolicy, SubjectID: "api-policy"},
+		{Kind: store.RevocationEventKindAPIToken, SubjectID: ""},
+		{Kind: store.RevocationEventKindUserInfo, SubjectID: "u-1"},
 	})
 
-	t.Run("narrowing tears down", func(t *testing.T) {
-		closer := &recordingCredentialCloser{}
-		_, registry := NewInterceptor(InterceptorOptions{SessionHasher: testSecretHasher(), ServingCtx: context.Background()})
-		t.Cleanup(registry.Stop)
-		effects := NewCredentialLifecycleEffects(registry, closer, closer)
+	assert.Equal(t, []BearerRef{
+		{kind: BearerKindAPI, tokenID: "api-revoked"},
+		{kind: BearerKindDelegation, tokenID: "del-revoked"},
+	}, closer.bearers)
+	assert.Equal(t, []bearerNarrowCall{
+		{ref: BearerRef{kind: BearerKindAPI, tokenID: "api-narrow-g2"}, policyGeneration: 2},
+		{ref: BearerRef{kind: BearerKindAPI, tokenID: "api-narrow-g3"}, policyGeneration: 3},
+	}, closer.narrowedBearers)
 
-		effects.BearerRescoped(BearerKindAPI, "api-narrow", wide, narrow)
-		assert.Equal(t, []BearerRef{{kind: BearerKindAPI, tokenID: "api-narrow"}}, closer.bearers)
-	})
-
-	t.Run("an unchanged grant is cache-only", func(t *testing.T) {
-		closer := &recordingCredentialCloser{}
-		_, registry := NewInterceptor(InterceptorOptions{SessionHasher: testSecretHasher(), ServingCtx: context.Background()})
-		t.Cleanup(registry.Stop)
-		effects := NewCredentialLifecycleEffects(registry, closer, closer)
-
-		effects.BearerRescoped(BearerKindAPI, "api-same", wide, wide)
-		assert.Empty(t, closer.bearers)
-	})
+	assert.ErrorIs(t, revokedLease.Err(), context.Canceled, "revoked API token must cancel leases")
+	assert.ErrorIs(t, narrowOldLease.Err(), context.Canceled, "pre-generation lease must cancel on narrowing")
+	assert.NoError(t, narrowNewLease.Err(), "lease at or above policyGeneration must survive narrowing")
+	assert.NoError(t, policyLease.Err(), "cache-only policy event must preserve live leases")
 }

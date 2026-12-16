@@ -33,4 +33,5 @@ WITH to_delete AS (
 DELETE FROM user_command_receipts t
 USING to_delete d
 WHERE t.user_id = d.user_id
-  AND t.idempotency_key = d.idempotency_key;
+  AND t.idempotency_key = d.idempotency_key
+  AND t.expires_at < sqlc.arg(before);

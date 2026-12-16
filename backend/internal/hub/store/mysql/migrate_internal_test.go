@@ -17,6 +17,7 @@ type stubLockScript struct {
 	args    [][]any
 	results []any // int64, nil (NULL), or error
 	pos     int
+	closed  int
 }
 
 type stubLockConnector struct{ script *stubLockScript }
@@ -35,8 +36,11 @@ func (d stubLockDriver) Open(string) (driver.Conn, error) {
 type stubLockConn struct{ script *stubLockScript }
 
 func (*stubLockConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
-func (*stubLockConn) Close() error                        { return nil }
-func (*stubLockConn) Begin() (driver.Tx, error)           { return nil, errors.New("unused") }
+func (c *stubLockConn) Close() error {
+	c.script.closed++
+	return nil
+}
+func (*stubLockConn) Begin() (driver.Tx, error) { return nil, errors.New("unused") }
 
 func (c *stubLockConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.script.queries = append(c.script.queries, query)
@@ -146,6 +150,35 @@ func TestMySQLSessionLocker(t *testing.T) {
 		err := locker.SessionUnlock(t.Context(), conn)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "not held")
+	})
+
+	t.Run("unlock retries transient SQL error and succeeds", func(t *testing.T) {
+		t.Parallel()
+		script := &stubLockScript{results: []any{errors.New("transient region unavailable"), int64(1)}}
+		conn := openStubConn(t, script)
+		locker := newMySQLSessionLocker(mysqlMigrationLockName("leapmux_test"))
+
+		require.NoError(t, locker.SessionUnlock(t.Context(), conn))
+		assert.Equal(t, []string{mysqlReleaseLockQuery, mysqlReleaseLockQuery}, script.queries)
+		assert.Equal(t, 0, script.closed, "healthy recovered connection should stay reusable")
+	})
+
+	t.Run("unlock discards connection after persistent SQL error", func(t *testing.T) {
+		t.Parallel()
+		script := &stubLockScript{results: []any{
+			errors.New("err1"), errors.New("err2"), errors.New("err3"), errors.New("err4"), errors.New("err5"),
+		}}
+		db := sql.OpenDB(stubLockConnector{script: script})
+		t.Cleanup(func() { _ = db.Close() })
+		conn, err := db.Conn(t.Context())
+		require.NoError(t, err)
+		locker := newMySQLSessionLocker(mysqlMigrationLockName("leapmux_test"))
+
+		err = locker.SessionUnlock(t.Context(), conn)
+		require.Error(t, err)
+		closeErr := conn.Close()
+		assert.True(t, closeErr == nil || errors.Is(closeErr, sql.ErrConnDone), "unexpected conn.Close error: %v", closeErr)
+		assert.Equal(t, 1, script.closed, "connection holding leaked advisory lock must be closed instead of pooled")
 	})
 
 	t.Run("lock name fits MySQL limit and isolates schemas", func(t *testing.T) {

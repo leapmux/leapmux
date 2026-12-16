@@ -18,6 +18,9 @@ type CredentialEvent struct {
 	// UserAuthGeneration carries the committed user credential epoch for
 	// user-wide (user_tokens) events; it is zero for per-credential events.
 	UserAuthGeneration int64
+	// PolicyGeneration carries the committed OAuth client policy generation for
+	// api_token_narrowed events; it is zero for all other event kinds.
+	PolicyGeneration int64
 }
 
 // UserInfoEvent builds the durable event that tells every hub to re-read a
@@ -37,6 +40,45 @@ func UserInfoEvent(userID string) *CredentialEvent {
 	}
 }
 
+// UserTokensEvent builds the durable generation-bearing user_tokens event that
+// fences every credential of userID minted before authGeneration.
+func UserTokensEvent(userID string, authGeneration int64) *CredentialEvent {
+	return &CredentialEvent{
+		Kind:               RevocationEventKindUserTokens,
+		SubjectID:          userID,
+		UserID:             userID,
+		UserAuthGeneration: authGeneration,
+	}
+}
+
+// RunRecoveryMutation keeps a recovery-completion row update and its durable
+// user_tokens revocation event in one transaction, returning the committed
+// RecoveryRevocation.
+func RunRecoveryMutation[C any](
+	ctx context.Context,
+	inTransaction func(context.Context, func(C) error) error,
+	mutate func(context.Context, C) (userID string, authGeneration int64, err error),
+	emit func(context.Context, C, CredentialEvent) error,
+) (*RecoveryRevocation, error) {
+	var out *RecoveryRevocation
+	err := inTransaction(ctx, func(conn C) error {
+		out = nil
+		userID, authGen, err := mutate(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if err := emit(ctx, conn, *UserTokensEvent(userID, authGen)); err != nil {
+			return err
+		}
+		out = &RecoveryRevocation{AuthGeneration: authGen}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RunCredentialMutation keeps the credential row change and lifecycle event
 // in one transaction. A nil event represents a compare-and-swap miss or an
 // already-revoked credential and returns zero affected rows.
@@ -46,112 +88,170 @@ func RunCredentialMutation[C any](
 	mutate func(context.Context, C) (*CredentialEvent, error),
 	emit func(context.Context, C, CredentialEvent) error,
 ) (int64, error) {
-	var affected int64
-	err := inTransaction(ctx, func(conn C) error {
-		// Reset first. RunInTransaction may run this callback more than once,
-		// because a retryable conflict aborts an attempt and the store runs it
-		// again. An attempt that set affected = 1 and then lost its commit must
-		// not report that row to an attempt that changed nothing.
-		affected = 0
-		event, err := mutate(ctx, conn)
-		if err != nil || event == nil {
-			return err
-		}
-		if err := emit(ctx, conn, *event); err != nil {
-			return err
-		}
-		affected = 1
-		return nil
-	})
+	affected, _, err := RunCredentialMutationBatch(ctx, inTransaction,
+		func(ctx context.Context, conn C) (int64, []CredentialEvent, error) {
+			event, err := mutate(ctx, conn)
+			if err != nil || event == nil {
+				return 0, nil, err
+			}
+			return 1, []CredentialEvent{*event}, nil
+		},
+		func(ctx context.Context, conn C, events []CredentialEvent) error {
+			return emit(ctx, conn, events[0])
+		},
+	)
 	return affected, err
 }
 
 // RunCredentialMutationBatch keeps a multi-row credential or app-policy change
-// and all resulting durable lifecycle events in one transaction. When mutate
-// returns affected == 0, no events are emitted.
+// and all resulting durable lifecycle events in one transaction, returning the
+// committed row count and emitted events so callers can drive in-process
+// teardown without re-scanning or re-decrypting credentials. When mutate
+// returns affected == 0, no events are emitted or returned.
 func RunCredentialMutationBatch[C any](
 	ctx context.Context,
 	inTransaction func(context.Context, func(C) error) error,
 	mutate func(context.Context, C) (int64, []CredentialEvent, error),
-	emit func(context.Context, C, CredentialEvent) error,
-) (int64, error) {
-	var affected int64
+	emit func(context.Context, C, []CredentialEvent) error,
+) (int64, []CredentialEvent, error) {
+	var (
+		affected int64
+		emitted  []CredentialEvent
+	)
 	err := inTransaction(ctx, func(conn C) error {
+		// Reset first. RunInTransaction may run this callback more than once,
+		// because a retryable conflict aborts an attempt and the store runs it
+		// again. An attempt that set affected > 0 and then lost its commit must
+		// not report those rows or events through an attempt that changed nothing.
 		affected = 0
+		emitted = nil
 		n, events, err := mutate(ctx, conn)
 		if err != nil || n == 0 {
 			return err
 		}
-		for _, event := range events {
-			if err := emit(ctx, conn, event); err != nil {
+		if len(events) > 0 {
+			if err := emit(ctx, conn, events); err != nil {
 				return err
 			}
 		}
 		affected = n
+		emitted = events
 		return nil
 	})
-	return affected, err
+	if err != nil {
+		return 0, nil, err
+	}
+	return affected, emitted, nil
 }
 
-// OAuthClientScopeChangeNeedsTokens reports whether changing an OAuth client's
-// registered scope ceiling from beforeScopes to afterScopes can alter any live
-// API token's effective scopes. When false, store adapters skip reading
-// api_tokens altogether.
-func OAuthClientScopeChangeNeedsTokens(beforeScopes, afterScopes string) bool {
-	if beforeScopes == afterScopes {
-		return false
-	}
-	beforeSet, beforeErr := authscope.Parse(beforeScopes)
-	if beforeErr != nil {
-		// The old ceiling was unreadable, so bearer validation already refused
-		// every token of this app and nothing could be cached or open.
-		return false
-	}
-	afterSet, afterErr := authscope.Parse(afterScopes)
-	if afterErr != nil {
-		// Fail closed: revoke cached state and live channels for every token.
-		return true
-	}
-	return beforeSet != afterSet
+// OAuthClientTokenOwner identifies a live API token row without its encrypted
+// scope payload.
+type OAuthClientTokenOwner struct {
+	ID     string
+	UserID string
 }
 
-// OAuthClientScopeChangeEvents returns the per-token durable events to emit
-// when an OAuth client's registered scope ceiling moves from beforeScopes to
-// afterScopes.
-//
-// Tokens whose effective grant (granted narrowed by ceiling) did not change
-// emit nothing. Tokens that lost any effective scope emit
-// RevocationEventKindAPIToken (cache eviction, lease cancel, channel close).
-// Tokens whose effective grant strictly widened emit
-// RevocationEventKindAPITokenPolicy (cache-only invalidation).
-func OAuthClientScopeChangeEvents(beforeScopes, afterScopes string, tokens []APITokenRef) []CredentialEvent {
-	if beforeScopes == afterScopes || len(tokens) == 0 {
+// OAuthClientScopeToken carries one live API token row for scope-ceiling diff
+// computation. ScopeUnreadable marks a row whose granted_scopes ciphertext
+// failed decryption; ResolveOAuthClientScopeChangeEvents degrades it
+// fail-closed instead of aborting the app update.
+type OAuthClientScopeToken struct {
+	ID              string
+	UserID          string
+	GrantedScopes   string
+	ScopeUnreadable bool
+}
+
+// OAuthClientTokenEvents maps a list of live token owners to uniform durable
+// events of the given kind and policyGeneration.
+func OAuthClientTokenEvents(
+	kind leapmuxv1.RevocationEventKind,
+	owners []OAuthClientTokenOwner,
+	policyGeneration int64,
+) []CredentialEvent {
+	if len(owners) == 0 {
 		return nil
 	}
-	beforeSet, beforeErr := authscope.Parse(beforeScopes)
-	if beforeErr != nil {
-		return nil
-	}
-	afterSet, afterErr := authscope.Parse(afterScopes)
-	if afterErr != nil {
-		events := make([]CredentialEvent, len(tokens))
-		for i, tok := range tokens {
-			events[i] = CredentialEvent{
-				Kind:      RevocationEventKindAPIToken,
-				SubjectID: tok.ID,
-				UserID:    tok.UserID,
-			}
+	events := make([]CredentialEvent, len(owners))
+	for i, owner := range owners {
+		events[i] = CredentialEvent{
+			Kind:             kind,
+			SubjectID:        owner.ID,
+			UserID:           owner.UserID,
+			PolicyGeneration: policyGeneration,
 		}
-		return events
+	}
+	return events
+}
+
+// ResolveOAuthClientScopeChangeEvents computes the per-token durable events to
+// emit when an OAuth client's registered scope ceiling moves from beforeScopes
+// to afterScopes at policyGeneration. Token rows are loaded lazily only when
+// the ceiling change can affect live grants.
+//
+// When beforeDecryptErr is non-nil or afterScopes fails parsing, the helper
+// degrades fail-closed by calling loadOwners (avoiding per-token scope
+// decryption) and emitting RevocationEventKindAPITokenNarrowed for every live
+// token at policyGeneration. When a specific token's granted_scopes failed
+// decryption (ScopeUnreadable), that token alone degrades fail-closed with
+// RevocationEventKindAPITokenNarrowed so one corrupted row cannot block
+// narrowing the app ceiling.
+func ResolveOAuthClientScopeChangeEvents(
+	beforeScopes string,
+	beforeDecryptErr error,
+	afterScopes string,
+	policyGeneration int64,
+	loadTokens func() ([]OAuthClientScopeToken, error),
+	loadOwners func() ([]OAuthClientTokenOwner, error),
+) ([]CredentialEvent, error) {
+	if beforeDecryptErr != nil {
+		owners, err := loadOwners()
+		if err != nil {
+			return nil, err
+		}
+		return OAuthClientTokenEvents(RevocationEventKindAPITokenNarrowed, owners, policyGeneration), nil
+	}
+	if beforeScopes == afterScopes {
+		return nil, nil
+	}
+	beforeSet, beforeErr := authscope.Parse(beforeScopes)
+	if beforeErr != nil {
+		// The old ceiling decrypted cleanly but was unparseable, so bearer
+		// validation already refused every token of this app and nothing could
+		// be cached or open.
+		return nil, nil
+	}
+	afterSet, afterErr := authscope.Parse(afterScopes)
+	if afterErr != nil {
+		// Fail closed: tear down pre-update cached state and channels for every
+		// live token at policyGeneration.
+		owners, err := loadOwners()
+		if err != nil {
+			return nil, err
+		}
+		return OAuthClientTokenEvents(RevocationEventKindAPITokenNarrowed, owners, policyGeneration), nil
 	}
 	if beforeSet == afterSet {
-		return nil
+		return nil, nil
+	}
+	tokens, err := loadTokens()
+	if err != nil {
+		return nil, err
 	}
 	var events []CredentialEvent
 	for _, tok := range tokens {
+		if tok.ScopeUnreadable {
+			events = append(events, CredentialEvent{
+				Kind:             RevocationEventKindAPITokenNarrowed,
+				SubjectID:        tok.ID,
+				UserID:           tok.UserID,
+				PolicyGeneration: policyGeneration,
+			})
+			continue
+		}
 		granted, err := authscope.Parse(tok.GrantedScopes)
 		if err != nil {
-			// Unreadable token grants are already refused at validation.
+			// Unparseable plaintext grants are already refused at validation.
 			continue
 		}
 		beforeEff := granted.NarrowTo(beforeSet)
@@ -159,15 +259,20 @@ func OAuthClientScopeChangeEvents(beforeScopes, afterScopes string, tokens []API
 		if beforeEff == afterEff {
 			continue
 		}
-		kind := RevocationEventKindAPITokenPolicy
 		if !afterEff.Contains(beforeEff) {
-			kind = RevocationEventKindAPIToken
+			events = append(events, CredentialEvent{
+				Kind:             RevocationEventKindAPITokenNarrowed,
+				SubjectID:        tok.ID,
+				UserID:           tok.UserID,
+				PolicyGeneration: policyGeneration,
+			})
+		} else {
+			events = append(events, CredentialEvent{
+				Kind:      RevocationEventKindAPITokenPolicy,
+				SubjectID: tok.ID,
+				UserID:    tok.UserID,
+			})
 		}
-		events = append(events, CredentialEvent{
-			Kind:      kind,
-			SubjectID: tok.ID,
-			UserID:    tok.UserID,
-		})
 	}
-	return events
+	return events, nil
 }

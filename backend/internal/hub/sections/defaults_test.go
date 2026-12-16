@@ -368,3 +368,29 @@ func TestEnsureDefaults_SyncsStaleBuiltInNames(t *testing.T) {
 		assert.False(t, changed)
 	})
 }
+
+func TestNeedsDefaults(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, NeedsDefaults(nil), "empty slice needs backfill")
+
+	canonical := allSeededSections("user-needs-defaults")
+	assert.False(t, NeedsDefaults(canonical), "canonical defaults need no backfill")
+
+	withCustom := append(append([]store.WorkspaceSection(nil), canonical...), store.WorkspaceSection{
+		ID:          "custom-1",
+		UserID:      "user-needs-defaults",
+		Name:        "Work",
+		Position:    "z",
+		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+		Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
+	})
+	assert.False(t, NeedsDefaults(withCustom), "extra custom sections must not trigger backfill")
+
+	missingOne := canonical[1:]
+	assert.True(t, NeedsDefaults(missingOne), "missing built-in default must trigger backfill")
+
+	drifted := append([]store.WorkspaceSection(nil), canonical...)
+	drifted[0].Name = "Old Name"
+	assert.True(t, NeedsDefaults(drifted), "drifted built-in default name must trigger rename reconciliation")
+}

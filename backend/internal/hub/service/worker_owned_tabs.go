@@ -144,9 +144,6 @@ func (s *WorkerConnectorService) ReserveCheckoutPin(ctx context.Context, _ *leap
 	}
 	now := s.clock.Now()
 	ws := s.store.Workspaces()
-	if _, err := ws.ExpirePinReservations(ctx, now.UnixMilli()); err != nil {
-		return nil, wrappedConnectError(connect.CodeInternal, err)
-	}
 	pin := store.PinReservation{OwnerUserID: owner, WorkerID: worker.ID, PinID: id.Generate(), ExpiresMS: now.Add(10 * time.Minute).UnixMilli()}
 	if err := ws.ReservePin(ctx, pin); err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, err)

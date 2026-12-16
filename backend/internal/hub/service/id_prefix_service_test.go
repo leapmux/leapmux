@@ -153,7 +153,7 @@ func TestIDPrefix_AdminUserService(t *testing.T) {
 		} {
 			require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{
 				ID: s.id, UserID: userid.MustNew(s.uid), SecretHash: storetest.FixtureSecretHash(s.id),
-				ExpiresAt: exp, UserAgent: "ua", IPAddress: "127.0.0.1",
+				LastActiveAt: time.Now().UTC(), ExpiresAt: exp, UserAgent: "ua", IPAddress: "127.0.0.1",
 			}))
 		}
 

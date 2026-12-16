@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"embed"
 	"encoding/hex"
 	"errors"
@@ -95,15 +96,30 @@ func (l *mysqlSessionLocker) SessionLock(ctx context.Context, conn *sql.Conn) er
 	return fmt.Errorf("acquire mysql migration lock: timed out after %d attempts", attempts)
 }
 
+const mysqlUnlockMaxAttempts = 5
+
 func (l *mysqlSessionLocker) SessionUnlock(ctx context.Context, conn *sql.Conn) error {
-	var released sql.NullInt64
-	if err := conn.QueryRowContext(ctx, mysqlReleaseLockQuery, l.resolvedLockName()).Scan(&released); err != nil {
-		return fmt.Errorf("release mysql migration lock: %w", err)
+	lockName := l.resolvedLockName()
+	var lastErr error
+	for range mysqlUnlockMaxAttempts {
+		var released sql.NullInt64
+		err := conn.QueryRowContext(ctx, mysqlReleaseLockQuery, lockName).Scan(&released)
+		if err == nil {
+			if !released.Valid || released.Int64 != 1 {
+				return fmt.Errorf("release mysql migration lock: lock was not held by this session (result=%v, valid=%v)", released.Int64, released.Valid)
+			}
+			return nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
 	}
-	if !released.Valid || released.Int64 != 1 {
-		return fmt.Errorf("release mysql migration lock: lock was not held by this session (result=%v, valid=%v)", released.Int64, released.Valid)
-	}
-	return nil
+	// Discard the underlying connection from *sql.DB instead of returning a
+	// session that may still hold GET_LOCK to the pool; closing the TCP session
+	// forces MySQL/TiDB to release the advisory lock immediately.
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	return fmt.Errorf("release mysql migration lock: %w", lastErr)
 }
 
 func newMigrator(sqlDB *sql.DB, dbName string) (store.Migrator, error) {

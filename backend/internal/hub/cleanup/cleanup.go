@@ -65,12 +65,12 @@ func run(ctx context.Context, st store.Store) {
 	}
 	drainStep("expired sessions", func() (int64, error) { return cs.HardDeleteExpiredSessions(ctx, now) })
 	drainStep("expired checkout pin reservations", func() (int64, error) {
-		return st.Workspaces().ExpirePinReservations(ctx, now.UnixMilli())
+		return cs.ExpirePinReservations(ctx, now.UnixMilli())
 	})
 	drainStep("workspaces", func() (int64, error) { return cs.HardDeleteWorkspacesBefore(ctx, cutoff) })
 	drainStep("workers", func() (int64, error) { return cs.HardDeleteWorkersBefore(ctx, cutoff) })
 	drainStep("expired registration keys", func() (int64, error) { return cs.HardDeleteExpiredRegistrationKeysBefore(ctx, cutoff) })
-	step("stale pending emails", func() (int64, error) { return cs.ClearStalePendingEmails(ctx, cutoff) })
+	drainStep("stale pending emails", func() (int64, error) { return cs.ClearStalePendingEmails(ctx, cutoff) })
 	drainStep("users", func() (int64, error) { return cs.HardDeleteUsersBefore(ctx, cutoff) })
 	drainStep("expired OAuth authorization codes", func() (int64, error) {
 		return cs.DeleteExpiredOAuthAuthorizationCodes(ctx, now)

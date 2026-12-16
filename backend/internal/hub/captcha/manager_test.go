@@ -469,7 +469,7 @@ func TestEnsureProvisionedRefreshesDescribeCache(t *testing.T) {
 // TestTuningBeforeFirstUseGetsItsSigningKeyFilled pins the order a
 // tuning-only `captcha set` on a data dir the hub never started on
 // produces: a customized altcha row with NO signing key. Because the row
-// is customized, neither SetIfAbsent nor the customized-row fast path
+// is customized, neither insert-if-absent nor the customized-row fast path
 // would ever add one -- provisioning must notice the missing key, fill it
 // with a partial-document update, and preserve the stored tuning, or
 // every Login would fail closed with the uniform captcha error forever.
@@ -1368,6 +1368,7 @@ func TestProviderSpecRegistryRoundTrips(t *testing.T) {
 }
 
 func TestEnsureProvisionedConvergesAcrossTwoManagersOnTuningOnlyRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ks := hubtestutil.TestKeystore(t)
 	st, err := sqlite.OpenTestableWithKeystore(":memory:", ks)

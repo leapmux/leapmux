@@ -20,7 +20,7 @@ INSERT INTO api_tokens (
 -- The oauth_clients join is INNER and total: api_tokens.client_id is NOT NULL
 -- with a foreign key, so every credential names a registered app.
 --
--- It carries four facts validation needs and the row cannot hold:
+-- It carries five facts validation needs and the row cannot hold:
 --
 --   * client_name, so a listing can group by app rather than by installation;
 --   * scopes, the app's registered permission CEILING, so loadBearer can
@@ -29,6 +29,8 @@ INSERT INTO api_tokens (
 --   * elevation_allowed, so loadBearer can ZERO a live elevation window the
 --     moment an owner turns the flag off -- at the next request, rather than
 --     at the next write;
+--   * policy_generation, so durable narrowing replays evict only pre-narrowing
+--     credentials and spare post-narrowing reconnects;
 --   * the app's own revoked_at, so a hub that died part-way through a
 --     disconnect cannot leave a live credential on a retired app.
 --
@@ -40,6 +42,7 @@ SELECT sqlc.embed(t),
        c.client_name AS client_name,
        c.scopes AS client_scopes,
        c.elevation_allowed AS client_elevation_allowed,
+       c.policy_generation AS client_policy_generation,
        c.revoked_at AS client_revoked_at
 FROM api_tokens t
 JOIN oauth_clients c ON c.client_id = t.client_id
@@ -261,7 +264,13 @@ WITH to_delete AS (
       AND (t.refresh_expires_at IS NULL OR t.refresh_expires_at < sqlc.arg(cutoff))
     LIMIT 1000
 )
-DELETE FROM api_tokens WHERE id IN (SELECT id FROM to_delete);
+DELETE FROM api_tokens t
+USING to_delete d
+WHERE t.id = d.id
+  AND t.revoked_at IS NULL
+  AND t.expires_at IS NOT NULL
+  AND t.expires_at < sqlc.arg(cutoff)
+  AND (t.refresh_expires_at IS NULL OR t.refresh_expires_at < sqlc.arg(cutoff));
 
 -- name: DeleteRevokedAPITokensBefore :execrows
 -- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.

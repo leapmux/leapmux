@@ -61,6 +61,12 @@ enum RevocationEventKind {
   // API token must re-read from storage without closing live channels or
   // canceling leases.
   REVOCATION_EVENT_KIND_API_TOKEN_POLICY = 8;
+  // An OAuth app's scope ceiling narrowed and reduced this API token's
+  // effective scopes. Consumers evict cached bearer UserInfo, cancel leases,
+  // and close channels authenticated below the event's policy_generation,
+  // while sparing post-narrowing reconnects that already observe the new
+  // policy_generation.
+  REVOCATION_EVENT_KIND_API_TOKEN_NARROWED = 9;
 }
 
 // AppRegistrationSource is who put an OAuth app registration in the table.

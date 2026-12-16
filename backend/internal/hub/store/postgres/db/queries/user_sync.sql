@@ -34,7 +34,8 @@ WHERE user_id = sqlc.arg(user_id)
 ORDER BY client_id ASC;
 
 -- name: PruneClientAcksBefore :execresult
--- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility,
+-- and repeat the mutable updated_at predicate for PostgreSQL EvalPlanQual.
 WITH to_delete AS (
     SELECT a.user_id, a.client_id
     FROM user_client_acks a
@@ -44,4 +45,5 @@ WITH to_delete AS (
 DELETE FROM user_client_acks t
 USING to_delete d
 WHERE t.user_id = d.user_id
-  AND t.client_id = d.client_id;
+  AND t.client_id = d.client_id
+  AND t.updated_at < sqlc.arg(before);

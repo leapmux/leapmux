@@ -138,10 +138,12 @@ type UserStore interface {
 	LockForRemoval(ctx context.Context, id string) (isAdmin bool, err error)
 
 	// LockInitialSetup acquires an exclusive row lock on the singleton
-	// initial_setup_lock table inside a transaction so concurrent /setup
-	// requests across Hub replicas serialize even while the users table is
-	// empty. Returns ErrLockingReadOutsideTransaction outside a transaction.
-	LockInitialSetup(ctx context.Context) error
+	// initial_setup_lock table inside a transaction and reports whether any
+	// active user already exists under that lock, so concurrent /setup requests
+	// across Hub replicas serialize even while the users table is empty and
+	// never read a stale snapshot under MySQL/TiDB REPEATABLE READ. Returns
+	// ErrLockingReadOutsideTransaction outside a transaction.
+	LockInitialSetup(ctx context.Context) (hasAny bool, err error)
 
 	HasAny(ctx context.Context) (bool, error)
 	Count(ctx context.Context) (int64, error)
@@ -372,7 +374,11 @@ type WorkspaceStore interface {
 	// ConsumePin removes the reservation only when its expiration exceeds p.ExpiresMS.
 	ConsumePin(ctx context.Context, p PinReservation) (bool, error)
 	LivePinReservations(ctx context.Context, owner userid.UserID, workerID string, pinIDs []string, cutoffMS int64) ([]string, error)
-	ExpirePinReservations(ctx context.Context, cutoffMS int64) (int64, error)
+	// ExpirePinReservationsByIDs removes expired checkout_pin_reservations rows
+	// for the given owner, worker, and pin IDs whose expiration is at or before
+	// cutoffMS. Scoped to the caller's batch so CheckPinRetirement never sweeps
+	// unrelated users' rows inside a request transaction.
+	ExpirePinReservationsByIDs(ctx context.Context, owner userid.UserID, workerID string, pinIDs []string, cutoffMS int64) (int64, error)
 	GetByID(ctx context.Context, id string) (*Workspace, error)
 	GetByIDIncludeDeleted(ctx context.Context, id string) (*Workspace, error)
 	// LockForArtifactViewer requires a transaction and includes deleted rows.
@@ -639,6 +645,11 @@ const (
 	// SubjectID (the token ID) without canceling leases or closing channels.
 	// Carries SubjectID=token ID, UserID=token owner, UserAuthGeneration=0.
 	RevocationEventKindAPITokenPolicy = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_POLICY
+	// RevocationEventKindAPITokenNarrowed is a policy-generation-selective
+	// teardown signal for one API token whose effective scope ceiling narrowed.
+	// Consumers evict cached UserInfo, cancel leases, and close channels
+	// authenticated below PolicyGeneration, sparing post-narrowing reconnects.
+	RevocationEventKindAPITokenNarrowed = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_NARROWED
 )
 
 // RevocationEvent is a durable credential lifecycle fact before publication.
@@ -649,6 +660,7 @@ type RevocationEvent struct {
 	SubjectID          string
 	UserID             string
 	UserAuthGeneration int64
+	PolicyGeneration   int64
 	CreatedAt          time.Time
 }
 
@@ -801,16 +813,17 @@ type OAuthClientStore interface {
 	// what they select or how they order.
 	List(ctx context.Context, p ListOAuthClientsParams) (Page[OAuthClient], error)
 	// Update edits an app registration. When the scope ceiling changes, it
-	// atomically emits RevocationEventKindAPIToken for live tokens whose
-	// effective grant narrowed and RevocationEventKindAPITokenPolicy for live
-	// tokens whose effective grant widened.
-	Update(ctx context.Context, p UpdateOAuthClientParams) (int64, error)
+	// atomically emits and returns RevocationEventKindAPITokenNarrowed (at the
+	// bumped policy_generation) for live tokens whose effective grant narrowed
+	// and RevocationEventKindAPITokenPolicy for live tokens whose effective
+	// grant widened.
+	Update(ctx context.Context, p UpdateOAuthClientParams) (int64, []CredentialEvent, error)
 	// SetElevationAllowed toggles the one field the app list changes inline,
 	// and the ONE field a built-in registration may still change: an operator
 	// who does not want `leapmux control admin ...` to elevate must be able to
-	// say so. When the value actually flips, it atomically emits
+	// say so. When the value actually flips, it atomically emits and returns
 	// RevocationEventKindAPITokenPolicy for every live token of the app.
-	SetElevationAllowed(ctx context.Context, p SetOAuthClientElevationAllowedParams) (int64, error)
+	SetElevationAllowed(ctx context.Context, p SetOAuthClientElevationAllowedParams) (int64, []CredentialEvent, error)
 	SetIcon(ctx context.Context, p SetOAuthClientIconParams) (int64, error)
 	SetVerified(ctx context.Context, p SetOAuthClientVerifiedParams) (int64, error)
 	// Revoke retires the app. It is the verb the surface offers, because a
@@ -822,30 +835,21 @@ type OAuthClientStore interface {
 	// refuses it otherwise, which is the point: a delete that silently
 	// orphaned credentials would be worse than a refusal.
 	//
-	// It clears the app's DEVICE GRANTS and AUTHORIZATION CODES first, in the
-	// same transaction. Those reference the app under the same RESTRICT key but
-	// are one-shot artifacts of a flow -- ten minutes and one minute of life --
-	// so an app that ran a single abandoned device flow would otherwise be
-	// undeletable, with a foreign-key error naming a table the operator has no
-	// surface for. api_tokens is not cleared: a revoked credential is history,
-	// and the delete refuses while one exists.
+	// It clears the app's AUTHORIZATION CODES first, in the same transaction.
+	// Those point at the app under the same RESTRICT foreign key but are
+	// one-shot artifacts of a flow, so an app that ran a single abandoned
+	// authorization flow would otherwise be undeletable, with a foreign-key
+	// error naming a table the operator has no surface for. api_tokens is not
+	// cleared: a revoked credential is history, and the delete refuses while
+	// one exists.
 	Delete(ctx context.Context, p OAuthClientOwnershipParams) (int64, error)
-	// ListTokenRefs reads the credentials RevokeTokens will revoke, before it
-	// runs, so the caller can apply each row's lifecycle effects after the
-	// transaction commits.
-	ListTokenRefs(ctx context.Context, clientID string) ([]APITokenRef, error)
 	// RevokeTokens is the cascade of an APP REVOCATION: every user's
-	// credentials for the app. Atomically emits RevocationEventKindAPIToken
-	// for each revoked credential.
-	RevokeTokens(ctx context.Context, clientID string) (int64, error)
-	// ListUserTokenRefs is ListTokenRefs for a DISCONNECT: this one account's
-	// credentials. The user argument is a typed id rather than an optional
-	// column value, so a caller cannot widen one account's disconnect to
-	// everybody by forgetting a field.
-	ListUserTokenRefs(ctx context.Context, clientID string, user userid.UserID) ([]APITokenRef, error)
+	// credentials for the app. Atomically emits and returns
+	// RevocationEventKindAPIToken for each revoked credential.
+	RevokeTokens(ctx context.Context, clientID string) (int64, []CredentialEvent, error)
 	// RevokeUserTokens is the per-user cascade a DISCONNECT runs. Atomically
-	// emits RevocationEventKindAPIToken for each revoked credential.
-	RevokeUserTokens(ctx context.Context, clientID string, user userid.UserID) (int64, error)
+	// emits and returns RevocationEventKindAPIToken for each revoked credential.
+	RevokeUserTokens(ctx context.Context, clientID string, user userid.UserID) (int64, []CredentialEvent, error)
 	// CountLiveTokens reports how many LIVE credentials the app holds across
 	// every user. It answers "what can this app still do", which is what the
 	// app listing shows.
@@ -988,6 +992,7 @@ type AltchaSaltsStore interface {
 // behavior.
 type CleanupStore interface {
 	HardDeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error)
+	ExpirePinReservations(ctx context.Context, cutoffMS int64) (int64, error)
 	HardDeleteWorkspacesBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	HardDeleteWorkersBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	HardDeleteExpiredRegistrationKeysBefore(ctx context.Context, cutoff time.Time) (int64, error)

@@ -131,8 +131,17 @@ func (s *workspaceStore) LivePinReservations(ctx context.Context, userID userid.
 	return ids, s.conn.queryError(err)
 }
 
-func (s *workspaceStore) ExpirePinReservations(ctx context.Context, cutoffMS int64) (int64, error) {
-	return s.conn.rowsAffected(s.conn.q.ExpirePinReservations(ctx, cutoffMS))
+func (s *workspaceStore) ExpirePinReservationsByIDs(ctx context.Context, userID userid.UserID, workerID string, pinIDs []string, cutoffMS int64) (int64, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok {
+		return 0, store.ErrInvalidArgument
+	}
+	if len(pinIDs) == 0 {
+		return 0, nil
+	}
+	return s.conn.rowsAffected(s.conn.q.ExpirePinReservationsByIDs(ctx, gendb.ExpirePinReservationsByIDsParams{
+		OwnerUserID: owner, WorkerID: workerID, ExpiresMs: cutoffMS, PinIds: pinIDs,
+	}))
 }
 
 func (s *workspaceStore) GetByID(ctx context.Context, id string) (*store.Workspace, error) {

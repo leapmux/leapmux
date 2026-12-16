@@ -99,7 +99,7 @@ export interface WorkerSection {
    */
   refetchWorkers: () => Promise<void>
   /** Adopts a Hub-pushed WorkersDelta directly without a ListWorkers round-trip. */
-  applyWorkersDelta: (nextWorkers: readonly Worker[], rev?: bigint) => void
+  applyWorkersDelta: (nextWorkers: readonly Worker[]) => void
   registry: WorkerRegistry
   workerInfoFn: typeof workerInfoStore.workerInfo
   tunnelStore: ReturnType<typeof createTunnelStore>
@@ -194,7 +194,6 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   }
 
   let workersApplySeq = 0
-  let lastWorkersRev: bigint | null = null
 
   function adoptWorkers(nextWorkers: readonly Worker[]): void {
     const stable = workerIdentity.stabilize(nextWorkers)
@@ -208,15 +207,10 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     }
   }
 
-  function applyWorkersDelta(nextWorkers: readonly Worker[], rev?: bigint): void {
+  function applyWorkersDelta(nextWorkers: readonly Worker[]): void {
     const scope = untrack(opts.workerTrustScope)
     if (!scope.userId || !isScopeLive(scope))
       return
-    if (rev !== undefined) {
-      if (lastWorkersRev !== null && rev < lastWorkersRev)
-        return
-      lastWorkersRev = rev
-    }
     ++workersApplySeq
     adoptWorkers(nextWorkers)
   }
@@ -416,7 +410,6 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     if (target && (target.scope !== scope || target.scope.signal.aborted))
       setAddTunnelTarget(null)
     if (lastTrustScope !== undefined && lastTrustScope !== scope) {
-      lastWorkersRev = null
       setOfflineGatewayLinks([])
       lastLocal = undefined
       setWorkers([])

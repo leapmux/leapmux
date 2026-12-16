@@ -385,7 +385,7 @@ type WatcherManager struct {
 	ownerMu       sync.Mutex
 	channelOwners map[string]uint64 // channelID -> sessionID
 	nextSession   uint64
-	// agentEvents queues immutable FULL events and semantic facts in per-agent order.
+	// agentEvents queues immutable FULL events and serializes semantic facts in per-agent order.
 	agentEvents      publicationQueues[*leapmuxv1.AgentEvent]
 	recordAgentFact  func(string, semanticevents.AgentFactInput)
 	resolveReplyText func(*leapmuxv1.AgentChatMessage) *string
@@ -505,16 +505,10 @@ func (m *WatcherManager) BroadcastAgentEvent(agentID string, event *leapmuxv1.Ag
 	m.DrainAgentEvents(agentID)
 }
 
-// BroadcastAgentFact records one semantic agent fact serialized in agentID's
-// publication queue without sending any frame on WatchEvents.
-func (m *WatcherManager) BroadcastAgentFact(agentID string, fact semanticevents.AgentFactInput) {
-	m.EnqueueAgentFact(agentID, fact)
-}
-
-// EnqueueAgentFact records one semantic agent fact under agentID's publication
+// RecordAgentFact records one semantic agent fact under agentID's publication
 // queue lock so journal ordering matches every other agent publication, without
-// appending a dummy item or claiming queue draining.
-func (m *WatcherManager) EnqueueAgentFact(agentID string, fact semanticevents.AgentFactInput) {
+// appending a queue item, claiming queue draining, or sending a frame on WatchEvents.
+func (m *WatcherManager) RecordAgentFact(agentID string, fact semanticevents.AgentFactInput) {
 	if m.recordAgentFact == nil {
 		return
 	}
@@ -527,7 +521,7 @@ func (m *WatcherManager) EnqueueAgentFact(agentID string, fact semanticevents.Ag
 // WatchEvents content event in the same per-agent publication step.
 func (m *WatcherManager) EnqueueAgentEventAndFact(agentID string, event *leapmuxv1.AgentEvent, fact semanticevents.AgentFactInput) {
 	if event == nil {
-		m.EnqueueAgentFact(agentID, fact)
+		m.RecordAgentFact(agentID, fact)
 		return
 	}
 	snapshot := proto.Clone(event).(*leapmuxv1.AgentEvent)
@@ -570,9 +564,6 @@ func (m *WatcherManager) enqueueAgentEvent(agentID string, event *leapmuxv1.Agen
 // A concurrent or reentrant caller returns while the current drainer continues.
 func (m *WatcherManager) DrainAgentEvents(agentID string) {
 	m.agentEvents.drain(agentID, func(event *leapmuxv1.AgentEvent) {
-		if event == nil {
-			return
-		}
 		m.agents.broadcast(agentID, &leapmuxv1.WatchEventsResponse{
 			Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: event},
 		}, classContent, m.resolveReplyText)

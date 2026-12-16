@@ -36,7 +36,7 @@ func TestWiringFinalizesTheEventJournalAfterAdmittedHandlersJoin(t *testing.T) {
 		func(context.Context, channel.Caller, *leapmuxv1.InnerRpcRequest, channel.ResponseWriter) {
 			close(entered)
 			<-release
-			w.Service.Watchers.BroadcastAgentFact(agentID, semanticevents.AgentFactInput{
+			w.Service.Watchers.RecordAgentFact(agentID, semanticevents.AgentFactInput{
 				ControlCancel: &semanticevents.AgentControlCancelFact{
 					RequestID:     "finished answer",
 					ClaimToken:    "instance",

@@ -157,6 +157,10 @@ func (s *sqliteStore) Migrator() store.Migrator {
 }
 
 func (s *sqliteStore) Ping(ctx context.Context) error {
+	if s.conn.inTx() {
+		var one int
+		return s.conn.queryError(s.conn.exec.QueryRowContext(ctx, "SELECT 1").Scan(&one))
+	}
 	return s.conn.queryError(s.conn.shared.db.PingContext(ctx))
 }
 

@@ -41,6 +41,11 @@ CREATE TABLE users (
     -- a brand-new burned code as cooled down and re-mint inside the
     -- cooldown.
     pending_email_unblocked_at    DATETIME,
+    -- When pending_email was last written or had its code cleared.
+    -- ClearStalePendingEmails compares this column (not users.updated_at) to
+    -- reap abandoned codeless addresses, so unrelated user writes such as
+    -- UpdatePrefs cannot reset the retention clock.
+    pending_email_updated_at      DATETIME,
     -- Account-recovery break-glass: token stored hashed (SHA-256 hex).
     pending_recovery_token      VARCHAR(64) NOT NULL DEFAULT '',
     pending_recovery_expires_at DATETIME,
@@ -280,7 +285,7 @@ CREATE UNIQUE INDEX idx_workspace_sections_user_default_type
 
 -- Workspaces (hub-owned registry) -- must come before workspace_section_items
 CREATE TABLE workspaces (
-    id            TEXT PRIMARY KEY,
+    id            TEXT PRIMARY KEY CHECK (id <> ''),
     owner_user_id TEXT NOT NULL REFERENCES users(id),
     title         BLOB NOT NULL,
     root_node_id  TEXT NOT NULL CHECK (root_node_id <> ''),
@@ -481,10 +486,11 @@ CREATE TABLE revocation_events (
     -- spells SESSION_REVOKED as the literal 2; TestRevocationEventKindNumbering
     -- pins it, because a partial index is frozen history a query parameter
     -- cannot reach.
-    kind       INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 8),
+    kind       INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 9),
     subject_id TEXT NOT NULL,
     user_id    TEXT NOT NULL,
     user_auth_generation BIGINT NOT NULL DEFAULT 0,
+    policy_generation BIGINT NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     seq BIGINT UNIQUE CHECK (seq IS NULL OR seq > 0),
     published_at DATETIME,
@@ -503,9 +509,10 @@ INSERT INTO revocation_event_sequence (id, last_seq) VALUES (1, 0);
 -- Singleton lock row that serializes concurrent initial-admin /setup writes
 -- across Hub replicas when the users table is still empty.
 CREATE TABLE initial_setup_lock (
-    id INTEGER PRIMARY KEY CHECK (id = 1)
+    id  INTEGER PRIMARY KEY CHECK (id = 1),
+    seq INTEGER NOT NULL DEFAULT 0
 );
-INSERT INTO initial_setup_lock (id) VALUES (1);
+INSERT INTO initial_setup_lock (id, seq) VALUES (1, 0);
 
 CREATE TABLE hub_runtime_lease (
     singleton_id     INTEGER PRIMARY KEY CHECK (singleton_id = 1),
@@ -562,6 +569,7 @@ CREATE TABLE oauth_clients (
     -- loadBearer re-reads it, so turning it off closes every live window on
     -- the next request rather than at the next write.
     elevation_allowed     BOOLEAN NOT NULL DEFAULT FALSE,
+    policy_generation     INTEGER NOT NULL DEFAULT 0 CHECK (policy_generation >= 0),
     -- Whether an authorization for this app mints a Hub session rather than
     -- an app credential: the desktop's browser handoff. A CONSTANT OF THE
     -- BUILD, like client_name and grant_types -- only SeedBuiltIns writes it,

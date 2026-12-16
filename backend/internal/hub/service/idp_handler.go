@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -67,55 +69,49 @@ type IdPHandler struct {
 
 	// providers caches built Provider instances.
 	//
-	// The key carries the redirect URL as well as the provider ID, because
-	// a built Provider includes BOTH and neither is strictly immutable:
-	// AdminIdPService.UpdateOAuthProviderSecret rotates client_secret in place
-	// and calls EvictProviderCache (while remove and disable call
-	// InvalidateProvider). The redirect URL derives from public_url and
-	// secure_cookies, and neither key is restart-class -- an admin changes
-	// them live. Keyed on the ID alone, the cache kept serving the old
-	// redirect_uri until the process restarted, and every login for that
-	// provider then failed with the identity provider's redirect_uri
-	// mismatch.
-	providers   map[providerCacheKey]huboauth.Provider
+	// providers holds at most one built Provider per provider ID, tagged with a
+	// SHA-256 fingerprint of all newProvider inputs (provider type, issuer URL,
+	// client ID, client secret, redirect URL, scopes, and response mode) plus
+	// the monotonic load sequence. Keying by provider ID guarantees one entry
+	// per provider without map scans on eviction, while the fingerprint detects
+	// live redirect_uri changes and cross-Hub secret or config updates
+	// automatically.
+	providers   map[string]cachedProvider
 	providersMu sync.RWMutex
-	// providerGen counts the invalidations of one provider id, under
-	// providersMu.
+	// providerGen counts explicit invalidations and evictions of one provider ID,
+	// under providersMu.
 	//
-	// It is what stops a build that races an administrator's DELETE from
+	// It stops a build that races an administrator's DELETE or DISABLE from
 	// re-populating the cache after InvalidateProvider swept it. A caller
-	// reads the count BEFORE it reads the provider row, and cacheProvider
-	// compares that snapshot against the current count, so an invalidation
-	// that lands anywhere between the row read and the insert makes the
-	// insert a no-op. See buildProvider and cacheProvider.
+	// reads the count BEFORE reading the provider row via beginProviderLoad, and
+	// cacheProvider compares that snapshot against the current count so an
+	// invalidation anywhere in between makes the insert a no-op.
 	//
-	// An entry is never removed. The key set is the provider ids an
-	// administrator invalidated in this process, so it grows by one per
-	// remove or disable and by nothing per request. Removing an entry would
-	// re-open the race it exists to close: a build holding the old count
-	// would then read a missing key as the same count and insert.
+	// An entry is never removed so a racing build holding an old count cannot
+	// read a missing key as the same count and insert.
 	providerGen map[string]uint64
-	// providerFlight collapses concurrent COLD builds of one key onto one
-	// discovery leg.
-	//
-	// The double-check under the write lock made the discarded instances
-	// unreachable; it could not stop the code from BUILDING them. An OIDC
-	// build is an
-	// outbound round trip to the identity provider for
-	// .well-known/openid-configuration plus the JWKS, so N cold callers ran N
-	// of them and kept one -- on process start, and again whenever an
-	// administrator's remove or disable evicts the entry.
+	// providerSeq assigns a strictly increasing sequence number to every
+	// beginProviderLoad call so an older peer-Hub pre-rotation build finishing
+	// after a newer post-rotation build cannot evict the newer cached provider.
+	providerSeq atomic.Uint64
+	// providerFlight collapses concurrent cold builds of one fingerprint onto
+	// one discovery round trip.
 	providerFlight singleflight.Group
 }
 
-// providerCacheKey identifies one built Provider. Including redirectURL
-// isolates callers whose public_url changed, and secretHash isolates rotated
-// client_secret values across multiple Hub replicas without waiting for
-// out-of-band cache eviction.
-type providerCacheKey struct {
-	providerID  string
-	redirectURL string
-	secretHash  [sha256.Size]byte
+// cachedProvider pairs a built Provider with the config fingerprint and
+// load sequence needed to reject stale out-of-order fills.
+type cachedProvider struct {
+	fingerprint [sha256.Size]byte
+	provider    huboauth.Provider
+	loadSeq     uint64
+}
+
+// providerLoadToken captures the invalidation generation and load sequence
+// taken BEFORE reading the oauth_providers row.
+type providerLoadToken struct {
+	gen uint64
+	seq uint64
 }
 
 // IdPHandlerDeps carries IdPHandler's collaborators.
@@ -159,7 +155,7 @@ func NewIdPHandler(deps IdPHandlerDeps) *IdPHandler {
 		broadcaster:    deps.Broadcaster,
 		states:         states,
 		pendingSignups: pendingSignups,
-		providers:      make(map[providerCacheKey]huboauth.Provider),
+		providers:      make(map[string]cachedProvider),
 		providerGen:    make(map[string]uint64),
 	}
 }
@@ -221,7 +217,7 @@ func (h *IdPHandler) handleIdP(w http.ResponseWriter, r *http.Request) {
 // the instance along instead of calling this again.
 func (h *IdPHandler) loadEnabledProvider(w http.ResponseWriter, ctx context.Context, providerID string) (huboauth.Provider, bool, bool) {
 	// Before the row read, never after. See buildProvider.
-	gen := h.providerGeneration(providerID)
+	tok := h.beginProviderLoad(providerID)
 	dbProvider, err := h.store.OAuthProviders().GetByID(ctx, providerID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -235,7 +231,7 @@ func (h *IdPHandler) loadEnabledProvider(w http.ResponseWriter, ctx context.Cont
 		http.Error(w, "provider disabled", http.StatusForbidden)
 		return nil, false, false
 	}
-	provider, err := h.buildProvider(ctx, dbProvider, gen)
+	provider, err := h.buildProvider(ctx, dbProvider, tok)
 	if err != nil {
 		slog.Error("oauth: build provider", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -1047,64 +1043,43 @@ func (h *IdPHandler) storePendingSignup(providerID string, claims *huboauth.User
 }
 
 // buildProvider returns the built client for one provider row, from the
-// cache when it is warm and through one collapsed build when it is not.
+// buildProvider returns a huboauth.Provider for dbProvider, reading from the
+// cache when its config fingerprint matches and running one collapsed
+// singleflight build when it does not.
 //
-// builtAtGen is the invalidation count the caller read BEFORE it read
-// dbProvider, and the order is the whole point. The row read is the caller's
-// last evidence that the provider still exists, so a count taken before it
-// covers every instant from that evidence to the insert: an administrator's
-// remove or disable that lands anywhere in between moves the count and
-// cacheProvider refuses. A count taken AFTER the row read would leave the
-// gap between the two, and a count taken by this function could not see the
-// caller's read at all.
-func (h *IdPHandler) buildProvider(ctx context.Context, dbProvider *store.OAuthProvider, builtAtGen uint64) (huboauth.Provider, error) {
+// tok is the invalidation generation and load sequence snapshotted BEFORE the
+// caller read dbProvider. An invalidation or newer build that commits while
+// this build runs causes cacheProvider to drop the stale insert.
+func (h *IdPHandler) buildProvider(ctx context.Context, dbProvider *store.OAuthProvider, tok providerLoadToken) (huboauth.Provider, error) {
 	snap := h.set.Snapshot(ctx)
-	key := providerCacheKey{
-		providerID:  dbProvider.ID,
-		redirectURL: fmt.Sprintf("%s/auth/idp/%s/callback", settings.BaseURL(snap, h.cfg.PrimaryTCPListen()), dbProvider.ID),
-		secretHash:  sha256.Sum256(dbProvider.ClientSecret),
-	}
+	redirectURL := fmt.Sprintf("%s/auth/idp/%s/callback", settings.BaseURL(snap, h.cfg.PrimaryTCPListen()), dbProvider.ID)
+	fp := providerFingerprint(dbProvider, redirectURL)
 
-	if cached, ok := h.cachedProvider(key); ok {
+	if cached, ok := h.cachedProvider(dbProvider.ID, fp); ok {
 		return cached, nil
 	}
 
-	// ONE build per key, however many cold callers arrive together. The
-	// flight key is the WHOLE cache key: two redirect URLs build two
-	// different clients, and collapsing them would give a follower a client
-	// built with somebody else's redirect_uri.
-	//
-	// The build runs on a context DETACHED from the leader's request.
-	// singleflight cancels nothing itself, so the shared leg would otherwise
-	// carry the leader's context and one abandoned tab would fail discovery
-	// for every waiter -- the trade refresh.go states for its own flight, and
-	// settings.Manager takes for the same reason. It keeps its own deadline,
-	// so a stuck identity provider still cannot block the work for ever.
-	// Include secretHash and builtAtGen in the singleflight key so a
-	// post-rotation caller on any Hub replica never joins an in-flight
-	// discovery build started with an older client_secret.
-	flightKey := fmt.Sprintf("%s\x00%s\x00%x\x00%d", key.providerID, key.redirectURL, key.secretHash, builtAtGen)
+	// Collapse concurrent cold builds with the same provider ID, full config
+	// fingerprint, and invalidation generation onto one discovery round trip.
+	// The build runs on a context detached from the leader's request so one
+	// abandoned tab cannot fail discovery for concurrent waiters; newProvider
+	// still applies APITimeout to OIDC discovery.
+	flightKey := fmt.Sprintf("%s\x00%x\x00%d", dbProvider.ID, fp, tok.gen)
 	built, err, _ := h.providerFlight.Do(flightKey, func() (any, error) {
-		// Re-check INSIDE the flight: a caller that gathered while the leader
-		// built shares the leader's result, and a later arrival finds the
-		// cache warm. This is what keeps "every caller receives the same
-		// instance" true, which the double-check under the write lock used to
-		// carry.
-		if cached, ok := h.cachedProvider(key); ok {
+		if cached, ok := h.cachedProvider(dbProvider.ID, fp); ok {
 			return cached, nil
 		}
-		provider, err := h.newProvider(context.WithoutCancel(ctx), snap, dbProvider, key)
+		provider, err := h.newProvider(context.WithoutCancel(ctx), snap, dbProvider, redirectURL)
 		if err != nil {
 			return nil, err
 		}
 		h.providersMu.Lock()
 		defer h.providersMu.Unlock()
-		// The LEADER's builtAtGen decides the insert, because this closure
-		// is the leader's. A follower supplied its own count and its own row
-		// read, and it shares the instance rather than the insert -- the
-		// cached entry stands on one caller's evidence pair, and this is
-		// that caller.
-		h.cacheProvider(key, provider, builtAtGen)
+		h.cacheProvider(dbProvider.ID, cachedProvider{
+			fingerprint: fp,
+			provider:    provider,
+			loadSeq:     tok.seq,
+		}, tok.gen)
 		return provider, nil
 	})
 	if err != nil {
@@ -1113,12 +1088,47 @@ func (h *IdPHandler) buildProvider(ctx context.Context, dbProvider *store.OAuthP
 	return built.(huboauth.Provider), nil
 }
 
-// cachedProvider reads one built instance under the read lock.
-func (h *IdPHandler) cachedProvider(key providerCacheKey) (huboauth.Provider, bool) {
+// providerFingerprint hashes every input consumed by newProvider using
+// length-prefixed framing so changes to any config field or redirect URL miss
+// the cached provider automatically across Hub replicas.
+func providerFingerprint(dbProvider *store.OAuthProvider, redirectURL string) [sha256.Size]byte {
+	hasher := sha256.New()
+	var buf [binary.MaxVarintLen64]byte
+	writeBytes := func(b []byte) {
+		n := binary.PutUvarint(buf[:], uint64(len(b)))
+		_, _ = hasher.Write(buf[:n])
+		_, _ = hasher.Write(b)
+	}
+	writeString := func(s string) {
+		writeBytes([]byte(s))
+	}
+	writeInt32 := func(v int32) {
+		n := binary.PutVarint(buf[:], int64(v))
+		_, _ = hasher.Write(buf[:n])
+	}
+	writeInt32(int32(dbProvider.ProviderType))
+	writeString(dbProvider.IssuerURL)
+	writeString(dbProvider.ClientID)
+	writeBytes(dbProvider.ClientSecret)
+	writeString(redirectURL)
+	scopes := strings.Fields(dbProvider.Scopes)
+	writeString(strings.Join(scopes, " "))
+	writeInt32(int32(dbProvider.ResponseMode))
+	var sum [sha256.Size]byte
+	hasher.Sum(sum[:0])
+	return sum
+}
+
+// cachedProvider reads one built instance under the read lock if its stored
+// config fingerprint matches fp.
+func (h *IdPHandler) cachedProvider(providerID string, fp [sha256.Size]byte) (huboauth.Provider, bool) {
 	h.providersMu.RLock()
 	defer h.providersMu.RUnlock()
-	cached, ok := h.providers[key]
-	return cached, ok
+	cached, ok := h.providers[providerID]
+	if !ok || cached.fingerprint != fp {
+		return nil, false
+	}
+	return cached.provider, true
 }
 
 // newProvider builds one client. It writes nothing and caches nothing; the
@@ -1127,7 +1137,7 @@ func (h *IdPHandler) newProvider(
 	ctx context.Context,
 	snap *settings.Snapshot,
 	dbProvider *store.OAuthProvider,
-	key providerCacheKey,
+	redirectURL string,
 ) (huboauth.Provider, error) {
 	clientSecret := string(dbProvider.ClientSecret)
 	scopes := strings.Fields(dbProvider.Scopes)
@@ -1143,63 +1153,56 @@ func (h *IdPHandler) newProvider(
 		// handler for the process's life.
 		discoverCtx, cancel := context.WithTimeout(ctx, settings.KeyTimeouts.Of(snap).APITimeout())
 		defer cancel()
-		return huboauth.NewOIDCProvider(discoverCtx, dbProvider.IssuerURL, dbProvider.ClientID, clientSecret, key.redirectURL, scopes, dbProvider.ResponseMode)
+		return huboauth.NewOIDCProvider(discoverCtx, dbProvider.IssuerURL, dbProvider.ClientID, clientSecret, redirectURL, scopes, dbProvider.ResponseMode)
 	case huboauth.ProviderTypeGitHub:
-		return huboauth.NewGitHubProvider(dbProvider.ClientID, clientSecret, key.redirectURL, scopes), nil
+		return huboauth.NewGitHubProvider(dbProvider.ClientID, clientSecret, redirectURL, scopes), nil
 	default:
 		return nil, fmt.Errorf("unknown provider type: %s", dbProvider.ProviderType)
 	}
 }
 
-// cacheProvider stores one built Provider and drops that provider's entries
-// under every OTHER redirect URL. The caller holds providersMu.
+// cacheProvider stores one built Provider for providerID, replacing any older
+// entry for the same provider ID. The caller holds providersMu.
 //
-// The key carries the redirect URL because it derives from public_url and
-// secure_cookies, which an administrator changes live -- and a key that
-// changes with a setting is a key that accumulates one dead entry per edit,
-// each holding its own OIDC client and discovery state for the life of the
-// process. Only the current redirect URL can ever be looked up again, so
-// the rest are unreachable rather than merely cold.
-//
-// builtAtGen is the invalidation count the build snapshotted before it
-// started. A mismatch means an administrator invalidated this provider id
-// while the build ran, so this refuses the insert and drops the built
-// client.
-//
-// The refusal is required after both removal and disablement.
-// loadEnabledProvider returns 404 for a missing row and 403 for a
-// disabled row before buildProvider runs. Neither path can reach
-// cacheProvider to evict an entry inserted after InvalidateProvider
-// swept the map. Without the generation check, that entry can retain
-// the keystore-decrypted client secret for the life of the process.
-func (h *IdPHandler) cacheProvider(key providerCacheKey, provider huboauth.Provider, builtAtGen uint64) {
-	if h.providerGen[key.providerID] != builtAtGen {
+// An insert is refused when:
+//   - builtAtGen does not match h.providerGen[providerID] (an administrator
+//     removed, disabled, or evicted the provider while the build ran), or
+//   - the cache already holds a newer entry for providerID (higher loadSeq),
+//     preventing a slow pre-rotation build on a peer Hub from evicting a
+//     post-rotation entry.
+func (h *IdPHandler) cacheProvider(providerID string, entry cachedProvider, builtAtGen uint64) {
+	if h.providerGen[providerID] != builtAtGen {
 		return
 	}
-	h.dropProviderLocked(key.providerID)
-	h.providers[key] = provider
+	if existing, ok := h.providers[providerID]; ok && existing.loadSeq > entry.loadSeq {
+		return
+	}
+	h.providers[providerID] = entry
 }
 
-// providerGeneration reads one provider id's invalidation count under the
-// read lock. A build takes it before it starts and passes it to
-// cacheProvider.
-func (h *IdPHandler) providerGeneration(providerID string) uint64 {
+// beginProviderLoad snapshots providerID's invalidation generation and assigns
+// a monotonic load sequence before reading the DB row.
+func (h *IdPHandler) beginProviderLoad(providerID string) providerLoadToken {
 	h.providersMu.RLock()
-	defer h.providersMu.RUnlock()
-	return h.providerGen[providerID]
+	gen := h.providerGen[providerID]
+	h.providersMu.RUnlock()
+	return providerLoadToken{
+		gen: gen,
+		seq: h.providerSeq.Add(1),
+	}
 }
 
-// EvictProviderCache drops every cached built Provider for providerID and
-// bumps its generation so in-flight builds with an old secret cannot repopulate
-// the cache, while preserving in-flight login states and pending signups.
+// EvictProviderCache drops any cached built Provider for providerID and bumps
+// its generation so in-flight builds with an old config cannot repopulate the
+// cache, while preserving in-flight login states and pending signups.
 func (h *IdPHandler) EvictProviderCache(providerID string) {
 	h.providersMu.Lock()
 	h.providerGen[providerID]++
-	h.dropProviderLocked(providerID)
+	delete(h.providers, providerID)
 	h.providersMu.Unlock()
 }
 
-// InvalidateProvider drops every built instance of one provider, bars an
+// InvalidateProvider drops any built instance of one provider, bars an
 // in-flight build of the same provider from inserting a new one, and removes
 // every pending state and signup for that provider (for remove and disable).
 func (h *IdPHandler) InvalidateProvider(providerID string) {
@@ -1207,14 +1210,4 @@ func (h *IdPHandler) InvalidateProvider(providerID string) {
 
 	h.states.DeleteByProvider(providerID)
 	h.pendingSignups.DeleteByProvider(providerID)
-}
-
-// dropProviderLocked removes every entry for one provider id. The caller
-// holds providersMu.
-func (h *IdPHandler) dropProviderLocked(providerID string) {
-	for existing := range h.providers {
-		if existing.providerID == providerID {
-			delete(h.providers, existing)
-		}
-	}
 }

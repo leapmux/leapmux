@@ -19,11 +19,12 @@ INSERT INTO api_tokens (
 -- name: GetAPITokenByID :one
 -- The oauth_clients join is INNER and total: api_tokens.client_id is NOT NULL
 -- with a foreign key, so every credential names a registered app. See the
--- sqlite twin for what the four joined columns are for.
+-- sqlite twin for what the five joined columns are for.
 SELECT sqlc.embed(t),
        c.client_name AS client_name,
        c.scopes AS client_scopes,
        c.elevation_allowed AS client_elevation_allowed,
+       c.policy_generation AS client_policy_generation,
        c.revoked_at AS client_revoked_at
 FROM api_tokens t
 JOIN oauth_clients c ON c.client_id = t.client_id
@@ -243,11 +244,13 @@ WHERE revoked_at IS NULL
   AND expires_at IS NOT NULL
   AND expires_at < sqlc.arg(cutoff)
   AND (refresh_expires_at IS NULL OR refresh_expires_at < sqlc.arg(cutoff))
+ORDER BY expires_at ASC, id ASC
 LIMIT 1000;
 
 -- name: DeleteRevokedAPITokensBefore :execresult
 DELETE FROM api_tokens
 WHERE revoked_at IS NOT NULL AND revoked_at < ?
+ORDER BY revoked_at ASC, id ASC
 LIMIT 1000;
 
 -- Elevation ("sudo mode") for a command-line credential. Three statements own

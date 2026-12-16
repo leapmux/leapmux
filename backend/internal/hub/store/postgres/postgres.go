@@ -92,8 +92,14 @@ func OpenWithoutMigrate(ctx context.Context, cfg config.PostgresConfig, ks *keys
 		return nil, fmt.Errorf("connect postgres: %w", err)
 	}
 
-	// goose requires database/sql; wrap the pgx pool.
-	sqlDB := stdlib.OpenDBFromPool(pool)
+	// goose requires database/sql and NewPostgresTableLocker (CockroachDB and
+	// YugabyteDB) opens a second connection while goose holds one *sql.Conn
+	// open. Using a dedicated *sql.DB with MaxOpenConns=2 and MaxIdleConns=0
+	// prevents self-deadlock when cfg.MaxConns == 1 while keeping zero idle
+	// migration connections once migrations complete.
+	sqlDB := stdlib.OpenDB(*poolCfg.ConnConfig)
+	sqlDB.SetMaxOpenConns(2)
+	sqlDB.SetMaxIdleConns(0)
 
 	mig, err := newMigrator(sqlDB)
 	if err != nil {
@@ -218,6 +224,10 @@ func (s *pgStore) Migrator() store.Migrator {
 }
 
 func (s *pgStore) Ping(ctx context.Context) error {
+	if s.conn.inTx() {
+		var one int
+		return mapErr(s.conn.exec.QueryRow(ctx, "SELECT 1").Scan(&one))
+	}
 	return mapErr(s.conn.shared.pool.Ping(ctx))
 }
 

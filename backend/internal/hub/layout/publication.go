@@ -1001,17 +1001,12 @@ func (e *Engine) CheckPinRetirement(ctx context.Context, owner userid.UserID, wo
 	err := e.store.RunInTransaction(ctx, func(tx store.Store) error {
 		cutoff := e.clock().UnixMilli()
 		ws := tx.Workspaces()
-		// Commit expiration before issuing proof so clock rollback cannot
-		// revive an expired reservation. ExpirePinReservations deletes in
-		// batches, so drain until zero rows remain.
-		for {
-			expired, err := ws.ExpirePinReservations(ctx, cutoff)
-			if err != nil {
-				return err
-			}
-			if expired == 0 {
-				break
-			}
+		// Commit expiration for the queried pins before issuing proof so clock
+		// rollback cannot revive an expired reservation. Scoping the delete to
+		// (owner, workerID, ids) keeps the request transaction bounded to this
+		// batch rather than sweeping unrelated users' reservations.
+		if _, err := ws.ExpirePinReservationsByIDs(ctx, owner, workerID, ids, cutoff); err != nil {
+			return err
 		}
 		liveRes, err := ws.LivePinReservations(ctx, owner, workerID, ids, cutoff)
 		if err != nil {

@@ -91,23 +91,31 @@ func TestProviderCacheHoldsOneEntryPerProvider(t *testing.T) {
 
 	h := newProviderCacheTestHandler()
 	stub := huboauth.NewGitHubProvider("id", "secret", "http://localhost/cb", nil)
+	row := &store.OAuthProvider{ID: "gh", ProviderType: huboauth.ProviderTypeGitHub, ClientID: "id", ClientSecret: []byte("secret")}
 
 	for _, redirect := range []string{
 		"http://localhost:4327/auth/idp/gh/callback",
 		"https://hub.example.com/auth/idp/gh/callback",
 		"https://hub2.example.com/auth/idp/gh/callback",
 	} {
-		key := providerCacheKey{providerID: "gh", redirectURL: redirect}
-		h.cacheProvider(key, stub, h.providerGeneration("gh"))
+		tok := h.beginProviderLoad("gh")
+		fp := providerFingerprint(row, redirect)
+		h.providersMu.Lock()
+		h.cacheProvider("gh", cachedProvider{fingerprint: fp, provider: stub, loadSeq: tok.seq}, tok.gen)
+		h.providersMu.Unlock()
 		require.Len(t, h.providers, 1, "an edit to public_url must replace the entry, not add one")
-		_, ok := h.providers[key]
+		got, ok := h.cachedProvider("gh", fp)
 		assert.True(t, ok, "the current redirect URL is the one that stays reachable")
+		assert.Same(t, stub, got)
 	}
 
 	// A DIFFERENT provider keeps its own entry: the eviction is per
 	// provider id, not a one-entry cache.
-	other := providerCacheKey{providerID: "okta", redirectURL: "https://hub2.example.com/auth/idp/okta/callback"}
-	h.cacheProvider(other, stub, h.providerGeneration("okta"))
+	otherTok := h.beginProviderLoad("okta")
+	otherFP := providerFingerprint(&store.OAuthProvider{ID: "okta"}, "https://hub2.example.com/auth/idp/okta/callback")
+	h.providersMu.Lock()
+	h.cacheProvider("okta", cachedProvider{fingerprint: otherFP, provider: stub, loadSeq: otherTok.seq}, otherTok.gen)
+	h.providersMu.Unlock()
 	assert.Len(t, h.providers, 2)
 }
 
@@ -119,7 +127,7 @@ func newProviderCacheTestHandler() *IdPHandler {
 		states:         NewMemoryOAuthStateStore(),
 		pendingSignups: NewPendingOAuthSignupStore(),
 
-		providers:   make(map[providerCacheKey]huboauth.Provider),
+		providers:   make(map[string]cachedProvider),
 		providerGen: make(map[string]uint64),
 	}
 }
@@ -142,18 +150,18 @@ func TestCacheProviderRefusesAProviderInvalidatedMidBuild(t *testing.T) {
 	t.Parallel()
 
 	stub := huboauth.NewGitHubProvider("id", "secret", "http://localhost/cb", nil)
-	key := providerCacheKey{providerID: "gh", redirectURL: "https://hub.example.com/auth/idp/gh/callback"}
+	fp := providerFingerprint(&store.OAuthProvider{ID: "gh"}, "https://hub.example.com/auth/idp/gh/callback")
 
 	t.Run("an invalidation during the build refuses the insert", func(t *testing.T) {
 		h := newProviderCacheTestHandler()
 
 		// The build snapshots the count, then the administrator removes the
 		// provider, then the build completes.
-		gen := h.providerGeneration(key.providerID)
-		h.InvalidateProvider(key.providerID)
+		tok := h.beginProviderLoad("gh")
+		h.InvalidateProvider("gh")
 
 		h.providersMu.Lock()
-		h.cacheProvider(key, stub, gen)
+		h.cacheProvider("gh", cachedProvider{fingerprint: fp, provider: stub, loadSeq: tok.seq}, tok.gen)
 		h.providersMu.Unlock()
 
 		assert.Empty(t, h.providers, "a build that lost its provider must not re-populate the cache")
@@ -162,9 +170,9 @@ func TestCacheProviderRefusesAProviderInvalidatedMidBuild(t *testing.T) {
 	t.Run("a build that nothing invalidated still caches", func(t *testing.T) {
 		h := newProviderCacheTestHandler()
 
-		gen := h.providerGeneration(key.providerID)
+		tok := h.beginProviderLoad("gh")
 		h.providersMu.Lock()
-		h.cacheProvider(key, stub, gen)
+		h.cacheProvider("gh", cachedProvider{fingerprint: fp, provider: stub, loadSeq: tok.seq}, tok.gen)
 		h.providersMu.Unlock()
 
 		assert.Len(t, h.providers, 1)
@@ -175,11 +183,11 @@ func TestCacheProviderRefusesAProviderInvalidatedMidBuild(t *testing.T) {
 		// not discard a good build.
 		h := newProviderCacheTestHandler()
 
-		gen := h.providerGeneration(key.providerID)
+		tok := h.beginProviderLoad("gh")
 		h.InvalidateProvider("okta")
 
 		h.providersMu.Lock()
-		h.cacheProvider(key, stub, gen)
+		h.cacheProvider("gh", cachedProvider{fingerprint: fp, provider: stub, loadSeq: tok.seq}, tok.gen)
 		h.providersMu.Unlock()
 
 		assert.Len(t, h.providers, 1)
@@ -190,10 +198,10 @@ func TestCacheProviderRefusesAProviderInvalidatedMidBuild(t *testing.T) {
 		// re-enables a provider gets a working cache on the next build.
 		h := newProviderCacheTestHandler()
 
-		h.InvalidateProvider(key.providerID)
-		gen := h.providerGeneration(key.providerID)
+		h.InvalidateProvider("gh")
+		tok := h.beginProviderLoad("gh")
 		h.providersMu.Lock()
-		h.cacheProvider(key, stub, gen)
+		h.cacheProvider("gh", cachedProvider{fingerprint: fp, provider: stub, loadSeq: tok.seq}, tok.gen)
 		h.providersMu.Unlock()
 
 		assert.Len(t, h.providers, 1)
@@ -230,10 +238,10 @@ func TestBuildProviderDoesNotCacheADeletedProvider(t *testing.T) {
 
 	// A build that races nothing caches, so the assertion below fails for
 	// the reason it states rather than because nothing ever caches.
-	gen := h.providerGeneration("gh")
+	tok := h.beginProviderLoad("gh")
 	row, err := st.OAuthProviders().GetByID(ctx, "gh")
 	require.NoError(t, err)
-	built, err := h.buildProvider(ctx, row, gen)
+	built, err := h.buildProvider(ctx, row, tok)
 	require.NoError(t, err)
 	require.NotNil(t, built)
 	require.Len(t, h.providers, 1)
@@ -241,7 +249,7 @@ func TestBuildProviderDoesNotCacheADeletedProvider(t *testing.T) {
 	// Now the raced remove. The caller reads the count and the row, the
 	// administrator deletes the provider and invalidates the cache, and the
 	// caller's build completes afterwards.
-	gen = h.providerGeneration("gh")
+	tok = h.beginProviderLoad("gh")
 	row, err = st.OAuthProviders().GetByID(ctx, "gh")
 	require.NoError(t, err)
 
@@ -249,7 +257,7 @@ func TestBuildProviderDoesNotCacheADeletedProvider(t *testing.T) {
 	h.InvalidateProvider("gh")
 	require.Empty(t, h.providers)
 
-	built, err = h.buildProvider(ctx, row, gen)
+	built, err = h.buildProvider(ctx, row, tok)
 	require.NoError(t, err, "the caller still receives a client; only the cache refuses")
 	require.NotNil(t, built)
 	assert.Empty(t, h.providers, "a deleted provider's decrypted client secret must not be retained")
@@ -321,12 +329,8 @@ func TestInvalidateProviderDropsEveryEntry(t *testing.T) {
 	h := newProviderCacheTestHandler()
 	stub := huboauth.NewGitHubProvider("id", "secret", "http://localhost/cb", nil)
 
-	// Two entries for one provider is the state a live public_url edit
-	// leaves behind, so the sweep has to clear both.
-	h.providers[providerCacheKey{providerID: "gh", redirectURL: "http://a/cb"}] = stub
-	h.providers[providerCacheKey{providerID: "gh", redirectURL: "http://b/cb"}] = stub
-	kept := providerCacheKey{providerID: "okta", redirectURL: "http://a/cb"}
-	h.providers[kept] = stub
+	h.providers["gh"] = cachedProvider{provider: stub}
+	h.providers["okta"] = cachedProvider{provider: stub}
 
 	exp := time.Now().UTC().Add(10 * time.Minute)
 	require.NoError(t, h.states.Create(CreateOAuthStateParams{
@@ -345,7 +349,7 @@ func TestInvalidateProviderDropsEveryEntry(t *testing.T) {
 	h.InvalidateProvider("gh")
 
 	require.Len(t, h.providers, 1)
-	_, ok := h.providers[kept]
+	_, ok := h.providers["okta"]
 	assert.True(t, ok, "the eviction is per provider id, not a cache flush")
 
 	_, ok = h.states.Get("state-gh")
@@ -368,7 +372,7 @@ func TestEvictProviderCachePreservesFlows(t *testing.T) {
 
 	h := newProviderCacheTestHandler()
 	stub := huboauth.NewGitHubProvider("id", "secret", "http://localhost/cb", nil)
-	h.providers[providerCacheKey{providerID: "apple", redirectURL: "https://hub/cb"}] = stub
+	h.providers["apple"] = cachedProvider{provider: stub}
 
 	exp := time.Now().UTC().Add(10 * time.Minute)
 	require.NoError(t, h.states.Create(CreateOAuthStateParams{
@@ -378,11 +382,11 @@ func TestEvictProviderCachePreservesFlows(t *testing.T) {
 		Token: "signup-apple", ProviderID: "apple", ProviderSubject: "sub-apple", ExpiresAt: exp,
 	}))
 
-	beforeGen := h.providerGeneration("apple")
+	beforeGen := h.beginProviderLoad("apple").gen
 	h.EvictProviderCache("apple")
 
 	assert.Empty(t, h.providers, "cached provider instances must be evicted")
-	assert.Greater(t, h.providerGeneration("apple"), beforeGen, "generation must advance to block stale in-flight builds")
+	assert.Greater(t, h.beginProviderLoad("apple").gen, beforeGen, "generation must advance to block stale in-flight builds")
 	_, ok := h.states.Get("state-apple")
 	assert.True(t, ok, "in-flight login state must survive a secret rotation")
 	_, ok = h.pendingSignups.Get("signup-apple")
@@ -463,13 +467,13 @@ func TestBuildProviderFlightKeySeparatesGenerations(t *testing.T) {
 		Lifecycle:     auth.NewCredentialLifecycleEffects(nil, nil, nil),
 	})
 
-	gen1 := h.providerGeneration("apple")
+	tok1 := h.beginProviderLoad("apple")
 	row1, err := st.OAuthProviders().GetByID(ctx, "apple")
 	require.NoError(t, err)
 
 	firstDone := make(chan error, 1)
 	go func() {
-		_, buildErr := h.buildProvider(ctx, row1, gen1)
+		_, buildErr := h.buildProvider(ctx, row1, tok1)
 		firstDone <- buildErr
 	}()
 	<-firstEntered
@@ -481,12 +485,12 @@ func TestBuildProviderFlightKeySeparatesGenerations(t *testing.T) {
 	}))
 	h.EvictProviderCache("apple")
 
-	gen2 := h.providerGeneration("apple")
+	tok2 := h.beginProviderLoad("apple")
 	row2, err := st.OAuthProviders().GetByID(ctx, "apple")
 	require.NoError(t, err)
 
 	// Generation 2 must NOT coalesce onto generation 1's blocked singleflight call.
-	built2, err := h.buildProvider(ctx, row2, gen2)
+	built2, err := h.buildProvider(ctx, row2, tok2)
 	require.NoError(t, err)
 	require.NotNil(t, built2)
 	assert.Equal(t, int32(2), calls.Load(), "generation 2 must start its own flight rather than coalesce onto generation 1")
@@ -497,9 +501,7 @@ func TestBuildProviderFlightKeySeparatesGenerations(t *testing.T) {
 	// The cache must retain generation 2's provider, not generation 1's.
 	h.providersMu.RLock()
 	require.Len(t, h.providers, 1)
-	for _, cached := range h.providers {
-		assert.Equal(t, built2, cached)
-	}
+	assert.Same(t, built2, h.providers["apple"].provider)
 	h.providersMu.RUnlock()
 }
 
@@ -540,15 +542,15 @@ func TestBuildProviderDetectsCrossHubSecretRotationWithoutLocalEviction(t *testi
 		Lifecycle:     auth.NewCredentialLifecycleEffects(nil, nil, nil),
 	})
 
-	gen := h.providerGeneration("corp-oidc")
+	tok1 := h.beginProviderLoad("corp-oidc")
 	row1, err := st.OAuthProviders().GetByID(ctx, "corp-oidc")
 	require.NoError(t, err)
-	p1, err := h.buildProvider(ctx, row1, gen)
+	p1, err := h.buildProvider(ctx, row1, tok1)
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), discoveryCalls.Load())
 
 	// Same secret hits cache without rebuilding.
-	p1Again, err := h.buildProvider(ctx, row1, gen)
+	p1Again, err := h.buildProvider(ctx, row1, h.beginProviderLoad("corp-oidc"))
 	require.NoError(t, err)
 	assert.Same(t, p1, p1Again)
 	assert.Equal(t, int32(1), discoveryCalls.Load())
@@ -560,9 +562,10 @@ func TestBuildProviderDetectsCrossHubSecretRotationWithoutLocalEviction(t *testi
 		ClientSecret: []byte("secret-v2"),
 	}))
 
+	tok2 := h.beginProviderLoad("corp-oidc")
 	row2, err := st.OAuthProviders().GetByID(ctx, "corp-oidc")
 	require.NoError(t, err)
-	p2, err := h.buildProvider(ctx, row2, gen)
+	p2, err := h.buildProvider(ctx, row2, tok2)
 	require.NoError(t, err)
 	assert.NotSame(t, p1, p2, "a rotated client_secret must miss the old cache key and rebuild")
 	assert.Equal(t, int32(2), discoveryCalls.Load())
@@ -570,8 +573,151 @@ func TestBuildProviderDetectsCrossHubSecretRotationWithoutLocalEviction(t *testi
 	// Old entry must have been evicted so only the rotated entry stays resident.
 	h.providersMu.RLock()
 	require.Len(t, h.providers, 1)
-	for _, cached := range h.providers {
-		assert.Same(t, p2, cached)
-	}
+	assert.Same(t, p2, h.providers["corp-oidc"].provider)
 	h.providersMu.RUnlock()
+}
+
+func TestBuildProviderPeerRotationRaceDoesNotEvictNewerProvider(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	st := hubtestutil.OpenTestStore(t)
+	set := settings.NewManager(st, settings.CoreDescriptors())
+	require.NoError(t, set.Load(ctx))
+
+	var calls atomic.Int32
+	v1Entered := make(chan struct{})
+	releaseV1 := make(chan struct{})
+
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		n := calls.Add(1)
+		if n == 1 {
+			close(v1Entered)
+			<-releaseV1
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"jwks_uri":%q}`,
+			srv.URL, srv.URL+"/auth", srv.URL+"/token", srv.URL+"/jwks")
+	})
+
+	require.NoError(t, st.OAuthProviders().Create(ctx, store.CreateOAuthProviderParams{
+		ID:           "peer-oidc",
+		ProviderType: huboauth.ProviderTypeOIDC,
+		Name:         "Peer OIDC",
+		IssuerURL:    srv.URL,
+		ClientID:     "cid",
+		ClientSecret: []byte("secret-v1"),
+		Scopes:       "openid profile",
+		Enabled:      true,
+	}))
+
+	h := NewIdPHandler(IdPHandlerDeps{
+		SessionHasher: hubtestutil.TestSecretHasher(),
+		Store:         st,
+		Config:        &config.Config{},
+		Settings:      set,
+		Lifecycle:     auth.NewCredentialLifecycleEffects(nil, nil, nil),
+	})
+
+	// Request 1 starts BEFORE peer Hub rotates secret (no local EvictProviderCache).
+	tok1 := h.beginProviderLoad("peer-oidc")
+	row1, err := st.OAuthProviders().GetByID(ctx, "peer-oidc")
+	require.NoError(t, err)
+
+	v1Done := make(chan error, 1)
+	go func() {
+		_, buildErr := h.buildProvider(ctx, row1, tok1)
+		v1Done <- buildErr
+	}()
+	<-v1Entered
+
+	// Peer Hub rotates client_secret in SQL without calling EvictProviderCache here.
+	require.NoError(t, st.OAuthProviders().UpdateClientSecret(ctx, store.UpdateOAuthProviderClientSecretParams{
+		ID:           "peer-oidc",
+		ClientSecret: []byte("secret-v2"),
+	}))
+
+	// Request 2 reads secret-v2 and finishes discovery FIRST.
+	tok2 := h.beginProviderLoad("peer-oidc")
+	row2, err := st.OAuthProviders().GetByID(ctx, "peer-oidc")
+	require.NoError(t, err)
+	p2, err := h.buildProvider(ctx, row2, tok2)
+	require.NoError(t, err)
+	require.NotNil(t, p2)
+
+	// Request 1 (stale secret-v1) finishes SECOND; it must NOT evict p2 or
+	// re-cache secret-v1.
+	close(releaseV1)
+	require.NoError(t, <-v1Done)
+
+	// A follow-up request with row2 must hit cache (returning p2 with no 3rd discovery).
+	p2Again, err := h.buildProvider(ctx, row2, h.beginProviderLoad("peer-oidc"))
+	require.NoError(t, err)
+	assert.Same(t, p2, p2Again, "stale secret-v1 build must not evict newer secret-v2 provider")
+	assert.Equal(t, int32(2), calls.Load(), "cache must still hold secret-v2 without triggering a third discovery")
+
+	// Non-secret config change (Scopes) must also miss cache and rebuild.
+	row3 := *row2
+	row3.Scopes = "openid profile email"
+	p3, err := h.buildProvider(ctx, &row3, h.beginProviderLoad("peer-oidc"))
+	require.NoError(t, err)
+	assert.NotSame(t, p2, p3, "changing provider scopes must miss cache and rebuild")
+	assert.Equal(t, int32(3), calls.Load())
+}
+
+func TestProviderFingerprintCoversAllInputs(t *testing.T) {
+	t.Parallel()
+
+	base := store.OAuthProvider{
+		ID:           "idp",
+		ProviderType: huboauth.ProviderTypeOIDC,
+		IssuerURL:    "https://issuer.example.com",
+		ClientID:     "client-a",
+		ClientSecret: []byte("secret-a"),
+		Scopes:       "openid profile",
+		ResponseMode: huboauth.ResponseModeQuery,
+	}
+	baseFP := providerFingerprint(&base, "https://hub.example.com/auth/idp/idp/callback")
+
+	// Scope whitespace normalization keeps identical fingerprints.
+	ws := base
+	ws.Scopes = "  openid   profile\t"
+	assert.Equal(t, baseFP, providerFingerprint(&ws, "https://hub.example.com/auth/idp/idp/callback"))
+
+	// Every one of the 7 newProvider inputs must change the fingerprint.
+	variants := []struct {
+		name     string
+		mutate   func(*store.OAuthProvider)
+		redirect string
+	}{
+		{"provider_type", func(p *store.OAuthProvider) { p.ProviderType = huboauth.ProviderTypeGitHub }, ""},
+		{"issuer_url", func(p *store.OAuthProvider) { p.IssuerURL = "https://other.example.com" }, ""},
+		{"client_id", func(p *store.OAuthProvider) { p.ClientID = "client-b" }, ""},
+		{"client_secret", func(p *store.OAuthProvider) { p.ClientSecret = []byte("secret-b") }, ""},
+		{"redirect_url", nil, "https://hub2.example.com/auth/idp/idp/callback"},
+		{"scopes", func(p *store.OAuthProvider) { p.Scopes = "openid email" }, ""},
+		{"response_mode", func(p *store.OAuthProvider) { p.ResponseMode = huboauth.ResponseModeFormPost }, ""},
+	}
+	for _, tc := range variants {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mod := base
+			if tc.mutate != nil {
+				tc.mutate(&mod)
+			}
+			redir := tc.redirect
+			if redir == "" {
+				redir = "https://hub.example.com/auth/idp/idp/callback"
+			}
+			assert.NotEqual(t, baseFP, providerFingerprint(&mod, redir), "%s change must change fingerprint", tc.name)
+		})
+	}
+
+	// Length-prefixed framing prevents boundary collisions between adjacent fields.
+	a := store.OAuthProvider{IssuerURL: "ab", ClientID: "c"}
+	b := store.OAuthProvider{IssuerURL: "a", ClientID: "bc"}
+	assert.NotEqual(t, providerFingerprint(&a, "https://cb"), providerFingerprint(&b, "https://cb"))
 }

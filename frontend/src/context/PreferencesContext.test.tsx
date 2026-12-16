@@ -2365,7 +2365,7 @@ describe('PreferencesContext — SyncEngine prefs lane and pushed user settings'
     expect(ctx.get().dual.diffView.account()).toBe('unified')
   })
 
-  it('drops regressive userSettings push revs and prevents an in-flight HTTP reload from clobbering a mid-flight WS push', async () => {
+  it('prevents an in-flight HTTP reload from clobbering a mid-flight WS push', async () => {
     const accountA = storageAccountFor(TEST_HUB, TEST_USER_ID)
     let resolveReload!: (value: unknown) => void
     listUserSettings.mockImplementationOnce(() => new Promise((resolve) => {
@@ -2375,30 +2375,18 @@ describe('PreferencesContext — SyncEngine prefs lane and pushed user settings'
     const ctx = captureContext()
     await flushMicrotasks()
 
-    // While HTTP reload() is in flight, a WS push at rev 5 updates diff_view to split.
+    // While HTTP reload() is in flight, a WS push updates diff_view to split.
     emitUserSettingsPush({
       accountKey: accountA,
       ackedClientSeq: 0,
-      rev: 5n,
       values: [
         settingValue('diff_view', '"split"', true) as never,
       ],
     })
     expect(ctx.get().dual.diffView.account()).toBe('split')
 
-    // A stale regressive WS push (rev 3) must be dropped.
-    emitUserSettingsPush({
-      accountKey: accountA,
-      ackedClientSeq: 0,
-      rev: 3n,
-      values: [
-        settingValue('diff_view', '"unified"', false) as never,
-      ],
-    })
-    expect(ctx.get().dual.diffView.account()).toBe('split')
-
     // Now the earlier HTTP reload resolves with stale values + descriptors:
-    // descriptors must still adopt, while stale HTTP values must NOT overwrite rev 5.
+    // descriptors must still adopt, while stale HTTP values must NOT overwrite the WS push.
     const desc = { key: 'diff_view', category: 'appearance', label: 'Diff view' }
     resolveReload({
       descriptors: [desc],
@@ -2409,5 +2397,91 @@ describe('PreferencesContext — SyncEngine prefs lane and pushed user settings'
     await flushMicrotasks()
     expect(ctx.get().dual.diffView.account()).toBe('split')
     expect(ctx.get().accountDescriptors()).toEqual([desc])
+  })
+
+  it('clears lastRawValues when updateUserSetting commits without resp.value so a later WS revert is not dropped', async () => {
+    const accountA = storageAccountFor(TEST_HUB, TEST_USER_ID)
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('diff_view', '"unified"', false),
+      ],
+    })
+    updateUserSetting.mockResolvedValueOnce({})
+
+    const ctx = captureContext()
+    await flushMicrotasks()
+    expect(ctx.get().dual.diffView.account()).toBe('unified')
+
+    // Optimistic update commits with omitted resp.value.
+    await ctx.get().dual.diffView.setAccount('split')
+    expect(ctx.get().dual.diffView.account()).toBe('split')
+
+    // A later WS push restores the prior raw JSON '"unified"': it must NOT be
+    // deduplicated against stale lastRawValues.
+    emitUserSettingsPush({
+      accountKey: accountA,
+      ackedClientSeq: 1,
+      values: [
+        settingValue('diff_view', '"unified"', false) as never,
+      ],
+    })
+    expect(ctx.get().dual.diffView.account()).toBe('unified')
+  })
+
+  it('reverts optimistic value when updateUserSetting returns an unparseable resp.value', async () => {
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('diff_view', '"unified"', false),
+      ],
+    })
+    updateUserSetting.mockResolvedValueOnce({
+      value: settingValue('diff_view', '"not-a-valid-diff-view"', true),
+    })
+
+    const ctx = captureContext()
+    await flushMicrotasks()
+    expect(ctx.get().dual.diffView.account()).toBe('unified')
+
+    await ctx.get().dual.diffView.setAccount('split')
+    // Server value failed local parse: must keep the previous authoritative
+    // value instead of committing the unvalidated optimistic value.
+    expect(ctx.get().dual.diffView.account()).toBe('unified')
+    expect(ctx.get().dual.diffView.customized()).toBe(false)
+  })
+
+  it('does not revert to stale holdEntry when non-optimistic updateUserSetting commits without resp.value', async () => {
+    const accountA = storageAccountFor(TEST_HUB, TEST_USER_ID)
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('diff_view', '"unified"', false),
+      ],
+    })
+    const write = deferred<Record<string, never>>()
+    updateUserSetting.mockReturnValueOnce(write.promise)
+
+    const ctx = captureContext()
+    await flushMicrotasks()
+    expect(ctx.get().dual.diffView.account()).toBe('unified')
+
+    // Non-optimistic update captures holdEntry='unified'.
+    const pending = ctx.get().updateUserSetting('diff_view', 'split')
+
+    // Before RPC returns, a WS push moves authoritative diff_view to 'split'.
+    emitUserSettingsPush({
+      accountKey: accountA,
+      ackedClientSeq: 0,
+      values: [
+        settingValue('diff_view', '"split"', true) as never,
+      ],
+    })
+
+    // RPC commits without resp.value: must preserve authoritative 'split',
+    // not roll back to the stale captured holdEntry 'unified'.
+    write.resolve({})
+    await pending
+    expect(ctx.get().dual.diffView.account()).toBe('split')
   })
 })

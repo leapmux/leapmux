@@ -53,11 +53,11 @@ type pinFaultWorkspace struct {
 	faults *pinFaultStore
 }
 
-func (s pinFaultWorkspace) ExpirePinReservations(ctx context.Context, cutoff int64) (int64, error) {
+func (s pinFaultWorkspace) ExpirePinReservationsByIDs(ctx context.Context, owner userid.UserID, workerID string, pinIDs []string, cutoff int64) (int64, error) {
 	if s.faults.failExpiry.Load() {
 		return 0, errors.New("expiry failed")
 	}
-	return s.WorkspaceStore.ExpirePinReservations(ctx, cutoff)
+	return s.WorkspaceStore.ExpirePinReservationsByIDs(ctx, owner, workerID, pinIDs, cutoff)
 }
 
 func (s pinFaultWorkspace) ConsumePin(ctx context.Context, p store.PinReservation) (bool, error) {
@@ -221,8 +221,20 @@ func TestPinReservation(t *testing.T) {
 	require.NotNil(t, exec(principal, "", addCmd(ws, worker.ID, pin)).GetRejected())
 
 	expired := reserve()
+	// Seed an expired pin belonging to another user. Neither ReserveCheckoutPin
+	// nor CheckPinRetirement may sweep unrelated users' expired reservations.
+	foreignPinID := id.Generate()
+	foreignWorkerID := id.Generate()
+	require.NoError(t, st.Workspaces().ReservePin(ctx, store.PinReservation{
+		OwnerUserID: userid.MustNew(other.ID),
+		WorkerID:    foreignWorkerID,
+		PinID:       foreignPinID,
+		ExpiresMS:   clock.Now().Add(5 * time.Minute).UnixMilli(),
+	}))
 	start := clock.Now()
 	clock.Advance(10 * time.Minute).MustWait(ctx)
+	// ReserveCheckoutPin must not sweep expired reservations across the table.
+	_ = reserve()
 	st.failExpiry.Store(true)
 	_, err = check(expired)
 	require.Error(t, err)
@@ -232,6 +244,17 @@ func TestPinReservation(t *testing.T) {
 	require.Equal(t, []string{expired}, r.GetRetiredPinIds())
 	clock.Set(start).MustWait(ctx)
 	require.NotNil(t, exec(principal, "", addCmd(ws, worker.ID, expired)).GetRejected())
+	// The foreign user's pin reservation was never passed to CheckPinRetirement,
+	// so rolling the clock back proves the row stayed intact until the
+	// background cleanup loop reaps it.
+	foreignStillPresent, err := st.Workspaces().ConsumePin(ctx, store.PinReservation{
+		OwnerUserID: userid.MustNew(other.ID),
+		WorkerID:    foreignWorkerID,
+		PinID:       foreignPinID,
+		ExpiresMS:   0,
+	})
+	require.NoError(t, err)
+	require.True(t, foreignStillPresent, "ReserveCheckoutPin and CheckPinRetirement must not delete unrelated expired pin reservations")
 
 	removeCmd := &pb.LayoutCommand{
 		Kind: &pb.LayoutCommand_RemoveCheckoutPin{

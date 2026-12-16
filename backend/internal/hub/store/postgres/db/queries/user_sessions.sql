@@ -145,11 +145,16 @@ WHERE s.id = sqlc.arg(session_id)
   AND u.deleted_at IS NULL;
 
 -- name: DeleteExpiredUserSessions :execresult
--- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility,
+-- and repeat the expiry predicate on the outer DELETE so PostgreSQL
+-- EvalPlanQual cannot delete a session concurrently renewed by TouchUserSession.
 WITH to_delete AS (
     SELECT s.id FROM user_sessions s WHERE s.expires_at < sqlc.arg(now) LIMIT 1000
 )
-DELETE FROM user_sessions WHERE id IN (SELECT id FROM to_delete);
+DELETE FROM user_sessions t
+USING to_delete d
+WHERE t.id = d.id
+  AND t.expires_at < sqlc.arg(now);
 
 -- name: DeleteUserSessionsByUser :exec
 DELETE FROM user_sessions WHERE user_id = $1;

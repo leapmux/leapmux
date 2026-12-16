@@ -128,12 +128,13 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		uaNeedle := addNeedle("user_sessions", "user_agent", "needle-04-user-sessions-user-agent")
 		ipNeedle := addNeedle("user_sessions", "ip_address", "needle-05-user-sessions-ip-address")
 		require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{
-			SecretHash: FixtureSecretHash("enc-session-secret"),
-			ID:         sessID,
-			UserID:     uid,
-			ExpiresAt:  now.Add(24 * time.Hour),
-			UserAgent:  uaNeedle,
-			IPAddress:  ipNeedle,
+			SecretHash:   FixtureSecretHash("enc-session-secret"),
+			ID:           sessID,
+			UserID:       uid,
+			LastActiveAt: now,
+			ExpiresAt:    now.Add(24 * time.Hour),
+			UserAgent:    uaNeedle,
+			IPAddress:    ipNeedle,
 		}))
 		gotSess, err := st.Sessions().GetByID(ctx, sessID, now)
 		require.NoError(t, err)
@@ -143,12 +144,13 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		// Edge case: empty strings in user_sessions.
 		emptySessID := id.Generate()
 		require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{
-			SecretHash: FixtureSecretHash("enc-empty-session-secret"),
-			ID:         emptySessID,
-			UserID:     uid,
-			ExpiresAt:  now.Add(24 * time.Hour),
-			UserAgent:  "",
-			IPAddress:  "",
+			SecretHash:   FixtureSecretHash("enc-empty-session-secret"),
+			ID:           emptySessID,
+			UserID:       uid,
+			LastActiveAt: now,
+			ExpiresAt:    now.Add(24 * time.Hour),
+			UserAgent:    "",
+			IPAddress:    "",
 		}))
 		gotEmptySess, err := st.Sessions().GetByID(ctx, emptySessID, now)
 		require.NoError(t, err)
@@ -533,12 +535,13 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 
 		sessID := id.Generate()
 		require.NoError(t, stV1.Sessions().Create(ctx, store.CreateSessionParams{
-			SecretHash: FixtureSecretHash("rot-sess"),
-			ID:         sessID,
-			UserID:     uid,
-			ExpiresAt:  now.Add(24 * time.Hour),
-			UserAgent:  "rot-ua",
-			IPAddress:  "10.0.0.1",
+			SecretHash:   FixtureSecretHash("rot-sess"),
+			ID:           sessID,
+			UserID:       uid,
+			LastActiveAt: now,
+			ExpiresAt:    now.Add(24 * time.Hour),
+			UserAgent:    "rot-ua",
+			IPAddress:    "10.0.0.1",
 		}))
 
 		wsID := id.Generate()

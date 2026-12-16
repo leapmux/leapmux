@@ -140,8 +140,8 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 		},
 		{
 			column: "revocation_events.kind",
-			valid:  int32(leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_POLICY),
-			last:   int32(leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_POLICY),
+			valid:  int32(leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_NARROWED),
+			last:   int32(leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_NARROWED),
 			insert: func(value any) error {
 				_, err := db.ExecContext(ctx,
 					`INSERT INTO revocation_events (id, kind, subject_id, user_id, user_auth_generation)

@@ -430,19 +430,21 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     }
   }
 
-  let lastLayoutRev: bigint | null = null
-
-  function applyLayoutSnapshot(snapshot: LayoutStateSnapshot, ackedClientSeq: number, autoRetryPins: boolean, rev: bigint): void {
+  function applyLayoutSnapshot(
+    snapshot: LayoutStateSnapshot,
+    ackedClientSeqs: Readonly<Record<string, bigint>>,
+    autoRetryPins: boolean,
+  ): void {
+    const ackedClientSeq = Number(ackedClientSeqs.layout ?? 0n)
     const nextConfirmed = layoutStateFromSnapshot(snapshot)
     batch(() => {
-      engine.applyAuthoritative(nextConfirmed, ackedClientSeq, { rev })
+      engine.applyAuthoritative(nextConfirmed, ackedClientSeq)
       pruneCreatedTiles(nextConfirmed, ackedClientSeq)
       reconcilePendingPins(nextConfirmed, { autoRetry: autoRetryPins })
     })
   }
 
   function resetAccountState(): void {
-    lastLayoutRev = null
     tileCreationSeqs.clear()
     inFlightPinRetries.clear()
     setPendingPins([])
@@ -513,27 +515,13 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       log.warn('refusing layout bootstrap for another tenant', { expected: expectedUid, got: msg.layout.userId })
       return
     }
-    const rev = msg.rev > msg.layout.rev
-      ? msg.rev
-      : msg.layout.rev
-    if (lastLayoutRev !== null && rev < lastLayoutRev)
-      return
-    lastLayoutRev = rev
-    const acked = Number(msg.ackedClientSeqs.layout ?? 0n)
-    applyLayoutSnapshot(msg.layout, acked, true, rev)
+    applyLayoutSnapshot(msg.layout, msg.ackedClientSeqs, true)
   }
 
   const applySyncDelta = (msg: UserSyncDelta): void => {
     if (!msg.layout)
       return
-    const rev = msg.rev > msg.layout.rev
-      ? msg.rev
-      : msg.layout.rev
-    if (lastLayoutRev !== null && rev < lastLayoutRev)
-      return
-    lastLayoutRev = rev
-    const acked = Number(msg.ackedClientSeqs.layout ?? 0n)
-    applyLayoutSnapshot(msg.layout, acked, false, rev)
+    applyLayoutSnapshot(msg.layout, msg.ackedClientSeqs, false)
   }
 
   if (typeof window !== 'undefined') {

@@ -1670,20 +1670,19 @@ func TestWatcher_FactPublicationDoesNotQueueOrDrainAgentEvents(t *testing.T) {
 
 	// Recording a fact without an event must neither queue a dummy item nor
 	// drain an unrelated pending event on the same entity.
-	m.EnqueueAgentFact("agent-1", semanticevents.AgentFactInput{})
-	m.BroadcastAgentFact("agent-1", semanticevents.AgentFactInput{})
+	m.RecordAgentFact("agent-1", semanticevents.AgentFactInput{})
 	m.EnqueueAgentEventAndFact("agent-1", nil, semanticevents.AgentFactInput{})
 
-	assert.Equal(t, []string{"agent-1", "agent-1", "agent-1"}, facts)
+	assert.Equal(t, []string{"agent-1", "agent-1"}, facts)
 	m.agentEvents.mu.Lock()
 	_, queued := m.agentEvents.queues["agent-1"]
 	m.agentEvents.mu.Unlock()
 	assert.False(t, queued, "fact-only publications must not create an agentEvents queue entry")
 
 	m.EnqueueAgentEvent("agent-1", testAgentEvent("agent-1"))
-	m.BroadcastAgentFact("agent-1", semanticevents.AgentFactInput{})
+	m.RecordAgentFact("agent-1", semanticevents.AgentFactInput{})
 	assert.Equal(t, int64(0), w.streamCount.Load(),
-		"BroadcastAgentFact must not drain queued WatchEvents frames")
+		"RecordAgentFact must not drain queued WatchEvents frames")
 
 	m.DrainAgentEvents("agent-1")
 	assert.Equal(t, int64(1), w.streamCount.Load())

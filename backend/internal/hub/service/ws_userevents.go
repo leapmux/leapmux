@@ -367,7 +367,9 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if syncCh != nil {
-		conn.startStateSyncPump(h, user, req, syncCh, queue, layoutJournalWake)
+		conn.startSyncLoop(user.ID, syncCh, layoutJournalWake, func(note syncbus.Notification) error {
+			return h.handleSyncNotification(conn, user, req, note, queue)
+		})
 	}
 
 	for {
@@ -493,19 +495,6 @@ func (c *userEventsConn) startSyncLoop(
 	}()
 }
 
-func (c *userEventsConn) startStateSyncPump(
-	h *UserEventsHandler,
-	user *auth.UserInfo,
-	req userEventsRequest,
-	syncCh <-chan syncbus.Notification,
-	queue *subscriberQueue,
-	layoutJournalWake chan<- struct{},
-) {
-	c.startSyncLoop(user.ID, syncCh, layoutJournalWake, func(note syncbus.Notification) error {
-		return h.handleSyncNotification(c, user, req, note, queue)
-	})
-}
-
 func (c *userEventsConn) startLayoutPump(
 	h *UserEventsHandler,
 	user *auth.UserInfo,
@@ -609,13 +598,7 @@ func (h *UserEventsHandler) serveLightweightWebSocket(w http.ResponseWriter, r *
 			if err != nil {
 				return err
 			}
-			rev := note.Rev
-			if rev == 0 {
-				if dbRev, revErr := h.store.UserSync().GetRev(conn.ctx, user.ID); revErr == nil {
-					rev = dbRev
-				}
-			}
-			rev = conn.clampRev(rev)
+			rev := conn.clampRev(h.resolveWorkerOnlyRev(conn.ctx, user.ID, note.Rev))
 			m := newMarshaledUserEvent(&leapmuxv1.WatchUserEvent{
 				Event: &leapmuxv1.WatchUserEvent_Delta{
 					Delta: &leapmuxv1.UserSyncDelta{
@@ -686,29 +669,24 @@ func readWorkspacesDeltaFromTx(ctx context.Context, tx store.Store, user *auth.U
 	}, rows, nil
 }
 
-// ensureDefaultSections backfills any missing built-in default sections outside
-// a SQL transaction. Calling sections.EnsureDefaults inside RunInTransaction
-// aborts PostgreSQL transactions (SQLSTATE 25P02) when a concurrent caller wins
-// idx_workspace_sections_user_default_type and returns store.ErrConflict.
-func (h *UserEventsHandler) ensureDefaultSections(ctx context.Context, userID userid.UserID) error {
-	existing, err := h.store.WorkspaceSections().ListByUserID(ctx, userID)
-	if err != nil {
-		return fmt.Errorf("list sections: %w", err)
+func (h *UserEventsHandler) resolveWorkerOnlyRev(ctx context.Context, userID userid.UserID, noteRev uint64) uint64 {
+	if noteRev != 0 {
+		return noteRev
 	}
-	if _, err := sections.EnsureDefaults(ctx, h.store, userID, existing); err != nil {
-		return fmt.Errorf("ensure default sections: %w", err)
+	if dbRev, err := h.store.UserSync().GetRev(ctx, userID); err == nil {
+		return dbRev
 	}
-	return nil
+	return 0
 }
 
-func readSectionsDeltaFromTx(ctx context.Context, tx store.Store, user *auth.UserInfo, requested map[string]bool) (*leapmuxv1.SectionsDelta, error) {
+func readSectionsDeltaFromTx(ctx context.Context, tx store.Store, user *auth.UserInfo, requested map[string]bool) (*leapmuxv1.SectionsDelta, []store.WorkspaceSection, error) {
 	userSections, err := tx.WorkspaceSections().ListByUserID(ctx, user.ID)
 	if err != nil {
-		return nil, fmt.Errorf("list sections: %w", err)
+		return nil, nil, fmt.Errorf("list sections: %w", err)
 	}
 	items, err := tx.WorkspaceSectionItems().ListByUser(ctx, user.ID)
 	if err != nil {
-		return nil, fmt.Errorf("list section items: %w", err)
+		return nil, nil, fmt.Errorf("list section items: %w", err)
 	}
 	protoSections := make([]*leapmuxv1.Section, len(userSections))
 	for i, sec := range userSections {
@@ -728,7 +706,7 @@ func readSectionsDeltaFromTx(ctx context.Context, tx store.Store, user *auth.Use
 	return &leapmuxv1.SectionsDelta{
 		Sections: protoSections,
 		Items:    protoItems,
-	}, nil
+	}, userSections, nil
 }
 
 func readUserSettingsDeltaFromTx(ctx context.Context, tx store.Store, user *auth.UserInfo) (*leapmuxv1.UserSettingsDelta, error) {
@@ -787,54 +765,66 @@ func (h *UserEventsHandler) readWorkersDelta(ctx context.Context, user *auth.Use
 }
 
 func (h *UserEventsHandler) buildSyncBootstrap(ctx context.Context, user *auth.UserInfo, presenceID string, req userEventsRequest) (*leapmuxv1.WatchUserEvent, error) {
-	if user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) {
-		if err := h.ensureDefaultSections(ctx, user.ID); err != nil {
+	var bootstrap *leapmuxv1.UserSyncBootstrap
+	for attempt := range 2 {
+		var sectionsNeedingBackfill []store.WorkspaceSection
+		err := h.store.RunInTransaction(ctx, func(tx store.Store) error {
+			sectionsNeedingBackfill = nil
+			rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID)
+			if err != nil {
+				return err
+			}
+			b := &leapmuxv1.UserSyncBootstrap{
+				UserId:             user.ID.String(),
+				SubscriberClientId: presenceID,
+				Rev:                rev,
+				AckedClientSeqs:    acked,
+			}
+			if user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) {
+				wsDelta, allowedWorkspaces, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
+				if err != nil {
+					return err
+				}
+				b.Workspaces = wsDelta
+
+				secDelta, userSections, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested)
+				if err != nil {
+					return err
+				}
+				if attempt == 0 && sections.NeedsDefaults(userSections) {
+					sectionsNeedingBackfill = userSections
+					return nil
+				}
+				b.Sections = secDelta
+
+				layoutSnap, err := layout.BuildSnapshotWithPreloaded(ctx, tx, user.ID, rev, allowedWorkspaces)
+				if err != nil {
+					return err
+				}
+				b.Layout = layoutSnap
+			}
+			if user.Scopes.Allows(leapmuxv1.Scope_SCOPE_ACCOUNT_READ) {
+				settingsDelta, err := readUserSettingsDeltaFromTx(ctx, tx, user)
+				if err != nil {
+					return err
+				}
+				b.UserSettings = settingsDelta
+			}
+			bootstrap = b
+			return nil
+		})
+		if err != nil {
 			return nil, err
 		}
-	}
-	var bootstrap *leapmuxv1.UserSyncBootstrap
-	err := h.store.RunInTransaction(ctx, func(tx store.Store) error {
-		rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID)
-		if err != nil {
-			return err
+		if sectionsNeedingBackfill == nil {
+			break
 		}
-		b := &leapmuxv1.UserSyncBootstrap{
-			UserId:             user.ID.String(),
-			SubscriberClientId: presenceID,
-			Rev:                rev,
-			AckedClientSeqs:    acked,
+		// Backfill missing or drifted default sections outside RunInTransaction
+		// so a concurrent duplicate insert (store.ErrConflict) never aborts a
+		// PostgreSQL transaction (SQLSTATE 25P02), then re-read once.
+		if _, err := sections.EnsureDefaults(ctx, h.store, user.ID, sectionsNeedingBackfill); err != nil {
+			return nil, fmt.Errorf("ensure default sections: %w", err)
 		}
-		if user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) {
-			wsDelta, allowedWorkspaces, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
-			if err != nil {
-				return err
-			}
-			b.Workspaces = wsDelta
-
-			secDelta, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested)
-			if err != nil {
-				return err
-			}
-			b.Sections = secDelta
-
-			layoutSnap, err := layout.BuildSnapshotWithPreloaded(ctx, tx, user.ID, rev, allowedWorkspaces)
-			if err != nil {
-				return err
-			}
-			b.Layout = layoutSnap
-		}
-		if user.Scopes.Allows(leapmuxv1.Scope_SCOPE_ACCOUNT_READ) {
-			settingsDelta, err := readUserSettingsDeltaFromTx(ctx, tx, user)
-			if err != nil {
-				return err
-			}
-			b.UserSettings = settingsDelta
-		}
-		bootstrap = b
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 	if req.wantWorkers && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ) {
 		workersDelta, err := h.readWorkersDelta(ctx, user)
@@ -898,79 +888,82 @@ func (h *UserEventsHandler) handleSyncNotification(
 		}
 
 		if wantSQLDomains != 0 {
-			if wantSQLDomains&syncbus.DomainSections != 0 {
-				if err := h.ensureDefaultSections(ctx, user.ID); err != nil {
-					return err
-				}
-			}
-			err := h.store.RunInTransaction(ctx, func(tx store.Store) error {
-				rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID)
-				if err != nil {
-					return err
-				}
-				deltaRev := max(rev, note.Rev, conn.lastSentRev)
-				delta = leapmuxv1.UserSyncDelta{
-					Rev:             deltaRev,
-					AckedClientSeqs: acked,
-				}
-				populated = false
+			for attempt := range 2 {
+				var sectionsNeedingBackfill []store.WorkspaceSection
+				err := h.store.RunInTransaction(ctx, func(tx store.Store) error {
+					sectionsNeedingBackfill = nil
+					rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID)
+					if err != nil {
+						return err
+					}
+					deltaRev := max(rev, note.Rev, conn.lastSentRev)
+					delta = leapmuxv1.UserSyncDelta{
+						Rev:             deltaRev,
+						AckedClientSeqs: acked,
+					}
+					populated = false
 
-				var allowedWorkspaces []store.Workspace
-				haveWorkspaces := false
-				if wantSQLDomains&syncbus.DomainWorkspaces != 0 {
-					wsDelta, rows, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
-					if err != nil {
-						return err
-					}
-					delta.Workspaces = wsDelta
-					allowedWorkspaces = rows
-					haveWorkspaces = true
-					populated = true
-				}
-				if wantSQLDomains&syncbus.DomainSections != 0 {
-					secDelta, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested)
-					if err != nil {
-						return err
-					}
-					delta.Sections = secDelta
-					populated = true
-				}
-				if wantSQLDomains&syncbus.DomainLayout != 0 {
-					if !haveWorkspaces {
-						_, rows, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
+					var allowedWorkspaces []store.Workspace
+					haveWorkspaces := false
+					if wantSQLDomains&syncbus.DomainWorkspaces != 0 {
+						wsDelta, rows, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
 						if err != nil {
 							return err
 						}
+						delta.Workspaces = wsDelta
 						allowedWorkspaces = rows
+						haveWorkspaces = true
+						populated = true
 					}
-					layoutSnap, err := layout.BuildSnapshotWithPreloaded(ctx, tx, user.ID, deltaRev, allowedWorkspaces)
-					if err != nil {
-						return err
+					if wantSQLDomains&syncbus.DomainSections != 0 {
+						secDelta, userSections, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested)
+						if err != nil {
+							return err
+						}
+						if attempt == 0 && sections.NeedsDefaults(userSections) {
+							sectionsNeedingBackfill = userSections
+							return nil
+						}
+						delta.Sections = secDelta
+						populated = true
 					}
-					delta.Layout = layoutSnap
-					populated = true
+					if wantSQLDomains&syncbus.DomainLayout != 0 {
+						if !haveWorkspaces {
+							_, rows, err := readWorkspacesDeltaFromTx(ctx, tx, user, req.requested)
+							if err != nil {
+								return err
+							}
+							allowedWorkspaces = rows
+						}
+						layoutSnap, err := layout.BuildSnapshotWithPreloaded(ctx, tx, user.ID, deltaRev, allowedWorkspaces)
+						if err != nil {
+							return err
+						}
+						delta.Layout = layoutSnap
+						populated = true
+					}
+					if wantSQLDomains&syncbus.DomainUserSettings != 0 {
+						settingsDelta, err := readUserSettingsDeltaFromTx(ctx, tx, user)
+						if err != nil {
+							return err
+						}
+						delta.UserSettings = settingsDelta
+						populated = true
+					}
+					return nil
+				})
+				if err != nil {
+					return err
 				}
-				if wantSQLDomains&syncbus.DomainUserSettings != 0 {
-					settingsDelta, err := readUserSettingsDeltaFromTx(ctx, tx, user)
-					if err != nil {
-						return err
-					}
-					delta.UserSettings = settingsDelta
-					populated = true
+				if sectionsNeedingBackfill == nil {
+					break
 				}
-				return nil
-			})
-			if err != nil {
-				return err
+				if _, err := sections.EnsureDefaults(ctx, h.store, user.ID, sectionsNeedingBackfill); err != nil {
+					return fmt.Errorf("ensure default sections: %w", err)
+				}
 			}
 		} else if wantWorkers {
-			rev := note.Rev
-			if rev == 0 {
-				if dbRev, err := h.store.UserSync().GetRev(ctx, user.ID); err == nil {
-					rev = dbRev
-				}
-			}
-			delta.Rev = rev
+			delta.Rev = h.resolveWorkerOnlyRev(ctx, user.ID, note.Rev)
 		}
 
 		if wantWorkers {
@@ -984,9 +977,6 @@ func (h *UserEventsHandler) handleSyncNotification(
 
 		if populated {
 			delta.Rev = conn.clampRev(delta.Rev)
-			if delta.Layout != nil && delta.Layout.Rev < delta.Rev {
-				delta.Layout.Rev = delta.Rev
-			}
 			if err := h.enqueueUserEvent(conn, user, queue, &leapmuxv1.WatchUserEvent{
 				Event: &leapmuxv1.WatchUserEvent_Delta{
 					Delta: &delta,

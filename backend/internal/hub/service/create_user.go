@@ -126,12 +126,9 @@ func createUserInTx(ctx context.Context, st store.Store, opt createUserTxParams)
 	var code string
 	err := st.RunInTransaction(ctx, func(tx store.Store) error {
 		if opt.requireEmpty {
-			if err := tx.Users().LockInitialSetup(ctx); err != nil {
-				return fmt.Errorf("lock initial setup: %w", err)
-			}
-			present, err := tx.Users().HasAny(ctx)
+			present, err := tx.Users().LockInitialSetup(ctx)
 			if err != nil {
-				return fmt.Errorf("check existing users: %w", err)
+				return fmt.Errorf("lock initial setup: %w", err)
 			}
 			if present {
 				return errSetupAlreadyComplete
@@ -541,8 +538,9 @@ func mintPendingEmailVerification(ctx context.Context, st store.Store, userID, e
 // rollback of a mint the caller may want to keep.
 func deliverPendingEmailVerification(ctx context.Context, st store.Store, sender mail.Sender, renderer mail.Renderer, d pendingEmailDelivery) (bool, *time.Time) {
 	if err := sender.Send(ctx, renderer.VerificationEmail(d.email, d.code, pendingEmailExpiry)); err != nil {
-		blockedUntil := failedSendUnblockedAt(d.now(), d.failureCooldown)
-		if clearErr := clearUndeliveredVerificationCode(ctx, st, d.userID, blockedUntil); clearErr != nil {
+		now := d.now()
+		blockedUntil := failedSendUnblockedAt(now, d.failureCooldown)
+		if clearErr := clearUndeliveredVerificationCode(ctx, st, d.userID, blockedUntil, now); clearErr != nil {
 			slog.WarnContext(ctx, "clear undelivered verification code after failed send",
 				"user_id", d.userID, "err", clearErr)
 		}
@@ -576,11 +574,12 @@ var ErrVerificationCooldown = errors.New("the hub sent mail recently or a send j
 // sign-up, whose users.email column is empty, with nothing to re-send to.
 //
 // The address is still subject to retention: ClearStalePendingEmails has a
-// second branch that reaps a codeless row on updated_at, because the expiry
-// compare cannot see one.
-func clearUndeliveredVerificationCode(ctx context.Context, st store.Store, userID string, blockedUntil time.Time) error {
+// second branch that reaps a codeless row on pending_email_updated_at, because
+// the expiry compare cannot see one.
+func clearUndeliveredVerificationCode(ctx context.Context, st store.Store, userID string, blockedUntil, now time.Time) error {
 	return st.Users().ClearPendingEmailCode(ctx, store.ClearPendingEmailCodeParams{
 		ID:          userID,
 		UnblockedAt: blockedUntil,
+		Now:         now,
 	})
 }

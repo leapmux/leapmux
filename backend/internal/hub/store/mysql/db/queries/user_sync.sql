@@ -39,4 +39,5 @@ ORDER BY client_id ASC;
 -- name: PruneClientAcksBefore :execresult
 DELETE FROM user_client_acks
 WHERE updated_at < sqlc.arg(before)
+ORDER BY updated_at ASC, user_id ASC, client_id ASC
 LIMIT 1000;

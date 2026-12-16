@@ -262,7 +262,7 @@ func TestAdminUserService_CommitRefusesMovedBearerAuthority(t *testing.T) {
 				require.NoError(t, err)
 				require.EqualValues(t, 1, revoked)
 			case "app elevation disabled":
-				changed, err := env.st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+				changed, _, err := env.st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 					ClientID:         issued.GetClientId(),
 					ElevationAllowed: false,
 					CallerUserID:     userid.MustNew(env.adminID),

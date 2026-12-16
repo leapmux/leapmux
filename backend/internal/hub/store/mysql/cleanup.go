@@ -19,6 +19,10 @@ func (s *cleanupStore) HardDeleteExpiredSessions(ctx context.Context, now time.T
 	return s.conn.rowsAffected(s.conn.q.DeleteExpiredUserSessions(ctx, sqltime.NewMySQLTime(now)))
 }
 
+func (s *cleanupStore) ExpirePinReservations(ctx context.Context, cutoffMS int64) (int64, error) {
+	return s.conn.rowsAffected(s.conn.q.ExpirePinReservations(ctx, cutoffMS))
+}
+
 func (s *cleanupStore) HardDeleteWorkspacesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	return s.conn.rowsAffected(s.conn.q.HardDeleteWorkspacesBefore(ctx, sqltime.MySQLNullTimeOf(cutoff)))
 }
@@ -33,8 +37,7 @@ func (s *cleanupStore) HardDeleteExpiredRegistrationKeysBefore(ctx context.Conte
 
 func (s *cleanupStore) ClearStalePendingEmails(ctx context.Context, cutoff time.Time) (int64, error) {
 	return s.conn.rowsAffected(s.conn.q.ClearStalePendingEmails(ctx, gendb.ClearStalePendingEmailsParams{
-		Cutoff:         sqltime.MySQLNullTimeOf(cutoff),
-		CodelessCutoff: sqltime.NewMySQLTime(cutoff),
+		Cutoff: sqltime.MySQLNullTimeOf(cutoff),
 	}))
 }
 

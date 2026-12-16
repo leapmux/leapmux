@@ -672,9 +672,22 @@ type ClearCompetingPendingEmailsParams struct {
 // failure window a refused send arms (now plus the failure cooldown), so
 // the retry a failed send invites waits out that window instead of landing
 // at request speed. The zero time writes NULL -- no blockade at all.
+// Now stamps pending_email_updated_at on the hub clock so
+// ClearStalePendingEmails measures codeless retention against this clear
+// rather than unrelated writes to users.updated_at. Required; a zero instant
+// is refused with ErrInvalidArgument.
 type ClearPendingEmailCodeParams struct {
 	ID          string
 	UnblockedAt time.Time
+	Now         time.Time
+}
+
+// Validate enforces that ClearPendingEmailCodeParams carries a non-zero Now.
+func (p ClearPendingEmailCodeParams) Validate() error {
+	if p.Now.IsZero() {
+		return ErrInvalidArgument
+	}
+	return nil
 }
 
 // ClearPendingRecoveryParams clears an uncompleted recovery link;
@@ -833,8 +846,8 @@ type CreateSessionParams struct {
 	UserID     userid.UserID
 	ExpiresAt  time.Time
 	// LastActiveAt sets the initial last_active_at on the hub clock so the first
-	// Touch comparison stays on one clock. When zero, Create defaults to
-	// time.Now().UTC().
+	// Touch comparison stays on one clock. Required: Create refuses a zero value
+	// with ErrInvalidArgument so a caller cannot silently fall back to wall time.
 	LastActiveAt time.Time
 	UserAgent    string
 	IPAddress    string
@@ -845,6 +858,15 @@ type CreateSessionParams struct {
 	// the sign-in proved a factor. Both nil means no window.
 	ElevationProvenAt  *time.Time
 	ElevationExpiresAt *time.Time
+}
+
+// Validate enforces the required hub-clock timestamp on session creation so
+// every dialect rejects a zero LastActiveAt before opening a transaction.
+func (p CreateSessionParams) Validate() error {
+	if p.LastActiveAt.IsZero() {
+		return fmt.Errorf("%w: session last_active_at is required", ErrInvalidArgument)
+	}
+	return nil
 }
 
 type TouchSessionParams struct {
@@ -1446,6 +1468,10 @@ type APIToken struct {
 	// Validation re-reads it, so turning it off closes every live window on
 	// the next request rather than at the next write.
 	ClientElevationAllowed bool
+	// ClientPolicyGeneration is the OAuth app's policy_generation observed when
+	// validating this token. Durable scope-narrowing replays compare against it
+	// so post-narrowing reconnects survive watcher replay.
+	ClientPolicyGeneration int64
 	// ClientRevokedAt is the APP's retirement, not this credential's. It is
 	// joined so a hub that died part-way through a disconnect cannot leave a
 	// live credential on a retired app.
@@ -1772,25 +1798,6 @@ type OAuthClientIcon struct {
 	VerifiedAt         *time.Time
 	RegistrationSource leapmuxv1.AppRegistrationSource
 	RevokedAt          *time.Time
-}
-
-// APITokenRef names one credential an app holds. The caller reads these BEFORE
-// a cascade so it can apply each row's lifecycle effects after the transaction
-// commits -- lifecycle effects ACCUMULATE, so they must not run inside a
-// transaction the store may retry.
-type APITokenRef struct {
-	ID     string
-	UserID string
-	// GrantedScopes is what this credential was consented, as the canonical
-	// RFC 6749 section 3.3 string.
-	//
-	// It is here for the caller that NARROWS the app's registered ceiling
-	// rather than retiring the app: only the credentials that actually held
-	// the removed permission need their channels torn down, and closing every
-	// one of a hub-wide app's channels would be an outage for accounts whose
-	// grant never reached it. A caller that revokes the row outright ignores
-	// this field.
-	GrantedScopes string
 }
 
 // CredentialRefKind is a defined type over leapmuxv1.CredentialRefKind: which

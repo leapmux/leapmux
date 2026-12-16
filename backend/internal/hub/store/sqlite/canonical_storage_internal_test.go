@@ -236,8 +236,9 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, consumedSalt)
 
-	// users.pending_email_expires_at and pending_email_unblocked_at are
-	// Go-bound by SetPendingEmail.
+	// users.pending_email_expires_at, pending_email_unblocked_at, and
+	// pending_email_updated_at are Go-bound by SetPendingEmail and
+	// ClearPendingEmailCode.
 	minted, err := st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
 		ID:                      user.ID,
 		PendingEmail:            "canon-pending@example.com",
@@ -248,6 +249,23 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, minted)
+
+	codelessUser := storetest.SeedUser(t, st, "canon-codeless-user")
+	minted, err = st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
+		ID:                      codelessUser.ID,
+		PendingEmail:            "canon-codeless@example.com",
+		PendingEmailToken:       "canon-token-2",
+		PendingEmailExpiresAt:   ptr(future),
+		PendingEmailUnblockedAt: now.Add(time.Minute),
+		Now:                     now,
+	})
+	require.NoError(t, err)
+	require.True(t, minted)
+	require.NoError(t, st.Users().ClearPendingEmailCode(ctx, store.ClearPendingEmailCodeParams{
+		ID:          codelessUser.ID,
+		UnblockedAt: now.Add(10 * time.Second),
+		Now:         now,
+	}))
 
 	minted, err = st.Users().SetPendingRecovery(ctx, store.SetPendingRecoveryParams{
 		ID:                         user.ID,

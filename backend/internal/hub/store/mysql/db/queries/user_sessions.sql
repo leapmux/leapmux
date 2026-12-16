@@ -137,7 +137,7 @@ SET s.auth_generation = u.auth_generation
 WHERE s.id = sqlc.arg(session_id) AND s.user_id = sqlc.arg(user_id);
 
 -- name: DeleteExpiredUserSessions :execresult
-DELETE FROM user_sessions WHERE expires_at < sqlc.arg(now) LIMIT 1000;
+DELETE FROM user_sessions WHERE expires_at < sqlc.arg(now) ORDER BY expires_at ASC, last_active_at ASC, id ASC LIMIT 1000;
 
 -- name: DeleteUserSessionsByUser :exec
 DELETE FROM user_sessions WHERE user_id = ?;

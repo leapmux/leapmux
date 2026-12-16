@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
-	gendb "github.com/leapmux/leapmux/internal/hub/store/postgres/generated/db"
 	"github.com/leapmux/leapmux/internal/util/sqltime/pgtime"
 )
 
@@ -17,6 +16,11 @@ var _ store.CleanupStore = (*cleanupStore)(nil)
 
 func (s *cleanupStore) HardDeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
 	return rowsAffected(s.conn.q.DeleteExpiredUserSessions(ctx, pgtime.New(now)))
+}
+
+func (s *cleanupStore) ExpirePinReservations(ctx context.Context, cutoffMS int64) (int64, error) {
+	n, err := s.conn.q.ExpirePinReservations(ctx, cutoffMS)
+	return n, mapErr(err)
 }
 
 func (s *cleanupStore) HardDeleteWorkspacesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
@@ -32,10 +36,7 @@ func (s *cleanupStore) HardDeleteExpiredRegistrationKeysBefore(ctx context.Conte
 }
 
 func (s *cleanupStore) ClearStalePendingEmails(ctx context.Context, cutoff time.Time) (int64, error) {
-	return rowsAffected(s.conn.q.ClearStalePendingEmails(ctx, gendb.ClearStalePendingEmailsParams{
-		Cutoff:         pgtime.NullOf(cutoff),
-		CodelessCutoff: pgtime.New(cutoff),
-	}))
+	return rowsAffected(s.conn.q.ClearStalePendingEmails(ctx, pgtime.NullOf(cutoff)))
 }
 
 func (s *cleanupStore) HardDeleteUsersBefore(ctx context.Context, cutoff time.Time) (int64, error) {

@@ -170,6 +170,7 @@ func TestCreateSessionAt_FullWindowUsesTheSuppliedInstant(t *testing.T) {
 	assert.Equal(t, now, *row.ElevationProvenAt)
 	assert.Equal(t, now.Add(auth.ElevationWindow), *row.ElevationExpiresAt)
 	assert.Equal(t, now.Add(auth.ElevationWindow), created.Elevation.ExpiresAt)
+	assert.Equal(t, now, row.LastActiveAt)
 }
 
 // TestCreateSession_SignInProvedNoFactorStampsNoWindow pins the other side:

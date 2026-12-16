@@ -209,11 +209,20 @@ func TestOrphanRowIsIgnored(t *testing.T) {
 	assert.Nil(t, snap.ValueOf(NewKey[bool]("removed.setting.key")), "an unknown key's row is inert")
 }
 
-func TestSetIfAbsentIsOneWinner(t *testing.T) {
+func TestEnsurePartialIsOneWinner(t *testing.T) {
+	t.Parallel()
 	m, k := newTestManager(t)
 	ctx := context.Background()
-	require.NoError(t, k.SetIfAbsent(ctx, m, testValue{Host: "first", Port: 25}))
-	require.NoError(t, k.SetIfAbsent(ctx, m, testValue{Host: "second", Port: 26}))
+	wrote, err := k.EnsurePartial(ctx, m, json.RawMessage(`{"host":"first","port":25}`), func(cur testValue) bool {
+		return cur.Host == ""
+	})
+	require.NoError(t, err)
+	assert.True(t, wrote)
+	wrote, err = k.EnsurePartial(ctx, m, json.RawMessage(`{"host":"second","port":26}`), func(cur testValue) bool {
+		return cur.Host == ""
+	})
+	require.NoError(t, err)
+	assert.False(t, wrote)
 	assert.Equal(t, "first", k.Of(m.Snapshot(ctx)).Host, "the second provisioning attempt is discarded")
 }
 
@@ -925,9 +934,9 @@ func TestUpdateManyRefusesAnUnregisteredKey(t *testing.T) {
 // in an empty document, so the secret half must answer the empty-document
 // message rather than the secret-field one.
 //
-// SetValue and SetIfAbsent are deliberately absent. They take a COMPLETE
-// value, so they carry no partial document that can be empty; their
-// analogous refusal is the empty-ROW one that rowParams owns.
+// SetValue is deliberately absent. It takes a COMPLETE value, so it carries
+// no partial document that can be empty; its analogous refusal is the
+// empty-ROW one that rowParams owns.
 func TestEveryWriteVerbRefusesAnInertPartialDocument(t *testing.T) {
 	m, k, st := newTestManagerWithStore(t)
 	ctx := context.Background()
@@ -1092,7 +1101,7 @@ func TestUpdateMergesOntoTheDegradedBaseWhenTheStoredRowIsInvalid(t *testing.T) 
 // sort order, which is what makes the canonical upsert order observable.
 //
 // The typed handles, rather than plain Descriptors, are what let the verb
-// table below reach Set and SetIfAbsent: both take the key's own value type.
+// table below reach Set and EnsurePartial: both take the key's own value type.
 func lockOrderKeys() (*Key[int64], *Key[int64]) {
 	a := NewKey[int64]("test.aaa").WithDefault(int64(1)).
 		WithUI(UIMeta{Category: "general", Title: "A", Fields: []Field{{Kind: FieldInt}}})
@@ -1147,8 +1156,8 @@ func TestUpdateManyTakesTheTableLockFirstThenWritesInKeyOrder(t *testing.T) {
 // TestEveryWriteVerbTakesTheTableLockFirst pins the lock order over the
 // WHOLE write surface, not only the two partial-document verbs.
 //
-// FIVE verbs reach writeInTransaction: Update and UpdateMany merge partial
-// documents, SetValue and SetIfAbsent carry a complete value, and ResetMany
+// FIVE verbs reach writeInTransaction: Update, UpdateMany, and EnsurePartial
+// merge partial documents, SetValue carries a complete value, and ResetMany
 // deletes. They share one transaction body, so a per-key row lock re-added
 // to any one of them forms the identical cycle against every other one --
 // two writers, one holding test.bbb and scanning toward test.aaa while the
@@ -1179,8 +1188,9 @@ func TestEveryWriteVerbTakesTheTableLockFirst(t *testing.T) {
 		{"SetValue", false, func(m *Manager, _, b *Key[int64]) error {
 			return b.Set(ctx, m, 2)
 		}, []string{"lock-all", "upsert:test.bbb", "get-all"}},
-		{"SetIfAbsent", false, func(m *Manager, _, b *Key[int64]) error {
-			return b.SetIfAbsent(ctx, m, 2)
+		{"EnsurePartial", false, func(m *Manager, _, b *Key[int64]) error {
+			_, err := b.EnsurePartial(ctx, m, json.RawMessage(`2`), func(cur int64) bool { return cur != 2 })
+			return err
 		}, []string{"lock-all", "insert-if-absent:test.bbb", "get-all"}},
 		// ResetMany deletes in the CALLER's order, not in key order, and
 		// that is safe for the reason the upserts are not: every row it
@@ -1915,8 +1925,7 @@ func TestResetManyOfAKeyWithNoRowIsASilentNoOp(t *testing.T) {
 // table and the snapshot agree: a key this manager never registered reaches
 // no row, through ANY verb.
 //
-// SetValue and SetIfAbsent used to run no such check while the
-// partial-document verbs did, and the asymmetry was not survivable. The row
+// SetValue used to run no such check while the partial-document verbs did, and the asymmetry was not survivable. The row
 // landed in hub_settings and every snapshot then dropped it, because
 // buildSnapshotWith walks the REGISTERED names -- so the value was invisible
 // to every reader AND to every cross-key rule, it survived a restart, it
@@ -1944,11 +1953,14 @@ func TestEveryWriteVerbRefusesAnUnregisteredKey(t *testing.T) {
 	before := m.currentEpoch()
 
 	for name, write := range map[string]func() error{
-		"Update":      func() error { return m.Update(ctx, stranger, json.RawMessage(`2`)) },
-		"UpdateMany":  func() error { return m.UpdateMany(ctx, []KeyWrite{{Desc: stranger, Public: json.RawMessage(`2`)}}) },
-		"ResetMany":   func() error { return m.ResetMany(ctx, []Descriptor{stranger}) },
-		"SetValue":    func() error { return m.SetValue(ctx, stranger, int64(2)) },
-		"SetIfAbsent": func() error { return m.SetIfAbsent(ctx, stranger, int64(2)) },
+		"Update":     func() error { return m.Update(ctx, stranger, json.RawMessage(`2`)) },
+		"UpdateMany": func() error { return m.UpdateMany(ctx, []KeyWrite{{Desc: stranger, Public: json.RawMessage(`2`)}}) },
+		"ResetMany":  func() error { return m.ResetMany(ctx, []Descriptor{stranger}) },
+		"SetValue":   func() error { return m.SetValue(ctx, stranger, int64(2)) },
+		"EnsurePartial": func() error {
+			_, err := m.ensurePartial(ctx, stranger, json.RawMessage(`2`), func(any) bool { return true })
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := write()
@@ -1966,25 +1978,33 @@ func TestEveryWriteVerbRefusesAnUnregisteredKey(t *testing.T) {
 	assert.Zero(t, crossRuns, "the cross-key rules never see a key that is not registered")
 
 	// The typed wrappers reach the same refusal: a caller holding a Key
-	// handle cannot route around the check by using Key.Set.
+	// handle cannot route around the check by using Key.Set or Key.EnsurePartial.
 	require.ErrorContains(t, stranger.Set(ctx, m, 2), "is not registered")
-	require.ErrorContains(t, stranger.SetIfAbsent(ctx, m, 2), "is not registered")
+	_, err := stranger.EnsurePartial(ctx, m, json.RawMessage(`2`), func(int64) bool { return true })
+	require.ErrorContains(t, err, "is not registered")
 
-	// A REGISTERED key still writes through both complete-value verbs, so
+	// A REGISTERED key still writes through SetValue and EnsurePartial, so
 	// the check refuses the stranger rather than the verb.
 	require.NoError(t, m.SetValue(ctx, a, int64(7)))
 	assert.Equal(t, int64(7), a.Of(m.Snapshot(ctx)))
-	require.NoError(t, m.SetIfAbsent(ctx, b, int64(9)))
+	wrote, err := b.EnsurePartial(ctx, m, json.RawMessage(`9`), func(int64) bool { return true })
+	require.NoError(t, err)
+	assert.True(t, wrote)
 	assert.Equal(t, int64(9), b.Of(m.Snapshot(ctx)))
 }
 
-// TestSetIfAbsentSharesPrepareRowsWithOtherWrites pins that SetIfAbsent
+// TestEnsurePartialSharesPrepareRowsWithOtherWrites pins that EnsurePartial
 // goes through the same prepareRows path as Update (validation, registry
 // check). Email verification no longer has a cross-key rule -- it follows SMTP.
-func TestSetIfAbsentSharesPrepareRowsWithOtherWrites(t *testing.T) {
+func TestEnsurePartialSharesPrepareRowsWithOtherWrites(t *testing.T) {
+	t.Parallel()
 	m, k := newTestManager(t)
 	ctx := context.Background()
-	require.NoError(t, k.SetIfAbsent(ctx, m, testValue{Port: 2525}))
+	wrote, err := k.EnsurePartial(ctx, m, json.RawMessage(`{"port":2525}`), func(int64v testValue) bool {
+		return int64v.Port != 2525
+	})
+	require.NoError(t, err)
+	assert.True(t, wrote)
 	assert.Equal(t, 2525, k.Of(m.Snapshot(ctx)).Port)
 }
 
@@ -1994,7 +2014,7 @@ func TestSetIfAbsentSharesPrepareRowsWithOtherWrites(t *testing.T) {
 //
 // The email-verification cross rule was deleted with its key, and the tests
 // that pinned this went with it -- leaving the machinery live
-// (prepareRows -> crossValidate for Update/UpdateMany/SetValue/SetIfAbsent,
+// (prepareRows -> crossValidate for Update/UpdateMany/SetValue/EnsurePartial,
 // ResetMany for Reset/ResetMany) with the only remaining coverage asserting
 // the rules run ZERO times. A regression that dropped crossValidate from a
 // single-key verb, or that lost *InvalidError through Reset's
@@ -2022,7 +2042,10 @@ func TestEveryWriteVerbRunsTheCrossKeyRules(t *testing.T) {
 			return m.UpdateMany(ctx, []KeyWrite{{Desc: b, Public: json.RawMessage(`2`)}})
 		}},
 		{"SetValue", func(m *Manager) error { return m.SetValue(ctx, b, int64(2)) }},
-		{"SetIfAbsent", func(m *Manager) error { return m.SetIfAbsent(ctx, b, int64(2)) }},
+		{"EnsurePartial", func(m *Manager) error {
+			_, err := m.ensurePartial(ctx, b, json.RawMessage(`2`), func(any) bool { return true })
+			return err
+		}},
 	} {
 		t.Run(tc.name+" refuses", func(t *testing.T) {
 			st := newSettingsTestStore(t)
@@ -2175,6 +2198,7 @@ func TestHubAuthorityBelongsToTheDatabase(t *testing.T) {
 }
 
 func TestEnsurePartialAtomicProvisioning(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newSettingsTestStore(t)
 	k := testKey()
@@ -2184,15 +2208,15 @@ func TestEnsurePartialAtomicProvisioning(t *testing.T) {
 	require.NoError(t, mB.Load(ctx))
 
 	// Argument refusals.
-	_, err := mA.EnsurePartial(ctx, NewKey[testValue]("unregistered"), testValue{}, json.RawMessage(`{"pass":"x"}`), func(any) bool { return true })
+	_, err := mA.ensurePartial(ctx, NewKey[testValue]("unregistered"), json.RawMessage(`{"pass":"x"}`), func(any) bool { return true })
 	require.ErrorContains(t, err, "is not registered")
-	_, err = k.EnsurePartial(ctx, mA, testValue{}, json.RawMessage(`{}`), func(testValue) bool { return true })
+	_, err = k.EnsurePartial(ctx, mA, json.RawMessage(`{}`), func(testValue) bool { return true })
 	require.Error(t, err)
-	_, err = k.EnsurePartial(ctx, mA, testValue{}, json.RawMessage(`{"pass":"x"}`), nil)
+	_, err = k.EnsurePartial(ctx, mA, json.RawMessage(`{"pass":"x"}`), nil)
 	require.ErrorContains(t, err, "shouldUpdate predicate is required")
 
-	// 1. Absent row: inserts defaultVal.
-	wrote, err := k.EnsurePartial(ctx, mA, testValue{Host: "a.example", Port: 2525, Pass: "secret-a"}, json.RawMessage(`{"pass":"secret-a"}`), func(cur testValue) bool {
+	// 1. Absent row: merges updatePartial onto the key's code default and inserts.
+	wrote, err := k.EnsurePartial(ctx, mA, json.RawMessage(`{"host":"a.example","port":2525,"pass":"secret-a"}`), func(cur testValue) bool {
 		return cur.Pass == ""
 	})
 	require.NoError(t, err)
@@ -2202,7 +2226,7 @@ func TestEnsurePartialAtomicProvisioning(t *testing.T) {
 	// 2. Peer manager with stale cache: predicate sees secret-a under lock, does NOT overwrite,
 	// AND refreshes its own cached snapshot to secret-a.
 	assert.Equal(t, "", k.Of(mB.Snapshot(ctx)).Pass, "mB starts with stale empty snapshot")
-	wrote, err = k.EnsurePartial(ctx, mB, testValue{Host: "b.example", Port: 2526, Pass: "secret-b"}, json.RawMessage(`{"pass":"secret-b"}`), func(cur testValue) bool {
+	wrote, err = k.EnsurePartial(ctx, mB, json.RawMessage(`{"host":"b.example","port":2526,"pass":"secret-b"}`), func(cur testValue) bool {
 		return cur.Pass == ""
 	})
 	require.NoError(t, err)
@@ -2215,13 +2239,13 @@ func TestEnsurePartialAtomicProvisioning(t *testing.T) {
 	require.NoError(t, mA.Update(ctx, k, json.RawMessage(`{"host":"tuned.example","port":465}`)))
 	require.NoError(t, mB.Load(ctx))
 
-	wrote, err = k.EnsurePartial(ctx, mA, testValue{Host: "default.example", Port: 587, Pass: "secret-1"}, json.RawMessage(`{"pass":"secret-1"}`), func(cur testValue) bool {
+	wrote, err = k.EnsurePartial(ctx, mA, json.RawMessage(`{"pass":"secret-1"}`), func(cur testValue) bool {
 		return cur.Pass == ""
 	})
 	require.NoError(t, err)
 	assert.True(t, wrote)
 
-	wrote, err = k.EnsurePartial(ctx, mB, testValue{Host: "default.example", Port: 587, Pass: "secret-2"}, json.RawMessage(`{"pass":"secret-2"}`), func(cur testValue) bool {
+	wrote, err = k.EnsurePartial(ctx, mB, json.RawMessage(`{"pass":"secret-2"}`), func(cur testValue) bool {
 		return cur.Pass == ""
 	})
 	require.NoError(t, err)

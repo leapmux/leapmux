@@ -246,11 +246,6 @@ func tidbVariableIsOn(value string) bool {
 	return false
 }
 
-func normalizeMySQLDSN(dsn string) (string, error) {
-	formatted, _, err := parseNormalizedMySQLDSN(dsn)
-	return formatted, err
-}
-
 func parseNormalizedMySQLDSN(dsn string) (string, string, error) {
 	cfg, err := mysqldriver.ParseDSN(dsn)
 	if err != nil {
@@ -338,6 +333,10 @@ func (s *mysqlStore) Migrator() store.Migrator {
 }
 
 func (s *mysqlStore) Ping(ctx context.Context) error {
+	if s.conn.inTx() {
+		var one int
+		return s.conn.queryError(s.conn.exec.QueryRowContext(ctx, "SELECT 1").Scan(&one))
+	}
 	return s.conn.queryError(s.conn.shared.db.PingContext(ctx))
 }
 

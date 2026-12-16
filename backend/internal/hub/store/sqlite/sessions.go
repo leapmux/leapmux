@@ -67,6 +67,9 @@ func (c *sqliteConn) fromDBActiveSessionRow(r gendb.ListAllActiveSessionsRow) (s
 }
 
 func (s *sessionStore) Create(ctx context.Context, p store.CreateSessionParams) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
 	userAgent, err := s.conn.ks.SealString(p.UserAgent, sqlutil.UserSessionUserAgentAAD(p.ID))
 	if err != nil {
 		return err
@@ -75,17 +78,13 @@ func (s *sessionStore) Create(ctx context.Context, p store.CreateSessionParams) 
 	if err != nil {
 		return err
 	}
-	lastActiveAt := p.LastActiveAt
-	if lastActiveAt.IsZero() {
-		lastActiveAt = time.Now().UTC()
-	}
 	return (&sqliteStore{conn: s.conn}).RunInUserAuthTransaction(ctx, p.UserID, func(tx store.Store) error {
 		conn := tx.(*sqliteStore).conn
 		return conn.queryError(conn.q.CreateUserSession(ctx, gendb.CreateUserSessionParams{
 			SecretHash:         p.SecretHash,
 			ID:                 p.ID,
 			UserID:             p.UserID.String(),
-			LastActiveAt:       sqltime.NewSQLiteTime(lastActiveAt),
+			LastActiveAt:       sqltime.NewSQLiteTime(p.LastActiveAt),
 			ExpiresAt:          sqltime.NewSQLiteTime(p.ExpiresAt),
 			UserAgent:          userAgent,
 			IpAddress:          ipAddress,

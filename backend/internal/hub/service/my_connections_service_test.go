@@ -20,11 +20,14 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/hub/keystore"
 	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
+	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -653,9 +656,9 @@ func TestDisconnectApp_ConcurrentWithDeviceTokenMintLeavesNoLiveToken(t *testing
 			wg.Wait()
 
 			require.NoError(t, disconnectErr)
-			live, err := st.OAuthClients().ListUserTokenRefs(ctx, oauthapp.ControlCLIClientID, uid)
+			liveCount, err := st.OAuthClients().CountLiveTokens(ctx, oauthapp.ControlCLIClientID)
 			require.NoError(t, err)
-			assert.Empty(t, live, "no live api_tokens row may survive DisconnectApp")
+			assert.Zero(t, liveCount, "no live api_tokens row may survive DisconnectApp")
 			if tokenStatus == http.StatusOK {
 				require.NotEmpty(t, mintedID)
 				row, err := st.APITokens().GetByID(ctx, mintedID)
@@ -780,4 +783,67 @@ func TestDisconnectApp_AbortsDeviceInvalidationWhenTransactionFails(t *testing.T
 	res, reserved := env.deviceAuths.ReserveConsume(hash, now)
 	require.True(t, reserved, "AbortInvalidate must unblock ReserveConsume after a failed DisconnectApp")
 	env.deviceAuths.ReleaseConsume(res)
+}
+
+func TestDisconnectApp_SucceedsWhenTokenHasUnreadableGrantedScopes(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	primaryKS, err := keystore.NewRandom()
+	require.NoError(t, err)
+	otherKS, err := keystore.NewRandom()
+	require.NoError(t, err)
+
+	st, err := sqlite.OpenTestableWithKeystore(":memory:", primaryKS)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	require.NoError(t, st.Migrator().Migrate(ctx))
+
+	user := storetest.SeedUser(t, st, "disconnect-corrupt-user")
+	uid := userid.MustNew(user.ID)
+
+	goodTokenID := id.Generate()
+	require.NoError(t, st.APITokens().Create(ctx, store.CreateAPITokenParams{
+		Issuance:         store.APITokenIssuanceAuthorizationCode,
+		ID:               goodTokenID,
+		UserID:           uid,
+		ClientID:         oauthapp.ControlCLIClientID,
+		InstallationName: "good-cli",
+		GrantedScopes:    "workspace:read",
+		SecretHash:       []byte("hash-good"),
+	}))
+
+	unreadableTokenID := id.Generate()
+	require.NoError(t, st.TestHelper().WithKeystore(otherKS).APITokens().Create(ctx, store.CreateAPITokenParams{
+		Issuance:         store.APITokenIssuanceAuthorizationCode,
+		ID:               unreadableTokenID,
+		UserID:           uid,
+		ClientID:         oauthapp.ControlCLIClientID,
+		InstallationName: "corrupt-cli",
+		GrantedScopes:    "workspace:read",
+		SecretHash:       []byte("hash-bad"),
+	}))
+
+	closer := &recordingCredentialCloser{}
+	userSvc := service.NewUserService(service.UserServiceDeps{
+		Store:                st,
+		Config:               testConfig(),
+		Settings:             servicetest.NewSettingsManager(t, st),
+		Lifecycle:            auth.NewCredentialLifecycleEffects(nil, closer, nil),
+		Mail:                 mail.NewStubSender(),
+		Renderer:             mail.Renderer{},
+		DeviceAuthorizations: service.NewMemoryDeviceAuthorizationStore(),
+	})
+
+	resp, err := userSvc.DisconnectApp(auth.WithUser(ctx, &auth.UserInfo{ID: uid, Username: user.Username}), &leapmuxv1.DisconnectAppRequest{
+		ClientId: oauthapp.ControlCLIClientID,
+	})
+	require.NoError(t, err, "one undecryptable granted_scopes ciphertext must not block DisconnectApp")
+	assert.EqualValues(t, 2, resp.GetRevokedCredentialCount())
+
+	closedIDs := make([]string, 0, 2)
+	for _, ref := range closer.closedBearers() {
+		closedIDs = append(closedIDs, ref.TokenID())
+	}
+	assert.ElementsMatch(t, []string{goodTokenID, unreadableTokenID}, closedIDs)
 }

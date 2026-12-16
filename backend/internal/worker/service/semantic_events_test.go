@@ -304,7 +304,7 @@ func TestSemanticJournalRetainsAnAdmittedHandlerPublicationDuringShutdown(t *tes
 
 	// A plain dispatcher handler can finish after the Service drains its
 	// processes. Its control response still has a publication to make.
-	svc.Watchers.BroadcastAgentFact(tab.ID, semanticevents.AgentFactInput{
+	svc.Watchers.RecordAgentFact(tab.ID, semanticevents.AgentFactInput{
 		ControlCancel: &semanticevents.AgentControlCancelFact{
 			RequestID: "answered", ClaimToken: "claim", ResponseState: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
 		},
@@ -338,7 +338,7 @@ func TestClosedAgentTreeWaitsForItsExitAndAdmittedChildPublication(t *testing.T)
 		close(exitEntered)
 		<-exitReleased
 		svc.HandleAgentProcessExit(exit)
-		svc.Watchers.BroadcastAgentFact(rootID, semanticevents.AgentFactInput{TurnEnd: true})
+		svc.Watchers.RecordAgentFact(rootID, semanticevents.AgentFactInput{TurnEnd: true})
 	})
 	provider := agenttest.NewRunningAgent(rootID)
 	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{
@@ -392,7 +392,7 @@ func TestClosedAgentTreeWaitsForItsExitAndAdmittedChildPublication(t *testing.T)
 	require.NoError(t, svc.Agents.WaitForAgentExit(ctx, rootID))
 	// The already-admitted child publisher still owns its result after the
 	// provider completes. Its fact must be in the same retired history.
-	svc.Watchers.BroadcastAgentFact(childID, semanticevents.AgentFactInput{TurnEnd: true})
+	svc.Watchers.RecordAgentFact(childID, semanticevents.AgentFactInput{TurnEnd: true})
 	releaseChild()
 	closing.wait(t, svc)
 	caller := channel.NewCaller(svc.RegisteredBy(), mustScopes("worker:read agent:read"))

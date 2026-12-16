@@ -9,7 +9,6 @@ export interface UserSettingsPushEvent {
   readonly accountKey: string
   readonly values: readonly SettingValue[]
   readonly ackedClientSeq: number
-  readonly rev?: bigint
 }
 
 export interface AccountStateChangedEvent {

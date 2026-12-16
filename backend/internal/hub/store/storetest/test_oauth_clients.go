@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/keystore"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -152,14 +154,14 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		// Restore it on cleanup: TruncateAll preserves built-in rows, so on
 		// the shared-database dialects a flag this subtest leaves flipped
 		// survives into every later subtest.
-		rows, err := st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+		rows, _, err := st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 			ClientID: oauthapp.ControlCLIClientID, ElevationAllowed: false,
 			CallerUserID: adminUID, CallerIsAdmin: true,
 		})
 		require.NoError(t, err)
 		require.Equal(t, int64(1), rows)
 		t.Cleanup(func() {
-			_, restoreErr := st.OAuthClients().SetElevationAllowed(context.Background(),
+			_, _, restoreErr := st.OAuthClients().SetElevationAllowed(context.Background(),
 				store.SetOAuthClientElevationAllowedParams{
 					ClientID: oauthapp.ControlCLIClientID, ElevationAllowed: true,
 					CallerUserID: adminUID, CallerIsAdmin: true,
@@ -342,24 +344,10 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 			tokens[owner] = tokenID
 		}
 
-		// The refs are read BEFORE the cascade, which is what lets the caller
-		// apply each row's lifecycle effects after the commit -- effects
-		// accumulate, and a retried transaction would double-apply them.
-		refs, err := st.OAuthClients().ListTokenRefs(ctx, clientID)
-		require.NoError(t, err)
-		assert.Len(t, refs, 2)
-		// Each ref carries its own GRANT, because a caller that is NARROWING
-		// the app's ceiling rather than retiring it decides per credential
-		// which ones actually lose something. A blank here would make that
-		// caller read every credential as losing nothing.
-		for _, ref := range refs {
-			assert.NotEmptyf(t, ref.GrantedScopes,
-				"the ref for %s must carry the grant a ceiling change is measured against", ref.ID)
-		}
-
-		n, err := st.OAuthClients().RevokeTokens(ctx, clientID)
+		n, events, err := st.OAuthClients().RevokeTokens(ctx, clientID)
 		require.NoError(t, err)
 		assert.EqualValues(t, 2, n, "an app revocation reaches every account")
+		assert.Len(t, events, 2, "RevokeTokens returns one committed event per revoked credential")
 
 		for owner, tokenID := range tokens {
 			row, err := st.APITokens().GetByID(ctx, tokenID)
@@ -367,7 +355,7 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 			assert.NotNilf(t, row.RevokedAt, "the credential held for %s must be revoked", owner)
 		}
 
-		// A DISCONNECT names one user and takes that account's rows alone.
+		// A DISCONNECT specifies one user and takes that account's rows alone.
 		other := seedApp(t, st, "second", "", store.OAuthClientSourceAdmin)
 		for _, owner := range []string{alice.ID, bob.ID} {
 			require.NoError(t, st.APITokens().Create(ctx, store.CreateAPITokenParams{
@@ -377,9 +365,10 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 				SecretHash: []byte("hash"),
 			}))
 		}
-		n, err = st.OAuthClients().RevokeUserTokens(ctx, other, userid.MustNew(alice.ID))
+		n, events, err = st.OAuthClients().RevokeUserTokens(ctx, other, userid.MustNew(alice.ID))
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, n, "a disconnect is one account's decision")
+		assert.Len(t, events, 1, "RevokeUserTokens returns the committed event for the disconnected account")
 	})
 
 	// The app's REGISTERED ceiling, joined onto every credential read.
@@ -539,13 +528,13 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		owner := SeedUser(t, st, "metadata-policy")
 		ownerID := userid.MustNew(owner.ID)
 		clientID := seedApp(t, st, "metadata-policy-app", owner.ID, store.OAuthClientSourceUser)
-		rows, err := st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+		rows, _, err := st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 			ClientID: clientID, CallerUserID: ownerID, ElevationAllowed: false,
 		})
 		require.NoError(t, err)
 		require.EqualValues(t, 1, rows)
 
-		rows, err = st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+		rows, _, err = st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
 			ClientID: clientID, ClientName: "renamed", CallerUserID: ownerID,
 		})
 		require.NoError(t, err)
@@ -566,10 +555,11 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 			call func() (int64, error)
 		}{
 			{"update", func() (int64, error) {
-				return st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+				n, _, err := st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
 					ClientID: oauthapp.ControlCLIClientID, ClientName: "renamed",
 					CallerUserID: owner, CallerIsAdmin: true,
 				})
+				return n, err
 			}},
 			{"revoke", func() (int64, error) {
 				return st.OAuthClients().Revoke(ctx, store.OAuthClientOwnershipParams{
@@ -594,7 +584,7 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 
 		// The ONE exception, and it has to be one: an operator who does not
 		// want `leapmux control admin` to elevate must be able to say so.
-		rows, err := st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+		rows, _, err := st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 			ClientID: oauthapp.ControlCLIClientID, ElevationAllowed: false,
 			CallerUserID: owner, CallerIsAdmin: true,
 		})
@@ -613,7 +603,7 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		retiredID := seedApp(t, st, "retired-elevation-lock", owner.ID, store.OAuthClientSourceUser)
 		setAllowed := func(clientID string, allowed bool) {
 			t.Helper()
-			rows, err := st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+			rows, _, err := st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 				ClientID: clientID, CallerUserID: ownerID, CallerIsAdmin: true,
 				ElevationAllowed: allowed,
 			})
@@ -702,7 +692,7 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 					if rows != 1 {
 						return fmt.Errorf("expected 1 revoked app row, got %d", rows)
 					}
-					_, err = tx.OAuthClients().RevokeTokens(raceCtx, appID)
+					_, _, err = tx.OAuthClients().RevokeTokens(raceCtx, appID)
 					return err
 				})
 			}()
@@ -730,9 +720,10 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		// refuses it outright instead, which is what userid.OwnerFilter is for.
 		for name, call := range map[string]func() (int64, error){
 			"update": func() (int64, error) {
-				return st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+				n, _, err := st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
 					ClientID: clientID, ClientName: "stolen",
 				})
+				return n, err
 			},
 			"revoke": func() (int64, error) {
 				return st.OAuthClients().Revoke(ctx, store.OAuthClientOwnershipParams{ClientID: clientID})
@@ -741,9 +732,10 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 				return st.OAuthClients().Delete(ctx, store.OAuthClientOwnershipParams{ClientID: clientID})
 			},
 			"set elevation": func() (int64, error) {
-				return st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+				n, _, err := st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 					ClientID: clientID, ElevationAllowed: true,
 				})
+				return n, err
 			},
 			"set icon": func() (int64, error) {
 				return st.OAuthClients().SetIcon(ctx, store.SetOAuthClientIconParams{
@@ -1008,68 +1000,55 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		require.NoError(t, err)
 		_ = nextEvents() // drain single-token revoke baseline
 
+		updateApp := func(name, scopes string) []store.CredentialEvent {
+			t.Helper()
+			n, returned, err := st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+				ClientID:      clientID,
+				ClientName:    name,
+				RedirectURIs:  "https://app.example.com/callback",
+				Scopes:        scopes,
+				GrantTypes:    "authorization_code refresh_token",
+				CallerUserID:  aliceID,
+				CallerIsAdmin: true,
+			})
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, n)
+			return returned
+		}
+
 		// 1. Name-only Update emits zero events.
-		n, err := st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
-			ClientID:      clientID,
-			ClientName:    "events-app-renamed",
-			RedirectURIs:  "https://app.example.com/callback",
-			Scopes:        "workspace:read workspace:write",
-			GrantTypes:    "authorization_code refresh_token",
-			CallerUserID:  aliceID,
-			CallerIsAdmin: true,
-		})
-		require.NoError(t, err)
-		assert.EqualValues(t, 1, n)
+		assert.Empty(t, updateApp("events-app-renamed", "workspace:read workspace:write"))
 		assert.Empty(t, nextEvents())
 
-		// 2. Narrowing scope ceiling emits APIToken only for tokens that lost workspace:write.
-		n, err = st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
-			ClientID:      clientID,
-			ClientName:    "events-app-renamed",
-			RedirectURIs:  "https://app.example.com/callback",
-			Scopes:        "workspace:read",
-			GrantTypes:    "authorization_code refresh_token",
-			CallerUserID:  aliceID,
-			CallerIsAdmin: true,
-		})
-		require.NoError(t, err)
-		assert.EqualValues(t, 1, n)
+		// 2. Narrowing scope ceiling emits APITokenNarrowed with the committed
+		// policy generation only for tokens that lost workspace:write.
+		returned := updateApp("events-app-renamed", "workspace:read")
 		ev := nextEvents()
 		require.Len(t, ev, 2)
-		subjects := map[string]leapmuxv1.RevocationEventKind{}
-		for _, e := range ev {
-			subjects[e.SubjectID] = e.Kind
-		}
 		assert.Equal(t, map[string]leapmuxv1.RevocationEventKind{
-			tokAliceRW: store.RevocationEventKindAPIToken,
-			tokBobRW:   store.RevocationEventKindAPIToken,
-		}, subjects)
+			tokAliceRW: store.RevocationEventKindAPITokenNarrowed,
+			tokBobRW:   store.RevocationEventKindAPITokenNarrowed,
+		}, eventKindsBySubject(ev))
+		assert.ElementsMatch(t, credentialEventsFromRevocation(ev), returned)
+		tokRow, err := st.APITokens().GetByID(ctx, tokAliceRW)
+		require.NoError(t, err)
+		require.Positive(t, tokRow.ClientPolicyGeneration)
+		for _, e := range ev {
+			assert.Equal(t, tokRow.ClientPolicyGeneration, e.PolicyGeneration)
+		}
 
 		// 3. Widening scope ceiling emits APITokenPolicy only for tokens whose effective grant widened.
-		n, err = st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
-			ClientID:      clientID,
-			ClientName:    "events-app-renamed",
-			RedirectURIs:  "https://app.example.com/callback",
-			Scopes:        "workspace:read workspace:write",
-			GrantTypes:    "authorization_code refresh_token",
-			CallerUserID:  aliceID,
-			CallerIsAdmin: true,
-		})
-		require.NoError(t, err)
-		assert.EqualValues(t, 1, n)
+		returned = updateApp("events-app-renamed", "workspace:read workspace:write")
 		ev = nextEvents()
 		require.Len(t, ev, 2)
-		subjects = map[string]leapmuxv1.RevocationEventKind{}
-		for _, e := range ev {
-			subjects[e.SubjectID] = e.Kind
-		}
 		assert.Equal(t, map[string]leapmuxv1.RevocationEventKind{
 			tokAliceRW: store.RevocationEventKindAPITokenPolicy,
 			tokBobRW:   store.RevocationEventKindAPITokenPolicy,
-		}, subjects)
+		}, eventKindsBySubject(ev))
+		assert.ElementsMatch(t, credentialEventsFromRevocation(ev), returned)
 
 		// 4. SetElevationAllowed no-op toggle (true -> true) emits zero events.
-		n, err = st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+		n, returned, err := st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 			ClientID:         clientID,
 			ElevationAllowed: true,
 			CallerUserID:     aliceID,
@@ -1077,10 +1056,11 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, n)
+		assert.Empty(t, returned)
 		assert.Empty(t, nextEvents())
 
 		// 5. SetElevationAllowed flip (true -> false) emits APITokenPolicy for all 3 live tokens.
-		n, err = st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+		n, returned, err = st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 			ClientID:         clientID,
 			ElevationAllowed: false,
 			CallerUserID:     aliceID,
@@ -1090,39 +1070,36 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		assert.EqualValues(t, 1, n)
 		ev = nextEvents()
 		require.Len(t, ev, 3)
-		subjects = map[string]leapmuxv1.RevocationEventKind{}
-		for _, e := range ev {
-			subjects[e.SubjectID] = e.Kind
-		}
 		assert.Equal(t, map[string]leapmuxv1.RevocationEventKind{
 			tokAliceRO: store.RevocationEventKindAPITokenPolicy,
 			tokAliceRW: store.RevocationEventKindAPITokenPolicy,
 			tokBobRW:   store.RevocationEventKindAPITokenPolicy,
-		}, subjects)
+		}, eventKindsBySubject(ev))
+		assert.ElementsMatch(t, credentialEventsFromRevocation(ev), returned)
 
 		// 6. RevokeUserTokens refuses zero userid and emits nothing.
-		_, err = st.OAuthClients().RevokeUserTokens(ctx, clientID, userid.UserID{})
+		_, returned, err = st.OAuthClients().RevokeUserTokens(ctx, clientID, userid.UserID{})
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
+		assert.Nil(t, returned)
 		assert.Empty(t, nextEvents())
 
 		// 7. RevokeUserTokens revokes only Alice's 2 live tokens and emits 2 APIToken events.
-		n, err = st.OAuthClients().RevokeUserTokens(ctx, clientID, aliceID)
+		n, returned, err = st.OAuthClients().RevokeUserTokens(ctx, clientID, aliceID)
 		require.NoError(t, err)
 		assert.EqualValues(t, 2, n)
 		ev = nextEvents()
 		require.Len(t, ev, 2)
-		subjects = map[string]leapmuxv1.RevocationEventKind{}
 		for _, e := range ev {
-			subjects[e.SubjectID] = e.Kind
 			assert.Equal(t, alice.ID, e.UserID)
 		}
 		assert.Equal(t, map[string]leapmuxv1.RevocationEventKind{
 			tokAliceRO: store.RevocationEventKindAPIToken,
 			tokAliceRW: store.RevocationEventKindAPIToken,
-		}, subjects)
+		}, eventKindsBySubject(ev))
+		assert.ElementsMatch(t, credentialEventsFromRevocation(ev), returned)
 
 		// 8. RevokeTokens revokes remaining live token (Bob's) and emits 1 APIToken event; second call emits 0.
-		n, err = st.OAuthClients().RevokeTokens(ctx, clientID)
+		n, returned, err = st.OAuthClients().RevokeTokens(ctx, clientID)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, n)
 		ev = nextEvents()
@@ -1130,12 +1107,147 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		assert.Equal(t, store.RevocationEventKindAPIToken, ev[0].Kind)
 		assert.Equal(t, tokBobRW, ev[0].SubjectID)
 		assert.Equal(t, bob.ID, ev[0].UserID)
+		assert.Equal(t, credentialEventsFromRevocation(ev), returned)
 
-		n, err = st.OAuthClients().RevokeTokens(ctx, clientID)
+		n, returned, err = st.OAuthClients().RevokeTokens(ctx, clientID)
 		require.NoError(t, err)
 		assert.Zero(t, n)
+		assert.Empty(t, returned)
 		assert.Empty(t, nextEvents())
 	})
+
+	t.Run("Update narrowing degrades fail-closed when a live token or prior ceiling fails decryption", func(t *testing.T) {
+		st := s.NewStore(t)
+		alice := SeedUser(t, st, "oauth-corrupt-alice")
+		aliceID := userid.MustNew(alice.ID)
+
+		otherKS, err := keystore.LoadOrGenerate(filepath.Join(t.TempDir(), "other.key"))
+		require.NoError(t, err)
+		otherSt := st.TestHelper().WithKeystore(otherKS)
+
+		// Case 1: App has one readable live token and one live token whose
+		// granted_scopes was encrypted under a different key. Narrowing must
+		// succeed and emit narrowing events for both the narrowed readable
+		// token and the undecryptable token.
+		clientID := id.Generate()
+		_, err = st.OAuthClients().Create(ctx, store.CreateOAuthClientParams{
+			ClientID:           clientID,
+			ClientName:         "corrupt-token-app",
+			RedirectURIs:       "https://app.example.com/callback",
+			Scopes:             "workspace:read workspace:write",
+			GrantTypes:         "authorization_code refresh_token",
+			ElevationAllowed:   true,
+			RegistrationSource: store.OAuthClientSourceAdmin,
+		})
+		require.NoError(t, err)
+
+		tokReadable := id.Generate()
+		tokCorrupt := id.Generate()
+		require.NoError(t, st.APITokens().Create(ctx, store.CreateAPITokenParams{
+			Issuance: store.APITokenIssuanceAuthorizationCode,
+			ID:       tokReadable, UserID: aliceID, ClientID: clientID,
+			InstallationName: "ok", GrantedScopes: "workspace:read workspace:write",
+			SecretHash: FixtureSecretHash(tokReadable),
+		}))
+		require.NoError(t, otherSt.APITokens().Create(ctx, store.CreateAPITokenParams{
+			Issuance: store.APITokenIssuanceAuthorizationCode,
+			ID:       tokCorrupt, UserID: aliceID, ClientID: clientID,
+			InstallationName: "corrupt", GrantedScopes: "workspace:read",
+			SecretHash: FixtureSecretHash(tokCorrupt),
+		}))
+
+		var cursorSeq int64
+		nextEvents := func() []store.RevocationEvent {
+			_, err := st.RevocationEvents().PublishPending(ctx, 100)
+			require.NoError(t, err)
+			rows, err := st.RevocationEvents().ListPublishedAfter(ctx, cursorSeq, 100)
+			require.NoError(t, err)
+			out := make([]store.RevocationEvent, len(rows))
+			for i, r := range rows {
+				out[i] = r.Event
+				cursorSeq = r.Seq
+			}
+			return out
+		}
+		_ = nextEvents()
+
+		n, returned, err := st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+			ClientID:      clientID,
+			ClientName:    "corrupt-token-app",
+			RedirectURIs:  "https://app.example.com/callback",
+			Scopes:        "workspace:read",
+			GrantTypes:    "authorization_code refresh_token",
+			CallerUserID:  aliceID,
+			CallerIsAdmin: true,
+		})
+		require.NoError(t, err, "one undecryptable token must not block narrowing the app scope ceiling")
+		assert.EqualValues(t, 1, n)
+		published := nextEvents()
+		assert.Equal(t, map[string]leapmuxv1.RevocationEventKind{
+			tokReadable: store.RevocationEventKindAPITokenNarrowed,
+			tokCorrupt:  store.RevocationEventKindAPITokenNarrowed,
+		}, eventKindsBySubject(published))
+		assert.ElementsMatch(t, credentialEventsFromRevocation(published), returned)
+
+		// Case 2: App's own prior scopes ciphertext fails decryption. Update
+		// must still succeed and fail closed across all live tokens.
+		corruptAppID := id.Generate()
+		_, err = otherSt.OAuthClients().Create(ctx, store.CreateOAuthClientParams{
+			ClientID:           corruptAppID,
+			ClientName:         "corrupt-ceiling-app",
+			RedirectURIs:       "https://app.example.com/callback",
+			Scopes:             "workspace:read workspace:write",
+			GrantTypes:         "authorization_code refresh_token",
+			ElevationAllowed:   true,
+			RegistrationSource: store.OAuthClientSourceAdmin,
+		})
+		require.NoError(t, err)
+		tokOnCorruptApp := id.Generate()
+		require.NoError(t, st.APITokens().Create(ctx, store.CreateAPITokenParams{
+			Issuance: store.APITokenIssuanceAuthorizationCode,
+			ID:       tokOnCorruptApp, UserID: aliceID, ClientID: corruptAppID,
+			InstallationName: "live", GrantedScopes: "workspace:read",
+			SecretHash: FixtureSecretHash(tokOnCorruptApp),
+		}))
+		n, returned, err = st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+			ClientID:      corruptAppID,
+			ClientName:    "corrupt-ceiling-app",
+			RedirectURIs:  "https://app.example.com/callback",
+			Scopes:        "workspace:read",
+			GrantTypes:    "authorization_code refresh_token",
+			CallerUserID:  aliceID,
+			CallerIsAdmin: true,
+		})
+		require.NoError(t, err, "an undecryptable prior ceiling must not block overwriting the app scopes")
+		assert.EqualValues(t, 1, n)
+		published = nextEvents()
+		assert.Equal(t, map[string]leapmuxv1.RevocationEventKind{
+			tokOnCorruptApp: store.RevocationEventKindAPITokenNarrowed,
+		}, eventKindsBySubject(published))
+		assert.Equal(t, credentialEventsFromRevocation(published), returned)
+	})
+}
+
+func eventKindsBySubject(events []store.RevocationEvent) map[string]leapmuxv1.RevocationEventKind {
+	subjects := make(map[string]leapmuxv1.RevocationEventKind, len(events))
+	for _, e := range events {
+		subjects[e.SubjectID] = e.Kind
+	}
+	return subjects
+}
+
+func credentialEventsFromRevocation(events []store.RevocationEvent) []store.CredentialEvent {
+	out := make([]store.CredentialEvent, len(events))
+	for i, e := range events {
+		out[i] = store.CredentialEvent{
+			Kind:               e.Kind,
+			SubjectID:          e.SubjectID,
+			UserID:             e.UserID,
+			UserAuthGeneration: e.UserAuthGeneration,
+			PolicyGeneration:   e.PolicyGeneration,
+		}
+	}
+	return out
 }
 
 func seedOAuthFlow(t *testing.T, st store.Store, clientID string, owner userid.UserID) (authorizationCode string) {

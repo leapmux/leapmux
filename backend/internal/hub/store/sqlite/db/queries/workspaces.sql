@@ -36,6 +36,13 @@ DELETE FROM checkout_pin_reservations WHERE rowid IN (
     LIMIT 1000
 );
 
+-- name: ExpirePinReservationsByIDs :execresult
+DELETE FROM checkout_pin_reservations
+WHERE owner_user_id = sqlc.arg(owner_user_id)
+  AND worker_id = sqlc.arg(worker_id)
+  AND expires_ms <= sqlc.arg(expires_ms)
+  AND pin_id IN (sqlc.slice('pin_ids'));
+
 -- name: GetWorkspaceByID :one
 SELECT * FROM workspaces WHERE id = ? AND deleted_at IS NULL;
 

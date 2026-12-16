@@ -12,6 +12,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/hub/cleanup"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/hub/settings"
@@ -936,12 +937,17 @@ func (s *AdminUserService) RevokeUserSessions(ctx context.Context, req *leapmuxv
 	}, nil
 }
 
+const maxSessionPurgeBatches = 100
+
 func (s *AdminUserService) PurgeExpiredSessions(ctx context.Context, _ *leapmuxv1.PurgeExpiredSessionsRequest) (*leapmuxv1.PurgeExpiredSessionsResponse, error) {
-	n, err := s.store.Cleanup().HardDeleteExpiredSessions(ctx, s.now().UTC())
+	now := s.now().UTC()
+	total, err := cleanup.DrainUntilEmpty(ctx, maxSessionPurgeBatches, func() (int64, error) {
+		return s.store.Cleanup().HardDeleteExpiredSessions(ctx, now)
+	})
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("purge expired sessions: %w", err))
 	}
-	return &leapmuxv1.PurgeExpiredSessionsResponse{Purged: n}, nil
+	return &leapmuxv1.PurgeExpiredSessionsResponse{Purged: total}, nil
 }
 
 func (s *AdminUserService) ListAPITokens(ctx context.Context, req *leapmuxv1.ListAPITokensRequest) (*leapmuxv1.ListAPITokensResponse, error) {

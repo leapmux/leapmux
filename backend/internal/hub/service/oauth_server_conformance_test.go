@@ -775,7 +775,7 @@ func TestAuthorizationServer_MintReportsTheReachableScope(t *testing.T) {
 	code := seedCode(t, env, app, redirect, challenge, "workspace:read workspace:write")
 
 	// The owner shrinks the registration between the consent and the exchange.
-	_, err := env.store.OAuthClients().Update(context.Background(), store.UpdateOAuthClientParams{
+	_, _, err := env.store.OAuthClients().Update(context.Background(), store.UpdateOAuthClientParams{
 		ClientID: app, ClientName: "Narrowed app", RedirectURIs: redirect,
 		Scopes: "workspace:read", GrantTypes: "authorization_code refresh_token",
 		CallerUserID: userid.MustNew(env.userID), CallerIsAdmin: true,

@@ -301,24 +301,22 @@ export const AppShell: Component = () => {
 
   const applyAccountSync = (msg: UserSyncBootstrap | UserSyncDelta) => {
     if (msg.workspaces)
-      applyWorkspacesDelta(msg.workspaces.workspaces, Number(msg.ackedClientSeqs.workspaces ?? 0n), msg.rev)
+      applyWorkspacesDelta(msg.workspaces.workspaces, Number(msg.ackedClientSeqs.workspaces ?? 0n))
     if (msg.sections) {
       applySectionsDelta(
         msg.sections.sections,
         msg.sections.items,
         Number(msg.ackedClientSeqs.sections ?? 0n),
         Number(msg.ackedClientSeqs.workspaces ?? 0n),
-        msg.rev,
       )
     }
     if (msg.workers)
-      workerSection.applyWorkersDelta(msg.workers.workers, msg.rev)
+      workerSection.applyWorkersDelta(msg.workers.workers)
     if (msg.userSettings) {
       emitUserSettingsPush({
         accountKey: auth.storageAccount() ?? '',
         values: msg.userSettings.values,
         ackedClientSeq: Number(msg.ackedClientSeqs.prefs ?? 0n),
-        rev: msg.rev,
       })
     }
   }

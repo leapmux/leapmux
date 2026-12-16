@@ -27,9 +27,8 @@ func (s *Suite) testAccountRecoveryStore(t *testing.T) {
 		user := SeedUser(t, st, "reset-consume-user")
 		token := "tok-" + user.ID
 
-		// Seed the expiry far in the future: the consume's liveness
-		// predicate compares against the DATABASE clock, and a seed near
-		// "now" can lose to container clock skew.
+		// Seed the expiry far in the future so the test's successive
+		// ConsumeRecoveryAttemptByToken calls stay well before expiration.
 		minted, err := st.Users().SetPendingRecovery(ctx, store.SetPendingRecoveryParams{
 			ID:                         user.ID,
 			PendingRecoveryToken:       token,

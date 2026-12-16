@@ -348,6 +348,36 @@ func (s *Suite) testCleanupBoundaries(t *testing.T) {
 		})
 	})
 
+	t.Run("stale codeless pending email sweep is millisecond-exact", func(t *testing.T) {
+		st := s.NewStore(t)
+		cutoff := boundaryCutoff()
+
+		for i, clearedAt := range []time.Time{
+			cutoff.Add(-time.Millisecond), cutoff, cutoff.Add(time.Millisecond),
+		} {
+			user := SeedUser(t, st, "boundary-codeless-email-user-"+string(rune('a'+i)))
+			expiry := cutoff.Add(time.Hour)
+			minted, err := st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
+				ID:                      user.ID,
+				PendingEmail:            user.Username + "@example.com",
+				PendingEmailToken:       "TOKEN2",
+				PendingEmailExpiresAt:   &expiry,
+				PendingEmailUnblockedAt: clearedAt.Add(time.Minute),
+				Now:                     clearedAt,
+			})
+			mustSetPendingEmail(t, minted, err)
+			require.NoError(t, st.Users().ClearPendingEmailCode(ctx, store.ClearPendingEmailCodeParams{
+				ID:          user.ID,
+				UnblockedAt: time.Time{},
+				Now:         clearedAt,
+			}))
+		}
+
+		assertBoundarySweep(t, cutoff, func(c time.Time) (int64, error) {
+			return st.Cleanup().ClearStalePendingEmails(ctx, c)
+		})
+	})
+
 	t.Run("command receipt expiry sweep is millisecond-exact", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "boundary-receipt-user")
@@ -428,7 +458,7 @@ func (s *Suite) testCleanupBoundaries(t *testing.T) {
 		}
 
 		// ExpirePinReservations uses <= cutoffMS: both before and at cutoff are reaped.
-		deleted, err := st.Workspaces().ExpirePinReservations(ctx, cutoffMS)
+		deleted, err := st.Cleanup().ExpirePinReservations(ctx, cutoffMS)
 		require.NoError(t, err)
 		assert.EqualValues(t, 2, deleted)
 
@@ -437,7 +467,7 @@ func (s *Suite) testCleanupBoundaries(t *testing.T) {
 		assert.Equal(t, []string{"pin-after"}, live)
 
 		// Advancing by 1ms reaps the remaining pin.
-		deleted, err = st.Workspaces().ExpirePinReservations(ctx, cutoffMS+1)
+		deleted, err = st.Cleanup().ExpirePinReservations(ctx, cutoffMS+1)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, deleted)
 	})

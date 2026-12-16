@@ -17,8 +17,9 @@ func channelAuthInfo(user *auth.UserInfo) channelmgr.AuthInfo {
 		return channelmgr.AuthInfo{}
 	}
 	return channelmgr.AuthInfo{
-		Credential:          user.Credential,
-		UserAuthGeneration:  user.UserAuthGeneration,
-		CredentialExpiresAt: user.CredentialExpiresAt,
+		Credential:             user.Credential,
+		UserAuthGeneration:     user.UserAuthGeneration,
+		ClientPolicyGeneration: user.ClientPolicyGeneration,
+		CredentialExpiresAt:    user.CredentialExpiresAt,
 	}
 }

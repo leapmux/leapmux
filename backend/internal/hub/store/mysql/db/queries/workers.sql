@@ -134,7 +134,7 @@ LEFT JOIN users u ON w.registered_by = u.id AND u.deleted_at IS NULL
 ORDER BY w.created_at DESC, w.id DESC;
 
 -- name: HardDeleteWorkersBefore :execresult
-DELETE FROM workers WHERE id IN (SELECT w.id FROM (SELECT workers.id FROM workers WHERE workers.deleted_at IS NOT NULL AND workers.deleted_at < ? LIMIT 1000) w);
+DELETE FROM workers WHERE id IN (SELECT w.id FROM (SELECT workers.id FROM workers WHERE workers.deleted_at IS NOT NULL AND workers.deleted_at < ? ORDER BY workers.deleted_at ASC, workers.id ASC LIMIT 1000) w);
 
 -- GetWorkerAdmin is the single-row form of the admin listing: the same
 -- LEFT JOIN, so a soft-deleted owner reports the same empty username and

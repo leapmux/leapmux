@@ -154,26 +154,20 @@ func (s *UserService) DisconnectApp(ctx context.Context, req *leapmuxv1.Disconne
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "client_id is required")
 	}
 	// Hold an in-memory invalidation guard before the user-auth transaction so
-	// no concurrent device-code exchange can slip past the disconnect, and read
-	// ListUserTokenRefs INSIDE the transaction so any token committed just
-	// before this lock acquisition is both revoked in SQL and evicted from the
-	// auth cache/channels by BearerRevokedBatch.
+	// no concurrent device-code exchange can slip past the disconnect.
+	// RevokeUserTokens returns the exact committed revocation events without
+	// decrypting granted_scopes, so every token committed before this lock
+	// acquisition is both revoked in SQL and evicted after commit.
 	var (
-		ids     []string
 		revoked int64
+		events  []store.CredentialEvent
 	)
 	err = withDeviceInvalidation(s.deviceAuths, s.deviceAuths.BeginInvalidateForUserClient(clientID, userInfo.ID), s.now, func() error {
 		return s.store.RunInUserAuthTransaction(ctx, userInfo.ID, func(tx store.Store) error {
-			refs, err := tx.OAuthClients().ListUserTokenRefs(ctx, clientID, userInfo.ID)
-			if err != nil {
-				return fmt.Errorf("list app credentials: %w", err)
-			}
-			// Allocate fresh per attempt so a retried transaction never duplicates IDs.
-			attemptIDs := make([]string, 0, len(refs))
-			for _, ref := range refs {
-				attemptIDs = append(attemptIDs, ref.ID)
-			}
-			revoked, err = tx.OAuthClients().RevokeUserTokens(ctx, clientID, userInfo.ID)
+			revoked = 0
+			events = nil
+			var err error
+			revoked, events, err = tx.OAuthClients().RevokeUserTokens(ctx, clientID, userInfo.ID)
 			if err != nil {
 				return fmt.Errorf("disconnect app: %w", err)
 			}
@@ -186,7 +180,6 @@ func (s *UserService) DisconnectApp(ctx context.Context, req *leapmuxv1.Disconne
 			if _, err := tx.OAuthAuthorizationCodes().ConsumeActiveForUserClient(ctx, clientID, userInfo.ID, now); err != nil {
 				return fmt.Errorf("spend outstanding authorization codes: %w", err)
 			}
-			ids = attemptIDs
 			return nil
 		})
 	})
@@ -194,7 +187,7 @@ func (s *UserService) DisconnectApp(ctx context.Context, req *leapmuxv1.Disconne
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	// ONE batched eviction, exactly as RevokeApp runs its cascade's effects.
-	s.lifecycle.BearerRevokedBatch(auth.BearerKindAPI, ids)
+	s.lifecycle.ApplyBearerEvents(events)
 	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
 		AccountDomains: syncbus.AccountDomainApps | syncbus.AccountDomainCredentials,
 	})

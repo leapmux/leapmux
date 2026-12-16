@@ -122,6 +122,7 @@ func (s *apiTokenStore) GetByID(ctx context.Context, id string) (*store.APIToken
 	if err != nil {
 		return nil, err
 	}
+	out.ClientPolicyGeneration = t.ClientPolicyGeneration
 	return &out, nil
 }
 

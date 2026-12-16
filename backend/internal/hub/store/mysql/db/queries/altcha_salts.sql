@@ -14,4 +14,4 @@ INSERT INTO altcha_used_salts (salt, expires_at) VALUES (?, ?);
 SELECT EXISTS (SELECT 1 FROM altcha_used_salts WHERE salt = ?);
 
 -- name: DeleteExpiredAltchaSalts :execrows
-DELETE FROM altcha_used_salts WHERE expires_at < ? LIMIT 1000;
+DELETE FROM altcha_used_salts WHERE expires_at < ? ORDER BY expires_at ASC, salt ASC LIMIT 1000;

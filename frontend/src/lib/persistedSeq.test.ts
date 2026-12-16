@@ -269,21 +269,25 @@ describe('createPersistedSeq', () => {
     it('warns once the write has settled', async () => {
       installCryptoMock()
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      // No `indexedDB` in this file, so every write is refused at the flush.
-      const next = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
-      next()
+      try {
+        // No `indexedDB` in this file, so every write is refused at the flush.
+        const next = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
+        next()
 
-      // NOTHING yet: the durability answer is a microtask away, and a warning
-      // raised before the write was even attempted would be a guess.
-      expect(warn).not.toHaveBeenCalled()
+        // NOTHING yet: the durability answer is a microtask away, and a warning
+        // raised before the write was even attempted would be a guess.
+        expect(warn).not.toHaveBeenCalled()
 
-      await flushStorageWrites()
-      expect(warn).toHaveBeenCalledWith(
-        '[persistedSeq]',
-        expect.stringContaining('did not persist'),
-        expect.objectContaining({ key: KEY_CHANNEL_RELAY_SEQ }),
-      )
-      warn.mockRestore()
+        await flushStorageWrites()
+        expect(warn).toHaveBeenCalledWith(
+          '[persistedSeq]',
+          expect.stringContaining('did not persist'),
+          expect.objectContaining({ key: KEY_CHANNEL_RELAY_SEQ }),
+        )
+      }
+      finally {
+        warn.mockRestore()
+      }
     })
 
     it('stays quiet when the write reaches disk', async () => {
@@ -292,16 +296,19 @@ describe('createPersistedSeq', () => {
       resetBrowserStorageForTests()
       setStorageAccountForTests(TEST_USER_ID)
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const next = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
+        next()
+        await flushStorageWrites()
 
-      const next = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
-      next()
-      await flushStorageWrites()
-
-      expect(warn).not.toHaveBeenCalled()
-      warn.mockRestore()
-      resetBrowserStorageForTests()
-      vi.unstubAllGlobals()
-      setStorageAccountForTests(TEST_USER_ID)
+        expect(warn).not.toHaveBeenCalled()
+      }
+      finally {
+        warn.mockRestore()
+        resetBrowserStorageForTests()
+        vi.unstubAllGlobals()
+        setStorageAccountForTests(TEST_USER_ID)
+      }
     })
   })
 

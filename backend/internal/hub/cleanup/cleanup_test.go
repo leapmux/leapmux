@@ -42,12 +42,25 @@ func (s cleanupSpyStore) Cleanup() store.CleanupStore {
 
 type cleanupSpy struct {
 	store.CleanupStore
-	called         bool
-	compactionRuns int
-	sessionRuns    atomic.Int32
-	sessionResults []int64
-	results        []int64
-	afterRun       func()
+	called             bool
+	compactionRuns     int
+	sessionRuns        atomic.Int32
+	sessionResults     []int64
+	pendingEmailRuns   atomic.Int32
+	pendingEmailResult []int64
+	results            []int64
+	afterRun           func()
+}
+
+func (s *cleanupSpy) ClearStalePendingEmails(ctx context.Context, before time.Time) (int64, error) {
+	runIdx := int(s.pendingEmailRuns.Add(1))
+	if len(s.pendingEmailResult) > 0 {
+		if runIdx <= len(s.pendingEmailResult) {
+			return s.pendingEmailResult[runIdx-1], nil
+		}
+		return 0, nil
+	}
+	return s.CleanupStore.ClearStalePendingEmails(ctx, before)
 }
 
 func (s *cleanupSpy) HardDeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
@@ -396,6 +409,7 @@ func TestStartLoopChannelClosesAfterCancel(t *testing.T) {
 }
 
 func TestRun_ReapsExpiredPinReservations(t *testing.T) {
+	t.Parallel()
 	st := setupTestStore(t)
 	ctx := context.Background()
 
@@ -440,19 +454,24 @@ func TestRun_ReapsExpiredPinReservations(t *testing.T) {
 }
 
 func TestRun_DrainsBatchedDeletesUntilEmpty(t *testing.T) {
+	t.Parallel()
 	st := setupTestStore(t)
 	spy := &cleanupSpy{
-		CleanupStore:   st.Cleanup(),
-		sessionResults: []int64{store.CleanupBatchLimit, 42, 0},
+		CleanupStore:       st.Cleanup(),
+		sessionResults:     []int64{store.CleanupBatchLimit, 42, 0},
+		pendingEmailResult: []int64{store.CleanupBatchLimit, 5, 0},
 	}
 
 	run(context.Background(), cleanupSpyStore{Store: st, cleanup: spy})
 
 	assert.Equal(t, int32(3), spy.sessionRuns.Load(),
 		"batched deletes must loop until a pass deletes zero rows")
+	assert.Equal(t, int32(3), spy.pendingEmailRuns.Load(),
+		"stale pending email clears must loop until a pass updates zero rows")
 }
 
 func TestStartLoop_SkipsFirstRun(t *testing.T) {
+	t.Parallel()
 	st := setupTestStore(t)
 	spy := &cleanupSpy{CleanupStore: st.Cleanup()}
 	clock := testutil.NewQuartzMock(t)

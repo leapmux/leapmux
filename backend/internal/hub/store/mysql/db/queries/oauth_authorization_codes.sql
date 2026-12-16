@@ -52,6 +52,7 @@ SELECT * FROM oauth_authorization_codes WHERE code_hash = ?;
 -- name: DeleteExpiredOAuthAuthorizationCodes :execresult
 DELETE FROM oauth_authorization_codes
 WHERE expires_at < ?
+ORDER BY expires_at ASC, code_hash ASC
 LIMIT 1000;
 
 -- name: ConsumeActiveAuthorizationCodesForUserClient :execresult

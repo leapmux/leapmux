@@ -87,12 +87,13 @@ func seedPrefixedUser(t *testing.T, st store.Store, userID, username string) {
 func seedPrefixedSession(t *testing.T, st store.Store, sessID, userID string, expiresAt time.Time) {
 	t.Helper()
 	require.NoError(t, st.Sessions().Create(context.Background(), store.CreateSessionParams{
-		ID:         sessID,
-		UserID:     userid.MustNew(userID),
-		SecretHash: FixtureSecretHash(sessID),
-		ExpiresAt:  expiresAt,
-		UserAgent:  "test-agent",
-		IPAddress:  "127.0.0.1",
+		ID:           sessID,
+		UserID:       userid.MustNew(userID),
+		SecretHash:   FixtureSecretHash(sessID),
+		LastActiveAt: time.Now().UTC(),
+		ExpiresAt:    expiresAt,
+		UserAgent:    "test-agent",
+		IPAddress:    "127.0.0.1",
 	}))
 }
 

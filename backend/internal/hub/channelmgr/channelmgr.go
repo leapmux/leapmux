@@ -152,9 +152,10 @@ func (m *Manager) SetChannelMaxMessageSize(channelID string, effectivePayload in
 }
 
 type AuthInfo struct {
-	Credential          auth.CredentialIdentity
-	UserAuthGeneration  int64
-	CredentialExpiresAt auth.CredentialDeadline
+	Credential             auth.CredentialIdentity
+	UserAuthGeneration     int64
+	ClientPolicyGeneration int64
+	CredentialExpiresAt    auth.CredentialDeadline
 }
 
 // ChannelInfo is a lock-consistent snapshot of a registered channel's
@@ -874,6 +875,20 @@ func (m *Manager) CloseByBearer(ref auth.BearerRef) []ClosedChannel {
 	}
 	ids := snapshotIndexedChannelIDs(m, m.channelsByBearer, ref)
 	return m.closeChannelIDs(ids, nil)
+}
+
+// CloseByBearerPolicyGeneration drops channels authenticated by ref whose
+// observed ClientPolicyGeneration predates policyGeneration, sparing channels
+// reconnected under the narrowed policy. A non-positive policyGeneration fails
+// safe and closes every current channel for ref.
+func (m *Manager) CloseByBearerPolicyGeneration(ref auth.BearerRef, policyGeneration int64) []ClosedChannel {
+	if !ref.IsValid() {
+		return nil
+	}
+	ids := snapshotIndexedChannelIDs(m, m.channelsByBearer, ref)
+	return m.closeChannelIDs(ids, func(ch *channel) bool {
+		return auth.ShouldEvictForPolicyGeneration(ch.AuthInfo.ClientPolicyGeneration, policyGeneration)
+	})
 }
 
 func (m *Manager) CloseBySession(sessionID string) []ClosedChannel {

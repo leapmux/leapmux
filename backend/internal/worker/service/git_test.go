@@ -6072,6 +6072,57 @@ func TestParseNonNegativeInt32(t *testing.T) {
 	assert.Equal(t, int32(math.MaxInt32), parseNonNegativeInt32("999999999999999999999"))
 }
 
+func TestClampNonNegativeInt32(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, int32(0), clampNonNegativeInt32(math.MinInt64))
+	assert.Equal(t, int32(0), clampNonNegativeInt32(-1))
+	assert.Equal(t, int32(0), clampNonNegativeInt32(0))
+	assert.Equal(t, int32(42), clampNonNegativeInt32(42))
+	assert.Equal(t, int32(math.MaxInt32), clampNonNegativeInt32(math.MaxInt32))
+	assert.Equal(t, int32(math.MaxInt32), clampNonNegativeInt32(int64(math.MaxInt32)+1))
+	assert.Equal(t, int32(math.MaxInt32), clampNonNegativeInt32(math.MaxInt64))
+}
+
+func TestDiffStatsForPath_FallbackClampsSummedInt32Overflow(t *testing.T) {
+	// t.Setenv mutates process-wide PATH, so t.Parallel() is impossible here.
+	binDir := t.TempDir()
+	fakeGit := `#!/bin/sh
+case "$*" in
+  *"--shortstat"*)
+    echo "fatal: ambiguous argument 'HEAD'" >&2
+    exit 128
+    ;;
+  *"status --porcelain=v2"*)
+    printf '1 M. N... 100644 100644 100644 0000000 0000000 a.txt\0'
+    printf '1 M. N... 100644 100644 100644 0000000 0000000 b.txt\0'
+    exit 0
+    ;;
+  *"status --porcelain"*)
+    printf 'M  a.txt\nM  b.txt\n'
+    exit 0
+    ;;
+  *"--numstat"*)
+    printf '2147483647\t2147483647\ta.txt\0'
+    printf '2147483647\t2147483647\tb.txt\0'
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+`
+	testutil.WriteExecutable(t, filepath.Join(binDir, "git"), fakeGit)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	added, deleted, untracked, hasChanges, err := diffStatsForPath(context.Background(), t.TempDir())
+	require.NoError(t, err)
+	assert.True(t, hasChanges)
+	assert.Zero(t, untracked)
+	assert.Equal(t, int32(math.MaxInt32), added, "summed added lines must saturate at math.MaxInt32 instead of overflowing negative")
+	assert.Equal(t, int32(math.MaxInt32), deleted, "summed deleted lines must saturate at math.MaxInt32 instead of overflowing negative")
+}
+
 // truncateGitHint renders the appended-detail suffix for a degraded-close
 // error_hint. The table pins its four branches: empty (no suffix), single-
 // line, multi-line (first line only — a toast must stay one line), and

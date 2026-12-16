@@ -35,18 +35,10 @@ var SQLTruncateTableOrder = []string{
 
 // TruncateStatement is the DELETE one table needs to be emptied between tests.
 //
-// It exists for the ONE table whose rows are not all test data. Every store
-// open seeds oauth_clients with the three registrations this build ships
-// (store.SeedBuiltIns) -- their fields are constants of the build, and
-// api_tokens.client_id is a NOT NULL foreign key onto them -- so a plain
-// DELETE leaves every later insert failing the constraint. It is the same
-// reason the helpers re-seed revocation_event_sequence, expressed as a
-// predicate rather than as a re-insert so no second copy of the seeded VALUES
-// exists.
-//
-// A statement rather than a second list, because a caller that iterated one
-// list for the plain tables and another for the predicated ones could drop a
-// table from both.
+// It handles tables whose rows are not all test data (oauth_clients built-in
+// registrations seeded by store.SeedBuiltIns and the initial_setup_lock
+// singleton row). Expressing their preservation as a predicate avoids a second
+// copy of seeded VALUES and keeps one table list across every test helper.
 func TruncateStatement(table string) string {
 	switch table {
 	case "oauth_clients":

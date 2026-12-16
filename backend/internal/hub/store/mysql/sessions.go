@@ -67,6 +67,9 @@ func (c *mysqlConn) fromDBActiveSessionRow(r gendb.ListAllActiveSessionsRow) (st
 }
 
 func (s *sessionStore) Create(ctx context.Context, p store.CreateSessionParams) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
 	userAgent, err := s.conn.ks.SealString(p.UserAgent, sqlutil.UserSessionUserAgentAAD(p.ID))
 	if err != nil {
 		return err
@@ -75,17 +78,13 @@ func (s *sessionStore) Create(ctx context.Context, p store.CreateSessionParams) 
 	if err != nil {
 		return err
 	}
-	lastActiveAt := p.LastActiveAt
-	if lastActiveAt.IsZero() {
-		lastActiveAt = time.Now().UTC()
-	}
 	return (&mysqlStore{conn: s.conn}).RunInUserAuthTransaction(ctx, p.UserID, func(tx store.Store) error {
 		conn := tx.(*mysqlStore).conn
 		return conn.queryError(conn.q.CreateUserSession(ctx, gendb.CreateUserSessionParams{
 			SecretHash:         p.SecretHash,
 			ID:                 p.ID,
 			UserID:             p.UserID.String(),
-			LastActiveAt:       sqltime.NewMySQLTime(lastActiveAt),
+			LastActiveAt:       sqltime.NewMySQLTime(p.LastActiveAt),
 			ExpiresAt:          sqltime.NewMySQLTime(p.ExpiresAt),
 			UserAgent:          userAgent,
 			IpAddress:          ipAddress,
@@ -183,7 +182,7 @@ func (s *sessionStore) DeleteOthers(ctx context.Context, p store.DeleteOtherSess
 // auth_generation. The UPDATE's SET touches no always-changing column, so a
 // no-op re-stamp (session already at the target generation) changes zero rows;
 // the shared caller (ChangePassword) asserts rows-affected == 1. That holds on
-// MySQL because normalizeMySQLDSN forces CLIENT_FOUND_ROWS, so rowsAffected()
+// MySQL because parseNormalizedMySQLDSN forces CLIENT_FOUND_ROWS, so rowsAffected()
 // counts MATCHED rows -- like sqlite changes() and postgres :execrows -- rather
 // than CHANGED rows, and a matched row returns 1 even when its value is
 // unchanged.

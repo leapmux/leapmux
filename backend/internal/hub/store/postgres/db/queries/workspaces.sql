@@ -38,6 +38,13 @@ WITH to_delete AS (
 )
 DELETE FROM checkout_pin_reservations WHERE pin_id IN (SELECT pin_id FROM to_delete);
 
+-- name: ExpirePinReservationsByIDs :execrows
+DELETE FROM checkout_pin_reservations
+WHERE owner_user_id = $1
+  AND worker_id = $2
+  AND expires_ms <= $3
+  AND pin_id = ANY(sqlc.arg(pin_ids)::TEXT[]);
+
 -- name: GetWorkspaceByID :one
 SELECT * FROM workspaces WHERE id = $1 AND deleted_at IS NULL;
 

@@ -68,18 +68,14 @@ var unguardedOwnerFilterQueries = map[string]string{
 	// Cross-user TTL sweeps bind only a cutoff timestamp. Their PostgreSQL CTE joins stored user_id keys and accepts no caller ID.
 	"DeleteExpiredCommandReceipts": "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
 	"PruneClientAcksBefore":        "Cross-user TTL sweep binding only a cutoff timestamp. Its PostgreSQL CTE joins stored user_id keys and accepts no caller ID.",
-	// The per-user disconnect statements. Their user_id is not a CALLER id at
-	// all: it names WHOSE credentials to retire. The split from the whole-set
-	// cascade (RevokeAPITokensForOAuthClient, which carries no user_id and its
-	// own guard) exists precisely so a disconnect CANNOT be spelled as an
-	// empty sentinel (see the statements' own comments): these take a typed
-	// userid.UserID, and each Go wrapper refuses a zero id with
+	// The per-user disconnect authorization-code spend. Its user_id is not a
+	// CALLER id: it identifies WHOSE outstanding codes to spend. It takes a
+	// typed userid.UserID, and each Go wrapper refuses a zero id with
 	// ErrInvalidArgument before binding. The scanner recognizes
 	// userid.OwnerFilter/userid.New spellings, not the IsZero check on an
-	// already-typed value, so they are registered here with that reason
-	// rather than contorting the guard into a re-mint round trip.
-	"ListUserAPITokenIDsForOAuthClient":            "the per-user read pairing RevokeUserTokens; refuses a zero typed userid.UserID before binding",
-	"ConsumeActiveAuthorizationCodesForUserClient": "the disconnect's outstanding-code spend; same typed-id, zero refused in the wrapper",
+	// already-typed value, so it is registered here with that reason rather
+	// than contorting the guard into a re-mint round trip.
+	"ConsumeActiveAuthorizationCodesForUserClient": "the disconnect's outstanding-code spend; refuses a zero typed userid.UserID before binding",
 }
 
 // unscopedOwnerKeyedQueries are the queries that touch an owner-keyed table --

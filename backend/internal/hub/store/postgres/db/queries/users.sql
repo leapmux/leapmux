@@ -33,10 +33,11 @@ FOR UPDATE;
 -- name: LockUserRow :exec
 UPDATE users SET auth_generation = auth_generation WHERE id = $1;
 
--- Locks the singleton initial-setup row so concurrent /setup requests across
--- Hub replicas serialize even while the users table is empty.
+-- Locks and increments the singleton initial-setup row so concurrent /setup
+-- requests across Hub replicas serialize even while the users table is empty
+-- and trigger write-write conflict retry under CockroachDB/YugabyteDB.
 -- name: LockInitialSetup :one
-SELECT id FROM initial_setup_lock WHERE id = 1 FOR UPDATE;
+UPDATE initial_setup_lock SET seq = seq + 1 WHERE id = 1 RETURNING seq;
 
 -- name: GetUserByIDIncludeDeleted :one
 SELECT * FROM users WHERE id = $1;
@@ -116,7 +117,7 @@ WHERE id = $4
 RETURNING id;
 
 -- name: UpdateUserEmail :one
-UPDATE users SET email = $1, email_verified = $2, pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_attempts = 0, updated_at = NOW()
+UPDATE users SET email = $1, email_verified = $2, pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_updated_at = NULL, pending_email_attempts = 0, updated_at = NOW()
 WHERE id = $3
 RETURNING id;
 
@@ -193,7 +194,7 @@ SELECT EXISTS(SELECT 1 FROM users WHERE deleted_at IS NULL LIMIT 1);
 -- burned code as minted a full lifetime ago and re-mint inside the
 -- cooldown. The comparison stays on the app clock, the clock that wrote
 -- the blockade.
-UPDATE users SET pending_email = sqlc.arg(pending_email), pending_email_token = sqlc.arg(pending_email_token), pending_email_expires_at = sqlc.narg(pending_email_expires_at), pending_email_unblocked_at = sqlc.arg(pending_email_unblocked_at), pending_email_attempts = 0, updated_at = NOW()
+UPDATE users SET pending_email = sqlc.arg(pending_email), pending_email_token = sqlc.arg(pending_email_token), pending_email_expires_at = sqlc.narg(pending_email_expires_at), pending_email_unblocked_at = sqlc.arg(pending_email_unblocked_at), pending_email_attempts = 0, pending_email_updated_at = sqlc.arg(now), updated_at = NOW()
 WHERE id = sqlc.arg(id)
   AND (pending_email_unblocked_at IS NULL
        OR pending_email_unblocked_at <= sqlc.arg(now));
@@ -201,23 +202,24 @@ WHERE id = sqlc.arg(id)
 -- name: ClearPendingEmailCode :exec
 -- ClearPendingEmailCode drops an undelivered code and KEEPS the pending
 -- address. A NULL token is the "no live code, address still pending"
--- state: ConsumeVerificationAttempt and ClearStalePendingEmails both
--- filter pending_email_token IS NOT NULL, so neither acts on it. The clear
+-- state: ConsumeVerificationAttempt filters pending_email_token IS NOT NULL so
+-- it does not act on it, while ClearStalePendingEmails reaps abandoned
+-- codeless rows once pending_email_updated_at passes cutoff. The clear
 -- writes the caller's unblocked_at -- the failure window a refused send
 -- leaves -- so the gate above and the reported countdown agree that the
 -- retry a failed send invites waits out that window instead of landing at
 -- request speed; a NULL (the zero instant the caller binds) leaves no
 -- blockade at all. Unconditional on purpose: it undoes a mint that the
 -- relay refused.
-UPDATE users SET pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = sqlc.narg(unblocked_at), pending_email_attempts = 0, updated_at = sqlc.arg(now)
+UPDATE users SET pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = sqlc.narg(unblocked_at), pending_email_attempts = 0, pending_email_updated_at = sqlc.arg(now), updated_at = NOW()
 WHERE id = sqlc.arg(id);
 
 -- name: ClearPendingEmail :exec
-UPDATE users SET pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_attempts = 0, updated_at = NOW()
+UPDATE users SET pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_updated_at = NULL, pending_email_attempts = 0, updated_at = NOW()
 WHERE id = $1;
 
 -- name: PromotePendingEmail :one
-UPDATE users SET email = pending_email, email_verified = TRUE, pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_attempts = 0, updated_at = NOW()
+UPDATE users SET email = pending_email, email_verified = TRUE, pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_updated_at = NULL, pending_email_attempts = 0, updated_at = NOW()
 WHERE id = $1 AND pending_email != ''
 RETURNING id;
 
@@ -236,19 +238,33 @@ WHERE id = $1 AND pending_email_token IS NOT NULL
 RETURNING *;
 
 -- name: ClearCompetingPendingEmails :exec
-UPDATE users SET pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_attempts = 0, updated_at = NOW()
+UPDATE users SET pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_updated_at = NULL, pending_email_attempts = 0, updated_at = NOW()
 WHERE pending_email = $1 AND id != $2;
 
 -- name: ClearStalePendingEmails :execresult
 -- The second branch reaps a codeless row: a send the relay refused leaves the
 -- ADDRESS with no token and no expiry (ClearPendingEmailCode), so the
 -- expiry compare can never see it and an abandoned address would otherwise
--- outlive the database. updated_at is the only instant such a row carries,
--- and ClearPendingEmailCode stamps it.
-UPDATE users SET pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_attempts = 0, updated_at = NOW()
-WHERE pending_email != ''
-  AND ((pending_email_token IS NOT NULL AND pending_email_expires_at IS NOT NULL AND pending_email_expires_at < sqlc.arg(cutoff))
-    OR (pending_email_token IS NULL AND updated_at < sqlc.arg(codeless_cutoff)));
+-- outlive the database. pending_email_updated_at tracks when the pending
+-- email state changed, so unrelated writes to users.updated_at (such as
+-- UpdatePrefs) cannot reset the retention clock.
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility,
+-- and repeat the mutable predicate on the outer UPDATE for PostgreSQL
+-- EvalPlanQual safety under READ COMMITTED.
+WITH to_clear AS (
+    SELECT u.id FROM users u
+    WHERE u.pending_email != ''
+      AND ((u.pending_email_token IS NOT NULL AND u.pending_email_expires_at IS NOT NULL AND u.pending_email_expires_at < sqlc.arg(cutoff))
+        OR (u.pending_email_token IS NULL AND u.pending_email_updated_at IS NOT NULL AND u.pending_email_updated_at < sqlc.arg(cutoff)))
+    LIMIT 1000
+)
+UPDATE users u
+SET pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_updated_at = NULL, pending_email_attempts = 0, updated_at = NOW()
+FROM to_clear d
+WHERE u.id = d.id
+  AND u.pending_email != ''
+  AND ((u.pending_email_token IS NOT NULL AND u.pending_email_expires_at IS NOT NULL AND u.pending_email_expires_at < sqlc.arg(cutoff))
+    OR (u.pending_email_token IS NULL AND u.pending_email_updated_at IS NOT NULL AND u.pending_email_updated_at < sqlc.arg(cutoff)));
 
 -- name: BumpUserAuthGeneration :one
 -- The query itself has no deleted_at guard, so it would act on a

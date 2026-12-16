@@ -66,6 +66,9 @@ func (c *pgConn) fromDBActiveSessionRow(r gendb.ListAllActiveSessionsRow) (store
 }
 
 func (s *sessionStore) Create(ctx context.Context, p store.CreateSessionParams) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
 	userAgent, err := s.conn.ks.SealString(p.UserAgent, sqlutil.UserSessionUserAgentAAD(p.ID))
 	if err != nil {
 		return err
@@ -74,16 +77,12 @@ func (s *sessionStore) Create(ctx context.Context, p store.CreateSessionParams) 
 	if err != nil {
 		return err
 	}
-	lastActiveAt := p.LastActiveAt
-	if lastActiveAt.IsZero() {
-		lastActiveAt = time.Now().UTC()
-	}
 	return (&pgStore{conn: s.conn}).RunInUserAuthTransaction(ctx, p.UserID, func(tx store.Store) error {
 		return mapErr(tx.(*pgStore).conn.q.CreateUserSession(ctx, gendb.CreateUserSessionParams{
 			SecretHash:         p.SecretHash,
 			ID:                 p.ID,
 			UserID:             p.UserID.String(),
-			LastActiveAt:       pgtime.New(lastActiveAt),
+			LastActiveAt:       pgtime.New(p.LastActiveAt),
 			ExpiresAt:          pgtime.New(p.ExpiresAt),
 			UserAgent:          userAgent,
 			IpAddress:          ipAddress,

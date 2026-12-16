@@ -81,6 +81,32 @@ func InitDefaults(ctx context.Context, st store.Store, userID userid.UserID) err
 	return nil
 }
 
+// NeedsDefaults reports whether existing is missing any built-in default
+// section or carries a drifted built-in section name. Callers inside a
+// read-only transaction can use this pure check to avoid a redundant pre-tx
+// ListByUserID on steady-state accounts and only run EnsureDefaults outside
+// the transaction when backfill or rename reconciliation is actually needed.
+func NeedsDefaults(existing []store.WorkspaceSection) bool {
+	present := presentDefaults(existing)
+	for _, def := range defaults {
+		sec, ok := present[def.sectionType]
+		if !ok || sec.Name != def.name {
+			return true
+		}
+	}
+	return false
+}
+
+func presentDefaults(existing []store.WorkspaceSection) map[leapmuxv1.SectionType]store.WorkspaceSection {
+	present := make(map[leapmuxv1.SectionType]store.WorkspaceSection, len(existing))
+	for _, sec := range existing {
+		if sec.SectionType != leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM {
+			present[sec.SectionType] = sec
+		}
+	}
+	return present
+}
+
 // EnsureDefaults inserts any built-in default sections missing from existing
 // for userID and syncs the name of any existing built-in section whose stored
 // label has drifted from defaults. It returns true when at least one default
@@ -97,22 +123,8 @@ func EnsureDefaults(
 	userID userid.UserID,
 	existing []store.WorkspaceSection,
 ) (bool, error) {
-	present := make(map[leapmuxv1.SectionType]store.WorkspaceSection, len(existing))
-	for _, sec := range existing {
-		if sec.SectionType != leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM {
-			present[sec.SectionType] = sec
-		}
-	}
-
-	needsSync := false
-	for _, def := range defaults {
-		sec, ok := present[def.sectionType]
-		if !ok || sec.Name != def.name {
-			needsSync = true
-			break
-		}
-	}
-	if !needsSync {
+	present := presentDefaults(existing)
+	if !NeedsDefaults(existing) {
 		return false, nil
 	}
 

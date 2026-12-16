@@ -25,4 +25,5 @@ INSERT INTO user_command_receipts (
 -- name: DeleteExpiredCommandReceipts :execresult
 DELETE FROM user_command_receipts
 WHERE expires_at < sqlc.arg(before)
+ORDER BY expires_at ASC, user_id ASC, idempotency_key ASC
 LIMIT 1000;

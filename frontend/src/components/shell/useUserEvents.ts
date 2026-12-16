@@ -115,12 +115,7 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
     }
   }
 
-  const tearDown = () => {
-    connectionGeneration++
-    if (reconnectPending) {
-      reconnectBackoff.reset(RECONNECT_KEY)
-      reconnectPending = false
-    }
+  const closeActiveTransport = () => {
     const closingSocket = socket
     socket = undefined
     if (closingSocket) {
@@ -134,6 +129,65 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
       bridgeCleanup = undefined
     }
     setBootstrapped(false)
+  }
+
+  const tearDown = () => {
+    connectionGeneration++
+    if (reconnectPending) {
+      reconnectBackoff.reset(RECONNECT_KEY)
+      reconnectPending = false
+    }
+    closeActiveTransport()
+  }
+
+  const dispatchEvent = (evt: WatchUserEvent): 'ok' | 'stale-bootstrap' => {
+    const e = evt.event
+    switch (e.case) {
+      case 'bootstrap': {
+        if (!isOwnTenant(opts.userId(), e.value.userId, 'sync bootstrap'))
+          return 'ok'
+        if (lastObservedRev !== null && e.value.rev < lastObservedRev) {
+          log.warn('rejecting regressive sync bootstrap rev and reconnecting', {
+            expectedAtLeast: lastObservedRev.toString(),
+            got: e.value.rev.toString(),
+          })
+          return 'stale-bootstrap'
+        }
+        lastObservedRev = e.value.rev
+        reconnectBackoff.reset(RECONNECT_KEY)
+        batch(() => {
+          if (e.value.subscriberClientId)
+            safeCallListener('subscriberClientId', () => opts.onSubscriberClientId?.(e.value.subscriberClientId))
+          safeCallListener('bootstrap', () => opts.onSyncBootstrap?.(e.value))
+          setBootstrapped(true)
+        })
+        return 'ok'
+      }
+      case 'delta': {
+        if (lastObservedRev !== null && e.value.rev < lastObservedRev) {
+          log.warn('dropping regressive sync delta rev', {
+            expectedAtLeast: lastObservedRev.toString(),
+            got: e.value.rev.toString(),
+          })
+          return 'ok'
+        }
+        lastObservedRev = e.value.rev
+        batch(() => {
+          safeCallListener('delta', () => opts.onSyncDelta?.(e.value))
+        })
+        return 'ok'
+      }
+      case 'presence':
+        opts.activeClient.update(e.value.workspaceId, e.value.activeClientId)
+        return 'ok'
+      case 'accountStateChanged':
+        safeCallListener('accountStateChanged', () => opts.onAccountStateChanged?.(e.value))
+        return 'ok'
+      case 'layoutEvents':
+        // Consumed by the Control CLI layout watch stream, not the browser shell.
+        return 'ok'
+    }
+    return 'ok'
   }
 
   const scheduleReconnect = (userId: string, generation: number) => {
@@ -173,40 +227,15 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
     const workspaceIds = opts.allowedWorkspaceIds?.() ?? []
     const clientId = getTabInstanceId()
 
-    const forceReconnectForStaleBootstrap = () => {
-      if (disposed || generation !== connectionGeneration || opts.userId() !== userId)
-        return
-      const closingSocket = socket
-      socket = undefined
-      if (closingSocket) {
-        try {
-          closingSocket.close()
-        }
-        catch {}
-      }
-      if (bridgeCleanup) {
-        bridgeCleanup()
-        bridgeCleanup = undefined
-      }
-      setBootstrapped(false)
-      scheduleReconnect(userId, generation)
-    }
-
     const handleFrame = (raw: Uint8Array) => {
       const evt = decodeFrame(raw)
       if (!evt)
         return
-      const outcome = dispatchEvent(opts, evt, setBootstrapped, {
-        getLastObservedRev: () => lastObservedRev,
-        setLastObservedRev: (rev: bigint) => {
-          lastObservedRev = rev
-        },
-        onBootstrapAccepted: () => {
-          reconnectBackoff.reset(RECONNECT_KEY)
-        },
-      })
-      if (outcome === 'stale-bootstrap') {
-        forceReconnectForStaleBootstrap()
+      if (dispatchEvent(evt) === 'stale-bootstrap') {
+        if (disposed || generation !== connectionGeneration || opts.userId() !== userId)
+          return
+        closeActiveTransport()
+        scheduleReconnect(userId, generation)
       }
     }
 
@@ -323,67 +352,4 @@ function safeCallListener(label: string, fn: () => void): void {
   catch (err) {
     log.warn(`userEvents listener threw during ${label}`, { err })
   }
-}
-
-interface DispatchRevState {
-  getLastObservedRev: () => bigint | null
-  setLastObservedRev: (rev: bigint) => void
-  onBootstrapAccepted: () => void
-}
-
-function dispatchEvent(
-  opts: UseUserEventsOpts,
-  evt: WatchUserEvent,
-  setBootstrapped: (b: boolean) => void,
-  revState: DispatchRevState,
-): 'ok' | 'stale-bootstrap' {
-  const e = evt.event
-  switch (e.case) {
-    case 'bootstrap': {
-      if (!isOwnTenant(opts.userId(), e.value.userId, 'sync bootstrap'))
-        return 'ok'
-      const prevRev = revState.getLastObservedRev()
-      if (prevRev !== null && e.value.rev < prevRev) {
-        log.warn('rejecting regressive sync bootstrap rev and reconnecting', {
-          expectedAtLeast: prevRev.toString(),
-          got: e.value.rev.toString(),
-        })
-        return 'stale-bootstrap'
-      }
-      revState.setLastObservedRev(e.value.rev)
-      revState.onBootstrapAccepted()
-      batch(() => {
-        if (e.value.subscriberClientId)
-          safeCallListener('subscriberClientId', () => opts.onSubscriberClientId?.(e.value.subscriberClientId))
-        safeCallListener('bootstrap', () => opts.onSyncBootstrap?.(e.value))
-        setBootstrapped(true)
-      })
-      return 'ok'
-    }
-    case 'delta': {
-      const prevRev = revState.getLastObservedRev()
-      if (prevRev !== null && e.value.rev < prevRev) {
-        log.warn('dropping regressive sync delta rev', {
-          expectedAtLeast: prevRev.toString(),
-          got: e.value.rev.toString(),
-        })
-        return 'ok'
-      }
-      revState.setLastObservedRev(e.value.rev)
-      batch(() => {
-        safeCallListener('delta', () => opts.onSyncDelta?.(e.value))
-      })
-      return 'ok'
-    }
-    case 'presence':
-      opts.activeClient.update(e.value.workspaceId, e.value.activeClientId)
-      return 'ok'
-    case 'accountStateChanged':
-      safeCallListener('accountStateChanged', () => opts.onAccountStateChanged?.(e.value))
-      return 'ok'
-    case 'layoutEvents':
-      // Consumed by the Control CLI layout watch stream, not the browser shell.
-      return 'ok'
-  }
-  return 'ok'
 }

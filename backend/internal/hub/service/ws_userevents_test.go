@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1527,41 +1526,70 @@ func TestUserEvents_WorkerSocketReplacementBroadcastsPresence(t *testing.T) {
 type postgresTxAbortStore struct {
 	store.Store
 	inTx            bool
-	mu              *sync.Mutex
-	aborted         bool
+	aborted         *atomic.Bool
 	txSectionWrites *atomic.Int64
+	sectionReads    *atomic.Int64
 	raceConflict    *atomic.Bool
+}
+
+func (s *postgresTxAbortStore) childTxStore(tx store.Store) *postgresTxAbortStore {
+	aborted := s.aborted
+	if !s.inTx || aborted == nil {
+		aborted = &atomic.Bool{}
+	}
+	return &postgresTxAbortStore{
+		Store:           tx,
+		inTx:            true,
+		aborted:         aborted,
+		txSectionWrites: s.txSectionWrites,
+		sectionReads:    s.sectionReads,
+		raceConflict:    s.raceConflict,
+	}
 }
 
 func (s *postgresTxAbortStore) RunInTransaction(ctx context.Context, fn func(tx store.Store) error) error {
 	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
-		wrapped := &postgresTxAbortStore{
-			Store:           tx,
-			inTx:            true,
-			mu:              &sync.Mutex{},
-			txSectionWrites: s.txSectionWrites,
-			raceConflict:    s.raceConflict,
-		}
-		return fn(wrapped)
+		return fn(s.childTxStore(tx))
+	})
+}
+
+func (s *postgresTxAbortStore) RunInUserAuthTransaction(ctx context.Context, userID userid.UserID, fn func(tx store.Store) error) error {
+	return s.Store.RunInUserAuthTransaction(ctx, userID, func(tx store.Store) error {
+		return fn(s.childTxStore(tx))
 	})
 }
 
 func (s *postgresTxAbortStore) isAborted() bool {
-	if !s.inTx || s.mu == nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.aborted
+	return s.inTx && s.aborted != nil && s.aborted.Load()
 }
 
 func (s *postgresTxAbortStore) markAborted() {
-	if !s.inTx || s.mu == nil {
-		return
+	if s.inTx && s.aborted != nil {
+		s.aborted.Store(true)
 	}
-	s.mu.Lock()
-	s.aborted = true
-	s.mu.Unlock()
+}
+
+func guardTx[T any](parent *postgresTxAbortStore, fn func() (T, error)) (T, error) {
+	var zero T
+	if parent.isAborted() {
+		return zero, errSimulatedPostgresTxAborted
+	}
+	v, err := fn()
+	if err != nil {
+		parent.markAborted()
+	}
+	return v, err
+}
+
+func guardErr(parent *postgresTxAbortStore, fn func() error) error {
+	if parent.isAborted() {
+		return errSimulatedPostgresTxAborted
+	}
+	err := fn()
+	if err != nil {
+		parent.markAborted()
+	}
+	return err
 }
 
 func (s *postgresTxAbortStore) WorkspaceSections() store.WorkspaceSectionStore {
@@ -1578,6 +1606,34 @@ func (s *postgresTxAbortStore) WorkspaceSectionItems() store.WorkspaceSectionIte
 	}
 }
 
+func (s *postgresTxAbortStore) Layout() store.LayoutStore {
+	return &postgresTxAbortLayoutStore{
+		LayoutStore: s.Store.Layout(),
+		parent:      s,
+	}
+}
+
+func (s *postgresTxAbortStore) Workspaces() store.WorkspaceStore {
+	return &postgresTxAbortWorkspaceStore{
+		WorkspaceStore: s.Store.Workspaces(),
+		parent:         s,
+	}
+}
+
+func (s *postgresTxAbortStore) UserSync() store.UserSyncStore {
+	return &postgresTxAbortUserSyncStore{
+		UserSyncStore: s.Store.UserSync(),
+		parent:        s,
+	}
+}
+
+func (s *postgresTxAbortStore) Users() store.UserStore {
+	return &postgresTxAbortUserStore{
+		UserStore: s.Store.Users(),
+		parent:    s,
+	}
+}
+
 type postgresTxAbortSectionStore struct {
 	store.WorkspaceSectionStore
 	parent *postgresTxAbortStore
@@ -1589,50 +1645,38 @@ func (s *postgresTxAbortSectionStore) Create(ctx context.Context, p store.Create
 	if s.parent.inTx {
 		s.parent.txSectionWrites.Add(1)
 	}
-	if s.parent.isAborted() {
-		return errSimulatedPostgresTxAborted
-	}
-	// Simulate a concurrent peer inserting the exact same default section first so
-	// the caller's Create hits idx_workspace_sections_user_default_type and returns
-	// store.ErrConflict. On PostgreSQL, that 23505 inside a transaction poisons the
-	// transaction (25P02) even when Go ignores store.ErrConflict.
-	if s.parent.raceConflict.CompareAndSwap(true, false) {
-		peerParams := p
-		peerParams.ID = id.Generate()
-		if err := s.WorkspaceSectionStore.Create(ctx, peerParams); err != nil {
-			return err
+	return guardErr(s.parent, func() error {
+		// Simulate a concurrent peer inserting the exact same default section first so
+		// the caller's Create hits idx_workspace_sections_user_default_type and returns
+		// store.ErrConflict. On PostgreSQL, that 23505 inside a transaction poisons the
+		// transaction (25P02) even when Go ignores store.ErrConflict.
+		if s.parent.raceConflict.CompareAndSwap(true, false) {
+			peerParams := p
+			peerParams.ID = id.Generate()
+			if err := s.WorkspaceSectionStore.Create(ctx, peerParams); err != nil {
+				return err
+			}
 		}
-	}
-	err := s.WorkspaceSectionStore.Create(ctx, p)
-	if err != nil {
-		s.parent.markAborted()
-	}
-	return err
+		return s.WorkspaceSectionStore.Create(ctx, p)
+	})
 }
 
 func (s *postgresTxAbortSectionStore) UpdateDefaultName(ctx context.Context, p store.RenameWorkspaceSectionParams) error {
 	if s.parent.inTx {
 		s.parent.txSectionWrites.Add(1)
 	}
-	if s.parent.isAborted() {
-		return errSimulatedPostgresTxAborted
-	}
-	err := s.WorkspaceSectionStore.UpdateDefaultName(ctx, p)
-	if err != nil {
-		s.parent.markAborted()
-	}
-	return err
+	return guardErr(s.parent, func() error {
+		return s.WorkspaceSectionStore.UpdateDefaultName(ctx, p)
+	})
 }
 
 func (s *postgresTxAbortSectionStore) ListByUserID(ctx context.Context, userID userid.UserID) ([]store.WorkspaceSection, error) {
-	if s.parent.isAborted() {
-		return nil, errSimulatedPostgresTxAborted
+	if s.parent.sectionReads != nil {
+		s.parent.sectionReads.Add(1)
 	}
-	rows, err := s.WorkspaceSectionStore.ListByUserID(ctx, userID)
-	if err != nil {
-		s.parent.markAborted()
-	}
-	return rows, err
+	return guardTx(s.parent, func() ([]store.WorkspaceSection, error) {
+		return s.WorkspaceSectionStore.ListByUserID(ctx, userID)
+	})
 }
 
 type postgresTxAbortSectionItemStore struct {
@@ -1641,14 +1685,77 @@ type postgresTxAbortSectionItemStore struct {
 }
 
 func (s *postgresTxAbortSectionItemStore) ListByUser(ctx context.Context, userID userid.UserID) ([]store.WorkspaceSectionItem, error) {
-	if s.parent.isAborted() {
-		return nil, errSimulatedPostgresTxAborted
-	}
-	rows, err := s.WorkspaceSectionItemStore.ListByUser(ctx, userID)
-	if err != nil {
-		s.parent.markAborted()
-	}
-	return rows, err
+	return guardTx(s.parent, func() ([]store.WorkspaceSectionItem, error) {
+		return s.WorkspaceSectionItemStore.ListByUser(ctx, userID)
+	})
+}
+
+type postgresTxAbortLayoutStore struct {
+	store.LayoutStore
+	parent *postgresTxAbortStore
+}
+
+func (s *postgresTxAbortLayoutStore) ListNodesByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]store.LayoutNode, error) {
+	return guardTx(s.parent, func() ([]store.LayoutNode, error) {
+		return s.LayoutStore.ListNodesByWorkspaces(ctx, userID, workspaceIDs)
+	})
+}
+
+func (s *postgresTxAbortLayoutStore) ListFloatingWindowsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]store.LayoutFloatingWindow, error) {
+	return guardTx(s.parent, func() ([]store.LayoutFloatingWindow, error) {
+		return s.LayoutStore.ListFloatingWindowsByWorkspaces(ctx, userID, workspaceIDs)
+	})
+}
+
+func (s *postgresTxAbortLayoutStore) ListTabsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]store.LayoutTab, error) {
+	return guardTx(s.parent, func() ([]store.LayoutTab, error) {
+		return s.LayoutStore.ListTabsByWorkspaces(ctx, userID, workspaceIDs)
+	})
+}
+
+func (s *postgresTxAbortLayoutStore) ListCheckoutPinsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]store.WorkspaceCheckoutPin, error) {
+	return guardTx(s.parent, func() ([]store.WorkspaceCheckoutPin, error) {
+		return s.LayoutStore.ListCheckoutPinsByWorkspaces(ctx, userID, workspaceIDs)
+	})
+}
+
+type postgresTxAbortWorkspaceStore struct {
+	store.WorkspaceStore
+	parent *postgresTxAbortStore
+}
+
+func (s *postgresTxAbortWorkspaceStore) ListAccessible(ctx context.Context, p store.ListAccessibleWorkspacesParams) ([]store.Workspace, error) {
+	return guardTx(s.parent, func() ([]store.Workspace, error) {
+		return s.WorkspaceStore.ListAccessible(ctx, p)
+	})
+}
+
+type postgresTxAbortUserSyncStore struct {
+	store.UserSyncStore
+	parent *postgresTxAbortStore
+}
+
+func (s *postgresTxAbortUserSyncStore) GetRev(ctx context.Context, userID userid.UserID) (uint64, error) {
+	return guardTx(s.parent, func() (uint64, error) {
+		return s.UserSyncStore.GetRev(ctx, userID)
+	})
+}
+
+func (s *postgresTxAbortUserSyncStore) ListClientAcksByPrefix(ctx context.Context, userID userid.UserID, lower, upper string) ([]store.ClientAck, error) {
+	return guardTx(s.parent, func() ([]store.ClientAck, error) {
+		return s.UserSyncStore.ListClientAcksByPrefix(ctx, userID, lower, upper)
+	})
+}
+
+type postgresTxAbortUserStore struct {
+	store.UserStore
+	parent *postgresTxAbortStore
+}
+
+func (s *postgresTxAbortUserStore) GetPrefs(ctx context.Context, id string) (string, error) {
+	return guardTx(s.parent, func() (string, error) {
+		return s.UserStore.GetPrefs(ctx, id)
+	})
 }
 
 func TestUserEvents_SectionDefaultsBackfillRunsOutsideTransaction(t *testing.T) {
@@ -1666,12 +1773,14 @@ func TestUserEvents_SectionDefaultsBackfillRunsOutsideTransaction(t *testing.T) 
 	ownerUID := userid.MustNew(user.ID)
 
 	var txSectionWrites atomic.Int64
+	var sectionReads atomic.Int64
 	var raceConflict atomic.Bool
 	raceConflict.Store(true)
 
 	wrappedStore := &postgresTxAbortStore{
 		Store:           rawStore,
 		txSectionWrites: &txSectionWrites,
+		sectionReads:    &sectionReads,
 		raceConflict:    &raceConflict,
 	}
 
@@ -1731,6 +1840,28 @@ func TestUserEvents_SectionDefaultsBackfillRunsOutsideTransaction(t *testing.T) 
 	}
 	assert.Equal(t, "Archived", restoredArchivedName, "DomainSections delta must reconcile drifted default section labels")
 	assert.Zero(t, txSectionWrites.Load(), "DomainSections delta must reconcile default sections outside RunInTransaction")
+
+	// 3. Steady-state bootstrap and DomainSections delta on an account that
+	// already has canonical defaults must read WorkspaceSections().ListByUserID
+	// once, not twice. Use an isolated second user so closing conn above cannot
+	// race the broadcast count.
+	steadyUser := storetest.SeedUser(t, rawStore, "pg-section-steady-owner")
+	steadyUID := userid.MustNew(steadyUser.ID)
+	require.NoError(t, sections.InitDefaults(ctx, rawStore, steadyUID))
+	steadyBearer := issueScopedAPIBearer(t, rawStore, bearer.tv, bearer.sessionCache, steadyUser.ID, "workspace:read")
+
+	sectionReads.Store(0)
+	conn2 := dialUserEvents(t, ctx, srv.URL, steadyBearer, channelwire.UserEventsOptions{
+		ClientID: "tab-pg-backfill-2",
+	})
+	boot2 := readWatchUserEvent(t, ctx, conn2).GetBootstrap()
+	require.NotNil(t, boot2)
+	assert.Equal(t, int64(1), sectionReads.Load(), "steady-state bootstrap must read workspace sections once")
+
+	sectionReads.Store(0)
+	broadcaster.Publish(steadyUID, syncbus.Notification{Domains: syncbus.DomainSections})
+	require.NotNil(t, readWatchUserEvent(t, ctx, conn2).GetDelta())
+	assert.Equal(t, int64(1), sectionReads.Load(), "steady-state DomainSections delta must read workspace sections once")
 }
 
 func TestUserEvents_ClampsMonotonicRevAcrossOutOfOrderNotifications(t *testing.T) {

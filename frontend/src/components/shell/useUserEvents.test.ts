@@ -990,85 +990,89 @@ describe('useUserEvents (desktop bridge path)', () => {
   it('drops regressive deltas, reconnects on regressive bootstrap, and resets rev floor on accountKey switch', async () => {
     bridge.isTauri = true
     await createRoot(async (dispose) => {
-      const [userId] = createSignal('user-1')
-      const [accountKey, setAccountKey] = createSignal<string | null>('hub-a:user-1')
-      const onSyncBootstrap = vi.fn()
-      const onSyncDelta = vi.fn()
-      const hook = useUserEvents({
-        userId,
-        accountKey,
-        activeClient: createActiveClientStore(),
-        onSyncBootstrap,
-        onSyncDelta,
-      })
-      await settleBridge()
+      try {
+        const [userId] = createSignal('user-1')
+        const [accountKey, setAccountKey] = createSignal<string | null>('hub-a:user-1')
+        const onSyncBootstrap = vi.fn()
+        const onSyncDelta = vi.fn()
+        const hook = useUserEvents({
+          userId,
+          accountKey,
+          activeClient: createActiveClientStore(),
+          onSyncBootstrap,
+          onSyncDelta,
+        })
+        await settleBridge()
 
-      // Accept bootstrap rev 5.
-      bridge.receivers[0]!.onMessage(frameEvent(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, { userId: 'user-1', rev: 5n }),
-        },
-      })))
-      expect(hook.bootstrapped()).toBe(true)
-      expect(onSyncBootstrap).toHaveBeenCalledTimes(1)
+        // Accept bootstrap rev 5.
+        bridge.receivers[0]!.onMessage(frameEvent(create(WatchUserEventSchema, {
+          event: {
+            case: 'bootstrap',
+            value: create(UserSyncBootstrapSchema, { userId: 'user-1', rev: 5n }),
+          },
+        })))
+        expect(hook.bootstrapped()).toBe(true)
+        expect(onSyncBootstrap).toHaveBeenCalledTimes(1)
 
-      // Foreign-tenant bootstrap with huge rev must NOT advance the rev watermark.
-      bridge.receivers[0]!.onMessage(frameEvent(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, { userId: 'other-user', rev: 999n }),
-        },
-      })))
-      expect(onSyncBootstrap).toHaveBeenCalledTimes(1)
+        // Foreign-tenant bootstrap with huge rev must NOT advance the rev floor.
+        bridge.receivers[0]!.onMessage(frameEvent(create(WatchUserEventSchema, {
+          event: {
+            case: 'bootstrap',
+            value: create(UserSyncBootstrapSchema, { userId: 'other-user', rev: 999n }),
+          },
+        })))
+        expect(onSyncBootstrap).toHaveBeenCalledTimes(1)
 
-      // Strictly older delta (rev 4) is dropped; equal delta (rev 5) and higher delta (rev 7) apply.
-      bridge.receivers[0]!.onMessage(frameEvent(create(WatchUserEventSchema, {
-        event: {
-          case: 'delta',
-          value: create(UserSyncDeltaSchema, { rev: 4n }),
-        },
-      })))
-      bridge.receivers[0]!.onMessage(frameEvent(create(WatchUserEventSchema, {
-        event: {
-          case: 'delta',
-          value: create(UserSyncDeltaSchema, { rev: 5n }),
-        },
-      })))
-      bridge.receivers[0]!.onMessage(frameEvent(create(WatchUserEventSchema, {
-        event: {
-          case: 'delta',
-          value: create(UserSyncDeltaSchema, { rev: 7n }),
-        },
-      })))
-      expect(onSyncDelta).toHaveBeenCalledTimes(2)
+        // Strictly older delta (rev 4) is dropped; equal delta (rev 5) and higher delta (rev 7) apply.
+        bridge.receivers[0]!.onMessage(frameEvent(create(WatchUserEventSchema, {
+          event: {
+            case: 'delta',
+            value: create(UserSyncDeltaSchema, { rev: 4n }),
+          },
+        })))
+        bridge.receivers[0]!.onMessage(frameEvent(create(WatchUserEventSchema, {
+          event: {
+            case: 'delta',
+            value: create(UserSyncDeltaSchema, { rev: 5n }),
+          },
+        })))
+        bridge.receivers[0]!.onMessage(frameEvent(create(WatchUserEventSchema, {
+          event: {
+            case: 'delta',
+            value: create(UserSyncDeltaSchema, { rev: 7n }),
+          },
+        })))
+        expect(onSyncDelta).toHaveBeenCalledTimes(2)
 
-      // Reconnect on same account preserves rev floor: stale bootstrap (rev 6) forces reconnect without bootstrapping.
-      await hook.reconnect()
-      await settleBridge()
-      expect(bridge.openCalls).toBe(2)
-      bridge.receivers[1]!.onMessage(frameEvent(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, { userId: 'user-1', rev: 6n }),
-        },
-      })))
-      expect(hook.bootstrapped()).toBe(false)
-      expect(onSyncBootstrap).toHaveBeenCalledTimes(1)
-      expect(bridge.closedRelayIds).toContain(bridge.openedRelayIds[1])
+        // Reconnect on same account preserves rev floor: stale bootstrap (rev 6) forces reconnect without bootstrapping.
+        await hook.reconnect()
+        await settleBridge()
+        expect(bridge.openCalls).toBe(2)
+        bridge.receivers[1]!.onMessage(frameEvent(create(WatchUserEventSchema, {
+          event: {
+            case: 'bootstrap',
+            value: create(UserSyncBootstrapSchema, { userId: 'user-1', rev: 6n }),
+          },
+        })))
+        expect(hook.bootstrapped()).toBe(false)
+        expect(onSyncBootstrap).toHaveBeenCalledTimes(1)
+        expect(bridge.closedRelayIds).toContain(bridge.openedRelayIds[1])
 
-      // Switching accountKey (different Hub, same userId) resets rev floor so rev 1 is accepted.
-      setAccountKey('hub-b:user-1')
-      await settleBridge()
-      bridge.receivers[bridge.receivers.length - 1]!.onMessage(frameEvent(create(WatchUserEventSchema, {
-        event: {
-          case: 'bootstrap',
-          value: create(UserSyncBootstrapSchema, { userId: 'user-1', rev: 1n }),
-        },
-      })))
-      expect(hook.bootstrapped()).toBe(true)
-      expect(onSyncBootstrap).toHaveBeenCalledTimes(2)
-      dispose()
+        // Switching accountKey (different Hub, same userId) resets rev floor so rev 1 is accepted.
+        setAccountKey('hub-b:user-1')
+        await settleBridge()
+        bridge.receivers[bridge.receivers.length - 1]!.onMessage(frameEvent(create(WatchUserEventSchema, {
+          event: {
+            case: 'bootstrap',
+            value: create(UserSyncBootstrapSchema, { userId: 'user-1', rev: 1n }),
+          },
+        })))
+        expect(hook.bootstrapped()).toBe(true)
+        expect(onSyncBootstrap).toHaveBeenCalledTimes(2)
+      }
+      finally {
+        dispose()
+      }
     })
   })
 })

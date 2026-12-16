@@ -2,12 +2,14 @@ package sqlite
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
-
+	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 )
 
@@ -45,4 +47,47 @@ func TestSQLitePingFailsAfterClose(t *testing.T) {
 	require.NoError(t, st.Ping(context.Background()))
 	require.NoError(t, st.Close())
 	require.Error(t, st.Ping(context.Background()))
+}
+
+func TestSQLiteBulkRevocationEventsInsertChunksAcrossLimit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := OpenTestable(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	user := storetest.SeedUser(t, st, "bulk-rev-user")
+
+	total := sqlutil.RevocationEventsInsertChunkSize + 5
+	events := make([]store.CredentialEvent, total)
+	for i := range events {
+		events[i] = store.CredentialEvent{
+			Kind:             store.RevocationEventKindAPITokenNarrowed,
+			SubjectID:        fmt.Sprintf("tok-%04d", i),
+			UserID:           user.ID,
+			PolicyGeneration: 7,
+		}
+	}
+
+	conn := st.RevocationEvents().(*revocationEventStore).conn
+	// Empty slice is a no-op.
+	require.NoError(t, emitCredentialEvents(ctx, conn, nil))
+	// Multi-chunk insert persists all 505 events cleanly.
+	require.NoError(t, emitCredentialEvents(ctx, conn, events))
+
+	published, err := st.RevocationEvents().PublishPending(ctx, int32(total+10))
+	require.NoError(t, err)
+	assert.EqualValues(t, total, published)
+
+	got, err := st.RevocationEvents().ListPublishedAfter(ctx, 0, int32(total+10))
+	require.NoError(t, err)
+	require.Len(t, got, total)
+	seen := make(map[string]struct{}, total)
+	for _, ev := range got {
+		seen[ev.Event.SubjectID] = struct{}{}
+		assert.Equal(t, store.RevocationEventKindAPITokenNarrowed, ev.Event.Kind)
+		assert.Equal(t, int64(7), ev.Event.PolicyGeneration)
+	}
+	assert.Len(t, seen, total)
+	assert.Contains(t, seen, "tok-0000")
+	assert.Contains(t, seen, fmt.Sprintf("tok-%04d", total-1))
 }

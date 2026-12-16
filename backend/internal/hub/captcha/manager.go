@@ -482,9 +482,7 @@ func provisionAltchaRow(ctx context.Context, set *settings.Manager) error {
 	if err != nil {
 		return fmt.Errorf("marshal captcha secret update: %w", err)
 	}
-	row := defaultAltchaRow()
-	row.HMACKey = secret
-	if _, err := AltchaKey.EnsurePartial(ctx, set, row, keyDoc, func(cur AltchaRow) bool {
+	if _, err := AltchaKey.EnsurePartial(ctx, set, keyDoc, func(cur AltchaRow) bool {
 		return len(cur.HMACKey) == 0
 	}); err != nil {
 		return fmt.Errorf("provision captcha signing key: %w", err)

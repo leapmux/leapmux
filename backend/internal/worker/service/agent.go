@@ -2474,7 +2474,7 @@ func (svc *Service) buildAgentOptionGroupsChanged(dbAgent *db.Agent) *leapmuxv1.
 
 func (svc *Service) broadcastStatusChange(agentID string, sc *leapmuxv1.AgentStatusChange) {
 	if sc != nil && sc.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
-		svc.Watchers.BroadcastAgentFact(agentID, semanticevents.AgentFactInput{
+		svc.Watchers.RecordAgentFact(agentID, semanticevents.AgentFactInput{
 			Status: &semanticevents.AgentStatusFact{
 				Status:       sc.GetStatus(),
 				StartupError: sc.GetStartupError(),

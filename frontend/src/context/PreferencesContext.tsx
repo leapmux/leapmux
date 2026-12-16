@@ -768,7 +768,6 @@ export const PreferencesProvider: ParentComponent = (props) => {
 
   const issuedWrites = createKeyedSeq()
   const acceptedWrites = createKeyedSeq()
-  let lastSettingsPushRev: bigint | null = null
   let settingsPushEpoch = 0
   const loadSeq = createKeyedSeq()
   const lastRawValues = new Map<string, { effectiveJson: string, customized: boolean }>()
@@ -779,12 +778,20 @@ export const PreferencesProvider: ParentComponent = (props) => {
     reducer: reducePrefsState,
     classifyError: classifySyncRpcError,
     applyCommittedValue: (prev, cmd, value) => {
-      if (value === undefined)
-        return reducePrefsState(prev, cmd)
-      lastRawValues.set(cmd.key, { effectiveJson: value.effectiveJson, customized: value.customized })
+      if (value === undefined) {
+        if (cmd.kind === 'update' && cmd.hasOptimisticValue) {
+          // The RPC committed without returning a SettingValue payload: keep
+          // the optimistic value as the baseline and clear any cached raw JSON
+          // so a later WS delta carrying the previous value is not skipped.
+          lastRawValues.delete(cmd.key)
+          return reducePrefsState(prev, cmd)
+        }
+        return prev
+      }
       const parsed = parseAccountValue(cmd.key, value)
       if (parsed === undefined)
-        return reducePrefsState(prev, cmd)
+        return prev
+      lastRawValues.set(cmd.key, { effectiveJson: value.effectiveJson, customized: value.customized })
       const next = new Map(prev)
       next.set(cmd.key, parsed)
       return next
@@ -1360,7 +1367,6 @@ export const PreferencesProvider: ParentComponent = (props) => {
 
   const resetAccountSettings = () => {
     accountEpoch++
-    lastSettingsPushRev = null
     settingsPushEpoch++
     lastRawValues.clear()
     batch(() => {
@@ -1393,15 +1399,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
     const currentAccount = activeAccountKey()
     if (currentAccount === null || event.accountKey !== currentAccount)
       return
-    if (event.rev !== undefined) {
-      if (lastSettingsPushRev !== null && event.rev < lastSettingsPushRev)
-        return
-      lastSettingsPushRev = event.rev
-    }
     settingsPushEpoch++
-    const applyOpts = event.rev !== undefined
-      ? { rev: event.rev }
-      : undefined
     let changed: SettingValue[] | undefined
     for (const value of event.values) {
       const prevRaw = lastRawValues.get(value.key)
@@ -1412,7 +1410,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
       changed.push(value)
     }
     if (!changed) {
-      prefsEngine.advanceAck(event.ackedClientSeq, applyOpts)
+      prefsEngine.advanceAck(event.ackedClientSeq)
       return
     }
     prefsEngine.updateAuthoritative((prev) => {
@@ -1425,7 +1423,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
         }
       }
       return next ?? prev
-    }, event.ackedClientSeq, applyOpts)
+    }, event.ackedClientSeq)
   }))
 
   // Seed from the account in force, and re-seed each time it moves.
