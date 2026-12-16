@@ -115,7 +115,7 @@ Use **Open interactive preview** on an HTML artifact card to see the static docu
 The isolated HTML preview supports:
 
 - **Static markup:** Embedded raster images, inline SVG shapes, UI controls (`<button>`, `<input>`, `<textarea>`, `<select>`/`<option>`/`<optgroup>`), and `<a href="...">` links (external `http(s)://` URLs with confirmation, local workspace file links, and in-document `#id` anchors).
-- **Scoped styling:** CSS animations and scoped rules including `:root` custom properties, gradients, shadows, pseudo-classes, and state attribute selectors (`url(...)` and `position: fixed` are blocked).
+- **Scoped styling:** CSS animations and scoped rules including `:root` custom properties, responsive/preference `@media` queries, gradients, shadows, pseudo-classes, state attribute selectors, and `!important` on non-motion properties (`url(...)` and `position: fixed` are blocked).
 - **Sandboxed scripts:** DOM queries (`getElementById`, `querySelector`, `querySelectorAll`), text/value/safe attribute updates (`class`, `hidden`, `disabled`, `readonly`, `selected`, `data-*`, ARIA states, SVG paths/fills/transforms), and `click`, `input`, and `change` event listeners inside the virtual document.
 
 The `leapmux-artifacts` skill and its [Writing artifacts](/skills/leapmux-artifacts/references/artifact-authoring.md) guide list the supported operations, limits, and a runnable slider example.

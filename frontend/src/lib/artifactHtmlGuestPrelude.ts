@@ -46,12 +46,14 @@ export const guestPrelude = String.raw`
   }
   const children = new Map()
   const elementChildren = new Map()
+  const prevElementSibling = new Map()
   for (const node of input) {
     const siblings = children.get(node.parentId) || []
     siblings.push(node.id)
     children.set(node.parentId, siblings)
     if (node.tag !== '#text') {
       const elSiblings = elementChildren.get(node.parentId) || []
+      if (elSiblings.length > 0) prevElementSibling.set(node.id, elSiblings[elSiblings.length - 1])
       elSiblings.push(node.id)
       elementChildren.set(node.parentId, elSiblings)
     }
@@ -189,27 +191,52 @@ export const guestPrelude = String.raw`
     }
     return true
   }
-  function matchesParsed(node, parsed, index = parsed.length - 1) {
-    if (!node || !matchesCompound(node, parsed[index])) return false
-    if (index === 0) return true
-    const prev = parsed[index - 1]
-    if (prev === '>') return matchesParsed(nodes.get(node.parentId), parsed, index - 2)
-    if (prev === '+' || prev === '~') {
-      const siblings = elementChildren.get(node.parentId) || []
-      const pos = siblings.indexOf(node.id)
-      if (pos <= 0) return false
-      if (prev === '+') return matchesParsed(nodes.get(siblings[pos - 1]), parsed, index - 2)
-      for (let i = pos - 1; i >= 0; i--) {
-        if (matchesParsed(nodes.get(siblings[i]), parsed, index - 2)) return true
+  const parentOf = node => nodes.get(node.parentId)
+  const prevSiblingOf = node => nodes.get(prevElementSibling.get(node.id))
+  function createMatcher(parsed) {
+    if (parsed.length === 1) {
+      const only = parsed[0]
+      return node => Boolean(node) && matchesCompound(node, only)
+    }
+    const stageMemo = Array.from({ length: parsed.length }, () => new Map())
+    const ancestorMemo = Array.from({ length: parsed.length }, () => new Map())
+    const siblingMemo = Array.from({ length: parsed.length }, () => new Map())
+    function hasChainMatch(startNode, index, step, cache) {
+      const trail = []
+      let current = startNode
+      let found = false
+      while (current) {
+        const cached = cache.get(current.id)
+        if (cached !== undefined) { found = cached; break }
+        if (matchStage(current, index)) { found = true; trail.push(current.id); break }
+        trail.push(current.id)
+        current = step(current)
       }
-      return false
+      for (const id of trail) cache.set(id, found)
+      return found
     }
-    let parent = nodes.get(node.parentId)
-    while (parent) {
-      if (matchesParsed(parent, parsed, index - 1)) return true
-      parent = nodes.get(parent.parentId)
+    function matchStage(node, index) {
+      if (!node) return false
+      const cache = stageMemo[index]
+      const cached = cache.get(node.id)
+      if (cached !== undefined) return cached
+      let matched = false
+      if (matchesCompound(node, parsed[index])) {
+        if (index === 0) {
+          matched = true
+        } else {
+          const prev = parsed[index - 1]
+          if (prev === '>') matched = matchStage(parentOf(node), index - 2)
+          else if (prev === '+') matched = matchStage(prevSiblingOf(node), index - 2)
+          else if (prev === '~') matched = hasChainMatch(prevSiblingOf(node), index - 2, prevSiblingOf, siblingMemo[index - 2])
+          else matched = hasChainMatch(parentOf(node), index - 1, parentOf, ancestorMemo[index - 1])
+        }
+      }
+      cache.set(node.id, matched)
+      return matched
     }
-    return false
+    const lastIndex = parsed.length - 1
+    return node => matchStage(node, lastIndex)
   }
   function isDescendantOf(node, ancestorId) {
     let parent = node.parentId
@@ -220,12 +247,12 @@ export const guestPrelude = String.raw`
     return false
   }
   function queryNodes(selector, scopeId, firstOnly) {
-    const parsed = parseQuery(selector)
+    const match = createMatcher(parseQuery(selector))
     const found = []
     for (const candidate of input) {
       if (candidate.tag === '#text') continue
       if (scopeId !== null && !isDescendantOf(candidate, scopeId)) continue
-      if (matchesParsed(candidate, parsed)) {
+      if (match(candidate)) {
         found.push(element(candidate))
         if (firstOnly || found.length >= maxQueryMatches) break
       }
@@ -309,12 +336,12 @@ export const guestPrelude = String.raw`
           else write(node, key, String(value))
         },
         removeAttribute(name) { removeAttr(node, String(name)) },
-        matches(selector) { return matchesParsed(node, parseQuery(selector)) },
+        matches(selector) { return createMatcher(parseQuery(selector))(node) },
         closest(selector) {
-          const parsed = parseQuery(selector)
+          const match = createMatcher(parseQuery(selector))
           let current = node
           while (current) {
-            if (matchesParsed(current, parsed)) return element(current)
+            if (match(current)) return element(current)
             current = nodes.get(current.parentId)
           }
           return null

@@ -155,8 +155,33 @@ export function mountArtifactHtmlProjection(
     }
     return value
   }
-  const cssDeclarations = (values: readonly AllowedDeclaration[]) => values.map(rule => `${rule.property}:${cssValue(rule)}`).join(';')
-  const cssRules = tree.style.map(rule => `${rule.selector}{${cssDeclarations(rule.declarations)}}`)
+  const cssDeclarations = (values: readonly AllowedDeclaration[]) => values.map(rule => `${rule.property}:${cssValue(rule)}${rule.important
+    ? ' !important'
+    : ''}`).join(';')
+  const cssRules: string[] = []
+  let activeMedia: string | undefined
+  let activeMediaBlocks: string[] = []
+  const flushMedia = () => {
+    if (activeMedia !== undefined && activeMediaBlocks.length > 0)
+      cssRules.push(`@media ${activeMedia}{${activeMediaBlocks.join('')}}`)
+    activeMedia = undefined
+    activeMediaBlocks = []
+  }
+  for (const rule of tree.style) {
+    const block = `${rule.selector}{${cssDeclarations(rule.declarations)}}`
+    if (rule.media === undefined) {
+      flushMedia()
+      cssRules.push(block)
+    }
+    else {
+      if (rule.media !== activeMedia) {
+        flushMedia()
+        activeMedia = rule.media
+      }
+      activeMediaBlocks.push(block)
+    }
+  }
+  flushMedia()
   const steps = tree.keyframes.map(rule => `@keyframes ${keyframes.get(rule.name)}{${rule.steps.map(step => `${step.percent}%{${cssDeclarations(step.declarations)}}`).join('')}}`)
   stylesheet.textContent = `${baseProjectionStyles}\n${cssRules.join('\n')}\n${steps.join('\n')}`
   motion.textContent = pausedAnimations
@@ -232,8 +257,15 @@ export function mountArtifactHtmlProjection(
     }
     if (element instanceof HTMLOptionElement && element.hasAttribute('selected'))
       element.selected = true
-    for (const declaration of item.declarations)
-      element.style.setProperty(declaration.property, cssValue(declaration))
+    for (const declaration of item.declarations) {
+      element.style.setProperty(
+        declaration.property,
+        cssValue(declaration),
+        declaration.important
+          ? 'important'
+          : '',
+      )
+    }
     parent.appendChild(element)
     nodes.set(item.id, element)
     elementIds.set(element, item.id)

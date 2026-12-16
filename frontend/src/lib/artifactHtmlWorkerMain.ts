@@ -2,7 +2,7 @@ import type { ParsedArtifactHtml } from './artifactHtmlParser'
 import type { PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionNode } from './artifactHtmlProtocol'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
-import { parseArtifactHtml } from './artifactHtmlParser'
+import { parseArtifactHtml, toPreviewTreePayload } from './artifactHtmlParser'
 import { HTML_PREVIEW_LIMITS, isControlProjectionTag, isProjectionNodeID, matchesPreviewIdentity } from './artifactHtmlProtocol'
 
 type PreviewGuest = Awaited<ReturnType<typeof import('./artifactHtmlGuest')['createArtifactHtmlGuest']>>
@@ -97,7 +97,7 @@ function servePreview(port: MessagePort, connection: PreviewRequestIdentity) {
         return
       processing = true
       try {
-        if (parsed.diagnostic)
+        if (parsed.diagnostics.length > 0)
           throw new Error('The document uses features outside the active preview profile.')
         const controls = readProjectionControlValues(message.data.controls, parsed.nodes)
         if (controls === undefined)
@@ -136,11 +136,7 @@ function servePreview(port: MessagePort, connection: PreviewRequestIdentity) {
         post({
           ...identity,
           type: 'tree',
-          nodes: parsed.nodes,
-          style: parsed.style,
-          keyframes: parsed.keyframes,
-          scripts: parsed.scripts.length > 0,
-          diagnostic: parsed.diagnostic,
+          ...toPreviewTreePayload(parsed),
         })
         post({ ...identity, type: 'done' })
         return

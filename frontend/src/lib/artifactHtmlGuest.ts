@@ -6,7 +6,7 @@ import { guestPrelude } from './artifactHtmlGuestPrelude'
 import { allowProjectionPatch, GUEST_PROTOCOL_CONFIG, HTML_PREVIEW_LIMITS, isControlProjectionTag, projectionUpdateTargets } from './artifactHtmlProtocol'
 
 const timerIdPattern = /^[1-9]\d{0,9}$/u
-const cleanDiagnostic = (value: string) => value.replaceAll(/[\r\n]+/gu, ' ').slice(0, 240)
+const cleanDiagnostic = (value: string) => value.replaceAll(/[\r\n]+/gu, ' ').slice(0, HTML_PREVIEW_LIMITS.maxDiagnosticLength)
 const inputNumber = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/iu
 
 function controlNumber(value: string | undefined): number | undefined {
