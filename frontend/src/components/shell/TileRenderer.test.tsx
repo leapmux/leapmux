@@ -499,7 +499,6 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
           ? { launcher: options.launcher }
           : {}),
         newAgentLoadingProvider: () => null,
-        newTerminalLoading: () => false,
         newShellLoading: () => false,
         openAgentDraft: options.onNewAgentAdvanced ?? (() => {}),
         openTerminalDraft: options.onNewTerminalAdvanced ?? (() => {}),
@@ -2197,16 +2196,58 @@ describe('TileRenderer fileDropDisabled', () => {
 
 describe('createTileRenderer new-tab actions', () => {
   const actions = [
-    ['agent', 'onNewAgent', `new-agent-button-${AgentProvider.CLAUDE_CODE}`],
-    ['terminal', 'onNewTerminal', 'new-terminal-button'],
-    ['shell', 'onNewTerminalWithShell', '/bin/test-shell'],
-    ['agent dialog', 'onNewAgentAdvanced', 'New agent...'],
-    ['terminal dialog', 'onNewTerminalAdvanced', 'New terminal...'],
-    ['browser', 'onNewBrowser', 'Browser'],
+    {
+      label: 'agent draft',
+      callback: 'onNewAgentAdvanced',
+      control: 'new-tab-button',
+      via: 'button',
+    },
+    {
+      label: 'terminal draft',
+      callback: 'onNewTerminalAdvanced',
+      control: 'new-terminal-button',
+      via: 'button',
+    },
+    {
+      label: 'browser draft',
+      callback: 'onNewBrowser',
+      control: 'new-browser-button',
+      via: 'button',
+    },
+    {
+      label: 'agent quick launch',
+      callback: 'onNewAgent',
+      control: `menu-new-agent-${AgentProvider.CLAUDE_CODE}`,
+      via: 'menu-testid',
+    },
+    {
+      label: 'shell',
+      callback: 'onNewTerminalWithShell',
+      control: '/bin/test-shell',
+      via: 'menu-role',
+    },
+    {
+      label: 'agent menu item',
+      callback: 'onNewAgentAdvanced',
+      control: 'New agent...',
+      via: 'menu-role',
+    },
+    {
+      label: 'terminal menu item',
+      callback: 'onNewTerminalAdvanced',
+      control: 'New terminal...',
+      via: 'menu-role',
+    },
+    {
+      label: 'browser menu item',
+      callback: 'onNewBrowser',
+      control: 'Browser',
+      via: 'menu-role',
+    },
   ] as const
 
   for (const initialSelection of ['unset', 'another tile'] as const) {
-    for (const [label, callback, control] of actions) {
+    for (const { label, callback, control, via } of actions) {
       it(`activates the source before opening the ${label} with ${initialSelection} selection`, () => {
         const s = createSetup()
         let tileId = s.layoutStore.firstLeafIdFor(s.workspaceId)!
@@ -2233,8 +2274,12 @@ describe('createTileRenderer new-tab actions', () => {
           })
         })
         renderRenderer(s, tileId, { [callback]: action })
-        if (label === 'agent' || label === 'terminal') {
-          fireEvent.click(screen.getByTestId(control))
+        if (via === 'button') {
+          fireEvent.click(screen.getAllByTestId(control)[0]!)
+        }
+        else if (via === 'menu-testid') {
+          fireEvent.click(screen.getByTestId('tab-more-menu'))
+          fireEvent.click(screen.getAllByTestId(control)[0]!)
         }
         else {
           fireEvent.click(screen.getByTestId('tab-more-menu'))

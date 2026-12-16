@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { base as iconButtonBase } from '~/components/common/IconButton.css'
 import { extractStyleCallBlock } from '~/test-support/styleSource'
-import { menuTrigger, sidebarActions } from './sidebarActions.css'
+import { menuTrigger, primaryAction, sidebarActions, sidebarActionsCluster } from './sidebarActions.css'
 
 const source = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), 'sidebarActions.css.ts'),
@@ -18,12 +18,19 @@ const sharedTreeSource = readFileSync(
 )
 
 describe('sidebarActions.css', () => {
-  it('floats sidebarActions out of flex flow while keeping sticky and slot variants explicit', () => {
+  it('floats sidebarActions out of flex flow while keeping cluster, sticky, and slot variants explicit', () => {
     const sharedNode = extractStyleCallBlock(sharedTreeSource, 'node')
     expect(sharedNode).toContain(`'position': 'relative'`)
 
     const floating = extractStyleCallBlock(source, 'sidebarActions')
     expect(floating).toContain(`position: 'absolute'`)
+    expect(floating).toContain(`pointerEvents: 'none'`)
+
+    const cluster = extractStyleCallBlock(source, 'sidebarActionsCluster')
+    expect(cluster).toContain(`'(pointer: coarse)'`)
+    expect(cluster).toContain(`position: 'static'`)
+    expect(cluster).toContain(`marginLeft: 'auto'`)
+    expect(cluster).toContain(`pointerEvents: 'auto'`)
 
     const sticky = extractStyleCallBlock(source, 'sidebarActionsSticky')
     expect(sticky).toContain(`position: 'sticky'`)
@@ -32,12 +39,30 @@ describe('sidebarActions.css', () => {
     expect(slot).toContain(`position: 'static'`)
     expect(slot).toContain(`marginLeft: 'auto'`)
 
+    const trigger = extractStyleCallBlock(source, 'menuTrigger')
+    expect(trigger).toContain(`pointerEvents: 'none'`)
+
+    const primary = extractStyleCallBlock(source, 'primaryAction')
+    expect(primary).toContain(`'opacity': 0`)
+    expect(primary).toContain(`'pointerEvents': 'none'`)
+    expect(primary).toContain(`'(pointer: coarse)'`)
+    expect(primary).toContain(`opacity: 1`)
+    expect(primary).toContain(`pointerEvents: 'auto'`)
+
     expect(source).toMatch(
       /globalStyle\(`\$\{actionSlot\} \$\{menuTrigger\}`[\s\S]{0,160}?position:\s*'absolute'/,
     )
     expect(source).toMatch(
-      /globalStyle\(`\$\{sidebarActions\}:has\(\[aria-expanded="true"\]\), \$\{sidebarActions\}:has\(\$\{menuTrigger\}:focus-visible\)`[\s\S]{0,80}?backgroundColor:\s*'var\(--card\)'/,
+      /globalStyle\(\s*`\$\{sidebarActions\}:has\(\[aria-expanded="true"\]\), \$\{sidebarActions\}:has\(\$\{menuTrigger\}:focus-visible\), \$\{sidebarActions\}:has\(\$\{primaryAction\}:focus-visible\)`[\s\S]{0,120}?backgroundColor:\s*'var\(--card\)'[\s\S]{0,60}?pointerEvents:\s*'auto'/,
     )
+    expect(source).toMatch(
+      /globalStyle\(`:hover > \$\{sidebarActions\}`[\s\S]{0,120}?pointerEvents:\s*'auto'/,
+    )
+    expect(source).toMatch(
+      /globalStyle\(`:hover > \$\{sidebarActions\} \$\{menuTrigger\}, :hover > \$\{sidebarActions\} \$\{primaryAction\}`[\s\S]{0,120}?pointerEvents:\s*'auto'/,
+    )
+    expect(sidebarActionsCluster).toContain(sidebarActions)
+    expect(primaryAction).not.toBe('')
   })
 
   it('hides menuTrigger on coarse pointers with higher specificity than IconButton base and never reveals it on active rows', () => {

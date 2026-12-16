@@ -2,39 +2,26 @@ import { describe, expect, it } from 'vitest'
 import { createActiveClientStore } from './activeClient'
 
 describe('activeClientStore', () => {
-  it('returns "" for an unknown workspace', () => {
+  it('starts empty', () => {
     const store = createActiveClientStore()
-    expect(store.activeFor('w1')).toBe('')
+    expect(store.active()).toBe('')
   })
 
-  it('update sets the active client and activeFor returns it', () => {
+  it('stores the latest active client id', () => {
     const store = createActiveClientStore()
-    store.update('w1', 'clientA')
-    expect(store.activeFor('w1')).toBe('clientA')
-    expect(store.activeFor('w2')).toBe('')
+    store.update('clientA')
+    expect(store.active()).toBe('clientA')
+    store.update('clientB')
+    expect(store.active()).toBe('clientB')
   })
 
-  it('update with the same value is a no-op (does not bump the signal)', () => {
+  it('clears the active client when updated with empty string or cleared', () => {
     const store = createActiveClientStore()
-    store.update('w1', 'clientA')
-    const before = store.snapshot()
-    store.update('w1', 'clientA')
-    expect(store.snapshot()).toBe(before)
-  })
-
-  it('update with empty active id removes the entry', () => {
-    const store = createActiveClientStore()
-    store.update('w1', 'clientA')
-    store.update('w1', '')
-    expect(store.activeFor('w1')).toBe('')
-    expect(store.snapshot().has('w1')).toBe(false)
-  })
-
-  it('clear drops every entry', () => {
-    const store = createActiveClientStore()
-    store.update('w1', 'clientA')
-    store.update('w2', 'clientB')
+    store.update('clientA')
+    store.update('')
+    expect(store.active()).toBe('')
+    store.update('clientB')
     store.clear()
-    expect(store.snapshot().size).toBe(0)
+    expect(store.active()).toBe('')
   })
 })

@@ -159,11 +159,9 @@ export const tabEditInput = style({
   },
 })
 
-// `providerButton`, `providerIconsRow` and `shellDefault` moved to
-// `~/components/common/NewTabMenuItems.css.ts`: the Agents and Terminals
-// sections are shared with the branch context menu now, and the strip's
-// most-recently-used provider buttons import the same `providerButton` from
-// there so one glyph cannot be two sizes.
+// `providerButton`, `providerIconsRow` and `shellDefault` live in
+// `~/components/common/NewTabMenuItems.css.ts`, shared by the tab bar's
+// dropdown menu and the branch/repository context menus.
 
 // --- Collapsed new-tab button (visible at minimal/micro) ---
 export const collapsedNewTab = style({

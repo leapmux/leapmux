@@ -177,10 +177,12 @@ export const itemDropTarget = style({
 /** Suppress sidebarActions hover when the item is a drop target. */
 globalStyle(`${item}${itemDropTarget}:hover > ${sidebarActions}`, {
   backgroundColor: 'transparent',
+  pointerEvents: 'none',
 })
 
 globalStyle(`${item}${itemDropTarget}:hover > ${sidebarActions} ${menuTrigger}`, {
   opacity: 0,
+  pointerEvents: 'none',
 })
 
 /**

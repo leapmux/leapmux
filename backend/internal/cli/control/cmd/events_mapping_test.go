@@ -393,7 +393,7 @@ func TestEventMapping_EveryHubFrameHasADecision(t *testing.T) {
 	require.NoError(t, d.onHubEvent(workspacesDeltaEvent(
 		&leapmuxv1.Workspace{Id: "ws-1", Title: "First"},
 	)))
-	require.NoError(t, d.onHubEvent(&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Presence{Presence: &leapmuxv1.PresenceUpdate{WorkspaceId: "ws-1"}}}))
+	require.NoError(t, d.onHubEvent(&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Presence{Presence: &leapmuxv1.PresenceUpdate{ActiveClientId: "client-1"}}}))
 	require.NoError(t, d.onHubEvent(workersChangedEvent()))
 	require.NoError(t, d.onHubEvent(&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_AccountStateChanged{AccountStateChanged: &leapmuxv1.AccountStateChanged{Domain: leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_PROFILE}}}))
 	got := d.events(t)

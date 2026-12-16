@@ -58,11 +58,14 @@ const (
 
 // Probe holds a connection and its liveness callbacks. OnAnswer runs
 // synchronously after each answered probe, before the loop takes another tick.
+// OnReadError, when set, runs synchronously in StartDrainingReads when the
+// draining read returns an error and before Cancel fires.
 type Probe struct {
-	Conn     *websocket.Conn
-	Cancel   func()
-	OnAnswer func()
-	Attrs    []any
+	Conn        *websocket.Conn
+	Cancel      func()
+	OnAnswer    func()
+	OnReadError func(error)
+	Attrs       []any
 }
 
 // A probe loop is only safe once something is READING the socket.
@@ -119,6 +122,9 @@ func (k Pace) StartDrainingReads(ctx context.Context, probe Probe) {
 		defer probe.Cancel()
 		for {
 			if _, _, err := probe.Conn.Read(ctx); err != nil {
+				if probe.OnReadError != nil {
+					probe.OnReadError(err)
+				}
 				return
 			}
 		}

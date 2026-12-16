@@ -151,17 +151,23 @@ test.describe('workspace navigation', () => {
   for (const { trigger, title } of [
     { trigger: 'new-tab-button', title: 'Agent' },
     { trigger: 'new-terminal-button', title: 'Terminal' },
+    { trigger: 'new-browser-button', title: 'Browser' },
   ]) {
     test(`opens ${title} from an empty workspace without an error toast`, async ({ page, authenticatedEmptyWorkspace }) => {
       void authenticatedEmptyWorkspace
       await expect(page.getByTestId('tab')).toHaveCount(0)
       await expect(page.getByTestId('tab-launcher')).toBeVisible()
       await expect(page.getByTestId('draft-tab')).toHaveCount(0)
-      await page.locator(`[data-testid="${trigger}"]:visible`).click()
+      const btn = page.locator(`[data-testid="${trigger}"]:visible`)
+      if (title === 'Browser' && await btn.isDisabled())
+        return
+      await btn.click()
       await expect(page.getByTestId('draft-tab')).toBeVisible()
       await expect(title === 'Agent'
         ? launcherPrompt(visibleLauncher(page))
-        : page.getByTestId('launch-terminal')).toBeVisible()
+        : title === 'Terminal'
+          ? page.getByTestId('launch-terminal')
+          : page.locator('[data-testid="new-browser-tab-dialog"]:visible')).toBeVisible()
       await page.getByRole('button', { name: 'Close local draft' }).click()
       await expect(page.getByTestId('draft-tab')).toHaveCount(0)
       expect(await dangerToasts(page)).toEqual([])

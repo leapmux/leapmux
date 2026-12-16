@@ -68,7 +68,7 @@ export interface NewTabMenuItemsProps {
  * `browserEnabled` false wins: the Worker's owner turned Browser tabs off, so
  * whether a browser could run there is moot.
  */
-function browserUnavailableReason(info: WorkerBrowserInfo | undefined): string | undefined {
+export function browserUnavailableReason(info: WorkerBrowserInfo | undefined): string | undefined {
   if (info?.browserEnabled === false)
     return info.browserReason || 'Browser tabs are turned off on this Worker (--browser-enabled=false).'
   if (info?.browserAvailable === false)
@@ -195,6 +195,7 @@ export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
         {shell => (
           <DisabledReasonMenuItem
             reason={props.disabledReason}
+            data-testid="menu-new-terminal-shell"
             onClick={() => props.onNewTerminalWithShell(shell)}
           >
             <code>{shell}</code>

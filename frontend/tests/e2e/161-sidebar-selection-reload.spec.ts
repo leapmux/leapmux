@@ -125,7 +125,8 @@ test.describe('sidebar selection across a reload', () => {
     const firstTileTabs = firstTile.locator('[data-testid="tab"]:visible')
     const firstStarting = await firstTileTabs.count()
     for (let i = firstStarting; i < TAB_COUNT; i++) {
-      await firstTile.locator('[data-testid="new-terminal-button"]').click()
+      await firstTile.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first().click()
+      await page.locator('menu[popover]:visible [data-testid="menu-new-terminal-shell"]').first().click()
       await expect(firstTileTabs).toHaveCount(i + 1)
     }
     await firstTileTabs.nth(1).click()

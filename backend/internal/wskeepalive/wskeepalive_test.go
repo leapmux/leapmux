@@ -433,3 +433,53 @@ func TestWSKeepalive_EnforcesTheEarlyDisconnectPolicyDuringDataWrites(t *testing
 		})
 	}
 }
+
+func TestOnReadErrorRunsBeforeCancelOnPeerClose(t *testing.T) {
+	t.Parallel()
+	ticks := make(chan time.Time)
+	readErrCh := make(chan error, 1)
+	order := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		(Pace{Ticks: ticks, Timeout: 5 * time.Second}).StartDrainingReads(ctx, Probe{
+			Conn: conn,
+			Cancel: func() {
+				select {
+				case order <- "cancel":
+				default:
+				}
+				cancel()
+			},
+			OnReadError: func(err error) {
+				order <- "read_err"
+				readErrCh <- err
+			},
+		})
+		<-ctx.Done()
+	}))
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], nil)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close(websocket.StatusNormalClosure, "bye"))
+
+	select {
+	case readErr := <-readErrCh:
+		assert.Equal(t, websocket.StatusNormalClosure, websocket.CloseStatus(readErr))
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	first := <-order
+	second := <-order
+	assert.Equal(t, "read_err", first, "OnReadError must run before Cancel fires")
+	assert.Equal(t, "cancel", second)
+}

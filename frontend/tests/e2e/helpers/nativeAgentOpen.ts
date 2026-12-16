@@ -73,7 +73,7 @@ export async function openNativeAgent(
   return opened
 }
 
-/** Check both provider creation controls against the successfully started Worker agents. */
+/** Check the tab-bar dropdown provider creation control against the started Worker agent. */
 export async function exerciseProviderAgentButtons(context: ManagedNativeScenarioContext): Promise<void> {
   requireOwnProviderAgent(context)
   const { page, provider } = context
@@ -85,14 +85,8 @@ export async function exerciseProviderAgentButtons(context: ManagedNativeScenari
     expect(previousIds, message).not.toContain(selected.id)
     return selected
   })
-  // A UI open records recent provider use and makes its button appear in the tab bar.
   await page.getByTestId('tab-more-menu').click()
   await page.locator(`menu[popover]:visible [data-testid="menu-new-agent-${provider}"]`).click()
   await expectAgentTabCount(page, tabsBefore + 1)
-  const fromMenu = await selectedNewAgent([original.id], 'the menu selects a new Worker agent')
-  const button = page.getByTestId(`new-agent-button-${provider}`).filter({ visible: true }).first()
-  await expect(button).toBeVisible()
-  await button.click()
-  await expectAgentTabCount(page, tabsBefore + 2)
-  await selectedNewAgent([original.id, fromMenu.id], 'the button selects another new Worker agent')
+  await selectedNewAgent([original.id], 'the menu selects a new Worker agent')
 }

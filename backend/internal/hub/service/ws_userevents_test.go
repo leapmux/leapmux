@@ -1368,15 +1368,10 @@ func TestUserEventsBootstrapSeedsInitialPresence(t *testing.T) {
 
 	broadcaster := syncbus.NewMemoryBroadcaster()
 	t.Cleanup(broadcaster.Close)
-	wsSvc := service.NewWorkspaceService(st, nil).WithBroadcaster(broadcaster)
-	ownerCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userUID})
-	created, err := wsSvc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Presence Workspace"})
-	require.NoError(t, err)
-	wsID := created.GetWorkspaceId()
 
 	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
 	t.Cleanup(engine.Close)
-	engine.Presence().Heartbeat(userUID, wsID, "client-active-1")
+	engine.Presence().Heartbeat(userUID, "client-active-1")
 
 	tv, sessionCache := newBearerValidator(t, st)
 	bearer := issueScopedAPIBearer(t, st, tv, sessionCache, user.ID, "workspace:read")
@@ -1386,14 +1381,54 @@ func TestUserEventsBootstrapSeedsInitialPresence(t *testing.T) {
 	).WithTokenValidator(tv))
 	t.Cleanup(wsSrv.Close)
 
-	conn := dialUserEvents(t, ctx, wsSrv.URL, bearer, channelwire.UserEventsOptions{})
+	conn := dialUserEvents(t, ctx, wsSrv.URL, bearer, channelwire.UserEventsOptions{ClientID: "tab-seed"})
 	boot := readWatchUserEvent(t, ctx, conn).GetBootstrap()
 	require.NotNil(t, boot)
+	assert.True(t, strings.HasSuffix(boot.GetSubscriberClientId(), ":tab-seed"))
+	assert.Equal(t, "client-active-1", boot.GetActiveClientId(), "bootstrap must carry initial user presence")
+}
 
-	presEvt := readWatchUserEvent(t, ctx, conn).GetPresence()
-	require.NotNil(t, presEvt, "bootstrap must seed initial workspace presence")
-	assert.Equal(t, wsID, presEvt.GetWorkspaceId())
-	assert.Equal(t, "client-active-1", presEvt.GetActiveClientId())
+func TestUserEventsSameCredentialTabsDistinctPresenceAndCleanCloseHandover(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "presence-tabs-user")
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	tv, sessionCache := newBearerValidator(t, st)
+	bearer := issueScopedAPIBearer(t, st, tv, sessionCache, user.ID, "workspace:read")
+
+	wsSrv := httptest.NewServer(service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(tv))
+	t.Cleanup(wsSrv.Close)
+
+	connA := dialUserEvents(t, ctx, wsSrv.URL, bearer, channelwire.UserEventsOptions{ClientID: "tab-a"})
+	bootA := readWatchUserEvent(t, ctx, connA).GetBootstrap()
+	require.NotNil(t, bootA)
+	idA := bootA.GetSubscriberClientId()
+	assert.True(t, strings.HasSuffix(idA, ":tab-a"))
+	assert.Equal(t, idA, bootA.GetActiveClientId(), "first tab auto-elects on connect")
+
+	connB := dialUserEvents(t, ctx, wsSrv.URL, bearer, channelwire.UserEventsOptions{ClientID: "tab-b"})
+	bootB := readWatchUserEvent(t, ctx, connB).GetBootstrap()
+	require.NotNil(t, bootB)
+	idB := bootB.GetSubscriberClientId()
+	assert.True(t, strings.HasSuffix(idB, ":tab-b"))
+	assert.NotEqual(t, idA, idB, "tabs sharing one credential must get distinct presence IDs")
+	assert.Equal(t, idA, bootB.GetActiveClientId(), "second tab must not steal presence on connect")
+
+	// Cleanly closing tab A immediately promotes surviving tab B without waiting for PresenceClearGrace.
+	require.NoError(t, connA.Close(websocket.StatusNormalClosure, "tab closed"))
+	handover := readWatchUserEvent(t, ctx, connB).GetPresence()
+	require.NotNil(t, handover)
+	assert.Equal(t, idB, handover.GetActiveClientId())
 }
 
 func TestUserEvents_WorkerSocketReplacementBroadcastsPresence(t *testing.T) {

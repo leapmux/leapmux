@@ -110,7 +110,9 @@ test.describe('workspace archive', () => {
     await clickWorkspaceMenuItem(page, workspaceId, 'Unarchive')
 
     // Workspace is active again — add-tab buttons should be visible
-    await expect(page.locator('[data-testid^="new-agent-button"]').first()).toBeVisible()
+    await expect(page.locator('[data-testid="new-tab-button"]:visible').first()).toBeVisible()
+    await expect(page.locator('[data-testid="new-terminal-button"]:visible').first()).toBeVisible()
+    await expect(page.locator('[data-testid="new-browser-button"]:visible').first()).toBeVisible()
   })
 
   test('should not show Move-to when workspace is in the only target section', async ({ page, authenticatedWorkspace }) => {
@@ -170,7 +172,9 @@ test.describe('workspace archive', () => {
     await expect(agentTab.locator('[data-testid="tab-close"]')).not.toBeVisible()
 
     // The add-tab buttons should be hidden (workspace is archived)
-    await expect(page.locator('[data-testid^="new-agent-button"]')).not.toBeVisible()
+    await expect(page.locator('[data-testid="new-tab-button"]')).toHaveCount(0)
+    await expect(page.locator('[data-testid="new-terminal-button"]')).toHaveCount(0)
+    await expect(page.locator('[data-testid="new-browser-button"]')).toHaveCount(0)
 
     // Editor panel should be hidden for archived workspaces
     await expect(page.locator('[data-testid="agent-editor-panel"]')).not.toBeVisible()

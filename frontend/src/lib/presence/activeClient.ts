@@ -1,43 +1,27 @@
 import { createSignal } from 'solid-js'
 
 /**
- * activeClientStore is the per-(workspace_id) reactive map of the
- * currently-active client id, fed by PresenceUpdate events arriving
- * over the `/ws/userevents` WebSocket subscription.
- * AppShell.handleAgentSettled consults this, so only the active client dings:
- * only the client whose id matches the active client for the workspace
- * plays the sound.
+ * activeClientStore tracks the single user-wide active client ID fed by
+ * PresenceUpdate events arriving over the `/ws/userevents` WebSocket.
+ * AppShell's `useAgentSettled` reads this so only the active client plays the
+ * turn-end ding-dong sound, regardless of which workspace each client views.
  */
 export function createActiveClientStore() {
-  const [byWorkspace, setByWorkspace] = createSignal<Map<string, string>>(new Map())
+  const [active, setActive] = createSignal('')
 
   return {
-    /** Active client id for `workspaceId`, or `''` when no clear leader. */
-    activeFor(workspaceId: string): string {
-      return byWorkspace().get(workspaceId) ?? ''
-    },
+    /** Active client id for this user, or `''` when unknown or disconnected. */
+    active,
 
     /** Apply a PresenceUpdate from the `/ws/userevents` stream. */
-    update(workspaceId: string, activeClientId: string): void {
-      const prev = byWorkspace()
-      const cur = prev.get(workspaceId) ?? ''
-      if (cur === activeClientId)
-        return
-      const next = new Map(prev)
-      if (activeClientId === '')
-        next.delete(workspaceId)
-      else
-        next.set(workspaceId, activeClientId)
-      setByWorkspace(next)
+    update(activeClientId: string): void {
+      setActive(activeClientId)
     },
 
-    /** Drop every entry. Used on workspace logout / user change. */
+    /** Clear the active client on disconnect, logout, or account switch. */
     clear(): void {
-      setByWorkspace(new Map())
+      setActive('')
     },
-
-    /** Reactive accessor for components that want to subscribe. */
-    snapshot: byWorkspace,
   }
 }
 

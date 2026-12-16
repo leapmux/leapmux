@@ -41,31 +41,26 @@ func TestMemoryBroadcasterCoalescesBursts(t *testing.T) {
 		Domains: DomainLayout,
 	})
 	b.PublishPresence(u1, PresenceNotification{
-		WorkspaceID:        "ws-1",
 		ActiveClientID:     "client-old",
+		Seq:                1,
 		UpdatedAtUnixMilli: 100,
 	})
 	b.PublishPresence(u1, PresenceNotification{
-		WorkspaceID:        "ws-1",
 		ActiveClientID:     "client-new",
-		UpdatedAtUnixMilli: 200,
-	})
-	b.PublishPresence(u1, PresenceNotification{
-		WorkspaceID:        "ws-2",
-		ActiveClientID:     "client-ws2",
-		UpdatedAtUnixMilli: 150,
+		Seq:                2,
+		UpdatedAtUnixMilli: 100,
 	})
 
 	note, ok := <-ch
 	require.True(t, ok)
 	assert.Equal(t, uint64(1000), note.Rev)
 	assert.Equal(t, DomainWorkspaces|DomainSections|DomainUserSettings|DomainLayout, note.Domains)
-	require.Len(t, note.PresenceUpdates, 2)
-	assert.Equal(t, "client-new", note.PresenceUpdates["ws-1"].ActiveClientID)
-	assert.Equal(t, int64(200), note.PresenceUpdates["ws-1"].UpdatedAtUnixMilli)
-	assert.Equal(t, "client-ws2", note.PresenceUpdates["ws-2"].ActiveClientID)
+	require.NotNil(t, note.Presence)
+	assert.Equal(t, "client-new", note.Presence.ActiveClientID)
+	assert.Equal(t, uint64(2), note.Presence.Seq)
+	assert.Equal(t, int64(100), note.Presence.UpdatedAtUnixMilli)
 
-	// Channel must be empty now because all 1004 publications coalesced into one.
+	// Channel must be empty now because all 1003 publications coalesced into one.
 	select {
 	case extra := <-ch:
 		t.Fatalf("unexpected second notification after coalesced burst: %+v", extra)
@@ -162,8 +157,8 @@ func TestMemoryBroadcasterConcurrentRaceAndContextCancel(t *testing.T) {
 					Domains: DomainLayout,
 				})
 				b.PublishPresence(u, PresenceNotification{
-					WorkspaceID:        "ws",
 					ActiveClientID:     "c",
+					Seq:                i,
 					UpdatedAtUnixMilli: int64(i),
 				})
 			}

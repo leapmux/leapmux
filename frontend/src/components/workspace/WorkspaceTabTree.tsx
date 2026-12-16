@@ -60,7 +60,7 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { terminalStatusClassList } from '../shell/terminalStatus'
 import { RowLabelWithStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
-import { menuTrigger, sidebarActions } from '../tree/sidebarActions.css'
+import { menuTrigger, primaryAction, sidebarActions, sidebarActionsCluster } from '../tree/sidebarActions.css'
 import { bindBranchActions, WORKER_OFFLINE_BRANCH_REASON, WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
 import { BranchContextMenu } from './BranchContextMenu'
 import { repoOriginUrlFromKey } from './branchKeys'
@@ -890,25 +890,35 @@ const PlaceRowShell: Component<{
         {props.icon}
         {props.label}
         <Show when={props.pinned}><Tooltip text="Pinned"><Pin size={13} aria-label="Pinned" class={css.pin} /></Tooltip></Show>
-        <Show when={!sel.archived() && props.start}>
-          {start => (
-            <IconButton
-              icon={Plus}
-              title="New tab here"
-              aria-label="New tab here"
-              onClick={(e) => {
-                e.stopPropagation()
-                start()()
-              }}
-            />
-          )}
-        </Show>
         {props.trailing}
         <RolledUpNotificationDot
           folded={() => sel.isCollapsed(collapseKey())}
           tabs={() => sel.liveTabs(flattenTabNodes(props.nodes))}
         />
-        {props.actions}
+        <Show when={(!sel.archived() && props.start) || props.actions !== undefined}>
+          <div class={!sel.archived() && props.start
+            ? sidebarActionsCluster
+            : sidebarActions}
+          >
+            <Show when={!sel.archived() && props.start}>
+              {start => (
+                <IconButton
+                  icon={Plus}
+                  size="md"
+                  class={primaryAction}
+                  title="New tab here"
+                  aria-label="New tab here"
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    start()()
+                  }}
+                />
+              )}
+            </Show>
+            {props.actions}
+          </div>
+        </Show>
       </div>
 
       <Show when={expandable()}>
@@ -977,13 +987,11 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
           : undefined}
         >
           {branchActions => (
-            <div class={sidebarActions}>
-              <CheckoutBranchMenu
-                checkout={props.place()}
-                branchActions={branchActions()}
-                contextMenuFor={rowEl}
-              />
-            </div>
+            <CheckoutBranchMenu
+              checkout={props.place()}
+              branchActions={branchActions()}
+              contextMenuFor={rowEl}
+            />
           )}
         </Show>
       )}
@@ -1028,18 +1036,16 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
         />
       )}
       actions={(
-        <div class={sidebarActions}>
-          <FolderContextMenu
-            locationItems={<LocationItems workerId={props.place().workerId} path={props.place().dir} pinIds={props.place().pinIds} actions={folderActions()} disabledReason={menuDisabledReason()} />}
-            contextMenuFor={rowEl}
-            workerId={props.place().workerId}
-            dir={props.place().dir}
-            isLocal={sel.isLocalWorker(props.place().workerId)}
-            archived={sel.archived()}
-            disabledReason={menuDisabledReason()}
-            actions={folderActions()}
-          />
-        </div>
+        <FolderContextMenu
+          locationItems={<LocationItems workerId={props.place().workerId} path={props.place().dir} pinIds={props.place().pinIds} actions={folderActions()} disabledReason={menuDisabledReason()} />}
+          contextMenuFor={rowEl}
+          workerId={props.place().workerId}
+          dir={props.place().dir}
+          isLocal={sel.isLocalWorker(props.place().workerId)}
+          archived={sel.archived()}
+          disabledReason={menuDisabledReason()}
+          actions={folderActions()}
+        />
       )}
     />
   )
@@ -1058,14 +1064,12 @@ const UnavailablePinRow: Component<{ place: Accessor<UnavailablePinPlace>, pins:
       icon={<Folder size={14} />}
       label={<span class={css.tabLabel}>{props.place().displayLabel}</span>}
       actions={(
-        <div class={sidebarActions}>
-          <DropdownMenu contextMenuFor={rowEl} trigger={rowContextMenuTrigger({ 'data-testid': 'unavailable-pin-menu' })}>
-            <button type="button" role="menuitem" onClick={() => void props.pins.resolvePins(props.place().pinIds)}>Retry</button>
-            <Show when={!sel.archived()}>
-              <button type="button" role="menuitem" onClick={() => void unpinLocation(props.pins, sel.workspaceId(), props.place().pinIds)}>Unpin</button>
-            </Show>
-          </DropdownMenu>
-        </div>
+        <DropdownMenu contextMenuFor={rowEl} trigger={rowContextMenuTrigger({ 'data-testid': 'unavailable-pin-menu' })}>
+          <button type="button" role="menuitem" onClick={() => void props.pins.resolvePins(props.place().pinIds)}>Retry</button>
+          <Show when={!sel.archived()}>
+            <button type="button" role="menuitem" onClick={() => void unpinLocation(props.pins, sel.workspaceId(), props.place().pinIds)}>Unpin</button>
+          </Show>
+        </DropdownMenu>
       )}
     />
   )
@@ -1096,22 +1100,20 @@ const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) =>
       )}
       actions={(
         <Show when={!sel.archived() && sel.tabItemOps()?.onCloseTabs !== undefined}>
-          <div class={sidebarActions}>
-            <DropdownMenu
-              trigger={rowContextMenuTrigger({ 'data-testid': 'viewers-row-menu-trigger' })}
-              contextMenuFor={rowEl}
-              data-testid="viewers-context-menu"
-            >
-              {menuItem(
-                <>
-                  <Icon icon={X} size="sm" />
-                  Close all viewers
-                </>,
-                closeAll,
-                'viewers-close-all',
-              )}
-            </DropdownMenu>
-          </div>
+          <DropdownMenu
+            trigger={rowContextMenuTrigger({ 'data-testid': 'viewers-row-menu-trigger' })}
+            contextMenuFor={rowEl}
+            data-testid="viewers-context-menu"
+          >
+            {menuItem(
+              <>
+                <Icon icon={X} size="sm" />
+                Close all viewers
+              </>,
+              closeAll,
+              'viewers-close-all',
+            )}
+          </DropdownMenu>
         </Show>
       )}
     />

@@ -10,7 +10,6 @@ import type { StripItem } from '~/stores/draftStrip'
 import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
 import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
-import Bot from 'lucide-solid/icons/bot'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import GitFork from 'lucide-solid/icons/git-fork'
@@ -18,17 +17,14 @@ import Menu from 'lucide-solid/icons/menu'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import PanelRight from 'lucide-solid/icons/panel-right'
 import Plus from 'lucide-solid/icons/plus'
-import Terminal from 'lucide-solid/icons/terminal'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, ErrorBoundary, For, onCleanup, onMount, Show, untrack } from 'solid-js'
-import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
+import { createEffect, createMemo, createSignal, ErrorBoundary, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor, DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
-import { NewTabMenuItems } from '~/components/common/NewTabMenuItems'
-import { providerButton } from '~/components/common/NewTabMenuItems.css'
+import { browserUnavailableReason, NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { NotificationDot } from '~/components/common/NotificationDot'
 import { TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
@@ -37,7 +33,6 @@ import { TerminalProgressBar } from '~/components/common/TerminalProgressBar'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
-import { useMruProviders } from '~/hooks/useMruProviders'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
@@ -94,12 +89,11 @@ function tabTypeLabel(type: TabType): string {
   return TAB_TYPE_WIRE_TOKEN[type] || 'unknown'
 }
 
-/** New-tab actions surfaced by the Plus button and overflow menu. */
+/** New-tab actions surfaced by the tab bar buttons and overflow menu. */
 interface TabBarNewTabProps {
   showAddButton: boolean
   onOpenMenu?: () => void
   onNewAgent: (provider?: AgentProvider) => void
-  onNewTerminal: () => void
   onNewTerminalWithShell?: (shell: string) => void
   onNewAgentAdvanced?: () => void
   onNewTerminalAdvanced?: () => void
@@ -112,9 +106,7 @@ interface TabBarNewTabProps {
   availableShells?: string[]
   defaultShell?: string
   newAgentLoadingProvider?: AgentProvider | null
-  newTerminalLoading?: boolean
   newShellLoading?: boolean
-  hasActiveTabContext?: boolean
 }
 
 /**
@@ -175,13 +167,8 @@ interface TabBarProps {
 
 export const TabBar: Component<TabBarProps> = (props) => {
   const prefs = usePreferences()
-  const { mruProviders, recordProviderUse } = useMruProviders(() => props.newTab.availableProviders ?? [], 2)
-  const handleNewAgent = (provider?: AgentProvider) => {
-    if (provider !== undefined)
-      recordProviderUse(provider)
-    props.newTab.onNewAgent(provider)
-  }
-  const newTerminalLabel = () => props.newTab.hasActiveTabContext ? 'New terminal at the current working directory' : 'New terminal...'
+  const browserDisabledReason = () => browserUnavailableReason(props.newTab.browserInfo)
+  const moreMenuLoading = () => Boolean(props.newTab.newShellLoading || props.newTab.newAgentLoadingProvider)
 
   const [editingTabKey, setEditingTabKey] = createSignal<string | null>(null)
   const [editingValue, setEditingValue] = createSignal('')
@@ -860,7 +847,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
         {...(props.newTab.defaultShell !== undefined
           ? { defaultShell: props.newTab.defaultShell }
           : {})}
-        onNewAgent={handleNewAgent}
+        onNewAgent={provider => props.newTab.onNewAgent(provider)}
         onNewAgentAdvanced={() => props.newTab.onNewAgentAdvanced?.()}
         onNewTerminalWithShell={shell => props.newTab.onNewTerminalWithShell?.(shell)}
         onNewTerminalAdvanced={() => props.newTab.onNewTerminalAdvanced?.()}
@@ -932,6 +919,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
             icon={ChevronDown}
             iconSize="md"
             size="md"
+            state={moreMenuLoading()
+              ? IconButtonState.Loading
+              : IconButtonState.Enabled}
             title="More tab options"
             data-testid="collapsed-new-tab-button"
             {...triggerProps}
@@ -989,66 +979,38 @@ export const TabBar: Component<TabBarProps> = (props) => {
             </div>
 
             <Show when={props.newTab.showAddButton}>
-              {/* Full / Compact: individual new-tab buttons */}
+              {/* Full: draft-tab buttons (Agent, Terminal, Browser) + dropdown menu */}
               <div class={styles.newTabWrapper}>
-                <AddTab />
-                <Show
-                  when={mruProviders().length > 0}
-                  fallback={(
-                    <TabBarTooltip text="No agents available">
-                      <IconButton
-                        icon={Bot}
-                        iconSize="md"
-                        size="md"
-                        state={IconButtonState.Disabled}
-                        data-testid="new-agent-button-disabled"
-                      />
-                    </TabBarTooltip>
-                  )}
-                >
-                  <For each={mruProviders()}>
-                    {(provider) => {
-                      const label = `New ${agentProviderLabel(provider)} agent`
-                      return (
-                        <TabBarTooltip text={label}>
-                          <Show
-                            when={props.newTab.newAgentLoadingProvider !== provider}
-                            fallback={(
-                              <IconButton
-                                icon={Bot}
-                                iconSize="md"
-                                size="md"
-                                state={IconButtonState.Loading}
-                                aria-label={label}
-                                data-testid={`new-agent-button-${provider}`}
-                              />
-                            )}
-                          >
-                            <button
-                              type="button"
-                              class={providerButton}
-                              aria-label={label}
-                              data-testid={`new-agent-button-${provider}`}
-                              onClick={() => handleNewAgent(provider)}
-                            >
-                              <AgentProviderIcon provider={provider} size={16} />
-                            </button>
-                          </Show>
-                        </TabBarTooltip>
-                      )
-                    }}
-                  </For>
-                </Show>
-                <TabBarTooltip text={newTerminalLabel()}>
-                  <IconButton
-                    icon={Terminal}
-                    iconSize="md"
-                    size="md"
-                    state={props.newTab.newTerminalLoading ? IconButtonState.Loading : IconButtonState.Enabled}
-                    data-testid="new-terminal-button"
-                    onClick={() => props.newTab.onNewTerminal()}
-                  />
-                </TabBarTooltip>
+                <IconButton
+                  icon={LAUNCH_MODE_ICONS.agent}
+                  iconSize="md"
+                  size="md"
+                  title={shortcutHint('New agent', 'app.newAgent')}
+                  aria-label="New agent"
+                  data-testid="new-tab-button"
+                  onClick={() => props.newTab.onNewAgentAdvanced?.()}
+                />
+                <IconButton
+                  icon={LAUNCH_MODE_ICONS.terminal}
+                  iconSize="md"
+                  size="md"
+                  title={shortcutHint('New terminal', 'app.newTerminal')}
+                  aria-label="New terminal"
+                  data-testid="new-terminal-button"
+                  onClick={() => props.newTab.onNewTerminalAdvanced?.()}
+                />
+                <IconButton
+                  icon={LAUNCH_MODE_ICONS.browser}
+                  iconSize="md"
+                  size="md"
+                  state={browserDisabledReason()
+                    ? IconButtonState.Disabled
+                    : IconButtonState.Enabled}
+                  title={browserDisabledReason() ?? 'New browser'}
+                  aria-label="New browser"
+                  data-testid="new-browser-button"
+                  onClick={() => props.newTab.onNewBrowser?.()}
+                />
                 <DropdownMenu
                   onToggle={onNewTabMenuToggle}
                   trigger={triggerProps => (
@@ -1057,7 +1019,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
                         icon={ChevronDown}
                         iconSize="md"
                         size="md"
-                        state={props.newTab.newShellLoading ? IconButtonState.Loading : IconButtonState.Enabled}
+                        state={moreMenuLoading()
+                          ? IconButtonState.Loading
+                          : IconButtonState.Enabled}
                         data-testid="tab-more-menu"
                         {...triggerProps}
                       />
@@ -1080,6 +1044,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
                       icon={Ellipsis}
                       iconSize="md"
                       size="md"
+                      state={moreMenuLoading()
+                        ? IconButtonState.Loading
+                        : IconButtonState.Enabled}
                       data-testid="collapsed-overflow-button"
                       {...triggerProps}
                     />

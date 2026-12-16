@@ -184,7 +184,6 @@ interface TileRendererOpts {
   newTab: {
     launcher?: Launcher
     newAgentLoadingProvider: () => AgentProvider | null
-    newTerminalLoading: () => boolean
     newShellLoading: () => boolean
     openAgentDraft: (target: NewTabTarget) => void
     openTerminalDraft: (target: NewTabTarget) => void
@@ -359,7 +358,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const revealTab = (tab: Tab) => (opts.onRevealArtifactOrigin ?? handleTabSelect)(tab)
   const {
     newAgentLoadingProvider,
-    newTerminalLoading,
     newShellLoading,
     openAgentDraft,
     openTerminalDraft,
@@ -1162,10 +1160,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activateTile(tileId)
         return agentOps.handleOpenAgent(provider)
       },
-      onNewTerminal: () => {
-        activateTile(tileId)
-        return termOps.handleOpenTerminal()
-      },
       onNewTerminalWithShell: (shell: string) => {
         activateTile(tileId)
         return termOps.handleOpenTerminalWithShell(shell)
@@ -1212,9 +1206,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       ...(loadingProvider !== undefined
         ? { newAgentLoadingProvider: loadingProvider }
         : {}),
-      newTerminalLoading: newTerminalLoading(),
       newShellLoading: newShellLoading(),
-      hasActiveTabContext: Boolean(workerId),
     }
   }
 

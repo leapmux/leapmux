@@ -2961,13 +2961,22 @@ it('targets each checkout and folder action with its own Worker and pin', () => 
       />
     </CheckoutPinsContext.Provider>
   ))
-  const checkoutRow = within(screen.getByTestId('tab-tree-branch-group'))
-  const folderRow = within(screen.getByTestId('tab-tree-directory-group'))
-  for (const [row, target] of [
-    [checkoutRow, checkout],
-    [folderRow, folder],
+  const checkoutRowEl = screen.getByTestId('tab-tree-branch-group')
+  const folderRowEl = screen.getByTestId('tab-tree-directory-group')
+  const checkoutRow = within(checkoutRowEl)
+  const folderRow = within(folderRowEl)
+  for (const [rowEl, row, target] of [
+    [checkoutRowEl, checkoutRow, checkout],
+    [folderRowEl, folderRow, folder],
   ] as const) {
-    fireEvent.click(row.getByRole('button', { name: 'New tab here' }))
+    const newTabBtn = row.getByRole('button', { name: 'New tab here' })
+    const menuBtn = rowEl.querySelector<HTMLButtonElement>('[data-dropdown-trigger]')!
+    // `+` and `⋯` share one trailing action container in order (`+` before `⋯`)
+    // so hovering the row reveals both side by side without overlap.
+    const tray = newTabBtn.closest('div')!
+    expect(tray).toBe(menuBtn.closest('div'))
+    expect(newTabBtn.compareDocumentPosition(menuBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(newTabBtn)
     expect(startActions.onNewAgentAt).toHaveBeenLastCalledWith({
       workspaceId: 'ws',
       workerId: target.workerId,
@@ -2976,8 +2985,7 @@ it('targets each checkout and folder action with its own Worker and pin', () => 
     })
   }
 
-  const row = screen.getByTestId('tab-tree-branch-group')
-  fireEvent.click(row.querySelector('[data-dropdown-trigger]')!)
+  fireEvent.click(checkoutRowEl.querySelector('[data-dropdown-trigger]')!)
   fireEvent.click(checkoutRow.getByRole('menuitem', { name: 'Switch to branch...', hidden: true }))
   expect(branchActions.onChangeBranch.mock.calls[0]?.[0]).toMatchObject({
     workerId: checkout.workerId,

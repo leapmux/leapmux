@@ -93,8 +93,8 @@ func TestLayoutWatchEvent_TextLineAndTSV(t *testing.T) {
 		},
 		{
 			"presence",
-			&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Presence{Presence: &leapmuxv1.PresenceUpdate{WorkspaceId: "ws-1234567890", ActiveClientId: "client-999999"}}},
-			"presence workspace=ws-12345 client=client-9",
+			&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Presence{Presence: &leapmuxv1.PresenceUpdate{ActiveClientId: "client-999999"}}},
+			"presence client=client-9",
 		},
 		{
 			"account state changed",

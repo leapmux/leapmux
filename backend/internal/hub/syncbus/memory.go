@@ -149,15 +149,14 @@ func (b *MemoryBroadcaster) Publish(userID userid.UserID, note Notification) {
 	}
 }
 
-// PublishPresence delivers a latest-per-workspace presence update to userID.
+// PublishPresence delivers the latest user-wide presence update to userID.
 func (b *MemoryBroadcaster) PublishPresence(userID userid.UserID, update PresenceNotification) {
-	if userID.IsZero() || update.WorkspaceID == "" {
+	if userID.IsZero() {
 		return
 	}
+	p := update
 	b.Publish(userID, Notification{
-		PresenceUpdates: map[string]PresenceNotification{
-			update.WorkspaceID: update,
-		},
+		Presence: &p,
 	})
 }
 

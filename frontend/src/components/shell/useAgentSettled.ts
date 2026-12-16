@@ -3,7 +3,7 @@ import { monotonicNow } from '~/lib/monotonicNow'
 
 /**
  * Builds the debounced handler that drives:
- *   - the ding sound, which only the active client plays,
+ *   - the ding sound, which only the single user-wide active client plays,
  *   - the `leapmux:turn-end-played` test hook event.
  *
  * Called when an agent SETTLES -- the Worker's busy -> idle edge -- not when a
@@ -13,16 +13,18 @@ import { monotonicNow } from '~/lib/monotonicNow'
  * boundary, because the working tree changed whether or not a subagent is still
  * going; AppShell wires that separately.
  *
- * The active-client gate distinguishes three cases for the broadcast
- * `active_client_id` vs. our hub-reported effective identity:
+ * The active-client check requires a live `/ws/userevents` presence stream and
+ * distinguishes three cases for the user-wide `active_client_id` vs. our
+ * hub-reported effective client identity:
  *
- *   - active === effective → I am the active client → play.
- *   - active !== '' && active !== effective → someone else is active
- *     → suppress.
- *   - active === '' or effective === '' → degraded (no presence yet or
- *     no clear leader) → play; better a brief double-ding under a rare
- *     multi-client tie than silently swallowing a turn-end for a
- *     focused user.
+ *   - disconnected (`!isPresenceConnected()`) → suppress so a client with a
+ *     dropped Hub socket never acts on stale presence.
+ *   - active === effective → this client is the active leader → play.
+ *   - active !== '' && effective !== '' && active !== effective → another
+ *     client leads → suppress.
+ *   - active === '' or effective === '' (brief window before the initial
+ *     PresenceUpdate frame arrives) → play only if this document is currently
+ *     visible and focused so hidden/unfocused clients never double-ding.
  *
  * Completion sounds require canonical placement at the top level. A child
  * tab or an agent with unresolved placement does not consume the cooldown.
@@ -41,7 +43,10 @@ export interface UseAgentSettledOpts {
   }
   activeClient: ReturnType<typeof createActiveClientStore>
   effectiveClientId: () => string
-  getActiveWorkspaceId: () => string | null | undefined
+  /** Whether `/ws/userevents` is bootstrapped and delivering live presence updates. */
+  isPresenceConnected: () => boolean
+  /** Override for visible+focused check during the pre-PresenceUpdate window (tests). */
+  isDocumentFocused?: () => boolean
   ownClientId: () => string
   isAgentClosing: (agentId: string) => boolean
   /**
@@ -54,6 +59,13 @@ const TURN_END_SOUND_COOLDOWN_MS = 60_000
 
 let turnEndAudio: HTMLAudioElement | undefined
 
+function defaultIsDocumentFocused(): boolean {
+  if (typeof document === 'undefined')
+    return true
+  return document.visibilityState === 'visible'
+    && (typeof document.hasFocus !== 'function' || document.hasFocus())
+}
+
 export function useAgentSettled(opts: UseAgentSettledOpts): (agentId: string, numToolUses?: number) => void {
   if (!turnEndAudio)
     turnEndAudio = new Audio('/sounds/benkirb-electronic-doorbell-262895.mp3')
@@ -61,6 +73,7 @@ export function useAgentSettled(opts: UseAgentSettledOpts): (agentId: string, nu
   // undefined = never played. A numeric zero would suppress the first ding
   // for ~60s after page load because performance.now() starts near 0.
   let lastSoundPlayedAt: number | undefined
+  const isDocumentFocused = opts.isDocumentFocused ?? defaultIsDocumentFocused
 
   return (agentId: string, numToolUses?: number) => {
     if (opts.isAgentClosing(agentId))
@@ -78,12 +91,16 @@ export function useAgentSettled(opts: UseAgentSettledOpts): (agentId: string, nu
     // provider that cannot report one.
     if (numToolUses !== undefined && numToolUses === 0)
       return
-    const wsId = opts.getActiveWorkspaceId() ?? ''
-    if (wsId) {
-      const active = opts.activeClient.activeFor(wsId)
-      const effective = opts.effectiveClientId()
-      if (active !== '' && effective !== '' && active !== effective)
+    if (!opts.isPresenceConnected())
+      return
+    const active = opts.activeClient.active()
+    const effective = opts.effectiveClientId()
+    if (active !== '' && effective !== '') {
+      if (active !== effective)
         return
+    }
+    else if (!isDocumentFocused()) {
+      return
     }
     const now = monotonicNow()
     if (lastSoundPlayedAt !== undefined && now - lastSoundPlayedAt < TURN_END_SOUND_COOLDOWN_MS)
@@ -97,7 +114,7 @@ export function useAgentSettled(opts: UseAgentSettledOpts): (agentId: string, nu
       turnEndAudio!.currentTime = 0
       turnEndAudio!.volume = opts.preferences.turnEndSoundVolume() / 100
       turnEndAudio!.play().catch(() => {})
-      // Test hook: dispatched whenever the active-client gate actually
+      // Test hook: dispatched whenever the active-client check actually
       // fires the ding. The E2E 151 spec listens for this event to
       // assert that ONLY the focused client plays the sound under
       // multi-context tests where the audio stack is either suppressed

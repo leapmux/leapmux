@@ -3,7 +3,7 @@ import { motion } from '../../src/styles/tokens'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { COARSE_POINTER_METRICS, touchDown, touchHold, touchTap } from './helpers/touch'
-import { clickWorkspaceMenuItem, deleteWorkspaceViaUI, loginViaToken, openWorkspace, openWorkspaceRowMenu, sidebarLeaves, stableBox, workspaceRow } from './helpers/ui'
+import { branchGroupRow, clickWorkspaceMenuItem, deleteWorkspaceViaUI, directoryGroupRow, loginViaToken, openWorkspace, openWorkspaceRowMenu, sidebarLeaves, stableBox, workspaceRow } from './helpers/ui'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
 
 /**
@@ -74,6 +74,40 @@ test.describe('Workspace Context Menu', () => {
     ]
     expect(new Set(rhythm.map(row => row.height)), `every sidebar row must measure the same: ${JSON.stringify(rhythm)}`)
       .toEqual(new Set([workspaceHeight]))
+  })
+
+  test('branch hover action tray reveals + beside ⋯ without overlap on a long branch name', async ({ page, leapmuxServer }) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const repoDir = createGitRepo(dataDir, 'long-branch-tray-repo')
+    const { workspaceId } = await createWorkspaceWithWorktreeViaAPI(
+      hubUrl,
+      adminToken,
+      workerId,
+      'Long Branch Tray WS',
+      repoDir,
+      'feature/very-long-branch-name-that-reaches-the-trailing-edge-of-sidebar',
+    )
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+
+    const branchRow = branchGroupRow(page)
+    await expect(branchRow).toBeVisible()
+    await branchRow.hover()
+
+    const plusButton = branchRow.getByRole('button', { name: 'New tab here' })
+    const menuButton = branchRow.locator('[data-dropdown-trigger]')
+    await expect(plusButton).toHaveCSS('width', '24px')
+    await expect(plusButton).toHaveCSS('height', '24px')
+    await expect(menuButton).toHaveCSS('width', '24px')
+    await expect(menuButton).toHaveCSS('height', '24px')
+
+    const plusBox = (await plusButton.boundingBox())!
+    const menuBox = (await menuButton.boundingBox())!
+    expect(plusBox.x + plusBox.width, '+ must sit to the left of ⋯ with no overlap').toBeLessThanOrEqual(menuBox.x + 1)
+
+    await plusButton.click()
+    await expect(page.getByTestId('tab-launcher')).toBeVisible()
   })
 
   test('rename via context menu and delete via two-step confirm round-trip the backend', async ({ page, authenticatedWorkspace }) => {
@@ -309,6 +343,17 @@ test.describe('Workspace Context Menu', () => {
       // Neither selected nor unselected workspace rows show the three-dot button on mobile.
       await expect(selected.getByTestId('workspace-row-menu-trigger')).toBeHidden()
       await expect(unselected.getByTestId('workspace-row-menu-trigger')).toBeHidden()
+
+      // On place rows (`~`), the three-dot button hides on mobile while + stays visible in-flow.
+      const placeRow = directoryGroupRow(page)
+      await expect(placeRow).toBeVisible()
+      const placePlus = placeRow.getByRole('button', { name: 'New tab here' })
+      await expect(placeRow.locator('[data-dropdown-trigger]')).toBeHidden()
+      await expect(placePlus).toBeVisible()
+      await expect(placePlus).toHaveCSS('width', '24px')
+      await expect(placePlus).toHaveCSS('height', '24px')
+      const trayPos = await placePlus.evaluate(el => getComputedStyle(el.closest('div')!).position)
+      expect(trayPos).toBe('static')
 
       // Tap-and-hold opens the workspace context menu on mobile without selecting the row.
       await expect(unselected).toBeInViewport()
