@@ -502,3 +502,76 @@ func TestBuildProviderFlightKeySeparatesGenerations(t *testing.T) {
 	}
 	h.providersMu.RUnlock()
 }
+
+func TestBuildProviderDetectsCrossHubSecretRotationWithoutLocalEviction(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	st := hubtestutil.OpenTestStore(t)
+	set := settings.NewManager(st, settings.CoreDescriptors())
+	require.NoError(t, set.Load(ctx))
+
+	var discoveryCalls atomic.Int32
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		discoveryCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":%q,"token_endpoint":%q,"jwks_uri":%q}`,
+			srv.URL, srv.URL+"/auth", srv.URL+"/token", srv.URL+"/jwks")
+	})
+
+	require.NoError(t, st.OAuthProviders().Create(ctx, store.CreateOAuthProviderParams{
+		ID:           "corp-oidc",
+		ProviderType: huboauth.ProviderTypeOIDC,
+		Name:         "Corp OIDC",
+		IssuerURL:    srv.URL,
+		ClientID:     "cid",
+		ClientSecret: []byte("secret-v1"),
+		Enabled:      true,
+	}))
+
+	h := NewIdPHandler(IdPHandlerDeps{
+		SessionHasher: hubtestutil.TestSecretHasher(),
+		Store:         st,
+		Config:        &config.Config{},
+		Settings:      set,
+		Lifecycle:     auth.NewCredentialLifecycleEffects(nil, nil, nil),
+	})
+
+	gen := h.providerGeneration("corp-oidc")
+	row1, err := st.OAuthProviders().GetByID(ctx, "corp-oidc")
+	require.NoError(t, err)
+	p1, err := h.buildProvider(ctx, row1, gen)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), discoveryCalls.Load())
+
+	// Same secret hits cache without rebuilding.
+	p1Again, err := h.buildProvider(ctx, row1, gen)
+	require.NoError(t, err)
+	assert.Same(t, p1, p1Again)
+	assert.Equal(t, int32(1), discoveryCalls.Load())
+
+	// Simulate a peer Hub rotating client_secret in SQL without calling
+	// h.EvictProviderCache on this Hub.
+	require.NoError(t, st.OAuthProviders().UpdateClientSecret(ctx, store.UpdateOAuthProviderClientSecretParams{
+		ID:           "corp-oidc",
+		ClientSecret: []byte("secret-v2"),
+	}))
+
+	row2, err := st.OAuthProviders().GetByID(ctx, "corp-oidc")
+	require.NoError(t, err)
+	p2, err := h.buildProvider(ctx, row2, gen)
+	require.NoError(t, err)
+	assert.NotSame(t, p1, p2, "a rotated client_secret must miss the old cache key and rebuild")
+	assert.Equal(t, int32(2), discoveryCalls.Load())
+
+	// Old entry must have been evicted so only the rotated entry stays resident.
+	h.providersMu.RLock()
+	require.Len(t, h.providers, 1)
+	for _, cached := range h.providers {
+		assert.Same(t, p2, cached)
+	}
+	h.providersMu.RUnlock()
+}

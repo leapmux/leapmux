@@ -486,6 +486,23 @@ func (k *Key[T]) SetIfAbsent(ctx context.Context, m *Manager, v T) error {
 	return m.SetIfAbsent(ctx, k, v)
 }
 
+// EnsurePartial atomically ensures the key's row exists (inserting defaultVal
+// if absent) and applies updatePartial under lock only when shouldUpdate holds.
+func (k *Key[T]) EnsurePartial(
+	ctx context.Context,
+	m *Manager,
+	defaultVal T,
+	updatePartial json.RawMessage,
+	shouldUpdate func(current T) bool,
+) (bool, error) {
+	if shouldUpdate == nil {
+		return m.EnsurePartial(ctx, k, defaultVal, updatePartial, nil)
+	}
+	return m.EnsurePartial(ctx, k, defaultVal, updatePartial, func(cur any) bool {
+		return shouldUpdate(cur.(T))
+	})
+}
+
 // toJSONDoc marshals v and re-decodes it into a generic object so secret
 // fields can be replaced without reflection.
 func toJSONDoc(v any) (map[string]any, error) {

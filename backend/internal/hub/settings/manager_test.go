@@ -2173,3 +2173,61 @@ func TestHubAuthorityBelongsToTheDatabase(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, initial, different)
 }
+
+func TestEnsurePartialAtomicProvisioning(t *testing.T) {
+	ctx := context.Background()
+	st := newSettingsTestStore(t)
+	k := testKey()
+	mA := NewManager(st, []Descriptor{k})
+	mB := NewManager(st, []Descriptor{k})
+	require.NoError(t, mA.Load(ctx))
+	require.NoError(t, mB.Load(ctx))
+
+	// Argument refusals.
+	_, err := mA.EnsurePartial(ctx, NewKey[testValue]("unregistered"), testValue{}, json.RawMessage(`{"pass":"x"}`), func(any) bool { return true })
+	require.ErrorContains(t, err, "is not registered")
+	_, err = k.EnsurePartial(ctx, mA, testValue{}, json.RawMessage(`{}`), func(testValue) bool { return true })
+	require.Error(t, err)
+	_, err = k.EnsurePartial(ctx, mA, testValue{}, json.RawMessage(`{"pass":"x"}`), nil)
+	require.ErrorContains(t, err, "shouldUpdate predicate is required")
+
+	// 1. Absent row: inserts defaultVal.
+	wrote, err := k.EnsurePartial(ctx, mA, testValue{Host: "a.example", Port: 2525, Pass: "secret-a"}, json.RawMessage(`{"pass":"secret-a"}`), func(cur testValue) bool {
+		return cur.Pass == ""
+	})
+	require.NoError(t, err)
+	assert.True(t, wrote)
+	assert.Equal(t, "secret-a", k.Of(mA.Snapshot(ctx)).Pass)
+
+	// 2. Peer manager with stale cache: predicate sees secret-a under lock, does NOT overwrite,
+	// AND refreshes its own cached snapshot to secret-a.
+	assert.Equal(t, "", k.Of(mB.Snapshot(ctx)).Pass, "mB starts with stale empty snapshot")
+	wrote, err = k.EnsurePartial(ctx, mB, testValue{Host: "b.example", Port: 2526, Pass: "secret-b"}, json.RawMessage(`{"pass":"secret-b"}`), func(cur testValue) bool {
+		return cur.Pass == ""
+	})
+	require.NoError(t, err)
+	assert.False(t, wrote, "must not overwrite an already-populated secret")
+	assert.Equal(t, "secret-a", k.Of(mB.Snapshot(ctx)).Pass, "no-op path must still refresh loser's snapshot with winner's value")
+	assert.Equal(t, "a.example", k.Of(mB.Snapshot(ctx)).Host)
+
+	// 3. Pre-existing tuning-only row (Pass == ""): patches Pass while preserving Host and Port.
+	require.NoError(t, mA.ResetMany(ctx, []Descriptor{k}))
+	require.NoError(t, mA.Update(ctx, k, json.RawMessage(`{"host":"tuned.example","port":465}`)))
+	require.NoError(t, mB.Load(ctx))
+
+	wrote, err = k.EnsurePartial(ctx, mA, testValue{Host: "default.example", Port: 587, Pass: "secret-1"}, json.RawMessage(`{"pass":"secret-1"}`), func(cur testValue) bool {
+		return cur.Pass == ""
+	})
+	require.NoError(t, err)
+	assert.True(t, wrote)
+
+	wrote, err = k.EnsurePartial(ctx, mB, testValue{Host: "default.example", Port: 587, Pass: "secret-2"}, json.RawMessage(`{"pass":"secret-2"}`), func(cur testValue) bool {
+		return cur.Pass == ""
+	})
+	require.NoError(t, err)
+	assert.False(t, wrote)
+	gotB := k.Of(mB.Snapshot(ctx))
+	assert.Equal(t, "tuned.example", gotB.Host)
+	assert.Equal(t, 465, gotB.Port)
+	assert.Equal(t, "secret-1", gotB.Pass)
+}

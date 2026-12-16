@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -658,6 +659,90 @@ func (m *Manager) SetIfAbsent(ctx context.Context, desc Descriptor, v any) error
 // provisioning a one-winner race.
 type rowWriter func(ctx context.Context, tx store.Store, params []store.UpsertSettingParams) error
 
+var errEnsurePartialRetry = errors.New("retry settings ensure after concurrent insert")
+
+// EnsurePartial atomically ensures a setting row exists and satisfies a
+// caller-supplied predicate. When the row is absent it inserts defaultVal via
+// InsertIfAbsent (retrying once if a concurrent process inserted the row first).
+// When the row exists under lockAll, it decodes the locked row and applies
+// updatePartial only if shouldUpdate(current) returns true. Either way, the
+// post-commit reload refreshes this manager's cached snapshot with the winning
+// row so concurrent losers immediately observe the winner's value.
+func (m *Manager) EnsurePartial(
+	ctx context.Context,
+	desc Descriptor,
+	defaultVal any,
+	updatePartial json.RawMessage,
+	shouldUpdate func(current any) bool,
+) (bool, error) {
+	if err := m.requireRegistered(desc); err != nil {
+		return false, err
+	}
+	if err := RequireNonEmptyPartial(desc.Name(), updatePartial); err != nil {
+		return false, err
+	}
+	if shouldUpdate == nil {
+		return false, Invalidf("settings key %q: shouldUpdate predicate is required", desc.Name())
+	}
+	w := KeyWrite{Desc: desc, Public: updatePartial}
+	const maxAttempts = 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		wrote := false
+		err := m.writeInTransaction(ctx, func(tx store.Store, locked lockedRows) error {
+			wrote = false
+			stored, exists := locked.byKey[desc.Name()]
+			if !exists {
+				params, err := m.prepareRows([]pendingWrite{completeWrite(desc, defaultVal)}, locked)
+				if err != nil {
+					return err
+				}
+				inserted, err := tx.Settings().InsertIfAbsent(ctx, params[0])
+				if err != nil {
+					return fmt.Errorf("insert setting %q: %w", desc.Name(), err)
+				}
+				if !inserted {
+					return errEnsurePartialRetry
+				}
+				wrote = true
+				return nil
+			}
+			current, err := m.decodeLockedForUpdate(stored, w)
+			if err != nil {
+				return err
+			}
+			if !shouldUpdate(current) {
+				return nil
+			}
+			params, err := m.prepareRows([]pendingWrite{{
+				desc: desc,
+				merge: func(lockedRows) (any, error) {
+					merged, err := desc.ApplyPartial(current, updatePartial)
+					if err != nil {
+						return nil, Invalidf("merge partial document for %q: %w", desc.Name(), err)
+					}
+					return merged, nil
+				},
+			}}, locked)
+			if err != nil {
+				return err
+			}
+			if err := upsertRows(ctx, tx, params); err != nil {
+				return err
+			}
+			wrote = true
+			return nil
+		})
+		if errors.Is(err, errEnsurePartialRetry) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		return wrote, nil
+	}
+	return false, fmt.Errorf("settings key %q: exceeded retry limit after concurrent inserts", desc.Name())
+}
+
 // setComplete is the write path both complete-value verbs share. Holding it
 // in ONE function is what keeps the registration check on both: a third such
 // verb cannot be written without it.
@@ -1024,7 +1109,7 @@ func insertRowsIfAbsent(ctx context.Context, tx store.Store, params []store.Upse
 // from a second query. That lock is what makes the read-modify-write merge
 // safe, and taking it once per transaction is what keeps the lock order
 // acyclic.
-func (m *Manager) mergeForUpdate(stored store.SettingRow, w KeyWrite) (any, error) {
+func (m *Manager) decodeLockedForUpdate(stored store.SettingRow, w KeyWrite) (any, error) {
 	desc := w.Desc
 	if stored.ValueDecryptErr != nil {
 		// A partial write merges onto the stored public half, so proceeding
@@ -1080,13 +1165,21 @@ func (m *Manager) mergeForUpdate(stored store.SettingRow, w KeyWrite) (any, erro
 			return nil, Invalidf("decode default value of %q: %w", desc.Name(), err)
 		}
 	}
+	return merged, nil
+}
+
+func (m *Manager) mergeForUpdate(stored store.SettingRow, w KeyWrite) (any, error) {
+	merged, err := m.decodeLockedForUpdate(stored, w)
+	if err != nil {
+		return nil, err
+	}
 	for _, partial := range []json.RawMessage{w.Public, w.Secret} {
 		if len(partial) == 0 {
 			continue
 		}
-		merged, err = desc.ApplyPartial(merged, partial)
+		merged, err = w.Desc.ApplyPartial(merged, partial)
 		if err != nil {
-			return nil, Invalidf("merge partial document for %q: %w", desc.Name(), err)
+			return nil, Invalidf("merge partial document for %q: %w", w.Desc.Name(), err)
 		}
 	}
 	return merged, nil

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -107,11 +108,14 @@ type IdPHandler struct {
 	providerFlight singleflight.Group
 }
 
-// providerCacheKey identifies one built Provider. See IdPHandler.providers
-// for why the redirect URL is part of the identity.
+// providerCacheKey identifies one built Provider. Including redirectURL
+// isolates callers whose public_url changed, and secretHash isolates rotated
+// client_secret values across multiple Hub replicas without waiting for
+// out-of-band cache eviction.
 type providerCacheKey struct {
 	providerID  string
 	redirectURL string
+	secretHash  [sha256.Size]byte
 }
 
 // IdPHandlerDeps carries IdPHandler's collaborators.
@@ -1058,6 +1062,7 @@ func (h *IdPHandler) buildProvider(ctx context.Context, dbProvider *store.OAuthP
 	key := providerCacheKey{
 		providerID:  dbProvider.ID,
 		redirectURL: fmt.Sprintf("%s/auth/idp/%s/callback", settings.BaseURL(snap, h.cfg.PrimaryTCPListen()), dbProvider.ID),
+		secretHash:  sha256.Sum256(dbProvider.ClientSecret),
 	}
 
 	if cached, ok := h.cachedProvider(key); ok {
@@ -1075,10 +1080,10 @@ func (h *IdPHandler) buildProvider(ctx context.Context, dbProvider *store.OAuthP
 	// for every waiter -- the trade refresh.go states for its own flight, and
 	// settings.Manager takes for the same reason. It keeps its own deadline,
 	// so a stuck identity provider still cannot block the work for ever.
-	// Include builtAtGen in the singleflight key so a post-rotation caller
-	// that loaded a new client_secret at generation N+1 never joins an
-	// in-flight discovery build started at generation N with the old secret.
-	flightKey := fmt.Sprintf("%s\x00%s\x00%d", key.providerID, key.redirectURL, builtAtGen)
+	// Include secretHash and builtAtGen in the singleflight key so a
+	// post-rotation caller on any Hub replica never joins an in-flight
+	// discovery build started with an older client_secret.
+	flightKey := fmt.Sprintf("%s\x00%s\x00%x\x00%d", key.providerID, key.redirectURL, key.secretHash, builtAtGen)
 	built, err, _ := h.providerFlight.Do(flightKey, func() (any, error) {
 		// Re-check INSIDE the flight: a caller that gathered while the leader
 		// built shares the leader's result, and a later arrival finds the
