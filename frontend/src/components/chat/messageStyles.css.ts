@@ -372,6 +372,34 @@ export const subagentReportHeader = style({
   fontWeight: 500,
 })
 
+// One command-output notification: title header, optional command and working directory,
+// and the command's ANSI/monospaced output.
+export const commandNotification = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  alignSelf: 'stretch',
+  minWidth: 0,
+})
+
+export const commandNotificationHeader = style({
+  display: 'grid',
+  gridTemplateColumns: 'auto minmax(0, 1fr)',
+  alignItems: 'start',
+  gap: 'var(--space-2)',
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-7)',
+  fontWeight: 500,
+  overflowWrap: 'anywhere',
+  minWidth: 0,
+})
+
+export const commandNotificationIcon = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  height: '1.6em',
+})
+
 // One automatic review: a header that states the outcome and the action, the
 // reviewer's rationale, and the reader's approval of a denial.
 export const autoReview = style({

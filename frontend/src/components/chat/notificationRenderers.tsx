@@ -10,16 +10,23 @@ import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Shield from 'lucide-solid/icons/shield'
 import ShieldCheck from 'lucide-solid/icons/shield-check'
 import ShieldX from 'lucide-solid/icons/shield-x'
+import Terminal from 'lucide-solid/icons/terminal'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
-import { createSignal, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { compactControl } from '~/components/common/CompactControl.css'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { spinner } from '~/styles/animations.css'
+import { commandInputNeedsExpansion } from './chatHeightShared'
 import { MarkdownText } from './MarkdownText'
-import { autoReview, autoReviewActions, autoReviewHeader, autoReviewHeaderDenied, controlResponseMessage, resultDivider, subagentReport, subagentReportHeader } from './messageStyles.css'
+import { getToolResultExpanded } from './messageRenderers'
+import { autoReview, autoReviewActions, autoReviewHeader, autoReviewHeaderDenied, commandNotification, commandNotificationHeader, commandNotificationIcon, controlResponseMessage, resultDivider, subagentReport, subagentReportHeader } from './messageStyles.css'
+import { commandExit, commandIsError } from './model/commandResult'
 import { AUTO_REVIEW_APPROVE_LABEL, AUTO_REVIEW_APPROVE_TOOLTIP, AUTO_REVIEW_APPROVED_LABEL } from './notificationEntries'
 import { withBlockKeyScope } from './renderContext'
+import { commandOutputIsCollapsible, CommandResultBody } from './results/commandResult'
+import { CommandInputSummary } from './results/multiLineCommandBody'
+import { ToolMetadata } from './results/ToolMetadata'
 
 // The markup half of the notification pipeline. Every decision about WHAT a row says
 // lives in `notificationEntries.ts`; this file decides only how the blocks look.
@@ -128,14 +135,75 @@ function AutoReviewBlock(props: {
 }
 
 /**
- * Draw an ordered list of notification blocks.
- *
- * A run of consecutive `text` blocks joins into ONE comma-separated paragraph, and
- * every other block is its own element. Returns null when nothing renders. `context`
- * supplies the capabilities that an interactive block uses, and the readiness scope
- * and the priority of the row that each Markdown body renders in.
+ * One command-output notification block: title, optional command and working directory,
+ * and the ANSI/monospaced output drawn by `CommandResultBody`.
  */
-export function renderNotificationBlocks(blocks: readonly NotificationBlock[], context?: RowRenderContext): JSXElement {
+function CommandOutputBlock(props: {
+  block: Extract<NotificationBlock, { kind: 'command-output' }>
+  context: RowRenderContext | undefined
+  onCommandOverflowChange?: (overflowing: boolean) => void
+}): JSXElement {
+  const expanded = () => getToolResultExpanded(props.context)
+  const status = () => commandIsError(commandExit(props.block.result))
+    ? 'failed'
+    : 'completed'
+  return (
+    <div class={commandNotification} data-testid="command-notification">
+      <Show when={props.block.title}>
+        {title => (
+          <div class={commandNotificationHeader}>
+            <span class={commandNotificationIcon}>
+              <Icon icon={Terminal} size="sm" />
+            </span>
+            <span>{title()}</span>
+          </div>
+        )}
+      </Show>
+      <Show when={props.block.command}>
+        {command => (
+          <CommandInputSummary
+            command={command()}
+            collapsed={!expanded()}
+            {...(props.onCommandOverflowChange !== undefined
+              ? { onOverflowChange: props.onCommandOverflowChange }
+              : {})}
+            {...(props.context !== undefined
+              ? { context: props.context }
+              : {})}
+          />
+        )}
+      </Show>
+      <Show when={props.block.cwd}>
+        {cwd => (
+          <ToolMetadata
+            items={[
+              {
+                label: 'Working directory',
+                value: cwd(),
+                path: true,
+              },
+            ]}
+            workingDir={props.context?.workingDir}
+            homeDir={props.context?.homeDir}
+          />
+        )}
+      </Show>
+      <CommandResultBody
+        source={props.block.result}
+        status={status()}
+        {...(props.context !== undefined
+          ? { context: props.context }
+          : {})}
+      />
+    </div>
+  )
+}
+
+function renderNotificationBlockElements(
+  blocks: readonly NotificationBlock[],
+  context: RowRenderContext | undefined,
+  onCommandOverflow?: (index: number, overflowing: boolean) => void,
+): JSXElement {
   const elements: JSXElement[] = []
   let pendingText: string[] = []
 
@@ -155,6 +223,21 @@ export function renderNotificationBlocks(blocks: readonly NotificationBlock[], c
     flushPendingText()
     if (block.kind === 'auto-review') {
       elements.push(<AutoReviewBlock block={block} context={withBlockKeyScope(context, `notif:${i}:`)} />)
+      continue
+    }
+    if (block.kind === 'command-output') {
+      const index = i
+      elements.push(
+        <CommandOutputBlock
+          block={block}
+          context={withBlockKeyScope(context, `notif:${i}:`)}
+          {...(onCommandOverflow !== undefined
+            ? {
+                onCommandOverflowChange: (overflowing: boolean) => onCommandOverflow(index, overflowing),
+              }
+            : {})}
+        />,
+      )
       continue
     }
     if (block.kind === 'subagent-report') {
@@ -195,4 +278,50 @@ export function renderNotificationBlocks(blocks: readonly NotificationBlock[], c
   if (elements.length === 1)
     return elements[0]
   return <div>{elements}</div>
+}
+
+/**
+ * Report expandability for a notification thread containing command-output blocks so
+ * the outer row toolbar offers Expand/Collapse when either a command or its output clips.
+ */
+function ExpandableNotificationBlocks(props: {
+  blocks: readonly NotificationBlock[]
+  context: RowRenderContext | undefined
+}): JSXElement {
+  const [overflowingBlocks, setOverflowingBlocks] = createSignal<ReadonlySet<number>>(new Set())
+  const setBlockOverflow = (index: number, overflowing: boolean) => {
+    setOverflowingBlocks((prev) => {
+      if (prev.has(index) === overflowing)
+        return prev
+      const next = new Set(prev)
+      if (overflowing)
+        next.add(index)
+      else
+        next.delete(index)
+      return next
+    })
+  }
+  const staticExpandable = () => props.blocks.some(block =>
+    block.kind === 'command-output'
+    && (commandOutputIsCollapsible(block.result) || (block.command !== undefined && commandInputNeedsExpansion(block.command))),
+  )
+  createEffect(() => {
+    props.context?.onExpandableChange?.(staticExpandable() || overflowingBlocks().size > 0)
+  })
+  onCleanup(() => props.context?.onExpandableChange?.(false))
+  return <>{renderNotificationBlockElements(props.blocks, props.context, setBlockOverflow)}</>
+}
+
+/**
+ * Draw an ordered list of notification blocks.
+ *
+ * A run of consecutive `text` blocks joins into ONE comma-separated paragraph, and
+ * every other block is its own element. Returns null when nothing renders. `context`
+ * supplies the capabilities that an interactive block uses, and the readiness scope
+ * and the priority of the row that each Markdown body renders in.
+ */
+export function renderNotificationBlocks(blocks: readonly NotificationBlock[], context?: RowRenderContext): JSXElement {
+  if (blocks.some(block => block.kind === 'command-output'))
+    return <ExpandableNotificationBlocks blocks={blocks} context={context} />
+  return renderNotificationBlockElements(blocks, context)
 }

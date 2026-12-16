@@ -1,4 +1,4 @@
-import type { AutoReviewEntry, AutoReviewOutcome, CompactionDetails, NotificationEntry, SettingChange } from './model/notification'
+import type { AutoReviewEntry, AutoReviewOutcome, CommandOutputNotificationEntry, CompactionDetails, NotificationEntry, SettingChange } from './model/notification'
 import type { GoalTransitionToken } from '~/generated/contracts/worker-vocab'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ParsedMessageContent } from '~/lib/messageParser'
@@ -27,6 +27,7 @@ import { OPTION_ID_PERMISSION_MODE } from './settingsGroups'
 export type NotificationBlock
   = | { kind: 'text', text: string }
     | { kind: 'subagent-report', label?: string, text: string, status?: string }
+    | CommandOutputNotificationEntry
     | { kind: 'divider', text: string, loading?: boolean }
     /**
      * One automatic review. `title` states the outcome and the action, and
@@ -539,6 +540,8 @@ function blocksForEntry(entry: Exclude<NotificationEntry, { kind: 'group' }>): N
             : {}),
         },
       ]
+    case 'command-output':
+      return [entry]
     case 'divider':
       return [
         {
@@ -686,6 +689,20 @@ export function flattenNotificationEntries(entries: readonly NotificationEntry[]
 
   flushGroups()
   return blocks
+}
+
+/**
+ * Collect copyable command output from a notification thread.
+ * Returns null when no entry carries non-empty command output.
+ */
+export function notificationCopyableContent(entries: readonly NotificationEntry[]): string | null {
+  const outputs = entries
+    .filter((entry): entry is CommandOutputNotificationEntry => entry.kind === 'command-output')
+    .map(entry => entry.result.output)
+    .filter(Boolean)
+  return outputs.length > 0
+    ? outputs.join('\n\n')
+    : null
 }
 
 /**

@@ -36,11 +36,14 @@ export function classifyAntigravityMessage(input: ClassificationInput): MessageC
         return { kind: 'user_content' }
       case 'system': {
         const message = pickObject(pickObject(parent, 'systemMessage'), 'agentMessage')
-        if (!message || message.hideFromUser === true || !pickString(message, 'content'))
+        if (message?.hideFromUser === true)
           return { kind: 'hidden' }
-        return antigravityMessageIsChildPrompt(message)
-          ? { kind: 'user_content' }
-          : notification([parent], 'hidden')
+        if (antigravityMessageIsChildPrompt(message)) {
+          return pickString(message, 'content')
+            ? { kind: 'user_content' }
+            : { kind: 'hidden' }
+        }
+        return notification([parent], 'hidden')
       }
       case 'notification':
         return notification([parent], 'hidden')

@@ -3542,3 +3542,137 @@ describe('MessageBubble saved plan approval', () => {
     expect(view.getByTestId('control-response-text')).toHaveTextContent(`Approve (${label})`)
   })
 })
+
+describe('MessageBubble Antigravity task_notification command output', () => {
+  it('renders command output inside a notification bubble with Expand and Copy toolbar actions', async () => {
+    const longOutput = Array.from({ length: 20 }, (_, i) => ` ✓ |node| test-${i + 1}.test.ts`).join('\r\n')
+    const message = makeMsg({
+      id: 'ag-task-notif-1',
+      source: MessageSource.AGENT,
+      agentProvider: AgentProvider.ANTIGRAVITY_CLI,
+      content: rawContent({
+        type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+        status: 'CORTEX_STEP_STATUS_DONE',
+        systemMessage: {
+          eventType: 'task_notification',
+          agentMessage: {
+            content: `Task id "c/task-1" finished with result:\nCommand exited with code 0.\n\nCommand output:\n${longOutput}`,
+            sender: 'c/task-1',
+          },
+          renderInfo: {
+            title: 'Run Vitest finished',
+            contentBlocks: [
+              {
+                terminal: {
+                  command: 'bunx vitest run',
+                  cwd: '/repo/frontend',
+                  exitCode: 0,
+                  output: longOutput,
+                },
+              },
+            ],
+          },
+        },
+      }),
+    })
+    const [expanded, setExpanded] = createSignal(false)
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <MessageBubble
+          message={message}
+          workingDir="/repo"
+          host={{
+            getMessageUiState: key => key === MESSAGE_UI_KEY.TOOL_RESULT_EXPANDED
+              ? expanded()
+              : undefined,
+            setMessageUiState: (key, value) => {
+              if (key === MESSAGE_UI_KEY.TOOL_RESULT_EXPANDED)
+                setExpanded(value)
+            },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    const bubble = container.querySelector('[data-testid="message-bubble"]')
+    expect(bubble?.getAttribute('data-category')).toBe('notification')
+    expect(container.querySelector('[data-testid="command-notification"]')).not.toBeNull()
+    expect(container.textContent).toContain('Run Vitest finished')
+    expect(container.textContent).toContain('bunx vitest run')
+    expect(container.textContent).toContain('Working directory:')
+    expect(container.textContent).toContain('frontend')
+    expect(container.querySelector('table')).toBeNull()
+
+    const expandButton = container.querySelector('button[aria-label="Expand"]')
+    expect(expandButton).not.toBeNull()
+    expect(container.querySelector('[data-tool-output-preview]')?.textContent).not.toContain('test-20.test.ts')
+    fireEvent.click(expandButton!)
+    expect(container.querySelector('[data-tool-output-preview]')?.textContent).toContain('test-20.test.ts')
+
+    const copyButton = container.querySelector('button[aria-label="Copy"]')
+    expect(copyButton).not.toBeNull()
+    fireEvent.click(copyButton!)
+    await waitFor(() => expect(clipboardContent).toBe(longOutput))
+  })
+
+  it('quotes command output when selectionDestination is set and omits Copy when output is empty', () => {
+    const insert = vi.fn()
+    const withOutput = makeMsg({
+      id: 'ag-task-notif-quote',
+      source: MessageSource.AGENT,
+      agentProvider: AgentProvider.ANTIGRAVITY_CLI,
+      content: rawContent({
+        type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+        systemMessage: {
+          eventType: 'task_notification',
+          renderInfo: {
+            title: 'Done',
+            contentBlocks: [
+              {
+                terminal: { command: 'echo hi', output: 'hi\n', exitCode: 0 },
+              },
+            ],
+          },
+        },
+      }),
+    })
+    const quotedView = render(() => (
+      <PreferencesProvider>
+        <MessageBubble
+          message={withOutput}
+          selectionDestination={testSelectionDestination(insert)}
+        />
+      </PreferencesProvider>
+    ))
+    const quoteButton = quotedView.container.querySelector('[data-testid="message-quote"]')
+    expect(quoteButton).not.toBeNull()
+    fireEvent.click(quoteButton!)
+    expect(insert).toHaveBeenCalledWith('> hi\n> \n\n')
+
+    const emptyOutput = makeMsg({
+      id: 'ag-task-notif-empty',
+      source: MessageSource.AGENT,
+      agentProvider: AgentProvider.ANTIGRAVITY_CLI,
+      content: rawContent({
+        type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+        systemMessage: {
+          eventType: 'task_notification',
+          renderInfo: {
+            title: 'Silent',
+            contentBlocks: [
+              {
+                terminal: { command: 'true', output: '', exitCode: 0 },
+              },
+            ],
+          },
+        },
+      }),
+    })
+    const emptyView = render(() => (
+      <PreferencesProvider>
+        <MessageBubble message={emptyOutput} />
+      </PreferencesProvider>
+    ))
+    expect(emptyView.container.querySelector('button[aria-label="Copy"]')).toBeNull()
+    expect(emptyView.container.textContent).toContain('[no output]')
+  })
+})

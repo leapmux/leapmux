@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GOAL_STATUS_TOKEN, GOAL_TRANSITION, NOTIFICATION_FIELD, NOTIFICATION_TYPE } from '~/generated/contracts/worker-vocab'
 import { AgentProvider, AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { clearSettingsLabelCache, updateSettingsLabelCache } from '~/lib/settingsLabelCache'
-import { autoReviewTitle, compactionContextTokens, flattenNotificationEntries, leapmuxNotificationEntry, pendingRequestsApprovedLabel } from './notificationEntries'
+import { autoReviewTitle, compactionContextTokens, flattenNotificationEntries, leapmuxNotificationEntry, notificationCopyableContent, pendingRequestsApprovedLabel } from './notificationEntries'
 import * as providerRegistry from './providers/registry'
 import { providerFor } from './providers/registry'
 
@@ -566,5 +566,42 @@ describe('flattenNotificationEntries auto-review', () => {
       },
     ])
     expect(block).not.toHaveProperty('rationale')
+  })
+})
+
+describe('command-output notification entries', () => {
+  it('flattens command-output entries unchanged', () => {
+    const entry: NotificationEntry = {
+      kind: 'command-output',
+      title: 'Tests finished',
+      command: 'bun test',
+      cwd: '/repo',
+      result: { output: 'PASS\n', exitCode: 0 },
+    }
+    expect(flattenNotificationEntries([entry])).toEqual([entry])
+  })
+
+  it('collects non-empty command outputs for copying and returns null when none exist', () => {
+    expect(notificationCopyableContent([
+      { kind: 'text', text: 'notice' },
+      {
+        kind: 'command-output',
+        title: 'Empty',
+        result: { output: '', exitCode: 0 },
+      },
+    ])).toBeNull()
+    expect(notificationCopyableContent([
+      {
+        kind: 'command-output',
+        title: 'First',
+        result: { output: 'line 1', exitCode: 0 },
+      },
+      { kind: 'text', text: 'between' },
+      {
+        kind: 'command-output',
+        title: 'Second',
+        result: { output: 'line 2', exitCode: 1 },
+      },
+    ])).toBe('line 1\n\nline 2')
   })
 })

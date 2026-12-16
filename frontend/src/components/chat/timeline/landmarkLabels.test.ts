@@ -1194,6 +1194,45 @@ describe('warmLandmarkLabels of a label that reads a settings label', () => {
       })),
     })
     expect(messageLabelText(compactionRow)).toBe('Context compacted')
+
+    const commandNotifRow = (renderInfo: Record<string, unknown>) => create(AgentChatMessageSchema, {
+      id: 'notif-command',
+      seq: 5n,
+      source: MessageSource.AGENT,
+      agentProvider: AgentProvider.ANTIGRAVITY_CLI,
+      landmarkKind: LandmarkKind.SUBAGENT_REPORT,
+      contentCompression: ContentCompression.NONE,
+      supplementalContentCompression: ContentCompression.NONE,
+      content: new TextEncoder().encode(JSON.stringify({
+        type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+        systemMessage: {
+          eventType: 'task_notification',
+          renderInfo,
+        },
+      })),
+    })
+    expect(messageLabelText(commandNotifRow({
+      title: 'Run Vitest finished',
+      contentBlocks: [
+        {
+          terminal: { command: 'bunx vitest', output: 'ok\n', exitCode: 0 },
+        },
+      ],
+    }))).toBe('Run Vitest finished')
+    expect(messageLabelText(commandNotifRow({
+      contentBlocks: [
+        {
+          terminal: { command: 'bunx vitest', output: 'ok\n', exitCode: 0 },
+        },
+      ],
+    }))).toBe('bunx vitest')
+    expect(messageLabelText(commandNotifRow({
+      contentBlocks: [
+        {
+          terminal: { output: 'all green\n', exitCode: 0 },
+        },
+      ],
+    }))).toBe('all green')
   })
 
   it('fences an in-flight RPC when a local window row arrives before the RPC settles', async () => {

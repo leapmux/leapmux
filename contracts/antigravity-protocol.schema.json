@@ -14,7 +14,8 @@
     "stepStatuses",
     "permissionActions",
     "toolNames",
-    "swarmActions"
+    "swarmActions",
+    "systemMessageEventTypes"
   ],
   "$defs": {
     "table": {
@@ -59,6 +60,9 @@
       "$ref": "#/$defs/table"
     },
     "swarmActions": {
+      "$ref": "#/$defs/table"
+    },
+    "systemMessageEventTypes": {
       "$ref": "#/$defs/table"
     }
   }

@@ -245,6 +245,7 @@ type antigravityStep struct {
 		ClientMessageID string                 `json:"clientMessageId"`
 	} `json:"userInput"`
 	SystemMessage struct {
+		EventType    string `json:"eventType"`
 		AgentMessage *struct {
 			Content        string `json:"content"`
 			HideFromUser   bool   `json:"hideFromUser"`
