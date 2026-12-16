@@ -13,6 +13,7 @@ import {
   LOCAL_LINK_ATTRIBUTE,
   LOCAL_LINKS_ACTIVE_ATTRIBUTE,
 } from '~/lib/localLinks'
+import { MARKDOWN_DETAILS_ATTRIBUTE } from '~/lib/markdownSegments'
 import { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE, MARKDOWN_SOURCE_FALLBACK_CLASS } from '~/lib/markdownSourceFallback'
 import {
   BLOCKED_IMAGE_CHIP_CLASS,
@@ -235,7 +236,7 @@ globalStyle(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_AT
 // padding so the 3px left accent bar sits flush with the container edge without
 // shifting text horizontally or disturbing vertical margins.
 globalStyle(
-  `${markdownTopLevelHost} > :is(h1, h2, h3, h4, h5, h6, p, pre, hr, div)${markdownHighlightTarget}`,
+  `${markdownTopLevelHost} > :is(h1, h2, h3, h4, h5, h6, p, pre, hr, div, details)${markdownHighlightTarget}`,
   {
     marginInlineStart: `calc(${markdownHighlightBleedStart} * -1)`,
     paddingInlineStart: markdownHighlightBleedStart,
@@ -334,4 +335,63 @@ globalStyle(`.${LOCAL_IMAGE_CLASS} > img`, {
 globalStyle(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}] .${LOCAL_IMAGE_CLASS}[${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}]`, {
   cursor: 'pointer',
   borderRadius: 'var(--radius-small)',
+})
+
+// Rendered Markdown `<details>` / `<summary>` disclosure cards (Warm Precision:
+// flat 1px bordered card surface, no shadow, clean summary header and body spacing).
+const markdownDetails = `details[${MARKDOWN_DETAILS_ATTRIBUTE}]`
+
+globalStyle(markdownDetails, {
+  marginBlock: 'var(--space-2)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--card)',
+  overflow: 'hidden',
+})
+
+globalStyle(`${markdownDetails} > summary`, {
+  display: 'block',
+  position: 'relative',
+  paddingBlock: 'var(--space-2)',
+  paddingInlineStart: 'var(--space-3)',
+  paddingInlineEnd: 'calc(var(--space-3) + 1.5em)',
+  fontWeight: 'var(--font-medium)',
+  color: 'var(--foreground)',
+  cursor: 'pointer',
+})
+
+globalStyle(`${markdownDetails} > summary::after`, {
+  position: 'absolute',
+  insetInlineEnd: 'var(--space-3)',
+  top: '50%',
+  transform: 'translateY(-50%)',
+})
+
+globalStyle(`${markdownDetails}[open] > summary::after`, {
+  transform: 'translateY(-50%) rotate(180deg)',
+})
+
+globalStyle(`${markdownDetails} > summary:hover`, {
+  backgroundColor: 'var(--muted)',
+})
+
+globalStyle(`${markdownDetails} > summary:focus-visible`, {
+  outline: '2px solid var(--ring)',
+  outlineOffset: '-2px',
+})
+
+globalStyle(`${markdownDetails}[open] > summary`, {
+  borderBottom: '1px solid var(--border)',
+})
+
+globalStyle(`${markdownDetails} > :not(summary)`, {
+  marginInline: 'var(--space-3)',
+})
+
+globalStyle(`${markdownDetails} > :not(summary):first-of-type, ${markdownDetails} > summary + *`, {
+  marginTop: 'var(--space-2)',
+})
+
+globalStyle(`${markdownDetails} > :not(summary):last-child`, {
+  marginBottom: 'var(--space-3)',
 })

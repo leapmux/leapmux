@@ -420,6 +420,10 @@ export function nodeToMarkdown(node: Node): string {
     case 'del':
     case 's':
       return `~~${childMd()}~~`
+    case 'details':
+      return `${childMd().replace(TRAILING_NEWLINES_RE, '')}\n\n`
+    case 'summary':
+      return `${childMd().trim()}\n\n`
     case 'div':
       return `${childMd()}\n`
     default:

@@ -182,7 +182,7 @@ function schedulePositionClamp(
 
 export interface TooltipProps {
   /** Plain-text tooltip. When both `text` and `content` are empty, the tooltip is disabled. */
-  text?: string
+  text?: string | undefined
   /**
    * Rich JSX content rendered inside the tooltip. Takes precedence over
    * `text` for display; pass `text` alongside if you need an aria-label
@@ -190,7 +190,7 @@ export interface TooltipProps {
    */
   content?: JSX.Element
   /** Build expensive rich content only while the tooltip is open. */
-  contentFactory?: () => JSX.Element
+  contentFactory?: (() => JSX.Element) | undefined
   /**
    * The id of an element that ALREADY states this reason on screen. When set,
    * the tooltip points `aria-describedby` at that element and renders no
@@ -444,7 +444,7 @@ export function Tooltip(props: TooltipProps) {
   const tooltipOwner = getOwner()
 
   let triggerWrapperEl: HTMLSpanElement | undefined
-  let tooltipEl: HTMLDivElement | undefined
+  const [tooltipEl, setTooltipEl] = createSignal<HTMLDivElement | undefined>()
   const tooltipId = createUniqueId()
   const ownDescriptionId = `tooltip-desc-${tooltipId}`
   /** The element `aria-describedby` points at: the caller's, or our own. */
@@ -640,7 +640,7 @@ export function Tooltip(props: TooltipProps) {
     document.addEventListener('pointermove', onPointerMove)
 
     // Clamp to viewport after the tooltip renders.
-    schedulePositionClamp(() => tooltipEl, rect, setPos)
+    schedulePositionClamp(tooltipEl, rect, setPos)
   }
 
   // Reposition the top-layer tooltip when the visual viewport resizes, scrolls,
@@ -655,12 +655,32 @@ export function Tooltip(props: TooltipProps) {
         return
       }
       const rect = target.getBoundingClientRect()
-      if (tooltipEl && tooltipEl.isConnected)
-        setPos(computeClampedTooltipPos(tooltipEl, rect))
+      const el = tooltipEl()
+      if (el && el.isConnected)
+        setPos(computeClampedTooltipPos(el, rect))
       else
         setPos(positionAboveRect(rect))
     })
     onCleanup(unsubscribe)
+  })
+
+  // Re-clamp when async tooltip content (such as worker-rendered Markdown) changes
+  // the popover height after initial mount, so a flipped tooltip never overlaps its trigger.
+  createEffect(() => {
+    const el = tooltipEl()
+    if (!visible() || !el || typeof ResizeObserver === 'undefined')
+      return
+    const observer = new ResizeObserver(() => {
+      const target = targetEl()
+      if (!target || !target.isConnected || !el.isConnected)
+        return
+      const next = computeClampedTooltipPos(el, target.getBoundingClientRect())
+      setPos(prev => (prev.top === next.top && prev.left === next.left
+        ? prev
+        : next))
+    })
+    observer.observe(el)
+    onCleanup(() => observer.disconnect())
   })
 
   const show = () => {
@@ -861,7 +881,7 @@ export function Tooltip(props: TooltipProps) {
         <TooltipPopover
           id={`tooltip-${tooltipId}`}
           pos={pos()}
-          onMountEl={(el) => { tooltipEl = el }}
+          onMountEl={setTooltipEl}
         >
           {contentEl() ?? props.text}
         </TooltipPopover>

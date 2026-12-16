@@ -173,6 +173,7 @@ describe('buildPortableArtifactHtml', () => {
     })
     expect(chartHtml).toContain('class="export-chart-svg"')
     expect(chartHtml).toContain('<summary>Chart data</summary>')
+    expect(chartHtml).toContain('details > summary')
 
     // CSV from SOURCE representation (invoked from Source tab).
     const csvSourceHtml = await buildPortableArtifactHtml({

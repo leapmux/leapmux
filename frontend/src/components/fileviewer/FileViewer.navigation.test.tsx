@@ -632,4 +632,49 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
     expect(metadata.get('tab-a')?.fileTarget).toBeNull()
     view.unmount()
   })
+
+  it('preserves <details> toggle state across Render/Split mode switches and resets when filePath changes', async () => {
+    const mdA = '<details><summary>Notes A</summary>\n\nBody A\n\n</details>\n'
+    const mdB = '<details><summary>Notes B</summary>\n\nBody B\n\n</details>\n'
+    readFileImpl
+      .mockResolvedValueOnce(textResp(mdA))
+      .mockResolvedValueOnce(textResp(mdB))
+
+    const [mode, setMode] = createSignal<FileDisplayMode>('render')
+    const [filePath, setFilePath] = createSignal('/repo/a.md')
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath={filePath()}
+        displayMode={mode()}
+        onDisplayModeChange={m => setMode(m as FileDisplayMode)}
+      />
+    ))
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(view.container.querySelector('details[data-md-details="0"]')).not.toBeNull()
+    })
+    const detailsInRender = view.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')!
+    expect(detailsInRender.open).toBe(false)
+    detailsInRender.open = true
+    detailsInRender.dispatchEvent(new Event('toggle'))
+
+    // Switch to Split mode: toggle state survives the remount into the split preview pane.
+    setMode('split')
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(view.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')?.open).toBe(true)
+    })
+
+    // Switch to another file: per-file UI state resets so the new file's closed `<details>` stays closed.
+    setFilePath('/repo/b.md')
+    await settleWorkerReplies()
+    await waitFor(() => {
+      const nextDetails = view.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')
+      expect(nextDetails?.textContent).toContain('Notes B')
+      expect(nextDetails?.open).toBe(false)
+    })
+    view.unmount()
+  })
 })

@@ -2018,4 +2018,237 @@ describe('in-document fragment links', () => {
     expect(onContentApplied).toHaveBeenCalled()
     mermaidView.unmount()
   })
+
+  it('persists <details> toggle state across remounts, streaming updates, flat-to-rich transitions, premeasureMode, and blockKeyPrefix siblings', async () => {
+    const uiState = createMessageUiState({
+      protectedIds: () => new Set(),
+    })
+    const makeCtx = () => ({
+      getBlockUiState: (key: string) => uiState.getBlockUiState('msg-details', key),
+      setBlockUiState: (key: string, val: string) => uiState.setBlockUiState('msg-details', key, val),
+    })
+
+    const initialMd = [
+      '<details>',
+      '<summary>Section A</summary>',
+      '',
+      'Body A',
+      '',
+      '</details>',
+      '',
+      '<details open>',
+      '<summary>Section B</summary>',
+      '',
+      'Body B',
+      '',
+      '</details>',
+    ].join('\n')
+
+    const [md, setMd] = createSignal(initialMd)
+    const firstMount = render(() => <MarkdownText text={md()} context={makeCtx()} />)
+    await settleWorkerReplies()
+
+    const details0 = firstMount.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')!
+    const details1 = firstMount.container.querySelector<HTMLDetailsElement>('details[data-md-details="1"]')!
+    expect(details0.open).toBe(false)
+    expect(details1.open).toBe(true)
+
+    // User toggles both sections.
+    details0.open = true
+    details0.dispatchEvent(new Event('toggle'))
+    details1.open = false
+    details1.dispatchEvent(new Event('toggle'))
+
+    expect(uiState.getBlockUiState('msg-details', 'd:0')).toBe('open')
+    expect(uiState.getBlockUiState('msg-details', 'd:1')).toBe('closed')
+
+    // Streaming append that also turns the flat HTML doc into a rich document preserves toggle states.
+    setMd(`${initialMd}\n\n\`\`\`mermaid\nflowchart LR\n  A --> B\n\`\`\``)
+    await settleWorkerReplies()
+    expect(firstMount.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')?.open).toBe(true)
+    expect(firstMount.container.querySelector<HTMLDetailsElement>('details[data-md-details="1"]')?.open).toBe(false)
+
+    // Unmount and remount (simulating virtualized chat scroll) restores persisted toggle states.
+    firstMount.unmount()
+    const remount = render(() => <MarkdownText text={md()} context={makeCtx()} />)
+    await settleWorkerReplies()
+    expect(remount.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')?.open).toBe(true)
+    expect(remount.container.querySelector<HTMLDetailsElement>('details[data-md-details="1"]')?.open).toBe(false)
+    remount.unmount()
+
+    // premeasureMode restores persisted states synchronously without writing back.
+    const setSpy = vi.fn()
+    const premeasure = render(() => (
+      <MarkdownText
+        text={initialMd}
+        context={{
+          premeasureMode: true,
+          getBlockUiState: key => uiState.getBlockUiState('msg-details', key),
+          setBlockUiState: setSpy,
+        }}
+      />
+    ))
+    await settleWorkerReplies()
+    const pre0 = premeasure.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')!
+    const pre1 = premeasure.container.querySelector<HTMLDetailsElement>('details[data-md-details="1"]')!
+    expect(pre0.open).toBe(true)
+    expect(pre1.open).toBe(false)
+    pre0.open = false
+    pre0.dispatchEvent(new Event('toggle'))
+    expect(setSpy).not.toHaveBeenCalled()
+    premeasure.unmount()
+
+    // Sibling Markdown bodies with distinct blockKeyPrefix stay isolated.
+    const siblings = render(() => (
+      <div>
+        <div data-testid="sib-a">
+          <MarkdownText text={initialMd} context={withBlockKeyScope(makeCtx(), 'a:')} />
+        </div>
+        <div data-testid="sib-b">
+          <MarkdownText text={initialMd} context={withBlockKeyScope(makeCtx(), 'b:')} />
+        </div>
+      </div>
+    ))
+    await settleWorkerReplies()
+    const sibA0 = siblings.container.querySelector<HTMLDetailsElement>('[data-testid="sib-a"] details[data-md-details="0"]')!
+    const sibB0 = siblings.container.querySelector<HTMLDetailsElement>('[data-testid="sib-b"] details[data-md-details="0"]')!
+    expect(sibA0.open).toBe(false)
+    expect(sibB0.open).toBe(false)
+    sibA0.open = true
+    sibA0.dispatchEvent(new Event('toggle'))
+    expect(uiState.getBlockUiState('msg-details', 'a:d:0')).toBe('open')
+    expect(uiState.getBlockUiState('msg-details', 'b:d:0')).toBeUndefined()
+    expect(sibB0.open).toBe(false)
+    siblings.unmount()
+  })
+
+  it('keeps unclosed <details> as literal text until </details> arrives and opens ancestor <details> on fragment anchor jump', async () => {
+    const [text, setText] = createSignal('<details>\n<summary>Streaming</summary>\n\n## Deep Target\n\nBody')
+    const view = render(() => <MarkdownText text={text()} />)
+    await settleWorkerReplies()
+    expect(view.container.querySelector('details')).toBeNull()
+    expect(view.container.textContent).toContain('<details>')
+
+    // Closing tag arrives alongside a fragment jump link to the heading inside `<details>`.
+    setText('[Jump](#deep-target)\n\n<details>\n<summary>Ready [see](./file.ts)</summary>\n\n## Deep Target\n\nBody\n\n</details>')
+    await settleWorkerReplies()
+
+    const details = view.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')!
+    expect(details).not.toBeNull()
+    expect(details.open).toBe(false)
+
+    // Clicking the fragment link reveals the heading by opening its closed ancestor `<details>`.
+    fireEvent.click(view.container.querySelector<HTMLElement>(`[${FRAGMENT_LINK_ATTRIBUTE}="#deep-target"]`)!)
+    expect(details.open).toBe(true)
+    expect(view.container.querySelector(`h2[${MARKDOWN_ANCHOR_ATTRIBUTE}="deep-target"]`)?.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+    view.unmount()
+
+    // Clicking a local link inside `<summary>` calls preventDefault so the browser does not toggle `<details>`.
+    const activated: string[] = []
+    const summaryLinkView = render(() => (
+      <MarkdownLocalLinkProvider
+        value={{
+          workerId: 'w-1',
+          baseDir: '/repo',
+          workingDir: '/repo',
+          homeDir: '/home/dev',
+          flavor: 'posix',
+          onActivate: href => activated.push(href),
+        }}
+      >
+        <MarkdownText text={'<details>\n<summary>Inspect [app.ts](./app.ts)</summary>\n\nBody\n\n</details>'} />
+      </MarkdownLocalLinkProvider>
+    ))
+    await settleWorkerReplies()
+    const summaryLink = summaryLinkView.container.querySelector<HTMLElement>(`[${LOCAL_LINK_ATTRIBUTE}="./app.ts"]`)!
+    const clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    summaryLink.dispatchEvent(clickEvent)
+    expect(activated).toEqual(['./app.ts'])
+    expect(clickEvent.defaultPrevented).toBe(true)
+    summaryLinkView.unmount()
+
+    // Carousel slide `<details>` keys stay isolated from outer document `<details>` keys.
+    const carouselUi = createMessageUiState({
+      protectedIds: () => new Set(),
+    })
+    const carouselMd = [
+      '<details><summary>Outer</summary>Outer body</details>',
+      '',
+      '````carousel',
+      '<details><summary>Slide 0</summary>Slide 0 body</details>',
+      '',
+      '<!-- slide -->',
+      '',
+      '<details><summary>Slide 1</summary>Slide 1 body</details>',
+      '````',
+    ].join('\n')
+    const carouselView = render(() => (
+      <MarkdownText
+        text={carouselMd}
+        context={{
+          getBlockUiState: key => carouselUi.getBlockUiState('msg-c', key),
+          setBlockUiState: (key, val) => carouselUi.setBlockUiState('msg-c', key, val),
+        }}
+      />
+    ))
+    await settleWorkerReplies()
+    const outerDetails = carouselView.container.querySelector<HTMLDetailsElement>(':scope > div > div > details[data-md-details="0"]')!
+    const slide0Details = carouselView.container.querySelector<HTMLDetailsElement>('[data-carousel-slide="0"] details[data-md-details="0"]')!
+    const slide1Details = carouselView.container.querySelector<HTMLDetailsElement>('[data-carousel-slide="1"] details[data-md-details="0"]')!
+    slide0Details.open = true
+    slide0Details.dispatchEvent(new Event('toggle'))
+    expect(outerDetails.open).toBe(false)
+    expect(slide0Details.open).toBe(true)
+    expect(slide1Details.open).toBe(false)
+    expect(carouselUi.getBlockUiState('msg-c', 'd:0')).toBeUndefined()
+    expect(carouselUi.getBlockUiState('msg-c', 'c:1:s0:d:0')).toBe('open')
+    expect(carouselUi.getBlockUiState('msg-c', 'c:1:s1:d:0')).toBeUndefined()
+    carouselView.unmount()
+
+    // Without a host `getBlockUiState`, component-local fallback preserves toggle state across in-place updates.
+    const [localMd, setLocalMd] = createSignal('<details><summary>Local</summary>First</details>')
+    const localView = render(() => <MarkdownText text={localMd()} />)
+    await settleWorkerReplies()
+    const localDetails = localView.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')!
+    localDetails.open = true
+    localDetails.dispatchEvent(new Event('toggle'))
+    setLocalMd('<details><summary>Local</summary>First</details>\n\nSecond paragraph')
+    await settleWorkerReplies()
+    expect(localView.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')?.open).toBe(true)
+    localView.unmount()
+
+    // Reactive external `getBlockUiState` updates sync DOM `open`, and `nonInteractive` suppresses writes.
+    const [externalState, setExternalState] = createSignal<string | undefined>(undefined)
+    const reactiveView = render(() => (
+      <MarkdownText
+        text="<details><summary>Ext</summary>Body</details>"
+        context={{
+          getBlockUiState: () => externalState(),
+        }}
+      />
+    ))
+    await settleWorkerReplies()
+    const reactiveDetails = reactiveView.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')!
+    expect(reactiveDetails.open).toBe(false)
+    setExternalState('open')
+    expect(reactiveDetails.open).toBe(true)
+    setExternalState('closed')
+    expect(reactiveDetails.open).toBe(false)
+    reactiveView.unmount()
+
+    const nonInteractiveSet = vi.fn()
+    const nonInteractiveView = render(() => (
+      <MarkdownText
+        text="<details><summary>Peek</summary>Body</details>"
+        nonInteractive
+        context={{ setBlockUiState: nonInteractiveSet }}
+      />
+    ))
+    await settleWorkerReplies()
+    const nonIntDetails = nonInteractiveView.container.querySelector<HTMLDetailsElement>('details[data-md-details="0"]')!
+    nonIntDetails.open = true
+    nonIntDetails.dispatchEvent(new Event('toggle'))
+    expect(nonInteractiveSet).not.toHaveBeenCalled()
+    nonInteractiveView.unmount()
+  })
 })

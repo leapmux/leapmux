@@ -731,6 +731,10 @@ describe('MermaidBlock', () => {
     const stageBlock = extractStyleCallBlock(cssSource, 'stage')
     expect(stageBlock).toContain(`overflow: 'hidden'`)
     expect(stageBlock).not.toContain(`overflow: 'auto'`)
+    expect(stageBlock).toContain(`backgroundColor: 'var(--pele-bg)'`)
+
+    const expandedBodyBlock = extractStyleCallBlock(cssSource, 'expandedBody')
+    expect(expandedBodyBlock).toContain(`backgroundColor: 'var(--pele-bg)'`)
 
     const tallSource = [
       'flowchart TD',

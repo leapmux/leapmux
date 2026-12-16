@@ -14,8 +14,11 @@ import {
   QueuedAgentInputSchema,
   QueuedInputDispatch,
 } from '~/generated/proto/leapmux/v1/agent_pb'
+import { _resetMarkdownCache } from '~/lib/renderMarkdown'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { flush } from '~/test-support/async'
+import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { pointerEvent } from '~/test-support/pointer'
 import { AgentInputQueue } from './AgentInputQueue'
 import { IMMEDIATE_INPUT_REVEAL_DELAY_MS } from './agentInputQueuePolicy'
@@ -1354,5 +1357,65 @@ describe('AgentInputQueue reveal clock', () => {
     ))
     vi.advanceTimersByTime(10)
     expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
+  })
+})
+
+describe('AgentInputQueue message preview tooltip', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    HTMLElement.prototype.showPopover = vi.fn()
+    _resetMarkdownCache()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('shows a truncated Markdown tooltip when a queued message is clipped or spans multiple lines', async () => {
+    const longSingleLine = `**${'x'.repeat(240)}**`
+    renderQueue({
+      items: [
+        item('short', { text: 'Short follow-up' }),
+        item('long', { text: longSingleLine }),
+        item('multi', { text: 'First `line`\n\nSecond **line**\n\n- Third item' }),
+        item('att', { text: '' }),
+      ],
+    })
+
+    const shortLabel = screen.getByTestId('queued-input-preview-short')
+    stubFitting(shortLabel)
+    expect(hoverForTooltip(shortLabel)).toBeNull()
+    unhoverTooltip(shortLabel)
+
+    const longLabel = screen.getByTestId('queued-input-preview-long')
+    expect(longLabel.querySelector('strong')?.textContent).toBe(`${'x'.repeat(198)}…`)
+    stubClipped(longLabel)
+    const longTooltip = hoverForTooltip(longLabel)
+    expect(longTooltip).not.toBeNull()
+    await settleWorkerReplies()
+    expect(longTooltip?.querySelector('strong')?.textContent).toBe(`${'x'.repeat(198)}…`)
+    unhoverTooltip(longLabel)
+
+    const multiLabel = screen.getByTestId('queued-input-preview-multi')
+    expect(multiLabel.textContent).toBe('First line')
+    expect(multiLabel.querySelector('code')?.textContent).toBe('line')
+    stubFitting(multiLabel)
+    const multiTooltip = hoverForTooltip(multiLabel)
+    expect(multiTooltip).not.toBeNull()
+    await settleWorkerReplies()
+    expect(multiTooltip?.textContent).toContain('First line')
+    expect(multiTooltip?.querySelector('strong')?.textContent).toBe('line')
+    expect(multiTooltip?.querySelector('li')?.textContent).toBe('Third item')
+    unhoverTooltip(multiLabel)
+
+    const attLabel = screen.getByTestId('queued-input-preview-att')
+    expect(attLabel.textContent).toBe('(attachments only)')
+    stubFitting(attLabel)
+    expect(hoverForTooltip(attLabel)).toBeNull()
+    unhoverTooltip(attLabel)
+    stubClipped(attLabel)
+    expect(hoverForTooltip(attLabel)?.textContent).toBe('(attachments only)')
+    unhoverTooltip(attLabel)
   })
 })

@@ -31,6 +31,7 @@ import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import * as styles from './AgentInputQueue.css'
 import { dragIdOf, isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadIndex, queueRowAction, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
 import { agentMessageSenderLabel } from './agentMessageSender'
+import { ClippedMarkdownPreview } from './ClippedMarkdownPreview'
 import { capitalize } from './rendererUtils'
 
 export interface AgentInputQueueProps {
@@ -456,7 +457,13 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
             : { class: styles.dragHandleInert })}
         />
         <div class={styles.body}>
-          <div class={styles.preview}>{item().text || '(attachments only)'}</div>
+          <ClippedMarkdownPreview
+            text={item().text || undefined}
+            truncate
+            fallback="(attachments only)"
+            class={styles.preview}
+            testId={`queued-input-preview-${item().id}`}
+          />
           <div class={styles.metadata}>
             <Show when={item().sender} keyed fallback={operationLabel(item().kind)}>
               {sender => (
