@@ -1589,7 +1589,11 @@ export const AppShell: Component = () => {
     view: tabView,
     selection,
     layout: layoutStore,
-    focusTile: (tileId, workspaceId) => focusTileShared(layoutStore, floatingWindowStore, tileId, workspaceId),
+    focusTile: (tileId, workspaceId) => {
+      focusTileShared(layoutStore, floatingWindowStore, tileId, workspaceId)
+      if (isMobileLayout())
+        closeMobileOverlay()
+    },
     creation,
     activeWorkspace: workspace.activeWorkspaceId,
     workspaceLabel: id => workspaceStore.state.workspaces.find(row => row.id === id)?.title,
@@ -2440,6 +2444,8 @@ export const AppShell: Component = () => {
   const atStartPoint = (at: WorkspaceStartAt, run: (target: NewTabTarget) => void) => {
     if (at.workspaceId && at.workspaceId !== workspace.activeWorkspaceId())
       handleSelectWorkspace(at.workspaceId)
+    else if (isMobileLayout())
+      closeMobileOverlay()
     run({ ...at })
   }
 

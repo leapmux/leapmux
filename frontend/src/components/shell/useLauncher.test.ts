@@ -120,19 +120,22 @@ function setup(first: string, tile: string) {
   const closedTabs = createClosedTabStore()
   const onDismissUndoToast = vi.fn()
   const creation = createTestTabCreation(stores)
+  const focusTile = vi.fn((tileId: string, workspaceId?: string) => stores.layoutStore.setFocusedTile(tileId, workspaceId))
+  const selectWorkspace = vi.fn()
   const launcher = useLauncher({
     metadata: stores.metadata,
     drafts,
     view: stores.view,
     selection: stores.selection,
     layout: stores.layoutStore,
+    focusTile,
     creation,
     activeWorkspace: () => first,
     writable: id => sectionStore.state.items.some(item => item.workspaceId === id && item.sectionId === 'live'),
     ready: () => sectionStore.state.loaded && !sectionStore.state.loading && !sectionStore.state.error,
     retry: () => void loader.loadSections(),
     pins,
-    selectWorkspace: vi.fn(),
+    selectWorkspace,
     selectTab: vi.fn(),
     openChildFile: vi.fn(),
     browser,
@@ -172,6 +175,8 @@ function setup(first: string, tile: string) {
     closedTabs,
     onDismissUndoToast,
     loader,
+    focusTile,
+    selectWorkspace,
   }
 }
 
@@ -876,14 +881,22 @@ describe('launch eligibility', () => {
     expect(launcher.refresh(a.id)).toBeUndefined()
   }))
 
-  it('supports opening drafts without selecting them and closing drafts without Undo toast or sibling selection', () => withLauncher(async ({ launcher, drafts, first, a, onDraftClosed }) => {
+  it('supports opening drafts without selecting them and closing drafts without Undo toast or sibling selection', () => withLauncher(async ({ launcher, drafts, first, a, onDraftClosed, focusTile, selectWorkspace }) => {
     const tile = a.tileId
+    focusTile.mockClear()
+    selectWorkspace.mockClear()
+
     const existing = launcher.open('agent', { workspaceId: first }, tile)!
     expect(drafts.selected(tile)?.id).toBe(existing.id)
+    expect(focusTile).toHaveBeenCalledWith(tile, first)
+    expect(selectWorkspace).not.toHaveBeenCalled()
 
+    focusTile.mockClear()
     const background = launcher.open('terminal', { workspaceId: first, workerId: 'host', workingDir: '/bg' }, tile, { select: false })!
     expect(background.mode).toBe('terminal')
     expect(drafts.selected(tile)?.id).toBe(existing.id)
+    expect(focusTile).not.toHaveBeenCalled()
+    expect(selectWorkspace).not.toHaveBeenCalled()
 
     drafts.editForm(background.id, 'terminal', { title: 'Edited Bg' })
     launcher.close(background, undefined, { showUndoToast: false, selectSibling: false })
@@ -1203,5 +1216,21 @@ describe('launch eligibility', () => {
     expect(launcher.dismissSavedDraft(empty2)).toBe(true)
     expect(closedTabs.forWorkspace(first).some(e => e.id === entry3.id)).toBe(false)
     expect(onDismissUndoToast).toHaveBeenCalledWith(entry3.id)
+  }))
+
+  it('selects and focuses a cross-workspace tile on foreground open, and skips both on background open', () => withLauncher(async ({ launcher, drafts, focusTile, selectWorkspace }) => {
+    focusTile.mockClear()
+    selectWorkspace.mockClear()
+
+    const bg = launcher.open('agent', { workspaceId: 'other' }, 'tile-b', { select: false })!
+    expect(bg.workspaceId).toBe('other')
+    expect(selectWorkspace).not.toHaveBeenCalled()
+    expect(focusTile).not.toHaveBeenCalled()
+
+    const fg = launcher.open('agent', { workspaceId: 'other' })!
+    expect(fg.workspaceId).toBe('other')
+    expect(drafts.selected('tile-b')?.id).toBe(fg.id)
+    expect(selectWorkspace).toHaveBeenCalledWith('other')
+    expect(focusTile).toHaveBeenCalledWith('tile-b', 'other')
   }))
 })

@@ -3,7 +3,7 @@ import { motion } from '../../src/styles/tokens'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { COARSE_POINTER_METRICS, touchDown, touchHold, touchTap } from './helpers/touch'
-import { branchGroupRow, clickWorkspaceMenuItem, deleteWorkspaceViaUI, directoryGroupRow, loginViaToken, openWorkspace, openWorkspaceRowMenu, sidebarLeaves, stableBox, workspaceRow } from './helpers/ui'
+import { branchGroupRow, clickWorkspaceMenuItem, deleteWorkspaceViaUI, directoryGroupRow, loginViaToken, openWorkspace, openWorkspaceRowMenu, sidebarLeaves, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
 
 /**
@@ -375,6 +375,91 @@ test.describe('Workspace Context Menu', () => {
       await expect(unselected.locator('menu:popover-open')).toHaveCount(0)
       await expect(unselected).toHaveAttribute('data-active', 'true')
       await expect(unselected.getByTestId('workspace-row-menu-trigger')).toBeHidden()
+    })
+
+    test('dismisses the mobile sidebar when tapping + on a workspace list place row', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+      const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+      const repoDir = createGitRepo(dataDir, 'mobile-plus-dismiss-repo')
+      const { workspaceId: branchWsId } = await createWorkspaceWithWorktreeViaAPI(
+        hubUrl,
+        adminToken,
+        workerId,
+        'Mobile Branch WS',
+        repoDir,
+        'feature/mobile-plus-dismiss',
+      )
+
+      const workspacesToggle = page.getByRole('button', { name: 'Toggle workspaces' })
+      const drawer = page.getByTestId('mobile-drawer-left')
+
+      // Active workspace with a directory place row (`~`).
+      await workspacesToggle.click()
+      await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+      await expect(drawer).toBeInViewport()
+
+      const activeDirRow = drawer.getByTestId(`workspace-children-${authenticatedWorkspace.workspaceId}`)
+        .locator('[data-testid="tab-tree-directory-group"]:visible')
+        .first()
+      const dirPlus = activeDirRow.getByRole('button', { name: 'New tab here' })
+      await expect(dirPlus).toBeInViewport()
+      const dirPlusBox = await stableBox(dirPlus)
+      await touchTap(page, { x: dirPlusBox.x + dirPlusBox.width / 2, y: dirPlusBox.y + dirPlusBox.height / 2 })
+
+      await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(drawer).not.toBeInViewport()
+      await expect(visibleLauncher(page)).toBeVisible()
+
+      // Active workspace with a git branch place row.
+      await workspacesToggle.click()
+      await expect(drawer).toBeInViewport()
+      const branchWsRow = drawer.getByTestId(`workspace-item-${branchWsId}`)
+      await expect(branchWsRow).toBeInViewport()
+      const branchWsBox = await stableBox(branchWsRow)
+      await touchTap(page, { x: branchWsBox.x + branchWsBox.width / 2, y: branchWsBox.y + branchWsBox.height / 2 })
+      await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(drawer).not.toBeInViewport()
+
+      await workspacesToggle.click()
+      await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+      await expect(drawer).toBeInViewport()
+      const branchRow = branchGroupRow(drawer)
+      const branchPlus = branchRow.getByRole('button', { name: 'New tab here' })
+      await expect(branchPlus).toBeInViewport()
+      const branchPlusBox = await stableBox(branchPlus)
+      await touchTap(page, { x: branchPlusBox.x + branchPlusBox.width / 2, y: branchPlusBox.y + branchPlusBox.height / 2 })
+
+      await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(drawer).not.toBeInViewport()
+      await expect(visibleLauncher(page)).toBeVisible()
+
+      // Inactive workspace place row (`~`) switches workspaces, dismisses the drawer, and opens the launcher.
+      await workspacesToggle.click()
+      await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+      await expect(drawer).toBeInViewport()
+      const inactiveDirRow = drawer.getByTestId(`workspace-children-${authenticatedWorkspace.workspaceId}`)
+        .locator('[data-testid="tab-tree-directory-group"]:visible')
+        .first()
+      const inactiveDirPlus = inactiveDirRow.getByRole('button', { name: 'New tab here' })
+      await expect(inactiveDirPlus).toBeInViewport()
+      const inactiveDirPlusBox = await stableBox(inactiveDirPlus)
+      await touchTap(page, { x: inactiveDirPlusBox.x + inactiveDirPlusBox.width / 2, y: inactiveDirPlusBox.y + inactiveDirPlusBox.height / 2 })
+
+      await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(drawer).not.toBeInViewport()
+      await expect(visibleLauncher(page)).toBeVisible()
+      await expect(drawer.getByTestId(`workspace-item-${authenticatedWorkspace.workspaceId}`)).toHaveAttribute('data-active', 'true')
+
+      // Mobile top tab bar `+` while the drawer is open also dismisses the drawer via launcher focusTile.
+      await workspacesToggle.click()
+      await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
+      await expect(drawer).toBeInViewport()
+      const topBarPlus = page.getByTestId('new-tab-button')
+      const topBarPlusBox = await stableBox(topBarPlus)
+      await touchTap(page, { x: topBarPlusBox.x + topBarPlusBox.width / 2, y: topBarPlusBox.y + topBarPlusBox.height / 2 })
+
+      await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(drawer).not.toBeInViewport()
+      await expect(visibleLauncher(page)).toBeVisible()
     })
   })
 })
