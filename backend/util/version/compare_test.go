@@ -110,6 +110,18 @@ func TestParseBanner(t *testing.T) {
 			wantVer:    "0.0.1-dev",
 			wantCommit: "",
 		},
+		{
+			name:       "dirty dev commit hash is extracted",
+			banner:     "0.0.1-dev · 98b623b4c-dirty · Thu, 12/17/2026, 4:40:00 AM KST",
+			wantVer:    "0.0.1-dev",
+			wantCommit: "98b623b4c-dirty",
+		},
+		{
+			name:       "bare -dirty suffix without hex hash is ignored",
+			banner:     "0.0.1-dev · -dirty · Thu, 12/17/2026, 4:40:00 AM KST",
+			wantVer:    "0.0.1-dev",
+			wantCommit: "",
+		},
 	}
 
 	for _, tc := range cases {
@@ -120,4 +132,18 @@ func TestParseBanner(t *testing.T) {
 			assert.Equal(t, tc.wantCommit, gotCommit)
 		})
 	}
+}
+
+func TestCommitsMatch(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, CommitsMatch("", ""))
+	assert.False(t, CommitsMatch("-dirty", "-dirty"))
+	assert.True(t, CommitsMatch("98b623b", "98b623b4c768ca5dddb66fbbc2f903768ae10978"))
+	assert.True(t, CommitsMatch("98B623B4C", "98b623b"))
+	assert.False(t, CommitsMatch("98b623b4c", "98b623b4c-dirty"))
+	assert.True(t, CommitsMatch("98b623b-dirty", "98b623b4c-dirty"))
+	assert.False(t, CommitsMatch("98b623", "98b623b"))
+	assert.True(t, CommitsMatch("custom-tag", "custom-tag"))
+	assert.False(t, CommitsMatch("custom-tag", "custom-tag-2"))
 }

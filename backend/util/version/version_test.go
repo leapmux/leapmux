@@ -1,6 +1,7 @@
 package version
 
 import (
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -158,5 +159,81 @@ func TestFormatLocalTimestamp(t *testing.T) {
 
 	t.Run("empty input stays empty", func(t *testing.T) {
 		require.Empty(t, FormatLocalTimestamp(""))
+	})
+}
+
+func TestApplyVCSBuildInfo(t *testing.T) {
+	savedHash, savedCommitTime := CommitHash, CommitTime
+	defer func() {
+		CommitHash, CommitTime = savedHash, savedCommitTime
+	}()
+
+	t.Run("nil build info is a no-op", func(t *testing.T) {
+		CommitHash, CommitTime = "", ""
+		applyVCSBuildInfo(nil)
+		assert.Empty(t, CommitHash)
+		assert.Empty(t, CommitTime)
+	})
+
+	t.Run("populates short hash and commit time from clean VCS settings", func(t *testing.T) {
+		CommitHash, CommitTime = "", ""
+		applyVCSBuildInfo(&debug.BuildInfo{
+			Settings: []debug.BuildSetting{
+				{Key: "vcs.revision", Value: "98b623b4c768ca5dddb66fbbc2f903768ae10978"},
+				{Key: "vcs.time", Value: "2026-12-16T19:36:56Z"},
+				{Key: "vcs.modified", Value: "false"},
+			},
+		})
+		assert.Equal(t, "98b623b4c", CommitHash)
+		assert.Equal(t, "2026-12-16T19:36:56Z", CommitTime)
+	})
+
+	t.Run("appends -dirty when vcs.modified is true", func(t *testing.T) {
+		CommitHash, CommitTime = "", ""
+		applyVCSBuildInfo(&debug.BuildInfo{
+			Settings: []debug.BuildSetting{
+				{Key: "vcs.revision", Value: "98b623b4c768ca5dddb66fbbc2f903768ae10978"},
+				{Key: "vcs.time", Value: "2026-12-16T19:36:56Z"},
+				{Key: "vcs.modified", Value: "true"},
+			},
+		})
+		assert.Equal(t, "98b623b4c-dirty", CommitHash)
+		assert.Equal(t, "2026-12-16T19:36:56Z", CommitTime)
+	})
+
+	t.Run("keeps short vcs.revision under 9 chars verbatim", func(t *testing.T) {
+		CommitHash, CommitTime = "", ""
+		applyVCSBuildInfo(&debug.BuildInfo{
+			Settings: []debug.BuildSetting{
+				{Key: "vcs.revision", Value: "abc1234"},
+				{Key: "vcs.modified", Value: "true"},
+			},
+		})
+		assert.Equal(t, "abc1234-dirty", CommitHash)
+	})
+
+	t.Run("preserves explicit ldflags CommitHash while filling missing CommitTime", func(t *testing.T) {
+		CommitHash, CommitTime = "fad9377", ""
+		applyVCSBuildInfo(&debug.BuildInfo{
+			Settings: []debug.BuildSetting{
+				{Key: "vcs.revision", Value: "98b623b4c768ca5dddb66fbbc2f903768ae10978"},
+				{Key: "vcs.time", Value: "2026-12-16T19:36:56Z"},
+				{Key: "vcs.modified", Value: "true"},
+			},
+		})
+		assert.Equal(t, "fad9377", CommitHash)
+		assert.Equal(t, "2026-12-16T19:36:56Z", CommitTime)
+	})
+
+	t.Run("preserves explicit ldflags CommitTime", func(t *testing.T) {
+		CommitHash, CommitTime = "fad9377", "2026-10-01T00:00:00Z"
+		applyVCSBuildInfo(&debug.BuildInfo{
+			Settings: []debug.BuildSetting{
+				{Key: "vcs.revision", Value: "98b623b4c768ca5dddb66fbbc2f903768ae10978"},
+				{Key: "vcs.time", Value: "2026-12-16T19:36:56Z"},
+			},
+		})
+		assert.Equal(t, "fad9377", CommitHash)
+		assert.Equal(t, "2026-10-01T00:00:00Z", CommitTime)
 	})
 }

@@ -25,6 +25,31 @@ export function isDevVersion(version: string): boolean {
   return norm === 'dev' || norm.endsWith('-dev')
 }
 
+const HEX_COMMIT_RE = /^[0-9a-f]{7,40}$/
+
+function splitCommitDirty(commit: string): { hash: string, dirty: boolean } {
+  const norm = commit.trim().toLowerCase()
+  if (norm.endsWith('-dirty')) {
+    return {
+      hash: norm.slice(0, -6),
+      dirty: true,
+    }
+  }
+  return { hash: norm, dirty: false }
+}
+
+function commitsMatch(a: string, b: string): boolean {
+  const left = splitCommitDirty(a)
+  const right = splitCommitDirty(b)
+  if (!left.hash || !right.hash || left.dirty !== right.dirty)
+    return false
+  if (left.hash === right.hash)
+    return true
+  if (HEX_COMMIT_RE.test(left.hash) && HEX_COMMIT_RE.test(right.hash))
+    return left.hash.startsWith(right.hash) || right.hash.startsWith(left.hash)
+  return false
+}
+
 /** Formats a compact display label for a Worker or Hub build. */
 export function formatBuildLabel(build: BuildVersionLike | null | undefined): string {
   if (!build)
@@ -33,8 +58,17 @@ export function formatBuildLabel(build: BuildVersionLike | null | undefined): st
   if (!ver)
     return ''
   const commit = build.commitHash.trim()
-  if (isDevVersion(ver) && commit)
-    return `${ver} (${commit.slice(0, 7)})`
+  if (isDevVersion(ver) && commit) {
+    const dirty = commit.toLowerCase().endsWith('-dirty')
+    const rawHash = dirty
+      ? commit.slice(0, -6)
+      : commit
+    const shortHash = rawHash.slice(0, 7)
+    const displayHash = dirty
+      ? `${shortHash}-dirty`
+      : shortHash
+    return `${ver} (${displayHash})`
+  }
   return ver
 }
 
@@ -46,8 +80,9 @@ export function formatBuildLabel(build: BuildVersionLike | null | undefined): st
  * - Dev vs. release yields `'mismatch'`.
  * - Dev vs. dev compares normalized version strings first (differing dev
  *   versions yield `'mismatch'`), then compares `commitHash`: matching hashes
- *   yield `'match'`, differing hashes (or one empty and one set) yield
- *   `'mismatch'`, and two empty hashes yield `'unknown'` so untagged
+ *   (exact or case-insensitive hex prefix of at least 7 chars with matching
+ *   clean/dirty state) yield `'match'`, differing hashes (or one empty and one
+ *   set) yield `'mismatch'`, and two empty hashes yield `'unknown'` so untagged
  *   multi-machine dev builds do not trigger false positives.
  */
 export function compareWorkerBuild(
@@ -76,7 +111,7 @@ export function compareWorkerBuild(
   const commitH = hub.commitHash.trim()
   if (!commitW && !commitH)
     return { status: 'unknown', workerLabel, hubLabel }
-  if (commitW === commitH)
+  if (commitsMatch(commitW, commitH))
     return { status: 'match', workerLabel, hubLabel }
   return { status: 'mismatch', workerLabel, hubLabel }
 }

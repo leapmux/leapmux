@@ -6,19 +6,24 @@
 package version
 
 import (
+	"runtime/debug"
 	"strings"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
+const vcsShortHashLen = 9
+
 // Value is the build-time version string, set via ldflags or at startup.
 var Value = "dev"
 
-// CommitHash is the git commit hash at build time, set via ldflags.
+// CommitHash is the git commit hash at build time, set via ldflags or Go VCS
+// build info fallback.
 var CommitHash string
 
-// CommitTime is the commit timestamp of the HEAD commit, set via ldflags.
+// CommitTime is the commit timestamp of the HEAD commit, set via ldflags or Go
+// VCS build info fallback.
 var CommitTime string
 
 // BuildTime is the build timestamp, set via ldflags.
@@ -28,6 +33,41 @@ var BuildTime string
 // tag) at build time, set via ldflags. Empty when HEAD is detached
 // outside any named ref.
 var Branch string
+
+func init() {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		applyVCSBuildInfo(info)
+	}
+}
+
+func applyVCSBuildInfo(info *debug.BuildInfo) {
+	if info == nil {
+		return
+	}
+	var revision, vcsTime, modified string
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			revision = strings.TrimSpace(setting.Value)
+		case "vcs.time":
+			vcsTime = strings.TrimSpace(setting.Value)
+		case "vcs.modified":
+			modified = strings.TrimSpace(setting.Value)
+		}
+	}
+	if strings.TrimSpace(CommitHash) == "" && revision != "" {
+		if len(revision) > vcsShortHashLen {
+			revision = revision[:vcsShortHashLen]
+		}
+		if modified == "true" {
+			revision += "-dirty"
+		}
+		CommitHash = revision
+	}
+	if strings.TrimSpace(CommitTime) == "" && vcsTime != "" {
+		CommitTime = vcsTime
+	}
+}
 
 // BuildInfoProto returns the running binary's build identity as the one
 // message every surface reports it in: the hub's system information, a

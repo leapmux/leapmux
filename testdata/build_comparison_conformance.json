@@ -90,6 +90,60 @@
       "a": { "version": "0.1.0-dev", "commitHash": "fad9377" },
       "b": { "version": "0.2.0-dev", "commitHash": "fad9377" },
       "relation": "mismatch"
+    },
+    {
+      "name": "short commit hash prefix matches full SHA",
+      "a": { "version": "0.0.1-dev", "commitHash": "fad9377" },
+      "b": { "version": "0.0.1-dev", "commitHash": "fad93771234567890abcdef1234567890abcdef1" },
+      "relation": "match"
+    },
+    {
+      "name": "7-char and 9-char short commit hashes match by prefix",
+      "a": { "version": "0.0.1-dev", "commitHash": "98b623b4c" },
+      "b": { "version": "0.0.1-dev", "commitHash": "98b623b" },
+      "relation": "match"
+    },
+    {
+      "name": "hex commit prefix comparison is case-insensitive",
+      "a": { "version": "0.0.1-dev", "commitHash": "FAD9377" },
+      "b": { "version": "0.0.1-dev", "commitHash": "fad9377ab" },
+      "relation": "match"
+    },
+    {
+      "name": "clean and dirty dev builds on same commit mismatch",
+      "a": { "version": "0.0.1-dev", "commitHash": "98b623b4c" },
+      "b": { "version": "0.0.1-dev", "commitHash": "98b623b4c-dirty" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "clean full SHA and dirty short SHA on same commit mismatch",
+      "a": { "version": "0.0.1-dev", "commitHash": "98b623b4c768ca5dddb66fbbc2f903768ae10978" },
+      "b": { "version": "0.0.1-dev", "commitHash": "98b623b4c-dirty" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "two dirty dev builds on same commit match by prefix",
+      "a": { "version": "0.0.1-dev", "commitHash": "98b623b-dirty" },
+      "b": { "version": "0.0.1-dev", "commitHash": "98b623b4c-dirty" },
+      "relation": "match"
+    },
+    {
+      "name": "two dirty dev builds on different commits mismatch",
+      "a": { "version": "0.0.1-dev", "commitHash": "f9a8603-dirty" },
+      "b": { "version": "0.0.1-dev", "commitHash": "fad9377-dirty" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "hex prefix shorter than 7 chars does not prefix-match",
+      "a": { "version": "0.0.1-dev", "commitHash": "fad937" },
+      "b": { "version": "0.0.1-dev", "commitHash": "fad9377" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "non-hex commit tags do not prefix-match",
+      "a": { "version": "0.0.1-dev", "commitHash": "custom12" },
+      "b": { "version": "0.0.1-dev", "commitHash": "custom1234" },
+      "relation": "mismatch"
     }
   ]
 }

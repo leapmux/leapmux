@@ -89,10 +89,24 @@ func CacheVersion(ver, commit, localBinaryPath string) string {
 		return sanitizePathToken(ver)
 	}
 	if commit = strings.TrimSpace(commit); commit != "" {
-		if len(commit) > 12 {
-			commit = commit[:12]
+		base := commit
+		dirty := false
+		if strings.HasSuffix(strings.ToLower(base), "-dirty") {
+			base = base[:len(base)-len("-dirty")]
+			dirty = true
 		}
-		return sanitizePathToken(ver + "-" + commit)
+		if len(base) > 12 {
+			base = base[:12]
+		}
+		if dirty {
+			if localBinaryPath != "" {
+				if sum, err := sha256File(localBinaryPath); err == nil && len(sum) >= 12 {
+					return sanitizePathToken(ver + "-" + base + "-dirty-" + sum[:12])
+				}
+			}
+			return sanitizePathToken(ver + "-" + base + "-dirty")
+		}
+		return sanitizePathToken(ver + "-" + base)
 	}
 	if localBinaryPath != "" {
 		if sum, err := sha256File(localBinaryPath); err == nil && len(sum) >= 12 {
@@ -530,7 +544,7 @@ func isExistingBinaryCompatible(existingVersionBanner, expectedVersion, expected
 	}
 	wantCommit := strings.TrimSpace(expectedCommit)
 	if wantCommit != "" {
-		return gotCommit == wantCommit
+		return version.CommitsMatch(gotCommit, wantCommit)
 	}
 	return allowUnverifiedDev
 }

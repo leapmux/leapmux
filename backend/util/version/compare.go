@@ -66,10 +66,52 @@ func CompareBuilds(a, b *leapmuxv1.BuildInfo) BuildRelation {
 	if commitA == "" && commitB == "" {
 		return BuildUnknown
 	}
-	if commitA == commitB {
+	if CommitsMatch(commitA, commitB) {
 		return BuildMatch
 	}
 	return BuildMismatch
+}
+
+const minPrefixCommitLen = 7
+
+// CommitsMatch reports whether two dev commit identifiers refer to the same
+// commit and working-tree cleanliness state. Two valid hex commit hashes
+// (7..40 chars, ignoring an optional "-dirty" suffix) match when both have the
+// same dirty state and one is a case-insensitive prefix of the other.
+func CommitsMatch(a, b string) bool {
+	hashA, dirtyA := splitCommitDirty(a)
+	hashB, dirtyB := splitCommitDirty(b)
+	if hashA == "" || hashB == "" || dirtyA != dirtyB {
+		return false
+	}
+	if hashA == hashB {
+		return true
+	}
+	if isHexCommitHash(hashA) && isHexCommitHash(hashB) {
+		return strings.HasPrefix(hashA, hashB) || strings.HasPrefix(hashB, hashA)
+	}
+	return false
+}
+
+func splitCommitDirty(s string) (hash string, dirty bool) {
+	norm := strings.ToLower(strings.TrimSpace(s))
+	if before, ok := strings.CutSuffix(norm, "-dirty"); ok {
+		return before, true
+	}
+	return norm, false
+}
+
+func isHexCommitHash(s string) bool {
+	if len(s) < minPrefixCommitLen || len(s) > 40 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseBanner extracts the normalized version token and optional commit hash
@@ -106,14 +148,6 @@ func ParseBanner(banner string) (ver, commit string) {
 }
 
 func isLikelyCommitHash(s string) bool {
-	if len(s) < 7 || len(s) > 40 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-			return false
-		}
-	}
-	return true
+	hash, _ := splitCommitDirty(s)
+	return isHexCommitHash(hash)
 }
