@@ -181,8 +181,8 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     tree,
     title,
     canBackgroundLaunch,
-    createMore,
-    setCreateMore,
+    keepDraft,
+    setKeepDraft,
     branchResetNonce,
     blockedReason,
     baseOptionsOverrides,
@@ -645,9 +645,9 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
                 onAttachFiles={files => void draftAttachments.addFiles(files)}
                 attachAccept={draftAttachments.acceptAttribute()}
                 attachDisabled={props.editorDisabled}
-                showCreateMore={canBackgroundLaunch()}
-                createMore={createMore()}
-                onToggleCreateMore={() => setCreateMore(v => !v)}
+                showKeepDraft={canBackgroundLaunch()}
+                keepDraft={keepDraft()}
+                onKeepDraftChange={setKeepDraft}
                 hasContent={form.prompt.trim() !== '' || draftAttachments.attachments().length > 0}
                 submitDisabled={submitDisabled()}
                 submitting={submitting.loading()}

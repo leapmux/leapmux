@@ -31,7 +31,7 @@ Click **+** or press `⌘N` / `Ctrl+N`. The focused tile of an empty workspace �
 
 {{< screenshot src="new-agent-dialog" alt="Agent launcher with a prompt-first Markdown composer, provider/model and option chips, and Worker/folder context bar" caption="Write a first message, tune model and permission options before launch, or open an agent with an empty prompt." >}}
 
-Use the composer footer to pick a **provider and model** across installed providers, set **reasoning effort**, **mode**, and **permission presets** before launch, or toggle **Create more** (also triggered by `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple agents in the background while keeping the draft open. **Send** (or `⌘Enter` / `Ctrl+Enter`) starts the agent with your prompt and attachments; leave both empty to choose **Open without sending**. For an instant launch with a specific provider in the active tab's directory, click its provider button in the tab bar.
+Use the composer footer to pick a **provider and model** across installed providers, set **reasoning effort**, **mode**, and **permission presets** before launch, or check **Keep draft** (also triggered per launch by `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple agents in the background while keeping the draft open. **Send** (or `⌘Enter` / `Ctrl+Enter`) starts the agent with your prompt and attachments; leave both empty to choose **Open without sending**. For an instant launch with a specific provider in the active tab's directory, click its provider button in the tab bar.
 
 {{< screenshot src="launcher-model-picker" alt="Searchable cross-provider model picker popover open from the Agent launcher composer footer" caption="Switch providers and models before launch from one searchable picker in the composer footer." >}}
 

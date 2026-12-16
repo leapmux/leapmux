@@ -2,7 +2,7 @@ import type { Component } from 'solid-js'
 import type { IconButtonSize } from './IconButton'
 import type { IconSizeName } from '~/components/common/Icon'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
-import { createEffect, createSignal, splitProps } from 'solid-js'
+import { createSignal, onCleanup, onMount, splitProps } from 'solid-js'
 import { IconButton, IconButtonState } from './IconButton'
 import * as styles from './RefreshButton.css'
 
@@ -20,6 +20,11 @@ interface RefreshButtonProps {
   'data-testid'?: string
 }
 
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+}
+
 export const RefreshButton: Component<RefreshButtonProps> = (props) => {
   const [local, rest] = splitProps(props, [
     'onClick',
@@ -30,36 +35,69 @@ export const RefreshButton: Component<RefreshButtonProps> = (props) => {
     'size',
   ])
   const [animating, setAnimating] = createSignal(false)
-
-  // Clear one-shot click feedback whenever a controlled `loading` spin takes
-  // over; infinite animations never fire `onAnimationEnd`, so leaving it set
-  // would trigger an unintended extra spin after `loading` returns to false.
-  createEffect(() => {
-    if (local.loading)
-      setAnimating(false)
-  })
+  const [finishingLoading, setFinishingLoading] = createSignal(false)
+  let buttonEl: HTMLButtonElement | undefined
 
   const handleClick = (e: MouseEvent) => {
-    const reducedMotion = typeof window !== 'undefined'
-      && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
-    if (!local.loading && !reducedMotion)
-      setAnimating(true)
+    const reducedMotion = prefersReducedMotion()
     local.onClick(e)
+    if (reducedMotion)
+      return
+    if (local.loading) {
+      // A controlled refresh can settle before one full 360deg turn (or before
+      // the first paint). Keep `styles.loading` until `animationiteration`
+      // completes the current turn so the icon never snaps back mid-rotation.
+      if (!animating())
+        setFinishingLoading(true)
+      return
+    }
+    if (!finishingLoading())
+      setAnimating(true)
   }
+
+  const handleAnimationStart = () => {
+    if (local.loading && !animating() && !prefersReducedMotion())
+      setFinishingLoading(true)
+  }
+
+  const handleAnimationIteration = () => {
+    if (!local.loading)
+      setFinishingLoading(false)
+  }
+
+  const handleAnimationEnd = () => {
+    if (local.loading && !prefersReducedMotion())
+      setFinishingLoading(true)
+    setAnimating(false)
+  }
+
+  const handleAnimationCancel = () => {
+    setAnimating(false)
+    setFinishingLoading(false)
+  }
+
+  onMount(() => {
+    const el = buttonEl
+    if (!el)
+      return
+    el.addEventListener('animationcancel', handleAnimationCancel)
+    onCleanup(() => el.removeEventListener('animationcancel', handleAnimationCancel))
+  })
 
   const buttonClass = () => {
     const parts: string[] = []
     if (local.class)
       parts.push(local.class)
-    if (local.loading)
-      parts.push(styles.loading)
-    else if (animating())
+    if (animating())
       parts.push(styles.spinning)
+    else if (local.loading || finishingLoading())
+      parts.push(styles.loading)
     return parts.join(' ')
   }
 
   return (
     <IconButton
+      ref={(el) => { buttonEl = el }}
       icon={RefreshCw}
       iconSize={local.iconSize ?? 'sm'}
       size={local.size ?? 'sm'}
@@ -71,7 +109,9 @@ export const RefreshButton: Component<RefreshButtonProps> = (props) => {
         : undefined}
       onClick={handleClick}
       class={buttonClass()}
-      onAnimationEnd={() => setAnimating(false)}
+      onAnimationStart={handleAnimationStart}
+      onAnimationIteration={handleAnimationIteration}
+      onAnimationEnd={handleAnimationEnd}
       {...rest}
     />
   )

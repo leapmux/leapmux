@@ -64,7 +64,7 @@ import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './
 import { BROWSER_PICK_TURN, BROWSER_TAB_TURN, browserTabRules, fleetRules, MOBILE_DIFF_TURN, mobileDiffRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
 import { SITE_MEDIA_RUN_DIR_ENV, superviseSiteMedia } from './siteMediaSupervisor'
-import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
+import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, clickHoveredAction, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
@@ -544,8 +544,7 @@ async function captureDialogsAndMenus(
 
   // 1. Workspace row context menu (left sidebar).
   const wsRow = page.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
-  await wsRow.hover()
-  await wsRow.getByTestId('workspace-row-menu-trigger').click()
+  await clickHoveredAction(wsRow, wsRow.getByTestId('workspace-row-menu-trigger'))
   await wsRow.getByRole('menuitem', { name: 'Rename', exact: true }).waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(150)
   const wsMenu = wsRow.locator('menu[popover]:visible').first()
@@ -564,8 +563,7 @@ async function captureDialogsAndMenus(
   const wsChildren = page.locator(`[data-testid="workspace-children-${wsMain}"]:visible`).first()
   const branchRow = wsChildren.locator('[data-testid="tab-tree-branch-group"]:visible').first()
   try {
-    await branchRow.hover()
-    await branchRow.locator('[data-dropdown-trigger]').first().click()
+    await clickHoveredAction(branchRow, branchRow.locator('[data-dropdown-trigger]').first())
     await page.getByRole('menuitem', { name: 'Switch to branch...' }).first().waitFor({ state: 'visible', timeout: 10_000 })
     await page.getByRole('menuitem', { name: 'Copy repository path', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
     await page.waitForTimeout(150)
@@ -608,8 +606,7 @@ async function captureDialogsAndMenus(
 
   // 3. File browser context menu (right sidebar Files panel).
   const fileRow = page.locator('[data-testid="tree-row"]:visible').filter({ hasText: 'backoff.go' }).first()
-  await fileRow.hover()
-  await fileRow.locator('[data-testid="tree-context-button"]').click()
+  await clickHoveredAction(fileRow, fileRow.locator('[data-testid="tree-context-button"]'))
   await fileRow.locator('[data-testid="tree-copy-path-button"]:visible').first().waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(150)
   const fileMenu = fileRow.locator('menu[popover]:visible').first()
@@ -627,8 +624,7 @@ async function captureDialogsAndMenus(
 
   // 4. Worker row context menu (left sidebar Workers section).
   const gpuRow = page.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'gpu-devbox' }).first()
-  await gpuRow.hover()
-  await gpuRow.locator('[aria-expanded]').first().click()
+  await clickHoveredAction(gpuRow, gpuRow.locator('[aria-expanded]').first())
   await page.getByRole('menuitem', { name: 'Deregister...', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(150)
   const workerMenu = page.locator('menu[popover]:visible').first()
@@ -830,12 +826,10 @@ async function captureDialogsAndMenus(
 
   // Show a real pin and its actions. Release it before the deletion examples.
   const branchMenuTrigger = branchRow.locator('[data-dropdown-trigger]').first()
-  await branchRow.hover()
-  await branchMenuTrigger.click()
+  await clickHoveredAction(branchRow, branchMenuTrigger)
   await page.getByRole('menuitem', { name: 'Pin checkout', exact: true }).click()
   await branchRow.getByLabel('Pinned').waitFor({ state: 'visible' })
-  await branchRow.hover()
-  await branchMenuTrigger.click()
+  await clickHoveredAction(branchRow, branchMenuTrigger)
   const unpin = page.getByRole('menuitem', { name: 'Unpin', exact: true })
   await unpin.waitFor({ state: 'visible' })
   await snap(page, 'checkout-pins', theme, async () => {
@@ -847,8 +841,7 @@ async function captureDialogsAndMenus(
   await branchRow.getByLabel('Pinned').waitFor({ state: 'hidden' })
 
   // 11. Change branch dialog (opened on Create new worktree from branch menu).
-  await branchRow.hover()
-  await branchRow.locator('[data-dropdown-trigger]').first().click()
+  await clickHoveredAction(branchRow, branchRow.locator('[data-dropdown-trigger]').first())
   await page.getByRole('menuitem', { name: 'Create new worktree...' }).first().click()
   const changeBranchDialog = page.locator('dialog[open]').first()
   await changeBranchDialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -862,8 +855,7 @@ async function captureDialogsAndMenus(
   await changeBranchDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
   // 11b. Delete branch/worktree dialog (opened from branch context menu).
-  await branchRow.hover()
-  await branchRow.locator('[data-dropdown-trigger]').first().click()
+  await clickHoveredAction(branchRow, branchRow.locator('[data-dropdown-trigger]').first())
   await page.getByRole('menuitem', { name: /Delete (worktree|branch)\.\.\./ }).first().click()
   const deleteBranchDialog = page.locator('dialog[open]').first()
   await deleteBranchDialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -876,8 +868,7 @@ async function captureDialogsAndMenus(
   await page.setViewportSize({ ...VIEWPORT, height: 1280 })
   try {
     const webhookLeaf = wsChildren.locator('[data-testid="tab-tree-leaf"]:visible').filter({ hasText: 'Webhook HMAC' }).first()
-    await webhookLeaf.hover()
-    await webhookLeaf.locator('[data-testid="workspace-tab-close"]').click()
+    await clickHoveredAction(webhookLeaf, webhookLeaf.locator('[data-testid="workspace-tab-close"]'))
     const closeLastDialog = page.getByRole('dialog', { name: 'Close last tab' })
     await closeLastDialog.waitFor({ state: 'visible', timeout: 10_000 })
     const keepPin = closeLastDialog.getByRole('checkbox', { name: 'Pin checkout in this workspace' })
@@ -1664,14 +1655,12 @@ async function captureSshHostViews(
     await workerMenu.waitFor({ state: 'hidden' })
 
     // 5. SSH host key changed refusal dialog (disconnect ml-train, rotate sshtestd key, reconnect).
-    await mlRow.hover()
-    await mlRow.locator('[aria-expanded]').first().click()
+    await clickHoveredAction(mlRow, mlRow.locator('[aria-expanded]').first())
     await p.locator('[data-testid="worker-menu-disconnect-ssh"]').first().click()
     await p.getByText('SSH disconnected').first().waitFor({ state: 'visible', timeout: 15_000 })
 
     await sshDaemon.rotateHostKey()
-    await mlRow.hover()
-    await mlRow.locator('[aria-expanded]').first().click()
+    await clickHoveredAction(mlRow, mlRow.locator('[aria-expanded]').first())
     await p.getByRole('menuitem', { name: /Connect SSH|Reconnect SSH/ }).first().click()
     await keyDialog.locator('[data-testid="ssh-host-key-changed-warning"]').waitFor({ state: 'visible', timeout: 20_000 })
     await waitForTheme(p, 'light')
@@ -2630,8 +2619,7 @@ async function main(runDir: string): Promise<void> {
       // Archive the fourth workspace via UI so the Archived section appears naturally.
       const archivedRow = page.locator(`[data-testid="workspace-item-${wsArchived}"]:visible`).first()
       await archivedRow.waitFor({ state: 'visible', timeout: 15_000 })
-      await archivedRow.hover()
-      await archivedRow.getByTestId('workspace-row-menu-trigger').click()
+      await clickHoveredAction(archivedRow, archivedRow.getByTestId('workspace-row-menu-trigger'))
       await archivedRow.getByRole('menuitem', { name: 'Archive', exact: true }).click()
       const archiveDialog = page.getByRole('dialog', { name: 'Archive workspace' })
       await archiveDialog.waitFor({ state: 'visible', timeout: 10_000 })

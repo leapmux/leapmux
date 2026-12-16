@@ -12,6 +12,7 @@ export const NODE_SHARED_TEST_FILES = [
   'scripts/siteClipSelection.test.ts',
   'scripts/siteFleetScript.test.ts',
   'scripts/siteMediaSelection.test.ts',
+  'scripts/sitePageHelpers.test.ts',
   'scripts/siteVideoPointer.test.ts',
   'scripts/siteVideoRecorder.test.ts',
   'scripts/syntaxColorWait.test.ts',

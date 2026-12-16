@@ -936,3 +936,53 @@ export async function cleanupSshHostsOnGateway(
   await sshDaemon.disconnectAll()
   sshDaemon.resetKnownHosts()
 }
+
+export interface ClickHoveredActionOptions {
+  timeoutMs?: number
+  attemptTimeoutMs?: number
+  pollMs?: number
+}
+
+/**
+ * Hover `row` and click a hover-revealed `trigger` inside it.
+ *
+ * Sidebar row action trays (`sidebarActions.css.ts`) keep `pointer-events: none`
+ * when their parent row is not hovered. If an async sidebar update above `row`
+ * shifts `row` out from under the pointer between `row.hover()` and
+ * `trigger.click()`, Playwright's hit-test loops on `row` intercepting the
+ * click until timeout without re-hovering `row`. Retry the hover+click pair
+ * with a short per-attempt click timeout until the row stays under the pointer
+ * or the overall deadline expires.
+ */
+export async function clickHoveredAction(
+  row: Pick<Locator, 'hover'>,
+  trigger: Pick<Locator, 'click'>,
+  options: ClickHoveredActionOptions = {},
+): Promise<void> {
+  const timeoutMs = Math.max(1, options.timeoutMs ?? 15_000)
+  const attemptTimeoutMs = Math.max(1, options.attemptTimeoutMs ?? 1_000)
+  const pollMs = Math.max(0, options.pollMs ?? 50)
+  const deadline = Date.now() + timeoutMs
+  let lastError: unknown
+  while (true) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      throw lastError instanceof Error
+        ? lastError
+        : new Error('Timed out clicking hover-revealed row action')
+    }
+    await row.hover({ timeout: remaining })
+    const clickBudget = Math.max(1, Math.min(attemptTimeoutMs, deadline - Date.now()))
+    try {
+      await trigger.click({ timeout: clickBudget })
+      return
+    }
+    catch (err) {
+      lastError = err
+      const waitMs = Math.min(pollMs, deadline - Date.now())
+      if (waitMs <= 0)
+        throw err
+      await new Promise(resolve => setTimeout(resolve, waitMs))
+    }
+  }
+}

@@ -57,7 +57,7 @@ Press [[cmd:app.refreshNewTab]] on the New Tab view to refresh Workers, the sele
 | Next Tab | `⌘]` or `⌘PageDown` | `Ctrl+]` or `Ctrl+PageDown` | Wraps through tabs in the focused tile. |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Cycles through tabs in the **Needs attention** section across workspaces, starting with waiting prompts. |
 
-Without an active workspace, Agent, Terminal, and Browser shortcuts switch the welcome **New tab** launcher's mode; launching a tab creates a workspace automatically. Inside an open draft, `⌘Enter` / `Ctrl+Enter` submits the active mode (Agent, Terminal, or Browser), and `⌥⌘Enter` / `Ctrl+Alt+Enter` launches an Agent or Terminal tab in the background while keeping the draft open (**Create more**). Tab numbers and previous or next navigation include local drafts in displayed order.
+Without an active workspace, Agent, Terminal, and Browser shortcuts switch the welcome **New tab** launcher's mode; launching a tab creates a workspace automatically. Inside an open draft, `⌘Enter` / `Ctrl+Enter` submits the active mode (Agent, Terminal, or Browser), and `⌥⌘Enter` / `Ctrl+Alt+Enter` launches an Agent or Terminal tab in the background while keeping the draft open (**Keep draft**). Tab numbers and previous or next navigation include local drafts in displayed order.
 ### Layout & view
 
 | Action | macOS | Windows / Linux | Notes |

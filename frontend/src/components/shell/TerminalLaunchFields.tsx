@@ -3,13 +3,12 @@ import type { TabParentOptions } from './TabParentPicker'
 import type { LaunchBinding, LaunchEligibilityCheck } from './useLauncher'
 import type { TerminalCreationSubmission } from './useTabCreation'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import Layers from 'lucide-solid/icons/layers'
 import { createEffect, createMemo, createUniqueId, on, Show, untrack } from 'solid-js'
-import { Icon } from '~/components/common/Icon'
-import { Tooltip } from '~/components/common/Tooltip'
 import { BlockedReasonNotice } from '~/components/shell/BlockedReasonNotice'
 import { isTerminalCreateDisabled } from '~/components/shell/dialogValidation'
 import { WorkerGitOptionsSection } from '~/components/shell/GitOptionsLoader'
+import { KeepDraftToggle } from '~/components/shell/LauncherComposerFooter'
+import * as footerStyles from '~/components/shell/LauncherComposerFooter.css'
 import { LauncherContextBar } from '~/components/shell/LauncherContextBar'
 import { ShellSelector } from '~/components/shell/ShellSelector'
 import * as css from '~/components/shell/TabLauncher.css'
@@ -80,8 +79,8 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
     tree,
     title,
     canBackgroundLaunch,
-    createMore,
-    setCreateMore,
+    keepDraft,
+    setKeepDraft,
     branchResetNonce,
     blockedReason,
     baseOptionsOverrides,
@@ -282,24 +281,14 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
               {commandHint()}
             </span>
             <Show when={canBackgroundLaunch()}>
-              <Tooltip text="Launch in background and keep this draft open">
-                <button
-                  type="button"
-                  class={`outline ${css.createMoreToggle}`}
-                  data-testid="launcher-create-more"
-                  aria-pressed={createMore()
-                    ? 'true'
-                    : 'false'}
-                  aria-label="Create more"
-                  onClick={() => setCreateMore(v => !v)}
-                >
-                  <Icon icon={Layers} size="xs" />
-                  <span>Create more</span>
-                </button>
-              </Tooltip>
+              <KeepDraftToggle
+                checked={keepDraft()}
+                onChange={setKeepDraft}
+              />
             </Show>
             <button
               type="submit"
+              class={footerStyles.primaryBtn}
               disabled={submitDisabled()}
               data-testid="launch-terminal"
             >

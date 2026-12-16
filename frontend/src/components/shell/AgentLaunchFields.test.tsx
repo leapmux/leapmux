@@ -799,7 +799,7 @@ describe('AgentLaunchFields zero-worker setup', () => {
   })
 })
 
-describe('AgentLaunchFields background launch and Create more', () => {
+describe('AgentLaunchFields background launch and Keep draft', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -814,7 +814,7 @@ describe('AgentLaunchFields background launch and Create more', () => {
     ]))
   })
 
-  it('hides Create more on welcome drafts and Fork drafts', async () => {
+  it('hides Keep draft on welcome drafts and Fork drafts', async () => {
     const welcomeStore = createDraftTabStore()
     const welcomeDraft = welcomeStore.openDraft({
       workspaceId: '',
@@ -842,7 +842,7 @@ describe('AgentLaunchFields background launch and Create more', () => {
       />
     )))
     expect(await screen.findByTestId('launch-agent')).toBeInTheDocument()
-    expect(screen.queryByTestId('launcher-create-more')).toBeNull()
+    expect(screen.queryByTestId('launcher-keep-draft')).toBeNull()
     first.unmount()
 
     const forkLaunch = testLaunch('agent', 'w-1', '/tmp', 'source-agent-1')
@@ -855,10 +855,10 @@ describe('AgentLaunchFields background launch and Create more', () => {
       />
     )))
     expect(await screen.findByTestId('launch-agent')).toBeInTheDocument()
-    expect(screen.queryByTestId('launcher-create-more')).toBeNull()
+    expect(screen.queryByTestId('launcher-keep-draft')).toBeNull()
   })
 
-  it('keeps Alt+Enter foreground in enter-sends mode and fires background launches with clean resets when Create more is enabled', async () => {
+  it('keeps Alt+Enter foreground in enter-sends mode and fires background launches with clean resets when Keep draft is checked', async () => {
     const onCreate = vi.fn<(input: AgentCreationSubmission, validate: () => string | undefined, opts?: { background?: boolean }) => Promise<boolean>>(async () => true)
     const launch = testLaunch('agent', 'w-1', '/tmp')
     let setEnterKeyMode: ((mode: 'enter-sends' | 'cmd-enter-sends') => void) | undefined
@@ -911,7 +911,7 @@ describe('AgentLaunchFields background launch and Create more', () => {
     expect(onCreate.mock.calls[1]?.[2]).toEqual({ background: true })
     expect(isDraftDirty(launch.draft)).toBe(false)
 
-    // Enable Create more and fire 2 consecutive launches: resets attachments/prompt and keeps draft clean.
+    // Check Keep draft and fire 2 consecutive launches: resets attachments/prompt and keeps draft clean.
     let randomStep = 0
     vi.spyOn(Math, 'random').mockImplementation(() => {
       // Spread draws deterministically across [0, 1) so consecutive title/branch rolls never collide.
@@ -955,9 +955,10 @@ describe('AgentLaunchFields background launch and Create more', () => {
       expect(btn).toBeEnabled()
       return btn
     })
-    const bgCreateMore = bgView.getByTestId('launcher-create-more')
-    fireEvent.click(bgCreateMore)
-    expect(bgCreateMore).toHaveAttribute('aria-pressed', 'true')
+    const bgKeepDraft = bgView.getByRole('checkbox', { name: 'Keep draft' })
+    fireEvent.click(bgKeepDraft)
+    expect(bgKeepDraft).toBeChecked()
+    expect(onCreateBg).not.toHaveBeenCalled()
 
     // Attach a file before launch 1.
     const attachInput = bgView.getByTestId('launcher-attach-input') as HTMLInputElement

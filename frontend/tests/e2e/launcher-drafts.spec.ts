@@ -547,7 +547,7 @@ test('delivers a pre-launch image attachment atomically with the initial message
   await expect(page.getByText('Image received in first turn.', { exact: true }).first()).toBeVisible()
 })
 
-test('launches tabs in background with Create more while keeping the draft open and reset', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+test('launches tabs in background with Keep draft while keeping the draft open and reset', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
   const { workspaceId } = authenticatedWorkspace
   const { hubUrl, adminToken, workerId } = leapmuxServer
   await waitForActiveTabContext(page)
@@ -556,9 +556,9 @@ test('launches tabs in background with Create more while keeping the draft open 
   await waitForWorker(page)
   await launcher.getByTestId('launcher-model-picker-trigger').click()
   await page.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
-  const createMore = launcher.getByTestId('launcher-create-more')
-  await createMore.click()
-  await expect(createMore).toHaveAttribute('aria-pressed', 'true')
+  const keepDraft = launcher.getByRole('checkbox', { name: 'Keep draft' })
+  await keepDraft.check()
+  await expect(keepDraft).toBeChecked()
 
   await modelScript.queue({ text: 'Background reply 1.' })
   await modelScript.queue({ text: 'Background reply 2.' })

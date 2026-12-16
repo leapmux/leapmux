@@ -53,6 +53,38 @@ export interface LauncherComposerModelPickerProps
   loading?: Accessor<boolean> | undefined
 }
 
+export interface KeepDraftToggleProps {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  compact?: boolean | undefined
+}
+
+export const KeepDraftToggle: Component<KeepDraftToggleProps> = props => (
+  <Tooltip text="Launch in background and keep this draft open">
+    <label
+      class={styles.keepDraftToggle}
+      data-testid="launcher-keep-draft"
+      data-checked={props.checked
+        ? 'true'
+        : 'false'}
+    >
+      <input
+        type="checkbox"
+        class={styles.keepDraftInput}
+        checked={props.checked}
+        aria-label="Keep draft"
+        onChange={e => props.onChange(e.currentTarget.checked)}
+      />
+      <Show
+        when={!props.compact}
+        fallback={<Icon icon={Layers} size="xs" aria-hidden="true" />}
+      >
+        <span>Keep draft</span>
+      </Show>
+    </label>
+  </Tooltip>
+)
+
 export interface LauncherComposerFooterProps {
   provider: Accessor<AgentProvider | undefined>
   modelPicker: LauncherComposerModelPickerProps
@@ -64,9 +96,9 @@ export interface LauncherComposerFooterProps {
   onAttachFiles?: ((files: File[]) => void) | undefined
   attachAccept?: string | undefined
   attachDisabled?: boolean | undefined
-  showCreateMore?: boolean | undefined
-  createMore?: boolean | undefined
-  onToggleCreateMore?: (() => void) | undefined
+  showKeepDraft?: boolean | undefined
+  keepDraft?: boolean | undefined
+  onKeepDraftChange?: ((checked: boolean) => void) | undefined
   hasContent: boolean
   submitDisabled: boolean
   submitting: boolean
@@ -358,22 +390,12 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
       </div>
 
       <div class={styles.right}>
-        <Show when={props.showCreateMore}>
-          <Tooltip text="Launch in background and keep this draft open">
-            <button
-              type="button"
-              class={styles.createMoreBtn}
-              data-testid="launcher-create-more"
-              aria-pressed={props.createMore ? 'true' : 'false'}
-              aria-label="Create more"
-              onClick={() => props.onToggleCreateMore?.()}
-            >
-              <Icon icon={Layers} size="xs" />
-              <Show when={tier() === 0}>
-                <span>Create more</span>
-              </Show>
-            </button>
-          </Tooltip>
+        <Show when={props.showKeepDraft}>
+          <KeepDraftToggle
+            checked={Boolean(props.keepDraft)}
+            onChange={checked => props.onKeepDraftChange?.(checked)}
+            compact={tier() > 0}
+          />
         </Show>
 
         <Show
