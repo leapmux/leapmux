@@ -416,6 +416,14 @@ func TestCloseTerminalKeepsTheReplacementForASelectedWorktree(t *testing.T) {
 			require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), &opened))
 			terminalID := opened.GetTerminalId()
 			delay := testutil.WaitForTimer(t, ctx, resizeStart)
+			advanced := false
+			t.Cleanup(func() {
+				if !advanced {
+					cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					testutil.AdvanceAndAwaitStop(t, cleanupCtx, clock, delay, resizeStop)
+				}
+			})
 			run(t, repoDir, "git", "worktree", "move", original, moved)
 			run(t, repoDir, "git", "worktree", "move", replacement, original)
 			if test.archived {
@@ -423,6 +431,7 @@ func TestCloseTerminalKeepsTheReplacementForASelectedWorktree(t *testing.T) {
 				_, err := svc.DB.ExecContext(ctx, "UPDATE terminals SET workspace_archived = 1 WHERE id = ?", terminalID)
 				require.NoError(t, err)
 			}
+			advanced = true
 			testutil.AdvanceAndAwaitStop(t, ctx, clock, delay, resizeStop)
 			drainAllInFlight(svc)
 			require.Empty(t, spawned, "the selected checkout changed before spawn")

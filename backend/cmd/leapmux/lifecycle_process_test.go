@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -625,6 +626,7 @@ func TestHelperProcessLockHolder(t *testing.T) {
 	if err != nil {
 		os.Exit(2)
 	}
+	defer func() { _ = f.Close() }()
 	held, err := filelock.TryLock(f)
 	if err != nil || !held {
 		os.Exit(3)
@@ -632,8 +634,11 @@ func TestHelperProcessLockHolder(t *testing.T) {
 	// Park for the life of the process; the test kills it. A timer,
 	// not a bare channel: the runtime's deadlock detector treats an
 	// all-channel park as fatal and would end the holder early.
+	// Keep f reachable across GC cycles so *os.File's finalizer never closes
+	// the descriptor and releases the flock while the helper is parked.
 	for {
 		time.Sleep(time.Hour)
+		runtime.KeepAlive(f)
 	}
 }
 
