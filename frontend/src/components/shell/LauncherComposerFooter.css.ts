@@ -61,48 +61,51 @@ export const hiddenFileInput = style({
   display: 'none',
 })
 
-export const createMoreBtn = style({
+export const keepDraftToggle = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
   height: '28px',
-  padding: '0 6px',
+  margin: 0,
+  padding: '0 var(--space-1)',
   borderRadius: 'var(--radius-medium)',
-  border: '1px solid var(--border)',
-  backgroundColor: 'transparent',
   color: 'var(--muted-foreground)',
   fontFamily: 'var(--font-sans)',
-  fontSize: '12px',
+  fontSize: 'var(--text-8)',
   fontWeight: 'var(--font-medium)',
+  lineHeight: 1,
   cursor: 'pointer',
+  userSelect: 'none',
   whiteSpace: 'nowrap',
-  transition: 'background-color 120ms ease, color 120ms ease, border-color 120ms ease',
+  flexShrink: 0,
+  transition: 'background-color 120ms ease, color 120ms ease',
   selectors: {
     '&:hover': {
       backgroundColor: 'var(--muted)',
       color: 'var(--foreground)',
     },
-    '&[aria-pressed="true"]': {
-      backgroundColor: 'var(--secondary)',
-      borderColor: 'var(--primary)',
+    '&[data-checked="true"]': {
       color: 'var(--foreground)',
     },
-    '&:focus-visible': {
-      outline: '2px solid var(--ring)',
-      outlineOffset: '1px',
-    },
   },
+})
+
+export const keepDraftInput = style({
+  margin: 0,
+  flexShrink: 0,
+  cursor: 'pointer',
 })
 
 export const primaryBtn = style({
   display: 'inline-flex',
   alignItems: 'center',
+  justifyContent: 'center',
   gap: 'var(--space-1)',
   height: '28px',
   padding: '0 7px',
   borderRadius: 'var(--radius-medium)',
   fontFamily: 'var(--font-sans)',
-  fontSize: '12px',
+  fontSize: 'var(--text-8)',
   fontWeight: 'var(--font-medium)',
   whiteSpace: 'nowrap',
   flexShrink: 0,

@@ -572,6 +572,81 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, Undo restor
     expect.objectContaining({ title: 'Sidebar Diagram' }),
   ])
   expect(restored[0]).not.toHaveProperty('hidden')
+
+  // Clicking the Artifacts sidebar refresh button completes a full 360deg rotation
+  // even when the local Worker query returns in a few milliseconds, and skips
+  // rotation when prefers-reduced-motion is enabled.
+  const artifactsRefresh = visibleOnly(page.getByTestId('sidebar-artifacts-refresh')).first()
+  await expect(artifactsRefresh).toBeEnabled()
+  const completedTurn = artifactsRefresh.evaluate((btn) => {
+    const svg = btn.querySelector('svg')
+    if (!svg)
+      return Promise.resolve({ rotated: false, animationName: 'missing-svg', elapsedTime: 0 })
+    return new Promise<{ rotated: boolean, animationName: string, elapsedTime: number }>((resolve) => {
+      let sawAnimation = false
+      let startedName = 'none'
+      let timer: ReturnType<typeof setTimeout> | undefined
+      function cleanup() {
+        if (timer !== undefined)
+          clearTimeout(timer)
+        btn.removeEventListener('animationstart', onStart)
+        btn.removeEventListener('animationiteration', onIteration)
+        btn.removeEventListener('animationend', onEnd)
+      }
+      function finish(rotated: boolean, animationName: string, elapsedTime: number) {
+        cleanup()
+        resolve({ rotated, animationName, elapsedTime })
+      }
+      function onStart(e: Event) {
+        sawAnimation = true
+        if (e instanceof AnimationEvent)
+          startedName = e.animationName
+      }
+      function onIteration(e: Event) {
+        const name = e instanceof AnimationEvent
+          ? (e.animationName || startedName)
+          : startedName
+        const elapsed = e instanceof AnimationEvent
+          ? e.elapsedTime
+          : 0
+        finish(true, name, elapsed)
+      }
+      function onEnd(e: Event) {
+        const name = e instanceof AnimationEvent
+          ? (e.animationName || startedName)
+          : startedName
+        const elapsed = e instanceof AnimationEvent
+          ? e.elapsedTime
+          : 0
+        finish(sawAnimation, name, elapsed)
+      }
+      btn.addEventListener('animationstart', onStart)
+      btn.addEventListener('animationiteration', onIteration)
+      btn.addEventListener('animationend', onEnd)
+      timer = setTimeout(finish, 3000, false, startedName, 0)
+    })
+  })
+  await artifactsRefresh.click()
+  const spinResult = await completedTurn
+  expect(spinResult.rotated).toBe(true)
+  expect(spinResult.animationName).not.toBe('none')
+  expect(spinResult.elapsedTime).toBeGreaterThanOrEqual(0.35)
+  await expect.poll(() => artifactsRefresh.evaluate((btn) => {
+    const svg = btn.querySelector('svg')
+    return svg
+      ? getComputedStyle(svg).animationName
+      : 'missing'
+  })).toBe('none')
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await artifactsRefresh.click()
+  const reducedAnimation = await artifactsRefresh.evaluate((btn) => {
+    const svg = btn.querySelector('svg')
+    return svg
+      ? getComputedStyle(svg).animationName
+      : 'missing'
+  })
+  expect(reducedAnimation).toBe('none')
 })
 
 test('promotes files from FileViewer as v1, v2, and Add as version…, and exports standalone HTML from Source tab', async ({ page, authenticatedWorkspace, modelScript }) => {

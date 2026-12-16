@@ -119,3 +119,49 @@ test('stretches the draft prompt editor to fill editorWrapper and dismisses the 
   }
   expect(clicked).toBeGreaterThan(0)
 })
+
+test('matches Keep draft and primary launch button sizes between Agent and Terminal modes', async ({ page, authenticatedEmptyWorkspace }) => {
+  void authenticatedEmptyWorkspace
+  const launcher = visibleLauncher(page)
+  await waitForWorker(page)
+
+  // Agent tab: Keep draft is a checkbox toggle that does not launch on click.
+  const agentKeepDraft = launcher.getByTestId('launcher-keep-draft')
+  const agentCheckbox = launcher.getByRole('checkbox', { name: 'Keep draft' })
+  const agentSubmit = launcher.getByTestId('launch-agent')
+  await expect(agentKeepDraft).toBeVisible()
+  await expect(agentSubmit).toBeVisible()
+  await expect(agentCheckbox).not.toBeChecked()
+
+  await agentKeepDraft.click()
+  await expect(agentCheckbox).toBeChecked()
+  await expect(page.getByTestId('tab')).toHaveCount(0)
+
+  const [agentToggleBox, agentSubmitBox] = await Promise.all([
+    agentKeepDraft.boundingBox(),
+    agentSubmit.boundingBox(),
+  ])
+  expect(agentToggleBox).not.toBeNull()
+  expect(agentSubmitBox).not.toBeNull()
+
+  // Switch to Terminal tab: Keep draft and Open terminal match Agent's heights.
+  await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
+  const terminalKeepDraft = launcher.getByTestId('launcher-keep-draft')
+  const terminalCheckbox = launcher.getByRole('checkbox', { name: 'Keep draft' })
+  const terminalSubmit = launcher.getByTestId('launch-terminal')
+  await expect(terminalKeepDraft).toBeVisible()
+  await expect(terminalSubmit).toBeVisible()
+
+  await terminalKeepDraft.click()
+  await expect(terminalCheckbox).toBeChecked()
+  await expect(page.getByTestId('tab')).toHaveCount(0)
+
+  const [terminalToggleBox, terminalSubmitBox] = await Promise.all([
+    terminalKeepDraft.boundingBox(),
+    terminalSubmit.boundingBox(),
+  ])
+  expect(terminalToggleBox).not.toBeNull()
+  expect(terminalSubmitBox).not.toBeNull()
+  expect(Math.abs(terminalToggleBox!.height - agentToggleBox!.height)).toBeLessThanOrEqual(1)
+  expect(Math.abs(terminalSubmitBox!.height - agentSubmitBox!.height)).toBeLessThanOrEqual(1)
+})

@@ -41,7 +41,7 @@ export interface BindWorkerLaunchSubmitOptions {
 /**
  * Shared worker-targeted launch field state and submit lifecycle used by both
  * `AgentLaunchFields` and `TerminalLaunchFields`: worker dialog/location
- * wiring, directory tree state, title synchronization, `Create more` /
+ * wiring, directory tree state, title synchronization, `Keep draft` /
  * background launch coordination, sticky Git key computation, and keyboard
  * submit ref registration.
  */
@@ -94,7 +94,7 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
   }, before !== undefined && !title.isPristine())))
 
   const canBackgroundLaunch = () => Boolean(launch.draft.workspaceId && !launch.draft.origin.forkId)
-  const [createMore, setCreateMore] = createSignal(false)
+  const [keepDraft, setKeepDraft] = createSignal(false)
   const [branchResetNonce, setBranchResetNonce] = createSignal(0)
 
   // One memo, two readers (submit gate + notice): `blockedReason` walks
@@ -117,7 +117,7 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
 
   const bindSubmit = (submitOpts: BindWorkerLaunchSubmitOptions) => {
     const runSubmit = async (backgroundOverride?: boolean) => {
-      const background = Boolean((backgroundOverride ?? createMore()) && canBackgroundLaunch())
+      const background = Boolean((backgroundOverride ?? keepDraft()) && canBackgroundLaunch())
       const allowSticky = submitOpts.canStickGitMode
         ? submitOpts.canStickGitMode()
         : true
@@ -145,7 +145,7 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
     const triggerSubmit = (backgroundOverride?: boolean) => {
       if (submitOpts.submitDisabled())
         return
-      const isBackground = Boolean((backgroundOverride ?? createMore()) && canBackgroundLaunch())
+      const isBackground = Boolean((backgroundOverride ?? keepDraft()) && canBackgroundLaunch())
       if (isBackground) {
         setError(null)
         void runSubmit(true).catch(err => setError(formatErrorMessage(err, opts.submitFallback)))
@@ -201,8 +201,8 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
     tree,
     title,
     canBackgroundLaunch,
-    createMore,
-    setCreateMore,
+    keepDraft,
+    setKeepDraft,
     branchResetNonce,
     blockedReason,
     baseOptionsOverrides,

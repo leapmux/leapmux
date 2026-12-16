@@ -106,6 +106,7 @@ describe('LauncherComposerFooter', () => {
       permissionPresets: presets,
     })
     const [hasContent, setHasContent] = createSignal(false)
+    const [keepDraft, setKeepDraft] = createSignal(false)
     const onSubmit = vi.fn()
     const onApplyPreset = vi.fn()
 
@@ -122,9 +123,9 @@ describe('LauncherComposerFooter', () => {
         permissionPresets={() => presets}
         onOptionChange={vi.fn()}
         onApplyPermissionPreset={onApplyPreset}
-        showCreateMore
-        createMore={false}
-        onToggleCreateMore={vi.fn()}
+        showKeepDraft
+        keepDraft={keepDraft()}
+        onKeepDraftChange={setKeepDraft}
         hasContent={hasContent()}
         submitDisabled={false}
         submitting={false}
@@ -139,16 +140,28 @@ describe('LauncherComposerFooter', () => {
     expect(screen.getByTestId('launcher-effort-trigger')).toBeInTheDocument()
     expect(screen.getByTestId('launcher-mode-trigger')).toBeInTheDocument()
     expect(screen.getByTestId('launch-agent')).toHaveTextContent('Open without sending')
-    expect(screen.getByTestId('launcher-create-more')).toHaveTextContent('Create more')
+    expect(screen.getByTestId('launcher-keep-draft')).toHaveTextContent('Keep draft')
+    const keepDraftCheckbox = screen.getByRole('checkbox', { name: 'Keep draft' })
+    expect(keepDraftCheckbox).not.toBeChecked()
+    fireEvent.click(keepDraftCheckbox)
+    expect(keepDraftCheckbox).toBeChecked()
+    expect(screen.getByTestId('launcher-keep-draft')).toHaveAttribute('data-checked', 'true')
+    fireEvent.click(keepDraftCheckbox)
+    expect(keepDraftCheckbox).not.toBeChecked()
+    expect(screen.getByTestId('launcher-keep-draft')).toHaveAttribute('data-checked', 'false')
+    fireEvent.click(keepDraftCheckbox)
+    expect(keepDraftCheckbox).toBeChecked()
+    expect(onSubmit).not.toHaveBeenCalled()
 
     // Morph primary button to Send when content exists.
     setHasContent(true)
     expect(screen.getByTestId('launch-agent')).toHaveTextContent('Send')
 
-    // Tier 1 (480px): Create more becomes icon-only, shortcut hint hides, Mode moves into [...] while Effort stays inline.
+    // Tier 1 (480px): Keep draft collapses to checkbox + icon, shortcut hint hides, Mode moves into [...] while Effort stays inline.
     await setWidth(footer, 480)
     expect(footer).toHaveAttribute('data-overflow-tier', '1')
-    expect(screen.getByTestId('launcher-create-more')).not.toHaveTextContent('Create more')
+    expect(screen.getByTestId('launcher-keep-draft')).not.toHaveTextContent('Keep draft')
+    expect(screen.getByRole('checkbox', { name: 'Keep draft' })).toBeChecked()
     const moreMenuTier1 = screen.getByTestId('launcher-more-options-menu')
     expect(moreMenuTier1.querySelector('[data-testid="launcher-mode-trigger"]')).not.toBeNull()
     expect(moreMenuTier1.querySelector('[data-testid="launcher-effort-trigger"]')).toBeNull()

@@ -7,6 +7,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerTerminal } from '~/api/workerRpc'
+import * as footerStyles from '~/components/shell/LauncherComposerFooter.css'
 import { TerminalLaunchFields } from '~/components/shell/TerminalLaunchFields'
 import { setupPanel } from '~/components/shell/WorkerLaunchPanel.css'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
@@ -411,7 +412,7 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
     await waitFor(() => expect(workerTrigger).toHaveFocus())
   })
 
-  it('passes { background: true } when Create more is enabled and keeps the regenerated title clean', async () => {
+  it('passes { background: true } when Keep draft is checked, keeps the regenerated title clean, and matches Agent footer sizing', async () => {
     const onCreate = vi.fn<(input: TerminalCreationSubmission, validate: () => string | undefined, opts?: { background?: boolean }) => Promise<boolean>>(async () => true)
     const launch = testLaunch('terminal', 'w-1', '/tmp')
     render(withPreferences(() => (
@@ -423,10 +424,14 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
     )))
     const createButton = await findCreateButton()
     await waitFor(() => expect(createButton).toBeEnabled())
+    expect(createButton.className).toContain(footerStyles.primaryBtn)
 
-    const createMoreBtn = screen.getByTestId('launcher-create-more')
-    fireEvent.click(createMoreBtn)
-    expect(createMoreBtn).toHaveAttribute('aria-pressed', 'true')
+    const keepDraftLabel = screen.getByTestId('launcher-keep-draft')
+    expect(keepDraftLabel.className).toContain(footerStyles.keepDraftToggle)
+    const keepDraftCheckbox = screen.getByRole('checkbox', { name: 'Keep draft' })
+    fireEvent.click(keepDraftCheckbox)
+    expect(keepDraftCheckbox).toBeChecked()
+    expect(onCreate).not.toHaveBeenCalled()
 
     const commandInput = screen.getByTestId('terminal-initial-command') as HTMLTextAreaElement
     fireEvent.input(commandInput, {

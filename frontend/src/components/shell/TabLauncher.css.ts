@@ -735,19 +735,6 @@ export const actions = style([
   },
 ])
 
-export const createMoreToggle = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  selectors: {
-    '&[aria-pressed="true"]': {
-      backgroundColor: 'var(--secondary)',
-      borderColor: 'var(--primary)',
-      color: 'var(--foreground)',
-    },
-  },
-})
-
 export const choices = style({
   'display': 'grid',
   'gridTemplateColumns': 'repeat(2, minmax(0, 1fr))',
