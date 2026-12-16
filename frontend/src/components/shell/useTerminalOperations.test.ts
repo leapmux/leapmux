@@ -168,6 +168,7 @@ function setup(status: TerminalStatus | undefined = undefined, tabOverrides: Tab
   const [activeWorkspace] = createSignal<Workspace | null>({ id: 'ws-1' } as Workspace)
 
   const workerOnline = createWorkerOnlineStore()
+  const onCloseExitedTab = vi.fn<(_tab: unknown) => Promise<boolean> | void>()
   let ops!: ReturnType<typeof useTerminalOperations>
   const dispose = createRoot((d) => {
     stores = createTestTabStores('ws-1')
@@ -196,6 +197,7 @@ function setup(status: TerminalStatus | undefined = undefined, tabOverrides: Tab
       isQuakeTerminal,
       isWorkerStreamOnline: workerOnline.isOnline,
       isWorkerAvailableForLaunch: workerOnline.isOnline,
+      onCloseExitedTab,
     })
     return d
   })
@@ -204,6 +206,7 @@ function setup(status: TerminalStatus | undefined = undefined, tabOverrides: Tab
     ops,
     ...stores,
     workerOnline,
+    onCloseExitedTab,
     /** Place a terminal on the seeded root tile — the only tile that exists. */
     add: (id: string, fields: TabOverrides & Record<string, unknown> = {}) =>
       addTerminal(stores, harness.rootTileId, { id, ...fields }),
@@ -255,6 +258,7 @@ function setupForOpen(opts: OpenSetupOpts = {}) {
       isQuakeTerminal: () => false,
       isWorkerStreamOnline: () => true,
       isWorkerAvailableForLaunch: () => opts.online ?? true,
+      onCloseExitedTab: () => {},
     })
     return d
   })
@@ -1027,13 +1031,60 @@ describe('useTerminalOperations.handleterminalinput', () => {
     expect(resizeTerminalMock).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores non-Enter input on an EXITED terminal', async () => {
-    const { ops } = setup(TerminalStatus.EXITED)
+  it('ignores input other than Enter and Ctrl+D on an EXITED terminal', async () => {
+    const { ops, onCloseExitedTab } = setup(TerminalStatus.EXITED)
     await ops.handleTerminalInput('tid-1', new Uint8Array([0x61])) // 'a'
     await ops.handleTerminalInput('tid-1', new Uint8Array([0x0A])) // LF (not CR)
-    await ops.handleTerminalInput('tid-1', new Uint8Array([0x0D, 0x0A])) // multi-byte
+    await ops.handleTerminalInput('tid-1', new Uint8Array([0x0D, 0x0A])) // multi-byte CR
+    await ops.handleTerminalInput('tid-1', new Uint8Array([0x04, 0x04])) // multi-byte EOT
+    expect(restartTerminalMock).not.toHaveBeenCalled()
+    expect(onCloseExitedTab).not.toHaveBeenCalled()
+    expect(sendInputMock).not.toHaveBeenCalled()
+  })
+
+  it('closes an EXITED terminal tab on Ctrl+D through onCloseExitedTab', async () => {
+    const { ops, onCloseExitedTab } = setup(TerminalStatus.EXITED)
+    await ops.handleTerminalInput('tid-1', new Uint8Array([0x04]))
+    expect(onCloseExitedTab).toHaveBeenCalledTimes(1)
+    expect(onCloseExitedTab.mock.calls[0]?.[0]).toMatchObject({ id: 'tid-1', status: TerminalStatus.EXITED })
     expect(restartTerminalMock).not.toHaveBeenCalled()
     expect(sendInputMock).not.toHaveBeenCalled()
+  })
+
+  it('still closes an EXITED terminal tab on Ctrl+D when the worker is offline', async () => {
+    const { ops, workerOnline, onCloseExitedTab } = setup(TerminalStatus.EXITED)
+    workerOnline.setOnline('worker-1', false)
+    await ops.handleTerminalInput('tid-1', new Uint8Array([0x04]))
+    expect(onCloseExitedTab).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not close an EXITED quake terminal or archived workspace tab on Ctrl+D', async () => {
+    const quake = setup(TerminalStatus.EXITED, {}, true, id => id === 'tid-1')
+    await quake.ops.handleTerminalInput('tid-1', new Uint8Array([0x04]))
+    expect(quake.onCloseExitedTab).not.toHaveBeenCalled()
+
+    const archived = setup(TerminalStatus.EXITED, {}, false)
+    await archived.ops.handleTerminalInput('tid-1', new Uint8Array([0x04]))
+    expect(archived.onCloseExitedTab).not.toHaveBeenCalled()
+  })
+
+  it('drops Ctrl+D while a restart is already in flight', async () => {
+    const gate = deferred<Record<string, never>>()
+    restartTerminalMock.mockImplementationOnce(() => gate.promise)
+    const { ops, onCloseExitedTab } = setup(TerminalStatus.EXITED)
+    const restart = ops.handleTerminalInput('tid-1', new Uint8Array([0x0D]))
+    await ops.handleTerminalInput('tid-1', new Uint8Array([0x04]))
+    expect(onCloseExitedTab).not.toHaveBeenCalled()
+    gate.resolve({})
+    await restart
+  })
+
+  it('shows a toast and does not throw when onCloseExitedTab rejects', async () => {
+    const { ops, onCloseExitedTab } = setup(TerminalStatus.EXITED)
+    onCloseExitedTab.mockRejectedValueOnce(new Error('close failed'))
+    await expect(ops.handleTerminalInput('tid-1', new Uint8Array([0x04]))).resolves.toBeUndefined()
+    expect(showWarnToastMock).toHaveBeenCalledTimes(1)
+    expect(showWarnToastMock.mock.calls[0]?.[0]).toMatch(/close/i)
   })
 
   it('drops input while the worker is offline, and accepts it as soon as the worker reconnects', async () => {

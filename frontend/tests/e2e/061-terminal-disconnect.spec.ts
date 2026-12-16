@@ -3,7 +3,7 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { listOnlineWorkerIDsViaAPI } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
-import { getTerminalRows, getTerminalText, sendActiveTerminalInput, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
+import { activeXterm, getTerminalRows, getTerminalText, sendActiveTerminalInput, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import { openTerminalViaUI, terminalTabs } from './helpers/ui'
 import { ensureWorkerOnline, restartHub, restartWorker, stopHub, stopWorker, processTest as test, waitForWorkerOffline } from './process-control-fixtures'
 
@@ -21,7 +21,7 @@ test.describe('Terminal Disconnection', () => {
 
       await stopWorker(separateHubWorker)
       await waitForWorkerOffline(separateHubWorker)
-      await waitForTerminalText(page, 'Worker disconnected - Press Enter to restart')
+      await waitForTerminalText(page, 'Worker disconnected - Press Enter to restart or Ctrl+D to close')
       await restartWorker(separateHubWorker)
       await page.reload()
       await expect(terminalTabs(page)).toBeVisible()
@@ -29,7 +29,7 @@ test.describe('Terminal Disconnection', () => {
       await expect(terminalTabs(page)).toHaveAttribute('data-terminal-status', String(TerminalStatus.EXITED))
       await waitForTerminalText(page, marker)
       const text = await getTerminalText(page)
-      expect((text.match(/Worker disconnected - Press Enter to restart/g) ?? []).length).toBe(1)
+      expect((text.match(/Worker disconnected - Press Enter to restart or Ctrl\+D to close/g) ?? []).length).toBe(1)
 
       expect(await sendActiveTerminalInput(page, '\r')).toBe(true)
       await waitForTerminalReady(page)
@@ -45,7 +45,7 @@ test.describe('Terminal Disconnection', () => {
     await waitForTerminalReady(page)
     // SIGKILL cannot become a shell-defined exit code through a signal handler.
     expect(await sendActiveTerminalInput(page, 'kill -KILL $$\r')).toBe(true)
-    await waitForTerminalText(page, 'Terminal process exited (-1) - Press Enter to restart')
+    await waitForTerminalText(page, 'Terminal process exited (-1) - Press Enter to restart or Ctrl+D to close')
     await expect(terminalTabs(page)).toHaveAttribute('data-terminal-status', String(TerminalStatus.EXITED))
     expect(await getTerminalText(page)).not.toContain('Worker disconnected')
     expect(await listOnlineWorkerIDsViaAPI(separateHubWorker.hubUrl, separateHubWorker.adminToken)).toContain(separateHubWorker.workerId)
@@ -80,7 +80,7 @@ test.describe('Terminal Disconnection', () => {
       // codes, so the notice carries the "Worker disconnected" wording
       // (no exit code) rather than a literal "?" — the worker knows it
       // killed the child, so the cause isn't actually unknown.
-      await waitForTerminalText(page, 'Worker disconnected - Press Enter to restart')
+      await waitForTerminalText(page, 'Worker disconnected - Press Enter to restart or Ctrl+D to close')
     }, () => ensureWorkerOnline(separateHubWorker))
   })
 
@@ -144,7 +144,7 @@ test.describe('Terminal Disconnection', () => {
     expect(await sendActiveTerminalInput(page, 'exit\r')).toBe(true)
 
     // Notice should appear with exit code 0 (clean `exit`).
-    await waitForTerminalText(page, 'Terminal process exited (0) - Press Enter to restart')
+    await waitForTerminalText(page, 'Terminal process exited (0) - Press Enter to restart or Ctrl+D to close')
 
     // Press Enter via the same callback the keyboard would fire —
     // handleTerminalInput sees the CR on EXITED and calls
@@ -154,9 +154,9 @@ test.describe('Terminal Disconnection', () => {
     // Wait for the new shell's prompt to render past the notice.
     await expect(async () => {
       const text = await getTerminalText(page)
-      const exitIdx = text.indexOf('Terminal process exited (0) - Press Enter to restart')
+      const exitIdx = text.indexOf('Terminal process exited (0) - Press Enter to restart or Ctrl+D to close')
       expect(exitIdx).toBeGreaterThanOrEqual(0)
-      const afterNotice = text.slice(exitIdx + 'Terminal process exited (0) - Press Enter to restart]'.length)
+      const afterNotice = text.slice(exitIdx + 'Terminal process exited (0) - Press Enter to restart or Ctrl+D to close]'.length)
       expect(afterNotice.trim().length).toBeGreaterThan(0)
     }).toPass()
 
@@ -166,8 +166,53 @@ test.describe('Terminal Disconnection', () => {
     await expect(async () => {
       const text = await getTerminalText(page)
       expect(text).toContain('first_session_marker')
-      expect(text).toContain('Terminal process exited (0) - Press Enter to restart')
+      expect(text).toContain('Terminal process exited (0) - Press Enter to restart or Ctrl+D to close')
       expect((text.match(/second_session_marker/g) ?? []).length).toBeGreaterThanOrEqual(2)
     }).toPass()
+  })
+
+  test('should close an exited terminal tab when the user presses Ctrl+D', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    await openTerminalViaUI(page)
+    await terminalTabs(page).click()
+    await waitForTerminalReady(page)
+
+    expect(await sendActiveTerminalInput(page, 'exit\r')).toBe(true)
+    await waitForTerminalText(page, 'Terminal process exited (0) - Press Enter to restart or Ctrl+D to close')
+    await expect(terminalTabs(page)).toHaveAttribute('data-terminal-status', String(TerminalStatus.EXITED))
+
+    expect(await sendActiveTerminalInput(page, '\x04')).toBe(true)
+    await expect(terminalTabs(page)).toHaveCount(0)
+  })
+
+  test('should reset sticky mouse and Kitty keyboard modes after an abrupt exit and restart', async ({ page, authenticatedWorkspace }) => {
+    test.skip(process.platform === 'win32', 'POSIX process signals are unavailable on Windows')
+    void authenticatedWorkspace
+    await openTerminalViaUI(page)
+    await terminalTabs(page).click()
+    await waitForTerminalReady(page)
+
+    // Simulate a TUI enabling SGR mouse tracking and Kitty keyboard mode before dying via SIGKILL.
+    expect(await sendActiveTerminalInput(page, 'printf \'\\033[?1000h\\033[?1006h\\033[>1u\'; kill -KILL $$\r')).toBe(true)
+    await waitForTerminalText(page, 'Terminal process exited (-1) - Press Enter to restart or Ctrl+D to close')
+
+    // Restart the shell via Enter.
+    expect(await sendActiveTerminalInput(page, '\r')).toBe(true)
+    await waitForTerminalReady(page)
+
+    // Scroll with the mouse wheel over the restarted terminal; no SGR mouse escape sequences may be emitted.
+    const box = await activeXterm(page).boundingBox()
+    if (!box)
+      throw new Error('active xterm has no bounding box')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(0, -120)
+    await page.mouse.wheel(0, 120)
+
+    const marker = 'CLEAN_AFTER_WHEEL'
+    expect(await sendActiveTerminalInput(page, `echo ${marker.slice(0, 5)}""${marker.slice(5)}\r`)).toBe(true)
+    await waitForTerminalText(page, marker)
+    const text = await getTerminalText(page)
+    expect(text).not.toContain('[<64;')
+    expect(text).not.toContain('[<65;')
   })
 })

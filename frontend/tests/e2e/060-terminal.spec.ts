@@ -12,7 +12,7 @@ import { agentTabs, createAndReopenEmptyWorkspace, getBrowserPrefValue, openAppA
 import { listTerminalsViaAPI, waitForTerminalExitViaAPI, waitForWorkerTabTitle } from './helpers/workerTabs'
 
 /** The notice that the Worker writes after a shell exits with code 0, through its closing bracket. */
-const EXITED_NOTICE = '[Terminal process exited (0) - Press Enter to restart]'
+const EXITED_NOTICE = '[Terminal process exited (0) - Press Enter to restart or Ctrl+D to close]'
 
 test.describe('Terminal', () => {
   test('applies the device font size to open and new terminals and clears the override', async ({ page, leapmuxServer }) => {

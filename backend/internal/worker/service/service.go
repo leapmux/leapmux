@@ -1772,14 +1772,14 @@ const terminalHangUpGrace = 2 * time.Second
 // repeat notice append on a screen that already ends with a prior notice
 // is a no-op. Both the "Terminal process exited (N)" and "Worker
 // disconnected" notices end with this suffix so one check covers both.
-var terminalExitedNoticeSuffix = []byte(" - Press Enter to restart]\r\n")
+var terminalExitedNoticeSuffix = []byte(" - Press Enter to restart or Ctrl+D to close]\r\n")
 
-const terminalDisconnectedNotice = "\r\n\r\n[Worker disconnected - Press Enter to restart]\r\n"
+const terminalDisconnectedNotice = "\r\n\r\n[Worker disconnected - Press Enter to restart or Ctrl+D to close]\r\n"
 
 // formatTerminalExitedNotice renders an observed process status, including -1
 // when the OS supplies no numeric exit code. Shutdown uses its own notice.
 func formatTerminalExitedNotice(exitCode int) []byte {
-	return []byte("\r\n\r\n[Terminal process exited (" + strconv.Itoa(exitCode) + ") - Press Enter to restart]\r\n")
+	return []byte("\r\n\r\n[Terminal process exited (" + strconv.Itoa(exitCode) + ") - Press Enter to restart or Ctrl+D to close]\r\n")
 }
 
 // persistTerminalOnExit injects the exit notice into the live terminal's
@@ -1827,10 +1827,13 @@ func (svc *Service) appendTerminalNotice(tid string, snapshot *terminalExitSnaps
 	if bytes.HasSuffix(snapshot.screen, terminalExitedNoticeSuffix) {
 		return
 	}
-	_ = svc.Terminals.AppendOutput(tid, notice)
+	written, ok := svc.Terminals.ResetModesAndAppendOutput(tid, notice)
+	if !ok {
+		written = append(terminal.DefaultModeResetSequence(), notice...)
+	}
 	// SnapshotTerminal returns a freshly-allocated slice (tailBytesLocked),
 	// so append can extend it directly without aliasing the manager's buffer.
-	snapshot.screen = append(snapshot.screen, notice...)
+	snapshot.screen = append(snapshot.screen, written...)
 }
 
 type terminalExitSnapshot struct {

@@ -277,7 +277,7 @@ func (m *Manager) StartTerminal(ctx context.Context, opts Options, outputFn Outp
 		}
 	})
 	m.mu.Unlock()
-	launch.activate()
+	launch.activate(false)
 	launch.terminal.resizeMu.Unlock()
 
 	if err := launch.releaseAndAck(ctx); err != nil {
@@ -517,7 +517,7 @@ func (m *Manager) RestartTerminal(
 		return prev
 	})
 	m.mu.Unlock()
-	launch.activate()
+	launch.activate(true)
 	launch.terminal.resizeMu.Unlock()
 
 	if err := launch.releaseAndAck(ctx); err != nil {
@@ -809,6 +809,21 @@ func (m *Manager) AppendOutput(terminalID string, data []byte) bool {
 	}
 	t.AppendOutput(data)
 	return true
+}
+
+// ResetModesAndAppendOutput injects a non-destructive terminal mode reset
+// followed by data into the tracked terminal's screen buffer and output stream,
+// returning the exact bytes written.
+func (m *Manager) ResetModesAndAppendOutput(terminalID string, data []byte) ([]byte, bool) {
+	m.mu.RLock()
+	t, ok := m.currentTerminalLocked(terminalID)
+	m.mu.RUnlock()
+
+	if !ok {
+		return nil, false
+	}
+	written := t.ResetModesAndAppendOutput(data)
+	return written, len(written) > 0
 }
 
 // SnapshotTerminal returns a point-in-time copy of a single terminal's

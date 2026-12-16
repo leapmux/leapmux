@@ -939,7 +939,7 @@ func TestShutdown_BroadcastsDisconnectNoticeToLiveWatchers(t *testing.T) {
 				got = append(got, string(data.GetData()))
 			}
 		}
-		return strings.Contains(strings.Join(got, ""), "[Worker disconnected - Press Enter to restart]")
+		return strings.Contains(strings.Join(got, ""), "[Worker disconnected - Press Enter to restart or Ctrl+D to close]")
 	}, 2*time.Second, 10*time.Millisecond,
 		"Shutdown must broadcast the disconnect notice to live watchers, not only persist it")
 }
@@ -1028,7 +1028,7 @@ func TestShutdown_BroadcastsDisconnectNoticeBeforeDraining(t *testing.T) {
 				continue
 			}
 			if data := resp.GetTerminalEvent().GetData(); data != nil &&
-				bytes.Contains(data.GetData(), []byte("[Worker disconnected - Press Enter to restart]")) {
+				bytes.Contains(data.GetData(), []byte("[Worker disconnected - Press Enter to restart or Ctrl+D to close]")) {
 				return true
 			}
 		}
@@ -1081,7 +1081,7 @@ func TestShutdown_NotifiesAndStopsInputBeforeSetupDrain(t *testing.T) {
 		for _, frame := range watch.streamsSnapshot() {
 			var response leapmuxv1.WatchEventsResponse
 			if proto.Unmarshal(frame.GetPayload(), &response) == nil &&
-				bytes.Contains(response.GetTerminalEvent().GetData().GetData(), []byte("[Worker disconnected - Press Enter to restart]")) {
+				bytes.Contains(response.GetTerminalEvent().GetData().GetData(), []byte("[Worker disconnected - Press Enter to restart or Ctrl+D to close]")) {
 				return true
 			}
 		}
@@ -1142,7 +1142,7 @@ func TestShutdown_PersistsTerminalScreenSnapshots(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, len(dbTerm.Screen) > 0, "screen should be persisted after Shutdown")
 	assert.Contains(t, string(dbTerm.Screen), "shutdown_test")
-	assert.Contains(t, string(dbTerm.Screen), "[Worker disconnected - Press Enter to restart]")
+	assert.Contains(t, string(dbTerm.Screen), "[Worker disconnected - Press Enter to restart or Ctrl+D to close]")
 	assert.Equal(t, "user@host: ~/dir", dbTerm.Title, "title should be persisted after Shutdown")
 	assert.False(t, dbTerm.ClosedAt.Valid, "Shutdown should not set closed_at")
 }
@@ -1177,7 +1177,7 @@ func TestShutdown_PreservesNaturalExitCode(t *testing.T) {
 	exitTerminalAndWait(t, svc, d, terminalID, " 42")
 	testutil.AssertEventually(t, func() bool {
 		row, err := svc.Queries.GetTerminal(ctx, terminalID)
-		return err == nil && strings.Contains(string(row.Screen), "[Terminal process exited (42) - Press Enter to restart]")
+		return err == nil && strings.Contains(string(row.Screen), "[Terminal process exited (42) - Press Enter to restart or Ctrl+D to close]")
 	}, "exit handler must persist exit notice with exit code 42")
 	code, ok := svc.Terminals.ExitCode(terminalID)
 	require.True(t, ok)
@@ -1187,7 +1187,7 @@ func TestShutdown_PreservesNaturalExitCode(t *testing.T) {
 
 	dbTerm, err := svc.Queries.GetTerminal(ctx, terminalID)
 	require.NoError(t, err)
-	assert.Contains(t, string(dbTerm.Screen), "[Terminal process exited (42) - Press Enter to restart]",
+	assert.Contains(t, string(dbTerm.Screen), "[Terminal process exited (42) - Press Enter to restart or Ctrl+D to close]",
 		"Shutdown must not clobber the natural exit notice of an already-exited terminal")
 	assert.NotContains(t, string(dbTerm.Screen), "Worker disconnected",
 		"Shutdown must not append a disconnect notice to an already-exited terminal")
@@ -1223,7 +1223,7 @@ func TestOpenTerminal_ExitPersistsExitedNotice(t *testing.T) {
 
 	testutil.AssertEventually(t, func() bool {
 		dbTerm, err := svc.Queries.GetTerminal(ctx, terminalID)
-		return err == nil && strings.Contains(string(dbTerm.Screen), "[Terminal process exited (0) - Press Enter to restart]")
+		return err == nil && strings.Contains(string(dbTerm.Screen), "[Terminal process exited (0) - Press Enter to restart or Ctrl+D to close]")
 	}, "expected exit notice with exit code to be persisted in screen snapshot")
 
 	// Skip the echoed-command substring check on Windows: cmd.exe under
@@ -1472,7 +1472,7 @@ func TestShutdown_LiveOutputBetweenPassesDoesNotDoubleTheNotice(t *testing.T) {
 
 	row, err := svc.Queries.GetTerminal(context.Background(), terminalID)
 	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(string(row.Screen), "[Worker disconnected - Press Enter to restart]"),
+	assert.Equal(t, 1, strings.Count(string(row.Screen), "[Worker disconnected - Press Enter to restart or Ctrl+D to close]"),
 		"the notice must be appended exactly once per terminal per shutdown")
 }
 
@@ -1791,8 +1791,8 @@ func TestShutdownRetainsOutputWrittenAfterDisconnectNotice(t *testing.T) {
 	row, err := svc.Queries.GetTerminal(t.Context(), terminalID)
 	require.NoError(t, err)
 	assert.Contains(t, string(row.Screen), marker, "shutdown must persist the screen after its reader drains")
-	assert.Contains(t, string(row.Screen), "Worker disconnected - Press Enter to restart")
-	assert.Equal(t, 1, bytes.Count(row.Screen, []byte("Press Enter to restart")))
+	assert.Contains(t, string(row.Screen), "Worker disconnected - Press Enter to restart or Ctrl+D to close")
+	assert.Equal(t, 1, bytes.Count(row.Screen, []byte("Press Enter to restart or Ctrl+D to close")))
 }
 
 func TestShutdownPreservesExitObservedBeforeHangUp(t *testing.T) {
@@ -1854,7 +1854,7 @@ func TestShutdownPreservesExitObservedBeforeHangUp(t *testing.T) {
 	}
 	row, err := svc.Queries.GetTerminal(ctx, terminalID)
 	require.NoError(t, err)
-	require.Contains(t, string(row.Screen), "Worker disconnected - Press Enter to restart")
+	require.Contains(t, string(row.Screen), "Worker disconnected - Press Enter to restart or Ctrl+D to close")
 	wantCode, command := 42, "exit 42"
 	if runtime.GOOS == "windows" {
 		wantCode, command = 0, "exit"
@@ -1960,12 +1960,12 @@ func TestShutdown_KeepsTheDisconnectRowOfAHungUpTerminal(t *testing.T) {
 	assert.Eventually(t, func() bool {
 		row, err := svc.Queries.GetTerminal(ctx, terminalID)
 		return err == nil &&
-			bytes.Contains(row.Screen, []byte("Worker disconnected - Press Enter to restart")) &&
+			bytes.Contains(row.Screen, []byte("Worker disconnected - Press Enter to restart or Ctrl+D to close")) &&
 			!bytes.Contains(row.Screen, []byte("Terminal process exited"))
 	}, 5*time.Second, 10*time.Millisecond,
 		"the sweep's disconnect notice must stay without a natural exit notice")
 	screen, _ := svc.Terminals.SnapshotTerminal(terminalID)
-	assert.Equal(t, 1, bytes.Count(screen.Screen, []byte("Press Enter to restart")),
+	assert.Equal(t, 1, bytes.Count(screen.Screen, []byte("Press Enter to restart or Ctrl+D to close")),
 		"the sweep's notice must stay the only one on the screen")
 	for _, s := range wWatch.streamsSnapshot() {
 		var resp leapmuxv1.WatchEventsResponse
@@ -1994,10 +1994,10 @@ func TestTerminalExitPersistsARowThatTheSweepSkipped(t *testing.T) {
 
 	row, err := svc.Queries.GetTerminal(ctx, terminalID)
 	require.NoError(t, err)
-	assert.Contains(t, string(row.Screen), "[Terminal process exited (7) - Press Enter to restart]",
+	assert.Contains(t, string(row.Screen), "[Terminal process exited (7) - Press Enter to restart or Ctrl+D to close]",
 		"an exit the sweep skipped must persist its real exit notice")
 	screen, _ := svc.Terminals.SnapshotTerminal(terminalID)
-	assert.Equal(t, 1, bytes.Count(screen.Screen, []byte("Press Enter to restart")),
+	assert.Equal(t, 1, bytes.Count(screen.Screen, []byte("Press Enter to restart or Ctrl+D to close")),
 		"an exit the sweep skipped must persist its own notice")
 }
 

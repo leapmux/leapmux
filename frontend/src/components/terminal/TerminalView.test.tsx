@@ -20,11 +20,25 @@ import { createManualFrames } from '~/test-support/manualFrames'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
 
 const mockCreateTerminalInstance = vi.fn()
+const mockCopyTextToClipboard = vi.fn(async () => true)
+let mockIsMac = false
 // Overridable only where a test needs to drive the disposal-capture guard; the
 // default delegates to the real implementation so every other suite is
 // unaffected.
 const mockBufferHasVisibleContent = vi.fn<(t: unknown) => boolean | undefined>(() => undefined)
 const mockSerializeXtermBuffer = vi.fn<(i: unknown) => Uint8Array | undefined>(() => undefined)
+
+vi.mock('~/lib/clipboard', () => ({
+  copyTextToClipboard: (...args: unknown[]) => mockCopyTextToClipboard(...(args as [])),
+}))
+
+vi.mock('~/lib/shortcuts/platform', async () => {
+  const actual = await vi.importActual<typeof import('~/lib/shortcuts/platform')>('~/lib/shortcuts/platform')
+  return {
+    ...actual,
+    isMac: () => mockIsMac,
+  }
+})
 
 vi.mock('~/lib/terminal', async () => {
   const actual = await vi.importActual<typeof import('~/lib/terminal')>('~/lib/terminal')
@@ -112,6 +126,9 @@ function makeMockTerminalInstance(): TerminalInstance {
       cb?.()
     }),
     focus: vi.fn(),
+    selectAll: vi.fn(),
+    hasSelection: vi.fn(() => false),
+    getSelection: vi.fn(() => ''),
     scrollPages: vi.fn(),
     loadAddon: vi.fn(),
     clearTextureAtlas: vi.fn(),
@@ -1381,6 +1398,7 @@ describe('TerminalView IME wiring', () => {
   it('leaves the arrow keys to xterm off macOS', async () => {
     // The CMD/ALT+Arrow rule stays macOS-only even though the handler is now
     // attached everywhere; the shortcut system only sends those sequences there.
+    mockIsMac = false
     const { instance } = await mount('term-ime-arrows')
     const handle = keyHandler(instance)
 
@@ -1388,6 +1406,170 @@ describe('TerminalView IME wiring', () => {
     expect(handle(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true }))).toBe(true)
 
     disposeTerminalInstance('term-ime-arrows')
+  })
+
+  it('passes macOS Cmd shortcuts and bare Meta through so Kitty mode cannot swallow copy/paste', async () => {
+    mockIsMac = true
+    onTestFinished(() => {
+      mockIsMac = false
+    })
+    const { instance } = await mount('term-mac-cmd')
+    const handle = keyHandler(instance)
+
+    expect(handle(new KeyboardEvent('keydown', { key: 'c', metaKey: true }))).toBe(false)
+    expect(handle(new KeyboardEvent('keydown', { key: 'v', metaKey: true }))).toBe(false)
+    expect(handle(new KeyboardEvent('keydown', { key: 'x', metaKey: true }))).toBe(false)
+    expect(handle(new KeyboardEvent('keydown', { key: 'l', metaKey: true }))).toBe(false)
+    expect(handle(new KeyboardEvent('keyup', { key: 'Meta' }))).toBe(false)
+    expect(handle(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true }))).toBe(false)
+
+    // Plain Cmd+A selects the terminal buffer and prevents full-page DOM selection.
+    const cmdA = new KeyboardEvent('keydown', { key: 'a', metaKey: true, cancelable: true })
+    expect(handle(cmdA)).toBe(false)
+    expect(instance.terminal.selectAll).toHaveBeenCalledTimes(1)
+    expect(cmdA.defaultPrevented).toBe(true)
+
+    // Cmd+Shift+A does not trigger selectAll, still bypasses xterm.
+    const cmdShiftA = new KeyboardEvent('keydown', {
+      key: 'A',
+      metaKey: true,
+      shiftKey: true,
+      cancelable: true,
+    })
+    expect(handle(cmdShiftA)).toBe(false)
+    expect(instance.terminal.selectAll).toHaveBeenCalledTimes(1)
+
+    // Non-Cmd Ctrl+C still goes to xterm so SIGINT reaches the PTY.
+    expect(handle(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true }))).toBe(true)
+
+    disposeTerminalInstance('term-mac-cmd')
+  })
+
+  it('keeps Linux and Windows clipboard shortcuts working under Kitty mode', async () => {
+    mockIsMac = false
+    mockCopyTextToClipboard.mockClear()
+    const { instance } = await mount('term-nonmac-clip')
+    const handle = keyHandler(instance)
+
+    expect(handle(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true }))).toBe(false)
+    expect(handle(new KeyboardEvent('keydown', { key: 'Insert', shiftKey: true }))).toBe(false)
+    expect(handle(new KeyboardEvent('keydown', { key: 'Insert', ctrlKey: true }))).toBe(false)
+    expect(handle(new KeyboardEvent('keydown', { key: 'Insert', ctrlKey: true, shiftKey: true }))).toBe(true)
+    expect(handle(new KeyboardEvent('keydown', { key: 'Insert' }))).toBe(true)
+
+    // Without a selection, Ctrl+Shift+C still reaches xterm.
+    expect(handle(new KeyboardEvent('keydown', { key: 'C', ctrlKey: true, shiftKey: true }))).toBe(true)
+    expect(mockCopyTextToClipboard).not.toHaveBeenCalled()
+
+    // With a selection, Ctrl+Shift+C copies on keydown and suppresses keyup without double-copying.
+    ;(instance.terminal.hasSelection as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true)
+    ;(instance.terminal.getSelection as unknown as ReturnType<typeof vi.fn>).mockReturnValue('copied text')
+    const ctrlShiftC = new KeyboardEvent('keydown', {
+      key: 'C',
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    })
+    expect(handle(ctrlShiftC)).toBe(false)
+    expect(ctrlShiftC.defaultPrevented).toBe(true)
+    expect(mockCopyTextToClipboard).toHaveBeenCalledTimes(1)
+    expect(mockCopyTextToClipboard).toHaveBeenCalledWith('copied text', { announceFailure: false })
+    expect(handle(new KeyboardEvent('keyup', { key: 'C', ctrlKey: true, shiftKey: true }))).toBe(false)
+    expect(mockCopyTextToClipboard).toHaveBeenCalledTimes(1)
+
+    disposeTerminalInstance('term-nonmac-clip')
+  })
+
+  it('suppresses held Ctrl+D autorepeat only while the terminal is EXITED', async () => {
+    mockIsMac = false
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValueOnce(instance)
+    const [status, setStatus] = createSignal(TerminalStatus.READY)
+    const workerOnline = createWorkerOnlineStore()
+    workerOnline.setOnline('worker-1', true)
+
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          terminals={[
+            {
+              id: 'term-ctrld-repeat',
+              type: TabType.TERMINAL,
+              title: 'Terminal',
+              tileId: 'tile-1',
+              position: 'a0',
+              workerId: 'worker-1',
+              status: status(),
+              contentReady: true,
+            } as TerminalTab,
+          ]}
+          isWorkerStreamOnline={workerOnline.isOnline}
+          activeTerminalId="term-ctrld-repeat"
+          visible
+          tileFocused
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getTerminalInstance('term-ctrld-repeat')).toBe(instance))
+    const handle = keyHandler(instance)
+
+    // While running, repeated Ctrl+D passes through (e.g. vi page-down).
+    const runningRepeat = new KeyboardEvent('keydown', {
+      key: 'd',
+      ctrlKey: true,
+      repeat: true,
+      cancelable: true,
+    })
+    expect(handle(runningRepeat)).toBe(true)
+    expect(runningRepeat.defaultPrevented).toBe(false)
+
+    // Once EXITED, a fresh Ctrl+D passes through so the tab closes, while
+    // held autorepeat is suppressed and prevented from triggering browser bookmarks.
+    setStatus(TerminalStatus.EXITED)
+    await waitFor(() => expect(instance.exited).toBe(true))
+
+    const exitedFresh = new KeyboardEvent('keydown', {
+      key: 'd',
+      ctrlKey: true,
+      repeat: false,
+      cancelable: true,
+    })
+    expect(handle(exitedFresh)).toBe(true)
+
+    const exitedRepeat = new KeyboardEvent('keydown', {
+      key: 'd',
+      ctrlKey: true,
+      repeat: true,
+      cancelable: true,
+    })
+    expect(handle(exitedRepeat)).toBe(false)
+    expect(exitedRepeat.defaultPrevented).toBe(true)
+
+    // Caps Lock uppercase 'D' repeat is also suppressed, while modified chords are unaffected.
+    const exitedCapsRepeat = new KeyboardEvent('keydown', {
+      key: 'D',
+      ctrlKey: true,
+      repeat: true,
+      cancelable: true,
+    })
+    expect(handle(exitedCapsRepeat)).toBe(false)
+    expect(exitedCapsRepeat.defaultPrevented).toBe(true)
+    expect(handle(new KeyboardEvent('keydown', {
+      key: 'D',
+      ctrlKey: true,
+      shiftKey: true,
+      repeat: true,
+    }))).toBe(true)
+
+    // After restart back to READY, Ctrl+D repeat passes through again.
+    setStatus(TerminalStatus.READY)
+    await waitFor(() => expect(instance.exited).toBe(false))
+    expect(handle(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, repeat: true }))).toBe(true)
+
+    disposeTerminalInstance('term-ctrld-repeat')
   })
 
   it('sends composed text through the same suppressInput gate as onData', async () => {

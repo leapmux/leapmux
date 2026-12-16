@@ -95,7 +95,7 @@ A **Quake terminal** slides over the center canvas without changing your tile la
 
 Live shells keep running on the Worker across browser reloads, workspace switches, and temporary disconnects; reconnecting replays the preserved screen so full-screen apps redraw cleanly. If the Worker itself restarts, the running shell cannot survive, but the tab keeps its final preserved screen so you can see where you left off.
 
-When a shell exits, LeapMux appends an exit notice with the exit code (also readable via `leapmux terminal get` and `leapmux terminal wait --exit`). On an exited terminal tab, press **`Enter`** to start a fresh shell in the same working directory with newly minted remote-control credentials while preserving prior output above the new prompt.
+When a shell exits, LeapMux appends an exit notice with the exit code (also readable via `leapmux terminal get` and `leapmux terminal wait --exit`). On an exited terminal tab, press **`Enter`** to start a fresh shell in the same working directory with newly minted remote-control credentials while preserving prior output above the new prompt, or press **`Ctrl+D`** to close the tab.
 
 ## Automatic remote control
 

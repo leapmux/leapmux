@@ -1689,6 +1689,51 @@ func TestRestart_PreservesScreenBufferOffset(t *testing.T) {
 		"retained ring contents from the prior session must survive the restart")
 }
 
+func TestRestartTerminal_ResetsStickyModes(t *testing.T) {
+	t.Parallel()
+
+	m := NewManager()
+	const id = "tm-restart-reset-modes"
+	opts := Options{
+		ID:         id,
+		Shell:      testutil.TestShell(),
+		WorkingDir: t.TempDir(),
+		Cols:       80,
+		Rows:       24,
+	}
+
+	require.NoError(t, m.StartTerminal(context.Background(), opts, func(Output) {}, nil), "StartTerminal")
+	testutil.RegisterTerminalCleanup(t, m, id)
+
+	// Simulate an abruptly terminated TUI that enabled alt screen, mouse
+	// tracking, SGR mouse encoding, bracketed paste, and app cursor keys.
+	require.True(t, m.AppendOutput(id, []byte("before\r\n\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?1h")))
+	m.StopTerminal(id)
+	assertShellEventually(t, func() bool { return m.IsExited(id) }, "exit")
+
+	var mu sync.Mutex
+	var restartedStream []byte
+	require.NoError(t, m.RestartTerminal(context.Background(), opts, 0, func(out Output) {
+		mu.Lock()
+		restartedStream = append(restartedStream, out.Data...)
+		mu.Unlock()
+	}, nil), "RestartTerminal")
+
+	mu.Lock()
+	got := string(restartedStream)
+	mu.Unlock()
+	assert.Contains(t, got, "\x1b[?1049l", "restart must leave alt screen when active")
+	assert.Contains(t, got, "\x1b[?9;1000;1002;1003;1004;1006;1015;1016;2004;2026l", "restart must disable mouse and sticky modes")
+	assert.Contains(t, got, "\x1b[!p", "restart must emit DECSTR")
+	assert.Contains(t, got, "\x1b[<99u", "restart must pop Kitty keyboard flags")
+
+	snap, _, _, ok := m.ScreenSnapshotSince(id, 0)
+	require.True(t, ok)
+	assert.Contains(t, string(snap), "before", "prior output must survive restart")
+	assert.False(t, strings.HasPrefix(string(snap), "\x1b[?1049h"), "snapshot prefix must not re-enter alt screen")
+	assert.False(t, strings.HasPrefix(string(snap), "\x1b[?1000h"), "snapshot prefix must not re-enable mouse tracking")
+}
+
 // TestRestart_NewBufferWithFallbackOffset exercises the worker-restart
 // path: the prior *Terminal is gone (e.g. removed during Shutdown), so
 // RestartTerminal must create a new ScreenBuffer seeded with the
