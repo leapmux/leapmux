@@ -37,7 +37,7 @@ JOIN (
     LIMIT ?
 ) AS pending ON pending.id = event.id
 SET event.seq = ? + pending.seq_offset,
-    event.published_at = CURRENT_TIMESTAMP(6)
+    event.published_at = ?
 `
 
 func insertRevocationEvent(
@@ -78,7 +78,7 @@ func newRevocationEventStore(conn *mysqlConn) *revocationEventStore {
 				return seq, conn.queryError(err)
 			},
 			PublishRows: func(ctx context.Context, conn *mysqlConn, limit int32, lastSeq int64) (int64, error) {
-				return conn.rowsAffected(conn.exec.ExecContext(ctx, publishPendingRevocationEventsQuery, limit, lastSeq))
+				return conn.rowsAffected(conn.exec.ExecContext(ctx, publishPendingRevocationEventsQuery, limit, lastSeq, sqltime.MySQLNullTimeOf(time.Now().UTC())))
 			},
 			SetSequence: func(ctx context.Context, conn *mysqlConn, sequence int64) error {
 				return conn.queryError(conn.q.SetRevocationEventSequence(ctx, sequence))
@@ -157,17 +157,4 @@ func (s *revocationEventStore) MaxPublishedSeq(ctx context.Context) (int64, erro
 func (s *revocationEventStore) SessionWasRevoked(ctx context.Context, sessionID string) (bool, error) {
 	revoked, err := s.conn.q.SessionRevokedEventExists(ctx, sessionID)
 	return revoked, s.conn.queryError(err)
-}
-
-// mysqlRevocationNow reads the transaction's clock via SELECT NOW(3). The
-// result is already on the millisecond grid, so binding it back into the
-// DATETIME(3) revoked_at column of a token row through the
-// sqltime.MySQLNullTime valuer round-trips exactly: its unconditional
-// millisecond floor is a no-op on an already-floored NOW(3).
-func mysqlRevocationNow(ctx context.Context, conn *mysqlConn) (time.Time, error) {
-	now, err := conn.q.RevocationNow(ctx)
-	if err != nil {
-		return time.Time{}, conn.queryError(err)
-	}
-	return now.UTC(), nil
 }

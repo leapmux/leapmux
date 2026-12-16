@@ -222,14 +222,24 @@ func (s *AuthService) listenAddr() string {
 	return s.listen.PrimaryListenAddr()
 }
 
-// checkHasAnyUser reads initialized runtime state. Empty and populated states
-// both stay in memory; only successful setup moves empty to populated.
-func (s *AuthService) checkHasAnyUser() (bool, error) {
+// checkHasAnyUser returns whether at least one account exists. Populated state
+// stays cached in memory because last-administrator protection keeps a
+// populated database populated. Empty state queries storage so another Hub
+// replica completing /setup promotes this replica immediately without restart.
+func (s *AuthService) checkHasAnyUser(ctx context.Context) (bool, error) {
 	switch s.accountState.Load() {
-	case accountStateEmpty:
-		return false, nil
 	case accountStatePopulated:
 		return true, nil
+	case accountStateEmpty:
+		present, err := s.store.Users().HasAny(ctx)
+		if err != nil {
+			return false, err
+		}
+		if present {
+			s.accountState.CompareAndSwap(accountStateEmpty, accountStatePopulated)
+			return true, nil
+		}
+		return false, nil
 	case accountStateSetupUncertain:
 		return false, errSetupCommitUncertain
 	default:
@@ -451,7 +461,7 @@ func (s *AuthService) SignUp(ctx context.Context, req *leapmuxv1.SignUpRequest) 
 
 	// The hub always creates the first user as an admin, regardless of whether
 	// signup is enabled globally.
-	hasUser, err := s.checkHasAnyUser()
+	hasUser, err := s.checkHasAnyUser(ctx)
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("check users: %w", err))
 	}

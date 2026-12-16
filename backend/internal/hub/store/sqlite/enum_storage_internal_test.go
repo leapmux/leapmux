@@ -138,6 +138,18 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 				return err
 			},
 		},
+		{
+			column: "revocation_events.kind",
+			valid:  int32(leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_POLICY),
+			last:   int32(leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_POLICY),
+			insert: func(value any) error {
+				_, err := db.ExecContext(ctx,
+					`INSERT INTO revocation_events (id, kind, subject_id, user_id, user_auth_generation)
+					 VALUES (?, ?, 'sub', ?, 0)`,
+					id.Generate(), value, user.ID)
+				return err
+			},
+		},
 	} {
 		t.Run(c.column, func(t *testing.T) {
 			require.NoError(t, c.insert(c.valid), "a declared ordinal must be storable")

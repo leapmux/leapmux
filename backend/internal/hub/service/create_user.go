@@ -61,6 +61,7 @@ type createUserTxParams struct {
 	passwordHash          string
 	firstCredentialExempt bool
 	isAdmin               bool
+	requireEmpty          bool
 	extra                 func(tx store.Store) error
 	// now is the CALLER's clock seam, and this transaction mints the pending
 	// verification row from it. Every instant a service mints comes from
@@ -124,6 +125,18 @@ func createUserInTx(ctx context.Context, st store.Store, opt createUserTxParams)
 	var user *store.User
 	var code string
 	err := st.RunInTransaction(ctx, func(tx store.Store) error {
+		if opt.requireEmpty {
+			if err := tx.Users().LockInitialSetup(ctx); err != nil {
+				return fmt.Errorf("lock initial setup: %w", err)
+			}
+			present, err := tx.Users().HasAny(ctx)
+			if err != nil {
+				return fmt.Errorf("check existing users: %w", err)
+			}
+			if present {
+				return errSetupAlreadyComplete
+			}
+		}
 		userID := opt.userID
 		if userID == "" {
 			userID = id.Generate()

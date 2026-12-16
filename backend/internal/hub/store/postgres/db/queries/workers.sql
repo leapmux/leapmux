@@ -36,18 +36,18 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg('limit');
 
 -- name: DeregisterWorker :execresult
-UPDATE workers SET deleted_at = NOW()
-WHERE id = $1 AND registered_by = $2 AND deleted_at IS NULL;
+UPDATE workers SET deleted_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND registered_by = sqlc.arg(registered_by) AND deleted_at IS NULL;
 
 -- name: ForceDeregisterWorker :execresult
-UPDATE workers SET deleted_at = NOW()
-WHERE id = $1 AND deleted_at IS NULL;
+UPDATE workers SET deleted_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: MarkWorkerDeleted :exec
-UPDATE workers SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL;
+UPDATE workers SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: MarkAllWorkersDeletedByUser :exec
-UPDATE workers SET deleted_at = NOW() WHERE registered_by = $1 AND deleted_at IS NULL;
+UPDATE workers SET deleted_at = sqlc.arg(now) WHERE registered_by = sqlc.arg(registered_by) AND deleted_at IS NULL;
 
 -- name: UpdateWorkerLastSeen :exec
 UPDATE workers SET last_seen_at = NOW() WHERE id = $1;

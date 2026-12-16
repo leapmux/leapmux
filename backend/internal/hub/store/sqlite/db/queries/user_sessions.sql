@@ -1,15 +1,15 @@
--- Clock rule: expires_at columns are written by the hub process, so every
--- comparison of them binds the hub's clock (sqlc.arg(now)), never the
--- database clock. Timestamps that record when something happened
--- (created_at, updated_at, last_active_at) keep the database clock.
+-- Clock rule: expires_at and last_active_at are written and compared on the
+-- hub's clock (sqlc.arg(now)), never the database clock. Audit-only created_at
+-- keeps the database clock.
 
 -- name: CreateUserSession :exec
 INSERT INTO user_sessions (
-    id, secret_hash, user_id, expires_at, user_agent, ip_address, issued_to_client, auth_generation, elevation_proven_at, elevation_expires_at
+    id, secret_hash, user_id, last_active_at, expires_at, user_agent, ip_address, issued_to_client, auth_generation, elevation_proven_at, elevation_expires_at
 ) VALUES (
     sqlc.arg(id),
     sqlc.arg(secret_hash),
     sqlc.arg(user_id),
+    sqlc.arg(last_active_at),
     sqlc.arg(expires_at),
     sqlc.arg(user_agent),
     sqlc.arg(ip_address),
@@ -25,6 +25,20 @@ INSERT INTO user_sessions (
 -- against a bound SQLiteTime (the same layout) -- millisecond-exact at the
 -- expiry boundary, and judged on the hub clock that wrote the expiry.
 SELECT * FROM user_sessions WHERE id = ? AND expires_at > sqlc.arg(now);
+
+-- name: TouchUserSession :execresult
+-- The expires_at predicate is what keeps an expired session dead. The Hub
+-- serves a validated session from an in-memory cache for a short window, so a
+-- request can reach this UPDATE after the row expired; without the predicate
+-- that request would slide a dead session forward and revive it.
+-- last_active_at and expires_at both bind Hub-clock SQLiteTime values so the
+-- debounce threshold comparison stays on one clock and canonical layout.
+UPDATE user_sessions
+SET last_active_at = sqlc.arg(now),
+    expires_at = sqlc.arg(expires_at)
+WHERE id = sqlc.arg(id)
+  AND last_active_at < sqlc.arg(last_active_at)
+  AND expires_at > sqlc.arg(now);
 
 -- name: DeleteUserSession :one
 DELETE FROM user_sessions WHERE id = ? RETURNING id, user_id;
@@ -141,12 +155,14 @@ WHERE user_sessions.id = sqlc.arg(session_id)
   );
 
 -- name: DeleteExpiredUserSessions :execresult
--- expires_at is stored canonical (CreateUserSession + Touch both bind a
--- SQLiteTime), so comparing it raw against the same canonical RHS is
+-- expires_at is stored canonical (CreateUserSession + TouchUserSession both
+-- bind a SQLiteTime), so comparing it raw against the same canonical RHS is
 -- sargable for idx_user_sessions_expires_at_last_active (SEARCH expires_at<?,
 -- not a SCAN-with-residual under julianday()) -- the index was orphaned under
 -- the julianday wrap. RHS is a bound SQLiteTime in the same canonical layout.
-DELETE FROM user_sessions WHERE expires_at < sqlc.arg(now);
+DELETE FROM user_sessions WHERE rowid IN (
+    SELECT s.rowid FROM user_sessions s WHERE s.expires_at < sqlc.arg(now) LIMIT 1000
+);
 
 -- name: DeleteUserSessionsByUser :exec
 DELETE FROM user_sessions WHERE user_id = ?;
@@ -165,12 +181,10 @@ LIMIT sqlc.arg(limit);
 
 -- name: ListAllActiveSessions :many
 -- Both timestamp filters compare the raw canonical strftime('%Y-%m-%dT%H:%M:%fZ')
--- column against the same layout. expires_at is stored canonical because BOTH
--- write paths canonicalize it: CreateUserSession binds a SQLiteTime, and Touch
--- (the inline UPDATE in sqlite/sessions.go) also binds a SQLiteTime.
--- last_active_at is written SQL-side by the column DEFAULT and Touch. A future
--- session write path MUST keep this invariant -- binding a raw time.Time stores
--- modernc's driver layout
+-- column against the same layout. Both expires_at and last_active_at are
+-- stored canonical because CreateUserSession and TouchUserSession bind
+-- SQLiteTime values for them. A future session write path MUST keep this
+-- invariant -- binding a raw time.Time stores modernc's driver layout
 -- ("... ...+00:00", space at byte 10) and silently breaks every raw-string
 -- liveness filter below; see TestTouchStoresExpiresAtCanonical.
 -- last_active_at also carries the keyset cursor (decodeCursorParams formats it

@@ -64,6 +64,15 @@ SELECT client_id FROM oauth_clients
 WHERE client_id = sqlc.arg(client_id)
   AND revoked_at IS NULL;
 
+-- name: GetOAuthClientPolicyForUpdate :one
+-- Reads the live registration's policy columns inside a write transaction so
+-- Update and SetElevationAllowed can compare before/after policy and emit
+-- durable revocation_events atomically. SQLite holds the write lock from
+-- BEGIN IMMEDIATE.
+SELECT scopes, elevation_allowed FROM oauth_clients
+WHERE client_id = sqlc.arg(client_id)
+  AND revoked_at IS NULL;
+
 -- name: GetOAuthClientIcon :one
 -- The icon bytes, their media type, and the three facts that gate serving
 -- them, for the /oauth/apps/<id>/icon asset
@@ -190,25 +199,37 @@ WHERE client_id = sqlc.arg(client_id)
       OR owner_user_id = sqlc.arg(caller_user_id)
   );
 
--- name: RevokeAPITokensForOAuthClient :execresult
+-- name: RevokeAPITokensForOAuthClient :many
 -- The cascade of an APP RETIREMENT: every credential the app holds, across
 -- every user. The per-user cascade of a disconnect lives in its own statement
 -- (RevokeUserAPITokensForOAuthClient) rather than in an EMPTY-string sentinel
 -- here, so a caller that forgets the user cannot widen one account's
--- disconnect into everybody's.
+-- disconnect into everybody's. Returns the revoked rows so the store adapter
+-- emits one durable revocation_events row per revoked credential atomically.
 UPDATE api_tokens
-SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+SET revoked_at = sqlc.arg(now)
 WHERE client_id = sqlc.arg(client_id)
-  AND revoked_at IS NULL;
+  AND revoked_at IS NULL
+RETURNING id, user_id;
 
--- name: RevokeUserAPITokensForOAuthClient :execresult
+-- name: RevokeUserAPITokensForOAuthClient :many
 -- The cascade of a DISCONNECT: this one account's credentials for the app.
 -- The user bind is NOT optional here, which is the point of the split -- see
--- RevokeAPITokensForOAuthClient.
+-- RevokeAPITokensForOAuthClient. Returns the revoked rows so the store adapter
+-- emits one durable revocation_events row per revoked credential atomically.
 UPDATE api_tokens
-SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+SET revoked_at = sqlc.arg(now)
 WHERE client_id = sqlc.arg(client_id)
   AND user_id = sqlc.arg(user_id)
+  AND revoked_at IS NULL
+RETURNING id, user_id;
+
+-- name: ListLiveAPITokenOwnersForOAuthClient :many
+-- Plaintext id and user_id of every live credential for an app, without
+-- reading granted_scopes ciphertext. Used by SetElevationAllowed so one
+-- token's undecryptable scope ciphertext cannot block disabling elevation.
+SELECT id, user_id FROM api_tokens
+WHERE client_id = sqlc.arg(client_id)
   AND revoked_at IS NULL;
 
 -- name: ListAPITokenIDsForOAuthClient :many

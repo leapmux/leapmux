@@ -53,9 +53,9 @@ type pinFaultWorkspace struct {
 	faults *pinFaultStore
 }
 
-func (s pinFaultWorkspace) ExpirePinReservations(ctx context.Context, cutoff int64) error {
+func (s pinFaultWorkspace) ExpirePinReservations(ctx context.Context, cutoff int64) (int64, error) {
 	if s.faults.failExpiry.Load() {
-		return errors.New("expiry failed")
+		return 0, errors.New("expiry failed")
 	}
 	return s.WorkspaceStore.ExpirePinReservations(ctx, cutoff)
 }

@@ -305,8 +305,16 @@ func TestRetentionAndBootstrapScansAreSargable(t *testing.T) {
 		"GetFirstAdmin must ride the partial admin index; plan: %v", admin)
 
 	expiry := explainPlan(t, db, loadQuerySQL(t, "delegation_tokens.sql", "DeleteExpiredDelegationTokensBefore"))
-	assert.Contains(t, expiry[0], "INDEX idx_delegation_tokens_expires_at", "plan: %v", expiry)
-	assert.Contains(t, expiry[0], "expires_at<", "plan: %v", expiry)
+	var expirySeeks bool
+	for _, d := range expiry {
+		assert.NotContains(t, d, "SCAN ",
+			"DeleteExpiredDelegationTokensBefore must not full-scan; plan: %v", expiry)
+		if strings.Contains(d, "INDEX idx_delegation_tokens_expires_at") && strings.Contains(d, "expires_at<") {
+			expirySeeks = true
+		}
+	}
+	assert.True(t, expirySeeks,
+		"DeleteExpiredDelegationTokensBefore must seek idx_delegation_tokens_expires_at with an upper limit; plan: %v", expiry)
 
 	compact := explainPlan(t, db, loadQuerySQL(t, "revocation_events.sql", "DeleteCompactablePublishedRevocationEvents"))
 	var compactSeeks bool
@@ -348,29 +356,22 @@ func TestRetentionAndBootstrapScansAreSargable(t *testing.T) {
 // assertion.
 func TestRevokedTokenSweepsAreSargable(t *testing.T) {
 	_, db := newSessionTestStore(t)
-	for _, tc := range []struct{ table, index string }{
-		{"api_tokens", "idx_api_tokens_revoked_at"},
-		{"delegation_tokens", "idx_delegation_tokens_revoked_at"},
+	for _, tc := range []struct{ file, query, table, index string }{
+		{"api_tokens.sql", "DeleteRevokedAPITokensBefore", "api_tokens", "idx_api_tokens_revoked_at"},
+		{"delegation_tokens.sql", "DeleteRevokedDelegationTokensBefore", "delegation_tokens", "idx_delegation_tokens_revoked_at"},
 	} {
-		rows, err := db.QueryContext(context.Background(),
-			`EXPLAIN QUERY PLAN DELETE FROM `+tc.table+` WHERE revoked_at IS NOT NULL AND revoked_at < ?`,
-			"2026-01-01T00:00:00.000Z")
-		require.NoError(t, err)
-		var details []string
-		for rows.Next() {
-			var id, parent, notUsed int
-			var detail string
-			require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
-			details = append(details, detail)
+		details := explainPlan(t, db, loadQuerySQL(t, tc.file, tc.query))
+		var seeks bool
+		for _, d := range details {
+			assert.NotContains(t, d, "SCAN ",
+				"%s sweep must not full-scan; plan: %v", tc.table, details)
+			if strings.Contains(d, "INDEX "+tc.index) && strings.Contains(d, "revoked_at<") {
+				seeks = true
+			}
 		}
-		require.NoError(t, rows.Close())
-		require.NoError(t, rows.Err())
-		require.Len(t, details, 1, "%s sweep plan: %v", tc.table, details)
 		// "USING INDEX" or "USING COVERING INDEX", depending on planner choice.
-		assert.Contains(t, details[0], "INDEX "+tc.index,
-			"%s sweep must seek its partial revoked_at index", tc.table)
-		assert.Contains(t, details[0], "revoked_at<",
-			"%s sweep must carry the UPPER limit into the index seek (the datetime() wrap loses it and scans every revoked row)", tc.table)
+		assert.True(t, seeks,
+			"%s sweep must seek %s with an upper limit (revoked_at<); plan: %v", tc.table, tc.index, details)
 	}
 }
 

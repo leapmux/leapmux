@@ -947,6 +947,195 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		assert.Equal(t, int64(42), row.AuthGeneration)
 		assert.Equal(t, minted, row.Minted, "the minted reference must read back on the consumed code")
 	})
+
+	t.Run("RevokeTokens, RevokeUserTokens, Update, and SetElevationAllowed emit durable revocation events", func(t *testing.T) {
+		st := s.NewStore(t)
+		alice := SeedUser(t, st, "oauth-ev-alice")
+		bob := SeedUser(t, st, "oauth-ev-bob")
+		aliceID := userid.MustNew(alice.ID)
+		bobID := userid.MustNew(bob.ID)
+
+		clientID := id.Generate()
+		_, err := st.OAuthClients().Create(ctx, store.CreateOAuthClientParams{
+			ClientID:           clientID,
+			ClientName:         "events-app",
+			RedirectURIs:       "https://app.example.com/callback",
+			Scopes:             "workspace:read workspace:write",
+			GrantTypes:         "authorization_code refresh_token",
+			ElevationAllowed:   true,
+			RegistrationSource: store.OAuthClientSourceAdmin,
+		})
+		require.NoError(t, err)
+
+		var cursorSeq int64
+		nextEvents := func() []store.RevocationEvent {
+			_, err := st.RevocationEvents().PublishPending(ctx, 100)
+			require.NoError(t, err)
+			rows, err := st.RevocationEvents().ListPublishedAfter(ctx, cursorSeq, 100)
+			require.NoError(t, err)
+			out := make([]store.RevocationEvent, len(rows))
+			for i, r := range rows {
+				out[i] = r.Event
+				cursorSeq = r.Seq
+			}
+			return out
+		}
+
+		tokAliceRO := id.Generate()
+		tokAliceRW := id.Generate()
+		tokBobRW := id.Generate()
+		tokRevoked := id.Generate()
+		for _, tc := range []struct {
+			id, scopes string
+			user       userid.UserID
+		}{
+			{tokAliceRO, "workspace:read", aliceID},
+			{tokAliceRW, "workspace:read workspace:write", aliceID},
+			{tokBobRW, "workspace:read workspace:write", bobID},
+			{tokRevoked, "workspace:read workspace:write", bobID},
+		} {
+			require.NoError(t, st.APITokens().Create(ctx, store.CreateAPITokenParams{
+				Issuance:         store.APITokenIssuanceAuthorizationCode,
+				ID:               tc.id,
+				UserID:           tc.user,
+				ClientID:         clientID,
+				InstallationName: tc.id,
+				GrantedScopes:    tc.scopes,
+				SecretHash:       FixtureSecretHash(tc.id),
+			}))
+		}
+		_, err = st.APITokens().Revoke(ctx, tokRevoked)
+		require.NoError(t, err)
+		_ = nextEvents() // drain single-token revoke baseline
+
+		// 1. Name-only Update emits zero events.
+		n, err := st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+			ClientID:      clientID,
+			ClientName:    "events-app-renamed",
+			RedirectURIs:  "https://app.example.com/callback",
+			Scopes:        "workspace:read workspace:write",
+			GrantTypes:    "authorization_code refresh_token",
+			CallerUserID:  aliceID,
+			CallerIsAdmin: true,
+		})
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+		assert.Empty(t, nextEvents())
+
+		// 2. Narrowing scope ceiling emits APIToken only for tokens that lost workspace:write.
+		n, err = st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+			ClientID:      clientID,
+			ClientName:    "events-app-renamed",
+			RedirectURIs:  "https://app.example.com/callback",
+			Scopes:        "workspace:read",
+			GrantTypes:    "authorization_code refresh_token",
+			CallerUserID:  aliceID,
+			CallerIsAdmin: true,
+		})
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+		ev := nextEvents()
+		require.Len(t, ev, 2)
+		subjects := map[string]leapmuxv1.RevocationEventKind{}
+		for _, e := range ev {
+			subjects[e.SubjectID] = e.Kind
+		}
+		assert.Equal(t, map[string]leapmuxv1.RevocationEventKind{
+			tokAliceRW: store.RevocationEventKindAPIToken,
+			tokBobRW:   store.RevocationEventKindAPIToken,
+		}, subjects)
+
+		// 3. Widening scope ceiling emits APITokenPolicy only for tokens whose effective grant widened.
+		n, err = st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+			ClientID:      clientID,
+			ClientName:    "events-app-renamed",
+			RedirectURIs:  "https://app.example.com/callback",
+			Scopes:        "workspace:read workspace:write",
+			GrantTypes:    "authorization_code refresh_token",
+			CallerUserID:  aliceID,
+			CallerIsAdmin: true,
+		})
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+		ev = nextEvents()
+		require.Len(t, ev, 2)
+		subjects = map[string]leapmuxv1.RevocationEventKind{}
+		for _, e := range ev {
+			subjects[e.SubjectID] = e.Kind
+		}
+		assert.Equal(t, map[string]leapmuxv1.RevocationEventKind{
+			tokAliceRW: store.RevocationEventKindAPITokenPolicy,
+			tokBobRW:   store.RevocationEventKindAPITokenPolicy,
+		}, subjects)
+
+		// 4. SetElevationAllowed no-op toggle (true -> true) emits zero events.
+		n, err = st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+			ClientID:         clientID,
+			ElevationAllowed: true,
+			CallerUserID:     aliceID,
+			CallerIsAdmin:    true,
+		})
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+		assert.Empty(t, nextEvents())
+
+		// 5. SetElevationAllowed flip (true -> false) emits APITokenPolicy for all 3 live tokens.
+		n, err = st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+			ClientID:         clientID,
+			ElevationAllowed: false,
+			CallerUserID:     aliceID,
+			CallerIsAdmin:    true,
+		})
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+		ev = nextEvents()
+		require.Len(t, ev, 3)
+		subjects = map[string]leapmuxv1.RevocationEventKind{}
+		for _, e := range ev {
+			subjects[e.SubjectID] = e.Kind
+		}
+		assert.Equal(t, map[string]leapmuxv1.RevocationEventKind{
+			tokAliceRO: store.RevocationEventKindAPITokenPolicy,
+			tokAliceRW: store.RevocationEventKindAPITokenPolicy,
+			tokBobRW:   store.RevocationEventKindAPITokenPolicy,
+		}, subjects)
+
+		// 6. RevokeUserTokens refuses zero userid and emits nothing.
+		_, err = st.OAuthClients().RevokeUserTokens(ctx, clientID, userid.UserID{})
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
+		assert.Empty(t, nextEvents())
+
+		// 7. RevokeUserTokens revokes only Alice's 2 live tokens and emits 2 APIToken events.
+		n, err = st.OAuthClients().RevokeUserTokens(ctx, clientID, aliceID)
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, n)
+		ev = nextEvents()
+		require.Len(t, ev, 2)
+		subjects = map[string]leapmuxv1.RevocationEventKind{}
+		for _, e := range ev {
+			subjects[e.SubjectID] = e.Kind
+			assert.Equal(t, alice.ID, e.UserID)
+		}
+		assert.Equal(t, map[string]leapmuxv1.RevocationEventKind{
+			tokAliceRO: store.RevocationEventKindAPIToken,
+			tokAliceRW: store.RevocationEventKindAPIToken,
+		}, subjects)
+
+		// 8. RevokeTokens revokes remaining live token (Bob's) and emits 1 APIToken event; second call emits 0.
+		n, err = st.OAuthClients().RevokeTokens(ctx, clientID)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+		ev = nextEvents()
+		require.Len(t, ev, 1)
+		assert.Equal(t, store.RevocationEventKindAPIToken, ev[0].Kind)
+		assert.Equal(t, tokBobRW, ev[0].SubjectID)
+		assert.Equal(t, bob.ID, ev[0].UserID)
+
+		n, err = st.OAuthClients().RevokeTokens(ctx, clientID)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+		assert.Empty(t, nextEvents())
+	})
 }
 
 func seedOAuthFlow(t *testing.T, st store.Store, clientID string, owner userid.UserID) (authorizationCode string) {

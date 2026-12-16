@@ -46,6 +46,9 @@ type Store interface {
 	// Migrator returns the schema migration manager for this backend.
 	Migrator() Migrator
 
+	// Ping verifies connectivity to the underlying database.
+	Ping(ctx context.Context) error
+
 	// RunInTransaction executes fn within a transaction. The provided
 	// Store is bound to the transaction.
 	//
@@ -134,6 +137,12 @@ type UserStore interface {
 	// administrator mutex was not acquired first. Ordinary users never require it.
 	LockForRemoval(ctx context.Context, id string) (isAdmin bool, err error)
 
+	// LockInitialSetup acquires an exclusive row lock on the singleton
+	// initial_setup_lock table inside a transaction so concurrent /setup
+	// requests across Hub replicas serialize even while the users table is
+	// empty. Returns ErrLockingReadOutsideTransaction outside a transaction.
+	LockInitialSetup(ctx context.Context) error
+
 	HasAny(ctx context.Context) (bool, error)
 	Count(ctx context.Context) (int64, error)
 	ListAll(ctx context.Context, p ListAllUsersParams) (Page[UserListItem], error)
@@ -168,6 +177,10 @@ type UserStore interface {
 	// force-expired or reminted token cannot consume a ceremony minted
 	// under a previous token.
 	GetByLiveRecoveryToken(ctx context.Context, tokenHash string, now time.Time) (*User, error)
+	// CompleteRecovery spends a live recovery token, bumps auth_generation, and
+	// atomically emits a RevocationEventKindUserTokens event carrying the
+	// committed AuthGeneration so peer Hubs evict cached credentials and close
+	// active channels for the account.
 	CompleteRecovery(ctx context.Context, p CompleteRecoveryParams) (*RecoveryRevocation, error)
 	// Delete soft-deletes the user.
 	Delete(ctx context.Context, id string) error
@@ -359,7 +372,7 @@ type WorkspaceStore interface {
 	// ConsumePin removes the reservation only when its expiration exceeds p.ExpiresMS.
 	ConsumePin(ctx context.Context, p PinReservation) (bool, error)
 	LivePinReservations(ctx context.Context, owner userid.UserID, workerID string, pinIDs []string, cutoffMS int64) ([]string, error)
-	ExpirePinReservations(ctx context.Context, cutoffMS int64) error
+	ExpirePinReservations(ctx context.Context, cutoffMS int64) (int64, error)
 	GetByID(ctx context.Context, id string) (*Workspace, error)
 	GetByIDIncludeDeleted(ctx context.Context, id string) (*Workspace, error)
 	// LockForArtifactViewer requires a transaction and includes deleted rows.
@@ -620,6 +633,12 @@ const (
 	// UserInfo without logging the user out. It carries
 	// SubjectID=UserID=the user id and generation 0 (not generation-bearing).
 	RevocationEventKindUserInfo = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_USER_INFO
+	// RevocationEventKindAPITokenPolicy is a cache-only invalidation signal for
+	// one API token after an OAuth app policy change (elevation_allowed toggled
+	// or effective scope ceiling widened). Consumers drop cached UserInfo for
+	// SubjectID (the token ID) without canceling leases or closing channels.
+	// Carries SubjectID=token ID, UserID=token owner, UserAuthGeneration=0.
+	RevocationEventKindAPITokenPolicy = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_POLICY
 )
 
 // RevocationEvent is a durable credential lifecycle fact before publication.
@@ -781,11 +800,16 @@ type OAuthClientStore interface {
 	// one statement for both questions, so the two listings cannot drift in
 	// what they select or how they order.
 	List(ctx context.Context, p ListOAuthClientsParams) (Page[OAuthClient], error)
+	// Update edits an app registration. When the scope ceiling changes, it
+	// atomically emits RevocationEventKindAPIToken for live tokens whose
+	// effective grant narrowed and RevocationEventKindAPITokenPolicy for live
+	// tokens whose effective grant widened.
 	Update(ctx context.Context, p UpdateOAuthClientParams) (int64, error)
 	// SetElevationAllowed toggles the one field the app list changes inline,
 	// and the ONE field a built-in registration may still change: an operator
 	// who does not want `leapmux control admin ...` to elevate must be able to
-	// say so.
+	// say so. When the value actually flips, it atomically emits
+	// RevocationEventKindAPITokenPolicy for every live token of the app.
 	SetElevationAllowed(ctx context.Context, p SetOAuthClientElevationAllowedParams) (int64, error)
 	SetIcon(ctx context.Context, p SetOAuthClientIconParams) (int64, error)
 	SetVerified(ctx context.Context, p SetOAuthClientVerifiedParams) (int64, error)
@@ -811,14 +835,16 @@ type OAuthClientStore interface {
 	// transaction commits.
 	ListTokenRefs(ctx context.Context, clientID string) ([]APITokenRef, error)
 	// RevokeTokens is the cascade of an APP REVOCATION: every user's
-	// credentials for the app.
+	// credentials for the app. Atomically emits RevocationEventKindAPIToken
+	// for each revoked credential.
 	RevokeTokens(ctx context.Context, clientID string) (int64, error)
 	// ListUserTokenRefs is ListTokenRefs for a DISCONNECT: this one account's
 	// credentials. The user argument is a typed id rather than an optional
 	// column value, so a caller cannot widen one account's disconnect to
 	// everybody by forgetting a field.
 	ListUserTokenRefs(ctx context.Context, clientID string, user userid.UserID) ([]APITokenRef, error)
-	// RevokeUserTokens is the per-user cascade a DISCONNECT runs.
+	// RevokeUserTokens is the per-user cascade a DISCONNECT runs. Atomically
+	// emits RevocationEventKindAPIToken for each revoked credential.
 	RevokeUserTokens(ctx context.Context, clientID string, user userid.UserID) (int64, error)
 	// CountLiveTokens reports how many LIVE credentials the app holds across
 	// every user. It answers "what can this app still do", which is what the
@@ -991,12 +1017,12 @@ type CleanupStore interface {
 	DeleteRevokedAPITokensBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	DeleteRevokedDelegationTokensBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	DeleteExpiredDelegationTokensBefore(ctx context.Context, now time.Time) (int64, error)
-	// DeleteExpiredAltchaSalts purges consumed ALTCHA salts whose
-	// challenge window passed; the salt can no longer verify after
-	// expiry, so the row only caps table growth until this sweep drops
-	// it. External captcha providers enforce single use at their
-	// siteverify endpoint and contribute no rows.
-	DeleteExpiredAltchaSalts(ctx context.Context) (int64, error)
+	// DeleteExpiredAltchaSalts purges consumed ALTCHA salts whose challenge
+	// window passed before now; the salt can no longer verify after expiry, so
+	// the row only caps table growth until this sweep drops it. External
+	// captcha providers enforce single use at their siteverify endpoint and
+	// contribute no rows.
+	DeleteExpiredAltchaSalts(ctx context.Context, now time.Time) (int64, error)
 	// CompactPublishedRevocationEvents removes an expired Hub runtime lease,
 	// then deletes retained events only through the live Hub cursor.
 	CompactPublishedRevocationEvents(ctx context.Context, p CompactRevocationEventsParams) (int64, error)

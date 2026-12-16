@@ -570,6 +570,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	}
 
 	shutdownCh := make(chan struct{})
+	ready := make(chan struct{})
 	leaseHeld := make(chan struct{})
 	webSockets := &drain.Gate{}
 
@@ -1081,6 +1082,10 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// hub versions without needing an authenticated session.
 	mux.HandleFunc("/version", versionHandler)
 
+	// Unauthenticated Kubernetes-style liveness and readiness probes.
+	mux.HandleFunc("/livez", livezHandler)
+	mux.HandleFunc("/readyz", readyzHandler(ready, shutdownCh, st))
+
 	// Frontend handler.
 	frontendHandler, csp, frontendErr := resolveFrontend(so.frontendHandler, cfg.DevFrontend)
 	if frontendErr != nil {
@@ -1285,7 +1290,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		workerEffects:     workerEffects,
 		directory:         directory,
 		shutdownDeadline:  shutdownDeadline,
-		ready:             make(chan struct{}),
+		ready:             ready,
 	}
 	// The lease is the Server's now; a failure below this point goes
 	// through Serve's teardown, not the construction close.

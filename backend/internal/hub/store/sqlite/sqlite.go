@@ -156,6 +156,10 @@ func (s *sqliteStore) Migrator() store.Migrator {
 	return store.MigratorWithBuiltIns(s.conn.shared.migrator, s)
 }
 
+func (s *sqliteStore) Ping(ctx context.Context) error {
+	return s.conn.queryError(s.conn.shared.db.PingContext(ctx))
+}
+
 func (s *sqliteStore) RunInTransaction(ctx context.Context, fn func(tx store.Store) error) error {
 	if s.conn.inTx() {
 		return fn(s)

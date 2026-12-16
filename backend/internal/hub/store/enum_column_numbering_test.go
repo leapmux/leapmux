@@ -91,9 +91,9 @@ func enumRangeColumns(t *testing.T) []enumRangeColumn {
 	return []enumRangeColumn{
 		{
 			column:       "revocation_events.kind",
-			lastOrdinal:  int32(leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_USER_INFO),
+			lastOrdinal:  int32(leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_POLICY),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.RevocationEventKind_name),
-			checks:       []string{"CHECK (kind BETWEEN 1 AND 7)"},
+			checks:       []string{"CHECK (kind BETWEEN 1 AND 8)"},
 		},
 		{
 			column:       "oauth_clients.registration_source",

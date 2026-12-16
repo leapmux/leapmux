@@ -704,3 +704,52 @@ func TestFlagsLoadRefusesUnregisteredFlagSet(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Register")
 }
+
+func TestEncryptionKeyPathFlagAndPrecedence(t *testing.T) {
+	testutil.ClearXDGBaseDirectories(t)
+	unsetAmbientEnvPrefix(t, "LEAPMUX_HUB_")
+
+	tmpDir := t.TempDir()
+	dataDir := filepath.Join(tmpDir, "data")
+	yamlKey := filepath.Join(tmpDir, "yaml.key")
+	envKey := filepath.Join(tmpDir, "env.key")
+	cliKey := filepath.Join(tmpDir, "cli.key")
+	configPath := filepath.Join(tmpDir, "hub.yaml")
+	yamlContent := "data_dir: '" + dataDir + "'\nencryption_key_path: '" + yamlKey + "'\n"
+	require.NoError(t, os.WriteFile(configPath, []byte(yamlContent), 0o600))
+
+	t.Run("flag appears in default hub help", func(t *testing.T) {
+		help := flagsHelp(t, LoadOptions{})
+		assert.Contains(t, help, "--encryption-key-path")
+	})
+
+	t.Run("defaults to encryption.key inside data dir", func(t *testing.T) {
+		cfg, err := Load([]string{"--config", filepath.Join(tmpDir, "missing.yaml"), "--data-dir", dataDir})
+		require.NoError(t, err)
+		assert.Empty(t, cfg.EncryptionKeyPath)
+		assert.Equal(t, filepath.Join(dataDir, "encryption.key"), cfg.EncryptionKeyFilePath())
+	})
+
+	t.Run("config file sets encryption key path", func(t *testing.T) {
+		cfg, err := Load([]string{"--config", configPath})
+		require.NoError(t, err)
+		assert.Equal(t, yamlKey, cfg.EncryptionKeyPath)
+		assert.Equal(t, yamlKey, cfg.EncryptionKeyFilePath())
+	})
+
+	t.Run("env var overrides config file", func(t *testing.T) {
+		t.Setenv("LEAPMUX_HUB_ENCRYPTION_KEY_PATH", envKey)
+		cfg, err := Load([]string{"--config", configPath})
+		require.NoError(t, err)
+		assert.Equal(t, envKey, cfg.EncryptionKeyPath)
+		assert.Equal(t, envKey, cfg.EncryptionKeyFilePath())
+	})
+
+	t.Run("CLI flag overrides env var and config file", func(t *testing.T) {
+		t.Setenv("LEAPMUX_HUB_ENCRYPTION_KEY_PATH", envKey)
+		cfg, err := Load([]string{"--config", configPath, "--encryption-key-path", cliKey})
+		require.NoError(t, err)
+		assert.Equal(t, cliKey, cfg.EncryptionKeyPath)
+		assert.Equal(t, cliKey, cfg.EncryptionKeyFilePath())
+	})
+}

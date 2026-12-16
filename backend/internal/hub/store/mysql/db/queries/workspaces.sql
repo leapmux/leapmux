@@ -29,8 +29,8 @@ WHERE owner_user_id = ? AND worker_id = ? AND pin_id = ? AND expires_ms > ?;
 SELECT pin_id FROM checkout_pin_reservations
 WHERE owner_user_id = ? AND worker_id = ? AND expires_ms > ? AND pin_id IN (sqlc.slice('pin_ids'));
 
--- name: ExpirePinReservations :exec
-DELETE FROM checkout_pin_reservations WHERE expires_ms <= ?;
+-- name: ExpirePinReservations :execresult
+DELETE FROM checkout_pin_reservations WHERE expires_ms <= ? LIMIT 1000;
 
 -- name: GetWorkspaceByID :one
 SELECT * FROM workspaces WHERE id = ? AND deleted_at IS NULL;
@@ -70,10 +70,10 @@ UPDATE workspaces SET title = ? WHERE id = ? AND owner_user_id = ?;
 -- instead of reporting success for a workspace the winner already deleted
 -- (and queueing a second lifecycle-outbox row / channel-close pass). Matches
 -- SoftDeleteAllWorkspacesByUser's guard.
-UPDATE workspaces SET deleted_at = NOW(3) WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL;
+UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
 
 -- name: SoftDeleteAllWorkspacesByUser :exec
-UPDATE workspaces SET deleted_at = NOW(3) WHERE owner_user_id = ? AND deleted_at IS NULL;
+UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
 
 -- name: HardDeleteWorkspacesBefore :execresult
 DELETE FROM workspaces WHERE id IN (SELECT w.id FROM (SELECT workspaces.id FROM workspaces WHERE workspaces.deleted_at IS NOT NULL AND workspaces.deleted_at < ? LIMIT 1000) w);

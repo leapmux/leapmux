@@ -202,7 +202,10 @@ func (s *delegationTokenStore) Renew(ctx context.Context, p store.RenewDelegatio
 
 func (s *delegationTokenStore) Revoke(ctx context.Context, id string) (int64, error) {
 	return store.RunCredentialMutation(ctx, s.conn.withTransaction, func(ctx context.Context, conn *pgConn) (*store.CredentialEvent, error) {
-		row, err := conn.q.RevokeDelegationToken(ctx, id)
+		row, err := conn.q.RevokeDelegationToken(ctx, gendb.RevokeDelegationTokenParams{
+			Now: pgtime.NullOf(time.Now().UTC()),
+			ID:  id,
+		})
 		return revokedCredentialEvent(row.ID, row.UserID, store.RevocationEventKindDelegationToken, err)
 	}, emitCredentialEvent)
 }
@@ -210,11 +213,14 @@ func (s *delegationTokenStore) Revoke(ctx context.Context, id string) (int64, er
 func (s *delegationTokenStore) RevokeByUser(ctx context.Context, userID userid.UserID) (int64, error) {
 	owner, ok := userid.OwnerFilter(userID)
 	if !ok {
-		// An unminted caller names no user, so a bulk mutation must refuse
+		// An unminted caller specifies no user, so a bulk mutation must refuse
 		// rather than address every blank-owner row -- or report success
 		// having changed nothing. See userid.OwnerFilter.
 		return 0, store.ErrInvalidArgument
 	}
-	n, err := s.conn.q.RevokeDelegationTokensByUserFast(ctx, owner)
+	n, err := s.conn.q.RevokeDelegationTokensByUserFast(ctx, gendb.RevokeDelegationTokensByUserFastParams{
+		Now:    pgtime.NullOf(time.Now().UTC()),
+		UserID: owner,
+	})
 	return n, mapErr(err)
 }

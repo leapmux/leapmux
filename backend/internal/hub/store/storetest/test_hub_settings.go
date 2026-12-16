@@ -173,7 +173,7 @@ func (s *Suite) testHubSettings(t *testing.T) {
 		past := time.Now().Add(-time.Minute)
 		_, err = st.AltchaSalts().ConsumeAltchaSalt(ctx, store.ConsumeAltchaSaltParams{Salt: "salt-old", ExpiresAt: past})
 		require.NoError(t, err)
-		purged, err := st.Cleanup().DeleteExpiredAltchaSalts(ctx)
+		purged, err := st.Cleanup().DeleteExpiredAltchaSalts(ctx, time.Now().UTC())
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, purged, "only the expired salt row is dropped")
 

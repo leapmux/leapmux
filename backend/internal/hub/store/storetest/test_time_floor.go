@@ -121,30 +121,36 @@ func (s *Suite) testTimeFloor(t *testing.T) {
 
 		sessionID := id.Generate()
 		expiresAt := floorProbe(base, 0)
+		createdLastActive := floorProbe(base.Add(-2*time.Minute), 0)
 		require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-			ID:        sessionID,
-			UserID:    userid.MustNew(user.ID),
-			ExpiresAt: expiresAt,
+			ID:           sessionID,
+			UserID:       userid.MustNew(user.ID),
+			ExpiresAt:    expiresAt,
+			LastActiveAt: createdLastActive,
 		}))
 		sess, err := st.Sessions().GetByID(ctx, sessionID, time.Now().UTC())
 		require.NoError(t, err)
 		assertStoredInstant(t, "expires_at", expiresAt, sess.ExpiresAt)
+		assertStoredInstant(t, "last_active_at", createdLastActive, sess.LastActiveAt)
 
-		// Touch stamps last_active_at DB-side (NOW); the LastActiveAt param is
-		// only the throttle threshold in the WHERE, so expires_at is the one
-		// caller-bound instant that round-trips. A future threshold guarantees
-		// the conditional update matches the just-created row.
+		// Touch writes both expires_at and last_active_at from caller-bound
+		// hub-clock instants; LastActiveAt in TouchSessionParams is the
+		// throttle threshold in the WHERE. A threshold after createdLastActive
+		// and a touchedNow before expiresAt guarantee the conditional update
+		// matches the just-created row.
 		touchedExpiresAt := floorProbe(base, 2)
+		touchedNow := floorProbe(base.Add(-time.Minute), 0)
 		n, err := st.Sessions().Touch(ctx, store.TouchSessionParams{
 			ID:           sessionID,
 			ExpiresAt:    touchedExpiresAt,
 			LastActiveAt: floorProbe(base, 1),
-		}, time.Now().UTC())
+		}, touchedNow)
 		require.NoError(t, err)
 		require.EqualValues(t, 1, n)
-		sess, err = st.Sessions().GetByID(ctx, sessionID, time.Now().UTC())
+		sess, err = st.Sessions().GetByID(ctx, sessionID, touchedNow)
 		require.NoError(t, err)
 		assertStoredInstant(t, "touched expires_at", touchedExpiresAt, sess.ExpiresAt)
+		assertStoredInstant(t, "touched last_active_at", touchedNow, sess.LastActiveAt)
 	})
 
 	t.Run("registration key create and extend floor bound expiry", func(t *testing.T) {

@@ -57,6 +57,15 @@ WHERE client_id = sqlc.arg(client_id)
   AND revoked_at IS NULL
 FOR UPDATE;
 
+-- name: GetOAuthClientPolicyForUpdate :one
+-- Locks and reads the live registration's policy columns so Update and
+-- SetElevationAllowed serialize against concurrent token mints/elevations and
+-- emit durable revocation_events atomically.
+SELECT scopes, elevation_allowed FROM oauth_clients
+WHERE client_id = sqlc.arg(client_id)
+  AND revoked_at IS NULL
+FOR UPDATE;
+
 -- name: GetOAuthClientIcon :one
 -- The icon bytes, their media type, and the three facts that gate serving
 -- them, for the /oauth/apps/<id>/icon asset
@@ -183,25 +192,38 @@ WHERE client_id = sqlc.arg(client_id)
       OR owner_user_id = sqlc.arg(caller_user_id)
   );
 
--- name: RevokeAPITokensForOAuthClient :execresult
--- The cascade of an APP RETIREMENT: every credential the app holds, across
--- every user. The per-user cascade of a disconnect lives in its own statement
--- (RevokeUserAPITokensForOAuthClient) rather than in an EMPTY-string sentinel
--- here, so a caller that forgets the user cannot widen one account's
--- disconnect into everybody's.
-UPDATE api_tokens
-SET revoked_at = CURRENT_TIMESTAMP(3)
+-- name: LockLiveAPITokensForOAuthClient :many
+-- MySQL has no RETURNING, so app retirement locks the live token rows first
+-- and updates those exact IDs via RevokeAPITokensByIDs. That guarantees the
+-- revoked rows and the emitted revocation_events always match 1-to-1.
+SELECT id, user_id FROM api_tokens
 WHERE client_id = sqlc.arg(client_id)
-  AND revoked_at IS NULL;
+  AND revoked_at IS NULL
+FOR UPDATE;
 
--- name: RevokeUserAPITokensForOAuthClient :execresult
--- The cascade of a DISCONNECT: this one account's credentials for the app.
--- The user bind is NOT optional here, which is the point of the split -- see
--- RevokeAPITokensForOAuthClient.
-UPDATE api_tokens
-SET revoked_at = CURRENT_TIMESTAMP(3)
+-- name: LockLiveUserAPITokensForOAuthClient :many
+-- Per-user twin of LockLiveAPITokensForOAuthClient for app disconnect. The
+-- user bind is required here so a caller that omits the user cannot widen one
+-- account's disconnect into every account's credentials.
+SELECT id, user_id FROM api_tokens
 WHERE client_id = sqlc.arg(client_id)
   AND user_id = sqlc.arg(user_id)
+  AND revoked_at IS NULL
+FOR UPDATE;
+
+-- name: RevokeAPITokensByIDs :execresult
+-- Updates the locked API token rows in fixed-size chunks after LockLive*.
+UPDATE api_tokens
+SET revoked_at = sqlc.arg(now)
+WHERE id IN (sqlc.slice(ids))
+  AND revoked_at IS NULL;
+
+-- name: ListLiveAPITokenOwnersForOAuthClient :many
+-- Plaintext id and user_id of every live credential for an app, without
+-- reading granted_scopes ciphertext. Used by SetElevationAllowed so one
+-- token's undecryptable scope ciphertext cannot block disabling elevation.
+SELECT id, user_id FROM api_tokens
+WHERE client_id = sqlc.arg(client_id)
   AND revoked_at IS NULL;
 
 -- name: ListAPITokenIDsForOAuthClient :many

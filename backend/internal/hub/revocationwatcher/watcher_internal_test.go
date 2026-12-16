@@ -850,3 +850,33 @@ func TestLeaseReleaseContextSurvivesDeadlineElapsingMidCheck(t *testing.T) {
 	assert.Greater(t, remaining, leaseReleaseTimeout/2,
 		"an elapsed caller deadline is excluded from the cap; the release gets the full budget")
 }
+
+type policyTestCloser struct {
+	bearers []auth.BearerRef
+}
+
+func (*policyTestCloser) CloseChannelsBySession(string) int               { return 0 }
+func (*policyTestCloser) CloseChannelsByUserRevocation(string, int64) int { return 0 }
+func (*policyTestCloser) RestampSessionGeneration(string, int64)          {}
+func (c *policyTestCloser) CloseChannelsByBearer(ref auth.BearerRef) int {
+	c.bearers = append(c.bearers, ref)
+	return 1
+}
+
+func TestApplyEventAPITokenPolicyDropsCacheWithoutClosingChannels(t *testing.T) {
+	t.Parallel()
+	closer := &policyTestCloser{}
+	w := &Watcher{
+		lifecycle: auth.NewCredentialLifecycleEffects(nil, closer, nil),
+	}
+	w.applyEvent(store.PublishedRevocationEvent{
+		Seq: 1,
+		Event: store.RevocationEvent{
+			ID:        "evt-policy",
+			Kind:      store.RevocationEventKindAPITokenPolicy,
+			SubjectID: "tok-policy",
+			UserID:    "user-1",
+		},
+	})
+	assert.Empty(t, closer.bearers, "API token policy invalidation must not close open channels")
+}

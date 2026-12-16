@@ -33,6 +33,11 @@ FOR UPDATE;
 -- name: LockUserRow :exec
 UPDATE users SET auth_generation = auth_generation WHERE id = $1;
 
+-- Locks the singleton initial-setup row so concurrent /setup requests across
+-- Hub replicas serialize even while the users table is empty.
+-- name: LockInitialSetup :one
+SELECT id FROM initial_setup_lock WHERE id = 1 FOR UPDATE;
+
 -- name: GetUserByIDIncludeDeleted :one
 SELECT * FROM users WHERE id = $1;
 
@@ -126,7 +131,7 @@ WHERE id = $2
 RETURNING id;
 
 -- name: DeleteUser :exec
-UPDATE users SET deleted_at = NOW() WHERE id = $1;
+UPDATE users SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id);
 
 
 
@@ -204,8 +209,8 @@ WHERE id = sqlc.arg(id)
 -- request speed; a NULL (the zero instant the caller binds) leaves no
 -- blockade at all. Unconditional on purpose: it undoes a mint that the
 -- relay refused.
-UPDATE users SET pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = sqlc.narg(unblocked_at), pending_email_attempts = 0, updated_at = NOW()
-WHERE id = $1;
+UPDATE users SET pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = sqlc.narg(unblocked_at), pending_email_attempts = 0, updated_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id);
 
 -- name: ClearPendingEmail :exec
 UPDATE users SET pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_attempts = 0, updated_at = NOW()

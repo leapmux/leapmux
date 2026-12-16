@@ -3,10 +3,12 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/postgres/generated/db"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
+	"github.com/leapmux/leapmux/internal/util/sqltime/pgtime"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -129,8 +131,9 @@ func (s *workspaceStore) LivePinReservations(ctx context.Context, userID userid.
 	return ids, mapErr(err)
 }
 
-func (s *workspaceStore) ExpirePinReservations(ctx context.Context, cutoffMS int64) error {
-	return mapErr(s.conn.q.ExpirePinReservations(ctx, cutoffMS))
+func (s *workspaceStore) ExpirePinReservations(ctx context.Context, cutoffMS int64) (int64, error) {
+	n, err := s.conn.q.ExpirePinReservations(ctx, cutoffMS)
+	return n, mapErr(err)
 }
 
 func (s *workspaceStore) GetByID(ctx context.Context, id string) (*store.Workspace, error) {
@@ -229,6 +232,7 @@ func (s *workspaceStore) SoftDelete(ctx context.Context, p store.SoftDeleteWorks
 		return 0, nil
 	}
 	return rowsAffected(s.conn.q.SoftDeleteWorkspace(ctx, gendb.SoftDeleteWorkspaceParams{
+		Now:         pgtime.NullOf(time.Now().UTC()),
 		ID:          p.ID,
 		OwnerUserID: owner,
 	}))
@@ -237,12 +241,15 @@ func (s *workspaceStore) SoftDelete(ctx context.Context, p store.SoftDeleteWorks
 func (s *workspaceStore) SoftDeleteAllByUser(ctx context.Context, ownerUserID userid.UserID) error {
 	owner, ok := userid.OwnerFilter(ownerUserID)
 	if !ok {
-		// An unminted caller names no user, so a bulk mutation must refuse
+		// An unminted caller specifies no user, so a bulk mutation must refuse
 		// rather than address every blank-owner row -- or report success
 		// having changed nothing. See userid.OwnerFilter.
 		return store.ErrInvalidArgument
 	}
-	return mapErr(s.conn.q.SoftDeleteAllWorkspacesByUser(ctx, owner))
+	return mapErr(s.conn.q.SoftDeleteAllWorkspacesByUser(ctx, gendb.SoftDeleteAllWorkspacesByUserParams{
+		Now:         pgtime.NullOf(time.Now().UTC()),
+		OwnerUserID: owner,
+	}))
 }
 
 func (s *workspaceStore) LockForArtifactViewer(ctx context.Context, id string) (*store.Workspace, error) {

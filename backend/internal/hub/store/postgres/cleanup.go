@@ -43,27 +43,33 @@ func (s *cleanupStore) HardDeleteUsersBefore(ctx context.Context, cutoff time.Ti
 }
 
 func (s *cleanupStore) DeleteExpiredOAuthAuthorizationCodes(ctx context.Context, now time.Time) (int64, error) {
-	return s.conn.q.DeleteExpiredOAuthAuthorizationCodes(ctx, pgtime.New(now))
+	n, err := s.conn.q.DeleteExpiredOAuthAuthorizationCodes(ctx, pgtime.New(now))
+	return n, mapErr(err)
 }
 
 func (s *cleanupStore) DeleteExpiredAPITokensBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	return s.conn.q.DeleteExpiredAPITokensBefore(ctx, pgtime.NullOf(cutoff))
+	n, err := s.conn.q.DeleteExpiredAPITokensBefore(ctx, pgtime.NullOf(cutoff))
+	return n, mapErr(err)
 }
 
 func (s *cleanupStore) DeleteRevokedAPITokensBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	return s.conn.q.DeleteRevokedAPITokensBefore(ctx, pgtime.NullOf(cutoff))
+	n, err := s.conn.q.DeleteRevokedAPITokensBefore(ctx, pgtime.NullOf(cutoff))
+	return n, mapErr(err)
 }
 
 func (s *cleanupStore) DeleteRevokedDelegationTokensBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	return s.conn.q.DeleteRevokedDelegationTokensBefore(ctx, pgtime.NullOf(cutoff))
+	n, err := s.conn.q.DeleteRevokedDelegationTokensBefore(ctx, pgtime.NullOf(cutoff))
+	return n, mapErr(err)
 }
 
 func (s *cleanupStore) DeleteExpiredDelegationTokensBefore(ctx context.Context, now time.Time) (int64, error) {
-	return s.conn.q.DeleteExpiredDelegationTokensBefore(ctx, pgtime.New(now))
+	n, err := s.conn.q.DeleteExpiredDelegationTokensBefore(ctx, pgtime.New(now))
+	return n, mapErr(err)
 }
 
-func (s *cleanupStore) DeleteExpiredAltchaSalts(ctx context.Context) (int64, error) {
-	return s.conn.q.DeleteExpiredAltchaSalts(ctx, pgtime.New(time.Now().UTC()))
+func (s *cleanupStore) DeleteExpiredAltchaSalts(ctx context.Context, now time.Time) (int64, error) {
+	n, err := s.conn.q.DeleteExpiredAltchaSalts(ctx, pgtime.New(now))
+	return n, mapErr(err)
 }
 
 func (s *cleanupStore) CompactPublishedRevocationEvents(

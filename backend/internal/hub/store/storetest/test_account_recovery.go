@@ -222,7 +222,20 @@ func (s *Suite) testAccountRecoveryStore(t *testing.T) {
 			"a completed row carries no leftover recovery state to report or gate on")
 		assert.Zero(t, after.PendingRecoveryAttempts)
 
-		// A replayed completion matches no row.
+		// CompleteRecovery must emit exactly one user_tokens revocation event
+		// carrying the committed AuthGeneration.
+		published, err := st.RevocationEvents().PublishPending(ctx, 10)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, published)
+		events, err := st.RevocationEvents().ListPublishedAfter(ctx, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		assert.Equal(t, store.RevocationEventKindUserTokens, events[0].Event.Kind)
+		assert.Equal(t, user.ID, events[0].Event.SubjectID)
+		assert.Equal(t, user.ID, events[0].Event.UserID)
+		assert.Equal(t, revoked.AuthGeneration, events[0].Event.UserAuthGeneration)
+
+		// A replayed completion matches no row and emits no revocation event.
 		_, err = st.Users().CompleteRecovery(ctx, store.CompleteRecoveryParams{
 			ID:                    user.ID,
 			PasswordHash:          hashFor("replay"),
@@ -230,6 +243,9 @@ func (s *Suite) testAccountRecoveryStore(t *testing.T) {
 			PendingRecoveryToken:  token,
 		})
 		require.ErrorIs(t, err, store.ErrNotFound)
+		published, err = st.RevocationEvents().PublishPending(ctx, 10)
+		require.NoError(t, err)
+		assert.Zero(t, published)
 	})
 
 	t.Run("complete with passkey clears the password and clears the pending row", func(t *testing.T) {

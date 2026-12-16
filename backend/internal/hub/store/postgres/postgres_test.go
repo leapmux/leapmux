@@ -167,7 +167,7 @@ func TestPostgresBinaryCollationLive(t *testing.T) {
 		FROM information_schema.columns
 		WHERE table_schema = 'public'
 		  AND data_type = 'text'
-		  AND table_name <> 'goose_db_version'
+		  AND table_name NOT IN ('goose_db_version', 'goose_lock')
 		  AND (column_name = 'id' OR column_name LIKE '%\_id' OR column_name IN ('registered_by', 'created_by')
 		       OR (table_name, column_name) IN (
 		           ('workspace_sections', 'position'),
@@ -226,7 +226,7 @@ func TestPostgresTimestamptzColumnsLive(t *testing.T) {
 		SELECT table_name, column_name, data_type, COALESCE(datetime_precision, 0)
 		FROM information_schema.columns
 		WHERE table_schema = 'public'
-		  AND table_name <> 'goose_db_version'
+		  AND table_name NOT IN ('goose_db_version', 'goose_lock')
 		  AND (column_name LIKE '%\_at'
 		       OR data_type IN ('timestamp with time zone', 'timestamp without time zone'))
 		ORDER BY table_name, ordinal_position`)

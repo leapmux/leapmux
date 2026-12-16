@@ -183,8 +183,8 @@ WHERE id = sqlc.arg(id)
 
 -- name: RevokeAPIToken :one
 UPDATE api_tokens
-SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-WHERE id = ? AND revoked_at IS NULL
+SET revoked_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND revoked_at IS NULL
 RETURNING id, user_id;
 
 -- name: RevokeOwnedAPIToken :one
@@ -192,7 +192,7 @@ RETURNING id, user_id;
 -- path can revoke a row it read but does not own: a read-then-revoke pair
 -- would leave a window where the row changes hands between the two.
 UPDATE api_tokens
-SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+SET revoked_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND revoked_at IS NULL
 RETURNING id, user_id;
 
@@ -210,7 +210,7 @@ RETURNING id, user_id;
 -- administrator path binds -- a reset or an account delete revokes the whole
 -- set -- and it is the same convention DeleteOtherUserSessions uses.
 UPDATE api_tokens
-SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+SET revoked_at = sqlc.arg(now)
 WHERE user_id = sqlc.arg(user_id)
   AND id != sqlc.arg(keep_id)
   AND revoked_at IS NULL;
@@ -257,19 +257,25 @@ WHERE api_tokens.id = sqlc.arg(token_id)
 -- expires_at IS NULL means a token that never expires, so it is never swept
 -- here. refresh_expires_at IS NULL means a row with no refresh deadline,
 -- which is a closed deadline rather than an open one.
-DELETE FROM api_tokens
-WHERE revoked_at IS NULL
-  AND expires_at IS NOT NULL
-  AND expires_at < sqlc.arg(cutoff)
-  AND (refresh_expires_at IS NULL OR refresh_expires_at < sqlc.arg(cutoff));
+DELETE FROM api_tokens WHERE rowid IN (
+    SELECT t.rowid FROM api_tokens t
+    WHERE t.revoked_at IS NULL
+      AND t.expires_at IS NOT NULL
+      AND t.expires_at < sqlc.arg(cutoff)
+      AND (t.refresh_expires_at IS NULL OR t.refresh_expires_at < sqlc.arg(cutoff))
+    LIMIT 1000
+);
 
 -- name: DeleteRevokedAPITokensBefore :execresult
 -- See the matching delegation_tokens query for the rationale: revoked_at is
 -- written canonical on every path, so the raw compare against the SQLiteTime
 -- cutoff (which binds the same canonical layout) is byte-exact and sargable
 -- for idx_api_tokens_revoked_at.
-DELETE FROM api_tokens
-WHERE revoked_at IS NOT NULL AND revoked_at < sqlc.arg(cutoff);
+DELETE FROM api_tokens WHERE rowid IN (
+    SELECT t.rowid FROM api_tokens t
+    WHERE t.revoked_at IS NOT NULL AND t.revoked_at < sqlc.arg(cutoff)
+    LIMIT 1000
+);
 
 -- Elevation ("sudo mode") for a command-line credential. Three statements own
 -- every write to elevation_proven_at / elevation_expires_at, exactly as the

@@ -38,7 +38,7 @@ WITH pending AS MATERIALIZED (
 )
 UPDATE revocation_events AS event
 SET seq = $1 + pending.seq_offset,
-    published_at = NOW()
+    published_at = $3
 FROM pending
 WHERE event.id = pending.id
 `
@@ -102,7 +102,7 @@ func newRevocationEventStore(conn *pgConn) *revocationEventStore {
 				return seq, mapErr(err)
 			},
 			PublishRows: func(ctx context.Context, conn *pgConn, limit int32, lastSeq int64) (int64, error) {
-				return rowsAffected(conn.exec.Exec(ctx, publishPendingRevocationEventsQuery, lastSeq, limit))
+				return rowsAffected(conn.exec.Exec(ctx, publishPendingRevocationEventsQuery, lastSeq, limit, pgtime.NullOf(time.Now().UTC())))
 			},
 			SetSequence: func(ctx context.Context, conn *pgConn, sequence int64) error {
 				return mapErr(conn.q.SetRevocationEventSequence(ctx, sequence))

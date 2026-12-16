@@ -108,6 +108,17 @@ func TestCredentialLifecycleEffectsEventMatrix(t *testing.T) {
 		key: BearerRef{kind: BearerKindAPI, tokenID: "api-rotation"}, newExpiry: DeadlineAt(rotationExpiry),
 	}}, closer.rescheduledBearers, "rotation must extend the bearer's channel expiry")
 
+	policyCtx, policyCancel := context.WithCancel(context.Background())
+	policyRelease, outcome := registry.RegisterAuthenticatedLease(context.Background(), &UserInfo{
+		ID: userid.MustNew("policy-user"), Credential: APICredential("api-policy"),
+	}, policyCancel)
+	require.Equal(t, LeaseGranted, outcome)
+	t.Cleanup(policyRelease)
+	effects.BearerPolicyInvalidated(BearerKindAPI, "api-policy")
+	assert.NoError(t, policyCtx.Err(), "policy invalidation must preserve authenticated leases")
+	assert.Len(t, closer.bearers, 1, "policy invalidation must not close bearer channels")
+	assert.Len(t, closer.rescheduledBearers, 1, "policy invalidation must not reschedule bearer expiry")
+
 	oldCtx, oldCancel := context.WithCancel(context.Background())
 	_, outcome = registry.RegisterAuthenticatedLease(context.Background(), &UserInfo{
 		ID: userid.MustNew("user"), Credential: SessionCredential("old"), UserAuthGeneration: 4,
@@ -139,6 +150,9 @@ func TestCredentialLifecycleEffectsRejectsIncompleteEventKeys(t *testing.T) {
 	effects.BearerElevationPolicyChanged(BearerKindAPI, "token")          // cache-only: closes nothing
 	effects.BearerElevationPolicyChanged(0, "token")                      // invalid kind: no effect
 	effects.BearerElevationPolicyChanged(BearerKindAPI, "")               // empty token id: no effect
+	effects.BearerPolicyInvalidated(BearerKindAPI, "token")               // cache-only: closes nothing
+	effects.BearerPolicyInvalidated(0, "token")                           // invalid kind: no effect
+	effects.BearerPolicyInvalidated(BearerKindAPI, "")                    // empty token id: no effect
 	effects.UserRevoked("", 1)
 	// UserRevoked("user", 0) is intentionally NOT here: a non-positive generation
 	// with a real userID is no longer an "incomplete key" -- it fails SAFE and

@@ -217,6 +217,10 @@ func (s *pgStore) Migrator() store.Migrator {
 	return store.MigratorWithBuiltIns(s.conn.shared.migrator, s)
 }
 
+func (s *pgStore) Ping(ctx context.Context) error {
+	return mapErr(s.conn.shared.pool.Ping(ctx))
+}
+
 // RunInTransaction runs fn in one transaction. fn may run MORE THAN ONCE when
 // the backend aborts the transaction for a retryable conflict; see
 // withTransaction and the contract on store.Store.

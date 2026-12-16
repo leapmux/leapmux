@@ -33,6 +33,11 @@ FOR UPDATE;
 -- name: LockUserRow :exec
 UPDATE users SET auth_generation = auth_generation WHERE id = ?;
 
+-- Locks the singleton initial-setup row so concurrent /setup requests across
+-- Hub replicas serialize even while the users table is empty.
+-- name: LockInitialSetup :one
+SELECT id FROM initial_setup_lock WHERE id = 1 FOR UPDATE;
+
 -- name: GetUserByIDIncludeDeleted :one
 SELECT * FROM users WHERE id = ?;
 
@@ -129,7 +134,7 @@ UPDATE users SET is_admin = sqlc.arg(is_admin), updated_at = sqlc.arg(updated_at
 WHERE id = sqlc.arg(id);
 
 -- name: DeleteUser :exec
-UPDATE users SET deleted_at = NOW(3) WHERE id = ?;
+UPDATE users SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id);
 
 
 
@@ -206,8 +211,8 @@ WHERE id = sqlc.arg(id)
 -- failed send invites waits out that window instead of landing at request
 -- speed; a NULL (the zero instant the caller binds) leaves no blockade at
 -- all. Unconditional on purpose: it undoes a mint that the relay refused.
-UPDATE users SET pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = sqlc.narg(unblocked_at), pending_email_attempts = 0, updated_at = NOW(3)
-WHERE id = ?;
+UPDATE users SET pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = sqlc.narg(unblocked_at), pending_email_attempts = 0, updated_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id);
 
 -- name: ClearPendingEmail :exec
 UPDATE users SET pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_attempts = 0, updated_at = NOW(3)
@@ -323,8 +328,8 @@ WHERE pending_recovery_token = ? AND pending_recovery_token != ''
 
 -- name: GetUserAfterRecoveryAttemptByToken :one
 -- No liveness predicate here: the paired UPDATE already enforced it, and a
--- force-expired row (expires_at = NOW(3) in the same statement) must still
--- be readable in the same transaction.
+-- force-expired row (expires_at = sqlc.arg(now) in the same statement) must
+-- still be readable in the same transaction.
 SELECT * FROM users
 WHERE pending_recovery_token = ? AND deleted_at IS NULL;
 

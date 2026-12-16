@@ -3,9 +3,6 @@ INSERT INTO revocation_events (
     id, kind, subject_id, user_id, user_auth_generation
 ) VALUES (?, ?, ?, ?, ?);
 
--- name: RevocationNow :one
-SELECT NOW(3);
-
 -- name: SessionRevokedEventExists :one
 -- Was this session taken away by an administrator, rather than signed out?
 -- The two paths delete the same row and leave the account's auth generation

@@ -340,7 +340,10 @@ func (s *apiTokenStore) RotateRefresh(ctx context.Context, p store.RotateAPIToke
 
 func (s *apiTokenStore) Revoke(ctx context.Context, id string) (int64, error) {
 	return store.RunCredentialMutation(ctx, s.conn.withTransaction, func(ctx context.Context, conn *pgConn) (*store.CredentialEvent, error) {
-		row, err := conn.q.RevokeAPIToken(ctx, id)
+		row, err := conn.q.RevokeAPIToken(ctx, gendb.RevokeAPITokenParams{
+			Now: pgtime.NullOf(time.Now().UTC()),
+			ID:  id,
+		})
 		return revokedCredentialEvent(row.ID, row.UserID, store.RevocationEventKindAPIToken, err)
 	}, emitCredentialEvent)
 }
@@ -353,7 +356,11 @@ func (s *apiTokenStore) RevokeOwned(ctx context.Context, p store.RevokeOwnedAPIT
 		return 0, store.ErrInvalidArgument
 	}
 	return store.RunCredentialMutation(ctx, s.conn.withTransaction, func(ctx context.Context, conn *pgConn) (*store.CredentialEvent, error) {
-		row, err := conn.q.RevokeOwnedAPIToken(ctx, gendb.RevokeOwnedAPITokenParams{ID: p.ID, UserID: owner})
+		row, err := conn.q.RevokeOwnedAPIToken(ctx, gendb.RevokeOwnedAPITokenParams{
+			Now:    pgtime.NullOf(time.Now().UTC()),
+			ID:     p.ID,
+			UserID: owner,
+		})
 		return revokedCredentialEvent(row.ID, row.UserID, store.RevocationEventKindAPIToken, err)
 	}, emitCredentialEvent)
 }
@@ -375,6 +382,7 @@ func (s *apiTokenStore) RevokeOthers(ctx context.Context, p store.RevokeOtherAPI
 		return 0, store.ErrInvalidArgument
 	}
 	n, err := s.conn.q.RevokeOtherUserAPITokens(ctx, gendb.RevokeOtherUserAPITokensParams{
+		Now:    pgtime.NullOf(time.Now().UTC()),
 		UserID: owner,
 		KeepID: p.KeepID,
 	})

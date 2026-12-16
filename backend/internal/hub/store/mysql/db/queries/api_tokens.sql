@@ -197,7 +197,7 @@ WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND revoked_at IS NULL;
 -- administrator path binds -- a reset or an account delete revokes the whole
 -- set -- and it is the same convention DeleteOtherUserSessions uses.
 UPDATE api_tokens
-SET revoked_at = CURRENT_TIMESTAMP(6)
+SET revoked_at = sqlc.arg(now)
 WHERE user_id = sqlc.arg(user_id)
   AND id != sqlc.arg(keep_id)
   AND revoked_at IS NULL;
@@ -242,11 +242,13 @@ DELETE FROM api_tokens
 WHERE revoked_at IS NULL
   AND expires_at IS NOT NULL
   AND expires_at < sqlc.arg(cutoff)
-  AND (refresh_expires_at IS NULL OR refresh_expires_at < sqlc.arg(cutoff));
+  AND (refresh_expires_at IS NULL OR refresh_expires_at < sqlc.arg(cutoff))
+LIMIT 1000;
 
 -- name: DeleteRevokedAPITokensBefore :execresult
 DELETE FROM api_tokens
-WHERE revoked_at IS NOT NULL AND revoked_at < ?;
+WHERE revoked_at IS NOT NULL AND revoked_at < ?
+LIMIT 1000;
 
 -- Elevation ("sudo mode") for a command-line credential. Three statements own
 -- every write to elevation_proven_at / elevation_expires_at, exactly as the

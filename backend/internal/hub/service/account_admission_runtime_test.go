@@ -3,12 +3,14 @@ package service_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect/v2"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/service"
+	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
@@ -221,7 +223,7 @@ func TestRuntimeAccountAdmissionDoesNotReadPresenceForPasskeySignup(t *testing.T
 	assert.Zero(t, observed.reads.Load())
 }
 
-func TestEmptyRuntimeAccountPresenceIsInitializedOnce(t *testing.T) {
+func TestEmptyRuntimeAccountPresenceChecksStoreUntilPopulated(t *testing.T) {
 	t.Parallel()
 	base := hubtestutil.OpenTestStore(t)
 	observed := &observedAdmissionStore{Store: base}
@@ -235,15 +237,123 @@ func TestEmptyRuntimeAccountPresenceIsInitializedOnce(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, info.GetSetupRequired())
 	}
+	assert.EqualValues(t, 2, observed.reads.Load(), "empty state must query storage so peer-Hub setup is observed without restart")
+
 	created, err := env.client.SignUp(t.Context(), &leapmuxv1.SignUpRequest{
 		Username: "initial-admin", Password: "initial-admin-password",
 	})
 	require.NoError(t, err)
 	assert.True(t, created.GetSessionReport().GetUser().GetIsAdmin())
-	info, err = env.client.GetSystemInfo(passkeyCtx(t.Context()), &leapmuxv1.GetSystemInfoRequest{})
+	observed.reads.Store(0)
+	for range 2 {
+		info, err = env.client.GetSystemInfo(passkeyCtx(t.Context()), &leapmuxv1.GetSystemInfoRequest{})
+		require.NoError(t, err)
+		assert.False(t, info.GetSetupRequired())
+	}
+	assert.Zero(t, observed.reads.Load(), "populated presence must remain cached in memory after setup completes")
+}
+
+func TestPeerHubSetupPromotesEmptyReplicaWithoutRestart(t *testing.T) {
+	t.Parallel()
+	base := hubtestutil.OpenTestStore(t)
+	observedB := &observedAdmissionStore{Store: base}
+	hubA := setupEmptyPasskeyAuthTestServerWithStore(t, base, nil, nil)
+	var setB *settings.Manager
+	hubB := setupEmptyPasskeyAuthTestServerWithStore(t, observedB, func(_ *testing.T, set *settings.Manager) {
+		setB = set
+	}, nil)
+
+	infoB, err := hubB.client.GetSystemInfo(passkeyCtx(t.Context()), &leapmuxv1.GetSystemInfoRequest{})
 	require.NoError(t, err)
-	assert.False(t, info.GetSetupRequired())
-	assert.Zero(t, observed.reads.Load(), "empty presence must also remain in memory after initialization")
+	require.True(t, infoB.GetSetupRequired())
+
+	// Hub A completes initial admin setup.
+	created, err := hubA.client.SignUp(t.Context(), &leapmuxv1.SignUpRequest{
+		Username: "admin", Password: "initial-admin-password",
+	})
+	require.NoError(t, err)
+	require.True(t, created.GetSessionReport().GetUser().GetIsAdmin())
+
+	// Hub B immediately observes setup complete without restart and promotes its cached state.
+	infoB, err = hubB.client.GetSystemInfo(passkeyCtx(t.Context()), &leapmuxv1.GetSystemInfoRequest{})
+	require.NoError(t, err)
+	assert.False(t, infoB.GetSetupRequired())
+
+	// Once promoted to populated, subsequent checks on Hub B hit memory without querying HasAny.
+	observedB.reads.Store(0)
+	infoB, err = hubB.client.GetSystemInfo(passkeyCtx(t.Context()), &leapmuxv1.GetSystemInfoRequest{})
+	require.NoError(t, err)
+	assert.False(t, infoB.GetSetupRequired())
+	assert.Zero(t, observedB.reads.Load())
+
+	// Hub B refuses creating a second administrator via /setup when public signup is disabled.
+	_, err = hubB.client.SignUp(t.Context(), &leapmuxv1.SignUpRequest{
+		Username: "second-admin", Password: "second-admin-password",
+	})
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// When public signup is enabled, Hub B admits an ordinary non-admin signup without restart.
+	enableSignup(t, setB)
+	ordinary, err := hubB.client.SignUp(t.Context(), &leapmuxv1.SignUpRequest{
+		Username: "member", Password: "ordinary-member-password",
+	})
+	require.NoError(t, err)
+	assert.False(t, ordinary.GetSessionReport().GetUser().GetIsAdmin())
+}
+
+func TestConcurrentTwoHubInitialSetupCommitsExactlyOneAdmin(t *testing.T) {
+	t.Parallel()
+	base, err := sqlite.OpenTestable(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = base.Close() })
+
+	hubA := setupEmptyPasskeyAuthTestServerWithStore(t, base, nil, nil)
+	hubB := setupEmptyPasskeyAuthTestServerWithStore(t, base, nil, nil)
+
+	start := make(chan struct{})
+	type outcome struct {
+		resp *leapmuxv1.SignUpResponse
+		err  error
+	}
+	results := make([]outcome, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		resp, err := hubA.client.SignUp(t.Context(), &leapmuxv1.SignUpRequest{
+			Username: "admin-a", Password: "password-a-strong",
+		})
+		results[0] = outcome{resp: resp, err: err}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		resp, err := hubB.client.SignUp(t.Context(), &leapmuxv1.SignUpRequest{
+			Username: "admin-b", Password: "password-b-strong",
+		})
+		results[1] = outcome{resp: resp, err: err}
+	}()
+	close(start)
+	wg.Wait()
+
+	var successes, failures int
+	for _, r := range results {
+		if r.err == nil {
+			successes++
+			assert.True(t, r.resp.GetSessionReport().GetUser().GetIsAdmin())
+		} else {
+			failures++
+			assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(r.err))
+		}
+	}
+	assert.Equal(t, 1, successes)
+	assert.Equal(t, 1, failures)
+
+	count, err := base.Users().Count(t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, count)
 }
 
 type uncertainSetupCommit struct{}

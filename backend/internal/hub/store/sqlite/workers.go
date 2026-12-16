@@ -3,12 +3,14 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/sqlite/generated/db"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -256,17 +258,24 @@ func (s *workerStore) Deregister(ctx context.Context, p store.DeregisterWorkerPa
 		return 0, nil
 	}
 	return s.conn.rowsAffected(s.conn.q.DeregisterWorker(ctx, gendb.DeregisterWorkerParams{
+		Now:          sqltime.SQLiteNullTimeOf(time.Now().UTC()),
 		ID:           p.ID,
 		RegisteredBy: owner,
 	}))
 }
 
 func (s *workerStore) ForceDeregister(ctx context.Context, id string) (int64, error) {
-	return s.conn.rowsAffected(s.conn.q.ForceDeregisterWorker(ctx, id))
+	return s.conn.rowsAffected(s.conn.q.ForceDeregisterWorker(ctx, gendb.ForceDeregisterWorkerParams{
+		Now: sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+		ID:  id,
+	}))
 }
 
 func (s *workerStore) MarkDeleted(ctx context.Context, id string) error {
-	return s.conn.queryError(s.conn.q.MarkWorkerDeleted(ctx, id))
+	return s.conn.queryError(s.conn.q.MarkWorkerDeleted(ctx, gendb.MarkWorkerDeletedParams{
+		Now: sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+		ID:  id,
+	}))
 }
 
 func (s *workerStore) MarkAllDeletedByUser(ctx context.Context, registeredBy userid.UserID) error {
@@ -276,7 +285,10 @@ func (s *workerStore) MarkAllDeletedByUser(ctx context.Context, registeredBy use
 		// deletion; reporting success having deleted nothing is no better.
 		return store.ErrInvalidArgument
 	}
-	return s.conn.queryError(s.conn.q.MarkAllWorkersDeletedByUser(ctx, owner))
+	return s.conn.queryError(s.conn.q.MarkAllWorkersDeletedByUser(ctx, gendb.MarkAllWorkersDeletedByUserParams{
+		Now:          sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+		RegisteredBy: owner,
+	}))
 }
 
 func fromDBWorker(w gendb.Worker) *store.Worker {

@@ -56,6 +56,11 @@ enum RevocationEventKind {
   // it must read again. It rides this stream because it needs the same gapless
   // ordering and the same cross-process delivery.
   REVOCATION_EVENT_KIND_USER_INFO = 7;
+  // Not a revocation: an OAuth app's policy changed (elevation_allowed toggled,
+  // or effective scope ceiling widened), so cached bearer UserInfo for this
+  // API token must re-read from storage without closing live channels or
+  // canceling leases.
+  REVOCATION_EVENT_KIND_API_TOKEN_POLICY = 8;
 }
 
 // AppRegistrationSource is who put an OAuth app registration in the table.

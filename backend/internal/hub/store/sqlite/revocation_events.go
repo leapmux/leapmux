@@ -40,7 +40,7 @@ WITH pending AS MATERIALIZED (
 )
 UPDATE revocation_events AS event
 SET seq = ? + pending.seq_offset,
-    published_at = (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    published_at = ?
 FROM pending
 WHERE event.id = pending.id
 `
@@ -102,7 +102,7 @@ func newRevocationEventStore(conn *sqliteConn) *revocationEventStore {
 				return seq, conn.queryError(err)
 			},
 			PublishRows: func(ctx context.Context, conn *sqliteConn, limit int32, lastSeq int64) (int64, error) {
-				return conn.rowsAffected(conn.exec.ExecContext(ctx, publishPendingRevocationEventsQuery, limit, lastSeq))
+				return conn.rowsAffected(conn.exec.ExecContext(ctx, publishPendingRevocationEventsQuery, limit, lastSeq, sqltime.SQLiteNullTimeOf(time.Now().UTC())))
 			},
 			SetSequence: func(ctx context.Context, conn *sqliteConn, sequence int64) error {
 				return conn.queryError(conn.q.SetRevocationEventSequence(ctx, sequence))

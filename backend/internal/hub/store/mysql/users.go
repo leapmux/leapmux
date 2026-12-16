@@ -590,6 +590,7 @@ func (s *userStore) SetPendingEmail(ctx context.Context, p store.SetPendingEmail
 func (s *userStore) ClearPendingEmailCode(ctx context.Context, p store.ClearPendingEmailCodeParams) error {
 	return s.conn.queryError(s.conn.q.ClearPendingEmailCode(ctx, gendb.ClearPendingEmailCodeParams{
 		UnblockedAt: sqltime.NewMySQLNullTime(store.UnblockedAtPtr(p.UnblockedAt)),
+		Now:         sqltime.NewMySQLTime(time.Now().UTC()),
 		ID:          p.ID,
 	}))
 }
@@ -630,9 +631,20 @@ func (s *userStore) ClearCompetingPendingEmails(ctx context.Context, p store.Cle
 	}))
 }
 
+func (s *userStore) LockInitialSetup(ctx context.Context) error {
+	if !s.conn.inTx() {
+		return store.ErrLockingReadOutsideTransaction
+	}
+	_, err := s.conn.q.LockInitialSetup(ctx)
+	return s.conn.queryError(err)
+}
+
 func (s *userStore) Delete(ctx context.Context, id string) error {
 	return s.adminMembershipGuard().Remove(ctx, id, func(ctx context.Context, conn *mysqlConn) error {
-		err := conn.q.DeleteUser(ctx, id)
+		err := conn.q.DeleteUser(ctx, gendb.DeleteUserParams{
+			Now: sqltime.MySQLNullTimeOf(time.Now().UTC()),
+			ID:  id,
+		})
 		return conn.queryError(err)
 	})
 }
@@ -748,6 +760,14 @@ func (s *userStore) CompleteRecovery(ctx context.Context, p store.CompleteRecove
 		}
 		if n == 0 {
 			return store.ErrNotFound
+		}
+		if err := emitCredentialEvent(ctx, conn, store.CredentialEvent{
+			Kind:               store.RevocationEventKindUserTokens,
+			SubjectID:          p.ID,
+			UserID:             p.ID,
+			UserAuthGeneration: nextGeneration,
+		}); err != nil {
+			return err
 		}
 		out = &store.RecoveryRevocation{AuthGeneration: nextGeneration}
 		return nil

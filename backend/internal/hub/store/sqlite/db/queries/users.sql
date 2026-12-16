@@ -36,6 +36,12 @@ RETURNING id;
 -- name: LockUserRow :exec
 UPDATE users SET auth_generation = auth_generation WHERE id = ?;
 
+-- SQLite has no row-level SELECT FOR UPDATE. This no-op write acquires the
+-- database writer lock on the singleton initial-setup row before checking
+-- HasAnyUser inside initial admin creation.
+-- name: LockInitialSetup :one
+UPDATE initial_setup_lock SET id = id WHERE id = 1 RETURNING id;
+
 -- name: GetUserByIDIncludeDeleted :one
 SELECT * FROM users WHERE id = ?;
 
@@ -132,7 +138,7 @@ WHERE id = ?
 RETURNING id;
 
 -- name: DeleteUser :exec
-UPDATE users SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?;
+UPDATE users SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id);
 
 
 
@@ -205,8 +211,8 @@ SELECT EXISTS(SELECT 1 FROM users WHERE deleted_at IS NULL LIMIT 1);
 -- pending_email_expires_at and pending_email_unblocked_at MUST land in the
 -- canonical strftime layout, so the bound instants are a SQLiteNullTime
 -- rather than the modernc driver layout a raw time.Time bind would
--- produce: ConsumeVerificationAttempt's lockout branch writes the expiry
--- via strftime('now'), ClearStalePendingEmails compares it raw against a
+-- produce: ConsumeVerificationAttempt's lockout branch binds sqlc.arg(now) as
+-- a SQLiteNullTime, ClearStalePendingEmails compares it raw against a
 -- canonical cutoff, and the WHERE above compares unblocked_at raw against
 -- a canonical cutoff -- mixing layouts breaks those lexicographic compares
 -- at the ' ' vs 'T' separator byte (byte 10). An invalid SQLiteNullTime
@@ -227,7 +233,7 @@ WHERE id = sqlc.arg(id)
 -- request speed; a NULL (the zero instant the caller binds) leaves no
 -- blockade at all. Unconditional on purpose: it undoes a mint that the
 -- relay refused.
-UPDATE users SET pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = sqlc.narg(unblocked_at), pending_email_attempts = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+UPDATE users SET pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = sqlc.narg(unblocked_at), pending_email_attempts = 0, updated_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id);
 
 -- name: ClearPendingEmail :exec
@@ -260,9 +266,10 @@ WHERE pending_email = ? AND id != ?;
 -- outlive the database. updated_at is the only instant such a row carries,
 -- and ClearPendingEmailCode stamps it.
 -- Raw compare: pending_email_expires_at is stored canonical on every write path
--- (SetPendingEmail binds a SQLiteNullTime; ConsumeVerificationAttempt's lockout
--- branch writes strftime('now')), so comparing it raw against the SQLiteTime
--- cutoff (same canonical layout) is byte-exact; see HardDeleteUsersBefore.
+-- (SetPendingEmail and ConsumeVerificationAttempt's lockout branch both bind
+-- a SQLiteNullTime), and ClearPendingEmailCode binds updated_at as a
+-- SQLiteTime on the hub clock, so comparing both raw against the SQLiteTime
+-- cutoffs (same canonical layout) is byte-exact; see HardDeleteUsersBefore.
 UPDATE users SET pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_attempts = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 WHERE pending_email != ''
   AND ((pending_email_token IS NOT NULL AND pending_email_expires_at IS NOT NULL AND pending_email_expires_at < sqlc.arg(cutoff))

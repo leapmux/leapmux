@@ -80,14 +80,18 @@ func (s *AuthService) createSignupUser(ctx context.Context, admission signupAdmi
 		defer s.setupClaim.Store(false)
 		// Check after acquiring the claim: a stale request can arrive after
 		// another setup committed and released its claim.
-		present, readErr := s.checkHasAnyUser()
+		present, readErr := s.checkHasAnyUser(ctx)
 		if readErr != nil {
 			return nil, "", readErr
 		}
 		if present {
 			return nil, "", errSetupAlreadyComplete
 		}
+		opt.requireEmpty = true
 		user, code, err = createUserInTx(ctx, s.store, opt)
+		if errors.Is(err, errSetupAlreadyComplete) {
+			s.accountState.CompareAndSwap(accountStateEmpty, accountStatePopulated)
+		}
 		if store.CommitOutcomeUnknown(err) {
 			// An absent acknowledgement does not prove rollback. Keep setup
 			// closed until a fresh Hub initializes from the database again.
@@ -99,7 +103,7 @@ func (s *AuthService) createSignupUser(ctx context.Context, admission signupAdmi
 		if opt.isAdmin {
 			return nil, "", errors.New("ordinary signup cannot grant administrator access")
 		}
-		present, readErr := s.checkHasAnyUser()
+		present, readErr := s.checkHasAnyUser(ctx)
 		if readErr != nil {
 			return nil, "", readErr
 		}

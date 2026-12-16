@@ -114,7 +114,9 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		wrong = live
 		wrong.WorkerID = "other"
 		consume(wrong, false)
-		require.NoError(t, ws.ExpirePinReservations(ctx, 100))
+		expiredCount, err := ws.ExpirePinReservations(ctx, 100)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, expiredCount)
 		expired.ExpiresMS = 0
 		consume(expired, false)
 		consume(live, true)

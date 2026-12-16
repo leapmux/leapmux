@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -42,8 +44,21 @@ type cleanupSpy struct {
 	store.CleanupStore
 	called         bool
 	compactionRuns int
+	sessionRuns    atomic.Int32
+	sessionResults []int64
 	results        []int64
 	afterRun       func()
+}
+
+func (s *cleanupSpy) HardDeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
+	runIdx := int(s.sessionRuns.Add(1))
+	if len(s.sessionResults) > 0 {
+		if runIdx <= len(s.sessionResults) {
+			return s.sessionResults[runIdx-1], nil
+		}
+		return 0, nil
+	}
+	return s.CleanupStore.HardDeleteExpiredSessions(ctx, now)
 }
 
 func (s *cleanupSpy) CompactPublishedRevocationEvents(_ context.Context, _ store.CompactRevocationEventsParams) (int64, error) {
@@ -122,9 +137,9 @@ func TestRun_CompactsPublishedRevocationEvents(t *testing.T) {
 	require.True(t, spy.called)
 }
 
-func TestRun_BoundsRevocationCompactionWorkPerPass(t *testing.T) {
+func TestRun_CapsRevocationCompactionWorkPerPass(t *testing.T) {
 	st := setupTestStore(t)
-	results := make([]int64, maxRevocationCompactionBatches+1)
+	results := make([]int64, maxCleanupBatches+1)
 	for i := range results {
 		results[i] = store.CleanupBatchLimit
 	}
@@ -135,7 +150,7 @@ func TestRun_BoundsRevocationCompactionWorkPerPass(t *testing.T) {
 
 	run(context.Background(), cleanupSpyStore{Store: st, cleanup: spy})
 
-	require.Equal(t, maxRevocationCompactionBatches, spy.compactionRuns)
+	require.Equal(t, maxCleanupBatches, spy.compactionRuns)
 }
 
 func TestRun_DrainsRevocationCompactionUntilEmpty(t *testing.T) {
@@ -378,6 +393,88 @@ func TestStartLoopChannelClosesAfterCancel(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the cleanup loop's channel never closed after the cancel")
 	}
+}
+
+func TestRun_ReapsExpiredPinReservations(t *testing.T) {
+	st := setupTestStore(t)
+	ctx := context.Background()
+
+	userID := id.Generate()
+	hash, err := password.Hash("TestPassword1!")
+	require.NoError(t, err)
+	require.NoError(t, st.Users().Create(ctx, store.CreateUserParams{
+		ID: userID, Username: "pinuser",
+		PasswordHash: hash, DisplayName: "Pin", FirstCredentialExempt: true,
+	}))
+	owner := userid.MustNew(userID)
+	now := time.Now().UTC()
+
+	expiredPin := store.PinReservation{
+		OwnerUserID: owner,
+		WorkerID:    "worker-1",
+		PinID:       "pin-expired",
+		ExpiresMS:   now.Add(-time.Minute).UnixMilli(),
+	}
+	livePin := store.PinReservation{
+		OwnerUserID: owner,
+		WorkerID:    "worker-1",
+		PinID:       "pin-live",
+		ExpiresMS:   now.Add(10 * time.Minute).UnixMilli(),
+	}
+	require.NoError(t, st.Workspaces().ReservePin(ctx, expiredPin))
+	require.NoError(t, st.Workspaces().ReservePin(ctx, livePin))
+
+	run(ctx, st)
+
+	// Re-checking with cutoff 0 proves the expired row was physically deleted,
+	// not merely hidden by an expiry filter.
+	expiredCheck := expiredPin
+	expiredCheck.ExpiresMS = 0
+	consumed, err := st.Workspaces().ConsumePin(ctx, expiredCheck)
+	require.NoError(t, err)
+	assert.False(t, consumed, "expired pin reservation must be deleted by cleanup")
+
+	live, err := st.Workspaces().LivePinReservations(ctx, owner, "worker-1", []string{expiredPin.PinID, livePin.PinID}, now.UnixMilli())
+	require.NoError(t, err)
+	assert.Equal(t, []string{livePin.PinID}, live, "live pin reservation must survive cleanup")
+}
+
+func TestRun_DrainsBatchedDeletesUntilEmpty(t *testing.T) {
+	st := setupTestStore(t)
+	spy := &cleanupSpy{
+		CleanupStore:   st.Cleanup(),
+		sessionResults: []int64{store.CleanupBatchLimit, 42, 0},
+	}
+
+	run(context.Background(), cleanupSpyStore{Store: st, cleanup: spy})
+
+	assert.Equal(t, int32(3), spy.sessionRuns.Load(),
+		"batched deletes must loop until a pass deletes zero rows")
+}
+
+func TestStartLoop_SkipsFirstRun(t *testing.T) {
+	st := setupTestStore(t)
+	spy := &cleanupSpy{CleanupStore: st.Cleanup()}
+	clock := testutil.NewQuartzMock(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var stopped <-chan struct{}
+	t.Cleanup(func() {
+		cancel()
+		if stopped != nil {
+			<-stopped
+		}
+	})
+	tickerTrap := clock.Trap().NewTicker("periodic.ticker")
+	t.Cleanup(tickerTrap.Close)
+
+	stopped = startLoop(ctx, cleanupSpyStore{Store: st, cleanup: spy}, clock)
+
+	// When SkipFirstRun is true, arming the interval ticker is the loop's first
+	// clock operation; no sweep runs at startup.
+	interval := testutil.WaitForTimer(t, testutil.DeadlineContext(t), tickerTrap)
+	assert.Equal(t, cleanupInterval, interval)
+	assert.Zero(t, spy.sessionRuns.Load(), "cleanup must not run immediately on startup")
 }
 
 // errorCountingHandler counts Error records, so a test can assert a quiet log.

@@ -332,6 +332,10 @@ func (s *mysqlStore) Migrator() store.Migrator {
 	return store.MigratorWithBuiltIns(s.conn.shared.migrator, s)
 }
 
+func (s *mysqlStore) Ping(ctx context.Context) error {
+	return s.conn.queryError(s.conn.shared.db.PingContext(ctx))
+}
+
 func (s *mysqlStore) RunInTransaction(ctx context.Context, fn func(tx store.Store) error) error {
 	if s.conn.inTx() {
 		return fn(s)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/keystore"
@@ -261,17 +262,41 @@ func (s *oauthClientStore) Update(ctx context.Context, p store.UpdateOAuthClient
 	if err != nil {
 		return 0, err
 	}
-	return s.conn.rowsAffected(s.conn.q.UpdateOAuthClient(ctx, gendb.UpdateOAuthClientParams{
-		BuiltinSource: store.OAuthClientSourceBuiltin,
-		ClientID:      p.ClientID,
-		ClientName:    sealed.ClientName,
-		ClientUri:     sealed.ClientURI,
-		RedirectUris:  sealed.RedirectURIs,
-		Scopes:        sealed.Scopes,
-		GrantTypes:    sealed.GrantTypes,
-		CallerIsAdmin: p.CallerIsAdmin,
-		CallerUserID:  sql.NullString{String: owner, Valid: true},
-	}))
+	return store.RunCredentialMutationBatch(ctx, s.conn.withTransaction, func(ctx context.Context, conn *sqliteConn) (int64, []store.CredentialEvent, error) {
+		policy, err := conn.q.GetOAuthClientPolicyForUpdate(ctx, p.ClientID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil, nil
+		}
+		if err != nil {
+			return 0, nil, conn.queryError(err)
+		}
+		n, err := conn.rowsAffected(conn.q.UpdateOAuthClient(ctx, gendb.UpdateOAuthClientParams{
+			BuiltinSource: store.OAuthClientSourceBuiltin,
+			ClientID:      p.ClientID,
+			ClientName:    sealed.ClientName,
+			ClientUri:     sealed.ClientURI,
+			RedirectUris:  sealed.RedirectURIs,
+			Scopes:        sealed.Scopes,
+			GrantTypes:    sealed.GrantTypes,
+			CallerIsAdmin: p.CallerIsAdmin,
+			CallerUserID:  sql.NullString{String: owner, Valid: true},
+		}))
+		if err != nil || n == 0 {
+			return 0, nil, err
+		}
+		beforeScopes, err := conn.ks.OpenString(policy.Scopes, sqlutil.OAuthClientScopesAAD(p.ClientID))
+		if err != nil {
+			return 0, nil, err
+		}
+		if !store.OAuthClientScopeChangeNeedsTokens(beforeScopes, p.Scopes) {
+			return n, nil, nil
+		}
+		refs, err := conn.tokenRefsOf(conn.q.ListAPITokenIDsForOAuthClient(ctx, p.ClientID))
+		if err != nil {
+			return 0, nil, err
+		}
+		return n, store.OAuthClientScopeChangeEvents(beforeScopes, p.Scopes, refs), nil
+	}, emitCredentialEvent)
 }
 
 func (s *oauthClientStore) SetElevationAllowed(ctx context.Context, p store.SetOAuthClientElevationAllowedParams) (int64, error) {
@@ -284,12 +309,40 @@ func (s *oauthClientStore) SetElevationAllowed(ctx context.Context, p store.SetO
 	if !ok {
 		return 0, store.ErrInvalidArgument
 	}
-	return s.conn.rowsAffected(s.conn.q.SetOAuthClientElevationAllowed(ctx, gendb.SetOAuthClientElevationAllowedParams{
-		ClientID:         p.ClientID,
-		ElevationAllowed: p.ElevationAllowed,
-		CallerIsAdmin:    p.CallerIsAdmin,
-		CallerUserID:     sql.NullString{String: owner, Valid: true},
-	}))
+	return store.RunCredentialMutationBatch(ctx, s.conn.withTransaction, func(ctx context.Context, conn *sqliteConn) (int64, []store.CredentialEvent, error) {
+		policy, err := conn.q.GetOAuthClientPolicyForUpdate(ctx, p.ClientID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil, nil
+		}
+		if err != nil {
+			return 0, nil, conn.queryError(err)
+		}
+		n, err := conn.rowsAffected(conn.q.SetOAuthClientElevationAllowed(ctx, gendb.SetOAuthClientElevationAllowedParams{
+			ClientID:         p.ClientID,
+			ElevationAllowed: p.ElevationAllowed,
+			CallerIsAdmin:    p.CallerIsAdmin,
+			CallerUserID:     sql.NullString{String: owner, Valid: true},
+		}))
+		if err != nil || n == 0 {
+			return 0, nil, err
+		}
+		if policy.ElevationAllowed == p.ElevationAllowed {
+			return n, nil, nil
+		}
+		rows, err := conn.q.ListLiveAPITokenOwnersForOAuthClient(ctx, p.ClientID)
+		if err != nil {
+			return 0, nil, conn.queryError(err)
+		}
+		events := make([]store.CredentialEvent, len(rows))
+		for i, r := range rows {
+			events[i] = store.CredentialEvent{
+				Kind:      store.RevocationEventKindAPITokenPolicy,
+				SubjectID: r.ID,
+				UserID:    r.UserID,
+			}
+		}
+		return n, events, nil
+	}, emitCredentialEvent)
 }
 
 func (s *oauthClientStore) SetIcon(ctx context.Context, p store.SetOAuthClientIconParams) (int64, error) {
@@ -416,17 +469,50 @@ func (s *oauthClientStore) ListUserTokenRefs(ctx context.Context, clientID strin
 }
 
 func (s *oauthClientStore) RevokeTokens(ctx context.Context, clientID string) (int64, error) {
-	return s.conn.rowsAffected(s.conn.q.RevokeAPITokensForOAuthClient(ctx, clientID))
+	return store.RunCredentialMutationBatch(ctx, s.conn.withTransaction, func(ctx context.Context, conn *sqliteConn) (int64, []store.CredentialEvent, error) {
+		rows, err := conn.q.RevokeAPITokensForOAuthClient(ctx, gendb.RevokeAPITokensForOAuthClientParams{
+			Now:      sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+			ClientID: clientID,
+		})
+		if err != nil {
+			return 0, nil, conn.queryError(err)
+		}
+		events := make([]store.CredentialEvent, len(rows))
+		for i, r := range rows {
+			events[i] = store.CredentialEvent{
+				Kind:      store.RevocationEventKindAPIToken,
+				SubjectID: r.ID,
+				UserID:    r.UserID,
+			}
+		}
+		return int64(len(rows)), events, nil
+	}, emitCredentialEvent)
 }
 
 func (s *oauthClientStore) RevokeUserTokens(ctx context.Context, clientID string, user userid.UserID) (int64, error) {
-	if user.IsZero() {
+	owner, ok := userid.OwnerFilter(user)
+	if !ok {
 		return 0, store.ErrInvalidArgument
 	}
-	return s.conn.rowsAffected(s.conn.q.RevokeUserAPITokensForOAuthClient(ctx, gendb.RevokeUserAPITokensForOAuthClientParams{
-		ClientID: clientID,
-		UserID:   user.String(),
-	}))
+	return store.RunCredentialMutationBatch(ctx, s.conn.withTransaction, func(ctx context.Context, conn *sqliteConn) (int64, []store.CredentialEvent, error) {
+		rows, err := conn.q.RevokeUserAPITokensForOAuthClient(ctx, gendb.RevokeUserAPITokensForOAuthClientParams{
+			Now:      sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+			ClientID: clientID,
+			UserID:   owner,
+		})
+		if err != nil {
+			return 0, nil, conn.queryError(err)
+		}
+		events := make([]store.CredentialEvent, len(rows))
+		for i, r := range rows {
+			events[i] = store.CredentialEvent{
+				Kind:      store.RevocationEventKindAPIToken,
+				SubjectID: r.ID,
+				UserID:    r.UserID,
+			}
+		}
+		return int64(len(rows)), events, nil
+	}, emitCredentialEvent)
 }
 
 // tokenRefsOf maps the listing statements' rows onto the store shape both

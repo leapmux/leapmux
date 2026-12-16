@@ -512,7 +512,7 @@ CREATE TABLE revocation_events (
     -- idx_revocation_events_session_revoked leads with kind instead and spells
     -- no literal of its own. SessionRevokedEventExists still spells the 2, and
     -- TestRevocationEventKindNumbering pins it.
-    kind       SMALLINT NOT NULL CHECK (kind BETWEEN 1 AND 7),
+    kind       SMALLINT NOT NULL CHECK (kind BETWEEN 1 AND 8),
     subject_id VARCHAR(255) NOT NULL,
     user_id    VARCHAR(255) NOT NULL,
     user_auth_generation BIGINT NOT NULL DEFAULT 0,
@@ -530,6 +530,13 @@ CREATE TABLE revocation_event_sequence (
     last_seq BIGINT NOT NULL CHECK (last_seq >= 0)
 ) COLLATE=utf8mb4_bin;
 INSERT INTO revocation_event_sequence (id, last_seq) VALUES (1, 0);
+
+-- Singleton lock row that serializes concurrent initial-admin /setup writes
+-- across Hub replicas when the users table is still empty.
+CREATE TABLE initial_setup_lock (
+    id INT PRIMARY KEY CHECK (id = 1)
+) COLLATE=utf8mb4_bin;
+INSERT INTO initial_setup_lock (id) VALUES (1);
 
 CREATE TABLE hub_runtime_lease (
     singleton_id     TINYINT PRIMARY KEY CHECK (singleton_id = 1),
@@ -835,6 +842,7 @@ DROP TABLE IF EXISTS oauth_clients;
 DROP TABLE IF EXISTS hub_runtime_lease;
 DROP TABLE IF EXISTS revocation_events;
 DROP TABLE IF EXISTS revocation_event_sequence;
+DROP TABLE IF EXISTS initial_setup_lock;
 DROP TABLE IF EXISTS altcha_used_salts;
 DROP TABLE IF EXISTS passkey_credentials;
 DROP TABLE IF EXISTS hub_settings;

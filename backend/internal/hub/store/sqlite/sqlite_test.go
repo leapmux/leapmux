@@ -37,3 +37,12 @@ func TestSQLiteStore(t *testing.T) {
 	}
 	suite.Run(t)
 }
+
+func TestSQLitePingFailsAfterClose(t *testing.T) {
+	t.Parallel()
+	st, err := OpenTestable(":memory:")
+	require.NoError(t, err)
+	require.NoError(t, st.Ping(context.Background()))
+	require.NoError(t, st.Close())
+	require.Error(t, st.Ping(context.Background()))
+}

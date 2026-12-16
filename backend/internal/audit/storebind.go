@@ -78,8 +78,7 @@ var unguardedOwnerFilterQueries = map[string]string{
 	// userid.OwnerFilter/userid.New spellings, not the IsZero check on an
 	// already-typed value, so they are registered here with that reason
 	// rather than contorting the guard into a re-mint round trip.
-	"RevokeUserAPITokensForOAuthClient":            "per-user disconnect cascade; its wrapper refuses a zero typed userid.UserID before binding",
-	"ListUserAPITokenIDsForOAuthClient":            "the per-user read pairing RevokeUserAPITokensForOAuthClient; same zero-id refusal",
+	"ListUserAPITokenIDsForOAuthClient":            "the per-user read pairing RevokeUserTokens; refuses a zero typed userid.UserID before binding",
 	"ConsumeActiveAuthorizationCodesForUserClient": "the disconnect's outstanding-code spend; same typed-id, zero refused in the wrapper",
 }
 

@@ -832,8 +832,12 @@ type CreateSessionParams struct {
 	ID         string
 	UserID     userid.UserID
 	ExpiresAt  time.Time
-	UserAgent  string
-	IPAddress  string
+	// LastActiveAt sets the initial last_active_at on the hub clock so the first
+	// Touch comparison stays on one clock. When zero, Create defaults to
+	// time.Now().UTC().
+	LastActiveAt time.Time
+	UserAgent    string
+	IPAddress    string
 	// IssuedToClient identifies the built-in app this session is issued to through
 	// the browser handoff. Empty stores NULL.
 	IssuedToClient string

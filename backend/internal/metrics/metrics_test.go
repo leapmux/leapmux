@@ -109,13 +109,15 @@ func TestHTTPMiddleware_NormalizesPaths(t *testing.T) {
 	afterRPC := getCounterValue(t, metrics.HTTPRequestsTotal, "POST", "/leapmux.v1.AuthService/Login", "200")
 	assert.Equal(t, float64(1), afterRPC-beforeRPC)
 
-	// /metrics path should be kept as-is.
-	beforeMetrics := getCounterValue(t, metrics.HTTPRequestsTotal, "GET", "/metrics", "200")
-	resp, err = http.Get(server.URL + "/metrics")
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	afterMetrics := getCounterValue(t, metrics.HTTPRequestsTotal, "GET", "/metrics", "200")
-	assert.Equal(t, float64(1), afterMetrics-beforeMetrics)
+	// /metrics, /livez, and /readyz paths should be kept as-is.
+	for _, probePath := range []string{"/metrics", "/livez", "/readyz"} {
+		before := getCounterValue(t, metrics.HTTPRequestsTotal, "GET", probePath, "200")
+		resp, err = http.Get(server.URL + probePath)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		after := getCounterValue(t, metrics.HTTPRequestsTotal, "GET", probePath, "200")
+		assert.Equal(t, float64(1), after-before, "path %s must keep its own label", probePath)
+	}
 
 	// Static asset paths should be grouped as /static.
 	beforeStatic := getCounterValue(t, metrics.HTTPRequestsTotal, "GET", "/static", "200")

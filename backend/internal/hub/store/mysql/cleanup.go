@@ -67,8 +67,8 @@ func (s *cleanupStore) DeleteExpiredDelegationTokensBefore(ctx context.Context, 
 	return s.conn.rowsAffected(s.conn.q.DeleteExpiredDelegationTokensBefore(ctx, sqltime.NewMySQLTime(now)))
 }
 
-func (s *cleanupStore) DeleteExpiredAltchaSalts(ctx context.Context) (int64, error) {
-	rows, err := s.conn.q.DeleteExpiredAltchaSalts(ctx, sqltime.NewMySQLTime(time.Now().UTC()))
+func (s *cleanupStore) DeleteExpiredAltchaSalts(ctx context.Context, now time.Time) (int64, error) {
+	rows, err := s.conn.q.DeleteExpiredAltchaSalts(ctx, sqltime.NewMySQLTime(now))
 	if err != nil {
 		return 0, s.conn.queryError(err)
 	}

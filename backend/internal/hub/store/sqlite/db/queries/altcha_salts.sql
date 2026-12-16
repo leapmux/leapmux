@@ -12,4 +12,8 @@ INSERT INTO altcha_used_salts (salt, expires_at) VALUES (?, ?) ON CONFLICT (salt
 SELECT EXISTS (SELECT 1 FROM altcha_used_salts WHERE salt = ?);
 
 -- name: DeleteExpiredAltchaSalts :execrows
-DELETE FROM altcha_used_salts WHERE expires_at < ?;
+DELETE FROM altcha_used_salts WHERE rowid IN (
+    SELECT s.rowid FROM altcha_used_salts s
+    WHERE s.expires_at < sqlc.arg(now)
+    LIMIT 1000
+);

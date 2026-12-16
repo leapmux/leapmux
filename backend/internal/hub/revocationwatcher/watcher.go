@@ -721,6 +721,8 @@ func (w *Watcher) applyEvent(event store.PublishedRevocationEvent) {
 		w.applyTokenEvent(auth.BearerKindAPI, event.Event)
 	case store.RevocationEventKindAPITokenRotation:
 		w.applyAPITokenRotationEvent(event.Event)
+	case store.RevocationEventKindAPITokenPolicy:
+		w.applyAPITokenPolicyEvent(event.Event)
 	case store.RevocationEventKindDelegationToken:
 		w.applyTokenEvent(auth.BearerKindDelegation, event.Event)
 	case store.RevocationEventKindUserTokens:
@@ -746,6 +748,13 @@ func (w *Watcher) applyAPITokenRotationEvent(event store.RevocationEvent) {
 	// expiry means "do not reschedule leases/channels" -- those live on the Hub
 	// that performed the rotation, which already extended them in-process.
 	w.lifecycle.BearerRotatedCacheOnly(auth.BearerKindAPI, event.SubjectID)
+}
+
+func (w *Watcher) applyAPITokenPolicyEvent(event store.RevocationEvent) {
+	// Cross-process safeguard: drop cached bearer UserInfo after an app policy
+	// change (elevation_allowed toggled or effective scope ceiling widened)
+	// without closing open channels or canceling leases.
+	w.lifecycle.BearerPolicyInvalidated(auth.BearerKindAPI, event.SubjectID)
 }
 
 // eventUserID resolves the user a user-scoped event targets. user_tokens and

@@ -379,4 +379,66 @@ func (s *Suite) testCleanupBoundaries(t *testing.T) {
 			assert.NoError(t, err)
 		}
 	})
+
+	t.Run("altcha salt expiry sweep is millisecond-exact", func(t *testing.T) {
+		st := s.NewStore(t)
+		cutoff := boundaryCutoff()
+
+		for _, tc := range []struct {
+			salt      string
+			expiresAt time.Time
+		}{
+			{"salt-before", cutoff.Add(-time.Millisecond)},
+			{"salt-at", cutoff},
+			{"salt-after", cutoff.Add(time.Millisecond)},
+		} {
+			n, err := st.AltchaSalts().ConsumeAltchaSalt(ctx, store.ConsumeAltchaSaltParams{
+				Salt:      tc.salt,
+				ExpiresAt: tc.expiresAt,
+			})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, n)
+		}
+
+		assertBoundarySweep(t, cutoff, func(c time.Time) (int64, error) {
+			return st.Cleanup().DeleteExpiredAltchaSalts(ctx, c)
+		})
+	})
+
+	t.Run("pin reservation expiry sweep is millisecond-exact", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "boundary-pin-user")
+		uid := userid.MustNew(user.ID)
+		cutoffMS := boundaryCutoff().UnixMilli()
+
+		for _, tc := range []struct {
+			pinID     string
+			expiresMS int64
+		}{
+			{"pin-before", cutoffMS - 1},
+			{"pin-at", cutoffMS},
+			{"pin-after", cutoffMS + 1},
+		} {
+			require.NoError(t, st.Workspaces().ReservePin(ctx, store.PinReservation{
+				OwnerUserID: uid,
+				WorkerID:    "worker-pin",
+				PinID:       tc.pinID,
+				ExpiresMS:   tc.expiresMS,
+			}))
+		}
+
+		// ExpirePinReservations uses <= cutoffMS: both before and at cutoff are reaped.
+		deleted, err := st.Workspaces().ExpirePinReservations(ctx, cutoffMS)
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, deleted)
+
+		live, err := st.Workspaces().LivePinReservations(ctx, uid, "worker-pin", []string{"pin-before", "pin-at", "pin-after"}, cutoffMS)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"pin-after"}, live)
+
+		// Advancing by 1ms reaps the remaining pin.
+		deleted, err = st.Workspaces().ExpirePinReservations(ctx, cutoffMS+1)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, deleted)
+	})
 }

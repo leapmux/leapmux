@@ -481,7 +481,7 @@ CREATE TABLE revocation_events (
     -- spells SESSION_REVOKED as the literal 2; TestRevocationEventKindNumbering
     -- pins it, because a partial index is frozen history a query parameter
     -- cannot reach.
-    kind       INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 7),
+    kind       INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 8),
     subject_id TEXT NOT NULL,
     user_id    TEXT NOT NULL,
     user_auth_generation BIGINT NOT NULL DEFAULT 0,
@@ -499,6 +499,13 @@ CREATE TABLE revocation_event_sequence (
     last_seq BIGINT NOT NULL CHECK (last_seq >= 0)
 );
 INSERT INTO revocation_event_sequence (id, last_seq) VALUES (1, 0);
+
+-- Singleton lock row that serializes concurrent initial-admin /setup writes
+-- across Hub replicas when the users table is still empty.
+CREATE TABLE initial_setup_lock (
+    id INTEGER PRIMARY KEY CHECK (id = 1)
+);
+INSERT INTO initial_setup_lock (id) VALUES (1);
 
 CREATE TABLE hub_runtime_lease (
     singleton_id     INTEGER PRIMARY KEY CHECK (singleton_id = 1),
@@ -893,6 +900,7 @@ DROP TABLE IF EXISTS oauth_clients;
 DROP TABLE IF EXISTS hub_runtime_lease;
 DROP TABLE IF EXISTS revocation_events;
 DROP TABLE IF EXISTS revocation_event_sequence;
+DROP TABLE IF EXISTS initial_setup_lock;
 DROP TABLE IF EXISTS altcha_used_salts;
 DROP TABLE IF EXISTS passkey_credentials;
 DROP TABLE IF EXISTS hub_settings;

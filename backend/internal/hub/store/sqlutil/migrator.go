@@ -20,8 +20,8 @@ type GooseMigrator struct {
 // NewGooseMigrator creates a Migrator backed by a goose.Provider instance.
 // Unlike the legacy goose global-state API, each provider is independent
 // and safe for concurrent use.
-func NewGooseMigrator(dialect goose.Dialect, db *sql.DB, fsys fs.FS) (*GooseMigrator, error) {
-	provider, err := goose.NewProvider(dialect, db, fsys)
+func NewGooseMigrator(dialect goose.Dialect, db *sql.DB, fsys fs.FS, opts ...goose.ProviderOption) (*GooseMigrator, error) {
+	provider, err := goose.NewProvider(dialect, db, fsys, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("create goose provider: %w", err)
 	}

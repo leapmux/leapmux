@@ -135,19 +135,20 @@ func (s *Suite) testSessions(t *testing.T) {
 		// The WHERE clause uses LastActiveAt as a gate (last_active_at < ?),
 		// so use a future time to ensure the condition matches.
 		newActive := time.Now().Add(1 * time.Minute)
+		touchNow := time.Now().UTC()
 		n, err := st.Sessions().Touch(ctx, store.TouchSessionParams{
 			ID:           sess.ID,
 			ExpiresAt:    newExpiry,
 			LastActiveAt: newActive,
-		}, time.Now().UTC())
+		}, touchNow)
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), n, "a matched touch reports one updated row")
 
 		updated, err := st.Sessions().GetByID(ctx, sess.ID, time.Now().UTC())
 		require.NoError(t, err)
 		assert.WithinDuration(t, newExpiry, updated.ExpiresAt, time.Second)
-		// The SQL sets last_active_at to strftime('now'), not the passed value.
-		assert.WithinDuration(t, time.Now(), updated.LastActiveAt, 5*time.Second)
+		// Touch writes last_active_at from the caller's hub-clock now argument.
+		assert.WithinDuration(t, touchNow, updated.LastActiveAt, time.Second)
 	})
 
 	t.Run("delete", func(t *testing.T) {

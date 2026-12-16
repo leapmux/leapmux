@@ -1002,9 +1002,16 @@ func (e *Engine) CheckPinRetirement(ctx context.Context, owner userid.UserID, wo
 		cutoff := e.clock().UnixMilli()
 		ws := tx.Workspaces()
 		// Commit expiration before issuing proof so clock rollback cannot
-		// revive an expired reservation.
-		if err := ws.ExpirePinReservations(ctx, cutoff); err != nil {
-			return err
+		// revive an expired reservation. ExpirePinReservations deletes in
+		// batches, so drain until zero rows remain.
+		for {
+			expired, err := ws.ExpirePinReservations(ctx, cutoff)
+			if err != nil {
+				return err
+			}
+			if expired == 0 {
+				break
+			}
 		}
 		liveRes, err := ws.LivePinReservations(ctx, owner, workerID, ids, cutoff)
 		if err != nil {

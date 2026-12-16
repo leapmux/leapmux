@@ -1,15 +1,15 @@
--- Clock rule: expires_at columns are written by the hub process, so every
--- comparison of them binds the hub's clock (sqlc.arg(now)), never the
--- database clock. Timestamps that record when something happened
--- (created_at, updated_at, last_active_at) keep the database clock.
+-- Clock rule: expires_at and last_active_at are written and compared on the
+-- hub's clock (sqlc.arg(now)), never the database clock. Audit-only created_at
+-- keeps the database clock.
 
 -- name: CreateUserSession :exec
 INSERT INTO user_sessions (
-    id, secret_hash, user_id, expires_at, user_agent, ip_address, issued_to_client, auth_generation, elevation_proven_at, elevation_expires_at
+    id, secret_hash, user_id, last_active_at, expires_at, user_agent, ip_address, issued_to_client, auth_generation, elevation_proven_at, elevation_expires_at
 ) VALUES (
     sqlc.arg(id),
     sqlc.arg(secret_hash),
     sqlc.arg(user_id),
+    sqlc.arg(last_active_at),
     sqlc.arg(expires_at),
     sqlc.arg(user_agent),
     sqlc.arg(ip_address),
@@ -27,10 +27,14 @@ SELECT * FROM user_sessions WHERE id = $1 AND expires_at > sqlc.arg(now);
 -- serves a validated session from an in-memory cache for a short window, so a
 -- request can reach this UPDATE after the row expired; without the predicate
 -- that request would slide a dead session forward and revive it.
+-- last_active_at and expires_at both bind the hub clock so the debounce
+-- threshold comparison stays on one clock.
 UPDATE user_sessions
-SET last_active_at = NOW(),
-    expires_at = $1
-WHERE id = $2 AND last_active_at < $3 AND expires_at > sqlc.arg(now);
+SET last_active_at = sqlc.arg(now),
+    expires_at = sqlc.arg(expires_at)
+WHERE id = sqlc.arg(id)
+  AND last_active_at < sqlc.arg(last_active_at)
+  AND expires_at > sqlc.arg(now);
 
 -- name: DeleteUserSession :one
 DELETE FROM user_sessions WHERE id = $1 RETURNING id, user_id;
@@ -141,7 +145,11 @@ WHERE s.id = sqlc.arg(session_id)
   AND u.deleted_at IS NULL;
 
 -- name: DeleteExpiredUserSessions :execresult
-DELETE FROM user_sessions WHERE expires_at < sqlc.arg(now);
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
+WITH to_delete AS (
+    SELECT s.id FROM user_sessions s WHERE s.expires_at < sqlc.arg(now) LIMIT 1000
+)
+DELETE FROM user_sessions WHERE id IN (SELECT id FROM to_delete);
 
 -- name: DeleteUserSessionsByUser :exec
 DELETE FROM user_sessions WHERE user_id = $1;

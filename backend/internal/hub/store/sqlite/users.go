@@ -511,6 +511,7 @@ func (s *userStore) SetPendingEmail(ctx context.Context, p store.SetPendingEmail
 func (s *userStore) ClearPendingEmailCode(ctx context.Context, p store.ClearPendingEmailCodeParams) error {
 	return s.conn.queryError(s.conn.q.ClearPendingEmailCode(ctx, gendb.ClearPendingEmailCodeParams{
 		UnblockedAt: sqltime.NewSQLiteNullTime(store.UnblockedAtPtr(p.UnblockedAt)),
+		Now:         sqltime.NewSQLiteTime(time.Now().UTC()),
 		ID:          p.ID,
 	}))
 }
@@ -539,9 +540,20 @@ func (s *userStore) ClearCompetingPendingEmails(ctx context.Context, p store.Cle
 	}))
 }
 
+func (s *userStore) LockInitialSetup(ctx context.Context) error {
+	if !s.conn.inTx() {
+		return store.ErrLockingReadOutsideTransaction
+	}
+	_, err := s.conn.q.LockInitialSetup(ctx)
+	return s.conn.queryError(err)
+}
+
 func (s *userStore) Delete(ctx context.Context, id string) error {
 	return s.adminMembershipGuard().Remove(ctx, id, func(ctx context.Context, conn *sqliteConn) error {
-		err := conn.q.DeleteUser(ctx, id)
+		err := conn.q.DeleteUser(ctx, gendb.DeleteUserParams{
+			Now: sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+			ID:  id,
+		})
 		return conn.queryError(err)
 	})
 }
@@ -606,19 +618,36 @@ func (s *userStore) CompleteRecovery(ctx context.Context, p store.CompleteRecove
 	if err != nil {
 		return nil, err
 	}
-	row, err := s.conn.q.CompleteRecovery(ctx, gendb.CompleteRecoveryParams{
-		PasswordHash:          passwordHash,
-		FirstCredentialExempt: ptrconv.BoolToInt64(p.FirstCredentialExempt),
-		ID:                    p.ID,
-		PendingRecoveryToken:  p.PendingRecoveryToken,
+	var out *store.RecoveryRevocation
+	err = s.conn.withTransaction(ctx, func(conn *sqliteConn) error {
+		out = nil
+		row, err := conn.q.CompleteRecovery(ctx, gendb.CompleteRecoveryParams{
+			PasswordHash:          passwordHash,
+			FirstCredentialExempt: ptrconv.BoolToInt64(p.FirstCredentialExempt),
+			ID:                    p.ID,
+			PendingRecoveryToken:  p.PendingRecoveryToken,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return conn.queryError(err)
+		}
+		if err := emitCredentialEvent(ctx, conn, store.CredentialEvent{
+			Kind:               store.RevocationEventKindUserTokens,
+			SubjectID:          row.ID,
+			UserID:             row.ID,
+			UserAuthGeneration: row.AuthGeneration,
+		}); err != nil {
+			return err
+		}
+		out = &store.RecoveryRevocation{AuthGeneration: row.AuthGeneration}
+		return nil
 	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, store.ErrNotFound
-	}
 	if err != nil {
-		return nil, s.conn.queryError(err)
+		return nil, err
 	}
-	return &store.RecoveryRevocation{AuthGeneration: row.AuthGeneration}, nil
+	return out, nil
 }
 
 func (s *userStore) RevokeUserTokens(ctx context.Context, userID userid.UserID) (int64, error) {

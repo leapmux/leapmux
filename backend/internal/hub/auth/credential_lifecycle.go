@@ -409,6 +409,22 @@ func (e *CredentialLifecycleEffects) BearerElevationPolicyChanged(kind BearerKin
 	e.BearerElevationPolicyChangedBatch(kind, []string{tokenID})
 }
 
+// BearerPolicyInvalidated drops the cached UserInfo for one bearer after an
+// app-level policy change (elevation_allowed toggled, or effective scope
+// ceiling widened) without canceling leases or closing open channels.
+func (e *CredentialLifecycleEffects) BearerPolicyInvalidated(kind BearerKind, tokenID string) {
+	if e == nil {
+		return
+	}
+	if !kind.IsValid() || tokenID == "" {
+		warnBlankRevocationTarget("BearerPolicyInvalidated")
+		return
+	}
+	if e.contexts != nil {
+		e.contexts.InvalidateBearer(NewBearerRef(kind, tokenID))
+	}
+}
+
 // BearerElevationPolicyChangedBatch is BearerElevationPolicyChanged for a SET
 // of rows, as one registry invalidation: one lock acquisition and one
 // generation bump for the whole flag change, instead of one lock cycle per

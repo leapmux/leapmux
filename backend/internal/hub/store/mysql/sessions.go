@@ -75,12 +75,17 @@ func (s *sessionStore) Create(ctx context.Context, p store.CreateSessionParams) 
 	if err != nil {
 		return err
 	}
+	lastActiveAt := p.LastActiveAt
+	if lastActiveAt.IsZero() {
+		lastActiveAt = time.Now().UTC()
+	}
 	return (&mysqlStore{conn: s.conn}).RunInUserAuthTransaction(ctx, p.UserID, func(tx store.Store) error {
 		conn := tx.(*mysqlStore).conn
 		return conn.queryError(conn.q.CreateUserSession(ctx, gendb.CreateUserSessionParams{
 			SecretHash:         p.SecretHash,
 			ID:                 p.ID,
 			UserID:             p.UserID.String(),
+			LastActiveAt:       sqltime.NewMySQLTime(lastActiveAt),
 			ExpiresAt:          sqltime.NewMySQLTime(p.ExpiresAt),
 			UserAgent:          userAgent,
 			IpAddress:          ipAddress,

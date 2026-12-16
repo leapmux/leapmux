@@ -16,6 +16,7 @@ var SQLTruncateTableOrder = []string{
 	"oauth_user_links", "oauth_providers",
 	"altcha_used_salts", "hub_settings",
 	"hub_runtime_lease", "revocation_events", "revocation_event_sequence",
+	"initial_setup_lock",
 	"workspace_checkout_pins", "native_agent_tab_lineages", "layout_tabs",
 	"layout_floating_windows", "layout_nodes", "user_command_receipts",
 	"layout_event_entries", "layout_workspace_ends", "layout_event_heads",
@@ -47,7 +48,8 @@ var SQLTruncateTableOrder = []string{
 // list for the plain tables and another for the predicated ones could drop a
 // table from both.
 func TruncateStatement(table string) string {
-	if table == "oauth_clients" {
+	switch table {
+	case "oauth_clients":
 		// The built-in registrations are schema, not fixture data.
 		//
 		// The ordinal is interpolated from the enum rather than spelled, so a
@@ -58,6 +60,11 @@ func TruncateStatement(table string) string {
 		// leaving api_tokens.client_id with nothing to point at.
 		return fmt.Sprintf("DELETE FROM oauth_clients WHERE registration_source <> %d",
 			leapmuxv1.AppRegistrationSource_APP_REGISTRATION_SOURCE_BUILTIN)
+	case "initial_setup_lock":
+		// The singleton lock row (id = 1) is immutable schema state that
+		// serializes initial /setup across replicas; keep it seeded across
+		// test truncations.
+		return "DELETE FROM initial_setup_lock WHERE id <> 1"
 	}
 	return "DELETE FROM " + table
 }
