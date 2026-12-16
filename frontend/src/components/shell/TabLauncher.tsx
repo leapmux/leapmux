@@ -124,6 +124,16 @@ export const TabLauncher: Component<{
       : undefined
   }
   const isWelcomeScreen = () => !draft.workspaceId
+  const showVisibleHeading = () => isWelcomeScreen() || isOverlay()
+  const headingText = () => {
+    if (isWelcomeScreen())
+      return 'Start a workspace'
+    if (draft.origin.forkId)
+      return 'Fork agent'
+    if (draft.origin.parentTabId)
+      return 'New child tab'
+    return 'New tab'
+  }
   const isTileDraft = () => !draft.implicit && !!draft.workspaceId
   const showTipOfTheDay = createMemo(() => isWelcomeScreen() || !(tileSize().height > 0 && tileSize().height < 520))
   const close = () => launcher.close(draft)
@@ -485,7 +495,16 @@ export const TabLauncher: Component<{
           <>
             <div class={css.content}>
               <header class={css.header}>
-                <h1 class={srOnly}>New tab</h1>
+                <h1
+                  class={showVisibleHeading()
+                    ? (modes.length > 1
+                        ? css.headingRow
+                        : css.heading)
+                    : srOnly}
+                  data-testid="launcher-heading"
+                >
+                  {headingText()}
+                </h1>
                 <Show when={modes.length > 1}>
                   <PillGroup<LaunchMode>
                     label="Tab type"

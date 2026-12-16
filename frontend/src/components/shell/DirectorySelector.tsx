@@ -19,7 +19,7 @@ import { filesystemRoot, flavorFromOs } from '~/lib/paths'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { emptyState } from '~/styles/shared.css'
-import { style as pickerStyle } from './DirectorySelector.css'
+import { pickerFill, pickerInline } from './DirectorySelector.css'
 import { DriveSelector } from './DriveSelector'
 import { PathInput } from './PathInput'
 
@@ -52,6 +52,8 @@ interface DirectorySelectorProps {
   shortcutActive?: Accessor<boolean> | undefined
   tree: DirectoryTreeState
   repoGitStore: ReturnType<typeof createRepoGitStore>
+  /** When true, fill the parent flex column instead of taking an inline height. */
+  fill?: boolean
 }
 
 export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
@@ -171,7 +173,9 @@ export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
 
   return (
     <LabeledField
-      class={`vstack gap-1 ${pickerStyle}`}
+      class={`vstack gap-1 ${props.fill
+        ? pickerFill
+        : pickerInline}`}
       label="Working Directory"
       actions={(
         <>

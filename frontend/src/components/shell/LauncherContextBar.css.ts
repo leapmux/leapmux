@@ -1,5 +1,7 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
+import { body as dialogBody } from '~/components/common/Dialog.css'
 import { chipBase, overlineProperties } from '~/styles/shared.css'
+import { bodyHeight } from '~/styles/tokens'
 
 export const bar = style({
   display: 'flex',
@@ -173,11 +175,23 @@ export const chipMenuGroup = style({
 // `DropdownMenu` already applies `display: flex` under `&:popover-open`.
 export const folderPopover = style({
   width: 'min(540px, calc(100vw - 24px))',
-  maxHeight: 'min(480px, 72vh)',
-  overflowY: 'auto',
-  padding: 'var(--space-3)',
+  height: 'min(480px, 76dvh)',
+  maxHeight: `calc(${bodyHeight} - var(--space-6) * 2)`,
+  overflow: 'hidden',
+  padding: 0,
   flexDirection: 'column',
-  gap: 'var(--space-2)',
+  gap: 0,
+})
+
+export const folderPopoverWide = style({
+  width: 'min(760px, calc(100vw - 24px))',
+  height: 'min(540px, 78dvh)',
+})
+
+export const folderDialog = style({})
+
+globalStyle(`.${folderDialog} > .${dialogBody}`, {
+  padding: 0,
 })
 
 export const secondaryRow = style({

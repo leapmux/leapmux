@@ -5,7 +5,7 @@ import type { DraftTab, LaunchMode } from '~/stores/draftTabs.store'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
@@ -23,6 +23,7 @@ import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { deserializeDraftTabs, serializeDraftTabs } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { srOnly } from '~/styles/shared.css'
 import { settle } from '~/test-support/async'
 import { withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { menuOptionLabels, pickMenuValue } from '~/test-support/menu'
@@ -34,6 +35,7 @@ import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import { LauncherFullViewOverlay } from './LauncherFullViewOverlay'
 import { formatLauncherSendHint, formatTerminalCommandHint } from './launcherHelpers'
 import { isCrampedTile, TabLauncher } from './TabLauncher'
+import * as launcherCss from './TabLauncher.css'
 import { useLauncher } from './useLauncher'
 import * as UserMenuState from './UserMenuState'
 
@@ -1590,5 +1592,103 @@ describe('launcher lifetime', () => {
     resolveProviders()
     await staleRefresh
     expect(screen.getByTestId('launcher-refresh')).not.toHaveAttribute('data-refreshing', 'true')
+  }))
+
+  it('shows a visible heading only on the welcome screen and full-view overlay with contextual copy', () => withTestLayoutBridge(async () => {
+    // Inline workspace draft keeps its heading screen-reader-only.
+    const { draft, launcher } = setup('agent', false, [], undefined, true, undefined, true)
+    const inlineHeading = screen.getByTestId('launcher-heading')
+    expect(inlineHeading).toHaveTextContent('New tab')
+    expect(inlineHeading).toHaveClass(srOnly)
+
+    // Expanding into full-view overlay reveals the contextual heading, and collapsing restores srOnly.
+    launcher.expand(draft.id)
+    await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
+    const overlayHeading = within(screen.getByTestId('launcher-full-view')).getByTestId('launcher-heading')
+    expect(overlayHeading).toHaveTextContent('New tab')
+    expect(overlayHeading).not.toHaveClass(srOnly)
+    expect(overlayHeading).toHaveClass(launcherCss.headingRow)
+
+    launcher.collapse(draft.id)
+    await waitFor(() => expect(screen.getByTestId('tab-launcher')).toBeInTheDocument())
+    expect(within(screen.getByTestId('tab-launcher')).getByTestId('launcher-heading')).toHaveClass(srOnly)
+    cleanup()
+
+    // Child draft in full-view overlay shows "New child tab".
+    const parentTab: Tab = {
+      type: TabType.AGENT,
+      id: 'parent-1',
+      title: 'Parent agent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    }
+    const child = setup('agent', false, [parentTab], parentTab.id, true, undefined, true)
+    expect(screen.getByTestId('launcher-heading')).toHaveTextContent('New child tab')
+    expect(screen.getByTestId('launcher-heading')).toHaveClass(srOnly)
+    child.launcher.expand(child.draft.id)
+    await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
+    const childOverlayHeading = within(screen.getByTestId('launcher-full-view')).getByTestId('launcher-heading')
+    expect(childOverlayHeading).toHaveTextContent('New child tab')
+    expect(childOverlayHeading).toHaveClass(launcherCss.headingRow)
+    expect(childOverlayHeading).not.toHaveClass(srOnly)
+    cleanup()
+
+    // Fork draft (even with a parentTabId) shows "Fork agent" inline beside header actions in full-view overlay.
+    const fork = setup('agent', false, [parentTab], parentTab.id, true, { forkId: parentTab.id }, true)
+    expect(screen.getByTestId('launcher-heading')).toHaveTextContent('Fork agent')
+    expect(screen.getByTestId('launcher-heading')).toHaveClass(srOnly)
+    fork.launcher.expand(fork.draft.id)
+    await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
+    const forkHeading = within(screen.getByTestId('launcher-full-view')).getByTestId('launcher-heading')
+    expect(forkHeading).toHaveTextContent('Fork agent')
+    expect(forkHeading).toHaveClass(launcherCss.heading)
+    expect(forkHeading).not.toHaveClass(launcherCss.headingRow)
+    expect(forkHeading).not.toHaveClass(srOnly)
+    cleanup()
+
+    // No-workspace welcome screen shows "Start a workspace" visibly.
+    const stores = createTestTabStores('ws-welcome')
+    const repoGitStore = createRepoGitStore()
+    const drafts = createDraftTabStore()
+    const welcomeLauncher = useLauncher({
+      metadata: stores.metadata,
+      drafts,
+      view: stores.view,
+      selection: stores.selection,
+      layout: stores.layoutStore,
+      activeWorkspace: () => null,
+      writable: () => true,
+      ready: () => true,
+      retry: vi.fn(),
+      creation: createTestTabCreation(stores),
+      browser: vi.fn(async () => true),
+      selectWorkspace: vi.fn(),
+      selectTab: vi.fn(),
+      openChildFile: vi.fn(),
+      pins: createCheckoutPinsStore({
+        online: () => true,
+        visible: () => true,
+        repoGit: repoGitStore,
+        retryablePinEdits: () => [],
+        retryPinEdit: vi.fn(),
+      }),
+    })
+    render(withPreferences(() => (
+      <TabLauncher
+        draft={welcomeLauncher.welcomeDraft()}
+        launcher={welcomeLauncher}
+        view={stores.view}
+        repoGitStore={repoGitStore}
+        activity={() => undefined}
+      />
+    )))
+    const welcomeHeading = screen.getByTestId('launcher-heading')
+    expect(welcomeHeading).toHaveTextContent('Start a workspace')
+    expect(welcomeHeading).toHaveClass(launcherCss.headingRow)
+    expect(welcomeHeading).not.toHaveClass(srOnly)
   }))
 })

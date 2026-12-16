@@ -1,5 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { chipBase, overlineProperties } from '~/styles/shared.css'
+import { touchScrollContain } from '~/styles/popover.css'
+import { chipBase, controlReset, overlineProperties } from '~/styles/shared.css'
+import { breakpoints } from '~/styles/tokens'
 
 export const narrowLauncher = '(width < 560px)'
 const compactLauncher = '(width <= 540px)'
@@ -71,6 +73,22 @@ export const header = style({
   flexWrap: 'wrap',
   minWidth: 0,
 })
+
+export const heading = style({
+  margin: 0,
+  fontSize: 'var(--text-5)',
+  fontWeight: 'var(--font-semibold)',
+  lineHeight: 1.25,
+  letterSpacing: '-0.015em',
+  color: 'var(--foreground)',
+})
+
+export const headingRow = style([
+  heading,
+  {
+    flex: '1 0 100%',
+  },
+])
 
 export const headerActions = style({
   display: 'flex',
@@ -194,19 +212,208 @@ export const compactActionButton = style({
   minHeight: '28px',
 })
 
-/** One directory row inside the Working folders card. */
-export const folderRow = style({
+/** Header bar inside the desktop folder popover showing the active path and Remove action. */
+export const folderPopoverHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-3)',
+  borderBottom: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  flexShrink: 0,
+  minWidth: 0,
+})
+
+/** Active path strip inside the mobile full-height folder dialog. */
+export const folderDialogCurrentStrip = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-3)',
+  borderTop: '1px solid var(--border)',
+  borderBottom: '1px solid var(--border)',
+  backgroundColor: 'var(--faint)',
+  flexShrink: 0,
+  minWidth: 0,
+})
+
+/** Segmented Quick / Browse switch bar inside the mobile folder dialog. */
+export const folderDialogTabs = style({
+  display: 'flex',
+  alignItems: 'center',
+  padding: 'var(--space-2) var(--space-3)',
+  borderBottom: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  flexShrink: 0,
+})
+
+export const folderPickerErrorWrap = style({
+  padding: 'var(--space-2) var(--space-3) 0',
+  flexShrink: 0,
+})
+
+/** Main horizontal split inside the desktop folder popover. */
+export const folderPopoverBody = style({
+  display: 'flex',
+  flex: 1,
+  minHeight: 0,
+  minWidth: 0,
+  overflow: 'hidden',
+})
+
+/** Responsive two-pane folder picker inside the inline attached panel. */
+export const inlineFolderSplit = style({
   'display': 'flex',
-  'alignItems': 'center',
-  'justifyContent': 'space-between',
-  'gap': 'var(--space-2)',
+  'height': 'clamp(340px, 48dvh, 440px)',
   'minWidth': 0,
+  'border': '1px solid var(--border)',
+  'borderRadius': 'var(--radius-medium)',
+  'backgroundColor': 'var(--card)',
+  'overflow': 'hidden',
   '@container': {
     [narrowLauncher]: {
       flexDirection: 'column',
-      alignItems: 'stretch',
+      height: 'auto',
+      overflow: 'visible',
     },
   },
+})
+
+/** Left quick-folder sidebar inside the desktop popover and wide inline picker. */
+export const quickRail = style({
+  'width': 'clamp(210px, 34%, 252px)',
+  'flexShrink': 0,
+  'borderInlineEnd': '1px solid var(--border)',
+  'backgroundColor': 'var(--faint)',
+  'display': 'flex',
+  'flexDirection': 'column',
+  'minHeight': 0,
+  'minWidth': 0,
+  '@container': {
+    [narrowLauncher]: {
+      width: '100%',
+      borderInlineEnd: 0,
+      borderBottom: '1px solid var(--border)',
+    },
+  },
+})
+
+/** Full-height Quick tab pane inside the mobile folder dialog. */
+export const mobileQuickPane = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minHeight: 0,
+  minWidth: 0,
+  backgroundColor: 'var(--faint)',
+})
+
+/** Independently scrollable list of Pinned and Recent sections inside the rail or mobile Quick tab. */
+export const quickRailScroll = style([
+  touchScrollContain,
+  {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-2)',
+    flex: 1,
+    minHeight: 0,
+    minWidth: 0,
+    overflowY: 'auto',
+    padding: 'var(--space-2) 0',
+  },
+])
+
+/** Pinned Scratch actions anchored to the bottom of the quick rail or mobile Quick tab. */
+export const quickRailScratch = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '2px',
+  padding: 'var(--space-2)',
+  borderTop: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  flexShrink: 0,
+})
+
+export const quickRailScratchAction = style([
+  controlReset,
+  {
+    'boxSizing': 'border-box',
+    'display': 'flex',
+    'alignItems': 'center',
+    'gap': 'var(--space-2)',
+    'width': '100%',
+    'padding': 'var(--space-1) var(--space-2)',
+    'borderRadius': 'var(--radius-medium)',
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 'var(--font-medium)',
+    'lineHeight': 1.35,
+    'color': 'var(--foreground)',
+    'cursor': 'pointer',
+    'transition': 'background-color var(--transition-fast)',
+    ':hover': {
+      backgroundColor: 'var(--muted)',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '-2px',
+    },
+    ':disabled': {
+      opacity: 0.55,
+      cursor: 'default',
+    },
+    '@media': {
+      [`(max-width: ${breakpoints.sm - 1}px)`]: {
+        padding: 'var(--space-2)',
+      },
+    },
+  },
+])
+
+/** Right Browse pane (desktop) or Browse tab body (mobile) hosting DirectorySelector + pinned footer. */
+export const browsePane = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minWidth: 0,
+  minHeight: 0,
+  backgroundColor: 'var(--card)',
+})
+
+export const browseBody = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minWidth: 0,
+  minHeight: 0,
+  padding: 'var(--space-2) var(--space-3) 0',
+})
+
+/** Browse body inside `inlineFolderSplit`: fills the split height on wide tiles and takes an explicit height when stacked. */
+export const inlineBrowseBody = style([
+  browseBody,
+  {
+    '@container': {
+      [narrowLauncher]: {
+        flex: 'none',
+        height: 'clamp(260px, 44dvh, 360px)',
+      },
+    },
+  },
+])
+
+export const browseFooter = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+  gap: 'var(--space-2)',
+  flexWrap: 'wrap',
+  padding: 'var(--space-2) var(--space-3)',
+  marginTop: 'var(--space-2)',
+  borderTop: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  flexShrink: 0,
 })
 
 export const folderIdentity = style({
@@ -233,15 +440,10 @@ export const path = style({
 })
 
 export const folderActions = style({
-  'display': 'flex',
-  'alignItems': 'center',
-  'gap': 'var(--space-1)',
-  'flexShrink': 0,
-  '@container': {
-    [narrowLauncher]: {
-      flexWrap: 'wrap',
-    },
-  },
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
 })
 
 export const scratchBanner = style({
@@ -272,7 +474,6 @@ export const picker = style({
   flexDirection: 'column',
   gap: 'var(--space-2)',
   minWidth: 0,
-  overflow: 'auto',
 })
 
 export const pickerFooter = style({
@@ -283,46 +484,61 @@ export const pickerFooter = style({
   flexWrap: 'wrap',
 })
 
-export const suggestionGridInPicker = style({
-  'display': 'grid',
-  'gridTemplateColumns': 'repeat(auto-fit, minmax(220px, 1fr))',
-  'gap': 'var(--space-3)',
-  'minWidth': 0,
-  'paddingBottom': 'var(--space-3)',
-  'borderBottom': '1px solid var(--border)',
-  '@container': {
-    [narrowLauncher]: {
-      gridTemplateColumns: 'minmax(0, 1fr)',
-    },
-  },
+export const quickFoldersList = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  minWidth: 0,
 })
 
 export const suggestionColumn = style({
   display: 'flex',
   flexDirection: 'column',
-  gap: 'var(--space-1)',
   minWidth: 0,
 })
 
-export const suggestionButton = style({
-  display: 'flex',
-  alignItems: 'flex-start',
-  justifyContent: 'flex-start',
-  gap: 'var(--space-2)',
-  width: '100%',
-  maxWidth: '100%',
-  minWidth: 0,
-  padding: 'var(--space-2)',
-  textAlign: 'left',
-  height: 'auto',
-  backgroundColor: 'var(--card)',
-  selectors: {
-    '&[data-active="true"]': {
-      borderColor: 'var(--primary)',
-      backgroundColor: 'color-mix(in oklab, var(--primary) 8%, var(--card))',
+export const quickSectionOverline = style({
+  ...overlineProperties,
+  display: 'block',
+  margin: 0,
+  padding: '0 var(--space-3) var(--space-1)',
+})
+
+export const quickRow = style([
+  controlReset,
+  {
+    'boxSizing': 'border-box',
+    'display': 'flex',
+    'alignItems': 'flex-start',
+    'justifyContent': 'flex-start',
+    'gap': 'var(--space-2)',
+    'width': '100%',
+    'minWidth': 0,
+    'padding': 'var(--space-1) var(--space-3)',
+    'textAlign': 'left',
+    'backgroundColor': 'transparent',
+    'color': 'var(--foreground)',
+    'cursor': 'pointer',
+    'transition': 'background-color var(--transition-fast)',
+    ':hover': {
+      backgroundColor: 'var(--muted)',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '-2px',
+    },
+    'selectors': {
+      '&[data-active="true"]': {
+        backgroundColor: 'var(--secondary)',
+      },
+    },
+    '@media': {
+      [`(max-width: ${breakpoints.sm - 1}px)`]: {
+        padding: 'var(--space-2) var(--space-3)',
+      },
     },
   },
-})
+])
 
 export const suggestionText = style({
   display: 'flex',
@@ -367,6 +583,8 @@ export const suggestionToggle = style([
   chipBase,
   {
     'alignSelf': 'flex-start',
+    'marginInlineStart': 'var(--space-2)',
+    'marginTop': 'var(--space-1)',
     'padding': 'var(--space-1) var(--space-2)',
     'fontSize': 'var(--text-8)',
     'fontWeight': 'var(--font-medium)',
@@ -398,18 +616,25 @@ export const inventoryRow = style({
   },
 })
 
-export const inventoryPathButton = style([
-  suggestionButton,
-  {
-    flex: '1 1 0',
-    alignItems: 'flex-start',
-    whiteSpace: 'normal',
-    overflowWrap: 'anywhere',
-    fontFamily: 'var(--font-mono)',
-    fontSize: 'var(--text-8)',
-    lineHeight: 1.4,
-  },
-])
+export const inventoryPathButton = style({
+  display: 'flex',
+  alignItems: 'flex-start',
+  justifyContent: 'flex-start',
+  gap: 'var(--space-2)',
+  flex: '1 1 0',
+  width: '100%',
+  maxWidth: '100%',
+  minWidth: 0,
+  padding: 'var(--space-2)',
+  textAlign: 'left',
+  height: 'auto',
+  backgroundColor: 'var(--card)',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 1.4,
+})
 
 export const scratchInventoryTriggerRow = style({
   display: 'flex',
@@ -419,7 +644,16 @@ export const scratchInventoryTriggerRow = style({
   flexWrap: 'wrap',
   paddingTop: 'var(--space-2)',
   borderTop: '1px solid var(--border)',
+  flexShrink: 0,
 })
+
+export const scratchInventoryTriggerBar = style([
+  scratchInventoryTriggerRow,
+  {
+    padding: 'var(--space-2) var(--space-3)',
+    backgroundColor: 'var(--card)',
+  },
+])
 
 export const subtleGhostAction = style([
   chipBase,

@@ -15,13 +15,22 @@ import { rememberLastWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import { isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { breakpoints } from '~/styles/tokens'
 import { deferred } from '~/test-support/async'
 import { testLaunch } from '~/test-support/launch'
+import { stubMatchMedia } from '~/test-support/matchMediaStub'
 import { changeDirectories, LaunchDirectories, QUICK_FOLDER_PREVIEW_LIMIT, useLaunchLocation } from './LaunchDirectories'
+import * as contextCss from './LauncherContextBar.css'
 
 vi.mock('./DirectorySelector', () => ({
-  DirectorySelector: (props: { state: { workingDir: () => string, setWorkingDir: (dir: string) => void } }) => (
-    <input aria-label="Folder path" value={props.state.workingDir()} onInput={event => props.state.setWorkingDir(event.currentTarget.value)} />
+  DirectorySelector: (props: { fill?: boolean, shortcutActive?: () => boolean, state: { workingDir: () => string, setWorkingDir: (dir: string) => void } }) => (
+    <input
+      aria-label="Folder path"
+      data-fill={props.fill ? 'true' : 'false'}
+      data-has-shortcut-active={props.shortcutActive ? 'true' : 'false'}
+      value={props.state.workingDir()}
+      onInput={event => props.state.setWorkingDir(event.currentTarget.value)}
+    />
   ),
 }))
 
@@ -825,5 +834,218 @@ describe('LaunchDirectories', () => {
     fireEvent.click(screen.getByTestId('choose-primary'))
     const reopened = screen.getByLabelText('Folder path') as HTMLInputElement
     expect(reopened.value).toBe('/home/b')
+  })
+
+  it('uses the wide two-pane desktop popover when quick folders exist and single-pane fill mode otherwise', () => {
+    const launchWithQuick = {
+      ...testLaunch('agent', 'host', '/work/primary'),
+      pins: [
+        {
+          workerId: 'host',
+          pinId: 'pin-1',
+          path: '/work/primary',
+          state: 'ready' as const,
+        },
+      ],
+      recent: [
+        '/work/extra',
+      ],
+    }
+    launchWithQuick.edit({
+      additionalDirs: ['/work/extra'],
+    }, false)
+    const { unmount } = render(() => (
+      <LaunchDirectories
+        binding={launchWithQuick}
+        location={{
+          workerId: () => 'host',
+          setLocation: (workingDir, patch) => launchWithQuick.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent
+        additionalDirectoryCapability="supported"
+      />
+    ))
+
+    const widePopover = screen.getByTestId('launcher-folder-popover')
+    expect(widePopover).toHaveClass(contextCss.folderPopoverWide)
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    const desktopInput = within(widePopover).getByLabelText('Folder path')
+    expect(desktopInput).toHaveAttribute('data-fill', 'true')
+    expect(desktopInput).toHaveAttribute('data-has-shortcut-active', 'true')
+
+    // Picking a folder that is already in additionalDirs surfaces the alert inside the open popover.
+    fireEvent.click(within(widePopover).getByRole('button', { name: /extra/, hidden: true }))
+    expect(within(widePopover).getByRole('alert', { hidden: true })).toHaveTextContent('Choose each folder only once.')
+    expect(screen.getAllByRole('alert', { hidden: true })).toHaveLength(1)
+
+    // Opening Add folder with quick folders uses the inline split (fill=true) and reports duplicates in attachedPanel.
+    fireEvent.click(screen.getByRole('button', { name: 'Add folder' }))
+    const extraInputs = screen.getAllByLabelText('Folder path')
+    expect(extraInputs[extraInputs.length - 1]).toHaveAttribute('data-fill', 'true')
+    fireEvent.click(within(screen.getAllByTestId('launcher-pinned-folders').at(-1)!).getByRole('button', { name: /primary/ }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose each folder only once.')
+    unmount()
+
+    // Without Pinned or Recent folders, the desktop popover stays single-pane without the wide class.
+    const launchEmpty = testLaunch('agent', 'host', '/work/solo')
+    render(() => (
+      <LaunchDirectories
+        binding={launchEmpty}
+        location={{
+          workerId: () => 'host',
+          setLocation: (workingDir, patch) => launchEmpty.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent
+        additionalDirectoryCapability="supported"
+      />
+    ))
+    const narrowPopover = screen.getByTestId('launcher-folder-popover')
+    expect(narrowPopover).not.toHaveClass(contextCss.folderPopoverWide)
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    expect(within(narrowPopover).getByLabelText('Folder path')).toHaveAttribute('data-fill', 'true')
+  })
+
+  it('opens a full-height tabbed Dialog on phone viewports and switches cleanly across breakpoints', () => {
+    const mm = stubMatchMedia()
+    const query = `(max-width: ${breakpoints.sm - 1}px)`
+    const originalMatchMedia = window.matchMedia
+    const listeners = new Set<(e: { matches: boolean }) => void>()
+    let matchesPhone = true
+    window.matchMedia = ((q: string) => {
+      if (q !== query)
+        return originalMatchMedia(q)
+      return {
+        get matches() { return matchesPhone },
+        addListener: (cb: (e: { matches: boolean }) => void) => listeners.add(cb),
+        removeListener: (cb: (e: { matches: boolean }) => void) => listeners.delete(cb),
+        addEventListener: (_type: string, cb: (e: { matches: boolean }) => void) => listeners.add(cb),
+        removeEventListener: (_type: string, cb: (e: { matches: boolean }) => void) => listeners.delete(cb),
+      } as unknown as MediaQueryList
+    }) as typeof window.matchMedia
+    try {
+      const onClose = vi.fn()
+      const launch = {
+        ...testLaunch('agent', 'host', '/work/primary'),
+        pins: [
+          {
+            workerId: 'host',
+            pinId: 'pin-1',
+            path: '/work/primary',
+            state: 'ready' as const,
+          },
+        ],
+        recent: [
+          '/work/recent-a',
+          '/work/extra',
+        ],
+      }
+      launch.edit({
+        additionalDirs: ['/work/extra'],
+      }, false)
+
+      const { unmount } = render(() => (
+        <LaunchDirectories
+          binding={launch}
+          location={{
+            workerId: () => 'host',
+            setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+          }}
+          tree={createDirectoryTreeState()}
+          repoGitStore={createRepoGitStore()}
+          agent
+          additionalDirectoryCapability="supported"
+          onClose={onClose}
+        />
+      ))
+
+      expect(screen.queryByTestId('launcher-folder-popover')).toBeNull()
+      fireEvent.click(screen.getByTestId('choose-primary'))
+
+      const dialog = screen.getByTestId('launcher-folder-dialog')
+      expect(dialog).toBeInTheDocument()
+      // Defaults to Quick tab when quick folders exist.
+      expect(within(dialog).getByRole('radiogroup', { name: 'Folder picker view' })).toBeInTheDocument()
+      expect(within(dialog).getByTestId('launcher-quick-folders')).toBeInTheDocument()
+      expect(within(dialog).queryByLabelText('Folder path')).toBeNull()
+
+      // Duplicate selection surfaces the alert inside the mobile dialog.
+      fireEvent.click(within(dialog).getByRole('button', { name: /extra/ }))
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('Choose each folder only once.')
+
+      // Switch to Browse tab: DirectorySelector fills the dialog and registers dialog-scoped shortcuts.
+      fireEvent.click(within(dialog).getByRole('radio', { name: 'Browse' }))
+      const input = within(dialog).getByLabelText('Folder path') as HTMLInputElement
+      expect(input).toHaveAttribute('data-fill', 'true')
+      expect(input).toHaveAttribute('data-has-shortcut-active', 'false')
+
+      // Clicking Cancel discards unconfirmed input, closes the dialog, and notifies onClose.
+      fireEvent.input(input, {
+        target: { value: '/work/discarded' },
+      })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      expect(launch.form.workingDir).toBe('/work/primary')
+      expect(screen.queryByTestId('launcher-folder-dialog')).toBeNull()
+      expect(onClose).toHaveBeenCalledTimes(1)
+
+      // Reopen, switch to Browse, and confirm with Use folder.
+      fireEvent.click(screen.getByTestId('choose-primary'))
+      const reopenedDialog = screen.getByTestId('launcher-folder-dialog')
+      fireEvent.click(within(reopenedDialog).getByRole('radio', { name: 'Browse' }))
+      const reopenedInput = within(reopenedDialog).getByLabelText('Folder path') as HTMLInputElement
+      expect(reopenedInput.value).toBe('/work/primary')
+      fireEvent.input(reopenedInput, {
+        target: { value: '/work/browsed' },
+      })
+      fireEvent.click(within(reopenedDialog).getByRole('button', { name: 'Use folder' }))
+
+      expect(launch.form.workingDir).toBe('/work/browsed')
+      expect(screen.queryByTestId('launcher-folder-dialog')).toBeNull()
+      expect(onClose).toHaveBeenCalledTimes(2)
+
+      // Resizing from phone to desktop while open closes the mobile dialog cleanly.
+      fireEvent.click(screen.getByTestId('choose-primary'))
+      expect(screen.getByTestId('launcher-folder-dialog')).toBeInTheDocument()
+      matchesPhone = false
+      for (const listener of listeners)
+        listener({ matches: false })
+      expect(screen.queryByTestId('launcher-folder-dialog')).toBeNull()
+      expect(screen.getByTestId('launcher-folder-popover')).toBeInTheDocument()
+      unmount()
+
+      // Phone viewport with NO quick folders skips the Quick/Browse PillGroup and opens directly into Browse.
+      matchesPhone = true
+      const emptyLaunch = testLaunch('agent', 'host', '/work/only')
+      render(() => (
+        <LaunchDirectories
+          binding={emptyLaunch}
+          location={{
+            workerId: () => 'host',
+            setLocation: (workingDir, patch) => emptyLaunch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+          }}
+          tree={createDirectoryTreeState()}
+          repoGitStore={createRepoGitStore()}
+          agent
+          additionalDirectoryCapability="supported"
+        />
+      ))
+      fireEvent.click(screen.getByTestId('choose-primary'))
+      const browseOnlyDialog = screen.getByTestId('launcher-folder-dialog')
+      expect(within(browseOnlyDialog).queryByRole('radiogroup', { name: 'Folder picker view' })).toBeNull()
+      expect(within(browseOnlyDialog).getByLabelText('Folder path')).toHaveAttribute('data-fill', 'true')
+      expect(within(browseOnlyDialog).getByRole('button', { name: 'Use Scratch folder' })).toBeInTheDocument()
+
+      // Removing the primary folder from inside the mobile dialog closes it and opens the inline picker.
+      fireEvent.click(within(browseOnlyDialog).getByRole('button', { name: 'Remove' }))
+      expect(emptyLaunch.form.workingDir).toBe('')
+      expect(screen.queryByTestId('launcher-folder-dialog')).toBeNull()
+      expect(screen.getByLabelText('Folder path')).toHaveAttribute('data-fill', 'false')
+    }
+    finally {
+      mm.restore()
+    }
   })
 })
