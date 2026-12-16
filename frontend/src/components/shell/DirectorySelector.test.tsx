@@ -5,6 +5,7 @@ import { refreshFileTree, registerDialogFileTreeOps, registerSidebarFileTreeOps,
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { DirectorySelector } from './DirectorySelector'
+import { pickerFill, pickerInline } from './DirectorySelector.css'
 
 vi.mock('~/components/tree/DirectoryTree', () => ({
   DirectoryTree: (props: {
@@ -492,5 +493,23 @@ describe('DirectorySelector home button', () => {
       'directory-selector-home',
       'directory-selector-refresh',
     ])
+  })
+
+  it('applies pickerInline by default and pickerFill when fill is enabled', () => {
+    const { state, tree } = makeState()
+    const inlineRender = render(withPreferences(() => (
+      <DirectorySelector state={state as any} tree={tree as any} repoGitStore={createRepoGitStore()} />
+    )))
+    const inlineField = inlineRender.container.firstElementChild as HTMLElement
+    expect(inlineField).toHaveClass(pickerInline)
+    expect(inlineField).not.toHaveClass(pickerFill)
+    inlineRender.unmount()
+
+    const fillRender = render(withPreferences(() => (
+      <DirectorySelector fill state={state as any} tree={tree as any} repoGitStore={createRepoGitStore()} />
+    )))
+    const fillField = fillRender.container.firstElementChild as HTMLElement
+    expect(fillField).toHaveClass(pickerFill)
+    expect(fillField).not.toHaveClass(pickerInline)
   })
 })

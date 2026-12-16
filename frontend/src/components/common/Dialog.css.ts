@@ -509,39 +509,22 @@ export const labelRow = style({
   gap: 'var(--space-2)',
 })
 
-// A flex COLUMN, not a block: the box holds the path input, the optional
-// flavor hint, and the tree. As a block it would give the tree its full height
-// beside those siblings, push the last rows past the bottom edge, and clip them
-// out of reach behind `overflow: hidden`.
-//
-// The minHeight is a floor for the whole box. Every ancestor up to the
-// fixed-height `tall` dialog clamps itself with `minHeight: 0`, so a
-// `minHeight: 0` here let the tree be squeezed to a couple of rows whenever
-// the viewport ran short (small windows, tall top sections, the stacked
-// single-column layout). 240px keeps roughly eight tree rows (~25px each,
-// after the path input and the tree's own padding take theirs); a panel too
-// small to spare that scrolls instead of clipping (see `leftPanel`).
-//
-// The phone-band maxHeight pairs with the panels giving up their scrollboxes
-// there: nothing bounds this box once the panel flows into the section's
-// scroll, and an unbounded tree unrolls its whole listing into that scroll —
-// the reader would page past every expanded folder to reach the git options
-// below. Capped, it stays a compact list widget scrolling inside its border.
-// 40vh sits near the 240px floor on phone-portrait viewports; on shorter
-// (landscape) ones the floor wins and the box holds at eight rows.
+// A flex COLUMN, not a block: the box holds the path input and the tree.
+// As a block it would give the tree its full height beside those siblings,
+// push the last rows past the bottom edge, and clip them behind `overflow: hidden`.
+// `flex: 1` and `minHeight: 0` let the box fill whatever height its parent
+// provides (full-height Browse pane in the desktop folder popover / mobile
+// folder dialog, or the explicit inline height in
+// `~/components/shell/DirectorySelector.css.ts`).
 export const treeContainer = style({
-  'display': 'flex',
-  'flexDirection': 'column',
-  'flex': 1,
-  'minHeight': '240px',
-  'border': '1px solid var(--border)',
-  'borderRadius': 'var(--radius-medium)',
-  'overflow': 'hidden',
-  '@media': {
-    [`(max-width: ${breakpoints.sm - 1}px)`]: {
-      maxHeight: '40vh',
-    },
-  },
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minHeight: 0,
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--background)',
+  overflow: 'hidden',
 })
 
 /** For a lone child of {@link treeContainer} that should fill the box. */

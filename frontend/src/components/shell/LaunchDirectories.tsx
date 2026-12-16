@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js'
 import type { CheckoutLaunchBinding } from './useLauncher'
+import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { ScratchFolder } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { DirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import type { WorkerDialog } from '~/hooks/useWorkerDialog'
@@ -13,11 +14,14 @@ import Pin from 'lucide-solid/icons/pin'
 import Plus from 'lucide-solid/icons/plus'
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { workerPrivate } from '~/api/workerRpc'
+import { Dialog } from '~/components/common/Dialog'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { PathTail } from '~/components/common/PathTail'
+import { PillGroup } from '~/components/common/PillGroup'
 import { Tooltip } from '~/components/common/Tooltip'
 import { GitMode } from '~/hooks/useGitModeState'
+import { useViewportBelow } from '~/hooks/useViewportBelow'
 import { storageAccountId } from '~/lib/browserStorage'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatErrorMessage } from '~/lib/errors'
@@ -25,6 +29,7 @@ import { splitQuickFolderLabel } from '~/lib/paths'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { breakpoints } from '~/styles/tokens'
 import { DirectorySelector } from './DirectorySelector'
 import * as contextCss from './LauncherContextBar.css'
 import { useActionRef } from './launcherHelpers'
@@ -237,6 +242,7 @@ export const LaunchDirectories: Component<{
   onClose?: () => void
 }> = (props) => {
   const [picker, setPicker] = createSignal<'primary' | 'extra'>()
+  const [mobileTab, setMobileTab] = createSignal<'quick' | 'browse'>('quick')
   const [path, setPath] = createSignal('')
   const [error, setError] = createSignal('')
   const [inventory, setInventory] = createSignal<ScratchFolder[]>()
@@ -244,6 +250,7 @@ export const LaunchDirectories: Component<{
   const [busy, setBusy] = createSignal(false)
   const [showAllPins, setShowAllPins] = createSignal(false)
   const [showAllRecent, setShowAllRecent] = createSignal(false)
+  const isPhone = useViewportBelow(breakpoints.sm)
   let folderPopoverEl: HTMLElement | undefined
   let disposed = false
   onCleanup(() => {
@@ -270,6 +277,7 @@ export const LaunchDirectories: Component<{
       : raw
   }
   const closePicker = () => {
+    const wasPrimaryDialog = isPhone() && picker() === 'primary'
     setPicker(undefined)
     setPath('')
     setError('')
@@ -279,7 +287,28 @@ export const LaunchDirectories: Component<{
     catch {
       // Popover already closed or unmounted.
     }
+    if (wasPrimaryDialog)
+      props.onClose?.()
   }
+  const openPhonePicker = () => {
+    setMobileTab(hasQuickFolders()
+      ? 'quick'
+      : 'browse')
+    setPicker('primary')
+    setPath(form().workingDir)
+    setError('')
+  }
+  const handlePhoneDialogClose = () => {
+    if (picker() === 'primary')
+      setPicker(undefined)
+    setPath('')
+    setError('')
+    props.onClose?.()
+  }
+  createEffect(on(isPhone, () => {
+    if (picker() === 'primary')
+      closePicker()
+  }, { defer: true }))
   let request: AbortController | undefined
   createEffect(on(() => props.location.workerId(), () => {
     request?.abort()
@@ -381,6 +410,7 @@ export const LaunchDirectories: Component<{
   }
   function pick(kind: 'primary' | 'extra') {
     setPicker(kind)
+    setError('')
     setPath(kind === 'primary'
       ? form().workingDir
       : '')
@@ -425,7 +455,7 @@ export const LaunchDirectories: Component<{
   }) => (
     <Show when={opts.items().length > 0}>
       <div class={css.suggestionColumn} data-testid={opts.testId}>
-        <span class={css.sectionOverline}>{opts.title}</span>
+        <span class={css.quickSectionOverline}>{opts.title}</span>
         <For each={opts.showAll()
           ? opts.items()
           : opts.items().slice(0, QUICK_FOLDER_PREVIEW_LIMIT)}
@@ -436,7 +466,7 @@ export const LaunchDirectories: Component<{
               <Tooltip text={item.path} showWhen="clipped">
                 <button
                   type="button"
-                  class={`outline ${css.suggestionButton}`}
+                  class={css.quickRow}
                   data-active={isFolderSelected(item.path, item.pinId)
                     ? 'true'
                     : 'false'}
@@ -472,7 +502,7 @@ export const LaunchDirectories: Component<{
   )
   const renderQuickFolders = () => (
     <Show when={hasQuickFolders()}>
-      <div class={css.suggestionGridInPicker} data-testid="launcher-quick-folders">
+      <div class={css.quickFoldersList} data-testid="launcher-quick-folders">
         {renderQuickFolderColumn({
           title: 'Pinned',
           testId: 'launcher-pinned-folders',
@@ -492,10 +522,19 @@ export const LaunchDirectories: Component<{
       </div>
     </Show>
   )
-  const renderDirectoryPicker = (cancelOpts: { show: () => boolean, label: string, markInlineCancel?: boolean }) => (
-    <div class={css.picker}>
+  const renderDirectoryPicker = (opts: {
+    showCancel: () => boolean
+    cancelLabel: string
+    markInlineCancel?: boolean
+    layout: 'fill' | 'inline-split' | 'inline'
+    inDialog?: boolean
+  }) => {
+    const selector = (
       <DirectorySelector
-        shortcutActive={props.binding.shortcutsActive}
+        fill={opts.layout !== 'inline'}
+        shortcutActive={opts.inDialog
+          ? undefined
+          : props.binding.shortcutsActive}
         tree={props.tree}
         repoGitStore={props.repoGitStore}
         state={{
@@ -504,23 +543,44 @@ export const LaunchDirectories: Component<{
           setWorkingDir: setPath,
         }}
       />
-      <div class={css.pickerFooter}>
-        <Show when={cancelOpts.show()}>
+    )
+    const actions = (
+      <>
+        <Show when={opts.showCancel()}>
           <button
             type="button"
             class="outline"
-            {...(cancelOpts.markInlineCancel
+            {...(opts.markInlineCancel
               ? { 'data-cancel-folder-selection': '' }
               : {})}
             onClick={closePicker}
           >
-            {cancelOpts.label}
+            {opts.cancelLabel}
           </button>
         </Show>
         <button type="button" disabled={!path().trim()} onClick={() => choose(normalizedPath())}>Use folder</button>
-      </div>
-    </div>
-  )
+      </>
+    )
+    if (opts.layout === 'inline') {
+      return (
+        <div class={css.picker}>
+          {selector}
+          <div class={css.pickerFooter}>{actions}</div>
+        </div>
+      )
+    }
+    return (
+      <>
+        <div class={opts.layout === 'inline-split'
+          ? css.inlineBrowseBody
+          : css.browseBody}
+        >
+          {selector}
+        </div>
+        <div class={css.browseFooter}>{actions}</div>
+      </>
+    )
+  }
   const canShowScratchButton = () => {
     const ab = agentBinding()
     return Boolean(props.agent && ab && !ab.form.scratch && !ab.form.resume && !(props.binding.draft.origin.forkId && ab.form.history))
@@ -533,26 +593,114 @@ export const LaunchDirectories: Component<{
       return 'Choose folder'
     return splitQuickFolderLabel(dir).name || dir
   }
-  const renderScratchTriggers = (closeFirst: boolean) => (
+  const renderScratchTriggers = (closeFirst: boolean, variant: 'rail' | 'bar' | 'inline') => (
     <Show when={props.agent}>
-      <div class={css.scratchInventoryTriggerRow}>
-        <Show when={canShowScratchButton()} fallback={<span />}>
-          <button type="button" class={css.subtleGhostAction} onClick={scratch}>
-            <Icon icon={Box} size="xs" />
-            Use Scratch folder
+      <Show
+        when={variant === 'rail'}
+        fallback={(
+          <div class={variant === 'bar'
+            ? css.scratchInventoryTriggerBar
+            : css.scratchInventoryTriggerRow}
+          >
+            <Show when={canShowScratchButton()} fallback={<span />}>
+              <button type="button" class={css.subtleGhostAction} onClick={scratch}>
+                <Icon icon={Box} size="xs" />
+                Use Scratch folder
+              </button>
+            </Show>
+            <button
+              type="button"
+              class={css.subtleGhostAction}
+              disabled={busy()}
+              onClick={() => reloadScratchInventory(closeFirst)}
+            >
+              <Icon icon={Clock} size="xs" />
+              Previous Scratch folders
+            </button>
+          </div>
+        )}
+      >
+        <div class={css.quickRailScratch}>
+          <Show when={canShowScratchButton()}>
+            <button type="button" class={css.quickRailScratchAction} onClick={scratch}>
+              <Icon icon={Box} size="xs" class={css.suggestionIcon} />
+              Use Scratch folder
+            </button>
+          </Show>
+          <button
+            type="button"
+            class={css.quickRailScratchAction}
+            disabled={busy()}
+            onClick={() => reloadScratchInventory(closeFirst)}
+          >
+            <Icon icon={Clock} size="xs" class={css.suggestionIcon} />
+            Previous Scratch folders
           </button>
-        </Show>
-        <button
-          type="button"
-          class={css.subtleGhostAction}
-          disabled={busy()}
-          onClick={() => reloadScratchInventory(closeFirst)}
-        >
-          <Icon icon={Clock} size="xs" />
-          Previous Scratch folders
-        </button>
+        </div>
+      </Show>
+    </Show>
+  )
+  const renderCurrentFolderBar = (barClass: string) => (
+    <Show when={form().workingDir}>
+      <div class={barClass}>
+        <div class={css.folderIdentity}>
+          <Icon icon={Folder} size="sm" class={css.folderIcon} />
+          <PathTail path={form().workingDir} class={css.path} mutedPrefix strongName tooltip />
+        </div>
+        <div class={css.folderActions}>
+          <button type="button" class={`outline ${css.compactActionButton}`} disabled={!!additionalDirs().length} onClick={() => change('remove', -1)}>
+            Remove
+          </button>
+        </div>
       </div>
     </Show>
+  )
+  const renderPrimaryChipButton = (triggerProps?: DropdownTriggerProps) => (
+    <Tooltip text={isScratch()
+      ? 'Scratch on this Worker'
+      : form().workingDir}
+    >
+      <button
+        type="button"
+        class={showAddFolder()
+          ? `${contextCss.chip} ${contextCss.chipJoinedStart}`
+          : contextCss.chip}
+        data-testid="choose-primary"
+        data-full-path={form().workingDir || undefined}
+        data-active={isScratch()
+          ? 'true'
+          : undefined}
+        aria-label={isScratch()
+          ? 'Scratch folder'
+          : `Folder: ${form().workingDir}`}
+        aria-expanded={triggerProps
+          ? triggerProps['aria-expanded']
+          : picker() === 'primary'}
+        ref={triggerProps?.ref}
+        onPointerDown={() => triggerProps?.onPointerDown()}
+        onClick={() => (triggerProps
+          ? triggerProps.onClick()
+          : openPhonePicker())}
+      >
+        <Icon
+          icon={isScratch()
+            ? Box
+            : Folder}
+          size="xs"
+          class={contextCss.chipIcon}
+        />
+        <span
+          class={contextCss.chipLabel}
+          data-testid={form().workingDir
+            ? 'primary-directory'
+            : undefined}
+          data-full-path={form().workingDir || undefined}
+        >
+          {primaryChipLabel()}
+        </span>
+        <Icon icon={ChevronDown} size="xs" class={contextCss.chipChevron} />
+      </button>
+    </Tooltip>
   )
 
   return (
@@ -571,89 +719,124 @@ export const LaunchDirectories: Component<{
             </span>
           )}
         >
-          <DropdownMenu
-            as="div"
-            class={contextCss.folderPopover}
-            data-testid="launcher-folder-popover"
-            popoverRef={(el) => { folderPopoverEl = el }}
-            onToggle={(open) => {
-              if (open) {
-                setPicker('primary')
-                setPath(form().workingDir)
-              }
-              else {
-                if (picker() === 'primary')
-                  setPicker(undefined)
-                setError('')
-                props.onClose?.()
-              }
-            }}
-            trigger={triggerProps => (
-              <Tooltip text={isScratch()
-                ? 'Scratch on this Worker'
-                : form().workingDir}
-              >
-                <button
-                  type="button"
-                  class={showAddFolder()
-                    ? `${contextCss.chip} ${contextCss.chipJoinedStart}`
-                    : contextCss.chip}
-                  data-testid="choose-primary"
-                  data-full-path={form().workingDir || undefined}
-                  data-active={isScratch()
-                    ? 'true'
-                    : undefined}
-                  aria-label={isScratch()
-                    ? 'Scratch folder'
-                    : `Folder: ${form().workingDir}`}
-                  aria-expanded={triggerProps['aria-expanded']}
-                  ref={triggerProps.ref}
-                  onPointerDown={triggerProps.onPointerDown}
-                  onClick={triggerProps.onClick}
-                >
-                  <Icon
-                    icon={isScratch()
-                      ? Box
-                      : Folder}
-                    size="xs"
-                    class={contextCss.chipIcon}
-                  />
-                  <span
-                    class={contextCss.chipLabel}
-                    data-testid={form().workingDir
-                      ? 'primary-directory'
-                      : undefined}
-                    data-full-path={form().workingDir || undefined}
+          <Show
+            when={!isPhone()}
+            fallback={(
+              <>
+                {renderPrimaryChipButton()}
+                <Show when={picker() === 'primary'}>
+                  <Dialog
+                    title="Choose folder"
+                    tall
+                    class={contextCss.folderDialog}
+                    data-testid="launcher-folder-dialog"
+                    onClose={handlePhoneDialogClose}
                   >
-                    {primaryChipLabel()}
-                  </span>
-                  <Icon icon={ChevronDown} size="xs" class={contextCss.chipChevron} />
-                </button>
-              </Tooltip>
+                    {renderCurrentFolderBar(css.folderDialogCurrentStrip)}
+                    <Show when={error()}>
+                      {message => (
+                        <div class={css.folderPickerErrorWrap}>
+                          <p class={css.alertBanner} role="alert">{message()}</p>
+                        </div>
+                      )}
+                    </Show>
+                    <Show when={hasQuickFolders()}>
+                      <div class={css.folderDialogTabs}>
+                        <PillGroup<'quick' | 'browse'>
+                          label="Folder picker view"
+                          options={[
+                            { key: 'quick', label: 'Quick' },
+                            { key: 'browse', label: 'Browse' },
+                          ]}
+                          selectedKey={mobileTab()}
+                          onSelect={setMobileTab}
+                        />
+                      </div>
+                    </Show>
+                    <Show
+                      when={hasQuickFolders() && mobileTab() === 'quick'}
+                      fallback={(
+                        <div class={css.browsePane}>
+                          {renderDirectoryPicker({
+                            showCancel: () => true,
+                            cancelLabel: 'Cancel',
+                            layout: 'fill',
+                            inDialog: true,
+                          })}
+                          <Show when={!hasQuickFolders()}>
+                            {renderScratchTriggers(true, 'bar')}
+                          </Show>
+                        </div>
+                      )}
+                    >
+                      <div class={css.mobileQuickPane}>
+                        <div class={css.quickRailScroll}>
+                          {renderQuickFolders()}
+                        </div>
+                        {renderScratchTriggers(true, 'rail')}
+                      </div>
+                    </Show>
+                  </Dialog>
+                </Show>
+              </>
             )}
           >
-            <Show when={form().workingDir}>
-              <div class={css.folderRow}>
-                <div class={css.folderIdentity}>
-                  <Icon icon={Folder} size="sm" class={css.folderIcon} />
-                  <PathTail path={form().workingDir} class={css.path} mutedPrefix strongName tooltip />
-                </div>
-                <div class={css.folderActions}>
-                  <button type="button" class={`outline ${css.compactActionButton}`} disabled={!!additionalDirs().length} onClick={() => change('remove', -1)}>
-                    Remove
-                  </button>
+            <DropdownMenu
+              as="div"
+              class={hasQuickFolders()
+                ? `${contextCss.folderPopover} ${contextCss.folderPopoverWide}`
+                : contextCss.folderPopover}
+              data-testid="launcher-folder-popover"
+              popoverRef={(el) => { folderPopoverEl = el }}
+              onToggle={(open) => {
+                if (open) {
+                  setPicker('primary')
+                  setPath(form().workingDir)
+                }
+                else {
+                  if (picker() === 'primary')
+                    setPicker(undefined)
+                  setError('')
+                  props.onClose?.()
+                }
+              }}
+              trigger={triggerProps => renderPrimaryChipButton(triggerProps)}
+            >
+              {renderCurrentFolderBar(css.folderPopoverHeader)}
+              <Show when={picker() === 'primary'
+                ? error()
+                : ''}
+              >
+                {message => (
+                  <div class={css.folderPickerErrorWrap}>
+                    <p class={css.alertBanner} role="alert">{message()}</p>
+                  </div>
+                )}
+              </Show>
+              <div class={css.folderPopoverBody}>
+                <Show when={hasQuickFolders()}>
+                  <aside class={css.quickRail}>
+                    <div class={css.quickRailScroll}>
+                      {renderQuickFolders()}
+                    </div>
+                    {renderScratchTriggers(true, 'rail')}
+                  </aside>
+                </Show>
+                <div class={css.browsePane}>
+                  <Show when={picker() === 'primary'}>
+                    {renderDirectoryPicker({
+                      showCancel: () => true,
+                      cancelLabel: 'Cancel',
+                      layout: 'fill',
+                    })}
+                  </Show>
                 </div>
               </div>
-            </Show>
-            {renderQuickFolders()}
-            <Show when={picker() === 'primary'}>
-              {renderDirectoryPicker({
-                show: () => true,
-                label: 'Cancel',
-              })}
-            </Show>
-            {renderScratchTriggers(true)}
-          </DropdownMenu>
+              <Show when={!hasQuickFolders()}>
+                {renderScratchTriggers(true, 'bar')}
+              </Show>
+            </DropdownMenu>
+          </Show>
         </Show>
         <Show when={showAddFolder()}>
           <Tooltip text="Add folder" ariaLabel>
@@ -694,7 +877,7 @@ export const LaunchDirectories: Component<{
         </div>
       </Show>
 
-      <Show when={(!form().workingDir && !isScratch()) || picker() === 'extra' || isScratch() || (props.agent && additionalDirs().length > 0 && (props.additionalDirectoryCapability === 'unsupported' || props.additionalDirectoryCapability === 'startup' || props.additionalDirectoryCapability === 'checking' || props.additionalDirectoryCapability === 'unknown')) || (showAddFolder() && (props.additionalDirectoryCapability === 'checking' || props.additionalDirectoryCapability === 'unknown')) || (props.agent && inventory()) || error()}>
+      <Show when={(!form().workingDir && !isScratch()) || picker() === 'extra' || isScratch() || (props.agent && additionalDirs().length > 0 && (props.additionalDirectoryCapability === 'unsupported' || props.additionalDirectoryCapability === 'startup' || props.additionalDirectoryCapability === 'checking' || props.additionalDirectoryCapability === 'unknown')) || (showAddFolder() && (props.additionalDirectoryCapability === 'checking' || props.additionalDirectoryCapability === 'unknown')) || (props.agent && inventory()) || (error() && picker() !== 'primary')}>
         <div class={`${contextCss.attachedPanel} ${contextCss.attachedFolder}`}>
           <Show when={isScratch()}>
             <div class={css.scratchBanner}>
@@ -718,14 +901,40 @@ export const LaunchDirectories: Component<{
           </Show>
 
           <Show when={(!form().workingDir && !isScratch()) || picker() === 'extra'}>
-            {renderQuickFolders()}
-            {renderDirectoryPicker({
-              show: () => picker() === 'extra',
-              label: 'Cancel selection',
-              markInlineCancel: true,
-            })}
-            <Show when={!form().workingDir && !isScratch()}>
-              {renderScratchTriggers(false)}
+            <Show
+              when={hasQuickFolders()}
+              fallback={(
+                <>
+                  {renderDirectoryPicker({
+                    showCancel: () => picker() === 'extra',
+                    cancelLabel: 'Cancel selection',
+                    markInlineCancel: true,
+                    layout: 'inline',
+                  })}
+                  <Show when={!form().workingDir && !isScratch()}>
+                    {renderScratchTriggers(false, 'inline')}
+                  </Show>
+                </>
+              )}
+            >
+              <div class={css.inlineFolderSplit}>
+                <aside class={css.quickRail}>
+                  <div class={css.quickRailScroll}>
+                    {renderQuickFolders()}
+                  </div>
+                  <Show when={!form().workingDir && !isScratch()}>
+                    {renderScratchTriggers(false, 'rail')}
+                  </Show>
+                </aside>
+                <div class={css.browsePane}>
+                  {renderDirectoryPicker({
+                    showCancel: () => picker() === 'extra',
+                    cancelLabel: 'Cancel selection',
+                    markInlineCancel: true,
+                    layout: 'inline-split',
+                  })}
+                </div>
+              </div>
             </Show>
           </Show>
 
@@ -777,7 +986,12 @@ export const LaunchDirectories: Component<{
             )}
           </Show>
 
-          <Show when={error()}>{message => <p class={css.alertBanner} role="alert">{message()}</p>}</Show>
+          <Show when={picker() !== 'primary'
+            ? error()
+            : ''}
+          >
+            {message => <p class={css.alertBanner} role="alert">{message()}</p>}
+          </Show>
         </div>
       </Show>
     </div>
