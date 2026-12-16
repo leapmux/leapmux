@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
+import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { sectionClient, workspaceClient } from '~/api/clients'
 import { workerAgent, workerTerminal } from '~/api/workerRpc'
@@ -15,6 +16,7 @@ import { GitMode } from '~/hooks/useGitModeState'
 import * as browserStorage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
+import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
@@ -115,6 +117,8 @@ function setup(first: string, tile: string) {
   const browser = vi.fn(async () => true)
   const ensureWorkspace = vi.fn(async () => ({ workspaceId: first, tileId: tile }))
   const onDraftClosed = vi.fn()
+  const closedTabs = createClosedTabStore()
+  const onDismissUndoToast = vi.fn()
   const creation = createTestTabCreation(stores)
   const launcher = useLauncher({
     metadata: stores.metadata,
@@ -134,6 +138,8 @@ function setup(first: string, tile: string) {
     browser,
     ensureWorkspace,
     onDraftClosed,
+    closedTabs,
+    onDismissUndoToast,
   })
   const a = drafts.openDraft({
     workspaceId: first,
@@ -163,6 +169,8 @@ function setup(first: string, tile: string) {
     browser,
     ensureWorkspace,
     onDraftClosed,
+    closedTabs,
+    onDismissUndoToast,
     loader,
   }
 }
@@ -553,11 +561,10 @@ describe('launch eligibility', () => {
     launcher.close(sending)
     expect(onDraftClosed).not.toHaveBeenCalled()
 
-    // 4. Editing dirty workspace draft: closed immediately with zero confirm modal, invokes onDraftClosed.
+    // 4. Editing dirty workspace draft: closed immediately, invokes onDraftClosed.
     const dirty = launcher.open('agent', {}, a.tileId)!
     drafts.edit(dirty.id, { prompt: 'First draft prompt' })
     launcher.close(dirty)
-    expect(launcher.confirmation()).toBeUndefined()
     expect(drafts.get(dirty.id)).toBeUndefined()
     expect(onDraftClosed).toHaveBeenCalledOnce()
     expect(onDraftClosed.mock.calls[0]![0]).toMatchObject({
@@ -684,7 +691,6 @@ describe('launch eligibility', () => {
       onError: onInputError,
     }, undefined, { background: true })
     expect(syncStarted).toBe(false)
-    expect(launcher.confirmation()).toBeUndefined()
     expect(onInputError).toHaveBeenCalledOnce()
     expect(d.forms.agent.error).toContain('Sync validation failed')
     expect(d.forms.agent.prompt).toBe('Background prompt 1')
@@ -742,8 +748,6 @@ describe('launch eligibility', () => {
       request: { workingDir: '/repo' } as never,
       onError: vi.fn(),
     })
-    // Recovered draft inherited the edited Terminal form, so foreground submit asks for cross-mode confirmation.
-    launcher.answer(true)
     await retryPromise
     expect(retryOrigin).toBeDefined()
     retryOrigin!.onError(new ChannelError('rpc', 'Still invalid', { code: Code.InvalidArgument }))
@@ -889,5 +893,315 @@ describe('launch eligibility', () => {
       [],
       { showUndoToast: false },
     )
+  }))
+
+  it('salvages unused authored modes via onDraftClosed on foreground commit and ignores config-only edits', () => withLauncher(async ({ launcher, drafts, creation, a, onDraftClosed }) => {
+    // 1. Config-only edit in Agent mode (options/folder, no prompt): launching Terminal does not salvage.
+    const configOnly = launcher.open('agent', { workerId: 'host', workingDir: '/repo' }, a.tileId)!
+    drafts.editForm(configOnly.id, 'agent', {
+      options: { effort: 'high' },
+    })
+    launcher.changeMode(configOnly, 'terminal')
+    using openTerminalSpy = vi.spyOn(creation, 'openTerminal').mockImplementation(async (origin) => {
+      origin.onCommitted?.({} as never, () => true, '/repo')
+      origin.onObserved?.()
+      return true
+    })
+    expect(await launcher.submit(configOnly, {
+      workerId: 'host',
+      request: { workingDir: '/repo' } as never,
+      onError: vi.fn(),
+    })).toBe(true)
+    expect(onDraftClosed).not.toHaveBeenCalled()
+
+    // 2. Authored Agent prompt + attachment: launching Terminal salvages Agent draft with reset Terminal form.
+    const authored = launcher.open('agent', { workerId: 'host', workingDir: '/repo' }, a.tileId)!
+    const bytes = new Uint8Array([1, 2, 3])
+    const file = new File([bytes], 'spec.png', { type: 'image/png' })
+    setAttachments(draftAttachmentKey(authored.id), [
+      {
+        id: 'att-salvage',
+        file,
+        filename: 'spec.png',
+        mimeType: 'image/png',
+        data: bytes,
+        size: bytes.byteLength,
+      },
+    ])
+    drafts.editForm(authored.id, 'agent', {
+      prompt: 'Refactor auth middleware',
+      attachments: [
+        {
+          id: 'att-salvage',
+          filename: 'spec.png',
+          mimeType: 'image/png',
+          size: bytes.byteLength,
+        },
+      ],
+    })
+    launcher.changeMode(authored, 'terminal')
+    drafts.editForm(authored.id, 'terminal', { initialCommand: 'git status' })
+
+    // Failed launch before commit must NOT salvage.
+    openTerminalSpy.mockImplementationOnce(async () => false)
+    expect(await launcher.submit(authored, {
+      workerId: 'host',
+      request: { workingDir: '/repo' } as never,
+      onError: vi.fn(),
+    })).toBe(false)
+    expect(onDraftClosed).not.toHaveBeenCalled()
+
+    // Committed launch salvages the unused Agent draft with a fresh ID and clean Terminal form.
+    expect(await launcher.submit(authored, {
+      workerId: 'host',
+      request: { workingDir: '/repo' } as never,
+      onError: vi.fn(),
+    })).toBe(true)
+    expect(onDraftClosed).toHaveBeenCalledOnce()
+    const [snapshot, savedAttachments, closeOpts] = onDraftClosed.mock.calls[0]!
+    expect(snapshot.id).not.toBe(authored.id)
+    expect(snapshot.mode).toBe('agent')
+    expect(snapshot.forms.agent.prompt).toBe('Refactor auth middleware')
+    expect(snapshot.forms.terminal.initialCommand).toBe('')
+    expect(savedAttachments.map((att: { filename: string }) => att.filename)).toEqual(['spec.png'])
+    expect(closeOpts).toEqual({
+      showUndoToast: true,
+      toastMessage: 'Saved unused Agent draft: Refactor auth middleware',
+      toastActionLabel: 'Restore',
+    })
+  }))
+
+  it('carries selected Worker and folder between Agent and Terminal when the target mode is untouched', () => withLauncher(async ({ launcher, drafts, a }) => {
+    const d = launcher.open('agent', {}, a.tileId)!
+    drafts.editForm(d.id, 'agent', {
+      workerId: 'w-2',
+      workingDir: '/srv/project',
+      checkoutPinId: 'pin-2',
+      directoryChoice: 'selected',
+    })
+    launcher.changeMode(d, 'terminal')
+    expect(d.forms.terminal).toMatchObject({
+      workerId: 'w-2',
+      workingDir: '/srv/project',
+      checkoutPinId: 'pin-2',
+      directoryChoice: 'selected',
+    })
+
+    // Scratch folder is Agent-only and must not carry into Terminal.
+    const scratchDraft = launcher.open('agent', {}, a.tileId)!
+    drafts.editForm(scratchDraft.id, 'agent', {
+      workerId: 'w-2',
+      workingDir: '',
+      scratch: true,
+    })
+    launcher.changeMode(scratchDraft, 'terminal')
+    expect(scratchDraft.forms.terminal.workingDir).toBe('')
+
+    // Retained Scratch folder is Agent-only and must not carry into Terminal.
+    const retainedDraft = launcher.open('agent', {}, a.tileId)!
+    drafts.editForm(retainedDraft.id, 'agent', {
+      workerId: 'w-2',
+      workingDir: '/scratch/retained-1',
+      directoryChoice: 'retained',
+    })
+    launcher.changeMode(retainedDraft, 'terminal')
+    expect(retainedDraft.forms.terminal.workingDir).toBe('')
+
+    // Terminal -> Agent carries location when Agent is untouched, and never overwrites a dirty target.
+    const termDraft = launcher.open('terminal', {}, a.tileId)!
+    drafts.editForm(termDraft.id, 'terminal', {
+      workerId: 'w-3',
+      workingDir: '/srv/term-repo',
+      checkoutPinId: 'pin-3',
+      directoryChoice: 'selected',
+    })
+    launcher.changeMode(termDraft, 'agent')
+    expect(termDraft.forms.agent).toMatchObject({
+      workerId: 'w-3',
+      workingDir: '/srv/term-repo',
+      checkoutPinId: 'pin-3',
+      directoryChoice: 'selected',
+    })
+    drafts.editForm(termDraft.id, 'agent', {
+      workerId: 'w-4',
+      workingDir: '/srv/agent-override',
+      directoryChoice: 'selected',
+    })
+    launcher.changeMode(termDraft, 'terminal')
+    expect(termDraft.forms.terminal.workingDir).toBe('/srv/term-repo')
+  }))
+
+  it('salvages multiple unused authored modes and welcome-screen drafts after workspace adoption', () => withLauncher(async ({ launcher, drafts, creation, onDraftClosed, first }) => {
+    using _openTerminal = vi.spyOn(creation, 'openTerminal').mockImplementation(async (origin) => {
+      origin.onCommitted?.({} as never, () => true, '/repo')
+      origin.onObserved?.()
+      return true
+    })
+
+    // Welcome draft with both Agent prompt and Browser URL launches Terminal after ensureWorkspace adopts first.
+    const welcome = launcher.welcomeDraft()
+    drafts.editForm(welcome.id, 'agent', { prompt: 'Welcome agent prompt' })
+    drafts.editForm(welcome.id, 'browser', { url: 'localhost:8080' })
+    drafts.update(welcome.id, { mode: 'terminal' })
+
+    expect(await launcher.submit(welcome, {
+      workerId: 'host',
+      request: { workingDir: '/repo' } as never,
+      onError: vi.fn(),
+    })).toBe(true)
+
+    expect(onDraftClosed).toHaveBeenCalledTimes(2)
+    const [agentSnap, , agentOpts] = onDraftClosed.mock.calls[0]!
+    const [browserSnap, , browserOpts] = onDraftClosed.mock.calls[1]!
+    expect(agentSnap.workspaceId).toBe(first)
+    expect(agentSnap.mode).toBe('agent')
+    expect(agentSnap.forms.agent.prompt).toBe('Welcome agent prompt')
+    expect(agentSnap.forms.browser.url).toBe('')
+    expect(agentOpts).toMatchObject({ showUndoToast: false })
+    expect(browserSnap.workspaceId).toBe(first)
+    expect(browserSnap.mode).toBe('browser')
+    expect(browserSnap.forms.browser.url).toBe('localhost:8080')
+    expect(browserSnap.forms.agent.prompt).toBe('')
+    expect(browserOpts).toMatchObject({
+      showUndoToast: true,
+      toastMessage: 'Saved unused Browser draft: localhost:8080',
+      toastActionLabel: 'Restore',
+    })
+  }))
+
+  it('offers, restores, and dismisses saved closed drafts on empty drafts', () => withLauncher(async ({ launcher, drafts, closedTabs, onDismissUndoToast, first, a }) => {
+    const saved = drafts.openDraft({
+      workspaceId: first,
+      tileId: a.tileId,
+      workerId: 'host',
+      workingDir: '/saved-repo',
+      mode: 'agent',
+      exact: true,
+    })
+    const bytes = new Uint8Array([4, 5, 6])
+    const file = new File([bytes], 'note.png', { type: 'image/png' })
+    const savedAttachment = {
+      id: 'att-saved',
+      file,
+      filename: 'note.png',
+      mimeType: 'image/png',
+      data: bytes,
+      size: bytes.byteLength,
+    }
+    drafts.editForm(saved.id, 'agent', {
+      prompt: 'Saved prompt to restore',
+      attachments: [
+        {
+          id: 'att-saved',
+          filename: 'note.png',
+          mimeType: 'image/png',
+          size: bytes.byteLength,
+        },
+      ],
+    })
+    const savedSnap = structuredClone(unwrap(saved))
+    drafts.remove(saved.id)
+
+    // Multi-item closed entries are skipped in favor of single-draft entries.
+    closedTabs.push({
+      workspaceId: first,
+      label: '2 tabs',
+      items: [
+        { kind: 'draft', label: 'a', draft: savedSnap },
+        { kind: 'draft', label: 'b', draft: savedSnap },
+      ],
+    })
+    const entry = closedTabs.push({
+      workspaceId: first,
+      label: 'Saved prompt to restore',
+      items: [
+        {
+          kind: 'draft',
+          label: 'Saved prompt to restore',
+          draft: savedSnap,
+          attachments: [savedAttachment],
+        },
+      ],
+    })!
+
+    // Fork drafts never show a restore offer.
+    const forkDraft = launcher.open('agent', { forkId: 'agent-1', workerId: 'host', workingDir: '/repo' }, a.tileId)!
+    expect(launcher.restorableDraft(forkDraft)).toBeUndefined()
+    drafts.remove(forkDraft.id)
+
+    // Clean untargeted draft sees the offer, replaces the whole draft, copies attachments, and keeps Full view expanded.
+    const fresh = launcher.open('agent', {}, a.tileId)!
+    launcher.expand(fresh.id)
+    expect(launcher.restorableDraft(fresh)).toEqual({
+      entryId: entry.id,
+      label: 'Saved prompt to restore',
+    })
+    expect(launcher.restoreSavedDraft(fresh)).toBe(true)
+    expect(onDismissUndoToast).toHaveBeenCalledWith(entry.id)
+    const restored = drafts.selected(a.tileId)!
+    expect(restored.forms.agent.prompt).toBe('Saved prompt to restore')
+    expect(restored.forms.agent.workingDir).toBe('/saved-repo')
+    expect(getAttachments(draftAttachmentKey(restored.id))).toHaveLength(1)
+    expect(launcher.isExpanded(restored.id)).toBe(true)
+    expect(launcher.restorableDraft(restored)).toBeUndefined()
+
+    // Targeted draft preserves its own folder and restores only the authored content and attachments.
+    const entry2 = closedTabs.push({
+      workspaceId: first,
+      label: 'Saved prompt to restore',
+      items: [
+        {
+          kind: 'draft',
+          label: 'Saved prompt to restore',
+          draft: savedSnap,
+          attachments: [savedAttachment],
+        },
+      ],
+    })!
+    const targeted = launcher.open('agent', { workerId: 'other', workingDir: '/targeted-repo' }, a.tileId)!
+    expect(launcher.restorableDraft(targeted)).toEqual({
+      entryId: entry2.id,
+      label: 'Saved prompt to restore',
+    })
+    expect(launcher.restoreSavedDraft(targeted)).toBe(true)
+    expect(targeted.forms.agent.prompt).toBe('Saved prompt to restore')
+    expect(targeted.forms.agent.workingDir).toBe('/targeted-repo')
+    expect(targeted.forms.agent.workerId).toBe('other')
+    expect(getAttachments(draftAttachmentKey(targeted.id))).toHaveLength(1)
+
+    // Targeted Browser restore populates only url.
+    const savedBrowser = drafts.openDraft({
+      workspaceId: first,
+      tileId: a.tileId,
+      workerId: 'host',
+      mode: 'browser',
+    }, [], undefined, false)
+    drafts.editForm(savedBrowser.id, 'browser', { url: 'localhost:4327' })
+    const browserSnap = structuredClone(unwrap(savedBrowser))
+    drafts.remove(savedBrowser.id)
+    closedTabs.push({
+      workspaceId: first,
+      label: 'localhost:4327',
+      items: [
+        { kind: 'draft', label: 'localhost:4327', draft: browserSnap },
+      ],
+    })
+    const targetedBrowser = launcher.open('browser', { workerId: 'other' }, a.tileId)!
+    expect(launcher.restoreSavedDraft(targetedBrowser)).toBe(true)
+    expect(targetedBrowser.forms.browser.url).toBe('localhost:4327')
+    expect(targetedBrowser.forms.browser.workerId).toBe('other')
+
+    // Dismiss removes the entry and dismisses any active Undo toast.
+    const entry3 = closedTabs.push({
+      workspaceId: first,
+      label: 'Saved prompt to restore',
+      items: [
+        { kind: 'draft', label: 'Saved prompt to restore', draft: savedSnap },
+      ],
+    })!
+    const empty2 = launcher.open('agent', {}, a.tileId)!
+    expect(launcher.dismissSavedDraft(empty2)).toBe(true)
+    expect(closedTabs.forWorkspace(first).some(e => e.id === entry3.id)).toBe(false)
+    expect(onDismissUndoToast).toHaveBeenCalledWith(entry3.id)
   }))
 })

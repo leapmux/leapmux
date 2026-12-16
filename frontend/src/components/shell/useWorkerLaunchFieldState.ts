@@ -63,7 +63,7 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
           || hasMeaningfulFormContent(launch.draft.forms, launch.draft.origin, launch.mode)
       },
       suggestDefaultDir: () => canSuggestLaunchDirectory(launch),
-      readSessionDir: wid => form.directoriesByWorker[wid]?.workingDir,
+      readSessionDir: wid => form.stateByWorker[wid]?.workingDir,
       ...(opts.fixedWorkerId
         ? { fixedWorkerId: opts.fixedWorkerId }
         : {}),

@@ -4,7 +4,7 @@ import type { FileAttachment, PendingAttachmentFile } from '~/components/chat/at
 import type { AttachmentCapabilities } from '~/components/chat/providers/registry'
 import type { AgentProvider, AttachmentSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { DraftAttachmentMeta } from '~/stores/draftTabs.store'
-import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, untrack } from 'solid-js'
 import {
   ATTACHMENT_COUNT_WARNING,
   ATTACHMENT_SIZE_WARNING,
@@ -31,6 +31,7 @@ export interface UseDraftAttachmentsOptions {
   draftId: Accessor<string>
   provider: Accessor<AgentProvider | undefined>
   prompt: Accessor<string>
+  metadata?: Accessor<readonly DraftAttachmentMeta[]> | undefined
   onMetadataChange: (meta: DraftAttachmentMeta[], user: boolean) => void
 }
 
@@ -73,6 +74,18 @@ export function useDraftAttachments(opts: UseDraftAttachmentsOptions): UseDraftA
     setAttachments(cached)
     opts.onMetadataChange(toMeta(cached), false)
   }))
+
+  createEffect(on(() => opts.metadata?.(), (meta) => {
+    if (!meta)
+      return
+    const id = untrack(opts.draftId)
+    if (!id)
+      return
+    const current = untrack(attachments)
+    if (meta.length === current.length && meta.every((item, i) => item.id === current[i]?.id))
+      return
+    setAttachments(getAttachments(draftAttachmentKey(id)))
+  }, { defer: true }))
 
   const capabilities = createMemo(() => {
     const p = opts.provider()

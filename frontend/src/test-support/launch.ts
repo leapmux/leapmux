@@ -21,6 +21,5 @@ export function testLaunch<M extends FormLaunchMode>(mode: M, workerId = '', wor
     edit: (patch, user) => store.editForm(draft.id, mode, patch, user),
     pins: [],
     recent: [],
-    confirm: (_, accept) => accept(),
   }
 }

@@ -9,7 +9,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/te
 import { createSignal, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
-import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { usePreferences } from '~/context/PreferencesContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentActivityState, AgentProvider, AgentStatus, AvailableAgentProviderSchema, ListAgentsResponseSchema, ListAvailableProvidersResponseSchema, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -20,8 +19,9 @@ import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { ChannelError } from '~/lib/channelError'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
+import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { deserializeDraftTabs, serializeDraftTabs } from '~/stores/draftTabs.persistence'
-import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
+import { createDraftTabStore, isDraftDirty, newDraft } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { srOnly } from '~/styles/shared.css'
 import { settle } from '~/test-support/async'
@@ -86,6 +86,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
   }
   const openChildFile = vi.fn()
   const onDraftClosed = vi.fn()
+  const closedTabs = createClosedTabStore()
   const repoGitStore = createRepoGitStore()
   const drafts = createDraftTabStore()
   const browser = vi.fn(async (_draft: DraftTab, _origin: TabCreationOrigin) => true)
@@ -105,6 +106,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
     selectTab: vi.fn(),
     openChildFile,
     onDraftClosed,
+    closedTabs,
     pins: createCheckoutPinsStore({
       online: () => true,
       visible: () => true,
@@ -150,17 +152,10 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
         <button type="button" role="tab" aria-selected="true">File</button>
         <button type="button" data-testid="new-tab-button">New tab</button>
       </div>
-      <Show when={visible() && drafts.get(draft.id)}>
-        <TabLauncher draft={draft} launcher={launcher} view={view} repoGitStore={repoGitStore} activity={() => undefined} />
+      <Show when={visible() && (drafts.selected(tileId) ?? drafts.get(draft.id))} keyed>
+        {active => <TabLauncher draft={active} launcher={launcher} view={view} repoGitStore={repoGitStore} activity={() => undefined} />}
       </Show>
       <LauncherFullViewOverlay launcher={launcher} view={view} repoGitStore={repoGitStore} activity={() => undefined} />
-      <Show when={launcher.confirmation()} keyed>
-        {request => (
-          <ConfirmDialog title="Confirm draft change" confirmLabel="Continue" onConfirm={() => launcher.answer(true)} onCancel={() => launcher.answer(false)}>
-            {request.message}
-          </ConfirmDialog>
-        )}
-      </Show>
     </>
   )
   render(withPreferences(() => registry
@@ -171,6 +166,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
     setReady,
     setVisible,
     drafts,
+    closedTabs,
     browser,
     launcher,
     tileId,
@@ -430,8 +426,8 @@ describe('launcher lifetime', () => {
     })
   }))
 
-  it('keeps an explicit same-host route and raw URL after canceling and remounting Browser', () => withTestLayoutBridge(async () => {
-    const { drafts, draft, launcher, browser } = setup('agent')
+  it('keeps an explicit same-host route and raw URL across mode changes', () => withTestLayoutBridge(async () => {
+    const { drafts, draft, launcher } = setup('agent')
     drafts.edit(draft.id, { prompt: 'Keep these edits' })
     launcher.changeMode(draft, 'browser')
     await screen.findByTestId('new-browser-tab-network-trigger')
@@ -439,79 +435,119 @@ describe('launcher lifetime', () => {
     fireEvent.input(screen.getByLabelText('URL'), {
       target: { value: ' 5173 ' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
-    expect(launcher.confirmation()?.message).toContain('discards')
-    launcher.answer(false)
-    expect(browser).not.toHaveBeenCalled()
 
     launcher.changeMode(draft, 'agent')
     launcher.changeMode(draft, 'browser')
     expect(await screen.findByLabelText('URL')).toHaveValue(' 5173 ')
     pickMenuValue('new-browser-tab-host', 'network')
-    launcher.answer(true)
     expect(screen.getByTestId('new-browser-tab-network-trigger')).toHaveTextContent('host')
     expect(draft.forms.browser.networkWorkerId).toBe('host')
   }))
 
-  it.each(['host', 'network'] as const)('refuses Browser when its %s disconnects during confirmation', endpoint => withTestLayoutBridge(async () => {
-    const { drafts, draft, launcher, browser, setWorkers, workers } = setup('agent')
-    drafts.edit(draft.id, { prompt: 'Keep these edits' })
-    launcher.changeMode(draft, 'browser')
-    await screen.findByTestId('new-browser-tab-network-trigger')
-    pickMenuValue('new-browser-tab-network', 'network')
-    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
-    expect(launcher.confirmation()?.message).toContain('discards')
-    setWorkers(workers().map(worker => worker.id === endpoint
-      ? { ...worker, online: false }
-      : worker))
-    launcher.answer(true)
-    expect(browser).not.toHaveBeenCalled()
-    expect(draft.phase).toBe('editing')
-    expect(screen.getByRole('alert')).toHaveTextContent(endpoint === 'host'
-      ? 'The Browser host is offline.'
-      : 'The Browser network Worker is offline.')
-  }))
-
-  it.each([
-    ['agent', 'worker'],
-    ['agent', 'path'],
-    ['terminal', 'worker'],
-    ['terminal', 'path'],
-  ] as const)('refuses a %s launch when its %s changes during confirmation', (mode, invalid) => withTestLayoutBridge(async () => {
+  it('shows, restores, and dismisses an inline Restore chip on empty drafts backed by closedTabs', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       shells: ['/bin/sh'],
       defaultShell: '/bin/sh',
     } as never)
-    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
-    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('Unexpected agent launch'))
-    using openTerminal = vi.spyOn(workerTerminal, 'openTerminal').mockRejectedValue(new Error('Unexpected terminal launch'))
-    const { draft, drafts, launcher, workers, setWorkers } = setup('browser')
-    drafts.edit(draft.id, { url: '5173' })
-    launcher.changeMode(draft, mode)
-    const open = await screen.findByTestId(`launch-${mode}`)
-    await waitFor(() => expect(open).toBeEnabled())
-    fireEvent.click(open)
-    expect(launcher.confirmation()?.message).toContain('discards')
+    const { drafts, closedTabs, tileId } = setup('terminal')
+    const saved = newDraft({
+      workspaceId: 'ws-test',
+      tileId,
+      workerId: 'host',
+      workingDir: '/saved-checkout',
+      mode: 'terminal',
+    }, drafts.generation())
+    saved.forms.terminal.initialCommand = 'git status'
 
-    if (invalid === 'worker') {
-      setWorkers(workers().map(worker => worker.id === 'host'
-        ? { ...worker, online: false }
-        : worker))
-    }
-    else {
-      drafts.edit(draft.id, { workingDir: '' }, false)
-    }
-    launcher.answer(true)
-    await settle()
+    closedTabs.push({
+      workspaceId: 'ws-test',
+      label: 'git status',
+      items: [
+        { kind: 'draft', label: 'git status', draft: saved },
+      ],
+    })
 
-    expect(openAgent).not.toHaveBeenCalled()
-    expect(openTerminal).not.toHaveBeenCalled()
-    expect(draft.phase).toBe('editing')
-    expect(draft.forms.browser.url).toBe('5173')
-    expect(screen.getByRole('alert')).toHaveTextContent(invalid === 'worker'
-      ? 'The selected Worker is offline.'
-      : 'The selected folders changed.')
+    const restoreBtn = await screen.findByTestId('launcher-restore-draft-action')
+    expect(restoreBtn).toHaveTextContent('Restore')
+    expect(restoreBtn).toHaveTextContent('git status')
+    fireEvent.click(restoreBtn)
+    await waitFor(() => expect(screen.getByTestId('terminal-initial-command')).toHaveValue('git status'))
+    expect(screen.queryByTestId('launcher-restore-draft')).not.toBeInTheDocument()
+
+    // Dismissing hides the chip and removes the saved draft from closedTabs.
+    drafts.editForm(drafts.selected(tileId)!.id, 'terminal', { initialCommand: '' })
+    closedTabs.push({
+      workspaceId: 'ws-test',
+      label: 'git status',
+      items: [
+        { kind: 'draft', label: 'git status', draft: saved },
+      ],
+    })
+    const dismissBtn = await screen.findByTestId('launcher-restore-draft-dismiss')
+    fireEvent.click(dismissBtn)
+    expect(screen.queryByTestId('launcher-restore-draft')).not.toBeInTheDocument()
+    expect(closedTabs.forWorkspace('ws-test')).toHaveLength(0)
+  }))
+
+  it('restores saved Agent prompt and attachments into a mounted targeted Agent draft via the inline Restore chip', () => withTestLayoutBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
+    const { draft, drafts, closedTabs, tileId } = setup('agent', true, [], undefined, true, {
+      workerId: 'host',
+      workingDir: '/targeted',
+    })
+    drafts.editForm(draft.id, 'agent', { directoryChoice: 'selected' })
+    const editor = await waitForPromptEditor()
+
+    const bytes = new Uint8Array([1, 2, 3])
+    const file = new File([bytes], 'wireframe.png', { type: 'image/png' })
+    const saved = newDraft({
+      workspaceId: 'ws-test',
+      tileId,
+      workerId: 'host',
+      workingDir: '/other-repo',
+      mode: 'agent',
+    }, drafts.generation())
+    saved.forms.agent.prompt = 'Check the wireframe'
+    saved.forms.agent.attachments = [
+      {
+        id: 'att-wire',
+        filename: 'wireframe.png',
+        mimeType: 'image/png',
+        size: bytes.byteLength,
+      },
+    ]
+    closedTabs.push({
+      workspaceId: 'ws-test',
+      label: 'Check the wireframe',
+      items: [
+        {
+          kind: 'draft',
+          label: 'Check the wireframe',
+          draft: saved,
+          attachments: [
+            {
+              id: 'att-wire',
+              file,
+              filename: 'wireframe.png',
+              mimeType: 'image/png',
+              data: bytes,
+              size: bytes.byteLength,
+            },
+          ],
+        },
+      ],
+    })
+
+    const restoreBtn = await screen.findByTestId('launcher-restore-draft-action')
+    expect(restoreBtn).toHaveTextContent('Check the wireframe')
+    fireEvent.click(restoreBtn)
+
+    await waitFor(() => expect(editor.textContent).toContain('Check the wireframe'))
+    await waitFor(() => expect(screen.getByText('wireframe.png')).toBeInTheDocument())
+    expect(draft.forms.agent.workingDir).toBe('/targeted')
+    expect(screen.queryByTestId('launcher-restore-draft')).not.toBeInTheDocument()
   }))
 
   it('checks workspace access before retrying a frozen launch', () => withTestLayoutBridge(async () => {

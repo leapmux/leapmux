@@ -953,3 +953,73 @@ export const compactTileHint = style({
   color: 'var(--muted-foreground)',
   lineHeight: 1.3,
 })
+
+export const restoreChipRow = style({
+  display: 'flex',
+  alignItems: 'center',
+  minWidth: 0,
+})
+
+export const restoreChip = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  maxWidth: '100%',
+  minWidth: 0,
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  overflow: 'hidden',
+})
+
+export const restoreChipAction = style([
+  chipBase,
+  {
+    'gap': 'var(--space-1)',
+    'padding': 'var(--space-1) var(--space-2)',
+    'minHeight': '28px',
+    'minWidth': 0,
+    'fontSize': 'var(--text-8)',
+    'fontWeight': 'var(--font-medium)',
+    'color': 'var(--muted-foreground)',
+    'borderRadius': 0,
+    ':hover': {
+      color: 'var(--foreground)',
+      backgroundColor: 'var(--muted)',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '-2px',
+    },
+  },
+])
+
+export const restoreChipIcon = style({
+  flexShrink: 0,
+})
+
+export const restoreChipText = style({
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  minWidth: 0,
+})
+
+export const restoreChipDismiss = style([
+  chipBase,
+  {
+    'width': '28px',
+    'height': '28px',
+    'justifyContent': 'center',
+    'flexShrink': 0,
+    'color': 'var(--muted-foreground)',
+    'borderRadius': 0,
+    ':hover': {
+      color: 'var(--foreground)',
+      backgroundColor: 'var(--muted)',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '-2px',
+    },
+  },
+])

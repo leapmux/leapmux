@@ -446,4 +446,138 @@ describe('draftTabs.persistence', () => {
     expect(restoredTerm.forms.terminal.initialCommand).toBe('git status')
     expect(isDraftDirty(restoredTerm)).toBe(true)
   })
+
+  it('persists and restores per-Worker stateByWorker entries for Agent and Terminal forms', () => {
+    const store = createDraftTabStore()
+    const d = store.openDraft({
+      workspaceId: 'ws-1',
+      tileId: 'tile-1',
+      mode: 'agent',
+    })
+    store.editForm(d.id, 'agent', {
+      workerId: 'w-2',
+      stateByWorker: {
+        'w-1': {
+          workingDir: '/repo-a',
+          directoryChoice: 'selected',
+          checkoutPinId: 'pin-a',
+          git: {
+            mode: GitMode.CreateWorktree,
+            worktreeBranch: 'feat-a',
+            worktreeBranchError: null,
+            worktreeBaseBranch: 'main',
+          },
+          initialGitMode: GitMode.Current,
+          scratch: false,
+          additionalDirs: ['/extra-a'],
+          options: { model: 'sonnet' },
+          startupOptions: { trust: 'agent' },
+          resume: 'sess-a',
+        },
+      },
+    })
+    store.editForm(d.id, 'terminal', {
+      workerId: 'w-2',
+      stateByWorker: {
+        'w-1': {
+          workingDir: '/term-a',
+          directoryChoice: 'selected',
+          checkoutPinId: '',
+          initialGitMode: GitMode.Current,
+          shell: '/bin/zsh',
+          initialShell: '/bin/zsh',
+          shellStartDir: '/term-a/sub',
+        },
+      },
+    })
+
+    const snapshot = serializeDraftTabs(store)
+    const restored = deserializeDraftTabs(snapshot).items[0]!
+    expect(restored.forms.agent.stateByWorker['w-1']).toMatchObject({
+      workingDir: '/repo-a',
+      directoryChoice: 'selected',
+      checkoutPinId: 'pin-a',
+      additionalDirs: ['/extra-a'],
+      options: { model: 'sonnet' },
+      startupOptions: { trust: 'agent' },
+      resume: 'sess-a',
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'feat-a',
+        worktreeBaseBranch: 'main',
+      },
+    })
+    // Untouched default shell in cached worker state is omitted on save.
+    expect(restored.forms.terminal.stateByWorker['w-1']).toMatchObject({
+      workingDir: '/term-a',
+      directoryChoice: 'selected',
+      shell: '',
+      shellStartDir: '/term-a/sub',
+    })
+
+    // Explicitly overridden shell, provider/scratch fields, and malformed entries are handled cleanly.
+    store.editForm(d.id, 'agent', {
+      stateByWorker: {
+        'w-scratch': {
+          workingDir: '',
+          directoryChoice: 'suggested',
+          checkoutPinId: '',
+          initialGitMode: GitMode.Current,
+          scratch: true,
+          additionalDirs: [],
+          provider: AgentProvider.CLAUDE_CODE,
+          lastProvider: AgentProvider.CLAUDE_CODE,
+          options: {},
+          startupOptions: {},
+          resume: '',
+        },
+      },
+    })
+    store.editForm(d.id, 'terminal', {
+      stateByWorker: {
+        'w-custom': {
+          workingDir: '/term-custom',
+          directoryChoice: 'selected',
+          checkoutPinId: '',
+          initialGitMode: GitMode.Current,
+          shell: '/bin/fish',
+          initialShell: '/bin/zsh',
+          shellStartDir: '',
+        },
+      },
+    })
+    const serialized = serializeDraftTabs(store)
+    const rawWithBadEntries = structuredClone(serialized) as unknown as {
+      items: {
+        forms: {
+          agent: { stateByWorker: Record<string, unknown> }
+          terminal: { stateByWorker: Record<string, unknown> }
+        }
+      }[]
+    }
+    rawWithBadEntries.items[0]!.forms.agent.stateByWorker.corrupt = 'not-an-object'
+    rawWithBadEntries.items[0]!.forms.agent.stateByWorker.missingDir = { scratch: true }
+    rawWithBadEntries.items[0]!.forms.terminal.stateByWorker.badChoice = {
+      workingDir: '/ok',
+      directoryChoice: 'invalid',
+      shell: '/bin/sh',
+    }
+    const sanitized = deserializeDraftTabs(rawWithBadEntries).items[0]!
+    expect(sanitized.forms.agent.stateByWorker['w-scratch']).toMatchObject({
+      scratch: true,
+      provider: AgentProvider.CLAUDE_CODE,
+      lastProvider: AgentProvider.CLAUDE_CODE,
+    })
+    expect(sanitized.forms.agent.stateByWorker.corrupt).toBeUndefined()
+    expect(sanitized.forms.agent.stateByWorker.missingDir).toBeUndefined()
+    expect(sanitized.forms.terminal.stateByWorker['w-custom']).toMatchObject({
+      workingDir: '/term-custom',
+      shell: '/bin/fish',
+    })
+    expect(sanitized.forms.terminal.stateByWorker.badChoice).toMatchObject({
+      workingDir: '/ok',
+      directoryChoice: 'suggested',
+      shell: '/bin/sh',
+    })
+  })
 })

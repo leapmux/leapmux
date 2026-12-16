@@ -34,7 +34,7 @@ test('keeps empty titles and unresolved child placement across mode changes', as
   }
 })
 
-test('keeps the typed Browser address after canceling a launch and changing modes', async ({ page, authenticatedEmptyWorkspace }) => {
+test('keeps typed mode values across mode changes and restores saved unused drafts via the inline Restore chip', async ({ page, authenticatedEmptyWorkspace }) => {
   void authenticatedEmptyWorkspace
   const launcher = visibleLauncher(page)
   await waitForWorker(page)
@@ -42,12 +42,26 @@ test('keeps the typed Browser address after canceling a launch and changing mode
   await launcher.getByRole('radio', { name: 'Browser' }).click()
   const url = launcher.getByRole('textbox', { name: 'URL' })
   await url.fill(' 5173 ')
-  await launcher.getByRole('button', { name: 'Open', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Confirm draft change' }).getByRole('button', { name: 'Cancel', exact: true }).click()
   await launcher.getByRole('radio', { name: 'Agent', exact: true }).click()
   await expect(launcher.locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Keep this prompt')
   await launcher.getByRole('radio', { name: 'Browser' }).click()
   await expect(url).toHaveValue(' 5173 ')
+
+  // Launching Terminal immediately discards neither the Agent prompt nor the Browser URL:
+  // both persist in closedTabs and surface via the inline Restore chip on a fresh empty draft.
+  await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
+  await expect(launcher.getByTestId('launch-terminal')).toBeEnabled()
+  await launcher.getByTestId('launch-terminal').click()
+  await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
+  await expect(page.getByTestId('tab')).toHaveCount(1)
+
+  await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+  const freshLauncher = visibleLauncher(page)
+  const restoreChip = freshLauncher.getByTestId('launcher-restore-draft-action')
+  await expect(restoreChip).toContainText('Keep this prompt')
+  await restoreChip.click()
+  await expect(freshLauncher.locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Keep this prompt')
+  await expect(freshLauncher.getByTestId('launcher-restore-draft')).toHaveCount(0)
 })
 
 test('stretches the draft prompt editor to fill editorWrapper and dismisses the permission menu on preset click', async ({ page, authenticatedEmptyWorkspace }) => {

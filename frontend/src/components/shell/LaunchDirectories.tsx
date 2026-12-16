@@ -3,8 +3,9 @@ import type { CheckoutLaunchBinding } from './useLauncher'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { ScratchFolder } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { DirectoryTreeState } from '~/hooks/createDirectoryTreeState'
+import type { GitModeIntent } from '~/hooks/useGitModeState'
 import type { WorkerDialog } from '~/hooks/useWorkerDialog'
-import type { CheckoutDraftBase } from '~/stores/draftTabs.store'
+import type { AgentWorkerState, CheckoutDraftBase, TerminalWorkerState } from '~/stores/draftTabs.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import Box from 'lucide-solid/icons/box'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
@@ -13,12 +14,14 @@ import Folder from 'lucide-solid/icons/folder'
 import Pin from 'lucide-solid/icons/pin'
 import Plus from 'lucide-solid/icons/plus'
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js'
+import { unwrap } from 'solid-js/store'
 import { workerPrivate } from '~/api/workerRpc'
 import { Dialog } from '~/components/common/Dialog'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { PathTail } from '~/components/common/PathTail'
 import { PillGroup } from '~/components/common/PillGroup'
+import { showInfoToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { GitMode } from '~/hooks/useGitModeState'
 import { useViewportBelow } from '~/hooks/useViewportBelow'
@@ -52,6 +55,18 @@ export function changeDirectories(roots: { workingDir: string, additionalDirs: s
   return { workingDir, additionalDirs }
 }
 
+export interface LocationUndoSnapshot {
+  workerId: string
+  workingDir: string
+  directoryChoice: CheckoutDraftBase['directoryChoice']
+  checkoutPinId: string
+  git?: GitModeIntent | undefined
+  initialGitMode: GitMode
+  scratch: boolean
+  additionalDirs: string[]
+  resume: string
+}
+
 export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: WorkerDialog) {
   const { worker, gitMode } = dialog
   const { form } = binding
@@ -59,85 +74,196 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
   onCleanup(() => {
     disposed = true
   })
-  const reset = () => {
+  const reset = (user = true) => {
     gitMode.handleGitModeChange({ mode: GitMode.Current })
     binding.edit({
       git: undefined,
       checkoutPinId: '',
       initialGitMode: GitMode.Current,
-    })
+    }, user)
     if (binding.mode === 'agent')
-      binding.edit({ resume: '' })
+      binding.edit({ resume: '' }, user)
   }
   const applyWorkerSwitch = (previousId: string, nextId: string, user: boolean, updateWorkerId: boolean) => {
     batch(() => {
       const previousWorkingDir = updateWorkerId
         ? worker.workingDir()
         : form.workingDir
-      const shouldCachePrevious = Boolean(previousId && (previousWorkingDir || form.directoryChoice !== 'suggested'))
-      const directoriesByWorker = {
-        ...form.directoriesByWorker,
-        ...(shouldCachePrevious
-          ? {
-              [previousId]: {
-                workingDir: previousWorkingDir,
-                directoryChoice: form.directoryChoice,
-              },
-            }
-          : {}),
-      }
-      const choice = directoriesByWorker[nextId]
-      const suggestedDir = choice === undefined && !binding.draft.origin.showInventory
-        ? resolveDefaultWorkerDirectory(nextId, workerInfoStore.getHomeDir(nextId))
-        : ''
-      const nextWorkingDir = choice !== undefined
-        ? choice.workingDir
-        : suggestedDir
-      reset()
-      binding.edit({
-        workerId: nextId,
-        workingDir: nextWorkingDir,
-        directoryChoice: choice?.directoryChoice ?? 'suggested',
-        directoriesByWorker,
-      }, user)
+      const previousGit = form.git
+        ? structuredClone(unwrap(form.git))
+        : undefined
+      const hasCustomGit = Boolean(previousGit && previousGit.mode !== GitMode.Current)
+      let restored = false
+      let nextWorkingDir = ''
       if (binding.mode === 'agent') {
-        binding.edit({
-          additionalDirs: [],
-          scratch: false,
-          options: {},
-          startupOptions: {},
-          provider: undefined,
-          lastProvider: undefined,
-        }, user)
+        const agentForm = binding.form
+        const shouldCachePrevious = Boolean(
+          previousId && (
+            previousWorkingDir
+            || agentForm.directoryChoice !== 'suggested'
+            || hasCustomGit
+            || agentForm.scratch
+            || agentForm.additionalDirs.length > 0
+            || agentForm.resume !== ''
+            || Object.keys(agentForm.options).length > 0
+            || Object.keys(agentForm.startupOptions).length > 0
+            || agentForm.provider !== undefined
+          ),
+        )
+        const stateByWorker: Record<string, AgentWorkerState | undefined> = {
+          ...unwrap(agentForm.stateByWorker),
+          ...(shouldCachePrevious
+            ? {
+                [previousId]: {
+                  workingDir: previousWorkingDir,
+                  directoryChoice: agentForm.directoryChoice,
+                  checkoutPinId: agentForm.checkoutPinId,
+                  git: previousGit,
+                  initialGitMode: agentForm.initialGitMode,
+                  scratch: agentForm.scratch,
+                  additionalDirs: [...agentForm.additionalDirs],
+                  ...(agentForm.provider !== undefined
+                    ? { provider: agentForm.provider }
+                    : {}),
+                  ...(agentForm.lastProvider !== undefined
+                    ? { lastProvider: agentForm.lastProvider }
+                    : {}),
+                  options: {
+                    ...unwrap(agentForm.options),
+                  },
+                  startupOptions: {
+                    ...unwrap(agentForm.startupOptions),
+                  },
+                  resume: agentForm.resume,
+                },
+              }
+            : {}),
+        }
+        const saved = stateByWorker[nextId]
+        if (saved !== undefined) {
+          restored = true
+          nextWorkingDir = saved.workingDir
+          const restoredGit = saved.git
+            ? structuredClone(saved.git)
+            : undefined
+          gitMode.handleGitModeChange(restoredGit
+            ? structuredClone(restoredGit)
+            : { mode: GitMode.Current })
+          binding.edit({
+            workerId: nextId,
+            workingDir: nextWorkingDir,
+            directoryChoice: saved.directoryChoice,
+            checkoutPinId: saved.checkoutPinId,
+            git: restoredGit,
+            initialGitMode: saved.initialGitMode,
+            stateByWorker,
+            scratch: saved.scratch,
+            additionalDirs: [...saved.additionalDirs],
+            provider: saved.provider,
+            lastProvider: saved.lastProvider,
+            options: { ...saved.options },
+            startupOptions: { ...saved.startupOptions },
+            resume: saved.resume,
+          }, user)
+        }
+        else {
+          nextWorkingDir = !binding.draft.origin.showInventory
+            ? resolveDefaultWorkerDirectory(nextId, workerInfoStore.getHomeDir(nextId))
+            : ''
+          reset(user)
+          binding.edit({
+            workerId: nextId,
+            workingDir: nextWorkingDir,
+            directoryChoice: 'suggested',
+            stateByWorker,
+            additionalDirs: [],
+            scratch: false,
+            options: {},
+            startupOptions: {},
+            provider: undefined,
+            lastProvider: undefined,
+          }, user)
+        }
       }
       else {
-        binding.edit({
-          shell: '',
-          initialShell: undefined,
-          shellStartDir: '',
-        }, user)
+        const termForm = binding.form
+        const shouldCachePrevious = Boolean(
+          previousId && (
+            previousWorkingDir
+            || termForm.directoryChoice !== 'suggested'
+            || hasCustomGit
+            || termForm.shell !== ''
+            || termForm.shellStartDir !== ''
+          ),
+        )
+        const stateByWorker: Record<string, TerminalWorkerState | undefined> = {
+          ...unwrap(termForm.stateByWorker),
+          ...(shouldCachePrevious
+            ? {
+                [previousId]: {
+                  workingDir: previousWorkingDir,
+                  directoryChoice: termForm.directoryChoice,
+                  checkoutPinId: termForm.checkoutPinId,
+                  git: previousGit,
+                  initialGitMode: termForm.initialGitMode,
+                  shell: termForm.shell,
+                  ...(termForm.initialShell !== undefined
+                    ? { initialShell: termForm.initialShell }
+                    : {}),
+                  shellStartDir: termForm.shellStartDir,
+                },
+              }
+            : {}),
+        }
+        const saved = stateByWorker[nextId]
+        if (saved !== undefined) {
+          restored = true
+          nextWorkingDir = saved.workingDir
+          const restoredGit = saved.git
+            ? structuredClone(saved.git)
+            : undefined
+          gitMode.handleGitModeChange(restoredGit
+            ? structuredClone(restoredGit)
+            : { mode: GitMode.Current })
+          binding.edit({
+            workerId: nextId,
+            workingDir: nextWorkingDir,
+            directoryChoice: saved.directoryChoice,
+            checkoutPinId: saved.checkoutPinId,
+            git: restoredGit,
+            initialGitMode: saved.initialGitMode,
+            stateByWorker,
+            shell: saved.shell,
+            initialShell: saved.initialShell,
+            shellStartDir: saved.shellStartDir,
+          }, user)
+        }
+        else {
+          nextWorkingDir = !binding.draft.origin.showInventory
+            ? resolveDefaultWorkerDirectory(nextId, workerInfoStore.getHomeDir(nextId))
+            : ''
+          reset(user)
+          binding.edit({
+            workerId: nextId,
+            workingDir: nextWorkingDir,
+            directoryChoice: 'suggested',
+            stateByWorker,
+            shell: '',
+            initialShell: undefined,
+            shellStartDir: '',
+          }, user)
+        }
       }
       if (updateWorkerId)
         worker.setWorkerId(nextId)
-      if (choice !== undefined || nextWorkingDir !== worker.workingDir())
+      if (restored || nextWorkingDir !== worker.workingDir())
         worker.setWorkingDir(nextWorkingDir)
     })
   }
   function setWorkerId(id: string, canChange = () => !disposed && binding.isEditing()) {
-    if (worker.workerId() === id)
+    if (worker.workerId() === id || !canChange())
       return
-    const change = () => {
-      if (!canChange())
-        return
-      applyWorkerSwitch(worker.workerId(), id, true, true)
-    }
-    const hasCustomGit = (form.git?.mode ?? form.initialGitMode) !== form.initialGitMode
-    const hasAgentGrants = binding.mode === 'agent' && (binding.form.additionalDirs.length > 0 || binding.form.scratch)
-    const hasExplicitPrimary = Boolean(form.workingDir && form.directoryChoice !== 'suggested')
-    if (hasExplicitPrimary || hasAgentGrants || hasCustomGit)
-      binding.confirm('Changing Workers clears the current directory grants and Git options.', change)
-    else
-      change()
+    applyWorkerSwitch(worker.workerId(), id, true, true)
   }
   createEffect(on(
     () => [
@@ -221,6 +347,33 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
         worker.setWorkingDir(workingDir)
       })
     },
+    restoreLocation: (snapshot: LocationUndoSnapshot) => {
+      if (disposed || !binding.isEditing() || worker.workerId() !== snapshot.workerId)
+        return
+      batch(() => {
+        const restoredGit = snapshot.git
+          ? structuredClone(snapshot.git)
+          : undefined
+        gitMode.handleGitModeChange(restoredGit
+          ? structuredClone(restoredGit)
+          : { mode: GitMode.Current })
+        binding.edit({
+          workingDir: snapshot.workingDir,
+          directoryChoice: snapshot.directoryChoice,
+          checkoutPinId: snapshot.checkoutPinId,
+          git: restoredGit,
+          initialGitMode: snapshot.initialGitMode,
+        })
+        if (binding.mode === 'agent') {
+          binding.edit({
+            scratch: snapshot.scratch,
+            additionalDirs: [...snapshot.additionalDirs],
+            resume: snapshot.resume,
+          })
+        }
+        worker.setWorkingDir(snapshot.workingDir)
+      })
+    },
   }
 }
 
@@ -232,7 +385,7 @@ export function canLaunchWithAdditionalDirs(capability: AdditionalDirectoryCapab
 
 export const LaunchDirectories: Component<{
   binding: CheckoutLaunchBinding
-  location: Pick<ReturnType<typeof useLaunchLocation>, 'workerId' | 'setLocation'>
+  location: Pick<ReturnType<typeof useLaunchLocation>, 'workerId' | 'setLocation'> & Partial<Pick<ReturnType<typeof useLaunchLocation>, 'restoreLocation'>>
   tree: DirectoryTreeState
   repoGitStore: ReturnType<typeof createRepoGitStore>
   agent?: boolean
@@ -252,9 +405,15 @@ export const LaunchDirectories: Component<{
   const [showAllRecent, setShowAllRecent] = createSignal(false)
   const isPhone = useViewportBelow(breakpoints.sm)
   let folderPopoverEl: HTMLElement | undefined
+  let dismissScratchUndo: (() => void) | undefined
+  const clearScratchUndo = () => {
+    dismissScratchUndo?.()
+    dismissScratchUndo = undefined
+  }
   let disposed = false
   onCleanup(() => {
     disposed = true
+    clearScratchUndo()
   })
   const form = () => props.binding.form
   const agentBinding = () => (props.binding.mode === 'agent'
@@ -262,7 +421,6 @@ export const LaunchDirectories: Component<{
     : undefined)
   const isScratch = () => agentBinding()?.form.scratch ?? false
   const additionalDirs = () => agentBinding()?.form.additionalDirs ?? []
-  const hasConfirmedDirectories = () => Boolean(form().workingDir && form().directoryChoice !== 'suggested') || additionalDirs().length > 0
   const showAddFolder = () => props.agent && !!form().workingDir && form().directoryChoice !== 'retained'
   const pinnedPaths = createMemo(() => new Set(props.binding.pins.map(pin => pin.path)))
   const recentDirs = createMemo(() => props.binding.recent.filter(dir => !pinnedPaths().has(dir)))
@@ -312,6 +470,7 @@ export const LaunchDirectories: Component<{
   let request: AbortController | undefined
   createEffect(on(() => props.location.workerId(), () => {
     request?.abort()
+    clearScratchUndo()
     setInventory(undefined)
     setAfterId('')
     setBusy(false)
@@ -351,6 +510,42 @@ export const LaunchDirectories: Component<{
     if (props.agent && props.binding.draft.origin.showInventory && id && id === props.binding.draft.origin.workerId)
       void list()
   }))
+  const captureUndoSnapshot = (): LocationUndoSnapshot => {
+    const currentForm = form()
+    return {
+      workerId: props.location.workerId(),
+      workingDir: currentForm.workingDir,
+      directoryChoice: currentForm.directoryChoice,
+      checkoutPinId: currentForm.checkoutPinId,
+      git: currentForm.git
+        ? structuredClone(unwrap(currentForm.git))
+        : undefined,
+      initialGitMode: currentForm.initialGitMode,
+      scratch: isScratch(),
+      additionalDirs: [
+        ...additionalDirs(),
+      ],
+      resume: agentBinding()?.form.resume ?? '',
+    }
+  }
+  const offerScratchUndo = (snapshot: LocationUndoSnapshot, retained: boolean) => {
+    const hasCustomGit = (snapshot.git?.mode ?? snapshot.initialGitMode) !== snapshot.initialGitMode
+    if ((snapshot.additionalDirs.length === 0 && !hasCustomGit) || !props.location.restoreLocation)
+      return
+    clearScratchUndo()
+    dismissScratchUndo = showInfoToast(
+      retained
+        ? 'Switched to previous Scratch folder'
+        : 'Switched to Scratch folder',
+      {
+        label: 'Undo',
+        run: () => {
+          dismissScratchUndo = undefined
+          props.location.restoreLocation?.(snapshot)
+        },
+      },
+    )
+  }
   const choose = (value: string, pin = '', retained = false) => {
     const extra = picker() === 'extra' && !retained
     if (additionalDirs().includes(value) || (extra && form().workingDir === value)) {
@@ -358,41 +553,42 @@ export const LaunchDirectories: Component<{
       return
     }
     const { binding, location } = props
-    const select = () => {
-      if (disposed || !binding.isEditing())
-        return
-      const stalePin = Boolean(binding.form.checkoutPinId && binding.isPinReady && !binding.isPinReady(binding.form.checkoutPinId))
-      if (extra) {
-        const ab = agentBinding()
-        if (ab) {
-          ab.edit({
-            additionalDirs: [
-              ...ab.form.additionalDirs,
-              value,
-            ],
-          })
-        }
-      }
-      else if (retained) {
-        batch(() => {
-          location.setLocation(value, { directoryChoice: 'retained' })
-          agentBinding()?.edit({ additionalDirs: [] })
+    if (disposed || !binding.isEditing())
+      return
+    const snapshot = retained
+      ? captureUndoSnapshot()
+      : undefined
+    clearScratchUndo()
+    const stalePin = Boolean(binding.form.checkoutPinId && binding.isPinReady && !binding.isPinReady(binding.form.checkoutPinId))
+    if (extra) {
+      const ab = agentBinding()
+      if (ab) {
+        ab.edit({
+          additionalDirs: [
+            ...ab.form.additionalDirs,
+            value,
+          ],
         })
       }
-      else if (value !== binding.form.workingDir || (pin && pin !== binding.form.checkoutPinId) || (!pin && stalePin)) {
-        location.setLocation(value, { checkoutPinId: pin })
-      }
-      else if (form().directoryChoice === 'suggested') {
-        binding.edit({ directoryChoice: 'selected' })
-      }
-      closePicker()
     }
-    if (retained && hasConfirmedDirectories())
-      binding.confirm('Use this Scratch folder and remove the selected folders from this launch?', select)
-    else
-      select()
+    else if (retained) {
+      batch(() => {
+        location.setLocation(value, { directoryChoice: 'retained' })
+        agentBinding()?.edit({ additionalDirs: [] })
+      })
+      if (snapshot)
+        offerScratchUndo(snapshot, true)
+    }
+    else if (value !== binding.form.workingDir || (pin && pin !== binding.form.checkoutPinId) || (!pin && stalePin)) {
+      location.setLocation(value, { checkoutPinId: pin })
+    }
+    else if (form().directoryChoice === 'suggested') {
+      binding.edit({ directoryChoice: 'selected' })
+    }
+    closePicker()
   }
   const change = (action: 'remove' | 'promote', index: number) => {
+    clearScratchUndo()
     closePicker()
     const next = changeDirectories({
       workingDir: form().workingDir,
@@ -416,19 +612,16 @@ export const LaunchDirectories: Component<{
       : '')
   }
   const scratch = () => {
-    const select = () => {
-      if (disposed || !props.binding.isEditing())
-        return
-      closePicker()
-      batch(() => {
-        props.location.setLocation('')
-        agentBinding()?.edit({ scratch: true, additionalDirs: [] })
-      })
-    }
-    if (hasConfirmedDirectories())
-      props.binding.confirm('Use a new Scratch folder and remove the selected folders from this launch?', select)
-    else
-      select()
+    if (disposed || !props.binding.isEditing())
+      return
+    const snapshot = captureUndoSnapshot()
+    clearScratchUndo()
+    closePicker()
+    batch(() => {
+      props.location.setLocation('')
+      agentBinding()?.edit({ scratch: true, additionalDirs: [] })
+    })
+    offerScratchUndo(snapshot, false)
   }
   const reloadScratchInventory = (closeFirst: boolean): Promise<void> => {
     if (closeFirst)

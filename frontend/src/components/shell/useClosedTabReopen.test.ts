@@ -1588,4 +1588,28 @@ describe('useClosedTabReopen', () => {
     expect(h.setActive).toHaveBeenCalledWith(existingWinFile)
     h.dispose()
   })
+
+  it('supports custom toast copy on recordClosedDraft and dismissUndoToastForEntry', () => {
+    const dismiss = vi.fn()
+    mockShowInfoToast.mockReturnValueOnce(dismiss)
+    const h = createHarness()
+    const draft = h.drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
+    h.drafts.editForm(draft.id, 'agent', { prompt: 'Unsent agent prompt' })
+    h.reopener.recordClosedDraft(structuredClone(unwrap(draft)), [], {
+      showUndoToast: true,
+      toastMessage: 'Saved unused Agent draft: Unsent agent prompt',
+      toastActionLabel: 'Restore',
+    })
+    expect(mockShowInfoToast).toHaveBeenCalledWith(
+      'Saved unused Agent draft: Unsent agent prompt',
+      expect.objectContaining({ label: 'Restore' }),
+      expect.anything(),
+    )
+    const entry = h.closedTabs.peek('ws-1')!
+    h.reopener.dismissUndoToastForEntry('other-entry')
+    expect(dismiss).not.toHaveBeenCalled()
+    h.reopener.dismissUndoToastForEntry(entry.id)
+    expect(dismiss).toHaveBeenCalledOnce()
+    h.dispose()
+  })
 })

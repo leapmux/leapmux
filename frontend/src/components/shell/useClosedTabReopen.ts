@@ -703,7 +703,11 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
     return executeReopen(workspaceId, entryId)
   }
 
-  const showCloseUndoToast = (workspaceId: string, entry: ClosedTabEntry) => {
+  const showCloseUndoToast = (
+    workspaceId: string,
+    entry: ClosedTabEntry,
+    toastOpts?: { message?: string | undefined, actionLabel?: string | undefined },
+  ) => {
     dismissUndoToast()
     const slot = {
       entryId: entry.id,
@@ -711,9 +715,9 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
     }
     activeToast = slot
     slot.dismiss = showInfoToast(
-      `Closed ${entry.label}`,
+      toastOpts?.message ?? `Closed ${entry.label}`,
       {
-        label: 'Undo',
+        label: toastOpts?.actionLabel ?? 'Undo',
         run: () => {
           void reopenEntry(workspaceId, entry.id)
         },
@@ -728,10 +732,19 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
     )
   }
 
+  const dismissUndoToastForEntry = (entryId: string) => {
+    if (activeToast?.entryId === entryId)
+      dismissUndoToast()
+  }
+
   const recordClosedDraft = (
     draft: DraftTab,
     attachments: readonly FileAttachment[],
-    options?: { showUndoToast?: boolean },
+    options?: {
+      showUndoToast?: boolean
+      toastMessage?: string
+      toastActionLabel?: string
+    },
   ) => {
     if (!draft.workspaceId)
       return
@@ -752,8 +765,12 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
         },
       ],
     })
-    if (entry && (options?.showUndoToast ?? true))
-      showCloseUndoToast(draft.workspaceId, entry)
+    if (entry && (options?.showUndoToast ?? true)) {
+      showCloseUndoToast(draft.workspaceId, entry, {
+        message: options?.toastMessage,
+        actionLabel: options?.toastActionLabel,
+      })
+    }
   }
 
   const recordClosedItems = (workspaceId: string, items: readonly ClosedTabItem[], options: RecordClosedItemsOpts) => {
@@ -778,6 +795,7 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
     reopenLast,
     reopenEntry,
     dismissUndoToast,
+    dismissUndoToastForEntry,
   }
 }
 

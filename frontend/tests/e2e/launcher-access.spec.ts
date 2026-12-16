@@ -19,8 +19,9 @@ import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
 import { createGitRepo, managedWorktreePath } from './helpers/worktree'
 
 for (const colorScheme of ['dark', 'light'] as const) {
-  test(`keeps IME text and controls reachable at a 320px viewport in ${colorScheme}`, async ({ page, authenticatedEmptyWorkspace }) => {
+  test(`keeps IME text and controls reachable at a 320px viewport in ${colorScheme}`, async ({ page, authenticatedEmptyWorkspace, modelScript }) => {
     void authenticatedEmptyWorkspace
+    await modelScript.queue({ text: 'Korean prompt received.' })
     await page.emulateMedia({ colorScheme })
     await page.setViewportSize({ width: 320, height: 650 })
     const launcher = visibleLauncher(page)
@@ -57,7 +58,7 @@ for (const colorScheme of ['dark', 'light'] as const) {
     await prompt.focus()
     await prompt.press('End')
     await prompt.press('Enter')
-    await page.keyboard.type('둘째 줄')
+    await page.keyboard.type(modelScript.prompt('둘째 줄'))
     await expect(prompt).toContainText('한국어 입력')
     await expect(prompt).toContainText('둘째 줄')
     await page.setViewportSize({ width: 650, height: 320 })
@@ -75,13 +76,14 @@ for (const colorScheme of ['dark', 'light'] as const) {
     await expect(prompt).toContainText('한국어 입력')
     await expect(prompt).toContainText('둘째 줄')
 
-    // After composition ended, $mod+Enter triggers submission (confirming cross-mode edit discard).
+    // After composition ended, $mod+Enter submits immediately without a modal and saves the unused Browser draft.
     await prompt.focus()
     await prompt.press(`${PLATFORM_MOD}+Enter`)
-    const confirm = page.getByRole('dialog', { name: 'Confirm draft change' })
-    await expect(confirm).toBeVisible()
-    await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await expect(page.getByTestId('tab')).toHaveCount(0)
+    await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
+    await expect(page.getByRole('status').filter({ hasText: 'Saved unused Browser draft: localhost:5173' })).toBeVisible()
+    await expect(page.getByTestId('tab-chip-count')).toHaveText('1')
+    await expect(visibleLauncher(page)).toHaveCount(0)
+    await modelScript.waitForSteps(1)
   })
 }
 
@@ -550,10 +552,8 @@ test('degrades narrow launcher to icon-only mode pills and overflow menu while k
   await expect(openTerm).toBeEnabled()
   await expect(commandInput).toBeFocused()
   await page.keyboard.press('Enter')
-  // Editing Effort in Agent mode made the other mode dirty, so confirming the cross-mode prompt launches Terminal.
-  const crossModeDialog = page.getByRole('dialog', { name: 'Confirm draft change' })
-  await expect(crossModeDialog).toBeVisible()
-  await crossModeDialog.getByRole('button', { name: 'Continue', exact: true }).click()
+  // Editing Effort in Agent mode is configuration only, so launching Terminal proceeds immediately with zero modal.
+  await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
   await expect(activeXterm(page)).toBeVisible()
   await expect(page.getByTestId('tab-chip-count')).toHaveText('2')
 })

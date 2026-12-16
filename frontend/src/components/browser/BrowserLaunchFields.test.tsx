@@ -244,10 +244,9 @@ describe('BrowserLaunchFields', () => {
     expect(menuOptionLabels(HOST)).toEqual(['w-laptop', 'w-build'])
   })
 
-  it('does not confirm clearing a folder when switching host Worker', () => {
+  it('clears the folder immediately when switching host Worker', () => {
     const onOpen = vi.fn<(choice: NewBrowserTabChoice) => void>()
     const launch = testLaunch('browser', 'w-laptop', '/repo')
-    const confirm = vi.spyOn(launch, 'confirm')
     render(() => (
       <BrowserLaunchFields
         launch={launch}
@@ -256,8 +255,8 @@ describe('BrowserLaunchFields', () => {
       />
     ))
     pickMenuValue(HOST, 'w-build')
-    expect(confirm).not.toHaveBeenCalled()
     expect(launch.form.workerId).toBe('w-build')
+    expect(launch.form.workingDir).toBe('')
   })
 
   it('reads form.url directly so external edits update the URL input', () => {

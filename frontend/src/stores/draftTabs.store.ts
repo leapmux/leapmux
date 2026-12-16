@@ -81,9 +81,28 @@ export interface DraftAttachmentMeta {
   size: number
 }
 
-export interface DirectoryMemory {
+export interface CheckoutWorkerState {
   workingDir: string
   directoryChoice: 'suggested' | 'selected' | 'retained'
+  checkoutPinId: string
+  git?: GitModeIntent | undefined
+  initialGitMode: GitMode
+}
+
+export interface AgentWorkerState extends CheckoutWorkerState {
+  scratch: boolean
+  additionalDirs: string[]
+  provider?: AgentProvider | undefined
+  lastProvider?: AgentProvider | undefined
+  options: Record<string, string>
+  startupOptions: Record<string, string>
+  resume: string
+}
+
+export interface TerminalWorkerState extends CheckoutWorkerState {
+  shell: string
+  initialShell?: string | undefined
+  shellStartDir: string
 }
 
 export interface CheckoutDraftBase {
@@ -94,7 +113,6 @@ export interface CheckoutDraftBase {
   title: string
   generatedTitle?: boolean | undefined
   directoryChoice: 'suggested' | 'selected' | 'retained'
-  directoriesByWorker: Record<string, DirectoryMemory | undefined>
   optionsOpen: boolean
   git?: GitModeIntent | undefined
   /** Baseline Git mode applied at open time (including sticky repo Git mode) so sticky defaults do not mark a fresh draft dirty. */
@@ -103,6 +121,7 @@ export interface CheckoutDraftBase {
 }
 
 export interface AgentDraftForm extends CheckoutDraftBase {
+  stateByWorker: Record<string, AgentWorkerState | undefined>
   scratch: boolean
   additionalDirs: string[]
   prompt: string
@@ -119,6 +138,7 @@ export interface AgentDraftForm extends CheckoutDraftBase {
 }
 
 export interface TerminalDraftForm extends CheckoutDraftBase {
+  stateByWorker: Record<string, TerminalWorkerState | undefined>
   shell: string
   /** Auto-loaded default shell for this draft, used to tell user changes from defaults. */
   initialShell?: string | undefined
@@ -222,6 +242,11 @@ export function draftTabLabel(draft: DraftTab): string {
     const firstLine = firstNonEmptyLine(draft.forms.agent.prompt)
     if (firstLine)
       return truncateDraftLabel(firstLine)
+    const { attachments } = draft.forms.agent
+    if (attachments.length === 1)
+      return truncateDraftLabel(attachments[0]!.filename)
+    if (attachments.length > 1)
+      return `${attachments.length} attachments`
   }
   if (draft.mode === 'terminal') {
     const firstLine = firstNonEmptyLine(draft.forms.terminal.initialCommand)
@@ -252,6 +277,20 @@ function hasMeaningfulCheckoutBase(f: CheckoutDraftBase, origin: DraftSeed): boo
   const formParentChanged = !parentChoiceEquals(f.parent, { placement: 'top-level' })
   const userEditedTitle = f.generatedTitle !== true && f.title.trim() !== ''
   return dirChanged || gitChanged || formParentChanged || userEditedTitle
+}
+
+/** Whether `mode` holds user-authored input (prompt, attachments, command, or URL) rather than only configuration. */
+export function hasAuthoredFormContent(forms: DraftForms, origin: DraftSeed, mode: FormLaunchMode): boolean {
+  switch (mode) {
+    case 'agent': {
+      const f = forms.agent
+      return f.prompt.trim() !== '' || f.attachments.length > 0
+    }
+    case 'terminal':
+      return forms.terminal.initialCommand.trim() !== (origin.initialCommand ?? '').trim()
+    case 'browser':
+      return forms.browser.url.trim() !== ''
+  }
 }
 
 export function hasMeaningfulFormContent(forms: DraftForms, origin: DraftSeed, mode: FormLaunchMode): boolean {
@@ -314,7 +353,6 @@ function checkoutBase(seed: DraftSeed): CheckoutDraftBase {
     directoryChoice: seed.exact && seed.workingDir
       ? 'selected'
       : 'suggested',
-    directoriesByWorker: {},
     optionsOpen: false,
     initialGitMode: GitMode.Current,
     error: '',
@@ -324,6 +362,7 @@ function checkoutBase(seed: DraftSeed): CheckoutDraftBase {
 function agentForm(seed: DraftSeed): AgentDraftForm {
   return {
     ...checkoutBase(seed),
+    stateByWorker: {},
     scratch: false,
     additionalDirs: [],
     provider: seed.provider,
@@ -339,6 +378,7 @@ function agentForm(seed: DraftSeed): AgentDraftForm {
 function terminalForm(seed: DraftSeed): TerminalDraftForm {
   return {
     ...checkoutBase(seed),
+    stateByWorker: {},
     shell: seed.shell ?? '',
     initialShell: seed.shell,
     shellStartDir: seed.shellStartDir ?? '',
@@ -569,6 +609,32 @@ export function createDraftTabStore() {
         selectDraft(restored.id)
     })
     return get(restored.id)!
+  }
+  function replaceDraft(id: string, snapshot: DraftTab, select = true) {
+    const existing = get(id)
+    if (!existing)
+      return restoreDraft(snapshot, select)
+    const replacement = normalizeRestoredDraft({
+      ...snapshot,
+      tileId: existing.tileId,
+      ...(existing.leftId !== undefined
+        ? { leftId: existing.leftId }
+        : {}),
+      ...(existing.rightId !== undefined
+        ? { rightId: existing.rightId }
+        : {}),
+    }, true)
+    retries.delete(id)
+    if (replacement.id !== id)
+      clearAttachments(draftAttachmentKey(id))
+    batch(() => {
+      set('items', items => items.map(item => (item.id === id
+        ? replacement
+        : item)))
+      if (select)
+        selectDraft(replacement.id)
+    })
+    return get(replacement.id)!
   }
   function hydratePersisted(snapshot: {
     items: DraftTab[]
@@ -932,6 +998,7 @@ export function createDraftTabStore() {
     selectDraft,
     closeDraft,
     restoreDraft,
+    replaceDraft,
     hydratePersisted,
     exportPersisted,
     remove,
