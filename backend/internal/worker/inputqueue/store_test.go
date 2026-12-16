@@ -34,7 +34,10 @@ func newQueueDatabase(t *testing.T) *sql.DB {
 	t.Helper()
 	database, err := workerdb.Open(filepath.Join(t.TempDir(), "queue.sqlite"), sqlitedb.Config{})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = database.Close() })
+	t.Cleanup(func() {
+		_ = database.Close()
+		assert.Zero(t, database.Stats().OpenConnections, "fixture database still has open connections at teardown; stop background managers before closing the database")
+	})
 	require.NoError(t, workerdb.Migrate(context.Background(), database))
 	require.NoError(t, gendb.New(database).CreateAgent(context.Background(), gendb.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(),

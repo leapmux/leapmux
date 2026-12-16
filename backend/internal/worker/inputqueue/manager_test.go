@@ -581,6 +581,7 @@ func TestManagerDispatchesOneTurnAtATime(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	for _, inputID := range []string{"one", "two"} {
 		_, err := manager.Enqueue(ctx, NewItem{ID: inputID, AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: inputID})
@@ -604,6 +605,7 @@ func TestManagerEnqueueReportingAddedReportsOnlyTheCallThatAddsTheItem(t *testin
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	// The running turn keeps the item in the queue until the test ends it.
 	_, err := manager.TurnStarted(ctx, "agent-1", false)
@@ -732,6 +734,7 @@ func TestManagerWaitsForExternallyStartedChildTurn(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.TurnStarted(ctx, "agent-1", false)
 	require.NoError(t, err)
@@ -749,6 +752,7 @@ func TestManagerWaitsForActiveTurnBeforeCompactOperation(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{ID: "message", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "message"})
 	require.NoError(t, err)
@@ -768,6 +772,7 @@ func TestManagerEditBarrierAndSteer(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{steering: true}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.SetPaused(ctx, "agent-1", true)
 	require.NoError(t, err)
@@ -798,6 +803,7 @@ func TestManagerFailurePausesAndRetryDispatchesOnlyHead(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{fail: &DeliveryError{Err: assert.AnError}}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "one"})
 	require.NoError(t, err)
@@ -829,6 +835,7 @@ func TestManagerSteerRequeuesWhenCapabilityDisappears(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{steering: true, steerFail: ErrSteeringUnsupported}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{
 		ID: "active", AgentID: "agent-1", Text: "active",
@@ -858,6 +865,7 @@ func TestManagerSteerMarksUncertainDelivery(t *testing.T) {
 		steerFail: &DeliveryError{Err: assert.AnError, Outcome: DispatchUncertain},
 	}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{
 		ID: "active", AgentID: "agent-1", Text: "active",
@@ -885,6 +893,7 @@ func TestManagerDrainsNormallyAfterSuccessfulSteerTurnEnds(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{steering: true}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{
 		ID: "active", AgentID: "agent-1", Text: "active",
@@ -918,6 +927,7 @@ func TestManagerPreemptInterruptsAndDrainsOnTurnEnd(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{preemption: true}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{
 		ID: "active", AgentID: "agent-1", Text: "active",
@@ -952,6 +962,7 @@ func TestManagerPreemptRefusesWithoutCapability(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	_, err := manager.Preempt(context.Background(), "agent-1", "one")
 	assert.ErrorIs(t, err, ErrPreemptionUnsupported)
 	assert.Empty(t, dispatcher.interrupts())
@@ -963,6 +974,7 @@ func TestManagerPreemptRefusesWithoutAnActiveTurn(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{preemption: true}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	// A paused queue holds the items without a turn, so the head is addressable
 	// but there is nothing to cancel.
@@ -986,6 +998,7 @@ func TestManagerPreemptRefusesARowBehindTheHeadOfAPausedQueue(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{preemption: true}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.SetPaused(ctx, "agent-1", true)
 	require.NoError(t, err)
@@ -1019,6 +1032,7 @@ func TestManagerPreemptRefusesAnEditedHead(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{preemption: true}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	// The setup runs through the STORE, not the manager: manager.Enqueue drains, and
 	// this fixture needs the item to stay queued behind a turn the drain must not
@@ -1048,6 +1062,7 @@ func testManagerSteerTurnEndRace(t *testing.T, providerErr error) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{steering: true}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{ID: "active", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "active"})
 	require.NoError(t, err)
@@ -1101,6 +1116,7 @@ func TestManagerRecoverDrainsUnpausedQueuedInput(t *testing.T) {
 	require.NoError(t, err)
 	dispatcher := &recordingDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 
 	require.NoError(t, manager.Recover(ctx, approveRecoveredQueue))
 	require.Eventually(t, func() bool { return len(dispatcher.dispatches()) == 1 }, eventuallyWait, 10*time.Millisecond)
@@ -1115,6 +1131,7 @@ func TestManagerRecoverStateWaitsForRecoveredDrain(t *testing.T) {
 	require.NoError(t, err)
 	dispatcher := &recordingDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 
 	require.NoError(t, manager.RecoverState(ctx, nil))
 	assert.Never(t, func() bool { return len(dispatcher.dispatches()) > 0 }, 50*time.Millisecond, 5*time.Millisecond)
@@ -1131,6 +1148,7 @@ func TestManagerRecoveredDrainSkipsAnAgentRemovedDuringReconciliation(t *testing
 	require.NoError(t, err)
 	dispatcher := &recordingDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	require.NoError(t, manager.RecoverState(ctx, nil))
 	_, err = database.ExecContext(ctx, `DELETE FROM agents WHERE id = 'agent-1'`)
 	require.NoError(t, err)
@@ -1146,6 +1164,7 @@ func TestManagerPausesAsUncertainWhenAcceptedTranscriptCannotPersist(t *testing.
 	_, err := database.Exec(`CREATE TRIGGER reject_queue_transcript BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'transcript unavailable'); END`)
 	require.NoError(t, err)
 	manager := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err = manager.Enqueue(ctx, NewItem{ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "one"})
 	require.NoError(t, err)
@@ -1161,6 +1180,7 @@ func TestManagerSerializesConcurrentClientMutations(t *testing.T) {
 
 	_, store := newStoreFixture(t)
 	manager := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.SetPaused(ctx, "agent-1", true)
 	require.NoError(t, err)
@@ -1229,6 +1249,7 @@ func TestManagerPlannedRestartPreservesQueueState(t *testing.T) {
 			t.Parallel()
 			_, store := newStoreFixture(t)
 			manager := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+			t.Cleanup(manager.StopAndWait)
 			ctx := context.Background()
 			_, err := manager.TurnStarted(ctx, "agent-1", false)
 			require.NoError(t, err)
@@ -1269,6 +1290,7 @@ func TestManagerPlannedRestartNeverBlocksAnExplicitResume(t *testing.T) {
 
 	_, store := newStoreFixture(t)
 	manager := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	restart, err := manager.BeginPlannedRestart(ctx, "agent-1")
 	require.NoError(t, err)
@@ -1299,6 +1321,7 @@ func TestManagerPlannedRestartKeepsACrashPause(t *testing.T) {
 
 	_, store := newStoreFixture(t)
 	manager := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	restart, err := manager.BeginPlannedRestart(ctx, "agent-1")
 	require.NoError(t, err)
@@ -1319,6 +1342,7 @@ func TestManagerRetryRefusesDuringAPlannedRestart(t *testing.T) {
 
 	_, store := newStoreFixture(t)
 	manager := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	// THROUGH THE STORE, like the two calls below it. `Manager.Enqueue` starts a
 	// drain goroutine, which claims the item with its own `PrepareDispatch` --
@@ -1351,6 +1375,10 @@ func TestManagerStopRefusesNewWorkAndWaitJoinsDispatch(t *testing.T) {
 	dispatchRelease := make(chan struct{})
 	dispatcher := &recordingDispatcher{dispatchStarted: dispatchStarted, dispatchRelease: dispatchRelease}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
+	var releaseOnce sync.Once
+	releaseDispatch := func() { releaseOnce.Do(func() { close(dispatchRelease) }) }
+	t.Cleanup(releaseDispatch)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{
 		ID: "active", AgentID: "agent-1", Text: "active",
@@ -1379,7 +1407,7 @@ func TestManagerStopRefusesNewWorkAndWaitJoinsDispatch(t *testing.T) {
 			return false
 		}
 	}, 50*time.Millisecond, 5*time.Millisecond, "Wait returned while dispatch was active")
-	close(dispatchRelease)
+	releaseDispatch()
 	<-stopped
 }
 
@@ -1422,6 +1450,7 @@ func TestManagerKeepsDrainingWhenTheTurnEndsDuringItsOwnDispatch(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &onceDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	dispatcher.firstEffect = func() { _, _ = manager.TurnEnded(context.Background(), "agent-1") }
 	ctx := context.Background()
 	for _, inputID := range []string{"one", "two"} {
@@ -1454,6 +1483,7 @@ func TestManagerTurnSignalIsIdempotentInBothDirections(t *testing.T) {
 	_, store := newStoreFixture(t)
 	observer := &recordingObserver{}
 	manager := NewManager(store, &recordingDispatcher{}, observer)
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 
 	started, err := manager.TurnStarted(ctx, "agent-1", false)
@@ -1491,6 +1521,10 @@ func TestManagerTurnStartedKeepsTheTurnADispatchAlreadyOwns(t *testing.T) {
 	release := make(chan struct{})
 	dispatcher := &recordingDispatcher{dispatchStarted: make(chan struct{}), dispatchRelease: release}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
+	var releaseOnce sync.Once
+	releaseDispatch := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseDispatch)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "one"})
 	require.NoError(t, err)
@@ -1498,7 +1532,7 @@ func TestManagerTurnStartedKeepsTheTurnADispatchAlreadyOwns(t *testing.T) {
 
 	_, err = manager.TurnStarted(ctx, "agent-1", false)
 	require.NoError(t, err)
-	close(release)
+	releaseDispatch()
 
 	require.Eventually(t, func() bool {
 		snapshot, snapshotErr := manager.Snapshot(ctx, "agent-1")
@@ -1573,6 +1607,7 @@ func TestManagerBusyRefusalRepeatsWhenTheTurnEndsInsideIt(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &onceDispatcher{firstErr: busyRefusal()}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	dispatcher.firstEffect = func() { _, _ = manager.TurnEnded(context.Background(), "agent-1") }
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "one"})
@@ -1669,6 +1704,7 @@ func TestManagerRetryBusyRefusalDrainsWhenTheTurnEndsInsideIt(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{fail: errors.New("provider exploded")}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{
 		ID: "one", AgentID: "agent-1", Text: "one",
@@ -1706,6 +1742,7 @@ func TestManagerRepeatedTurnEndRestartsADrainAStoreErrorStopped(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
 
 	// Enqueue through the STORE, which writes the item and schedules nothing.
@@ -1783,6 +1820,7 @@ func TestManagerObserversCanReadCommittedQueueStateDuringReentry(t *testing.T) {
 			}
 			observer := &reentryQueueObserver{}
 			manager := NewManager(store, &recordingDispatcher{steering: true}, observer)
+			t.Cleanup(manager.StopAndWait)
 			var restart *PlannedRestart
 			if operation == "restart finish" {
 				var err error
@@ -1882,6 +1920,7 @@ func TestManagerAfterAcceptCanReconcileTheNextTurnInOrder(t *testing.T) {
 	observer := &reentryQueueObserver{}
 	dispatcher := &afterAcceptDispatcher{}
 	manager := NewManager(store, dispatcher, observer)
+	t.Cleanup(manager.StopAndWait)
 	var orderMu sync.Mutex
 	var order []string
 	appendOrder := func(value string) {

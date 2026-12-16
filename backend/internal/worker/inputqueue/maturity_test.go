@@ -443,6 +443,7 @@ func TestMaturityRecoveryRestoresTheTimer(t *testing.T) {
 	first := quartz.NewMock(t).WithLogger(quartz.NoOpLogger)
 	first.Set(priorityBaseTime())
 	managerOne := NewManager(NewStore(database, first), &recordingDispatcher{}, &recordingObserver{})
+	t.Cleanup(managerOne.StopAndWait)
 	enqueueScheduled(t, managerOne, "across-restart", 45*time.Minute)
 	waitForDrainToSettle(t, managerOne, "agent-1")
 	managerOne.StopAndWait()
